@@ -4430,12 +4430,33 @@ using-directive cannot silently introduce a distinct friend tag
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for both retained and moved declarations (WP-5177).
-When `respell_admissible` is called on a namespace `RefRole::Nns` prefix row of
-a qualified name under a split session (`with_retained_openings` /
-`with_split_segments`), it also verifies the first non-namespace member
-component (or terminal) in that qualified name (`[basic.lookup.qual]`,
-`[namespace.memdef]/2`) so a retained namespace prefix cannot certify a spelling
-whose qualified member moved to the renamed side (WP-4653). Unrooted and rooted
+When `respell_admissible` or `requal_admissible` is called on a namespace
+`RefRole::Nns` prefix row of a qualified name, it certifies only if its member
+step (and therefore its terminal) certifies from that site
+(`[basic.lookup.qual]`, `[namespace.memdef]/2`), in both split sessions
+(`with_retained_openings` / `with_split_segments`, where WP-5202 prefix
+delegation forwards directly to the first non-namespace member step
+`written_member_after_ns`) and non-split counterfactual sessions (including
+`rename_ns` merges into an existing namespace, WP-4653, WP-5180, WP-5202).
+`PositionedLookup` retains projected `NsRef::New` namespaces found by the
+terminal lookup (`new_namespaces`), and `LookupKind::Nested` found-set
+comparison carries canonical `NsRef` identities (`NsRef::Real` and `NsRef::New`)
+without collapsing distinct real and projected namespaces before deduplication
+(WP-5180). Resolving a `RefRole::Nns` row to a single matching `NsRef::New`
+namespace (including through a namespace alias or an inline namespace set, via
+`NamespaceLookupAt::split_original_namespace`) is a necessary precondition—not
+alone sufficient—and refuses with `QualifierUnstable` whenever another
+declaration, namespace, inline sibling, `using`-directive candidate, unrelated
+`NsRef::New`, or colliding member in the destination namespace shadows or
+collides with it. On a namespace or namespace-alias `RefRole::Nns` row that does
+not delegate via WP-5202 (such as a non-split non-selected-route prefix or a
+prefix of a `UsingDirective` or `NamespaceAlias`), `respell_admissible` also
+accepts `replaced` equal to one more than its named qualifier component count
+(with a non-empty `target` path) to replace the component's own name with
+`target`'s path, and `respell_admissible_projected` resolves `target` directly
+via `NamespaceLookupAt::projected_namespace_target` (refusing with
+`QualifierUnstable` when the namespace itself is split across `Real` and `New`),
+before verifying the qualified member step. Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
 namespace must enclose the declarator's projected owner (`Real` or `New`), and
 an earlier owning declaration must precede the site in that owner (or its inline
@@ -4527,20 +4548,96 @@ directive (`is_split_instantiation_backing`, WP-5177) — are skipped by the
 straddle scan and template-specialization ownership checks. Both the straddle
 scan and `OpeningSplit::decl_scope` share `split_decl_file_spans` so every
 recorded extent row of a declaration is ordered and checked consistently against
-the opening's cut boundaries. Any other non-namespace declaration or unsegmented
+the opening's cut boundaries; implicit `IndirectField` declarations injected
+for anonymous-union members (`[class.union.anon]/1`, WP-5228) resolve their
+span from the anonymous-union object at the head of their access chain (or the
+outermost enclosing anonymous record when only the record carries an extent). Any other non-namespace declaration or unsegmented
 nested opening whose `decl_extent.full` straddles a boundary, lacks an extent,
 or cannot be ordered against the opening's boundaries is refused. Every boundary is also refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
 linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
-`export { ... }` block (including namespaces lexically nested under one, naming
-the enclosing `LinkageSpec` or `Export` declaration in `decl`), lies in a
-different source file from the opening, relies on a macro-expanded close/reopen
-token (`namespace` or any reopened path identifier), or reopens any opening in
-its root-to-run brace chain that is inline (whether written `inline` or
-reopening an earlier `inline` namespace) or carries attributes
-(`NamespaceDef::has_attrs`, on the cut opening or any enclosing opening in the
-reopen chain, including C++17 nested-namespace-definition components sharing a
-brace). Whole-opening renames (`start: None, end: None`
+`export` declaration (`export namespace ...` / `export { ... }`, including
+namespaces lexically nested under one, naming the enclosing `LinkageSpec` or
+`Export` declaration in `decl`), lies in a different source file from the
+opening, or relies on a macro-expanded close/reopen keyword or identifier
+(`namespace`, `inline`, any reopened path identifier, or any identifier inside
+a re-emitted attribute specifier) at the cut boundary.
+
+Cuts inside inline, attributed, and pure opener-macro namespace chains are
+certified under strict soundness rules (WP-5178):
+- **Inline namespace chains (`[namespace.def.general]/1, /3, /5`,
+  `[namespace.unnamed]/1`):** Nested inline openings (`inline namespace v1 {`,
+  C++20 `namespace a::inline b {`, anonymous `inline namespace {`, and
+  non-inline reopenings of an earlier inline namespace when both projected
+  sides start inline) certify at cut boundaries. Every synthesized reopen of an
+  originally-inline namespace emits `inline` so that both sides stay inline
+  without `-Winline-namespace-reopened-noninline` warnings (including when the
+  reopened segment becomes the first opening on its side in the translation
+  unit). Reopening a multi-component nested-namespace-definition with an inline
+  component (`component_index > 0`) preserves its single physical brace group
+  and requires C++20 (`Std::Cxx20`); component 0 cannot be inline
+  (`[namespace.def.general]/1`). Top-level `inline namespace` roots at
+  translation-unit scope remain refused with `UnsupportedForm`. Whenever an
+  inline namespace participates in a cut split, the split refuses if either
+  projected side's earliest start in translation-unit order is an unedited
+  non-inline opening (preventing either side from silently becoming
+  non-inline). For whole-opening splits with no cuts, a projected side whose
+  earliest opening is non-inline remains non-inline and refuses any later
+  `inline` opening on that side.
+- **Allowlisted namespace attributes:** Single-component openings in the reopen
+  chain carrying only non-implicit, non-pragma attributes from the closed
+  allowlist `{visibility, type_visibility, abi_tag, deprecated}` certify and
+  repeat those attributes on every reopened brace group. For file-spelled
+  headers (`!NamespaceDef::not_spelled`), every written attribute specifier in
+  the header is lexed and checked 1-to-1 against Sema-kept attributes on the
+  opening (rejecting unknown/dropped attributes, empty `[[]]`, `__declspec`,
+  `alignas`, C++26 `[[=...]]` annotations, post-name C++11 `[[...]]`, and
+  attributes on multi-component nested-namespace-definitions with
+  `UnsupportedForm`). For any opening carrying `visibility`, the cut refuses
+  with `UnsupportedForm` if any `#pragma ... visibility`, `_Pragma`, or
+  `#include` appears inside the opening before the cut (avoiding Clang's
+  unmatched `#pragma visibility push` error on the closing `}`). For inline
+  namespaces carrying a canonical `abi_tag`, Clang takes the `abi_tag` solely
+  from the namespace's first opening in the translation unit and silently
+  ignores tags on later reopens; accordingly, **every** split (cut or
+  whole-opening) refuses whenever either projected side's earliest start in
+  translation-unit order is an untagged opening (a synthesized tagged reopen at
+  a cut counts only when it is itself that side's earliest start in the
+  translation unit). Conflicting `abi_tag`s across openings also refuse.
+- **Pure opener, closer, and attribute macros (`PpRecordScope::Full` only):**
+  Under `PpRecordScope::Full`, a cut inside a file-spelled opening with
+  attribute-only macros (e.g. `namespace MY_VIS legacy {`), a `Retained` root
+  opener/closer macro pair (e.g. `ABSL_NAMESPACE_BEGIN` / `ABSL_NAMESPACE_END`
+  reopened on `SplitSide::Retained`), or a nested opener/closer macro pair
+  inside a file-spelled root (e.g. `VER_BEGIN` / `VER_END`) certifies when
+  **both** the opener and closer are proved pure (symmetric macro pairing; no
+  builtins/`_Pragma`, directives, `#`/`##`, variadics, or empty expansions;
+  delivering nothing besides the exact namespace header tokens with allowlisted
+  attributes matching Sema 1-to-1 or the exact matching closing `}` tokens) and
+  every macro in the expansion tree has an unchanged `MacroState::Defined`
+  identity at the cut boundary. `SplitReopenChain::render` emits those written
+  macro invocations verbatim (rather than hardcoding their expansion text),
+  preserving `#ifdef`-configurable macro builds. Root opener macros reopened on
+  `SplitSide::Moved` (where rendering the macro cannot rename the root),
+  asymmetric macro/file opener-closer pairs, macro-opened inline namespaces
+  omitting `inline` or requiring an inherited `abi_tag`, redefined/`#undef`'d
+  macros, impure macros, and all macro-expanded headers under
+  `PpRecordScope::Structure` fail closed (`InsideMacroInvocation` /
+  `UnsupportedForm`).
+- **Certified close/reopen query API (`SplitReopenChain`):** Every validated
+  `RequalSession::with_split_segments` stores one deduplicated
+  `SplitReopenChain { boundary, side, close_braces, groups }` per distinct cut
+  boundary in deterministic translation-unit order, each `SplitReopenGroup`
+  carrying its outer-to-inner `SplitReopenComponent`s (`opening`, projected
+  `namespace: NsRef`, `name`, `inline`, `attrs_before_name`,
+  `attrs_after_name`) and optional written `opener_macro` / `closer_macro`
+  invocations. `RequalSession::split_reopen_chains()` and
+  `RequalSession::split_reopen_chain(boundary)` return the stored validation
+  results directly without recomputing, and `SplitReopenChain::render(symbols)`
+  emits the exact close/reopen C++ text. Both return empty/`None` on non-split
+  sessions and whole-opening splits with no cuts.
+
+Whole-opening renames (`start: None, end: None`
 with no cuts) keep their original header and still accept attributed openings,
 nested inline openings, and openings nested inside braced `extern "C++" { }`
 blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). Every refusal from
@@ -4562,9 +4659,10 @@ exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit
 using-directive edge to its projected unnamed child starting at that side's
-earliest unnamed opening or segment start, and inline namespaces require each
-side's first opening to be written `inline` and cannot be reopened at a cut
-boundary.
+earliest unnamed opening or segment start, and inline namespaces are inline on
+a projected side whenever that side's earliest start is a written `inline`
+opening or a synthesized cut reopen (refusing any later `inline` opening or cut
+reopen on a side whose earliest start was an unedited non-inline opening).
 
 An opening can extend a namespace through omitted inline parents
 (`[namespace.def.general]/3`, WP-5219). The lexical opening supplies the
@@ -4675,6 +4773,52 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 `Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
+
+###### Guarded nested namespace imports (WP-5231)
+
+`with_split_directive_pair` builds a complete opening split in which a
+written using-directive keeps its retained nested nominee with a checked
+absolute spelling. It resolves the spelling at the directive's original
+position. The optional guarded import inserts an empty namespace opening
+chain at a file-scope declaration boundary and then nominates that chain's
+innermost namespace by an absolute spelling. The stub uses named, non-inline
+components corresponding to the retained nominee under the destination
+root. The stub opens before directives at the same insertion point. The
+guarded import follows ordinary inserted directives at that point. Lookup
+elsewhere sees the stub and import according to translation-unit order.
+
+The caller can construct either alternative from the same split and
+ordinary inserted directives. Both alternatives keep every opening and
+segment that the split produces independently of the guard, including empty
+nested openings. A caller considering omission checks the actual
+without-guard view at every observing site. An empty namespace can still
+introduce an ambiguous qualifier through an import of its enclosing
+namespace ([namespace.udir], [basic.lookup.qual]).
+
+`split_nominee_emptiness` checks the prospective moved counterpart of a
+retained nested namespace across the complete observing translation unit.
+It reports an empty part, a defining declaration or opening, or an added
+directive. Independently produced openings of the queried namespace can
+be empty. A descendant opening, an owned declaration, or an alias or
+directive nominating the part disqualifies it. Later textual openings are
+included. An unproved placement or nomination refuses, as do bounded
+projections, imported module inputs, and restored PCH prefixes.
+
+`retained_namespace_lookup` replays a namespace qualifier, an alias target
+or an unqualified namespace member at the written site in either complete
+alternative. The role and lexical frame determine its starting scope.
+Each applicable component reports the scope where lookup stops, matched
+namespaces, ambiguity and contributing directive edges. A member lookup
+reports the projected namespaces of its candidates. A qualified namespace
+lookup stops searching directives when it finds declarations in the named
+scope or its inline set, and unqualified lookup uses the normal nomination
+ancestor rule. Directive IDs identify a declaration in this unit, an
+ordinary insertion's ordinal in the supplied plan, or the caller's stable
+identifier for the guarded import. The answer also checks the rooted
+retained qualifier independently at the same token boundary. A missing
+or ambiguous component ends replay of that spelling. Evidence that cannot
+establish the site or binding refuses. Clients use the declarator form
+queries to check the other requirements of a complete declarator edit.
 
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 
@@ -4816,6 +4960,16 @@ Ownership projection fails closed:
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
+- Named `Field` members of a namespace-scope or translation-unit-scope
+  anonymous union (including nested anonymous records, unnamed namespaces, and
+  inline namespaces; `[class.union.anon]/1`, WP-5228) delegate to their
+  injected namespace-scope `IndirectField`, returning the projected enclosing
+  namespace (while class-scope and block-scope fields, including class-scope
+  and block-scope anonymous unions, continue to return `NotNamespaceMember`).
+  Found-set comparison in requalification normalizes `IndirectField` entries to
+  their leaf `Field` so projected lookup results agree with recorded
+  written-reference routes while keeping distinct anonymous-union members and
+  regular declarations distinct.
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic
@@ -12205,8 +12359,20 @@ The semantic name includes the named owner scopes, the declaration kind,
 module attachment and language linkage. A C-linkage name has the same domain
 across namespaces ([dcl.link]). Other function keys include their parameter
 types, variadic and object-parameter form, and any trailing requires-clause.
-Function templates also include their template head and return type
-([temp.over.link]). An unconstrained namespace friend instantiated from a
+Function templates also include their template head and declared return type
+([defns.signature.templ], [temp.over.link]). An explicit trailing return
+type uses the same canonical type encoding as a leading return type. A
+declared placeholder records its keyword (`auto` or `decltype(auto)`) and,
+when constrained, the concept's identity and its canonical arguments. The
+template pattern keeps that form when the body is parsed and when an
+instantiation deduces a concrete result ([dcl.spec.auto.general]). Placeholder
+non-type template parameter types in template heads use the same encoding.
+The encoding of dependent return expressions includes qualified identifiers
+with their qualifier, terminal name and any explicit template arguments.
+An alias return type may reach these expressions through its canonical
+underlying type. Function parameter references record their scope depth,
+position, pack flag and type. Unsupported expressions still make the key
+unavailable. An unconstrained namespace friend instantiated from a
 class template uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
@@ -17915,13 +18081,18 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   nested-name-specifier or as the target of a using-directive or
   namespace-alias definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
-  using-directive, including functional-cast types, type-valued qualifier
-  components, and unscoped enumerators (WP-4536);
+  using-directive or with a recorded using-shadow, when the lookup is
+  resolved outside class scope. This includes functional-cast types,
+  type-valued qualifier components, and unscoped enumerators
+  (WP-4536, WP-5214);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
 - a class member name qualified by a type-valued specifier such as
   `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
+- a class-qualified expression, explicit member access, or specialized
+  lookup with a recorded using-shadow and an available naming class
+  (WP-5214);
 - a replayed enclosing-class binding on a member `Alias` or `DefaultArg`
   key (`SubstRef`), both for class-qualified bindings
   (`naming_class.is_some()`; WP-4657, WP-4659) and for unqualified
@@ -17991,7 +18162,8 @@ namespace or namespace-alias lookup in scope has a route set. Every
 unqualified expression reference to a namespace-scope anonymous-union member
 (including nested anonymous structs/unions inside one) has a route set.
 A resolved unqualified non-function written name reached through a directive
-gets its route set from the verified walk used for the first directive path.
+or with a recorded using-shadow gets its route set from the verified scope walk
+when the lookup is resolved outside class scope.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -18011,8 +18183,8 @@ Other rows have no set. `route_state(id) -> RouteState`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a name qualified by an ordinary class name outside a replayed
-  member `Alias`/`DefaultArg` key, a non-call member access, or a
+  such as an ordinary class qualifier or explicit member access without
+  a recorded using-shadow outside a replayed member `Alias`/`DefaultArg` key, or a
   direct qualified enumeration-member enumerator lookup;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
   of them (empty for a final unqualified member or built-in winner —
@@ -18094,6 +18266,8 @@ and `RouteKind` is:
   under [namespace.qual]/2;
 - `Member { class: DeclId }` for class member lookup
   ([class.member.lookup]): through a type-valued specifier (WP-4537),
+  through a class qualifier or explicit member access with a recorded
+  using-shadow and an available naming class (WP-5214),
   through a replayed enclosing-class qualified member lookup on a member
   `Alias`/`DefaultArg` key (WP-4657, WP-4659), or through an unqualified
   lookup resolved via an enclosing class's dependent `using`-declaration
@@ -18390,7 +18564,8 @@ PCH/BMI round-trip tests in `written_refs.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
 - **C1:** a complete set for qualified namespace lookup, class lookup
-  through a type-valued specifier, unqualified lookup of a namespace or
+  through a type-valued specifier or a using-shadow, unqualified lookup of a
+  namespace or
   alias, or a replayed enclosing-class binding on a member `Alias` or
   `DefaultArg` key—both class-qualified member replays (WP-4657, WP-4659)
   and unqualified lookups through an enclosing specialization's
@@ -18398,9 +18573,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   `using`-declaration sets, variables, enumerators, types, and
   templates)—is non-empty when lookup found a declaration, and empty for a
   miss. A complete non-function route set for an unqualified name reached
-  through a directive includes at least one ordinary route through such a
-  directive. Unqualified uses of namespace-scope anonymous-union members
-  also have non-empty complete sets. For a failed unqualified/ADL call,
+  through a using-directive or a using-declaration includes at least one
+  ordinary route through an introduction. Unqualified uses of namespace-scope
+  anonymous-union members also have non-empty complete sets. For a failed unqualified/ADL call,
   operator, or literal operator lookup (`REF_UNRESOLVED`, WP-4730), a
   complete route set lists every distinct ordinary and ADL route to the
   non-member candidates lookup found (even when none were viable), and is
@@ -18411,11 +18586,11 @@ PCH/BMI round-trip tests in `written_refs.rs`
   member function or operator found by an ordinary/ADL lookup, or a
   built-in candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
 - **C2:** a qualified namespace route set records one verified path to each
-  raw declaration that lookup retained. When lookup coalesces declarations
-  of the same entity from several nominated namespaces, it keeps the
-  declaration contributed by the last such directive in its walk.
-  The path is conservative: it certifies that declaration and makes
-  no claim about discarded paths. A member route set records each raw
+  raw declaration that survives its originating lookup and the final
+  qualified lookup ([namespace.qual]/2). This includes distinct raw
+  declarations of the same entity from different nominated namespaces.
+  The single `found` on a use row still reports the representative of the
+  lookup. A member route set records each raw
   declaration the class lookup retained. An ordinary or ADL route set
   lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
@@ -18632,6 +18807,74 @@ specializations.
   `ordinary-entity-udir.cpp` (WP-4536) covers types in functional casts
   and qualifiers, unscoped enumerators, and a function reached by both
   ordinary lookup and ADL. It also pins multiple paths to one type alias.
+
+#### 18.16.6 Using-declaration evidence for a written use (WP-5214)
+
+`kiln_driver::using_declaration_routes(ast, sm, id, rename)` reads the
+lookup evidence of a `WrittenRefId` in a completed parse.
+`spec_using_declaration_routes` does the same for a `SpecRefId` that
+selects a binding, including an instantiated operator. Neither query
+performs lookup or instantiates a declaration.
+
+- `Selected` gives a single proven origin of the denoted entity, its
+  parse-independent key, the raw declaration recorded by lookup, and how
+  lookup found it. A
+  using-shadow supplies its introducing declaration via `shadow_using`
+  (§4.2). Repeated `shadow_named` links give the whole chain, with the
+  declaration whose shadow lookup found first. Each link has the
+  introducing declaration's ID and its own `decl_identity_key`
+  (§18.12.9). The same optional namespace rule applies to every key.
+- `Several` gives every proven origin chain to the same selected entity,
+  ordered lexicographically by the sequence of introducing declaration
+  keys. A direct origin gives the empty chain and sorts first. Repeated
+  directive paths with the same chain give one entry.
+- `Definition` reports each definition-time candidate's evidence and
+  the kinds of lookup still open at instantiation. This includes
+  ordinary definition-time candidates for dependent operators
+  (§18.13.6). A candidate with unavailable evidence has an explicit
+  error of its own. An open lookup can report no definition-time
+  candidates. An empty closed set does not give a binding.
+- `Unknown` means there is no usable binding, the origin is missing
+  or ambiguous, or a declaration cannot be keyed. An empty chain on a
+  known binding means that particular route used no using-declaration.
+  A `using enum` introducer ([enum.udecl]) has no declaration identity
+  key, so a binding through it is `Unknown`.
+
+Every name role uses complete, unambiguous route evidence for the
+winner. Ordinary unqualified lookup and qualified lookup can both find
+the winner directly and through a using-declaration ([basic.lookup.unqual],
+[namespace.udir], [namespace.qual]). The representative `found` is one
+discovery, and the query uses the recorded route set to recover all its
+origins. A class lookup that coalesced different base subobjects without
+retaining their individual origins gives incomplete evidence. Where
+evidence is absent or incomplete the query answers `Unknown`. Builtins
+and injected-class-names establish their own direct
+origins. A raw template candidate can match the specialization it produced.
+Two distinct concrete specializations do not match. Exact macro-spelled
+tokens use their written-reference IDs and the same evidence as file
+tokens. Inexact or unresolved entries answer `Unknown`.
+
+On a `WrittenRef` to a member brought in by a class-scope using-declaration,
+a class-qualified expression or explicit member access can establish the
+origin from complete member routes. Type-valued specifiers such as
+`decltype(e)::` can also supply member routes (§18.16.4, WP-4537). A type,
+template name, or nested-name-specifier with an ordinary class qualifier
+such as `D::` has missing origin evidence. An unqualified use resolved in
+the class, including a call, also has missing origin evidence. Both cases
+give `Unknown(MissingOrigin)` for that using-declaration (WP-5227).
+
+When ADL also finds the selected entity, `Selected` and `Several` give
+the ADL routes separately, in the same chain order. For example, a
+recorded ordinary shadow and an independent direct ADL binding yield a
+nonempty ordinary chain and an empty chain on the ADL binding. Incomplete
+ADL route evidence is `Unknown` in that field. A known selected chain describes the recorded
+binding, so it does not assert that the source would fail lookup
+without that using-declaration.
+
+The queries use the lookup and shadow IDs carried in native PCH and
+declaration images. Native snapshots require the qualified route origins
+policy and older declaration images are declined. The route fields keep
+their existing layout.
 
 ### 18.17 Lookup-time marks (WP-3918)
 

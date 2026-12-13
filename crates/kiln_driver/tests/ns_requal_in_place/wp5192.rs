@@ -777,3 +777,55 @@ namespace legacy { int kept = 0; }
         });
     }
 }
+
+/// `[dcl.type.elab]/1`: a standalone class-template forward redeclaration
+/// (`template<class T> struct TT;`) cannot gain a nested-name-specifier when
+/// its namespace moves into a projected `NsRef::New` namespace.
+#[test]
+fn class_template_forward_redeclaration_refuses_qualification() {
+    let source = "\
+namespace legacy {
+  template<class T> struct TT;
+  template<class T> struct TT;
+  template<class T> struct TT { T v; };
+}
+";
+    let files = Sources::new("", source);
+    for compat in ["19", "22"] {
+        files.check(compat, |fe| {
+            let ast = fe.ast;
+            let sym = |s| ast.symbols().intern(s);
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let session = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[legacy],
+                sym("acme"),
+                &[],
+            )
+            .unwrap();
+            let tt = decl_named(fe, "TT", DeclKind::ClassTemplate);
+            let moved_ns = session.projected_owner(tt).unwrap();
+            assert!(matches!(moved_ns, NsRef::New(_)), "{compat}: {moved_ns:?}");
+
+            let second_tt = ref_at(fe, at_last(fe, source, "TT;"), RefRole::Elaborated);
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible(&session, second_tt, 0, moved_ns, rooted),
+                    Err(R::DeclaratorId),
+                    "{compat}: rooted={rooted}"
+                );
+            }
+        });
+        let qualified = "\
+namespace acme {
+  template<class T> struct TT;
+  template<class T> struct acme::TT;
+  template<class T> struct TT { T v; };
+}
+int main() { acme::TT<int> t{0}; return t.v; }
+";
+        clang(&files, compat, qualified, Some("nested name specifier"));
+    }
+}

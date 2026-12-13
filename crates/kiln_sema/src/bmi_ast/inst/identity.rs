@@ -1,12 +1,12 @@
 //! Declaration identities for independently parsed translation units.
 
-use kiln_ast::decl::{DeclKind, PayloadClass};
+use kiln_ast::decl::{DeclKind, ParamData, PayloadClass};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{NnsId, RawId, TemplateNameId, TemplateParamListId};
 use kiln_ast::linkage::{LanguageLinkage, Linkage};
 use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeView};
-use kiln_ast::{Ast, DeclId, ExprId};
+use kiln_ast::{Ast, DeclId, ExprId, QualType};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, SourceManager};
 
@@ -23,6 +23,7 @@ const TY_PACK_EXPANSION: u8 = 16;
 const TY_DECLTYPE: u8 = 17;
 const TY_DEPENDENT_NAME: u8 = 18;
 const TY_DEPENDENT_TEMPLATE: u8 = 19;
+const TY_PLACEHOLDER: u8 = 20;
 const ARG_EXPRESSION: u8 = b'E';
 const ARG_TEMPLATE_EXPANSION: u8 = b'X';
 
@@ -582,6 +583,26 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.identity_symbol(name)?;
                 self.args(ast.types.canonical_args(args), depth)?;
             }
+            TypeView::Auto { keyword, deduced, concept, args, pack }
+                if deduced.is_none() || deduced == Some(QualType::DEPENDENT) =>
+            {
+                // Before parsing a function template's body the leaf is
+                // undeduced. The pattern later keeps the same placeholder
+                // with a dependent result. Neither state supplies a type
+                // deduced from the body as part of the template signature.
+                self.out.extend_from_slice(&[TY_PLACEHOLDER, keyword as u8, u8::from(pack)]);
+                self.out.push(u8::from(concept.is_some()));
+                if let Some(concept) = concept {
+                    self.ent(concept, depth + 1)?;
+                    if let Some(args) = args {
+                        self.args(ast.types.canonical_args(args), depth + 1)?;
+                    } else {
+                        put_u32(&mut self.out, 0);
+                    }
+                } else if args.is_some() {
+                    return None;
+                }
+            }
             _ => return None,
         }
         Some(())
@@ -641,13 +662,33 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             ExprKind::ParenExpr => self.identity_expr(exprs.operand(expr), depth + 1)?,
             ExprKind::DeclRefExpr => {
                 let decl = exprs.decl(expr);
+                let node = ast.decls.get(decl);
                 if let Some(p) = ast.template_parm(decl) {
                     self.out.push(0);
                     self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
-                    self.ty(ast.decls.get(decl).ty()?, depth + 1)?;
+                    self.ty(node.ty()?, depth + 1)?;
+                } else if node.kind() == DeclKind::ParmVar {
+                    let p = ast.decls.param(decl)?;
+                    self.out.push(2);
+                    self.identity_parameter(
+                        p.scope_depth(),
+                        p.index.into(),
+                        p.flags & ParamData::PACK != 0,
+                    );
+                    self.ty(node.ty()?, depth + 1)?;
                 } else {
                     self.out.push(1);
                     self.ent(decl, depth + 1)?;
+                }
+            }
+            ExprKind::DependentScopeDeclRefExpr => {
+                let nns = ast.types.canonical_nns(NnsId::from_raw(n.a())?);
+                self.identity_nns(nns, depth + 1)?;
+                self.identity_symbol(ast.dependent_scope_ref_name(expr).as_ident()?)?;
+                let args = ast.templates.expr_targs.get(expr).copied();
+                self.out.push(u8::from(args.is_some()));
+                if let Some(args) = args {
+                    self.args(ast.types.canonical_args(args), depth + 1)?;
                 }
             }
             ExprKind::ConceptSpecializationExpr => {

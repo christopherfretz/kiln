@@ -7,10 +7,10 @@
 28:20-28:23  type  'Rec' -> lib::Rec@13:8 q=28:15 in=app::Alias@28:7 routes=qual(lib@12:11->lib::Rec@13:8)
 29:9-29:12  nns  'lib' -> lib@12:11 in=app::Total@29:20 routes=ord(::->lib@12:11)
 29:14-29:19  type  'Count' -> lib::Count@19:13 q=29:9 in=app::Total@29:20 routes=qual(lib@12:11->lib::Count@19:13)
-31:1-31:4  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::make@31:5
+31:1-31:4  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::make@31:5 routes=ord(app@26:11->app::Rec@27:12)
 31:10-31:13  nns  'lib' -> lib@12:11 in=c@31:21 routes=ord(::->lib@12:11)
 31:15-31:20  type  'Count' -> lib::Count@19:13 q=31:10 in=c@31:21 routes=qual(lib@12:11->lib::Count@19:13)
-32:12-32:15  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=r@32:16
+32:12-32:15  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=r@32:16 routes=ord(app@26:11->app::Rec@27:12)
 32:22-32:25  nns  'lib' -> lib@12:11 in=app::later@32:6 routes=ord(::->lib@12:11)
 32:27-32:32  type  'Count' -> lib::Count@19:13 q=32:22 in=app::later@32:6 routes=qual(lib@12:11->lib::Count@19:13)
 33:1-33:6  type  'Total' -> app::Total@29:20 in=app::sum@33:7
@@ -18,30 +18,30 @@
 34:10-34:13  nns  'lib' -> lib@12:11 in=app::e@34:20 routes=ord(::->lib@12:11)
 34:15-34:18  type  'Rec' -> lib::Rec@13:8 q=34:10 in=app::e@34:20 routes=qual(lib@12:11->lib::Rec@13:8)
 34:24-34:25  expr  'a' -> a@33:18 in=app::e@34:20
-35:3-35:6  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::p@35:8
-35:16-35:19  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::p@35:8
+35:3-35:6  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::p@35:8 routes=ord(app@26:11->app::Rec@27:12)
+35:16-35:19  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::p@35:8 routes=ord(app@26:11->app::Rec@27:12)
 35:20-35:21  expr  'k' -> k@33:25 in=app::p@35:8
 35:12-35:15  operator  'new' -> operator new@? in=app::p@35:8 how=qualified
-36:9-36:12  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::q@36:14
-36:36-36:39  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::q@36:14
+36:9-36:12  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::q@36:14 routes=ord(app@26:11->app::Rec@27:12)
+36:36-36:39  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::q@36:14 routes=ord(app@26:11->app::Rec@27:12)
 36:43-36:44  expr  'p' -> app::p@35:8 in=app::q@36:14
 37:35-37:36  expr  'p' -> app::p@35:8 in=app::x@37:8
-37:57-37:60  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::x@37:8
+37:57-37:60  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::x@37:8 routes=ord(app@26:11->app::Rec@27:12)
 37:64-37:65  expr  'q' -> app::q@36:14 in=app::x@37:8
 37:63-37:64  operator  '&' -> (builtin) in=app::x@37:8 how=builtin adl-ns=lib@12:11 adl-cls=lib::Rec@13:8 adl-bring=lib@12:11<-lib::Rec@13:8 routes=none search=operator&:member+unqualified+adl()
 37:68-37:69  member  'n' -> lib::Rec::n@14:7 in=app::x@37:8
 38:3-38:4  expr  'x' -> app::x@37:8 in=app::sum@33:7
-38:15-38:18  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::sum@33:7
+38:15-38:18  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::sum@33:7 routes=ord(app@26:11->app::Rec@27:12)
 38:30-38:33  nns  'lib' -> lib@12:11 in=app::sum@33:7 routes=ord(::->lib@12:11)
 38:35-38:38  type  'Err' -> lib::Err@17:8 q=38:30 in=app::sum@33:7 routes=qual(lib@12:11->lib::Err@17:8)
-38:51-38:54  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::sum@33:7
+38:51-38:54  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::sum@33:7 routes=ord(app@26:11->app::Rec@27:12)
 38:64-38:69  type  'Total' -> app::Total@29:20 in=app::sum@33:7
-39:12-39:15  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::y@39:21
+39:12-39:15  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::y@39:21 routes=ord(app@26:11->app::Rec@27:12)
 39:18-39:19  member  'n' -> lib::Rec::n@14:7 in=app::y@39:21
 39:25-39:26  expr  'q' -> app::q@36:14 in=app::y@39:21
 39:27-39:39  member  'operator int' -> lib::Rec::operator int@15:3 in=app::y@39:21
 40:3-40:6  nns  'lib' -> lib@12:11 in=app::b@40:17 routes=ord(::->lib@12:11)
-40:12-40:15  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::b@40:17
+40:12-40:15  type  'Rec' -> lib::Rec@13:8 found=app::Rec@27:12 in=app::b@40:17 routes=ord(app@26:11->app::Rec@27:12)
 40:8-40:11  template  'Box' -> lib::Box@20:27 q=40:3 in=app::b@40:17 routes=qual(lib@12:11->lib::Box@20:27)
 40:20-40:21  expr  'e' -> app::e@34:20 in=app::b@40:17
 41:10-41:11  expr  'p' -> app::p@35:8 in=app::sum@33:7
