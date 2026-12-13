@@ -313,3 +313,5 @@ mod wp5160;
 mod wp5169;
 #[path = "ns_requal_in_place/wp5172.rs"]
 mod wp5172;
+#[path = "ns_requal_in_place/wp5191.rs"]
+mod wp5191;

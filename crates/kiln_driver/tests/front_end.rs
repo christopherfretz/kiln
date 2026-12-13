@@ -3516,3 +3516,203 @@ fn decl_order_forced_include_precedes_main_file() {
     .unwrap();
     assert_eq!(res.errors, 0, "{:?}", res.first_error);
 }
+
+/// WP-5181: `probe_skipped` logs each probed skipped-group `HeaderName` lookup
+/// (quoted, angled, `#include_next`) in `LookupLog` without opening target
+/// files, at both compat 19 and compat 22:
+/// - Creating or removing a skipped target (or shadowing it in an earlier `-I`
+///   directory) changes the `LookupLog` digest and `first_difference`.
+/// - Creating or removing an unrelated file (or adding a shadowed target in a
+///   lower-precedence `-I` directory) leaves the `LookupLog` digest unchanged.
+/// - A target found without being opened stays out of content inputs
+///   (`!is_loaded`, `FileOrigin::Identified`, `original_bytes().is_none()`,
+///   `!was_entered`, absent from `fe.consulted`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5181_probe_skipped_lookup_log_digest_and_content_inputs() {
+    #[derive(Debug)]
+    struct SkippedTargetInfo {
+        name: String,
+        is_loaded: bool,
+        origin: FileOrigin,
+        has_bytes: bool,
+        entered: bool,
+    }
+
+    let digest = |log: &LookupLog| -> u64 {
+        let mut w = kiln_snap::Writer::new();
+        w.put(log);
+        kiln_pp::bmi::checksum(&w.into_bytes())
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let s = Scratch::new(&format!("wp5181-{compat}"));
+        let d1 = s.path("d1");
+        let d2 = s.path("d2");
+        let d3 = s.path("d3");
+        for dir in [&d1, &d2, &d3] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        s.write(
+            "d1/chain.h",
+            b"#if 0\n#include_next \"chain.h\"\n#endif\ninline int from_chain() { return 1; }\n",
+        );
+        let main = s.write(
+            "main.cpp",
+            b"#include \"chain.h\"\n#if 0\n#include \"x.h\"\n#include <y.h>\n#endif\nint v = from_chain();\n",
+        );
+        let cl =
+            argv(&[compat, "-std=c++20", "-I", &d1, "-I", &d2, "-I", &d3, "-fsyntax-only", &main]);
+
+        let run_once = |resolve_skipped: bool| {
+            let mut o = quiet();
+            o.record_lookups = true;
+            o.pp_record = true;
+            o.pp_record_resolve_skipped = resolve_skipped;
+            let r = run_front_end("kiln++", &cl, o, |fe| {
+                let log = fe.lookups.expect("lookup log").clone();
+                let rec = fe.pp.record().expect("pp record");
+                let skipped: Vec<(String, Option<SkippedTargetInfo>)> = rec
+                    .skipped_inclusions()
+                    .iter()
+                    .map(|row| {
+                        let info = row.resolved_file().map(|fid| SkippedTargetInfo {
+                            name: fe.sm.file_name(fid).to_owned(),
+                            is_loaded: fe.sm.is_loaded(fid),
+                            origin: fe.sm.file_origin(fid),
+                            has_bytes: fe.sm.original_bytes(fid).is_some(),
+                            entered: fe.pp.was_entered(fid),
+                        });
+                        (row.written.to_string(), info)
+                    })
+                    .collect();
+                let consulted_paths: Vec<String> =
+                    fe.consulted.iter().map(|c| c.path.clone()).collect();
+                let loaded_names: Vec<String> = fe
+                    .sm
+                    .file_ids()
+                    .filter(|&fid| fe.sm.is_loaded(fid))
+                    .map(|fid| fe.sm.file_name(fid).to_owned())
+                    .collect();
+                (log, skipped, consulted_paths, loaded_names)
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+            r.value.expect("front end result")
+        };
+
+        // 0. Opt-in OFF records zero skipped lookups.
+        let (log_off, skipped_off, _, _) = run_once(false);
+        assert!(skipped_off.iter().all(|(_, info)| info.is_none()));
+        assert!(!log_off.lookups.iter().any(|l| l.name == "x.h" || l.name == "y.h"));
+
+        // 1. Baseline: `x.h`, `y.h`, and next `chain.h` are all missing.
+        let (log0, skipped0, consulted0, loaded0) = run_once(true);
+        let hash_base = digest(&log0);
+        assert!(skipped0.iter().all(|(_, info)| info.is_none()), "{compat}: {skipped0:?}");
+        assert!(consulted0.is_empty(), "{compat}: {consulted0:?}");
+        assert!(log0.lookups.iter().any(|l| {
+            l.name == "x.h"
+                && l.form == LookupForm::Include
+                && !l.angled
+                && l.found == Found::Missing
+        }));
+        assert!(log0.lookups.iter().any(|l| {
+            l.name == "y.h"
+                && l.form == LookupForm::Include
+                && l.angled
+                && l.found == Found::Missing
+        }));
+        assert!(log0.lookups.iter().any(|l| {
+            l.name == "chain.h" && l.form == LookupForm::Next && l.found == Found::Missing
+        }));
+
+        // 2. Creating and removing an unrelated file does NOT change the LookupLog digest.
+        let unrelated = s.write("d1/unrelated.h", b"int u;\n");
+        let (log_unrel_add, _, _, _) = run_once(true);
+        assert_eq!(digest(&log_unrel_add), hash_base, "{compat}: unrelated create changed digest");
+        assert_eq!(log0.first_difference(&log_unrel_add), None);
+        std::fs::remove_file(&unrelated).unwrap();
+        let (log_unrel_rm, _, _, _) = run_once(true);
+        assert_eq!(digest(&log_unrel_rm), hash_base, "{compat}: unrelated remove changed digest");
+        assert_eq!(log0.first_difference(&log_unrel_rm), None);
+
+        // 3. Creating skipped targets in `d3` changes the LookupLog digest, while
+        //    keeping every unopened target out of content inputs!
+        let d3_x = s.write("d3/x.h", b"#error MUST_NOT_OPEN_X\n");
+        let (log_x, skipped_x, consulted_x, loaded_x) = run_once(true);
+        let hash_x = digest(&log_x);
+        assert_ne!(hash_x, hash_base, "{compat}: creating x.h must change LookupLog digest");
+        assert!(log0.first_difference(&log_x).is_some());
+        assert!(consulted_x.is_empty(), "{compat}: skipped x.h leaked into consulted");
+        assert_eq!(loaded_x, loaded0, "{compat}: skipped x.h must not enter loaded content inputs");
+        let (_, x_info) = skipped_x.iter().find(|(w, _)| w == "\"x.h\"").expect("x.h row");
+        let x_info = x_info.as_ref().expect("x.h resolved");
+        assert!(x_info.name.ends_with("d3/x.h"), "{}", x_info.name);
+        assert!(!x_info.is_loaded, "{compat}: x.h must not be loaded");
+        assert_eq!(x_info.origin, FileOrigin::Identified);
+        assert!(!x_info.has_bytes, "{compat}: x.h must have zero original bytes");
+        assert!(!x_info.entered, "{compat}: x.h must not be entered");
+
+        // Also test angled `<y.h>` and `#include_next "chain.h"` appearing in `d3`.
+        let d3_y = s.write("d3/y.h", b"#error MUST_NOT_OPEN_Y\n");
+        let d3_chain = s.write("d3/chain.h", b"#error MUST_NOT_OPEN_CHAIN\n");
+        let (log_all_d3, skipped_d3, consulted_d3, loaded_d3) = run_once(true);
+        let hash_all_d3 = digest(&log_all_d3);
+        assert_ne!(
+            hash_all_d3, hash_x,
+            "{compat}: creating <y.h> / next chain.h must change digest"
+        );
+        assert!(consulted_d3.is_empty());
+        assert_eq!(
+            loaded_d3, loaded0,
+            "{compat}: unopened skipped targets must stay out of loaded"
+        );
+        for (w, info) in &skipped_d3 {
+            let info = info.as_ref().unwrap_or_else(|| panic!("{compat}: {w} should resolve"));
+            assert!(
+                !info.is_loaded
+                    && !info.has_bytes
+                    && !info.entered
+                    && info.origin == FileOrigin::Identified
+            );
+        }
+
+        // 4. Higher-precedence `d2` adding shadowing `x.h` and `chain.h` changes the digest.
+        let d2_x = s.write("d2/x.h", b"#error SHADOW_X\n");
+        let (log_shadow_x, _, _, loaded_shadow_x) = run_once(true);
+        let hash_shadow_x = digest(&log_shadow_x);
+        assert_ne!(hash_shadow_x, hash_all_d3, "{compat}: shadowing x.h in d2 must change digest");
+        assert_eq!(loaded_shadow_x, loaded0);
+
+        let d2_chain = s.write("d2/chain.h", b"#error SHADOW_CHAIN\n");
+        let (log_shadow_chain, _, _, _) = run_once(true);
+        let hash_shadow_chain = digest(&log_shadow_chain);
+        assert_ne!(
+            hash_shadow_chain, hash_shadow_x,
+            "{compat}: shadowing #include_next chain.h in d2 must change digest"
+        );
+
+        // 5. Removing lower-precedence `d3/x.h` behind winning `d2/x.h` does NOT change digest.
+        std::fs::remove_file(&d3_x).unwrap();
+        let (log_rm_shadowed, _, _, _) = run_once(true);
+        assert_eq!(
+            digest(&log_rm_shadowed),
+            hash_shadow_chain,
+            "{compat}: removing shadowed d3/x.h behind d2/x.h must not change digest"
+        );
+
+        // 6. Removing winning targets restores the original baseline digest.
+        std::fs::remove_file(&d2_x).unwrap();
+        std::fs::remove_file(&d2_chain).unwrap();
+        std::fs::remove_file(&d3_y).unwrap();
+        std::fs::remove_file(&d3_chain).unwrap();
+        let (log_back, _, _, _) = run_once(true);
+        assert_eq!(
+            digest(&log_back),
+            hash_base,
+            "{compat}: removing all targets must restore digest"
+        );
+        assert_eq!(log0.first_difference(&log_back), None);
+    }
+}
