@@ -3614,17 +3614,25 @@ unit's language standard (WP-5200):
   `QualifierGlues`.
 - **Adding a leading `::` after a punctuator** refuses with `QualifierGlues`
   after `>`, `>>`, `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
-  `)` unless the parser recorded that file-spelled `)` as the close of a
-  C-style cast's type-id and the name begins its operand ([expr.cast]; other
-  closing parentheses, including those in `decltype` specifiers and named and
-  functional casts, keep `QualifierGlues`), and `]` (including digraph `:>`)
-  unless the preceding file tokens prove a macro-free C++11 attribute-specifier
-  (`[[...]]`, primary brackets only, balanced, not preceded by `...`) or array
-  `delete[]` (other `]`/`:>`, including C++26 pack-index-specifiers
-  `Ts...[0]::` and `Ts...[arr[0]]::`, keep `QualifierGlues`). Without
-  separating whitespace, `:`, `[:`, `%` (when digraphs are enabled, since `%::`
-  lexes as `%:` + `:`), and `<` before C++11 (when digraphs are enabled, since
-  `<::` lexes as `<:` + `:`) also refuse with `QualifierGlues`.
+  `)` unless the parser recorded that file-spelled `)` as closing a non-gluing
+  construct (WP-5204) with no macro invocation owning `)` or intervening before
+  the name — specifically: an `if`/`if constexpr`, `switch`, `while`, `for`, or
+  range-based `for` header ([stmt.select], [stmt.iter]), a placement-`new`
+  argument list ([expr.new]), a C-style cast's type-id ([expr.cast]), a
+  `requires`-clause ([temp.pre]), an `alignas(...)`/`_Alignas(...)` specifier
+  ([dcl.align]), or the outer close of a GNU `__attribute__((...))` specifier
+  (all other closing parentheses — including `decltype(...)`, `decltype(auto)`,
+  GNU `typeof(...)`/`__typeof__(...)`, builtin type-transform traits,
+  macro-produced or macro-intervening `)`, replacement-list `)`, `sizeof(...)`,
+  and named or functional casts — keep `QualifierGlues`), and `]` (including
+  digraph `:>`) unless the preceding file tokens prove a macro-free C++11
+  attribute-specifier (`[[...]]`, primary brackets only, balanced, not preceded
+  by `...`) or array `delete[]` (other `]`/`:>`, including C++26
+  pack-index-specifiers `Ts...[0]::` and `Ts...[arr[0]]::`, keep
+  `QualifierGlues`). Without separating whitespace, `:`, `[:`, `%` (when
+  digraphs are enabled, since `%::` lexes as `%:` + `:`), and `<` before C++11
+  (when digraphs are enabled, since `<::` lexes as `<:` + `:`) also refuse with
+  `QualifierGlues`.
 - **Adding a leading `::` after an identifier or keyword** admits only C++
   alternative operator tokens (`and`, `or`, `not`, `bitand`, `bitor`, `xor`,
   `compl`, `and_eq`, `or_eq`, `xor_eq`, `not_eq`; [lex.digraph]/2) and keywords
@@ -3664,7 +3672,8 @@ unit's language standard (WP-5200):
   boundary; missing macro history gives `NoEvidence`. An object-like macro
   spelled as a non-keyword identifier (`#define KW friend`) is refused as a
   non-keyword identifier, and a function-like macro invocation ends in `)` and
-  is refused unless it is a file-spelled C-style cast close.
+  is refused because its `)` belongs to the invocation rather than a
+  file-spelled parsed non-gluing close.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It

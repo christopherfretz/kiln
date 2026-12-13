@@ -170,13 +170,13 @@ int main() {
                 respell_admissible(&session, decl, 1, target, true),
                 Err(RequalReason::QualifierGlues)
             );
+            // WP-5204: the `)` before `n::hit()` closes each `if` condition,
+            // so adding leading `::` certifies and compiles cleanly.
             for (at, _) in src.match_indices(") n::hit()") {
                 let call = row(fe, at + ") n::".len(), RefRole::Expr);
-                assert_eq!(
-                    respell_admissible(&session, call, 1, target, true),
-                    Err(RequalReason::QualifierGlues),
-                    "c{compat}, call at {at}"
-                );
+                let path = respell_admissible(&session, call, 1, target, true)
+                    .unwrap_or_else(|r| panic!("c{compat}, call at {at}: {r:?}"));
+                assert_eq!(spell(ast, &path, true), "::n::", "c{compat}, call at {at}");
             }
             let cast = row(fe, src.rfind("n::number").unwrap() + "n::".len(), RefRole::Expr);
             assert_eq!(
@@ -185,6 +185,8 @@ int main() {
             );
         });
         clang(&path, compat, true);
+        let ok_if = src.replace(") n::hit()", ") ::n::hit()");
+        clang(&scratch.write("rooted-if.cpp", &ok_if), compat, true);
         let bad = src.replace("}) n::make", "}) ::n::make");
         clang(&scratch.write("glued-decltype.cpp", &bad), compat, false);
     }

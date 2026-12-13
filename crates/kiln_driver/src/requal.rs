@@ -2882,11 +2882,7 @@ fn check_root_boundary(
     let prev = prev.ok_or(R::NoEvidence)?;
     if adding
         && prev.kind == TokKind::Punct(Punct::RParen)
-        && session
-            .cast_operand_boundaries
-            .get_or_init(|| cast_operand_boundaries(session.ast))
-            .binary_search(&(prev.span.lo, start))
-            .is_ok()
+        && rparen_boundary_admissible(session, prev, start)?
     {
         return Ok(());
     }
@@ -2897,6 +2893,33 @@ fn check_root_boundary(
         return Ok(());
     }
     check_boundary_token(session, Some(prev), separated, adding, false, Some(edit_at))
+}
+
+/// Proves from the parse whether a file-spelled `)` closes a construct after
+/// which an added leading `::` cannot glue (`if`/`switch`/`while`/`for`/
+/// range-`for` headers, placement-`new` argument lists, C-style cast type-ids,
+/// `requires`-clauses, `alignas(...)`, and GNU `__attribute__((...))`), with
+/// no macro invocation owning `)` or intervening before `start` (WP-5204).
+fn rparen_boundary_admissible(
+    session: &RequalSession<'_, '_>,
+    prev: Token,
+    start: Loc,
+) -> Result<bool, RequalReason> {
+    if !prev.span.lo.is_file() {
+        return Ok(false);
+    }
+    let source = session.source_index()?;
+    if source.macro_position(prev.span.lo) != source.macro_position(start) {
+        return Ok(false);
+    }
+    if session.ast.non_gluing_rparens.contains(&prev.span.lo) {
+        return Ok(true);
+    }
+    Ok(session
+        .cast_operand_boundaries
+        .get_or_init(|| cast_operand_boundaries(session.ast))
+        .binary_search(&(prev.span.lo, start))
+        .is_ok())
 }
 
 /// Proves from the file's cached boundary token stream whether a preceding `]`
@@ -3050,6 +3073,13 @@ pub(super) fn check_boundary_token(
         };
     }
     match prev.kind {
+        TokKind::Punct(Punct::RParen)
+            if landing
+                && prev.span.lo.is_file()
+                && session.ast.non_gluing_rparens.contains(&prev.span.lo) =>
+        {
+            Ok(())
+        }
         TokKind::Punct(punct) => check_root_punct(punct, opts, separated || landing),
         TokKind::Identifier(word) => {
             check_root_identifier(session, prev, word, opts, landing, edit_at)
