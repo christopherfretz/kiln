@@ -1883,7 +1883,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                                 let e = if rw.get(k) == Some(&true) {
                                     let x = self.sema.act_pack_expansion(e, loc);
                                     if self.record_copy_origins && x != expr {
-                                        self.sema.ast.exprs.record_copy_origin(x, expr);
+                                        self.sema.ast.record_copy_origin(x, expr);
                                     }
                                     x
                                 } else {
@@ -1896,7 +1896,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                     Expansion::Unexpanded(e) => {
                         let x = self.sema.act_pack_expansion(e, loc);
                         if self.record_copy_origins && x != expr {
-                            self.sema.ast.exprs.record_copy_origin(x, expr);
+                            self.sema.ast.record_copy_origin(x, expr);
                         }
                         vec![self.sema.ast.builder().template_arg_expr(x)]
                     }

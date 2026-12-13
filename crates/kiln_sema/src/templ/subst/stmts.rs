@@ -458,7 +458,9 @@ impl Substituter<'_, '_, '_> {
                 self.sema.act_on_start_loop();
                 let r = (|| {
                     let (var, c) = self.condition(l.cond_var, l.cond, loc)?;
+                    let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                     let c = self.sema.act_on_condition_at(c.ok_or(SubstFail)?, loc);
+                    self.stamp_stmt_expr(c, l.cond, before);
                     let body = l.body.map(|b| self.sub_stmt(b));
                     let body = body.unwrap_or_else(|| self.sema.act_on_null_stmt(loc));
                     Ok((var, c, body))
@@ -477,7 +479,10 @@ impl Substituter<'_, '_, '_> {
                     let body = l.body.map(|b| self.sub_stmt(b));
                     let body = body.unwrap_or_else(|| self.sema.act_on_null_stmt(loc));
                     let c = self.expr(l.cond.ok_or(SubstFail)?)?;
-                    Ok((body, self.sema.act_on_condition_at(c, loc)))
+                    let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                    let c = self.sema.act_on_condition_at(c, loc);
+                    self.stamp_stmt_expr(c, l.cond, before);
+                    Ok((body, c))
                 })();
                 self.sema.act_on_end_loop();
                 let (body, c) = r?;
@@ -491,7 +496,12 @@ impl Substituter<'_, '_, '_> {
                 self.sema.act_on_start_loop();
                 let r = (|| {
                     let (var, c) = self.condition(l.cond_var, l.cond, loc)?;
-                    let c = c.map(|c| self.sema.act_on_condition_at(c, loc));
+                    let c = c.map(|c| {
+                        let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                        let c = self.sema.act_on_condition_at(c, loc);
+                        self.stamp_stmt_expr(c, l.cond, before);
+                        c
+                    });
                     let inc = self.recovering_expr(l.inc, loc)?;
                     let body = l.body.map(|b| self.sub_stmt(b));
                     let body = body.unwrap_or_else(|| self.sema.act_on_null_stmt(loc));
@@ -509,7 +519,9 @@ impl Substituter<'_, '_, '_> {
                 let r = (|| {
                     let init = self.opt_stmt(sw.init);
                     let (var, c) = self.condition(sw.cond_var, Some(sw.cond), loc)?;
+                    let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                     let c = self.sema.act_on_start_switch(c.ok_or(SubstFail)?, loc);
+                    self.stamp_stmt_expr(c, Some(sw.cond), before);
                     let body = self.sub_stmt(sw.body);
                     Ok(self.sema.act_on_finish_switch(init, var, c, body, loc))
                 })();
@@ -519,13 +531,18 @@ impl Substituter<'_, '_, '_> {
             StmtKind::CaseStmt => {
                 let c = *self.sema.ast.stmts.case_data(s);
                 let v = self.constant_operand(c.lhs)?;
-                let (v, rhs) = match c.rhs {
-                    Some(hi) => {
-                        let hi = self.constant_operand(hi)?;
-                        let (v, hi) = self.sema.act_on_case_range(v, hi, loc);
-                        (v, Some(hi))
-                    }
-                    None => (self.sema.act_on_case_value(v, loc), None),
+                let (v, rhs) = if let Some(hi) = c.rhs {
+                    let hi = self.constant_operand(hi)?;
+                    let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                    let (v, hi) = self.sema.act_on_case_range(v, hi, loc);
+                    self.stamp_stmt_expr(v, Some(c.lhs), before);
+                    self.stamp_stmt_expr(hi, c.rhs, before);
+                    (v, Some(hi))
+                } else {
+                    let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+                    let v = self.sema.act_on_case_value(v, loc);
+                    self.stamp_stmt_expr(v, Some(c.lhs), before);
+                    (v, None)
                 };
                 let sub = self.stmt(c.sub);
                 Ok(self.sema.act_on_case(v, rhs, sub, loc))

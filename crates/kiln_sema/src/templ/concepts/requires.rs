@@ -530,7 +530,7 @@ impl Substituter<'_, '_, '_> {
                     {
                         let t = self.sema.builder().bool_literal(QualType::BOOL, true, loc);
                         if self.record_copy_origins {
-                            self.sema.ast.exprs.record_copy_origin(t, e);
+                            self.sema.ast.record_copy_origin(t, e);
                         }
                         return Some(Requirement::Nested(t));
                     }

@@ -5269,11 +5269,15 @@ struct ExprNode {        // 20 bytes
   is recorded in `ColdExprData::copy_origin` (`ColdMap<ExprId, ExprId>`)
   pointing directly to its root original expression in the pattern friend
   (collapsing transitive chains across nested class templates and ignoring
-  self-edges; never pointing to another declaration's operand). Non-dependent
+  self-edges; never pointing to another declaration's operand; recorded via
+  `Ast::record_copy_origin`). Non-dependent
   operands and friend function template head/trailing `requires`-clauses are
-  not materialized (shared by `ExprId`, `copy_origin == None`), and fallback
+  not materialized (shared by `ExprId`, `copy_origin == None`), fallback
   `PendingFriendCmp` scratch comparisons roll back via `try_rollback_exprs`
-  when unretained. Clients inspect copy provenance via:
+  when unretained, and discarded transient callee shells replaced during
+  overload resolution have their `copy_origin` cleared so unreachable
+  expressions never retain friend-copy entries. Clients inspect copy provenance
+  via:
 
   - `Ast::copy_origin(&self, expr: ExprId) -> Option<ExprId>`;
   - `Ast::reachable_expr_entries(&self) -> Vec<ReachableExpr>` and
@@ -20054,17 +20058,27 @@ declaration without consulting location spans:
      copies** pointing to the pattern friend's root original.
   5. *Node-level counterpart precision*: rebuilt subexpressions that have
      their own written counterpart in the pattern (resolved call callees in
-     `CallExpr`/`CXXMemberCallExpr`/`CXXOperatorCallExpr`, rebuilt
-     `InitListExpr` operands inside `CXXUnresolvedConstructExpr`,
-     functional/list casts, compound literals, braced call arguments,
-     list-assignments, `co_yield`, and `new`, and rebuilt
-     `CXXParenListInitExpr` operands) point directly to their counterpart
-     pattern expression rather than the enclosing parent. Genuinely
+     `CallExpr`/`CXXMemberCallExpr`/`CXXOperatorCallExpr` when the callee
+     replaces a dependent lookup/member or names the same entity or an
+     instantiation of it, rebuilt `InitListExpr` operands inside
+     `CXXUnresolvedConstructExpr`, functional/list casts, compound literals,
+     braced call arguments, list-assignments, `co_yield`, `new`, and local
+     variable initializers, and rebuilt `CXXParenListInitExpr` operands along
+     with their synthesized conversion wrappers) point directly to their
+     counterpart pattern expression rather than the enclosing parent. A
+     synthesized `operator()` callee built when a `CallExpr` on a function
+     object (such as a customization-point object) rewrites to a
+     `CXXOperatorCallExpr` is never mapped onto the object's `DeclRefExpr`;
+     instead it falls back to the enclosing pattern `CallExpr`. Genuinely
      synthesized implicit wrappers with no written counterpart
      (`ImplicitCastExpr`, `ConstantExpr`, `MaterializeTemporaryExpr`,
      `CXXBindTemporaryExpr`, `ExprWithCleanups`) inherit the wrapped
      operand's `copy_origin` when present, falling back to the enclosing
-     substituted expression's `copy_origin`.
+     substituted expression's `copy_origin`. Discarded transient callee shells
+     replaced by overload resolution (`UnresolvedLookupExpr`,
+     `UnresolvedMemberExpr`, member-overload `MemberExpr`, or explicit-object
+     `DeclRefExpr`) have their `copy_origin` cleared so no unreachable node
+     retains a friend-copy entry.
 
 Sema matches friends from the row (spec/sema-class.md §2.4): a
 specialization's name, arguments, found templates and location; a

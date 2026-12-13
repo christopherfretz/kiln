@@ -573,6 +573,7 @@ impl Substituter<'_, '_, '_> {
         };
         let reads = self.sema.begin_written_var_init_reads(Some(v));
         let claimant = self.sema.enter_written_tl_claimant(v);
+        let init_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
         let i = self.initializer(init, style);
         self.sema.written_tl_claimant = claimant;
         let depth = self.sema.inst.stack.len();
@@ -588,6 +589,27 @@ impl Substituter<'_, '_, '_> {
                 None => s.act_on_uninit(v),
             });
             self.sema.written_tl_claimant = claimant;
+            if let Some(before) = init_before
+                && let Some(built) = self.sema.ast.decls.var(v).and_then(|x| x.init)
+            {
+                let pat = self.without_cleanups(init);
+                match self.sema.ast.exprs.get(pat).kind() {
+                    kiln_ast::expr::ExprKind::InitListExpr => {
+                        self.stamp_rebuilt_init_list(built, pat, before);
+                    }
+                    kiln_ast::expr::ExprKind::ParenListExpr
+                    | kiln_ast::expr::ExprKind::CXXParenListInitExpr => {
+                        self.stamp_rebuilt_paren_list(built, pat, before);
+                    }
+                    _ => {}
+                }
+                if built != init
+                    && built.index() as usize > before
+                    && self.sema.ast.exprs.copy_origin(built).is_none()
+                {
+                    self.record_expr_copy_origin(built, init, before);
+                }
+            }
             self.sema.end_var_init_reads(reads, v);
             if let Some(ks) = var_init_key_scope {
                 let concrete = self.sema.ast.decls.var(v).and_then(|x| x.init);

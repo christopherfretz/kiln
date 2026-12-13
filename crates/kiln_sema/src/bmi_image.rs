@@ -7822,7 +7822,7 @@ impl Sema<'_, '_> {
             };
             if let (Some(copy_e), Some(orig_e)) = (resolve(self, copy_loc), resolve(self, orig_loc))
             {
-                self.ast.exprs.record_copy_origin(copy_e, orig_e);
+                self.ast.record_copy_origin(copy_e, orig_e);
             }
         }
         // A section initializer instantiated while the records were read

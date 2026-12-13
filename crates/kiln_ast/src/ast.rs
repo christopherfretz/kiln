@@ -3371,6 +3371,20 @@ impl Ast {
     pub fn copy_origin(&self, expr: ExprId) -> Option<ExprId> {
         self.exprs.copy_origin(expr)
     }
+
+    /// Records `origin` (collapsed to its root original) as the friend-copy
+    /// origin of `copy` (spec/ast.md §5.1, §23.4.2; WP-5216).
+    #[inline]
+    pub fn record_copy_origin(&mut self, copy: ExprId, origin: ExprId) {
+        self.exprs.record_copy_origin(copy, origin);
+    }
+
+    /// Clears any recorded friend-copy origin on `expr` (e.g. for a transient
+    /// callee shell replaced during overload resolution; WP-5216).
+    #[inline]
+    pub fn clear_copy_origin(&mut self, expr: ExprId) {
+        let _ = self.exprs.cold.copy_origin.remove(expr);
+    }
 }
 
 /// While alive, the debug-only trait read-set audit (spec/ast.md

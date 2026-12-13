@@ -172,7 +172,7 @@ impl Substituter<'_, '_, '_> {
     /// to `orig` otherwise so `copy_origin` always points to the pattern
     /// friend's own written expression.
     pub(crate) fn record_expr_copy_origin(&mut self, root: ExprId, orig: ExprId, before: usize) {
-        self.sema.ast.exprs.record_copy_origin(root, orig);
+        self.sema.ast.record_copy_origin(root, orig);
         let mut stack = Vec::new();
         self.sema.ast.exprs.children_into(root, &self.sema.ast.lists, &mut stack);
         if self.sema.ast.exprs.get(root).kind() == ExprKind::InitListExpr
@@ -188,7 +188,7 @@ impl Substituter<'_, '_, '_> {
                 continue;
             }
             let target = self.wrapper_inner_origin(k).unwrap_or(orig);
-            self.sema.ast.exprs.record_copy_origin(k, target);
+            self.sema.ast.record_copy_origin(k, target);
             self.sema.ast.exprs.children_into(k, &self.sema.ast.lists, &mut stack);
             if self.sema.ast.exprs.get(k).kind() == ExprKind::InitListExpr
                 && let Some(syn) = self.sema.ast.exprs.syntactic_list(k)
@@ -198,13 +198,79 @@ impl Substituter<'_, '_, '_> {
         }
     }
 
+    /// True if `cur_r` (resolved callee of a rebuilt call `rk`) directly
+    /// replaces `cur_p` (callee of pattern call `pat_root_kind`), rather than
+    /// naming a synthesized operator callee on a function object (WP-5216).
+    fn callee_replaces_pattern(
+        &self,
+        pat_root_kind: ExprKind,
+        rk: ExprKind,
+        cur_r: ExprId,
+        cur_p: ExprId,
+    ) -> bool {
+        if rk == ExprKind::CXXOperatorCallExpr && pat_root_kind != ExprKind::CXXOperatorCallExpr {
+            // A written `CallExpr` rebuilt as a `CXXOperatorCallExpr` calls a
+            // synthesized `operator()` (or surrogate) while the written callee
+            // stays attached as arg 0; never map `operator()` onto the object.
+            return false;
+        }
+        let ex = &self.sema.ast.exprs;
+        let ck = ex.get(cur_r).kind();
+        let pk = ex.get(cur_p).kind();
+        if matches!(
+            pk,
+            ExprKind::UnresolvedLookupExpr
+                | ExprKind::DependentScopeDeclRefExpr
+                | ExprKind::CXXDependentScopeMemberExpr
+                | ExprKind::UnresolvedMemberExpr
+        ) {
+            return true;
+        }
+        if matches!(
+            (ck, pk),
+            (ExprKind::DeclRefExpr, ExprKind::DeclRefExpr)
+                | (ExprKind::MemberExpr, ExprKind::MemberExpr)
+        ) {
+            return same_or_instantiated_from(&self.sema.ast, ex.decl(cur_r), ex.decl(cur_p));
+        }
+        false
+    }
+
+    /// True if `needle` is attached to `root` (as `cur_r` or through wrapper
+    /// chains on any direct child of `root`).
+    fn expr_attached_to_call(&self, root: ExprId, cur_r: ExprId, needle: ExprId) -> bool {
+        if needle == cur_r {
+            return true;
+        }
+        let ex = &self.sema.ast.exprs;
+        let mut kids = Vec::new();
+        ex.children_into(root, &self.sema.ast.lists, &mut kids);
+        while let Some(k) = kids.pop() {
+            if k == needle {
+                return true;
+            }
+            match ex.get(k).kind() {
+                ExprKind::ImplicitCastExpr
+                | ExprKind::ParenExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ExprWithCleanups => kids.push(ex.operand(k)),
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Stamps a newly resolved callee expression built inside `act_on_call` /
     /// `rebuild_explicit_object_call` (`id > before` with no `copy_origin`
     /// yet) with its counterpart in `pat_callee`, so the enclosing `CallExpr`
-    /// does not overwrite the callee's origin (WP-5216).
+    /// does not overwrite the callee's origin, and clears `copy_origin` from
+    /// any discarded transient callee shell replaced by overload resolution
+    /// (WP-5216).
     fn stamp_rebuilt_call_callee(
         &mut self,
         root: ExprId,
+        pat_root_kind: ExprKind,
         transient_callee: Option<ExprId>,
         pat_callee: ExprId,
         before: usize,
@@ -218,6 +284,7 @@ impl Substituter<'_, '_, '_> {
         }
         let mut cur_r = self.sema.ast.exprs.callee(root);
         let mut cur_p = pat_callee;
+        let mut paren_pairs: Vec<(ExprId, ExprId)> = Vec::new();
         loop {
             let ck = self.sema.ast.exprs.get(cur_r).kind();
             if ck == ExprKind::ImplicitCastExpr {
@@ -230,11 +297,7 @@ impl Substituter<'_, '_, '_> {
                 continue;
             }
             if ck == ExprKind::ParenExpr && pk == ExprKind::ParenExpr {
-                if cur_r.index() as usize > before
-                    && self.sema.ast.exprs.copy_origin(cur_r).is_none()
-                {
-                    self.sema.ast.exprs.record_copy_origin(cur_r, cur_p);
-                }
+                paren_pairs.push((cur_r, cur_p));
                 cur_r = self.sema.ast.exprs.operand(cur_r);
                 cur_p = self.sema.ast.exprs.operand(cur_p);
                 continue;
@@ -249,22 +312,49 @@ impl Substituter<'_, '_, '_> {
             }
             break;
         }
-        if cur_r.index() as usize > before && self.sema.ast.exprs.copy_origin(cur_r).is_none() {
-            self.sema.ast.exprs.record_copy_origin(cur_r, cur_p);
+        if self.callee_replaces_pattern(pat_root_kind, rk, cur_r, cur_p) {
+            for (pr, pp) in paren_pairs {
+                if pr.index() as usize > before && self.sema.ast.exprs.copy_origin(pr).is_none() {
+                    self.sema.ast.record_copy_origin(pr, pp);
+                }
+            }
+            if cur_r.index() as usize > before && self.sema.ast.exprs.copy_origin(cur_r).is_none() {
+                self.record_expr_copy_origin(cur_r, cur_p, before);
+            }
         }
-        // If overload resolution replaced a transient ADL `UnresolvedLookupExpr`
-        // carrier with a resolved `DeclRefExpr` / `MemberExpr`, drop the
-        // discarded carrier's `copy_origin` entry so `ColdExprData::copy_origin`
-        // stays restricted to attached expressions.
+        // If overload resolution replaced a transient callee shell
+        // (`UnresolvedLookupExpr`, `UnresolvedMemberExpr`, member-overload
+        // `MemberExpr`, or explicit-object `DeclRefExpr`, plus enclosing
+        // parens / `&`) with a freshly built resolved callee, drop the
+        // discarded shell's `copy_origin` so `ColdExprData::copy_origin` stays
+        // restricted to attached expressions.
         if let Some(t) = transient_callee {
             let mut u = t;
-            while self.sema.ast.exprs.get(u).kind() == ExprKind::ParenExpr {
-                u = self.sema.ast.exprs.operand(u);
+            let mut shells = Vec::new();
+            loop {
+                shells.push(u);
+                match self.sema.ast.exprs.get(u).kind() {
+                    ExprKind::ParenExpr => u = self.sema.ast.exprs.operand(u),
+                    ExprKind::UnaryOperator
+                        if self.sema.ast.exprs.unary_op(u) == kiln_ast::expr::UnaryOp::AddrOf =>
+                    {
+                        u = self.sema.ast.exprs.operand(u);
+                    }
+                    _ => break,
+                }
             }
-            if u != cur_r && self.sema.ast.exprs.get(u).kind() == ExprKind::UnresolvedLookupExpr {
-                self.sema.ast.exprs.cold.copy_origin.remove(u);
-                if t != u {
-                    self.sema.ast.exprs.cold.copy_origin.remove(t);
+            if matches!(
+                self.sema.ast.exprs.get(u).kind(),
+                ExprKind::UnresolvedLookupExpr
+                    | ExprKind::UnresolvedMemberExpr
+                    | ExprKind::MemberExpr
+                    | ExprKind::DeclRefExpr
+            ) && !self.expr_attached_to_call(root, cur_r, u)
+            {
+                for s in shells {
+                    if !self.expr_attached_to_call(root, cur_r, s) {
+                        self.sema.ast.clear_copy_origin(s);
+                    }
                 }
             }
         }
@@ -274,7 +364,8 @@ impl Substituter<'_, '_, '_> {
     /// (`id > before` with no `copy_origin` yet) with their counterpart
     /// pattern `InitListExpr` in `pat_list` (matching nested lists by
     /// `(lbrace, rbrace)` and falling back to `pat_list` for the outermost
-    /// list; WP-5216).
+    /// list), then stamps any newly synthesized child wrappers inside each
+    /// matched list (WP-5216).
     pub(super) fn stamp_rebuilt_init_list(
         &mut self,
         root: ExprId,
@@ -298,6 +389,7 @@ impl Substituter<'_, '_, '_> {
                 ex.children_into(p, lists, &mut pstack);
             }
         }
+        let mut stamped: Vec<(ExprId, ExprId)> = Vec::new();
         let mut stack = vec![root];
         while let Some(k) = stack.pop() {
             if k.index() as usize <= before {
@@ -312,7 +404,8 @@ impl Substituter<'_, '_, '_> {
                     .or_else(|| pat_lists.iter().find(|&&(pl, _, _)| pl == loc))
                     .map_or(pat_list, |&(_, _, p)| p);
                 if self.sema.ast.exprs.copy_origin(k).is_none() {
-                    self.sema.ast.exprs.record_copy_origin(k, matched);
+                    self.sema.ast.record_copy_origin(k, matched);
+                    stamped.push((k, matched));
                 }
                 if let Some(syn) = self.sema.ast.exprs.syntactic_list(k) {
                     stack.push(syn);
@@ -320,11 +413,22 @@ impl Substituter<'_, '_, '_> {
             }
             self.sema.ast.exprs.children_into(k, &self.sema.ast.lists, &mut stack);
         }
+        for (k, matched) in stamped {
+            self.record_expr_copy_origin(k, matched, before);
+        }
     }
 
-    /// Stamps a newly built `CXXParenListInitExpr` in `root`'s subtree
-    /// (`id > before` with no `copy_origin` yet) with `pat_paren` (WP-5216).
-    fn stamp_rebuilt_paren_list(&mut self, root: ExprId, pat_paren: ExprId, before: usize) {
+    /// Stamps newly built `CXXParenListInitExpr` nodes in `root`'s subtree
+    /// (`id > before` with no `copy_origin` yet) with `pat_paren` and descends
+    /// into their children so newly synthesized operand conversions are also
+    /// stamped (WP-5216).
+    pub(super) fn stamp_rebuilt_paren_list(
+        &mut self,
+        root: ExprId,
+        pat_paren: ExprId,
+        before: usize,
+    ) {
+        let mut stamped: Vec<ExprId> = Vec::new();
         let mut stack = vec![root];
         while let Some(k) = stack.pop() {
             if k.index() as usize <= before {
@@ -333,10 +437,13 @@ impl Substituter<'_, '_, '_> {
             if self.sema.ast.exprs.get(k).kind() == ExprKind::CXXParenListInitExpr
                 && self.sema.ast.exprs.copy_origin(k).is_none()
             {
-                self.sema.ast.exprs.record_copy_origin(k, pat_paren);
-                continue;
+                self.sema.ast.record_copy_origin(k, pat_paren);
+                stamped.push(k);
             }
             self.sema.ast.exprs.children_into(k, &self.sema.ast.lists, &mut stack);
+        }
+        for k in stamped {
+            self.record_expr_copy_origin(k, pat_paren, before);
         }
     }
 
@@ -883,7 +990,7 @@ impl Substituter<'_, '_, '_> {
                         }
                         let pe = self.sema.act_pack_expansion(e, ellipsis);
                         if self.record_copy_origins && pe != x {
-                            self.sema.ast.exprs.record_copy_origin(pe, x);
+                            self.sema.ast.record_copy_origin(pe, x);
                         }
                         out.push(pe);
                     }
@@ -1183,7 +1290,13 @@ impl Substituter<'_, '_, '_> {
                         })
                     });
                     if let Some(before) = call_before {
-                        self.stamp_rebuilt_call_callee(r, Some(callee), pat_callee, before);
+                        self.stamp_rebuilt_call_callee(
+                            r,
+                            n.kind(),
+                            Some(callee),
+                            pat_callee,
+                            before,
+                        );
                     }
                     if watched {
                         self.sema.ast.written_refs.unwatch_spec_last(callee_peeled);
@@ -1204,7 +1317,7 @@ impl Substituter<'_, '_, '_> {
                     })
                 });
                 if let Some(before) = call_before {
-                    self.stamp_rebuilt_call_callee(r, Some(callee), pat_callee, before);
+                    self.stamp_rebuilt_call_callee(r, n.kind(), Some(callee), pat_callee, before);
                 }
                 if watched {
                     self.sema.ast.written_refs.unwatch_spec_last(callee_peeled);
@@ -1242,7 +1355,13 @@ impl Substituter<'_, '_, '_> {
                 if let Some(before) = op_before
                     && self.sema.ast.exprs.get(r).kind() == ExprKind::CXXOperatorCallExpr
                 {
-                    self.stamp_rebuilt_call_callee(r, None, pat_op_callee, before);
+                    self.stamp_rebuilt_call_callee(
+                        r,
+                        ExprKind::CXXOperatorCallExpr,
+                        None,
+                        pat_op_callee,
+                        before,
+                    );
                 }
                 Ok(r)
             }
@@ -6476,4 +6595,45 @@ enum PatternObject {
     /// `t<P...>` with class template `t`'s own parameters: the current
     /// instantiation inside `t`.
     OwnArgs(DeclId),
+}
+
+/// True if `d_r` names the same entity as `d_p` or is an instantiation /
+/// specialization of `d_p` (WP-5216).
+fn same_or_instantiated_from(ast: &kiln_ast::Ast, d_r: DeclId, d_p: DeclId) -> bool {
+    let target = ast.first(d_p);
+    let target_pat = ast.template_info(target).and_then(|ti| ti.pattern).map(|p| ast.first(p));
+    let mut cur = d_r;
+    for _ in 0..32 {
+        let cf = ast.first(cur);
+        if cf == target || target_pat == Some(cf) {
+            return true;
+        }
+        if let Some(p) = ast.instantiated_from(cur) {
+            cur = p;
+            continue;
+        }
+        if cf != cur
+            && let Some(p) = ast.instantiated_from(cf)
+        {
+            cur = p;
+            continue;
+        }
+        if let Some((_, info)) = ast.spec_info(cf) {
+            let tf = ast.first(info.from);
+            if tf == target || target_pat == Some(tf) {
+                return true;
+            }
+            if let Some(ti) = ast.template_info(tf)
+                && ti.pattern.is_some_and(|p| ast.first(p) == target)
+            {
+                return true;
+            }
+            if tf != cf {
+                cur = tf;
+                continue;
+            }
+        }
+        break;
+    }
+    false
 }

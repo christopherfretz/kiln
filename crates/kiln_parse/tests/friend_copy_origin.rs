@@ -241,6 +241,20 @@ fn verify_friend_accounting(
                     r.expr.raw(),
                     orig.raw()
                 );
+                if ast.exprs.get(r.expr).kind() == ExprKind::DeclRefExpr
+                    && ast.exprs.get(orig).kind() == ExprKind::DeclRefExpr
+                {
+                    let d_copy = ast.exprs.decl(r.expr);
+                    let d_orig = ast.exprs.decl(orig);
+                    assert!(
+                        same_or_instantiated_from(ast, d_copy, d_orig),
+                        "{ctx_label}: DeclRefExpr copy e{} (decl d{}) points to unrelated DeclRefExpr e{} (decl d{})",
+                        r.expr.raw(),
+                        d_copy.raw(),
+                        orig.raw(),
+                        d_orig.raw()
+                    );
+                }
             } else {
                 assert!(
                     all_pat_friend_exprs.contains(&r.expr),
@@ -978,6 +992,285 @@ fn instantiated_hidden_friend_body_marks_all_copies() {
                     copy_count >= 5,
                     "{label}: instantiated hidden friend body d{} should record body copies, got {copy_count}",
                     fd.raw()
+                );
+            }
+        }
+    }
+}
+
+fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
+    let nr = ast.decls.get(d_r);
+    let np = ast.decls.get(d_p);
+    if matches!(nr.kind(), DeclKind::ParmVar | DeclKind::Var)
+        && nr.kind() == np.kind()
+        && nr.name() == np.name()
+        && nr.loc() == np.loc()
+    {
+        return true;
+    }
+    let target = ast.first(d_p);
+    let target_pat = ast.template_info(target).and_then(|ti| ti.pattern).map(|p| ast.first(p));
+    let mut cur = d_r;
+    for _ in 0..32 {
+        let cf = ast.first(cur);
+        if cf == target || target_pat == Some(cf) {
+            return true;
+        }
+        if let Some(p) = ast.instantiated_from(cur) {
+            cur = p;
+            continue;
+        }
+        if cf != cur
+            && let Some(p) = ast.instantiated_from(cf)
+        {
+            cur = p;
+            continue;
+        }
+        if let Some((_, info)) = ast.spec_info(cf) {
+            let tf = ast.first(info.from);
+            if tf == target || target_pat == Some(tf) {
+                return true;
+            }
+            if let Some(ti) = ast.template_info(tf)
+                && ti.pattern.is_some_and(|p| ast.first(p) == target)
+            {
+                return true;
+            }
+            if tf != cf {
+                cur = tf;
+                continue;
+            }
+        }
+        break;
+    }
+    false
+}
+
+fn parse_ast_std(
+    src: &str,
+    std: Std,
+    clang_compat: u32,
+    written_refs: bool,
+) -> (Ast, SourceManager) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let opts = ParseOptions {
+        std,
+        clang_compat,
+        written_refs,
+        written_ref_keys: written_refs,
+        ..ParseOptions::default()
+    };
+    let dopts = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    drop(engine);
+    let errors: Vec<String> = sink
+        .take()
+        .into_iter()
+        .filter(|d| matches!(d.level, Level::Error | Level::Fatal))
+        .map(|d| d.message)
+        .collect();
+    assert!(
+        errors.is_empty(),
+        "expected no parse/sema errors (std={std:?}, compat={clang_compat}, refs={written_refs}), got: {errors:?}"
+    );
+    (tu.ast, sm)
+}
+
+const PAREN_HEAD_REPRO: &str = "\
+struct Agg { int a; int b; };
+template <class T> struct H {
+  template <class U> friend auto f7(H, U) -> decltype(Agg(sizeof(U), sizeof(T))) { return {}; }
+};
+H<int> hi;
+";
+
+#[test]
+fn paren_list_aggregate_init_in_friend_head_marks_conversion_wrappers() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("paren_head/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast_std(PAREN_HEAD_REPRO, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 1, "{label}");
+                assert_eq!(inst_friends.len(), 1, "{label}");
+
+                let reach = ast.decl_reachable_exprs(inst_friends[0]);
+                let paren_copies = reach
+                    .iter()
+                    .filter(|r| {
+                        r.is_copy && ast.exprs.get(r.expr).kind() == ExprKind::CXXParenListInitExpr
+                    })
+                    .count();
+                let cast_copies = reach
+                    .iter()
+                    .filter(|r| {
+                        r.is_copy && ast.exprs.get(r.expr).kind() == ExprKind::ImplicitCastExpr
+                    })
+                    .count();
+                assert_eq!(paren_copies, 1, "{label}: expected CXXParenListInitExpr copy");
+                assert!(
+                    cast_copies >= 2,
+                    "{label}: expected ImplicitCastExpr conversion copies inside paren list, got {cast_copies}"
+                );
+            }
+        }
+    }
+}
+
+const BODY_LOCAL_REPRO: &str = "\
+template <class T> int g1(T) { return 1; }
+struct Pt { int x, y; };
+template <class T> struct H {
+  T v;
+  friend int fn(const H& h) { T t{h.v}; Pt p(1, 2); return g1(t) + p.x; }
+};
+H<int> hi;
+int use() { return fn(hi); }
+";
+
+#[test]
+fn hidden_friend_body_local_var_initializers_are_marked_as_copies() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("body_local/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast_std(BODY_LOCAL_REPRO, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 1, "{label}");
+                assert_eq!(inst_friends.len(), 1, "{label}");
+
+                let reach = ast.decl_reachable_exprs(inst_friends[0]);
+                let saw_init_list = reach
+                    .iter()
+                    .any(|r| r.is_copy && ast.exprs.get(r.expr).kind() == ExprKind::InitListExpr);
+                let saw_paren_list = reach.iter().any(|r| {
+                    r.is_copy && ast.exprs.get(r.expr).kind() == ExprKind::CXXParenListInitExpr
+                });
+                assert!(saw_init_list, "{label}: expected InitListExpr local initializer copy");
+                assert!(
+                    saw_paren_list,
+                    "{label}: expected CXXParenListInitExpr local initializer copy"
+                );
+            }
+        }
+    }
+}
+
+const CPO_CALL_REPRO: &str = "\
+namespace rg {
+  struct IM { template <class T> int operator()(T&& t) const noexcept { return 0; } };
+  inline constexpr IM im{};
+}
+template <class T> struct DepCpo { inline static constexpr rg::IM im{}; };
+template <class T> T&& dv(int);
+template <class T> auto declv() noexcept -> decltype(dv<T>(0));
+template <class It> struct RI {
+  friend int itm(const RI&) noexcept(noexcept(rg::im(--declv<It&>()))) { return 0; }
+  friend int itm_dep(const RI&) noexcept(noexcept(DepCpo<It>::im(--declv<It&>()))) { return 0; }
+};
+RI<int*> ri;
+bool b1 = noexcept(itm(ri));
+bool b2 = noexcept(itm_dep(ri));
+";
+
+#[test]
+fn cpo_operator_call_callee_does_not_map_onto_object_decl_ref() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label = format!("cpo/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast_std(CPO_CALL_REPRO, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 2, "{label}");
+                assert_eq!(inst_friends.len(), 2, "{label}");
+
+                let mut saw_synth_op_call_callee = 0usize;
+                for &fd in &inst_friends {
+                    for r in ast.decl_reachable_exprs(fd) {
+                        if ast.exprs.get(r.expr).kind() != ExprKind::CXXOperatorCallExpr {
+                            continue;
+                        }
+                        let mut callee = ast.exprs.callee(r.expr);
+                        while ast.exprs.get(callee).kind() == ExprKind::ImplicitCastExpr {
+                            callee = ast.exprs.operand(callee);
+                        }
+                        if ast.exprs.get(callee).kind() == ExprKind::DeclRefExpr {
+                            let orig = ast
+                                .copy_origin(callee)
+                                .expect("synthesized operator() callee copy_origin");
+                            assert_eq!(
+                                ast.exprs.get(orig).kind(),
+                                ExprKind::CallExpr,
+                                "{label}: synthesized operator() callee e{} must fall back to enclosing CallExpr, not {:?}",
+                                callee.raw(),
+                                ast.exprs.get(orig).kind()
+                            );
+                            saw_synth_op_call_callee += 1;
+                        }
+                    }
+                }
+                assert_eq!(
+                    saw_synth_op_call_callee, 2,
+                    "{label}: expected both CPO operator() callees checked"
+                );
+            }
+        }
+    }
+}
+
+const OVERLOADED_MEMBER_CALL_HIDDEN_FRIEND: &str = "\
+template <class It> struct UtfIter {
+  It cur;
+  int buf_idx;
+  constexpr It& curr() { return cur; }
+  constexpr const It& curr() const { return cur; }
+  friend constexpr bool operator==(UtfIter lhs, UtfIter rhs) {
+    if constexpr (sizeof(It) >= sizeof(int))
+      return lhs.curr() == rhs.curr() && lhs.buf_idx == rhs.buf_idx;
+    else if (lhs.curr() != rhs.curr())
+      return false;
+    else
+      return lhs.buf_idx == rhs.buf_idx;
+  }
+};
+bool check_utf(UtfIter<const char*> a, UtfIter<const char*> b) {
+  return (a == b) || (a != b);
+}
+";
+
+#[test]
+fn overloaded_member_call_in_hidden_friend_leaves_zero_orphan_copies() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("utf_hidden_eq/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) = parse_ast_std(
+                    OVERLOADED_MEMBER_CALL_HIDDEN_FRIEND,
+                    std_ver,
+                    compat,
+                    written_refs,
+                );
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 1, "{label}");
+                assert_eq!(inst_friends.len(), 1, "{label}");
+
+                let orphan_copies: Vec<ExprId> = ast
+                    .unreachable_exprs()
+                    .into_iter()
+                    .filter(|&e| ast.copy_origin(e).is_some())
+                    .collect();
+                assert!(
+                    orphan_copies.is_empty(),
+                    "{label}: expected 0 unreachable exprs with copy_origin, found {orphan_copies:?}"
                 );
             }
         }
