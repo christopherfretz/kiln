@@ -952,7 +952,7 @@ impl Sema<'_, '_> {
         // use to hit without lookup facts (§18.18).
         if cacheable
             && !availability_checked
-            && !self.key_scopes.replaying_alias_root
+            && self.key_scopes.replaying_alias_root.is_none()
             && !shadow_cached_alias
             && !self.ast.written_refs.in_quiet_window()
         {
@@ -1003,7 +1003,7 @@ impl Sema<'_, '_> {
     /// `written_refs.on` off before invoking `substitute`, nested alias or
     /// NTTP-type substitutions receive `None` from `key_scope_open_with_region`
     /// and cannot re-enter this function recursively. Thus `was_on == false`
-    /// and `was_replaying == true` are currently unreachable; the save/restore
+    /// and an already-active replay are currently unreachable; the save/restore
     /// is kept defensively against future callers or re-entrant paths.
     pub(super) fn replay_alias_key_root(
         &mut self,
@@ -1022,7 +1022,8 @@ impl Sema<'_, '_> {
         // A quiet window (spec/ast.md §18.18): the replay of a substitution
         // recorded under its own key.
         let quiet = self.ast.written_refs.enter_quiet();
-        let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
+        let before_replay = self.decl_count();
+        let was_replaying = self.key_scopes.replaying_alias_root.replace(before_replay);
         let result = self.discarding_pending_uses(substitute);
         self.key_scopes.replaying_alias_root = was_replaying;
         self.ast.written_refs.leave_quiet(quiet);
@@ -1930,7 +1931,7 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> Result<Option<super::order::PartialMatch>, ()> {
         if self.ast.decls.get(spec).has(DeclFlags::INVALID) {
-            if self.key_scopes.replaying_alias_root {
+            if self.key_scopes.replaying_alias_root.is_some() {
                 self.inst.undefined_diagnosed.set(Some(spec));
                 return Err(());
             }

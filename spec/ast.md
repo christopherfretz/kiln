@@ -18197,8 +18197,9 @@ the same `part` and `index` in source order (a head with a type-constraint
 and a requires-clause, then a trailing requires-clause: `Constraint`
 ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
 write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
-`Noexcept`, `Args`, `DeclType`, `EnumBase`, `Contract`. Unique kinds,
-written by one declaration by rule: `DefaultArg`, `AliasType`, `Explicit`,
+`Noexcept`, `Args`, `AliasType`, `DeclType`, `EnumBase`, `Contract`. Alias
+expansion still reads only the first declaration's type-id. Unique kinds,
+written by one declaration by rule: `DefaultArg`, `Explicit`,
 `BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`,
 `FunctionDefault`. Besides the spans the
 keys read, keys on records (on the declaration itself, never read by a key:
@@ -18300,8 +18301,10 @@ alias expansion leaves no cache entry. Creating a cached function
 specialization signature, completing its deferred explicit-specifier,
 or filling the satisfaction or atomic-constraint cache in a quiet
 window adds one to the count. A later hit could reuse each result
-without written facts. Snapshots and module images carry the count and
-the consumer adds it.
+without written facts. A specialization owned by a closure allocated
+solely for canonical-root replay cannot be used by ordinary substitution:
+that replay creates a distinct closure and call-operator template.
+Snapshots and module images carry the count and the consumer adds it.
 
 **Token-less selections.** `holder_coverage(ast, ix, d)` answers for the
 token-less rows (§18.15) whose holder is a declaration or specialization of

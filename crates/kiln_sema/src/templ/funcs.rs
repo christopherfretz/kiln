@@ -97,7 +97,7 @@ impl Sema<'_, '_> {
         // Reuse the failed specialization instead of retiring and duplicating
         // it (spec/sema-templates.md, WP-4663), and keep the replay free of
         // side effects such as re-emitted diagnostics (WP-4698).
-        if self.key_scopes.replaying_alias_root {
+        if self.key_scopes.replaying_alias_root.is_some() {
             return Some(Err(()));
         }
         if self.templ.fn_spec_failed_gen.get(&s).is_some_and(|&g| g != self.decl_gen()) {
@@ -161,7 +161,7 @@ impl Sema<'_, '_> {
         }
         // The specialization memo will retain this signature. Deduction's
         // surrounding argument frame is temporary (spec/ast.md §18.18).
-        self.ast.written_refs.note_quiet_fill();
+        self.note_quiet_specialization(tmpl);
         // A specialization escalates on its own (P2564): clang does not
         // carry an escalated pattern's `immediate` over.
         let fspec = self
@@ -354,7 +354,7 @@ impl Sema<'_, '_> {
         let Some(pattern) = self.pattern_of(self.inst_template(tmpl)) else { return Err(()) };
         let Some((_, margs)) = self.spec_args(spec) else { return Err(()) };
         // A later deduction uses the completed explicit-specifier on `spec`.
-        self.ast.written_refs.note_quiet_fill();
+        self.note_quiet_specialization(tmpl);
         let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(self.spec_pairs_ctx(spec, tmpl));
         let trapped = self.sfinae_errors();

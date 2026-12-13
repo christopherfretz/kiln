@@ -250,6 +250,31 @@ fn nttp_twins_keep_open_accounts_of_the_writing_parameter() {
 }
 
 #[test]
+fn alias_redeclarations_share_the_first_type_ids_rows() {
+    let dir = scratch("selection-coverage-alias");
+    let source = "template<class T, typename T::associated N> using A = typename T::nested;\n\
+         template<class T, typename T::associated N> using A = typename T::nested;\n\
+         struct X { using associated = int; using nested = long; };\n\
+         static_assert(sizeof(A<X, 4>) == sizeof(long));\n";
+    std::fs::write(dir.join("alias.cpp"), source).unwrap();
+    let sites = positions(source, "nested;");
+    assert_eq!(sites.len(), 2);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "alias.cpp"]);
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for (site, twin) in [(&sites[0], &sites[1]), (&sites[1], &sites[0])] {
+            let lines = section(&dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
+            let prefix = format!("complete part=AliasType[0] twins={twin} rows=");
+            let rows = line.strip_prefix(&prefix).and_then(|r| r.parse::<usize>().ok());
+            assert!(rows.is_some_and(|r| r > 0), "{compat} {site}\n{dump}");
+        }
+    }
+}
+
+#[test]
 fn requires_clause_twins_share_satisfaction_rows() {
     let dir = scratch("selection-coverage-twins");
     std::fs::write(dir.join("twins.cpp"), TWINS).unwrap();

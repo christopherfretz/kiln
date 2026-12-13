@@ -3508,12 +3508,8 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(tmpl) = self.ast.described_template(alias_decl) else { return };
-        // Alias substitutions use the first declaration's type-id even
-        // when a later declaration repeats it. An unrecorded first
-        // declaration cannot borrow the later one's region.
-        if self.ast.first(tmpl) != tmpl {
-            return;
-        }
+        // Each type-id is a written coverage part. Alias substitutions
+        // still choose the first declaration and read only its region.
         let hi = self.ast.written_refs.len() as u32;
         let mut spans = vec![RegionSpan { lo: wmark, hi, part: RegionPart::AliasType, index: 0 }];
         if let Some(h) = self.templ.heads.last() {

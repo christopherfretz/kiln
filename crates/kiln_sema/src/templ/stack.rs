@@ -662,11 +662,24 @@ impl Sema<'_, '_> {
         }
         self.dm_frame_pushed(kind, entity);
         if kind.keeps_a_specialization() {
-            // An instantiation inside a quiet window records nothing and
-            // notes no miss (spec/ast.md §18.18 `SuspendedInstantiation`).
-            self.ast.written_refs.note_quiet_fill();
+            self.note_quiet_specialization(template);
         }
         true
+    }
+
+    /// Counts work that could be reused after recording resumes (§18.18).
+    /// A closure allocated by a canonical-root replay is reachable only
+    /// through tooling's copy of the root. Its own template and its memo
+    /// entries cannot be the ones used by the ordinary substitution.
+    pub(crate) fn note_quiet_specialization(&mut self, pattern: DeclId) {
+        if let Some(before) = self.key_scopes.replaying_alias_root
+            && let Some(closure) = self.ast.decls.get(pattern).ctx()
+            && closure.index() > before
+            && self.ast.decls.record(closure).is_some_and(|r| r.lambda.is_some())
+        {
+            return;
+        }
+        self.ast.written_refs.note_quiet_fill();
     }
 
     /// Pops the innermost frame, charging its meter to its template's

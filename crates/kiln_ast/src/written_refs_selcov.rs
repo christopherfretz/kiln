@@ -191,7 +191,6 @@ pub const fn unique_part(part: RegionPart) -> bool {
     matches!(
         part,
         RegionPart::DefaultArg
-            | RegionPart::AliasType
             | RegionPart::Explicit
             | RegionPart::BaseClause
             | RegionPart::VarInit
@@ -732,6 +731,10 @@ impl WrittenRefs {
             }
             RegionPart::NttpType => PatternRoot::Type(declared_type(param()?)?),
             RegionPart::TtpParams => PatternRoot::Head(ast.template_parm(param()?)?.params?),
+            RegionPart::AliasType => {
+                let alias = ast.template_info(decl)?.pattern?;
+                PatternRoot::Type(ast.decls.typedef(alias)?.underlying)
+            }
             RegionPart::ReturnType => PatternRoot::Type(prototype()?.ret()),
             RegionPart::ParamType => PatternRoot::Type(*ast.types.params(prototype()?).get(index)?),
             RegionPart::Noexcept => {

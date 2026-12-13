@@ -1633,9 +1633,9 @@ pub(crate) struct KeyScopes {
     /// Active on-demand `constexpr` function body instantiations triggered by
     /// constant evaluation (`oven_bridge.rs`, WP-4996).
     pub(crate) constexpr_eval_instantiations: u32,
-    /// Building an alias root for tooling. Nested aliases can read their
-    /// ordinary cache entries but skip writes without lookup records.
-    pub(crate) replaying_alias_root: bool,
+    /// Declaration count before an alias root replay for tooling. A new
+    /// closure belongs only to this replay; ordinary cache fills still count.
+    pub(crate) replaying_alias_root: Option<u32>,
     /// Active verifier-only shadow re-substitutions of cached dependent alias
     /// expansions (`templ/class.rs`, WP-4815): nested scopes running only for
     /// verification must not commit new keys or bump parse-local census
@@ -1908,7 +1908,7 @@ impl KeyScopes {
             && self.trait_init_outer.visited.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
-            && !self.replaying_alias_root
+            && self.replaying_alias_root.is_none()
     }
 
     /// The scopes below this index are silenced by a suspension.
@@ -17056,7 +17056,7 @@ impl Sema<'_, '_> {
     fn inst_caller_floor_below(&self, limit: usize) -> Option<usize> {
         if !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.image_builds != 0
-            || self.key_scopes.replaying_alias_root
+            || self.key_scopes.replaying_alias_root.is_some()
             || self.key_scopes.shadow_alias_replays != 0
         {
             return None;
@@ -17086,7 +17086,7 @@ impl Sema<'_, '_> {
         };
         if !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.image_builds != 0
-            || self.key_scopes.replaying_alias_root
+            || self.key_scopes.replaying_alias_root.is_some()
             || self.key_scopes.shadow_alias_replays != 0
         {
             return None;
@@ -17136,7 +17136,7 @@ impl Sema<'_, '_> {
         if !self.is_nested_key_scope(caller)
             || !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.image_builds != 0
-            || self.key_scopes.replaying_alias_root
+            || self.key_scopes.replaying_alias_root.is_some()
             || self.key_scopes.shadow_alias_replays != 0
         {
             return None;
@@ -18770,7 +18770,7 @@ impl Sema<'_, '_> {
     /// instantiation, satisfaction check, or nested partial-specialization
     /// deduction outside a non-recording replay still does real work.
     pub(crate) fn in_written_resolution_trial(&self) -> bool {
-        self.key_scopes.replaying_alias_root
+        self.key_scopes.replaying_alias_root.is_some()
             || !self.records_written_refs()
             || self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
                 self.inst.stack.frames.get(depth..).is_some_and(|fs| {
@@ -20734,11 +20734,15 @@ mod tests {
                 let args = ConvertedArgs { sugared: args, canonical: args };
 
                 let quiet = s.ast.written_refs.enter_quiet();
+                // A replay that first calls an existing function template
+                // can populate a real cache entry.
+                s.key_scopes.replaying_alias_root = Some(s.decl_count());
                 let spec = s
                     .get_function_spec_signature(template, args, Loc::INVALID)
                     .expect("function specialization");
                 assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
                 assert_eq!(s.get_function_spec_signature(template, args, Loc::INVALID), Ok(spec));
+                s.key_scopes.replaying_alias_root = None;
                 s.ast.written_refs.leave_quiet(quiet);
                 assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
             });
@@ -21070,7 +21074,7 @@ mod tests {
             let pattern_nodes = s.ast.written_refs.set_pattern_nodes(false);
             let was_on = s.ast.written_refs.is_on();
             s.ast.written_refs.set_on(false);
-            s.key_scopes.replaying_alias_root = true;
+            s.key_scopes.replaying_alias_root = Some(s.decl_count());
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
 
             assert!(s.in_written_resolution_trial());
@@ -21081,7 +21085,7 @@ mod tests {
             assert!(!s.finish_still_dependent_carry(e, replay_mark));
 
             s.pop_inst_frame();
-            s.key_scopes.replaying_alias_root = false;
+            s.key_scopes.replaying_alias_root = None;
             s.ast.written_refs.set_on(was_on);
             s.ast.written_refs.set_pattern_nodes(pattern_nodes);
             s.key_scope_resume();
