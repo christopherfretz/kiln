@@ -31,3 +31,18 @@ constexpr int c10() {
     return 0;
   }
 }
+// A dependent noexcept operand ([except.spec]/13, /14): instantiating a specialization's
+// exception specification, needed by a call, constant-evaluates its operand, which odr-uses
+// what it names: nt<int> through a call of g<int>, pick(int) chosen by overload resolution at
+// instantiation, and nq<int> through the spec a noexcept query on k<int> needs (k<int> itself
+// is only named in the unevaluated operand).
+template <class T> constexpr bool nt() { return true; }
+template <class T> void g() noexcept(nt<T>()) {}
+void use_g() { g<int>(); }
+constexpr bool pick(int) { return true; }
+constexpr bool pick(long) { return false; }
+template <class T> void h() noexcept(pick(T())) {}
+void use_h() { h<int>(); }
+template <class T> constexpr bool nq() { return true; }
+template <class T> void k() noexcept(nq<T>()) {}
+bool use_k() { return noexcept(k<int>()); }

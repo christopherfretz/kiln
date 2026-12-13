@@ -3795,9 +3795,19 @@ impl ExprArena {
         match n.kind {
             ExprKind::ParenExpr => Some(Loc::from_raw(n.b)),
             ExprKind::InitListExpr => Some(self.init_lists[n.b as usize].rbrace),
+            // The stored `)` precedes the operand.
+            ExprKind::CStyleCastExpr => None,
             _ => self.cold.end_loc.get(e).copied(),
         }
     }
+
+    /// Each C-style cast and the stored `)` closing its type-id.
+    pub fn c_style_cast_type_closes(&self) -> impl Iterator<Item = (ExprId, Loc)> + '_ {
+        self.cold.end_loc.iter().filter_map(|(e, &at)| {
+            (self.get(e).kind() == ExprKind::CStyleCastExpr).then_some((e, at))
+        })
+    }
+
     /// Whether `e`, a `return` operand, is erroneous in itself (clang
     /// 22 drops such a `return`, `ActOnReturnStmt` getting `ExprError`),
     /// as opposed to a valid operand whose conversion to the return type

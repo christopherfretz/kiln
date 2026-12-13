@@ -758,6 +758,10 @@ impl OpeningSplit {
         Ok(if self.original(lexical) == semantic { lexical } else { NsRef::Real(semantic) })
     }
 
+    pub(super) fn is_inline(&self, ast: &Ast, ns: NsRef) -> bool {
+        self.inline.get(&ns).copied().unwrap_or_else(|| ast.is_inline_namespace(self.original(ns)))
+    }
+
     pub(super) fn inline_set(&self, ast: &Ast, ns: NsRef) -> Vec<NsRef> {
         let mut result = Vec::new();
         let mut work = vec![ns];

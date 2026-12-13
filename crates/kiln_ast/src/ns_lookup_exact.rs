@@ -11,11 +11,12 @@ use super::{
     NsViewError, View, Written, is_friend_decl, semantic_namespace, walk_closure,
 };
 use crate::Ast;
-use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendKind};
+use crate::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FriendKind};
 use crate::exact_map::is_before_in_tu;
 use crate::ids::DeclId;
 use crate::lookup::{
-    LookupEdgeProvider, LookupFlags, LookupKind, NsLookupResult, scope_for_hiding,
+    BasePath, ClassLookupOptions, LookupEdgeProvider, LookupFlags, LookupKind, NsLookupEntry,
+    NsLookupResult, scope_for_hiding,
 };
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
@@ -27,6 +28,21 @@ use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 mod split;
 use split::OpeningSplit;
 pub use split::{BoundarySide, SplitSegment, SplitSide, SplitUsingDirective};
+
+/// A namespace's identity and structure in a checked lookup projection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProjectedNamespace {
+    /// Canonical namespace in this projection, after resolving aliases and merges.
+    pub namespace: NsRef,
+    /// Immediate enclosing namespace. Only the translation unit has no parent.
+    pub parent: Option<NsRef>,
+    /// The projected name. The translation unit and unnamed namespaces have none.
+    pub name: Option<Symbol>,
+    /// Whether the namespace itself is inline in this projection.
+    pub inline: bool,
+    /// Whether the namespace itself is unnamed. This is false for the translation unit.
+    pub anonymous: bool,
+}
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -455,6 +471,33 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             return split.namespace(self, target);
         }
         self.view.check_ns(target)
+    }
+
+    /// Returns the canonical namespace's immediate parent, name and flags in the view.
+    /// Query successive parents to walk the projected namespace chain.
+    ///
+    /// # Errors
+    /// The target or its parent is outside the view, or its alias binding is uncertain.
+    pub fn projected_namespace(&self, target: NsRef) -> Result<ProjectedNamespace, NsViewError> {
+        let namespace = self.namespace(target)?;
+        let parent = self.parent(namespace);
+        let ast = self.view.ast;
+        if parent.is_none() && namespace != NsRef::Real(ast.tu) {
+            return Err(NsViewError::Unanswerable(self.view.real_above(namespace)));
+        }
+        let (inline, anonymous) = if let Some(split) = &self.split {
+            (split.is_inline(ast, namespace), ast.is_anonymous_namespace(split.original(namespace)))
+        } else {
+            let anonymous = matches!(namespace, NsRef::Real(d) if ast.is_anonymous_namespace(d));
+            (self.view.is_inline(namespace), anonymous)
+        };
+        Ok(ProjectedNamespace {
+            namespace,
+            parent,
+            name: self.namespace_name(namespace),
+            inline,
+            anonymous,
+        })
     }
 
     /// Whether `scope` is `owner` or lexically encloses it in this view.
@@ -937,11 +980,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let ast = self.view.ast;
         let mut names = Vec::new();
         while ns != NsRef::Real(ast.tu) {
-            let symbol = match (ns, &self.split) {
-                (NsRef::New(i), Some(split)) => split.name(i),
-                _ => self.view.namespace_name(ns).as_ident(),
-            };
-            let (Some(name), Some(parent)) = (symbol, self.parent(ns)) else {
+            let (Some(name), Some(parent)) = (self.namespace_name(ns), self.parent(ns)) else {
                 return Ok(None);
             };
             names.push(name);
@@ -949,6 +988,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         names.reverse();
         Ok(Some(names))
+    }
+
+    fn namespace_name(&self, ns: NsRef) -> Option<Symbol> {
+        match (ns, &self.split) {
+            (NsRef::New(i), Some(split)) => split.name(i),
+            _ => self.view.namespace_name(ns).as_ident(),
+        }
     }
 
     /// Classifies an elaborated tag spelling when qualification could change
@@ -1122,7 +1168,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             let found = if let Some(ns) = current {
                 self.qualified(ns, part, LookupKind::Nested, limit)
             } else {
-                self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested)?;
+                match self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested)? {
+                    LocalScopeOutcome::Clear => {}
+                    LocalScopeOutcome::InjectedClass(class_scope, _) => {
+                        return Err(NsViewError::Unanswerable(class_scope));
+                    }
+                }
                 self.unqualified(scope, part, LookupKind::Nested, limit)
             };
             let found = view.finish(found)?;
@@ -1134,8 +1185,18 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let found = if let Some(ns) = current {
             self.qualified(ns, name, kind, limit)
         } else {
-            self.prove_no_local_shadow(enclosing, at, name, kind)?;
-            self.unqualified(scope, name, kind, limit)
+            match self.prove_no_local_shadow(enclosing, at, name, kind)? {
+                LocalScopeOutcome::Clear => self.unqualified(scope, name, kind, limit),
+                LocalScopeOutcome::InjectedClass(class_scope, inj) => {
+                    if !self.injected_class_available(inj, limit) {
+                        return Err(NsViewError::Unanswerable(class_scope));
+                    }
+                    return Ok(Some(PositionedLookup {
+                        namespace: None,
+                        found: NsLookupResult::Found(vec![NsLookupEntry { decl: inj, found: inj }]),
+                    }));
+                }
+            }
         };
         view.moved_block_externs(name);
         let found = view.finish(found)?;
@@ -1233,7 +1294,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
     ) -> Result<(), NsViewError> {
         self.view.check_decl(declaration)?;
-        self.prove_no_local_shadow(declaration, at, name, kind)
+        match self.prove_no_local_shadow(declaration, at, name, kind)? {
+            LocalScopeOutcome::Clear => Ok(()),
+            LocalScopeOutcome::InjectedClass(class_scope, _) => {
+                Err(NsViewError::Unanswerable(class_scope))
+            }
+        }
     }
 
     /// Whether this declarative spelling's namespace owns `entity` at the
@@ -1940,18 +2006,35 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         at: Loc,
         name: DeclName,
         kind: LookupKind,
-    ) -> Result<(), NsViewError> {
+    ) -> Result<LocalScopeOutcome, NsViewError> {
         let view = &self.view;
         let ast = view.ast;
         // Walk both contexts: a friend has lexical class scope and namespace
         // membership, while an out-of-line member's class is its semantic scope.
-        let mut visited = HashSet::new();
+        let mut injected: Option<(DeclId, DeclId)> = None;
         for lexical in [true, false] {
+            let mut visited = HashSet::new();
+            let mut chain = Vec::new();
             let mut cur = enclosing;
             for _ in 0..CHAIN_BOUND {
-                if visited.insert(cur) && !self.local_scope_clear(cur, at, name, kind) {
-                    return Err(NsViewError::Unanswerable(cur));
+                if !visited.insert(cur) {
+                    break;
                 }
+                match self.local_scope_check(cur, at, name, kind, &chain, !lexical) {
+                    ScopeCheck::Clear => {}
+                    ScopeCheck::Blocked => return Err(NsViewError::Unanswerable(cur)),
+                    ScopeCheck::Injected(inj) => {
+                        match injected {
+                            None => injected = Some((cur, inj)),
+                            Some((_, prev)) if ast.first(prev) == ast.first(inj) => {}
+                            Some(_) => return Err(NsViewError::Unanswerable(cur)),
+                        }
+                        // Unqualified lookup stops at the class scope that
+                        // found the injected-class-name ([basic.lookup.unqual]).
+                        break;
+                    }
+                }
+                chain.push(cur);
                 if matches!(
                     ast.decls.get(cur).kind(),
                     DeclKind::Namespace | DeclKind::TranslationUnit
@@ -1964,10 +2047,21 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 cur = parent;
             }
         }
-        Ok(())
+        Ok(match injected {
+            Some((class_scope, inj)) => LocalScopeOutcome::InjectedClass(class_scope, inj),
+            None => LocalScopeOutcome::Clear,
+        })
     }
 
-    fn local_scope_clear(&self, scope: DeclId, at: Loc, name: DeclName, kind: LookupKind) -> bool {
+    fn local_scope_check(
+        &self,
+        scope: DeclId,
+        at: Loc,
+        name: DeclName,
+        kind: LookupKind,
+        chain: &[DeclId],
+        is_semantic: bool,
+    ) -> ScopeCheck {
         let view = &self.view;
         let ast = view.ast;
         let accept = |d| ast.accept_lookup(ast.strip_shadow(d), kind, ast.lang_c);
@@ -1979,10 +2073,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 .iter::<DeclId>(ast.templates.param_list(info.params).params)
                 .any(|d| ast.decls.get(d).name() == name && accept(d))
         {
-            return false;
+            return ScopeCheck::Blocked;
         }
         if let Some(record) = ast.decls.record(scope) {
-            let class = ast.definition(scope).unwrap_or(scope);
             let capture = record.lambda.is_some_and(|lambda| {
                 ast.exprs
                     .lambdas
@@ -1992,23 +2085,115 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     .filter_map(|c| c.var)
                     .any(|d| ast.decls.get(d).name() == name && accept(d))
             });
-            return !(decl.name() == name
-                || capture
-                || ast.decls.bases(class, &ast.lists).next().is_some()
-                || ast.lookup_local(class, name).iter_ordinary().any(accept));
+            if capture {
+                return ScopeCheck::Blocked;
+            }
+            let Some(exact) = view.exact.as_ref() else { return ScopeCheck::Blocked };
+            let class = ast.definition(scope).unwrap_or(scope);
+            // Before a class's opening `{` (for example, in its base-clause),
+            // its own body members and bases are not in scope yet; only its
+            // class-name is in scope ([basic.scope.pdecl]/1,
+            // [class.derived.general]/2).
+            if before_class_body(ast, exact.sm, class, at) {
+                return if decl.name() == name
+                    && !matches!(kind, LookupKind::All | LookupKind::Namespace)
+                    && (!ast.lang_c || kind == LookupKind::Tag)
+                {
+                    ScopeCheck::Blocked
+                } else {
+                    ScopeCheck::Clear
+                };
+            }
+            let Some(def) = ast.definition(scope) else { return ScopeCheck::Blocked };
+            if ast.decls.get(def).has(DeclFlags::INVALID)
+                || !ast.decls.record(def).is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE))
+            {
+                return ScopeCheck::Blocked;
+            }
+            // Reuse the unified `[class.member.lookup]` walk over `def` and
+            // its bases. Member lookup is keyed by class `DeclId`, independent
+            // of which namespace any base moves to in a split or rename.
+            let vis = &exact.module_visibility;
+            let res = ast.lookup_in_class_core(
+                def,
+                name,
+                kind,
+                ClassLookupOptions {
+                    is_c: ast.lang_c,
+                    injected_all: false,
+                    require_complete_bases: true,
+                },
+                &mut |raw| ast.module_visible_redecl(raw, vis),
+                &mut |_| false,
+            );
+            if res.unknown_base || res.cut || res.ambiguity.is_some() {
+                return ScopeCheck::Blocked;
+            }
+            if res.decls.is_empty() {
+                return ScopeCheck::Clear;
+            }
+            if res.all_injected
+                && res.decls.len() == 1
+                && let Some(&inj) = res.decls.first()
+                && in_class_scope_at(ast, exact.sm, def, at, chain, is_semantic)
+                && ast.described_template(inj).is_none()
+                && ast.spec_info(inj).is_none()
+                && !ast.decls.get(inj).has(DeclFlags::DEPENDENT_CTX)
+                && res.paths.iter().any(|p| is_injected_path_accessible(ast, def, p))
+            {
+                return ScopeCheck::Injected(inj);
+            }
+            return ScopeCheck::Blocked;
         }
         if !decl.kind().is_function()
             && !matches!(decl.kind(), DeclKind::RequiresExprBody | DeclKind::ConstevalBlock)
         {
-            return true;
+            return ScopeCheck::Clear;
         }
         let locals = &self.source_index().locals;
-        let Some(exact) = view.exact.as_ref() else { return false };
-        !locals.get(&scope).into_iter().flatten().any(|&d| {
+        let Some(exact) = view.exact.as_ref() else { return ScopeCheck::Blocked };
+        if locals.get(&scope).into_iter().flatten().any(|&d| {
             let r = ast.decls.get(d);
             (r.kind() == DeclKind::UsingDirective || (r.name() == name && accept(d)))
                 && (!r.loc().is_valid() || r.loc() == at || is_before_in_tu(exact.sm, r.loc(), at))
-        })
+        }) {
+            ScopeCheck::Blocked
+        } else {
+            ScopeCheck::Clear
+        }
+    }
+
+    fn injected_class_available(&self, inj: DeclId, limit: LookupLimit) -> bool {
+        let view = &self.view;
+        let ast = view.ast;
+        if view.check_decl(inj).is_err() {
+            return false;
+        }
+        if ast.module_visible_redecl(inj, self.module_visibility()).is_none() {
+            return false;
+        }
+        if self.split.is_some() {
+            return self.projected_owner(inj).is_ok();
+        }
+        let anchor = view.anchor(inj);
+        if view.in_remove(anchor) && !view.is_moved(anchor) {
+            return false;
+        }
+        if view.is_moved(anchor) {
+            let Some(exact) = view.exact.as_ref() else {
+                return false;
+            };
+            let Some(paste) = exact.placement(anchor) else {
+                return false;
+            };
+            if let LookupLimit::Site(site) = limit
+                && site.moved != Some(anchor)
+                && !is_before_in_tu(exact.sm, paste, site.at)
+            {
+                return false;
+            }
+        }
+        true
     }
 
     fn module_visibility(&self) -> &ModuleVisibility {
@@ -2125,6 +2310,19 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
         candidates.new.sort_unstable();
         candidates.new.dedup();
         let scope = |d| {
+            if let Some(lookup) = self.split
+                && let Some(split) = &lookup.split
+            {
+                // Declarations on different sides can share their original
+                // namespace. Only the projected scope determines tag hiding.
+                return match split.decl_scope(ast, self.exact().sm, d) {
+                    Ok(scope) => Some(scope),
+                    Err(error) => {
+                        view.refuse(error);
+                        None
+                    }
+                };
+            }
             scope_for_hiding(ast, d).map(|d| {
                 let ns = NsRef::Real(d);
                 if view.rename_layout.is_some() { view.norm(ns) } else { ns }
@@ -2921,4 +3119,130 @@ fn is_top_level_ns_member(ast: &Ast, d: DeclId) -> bool {
     }
     let home = semantic_namespace(ast, d);
     matches!(ast.decls.get(home).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalScopeOutcome {
+    Clear,
+    InjectedClass(DeclId, DeclId),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScopeCheck {
+    Clear,
+    Blocked,
+    Injected(DeclId),
+}
+
+/// True when `at` lies strictly before `class`'s opening `{` (for example, in
+/// `class`'s base-clause, attributes, or template-head), where `class`'s body
+/// members and bases are not yet in scope (`[basic.scope.class]/1`,
+/// `[class.derived.general]/2`).
+fn before_class_body(ast: &Ast, sm: &SourceManager, class: DeclId, at: Loc) -> bool {
+    let Some(extent) = ast.decl_extent(class) else {
+        return false;
+    };
+    if !extent.body.is_valid() {
+        return false;
+    }
+    let body_lo = sm.expansion_loc(extent.body.lo);
+    body_lo.is_file() && is_before_in_tu(sm, at, body_lo)
+}
+
+/// True when `at` is proven to lie inside `def`'s class scope
+/// (`[basic.scope.class]`, `[basic.lookup.unqual]`, `[class.mfct]`,
+/// `[class.static.data]`): either physically inside `def`'s `{ ... }` body, or
+/// (on the semantic context chain) strictly after the qualified declarator-id
+/// of an out-of-line member or nested tag of `def` (and still within that
+/// declaration's extent). Fails closed when extents are missing or macro-based.
+fn in_class_scope_at(
+    ast: &Ast,
+    sm: &SourceManager,
+    def: DeclId,
+    at: Loc,
+    chain: &[DeclId],
+    is_semantic: bool,
+) -> bool {
+    if !at.is_file() {
+        return false;
+    }
+    if in_class_body(ast, sm, def, at) {
+        return true;
+    }
+    is_semantic && chain.iter().any(|&member| after_ool_member_declarator_id(ast, sm, member, at))
+}
+
+fn in_class_body(ast: &Ast, sm: &SourceManager, def: DeclId, at: Loc) -> bool {
+    let Some(extent) = ast.decl_extent(def) else {
+        return false;
+    };
+    extent.body.is_valid()
+        && extent.body.lo.is_file()
+        && extent.body.hi.is_file()
+        && is_before_in_tu(sm, extent.body.lo, at)
+        && is_before_in_tu(sm, at, extent.body.hi)
+}
+
+fn after_ool_member_declarator_id(ast: &Ast, sm: &SourceManager, member: DeclId, at: Loc) -> bool {
+    if is_friend_decl(ast, member) {
+        return false;
+    }
+    let kind = ast.decls.get(member).kind();
+    if !(kind.is_function()
+        || matches!(
+            kind,
+            DeclKind::FunctionTemplate
+                | DeclKind::Var
+                | DeclKind::VarTemplate
+                | DeclKind::VarTemplateSpecialization
+                | DeclKind::VarTemplatePartialSpecialization
+                | DeclKind::CXXRecord
+                | DeclKind::ClassTemplate
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Enum
+        ))
+    {
+        return false;
+    }
+    ast.decl_extents.rows_of(member).any(|e| {
+        if !e.qual.is_valid()
+            || !e.name.is_valid()
+            || !e.full.is_valid()
+            || !e.name.hi.is_file()
+            || !e.full.hi.is_file()
+        {
+            return false;
+        }
+        if !is_before_in_tu(sm, e.name.hi, at) || !is_before_in_tu(sm, at, e.full.hi) {
+            return false;
+        }
+        if e.own.is_valid() && e.own.hi.is_file() {
+            at == e.own.hi || is_before_in_tu(sm, at, e.own.hi)
+        } else {
+            true
+        }
+    })
+}
+
+/// True when an injected-class-name reached from `naming` along `path` is
+/// accessible inside `naming` (including its members, nested classes, and
+/// friends, `[class.pre]/2`, `[class.access.base]/5`, `[class.access.nest]/1`).
+///
+/// The first step (a direct base of `naming`) is always accessible inside
+/// `naming`; every subsequent base-specifier along `path` must be `public` or
+/// `protected` (never `private`, accounting for `class` defaulting to `private`).
+fn is_injected_path_accessible(ast: &Ast, naming: DeclId, path: &BasePath) -> bool {
+    for (j, &spec_idx) in path.specs.iter().enumerate() {
+        if j == 0 {
+            continue;
+        }
+        let deriving = path.classes[j - 1];
+        let spec = ast.decls.base_spec(spec_idx);
+        if ast.effective_base_access(deriving, spec.access) == Access::Private {
+            return false;
+        }
+    }
+    let _ = naming;
+    true
 }

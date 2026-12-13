@@ -3925,12 +3925,15 @@ fn wp3865_skipped_inclusion_resolution_forms_and_opt_in() {
     }
 }
 
-/// WP-3865: non-perturbation invariants — resolving skipped inclusions MUST NOT:
+/// WP-3865 + WP-5181: non-perturbation invariants — resolving skipped
+/// inclusions MUST NOT:
 /// (1) emit callbacks / observer events (which feed `-M`/`-MD` and `consulted`),
 /// (2) mark `#pragma once` / `#import` / `entered`,
 /// (3) emit any diagnostic (missing file, bad path, `#include_next` in main),
-/// (4) perturb `LookupLog`, `HeaderSearch::characteristic`, macros, include
-///     guards, or parse/lex the skipped file's contents.
+/// (4) perturb `HeaderSearch::characteristic`, macros, include guards, or
+///     parse/lex/open the skipped file's contents; while WP-5181 records each
+///     probed skipped `HeaderName` lookup in `LookupLog` when lookup logging is
+///     enabled (without adding malformed operands or opening target files).
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp3865_skipped_inclusion_resolution_non_perturbation() {
@@ -4059,9 +4062,13 @@ fn wp3865_skipped_inclusion_resolution_non_perturbation() {
             assert_eq!(s[7].resolution, SkippedIncResolution::Unresolved);
             assert_eq!(s[8].resolution, SkippedIncResolution::Unresolved);
 
-            // Invariant 2 & 4: boom.h and sys_only.h were NEVER entered!
+            // Invariant 2 & 4: boom.h and sys_only.h were NEVER entered or loaded!
             assert!(!pp.was_entered(boom_fid));
             assert!(!pp.was_entered(sys_fid));
+            assert!(!sm.is_loaded(boom_fid));
+            assert!(!sm.is_loaded(sys_fid));
+            assert_eq!(sm.file_origin(boom_fid), kiln_source::FileOrigin::Identified);
+            assert_eq!(sm.file_origin(sys_fid), kiln_source::FileOrigin::Identified);
             // Live `#include "unguarded.h"` ran TWICE (not blocked by skipped `#import`)!
             let live_unguarded: Vec<_> =
                 rec.incs().iter().filter(|x| x.file == Some(unguarded_fid)).collect();
@@ -4096,12 +4103,41 @@ fn wp3865_skipped_inclusion_resolution_non_perturbation() {
     let (toks_off, cb_off, se_off, log_off) = run_case(false);
     let (toks_on, cb_on, se_on, log_on) = run_case(true);
 
-    // Identical token stream, identical callbacks, identical search observer events, identical LookupLog!
+    // Identical token stream, identical callbacks, identical search observer events!
     assert_eq!(toks_off, toks_on, "token stream perturbed!");
     assert_eq!(cb_off, cb_on, "PpCallbacks perturbed!");
     assert_eq!(se_off, se_on, "SearchObserver events perturbed!");
     assert!(se_on.is_empty(), "expected no SearchEvents, got {se_on:?}");
-    assert_eq!(log_off, log_on, "LookupLog perturbed!");
+
+    // WP-5181: opt-in OFF logs only the live includes; opt-in ON also records
+    // each probed skipped `HeaderName` directive (without malformed ones).
+    let off_names: Vec<&str> = log_off.lookups.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(off_names, ["unguarded.h", "once_hdr.h"]);
+    let on_entries: Vec<(&str, kiln_pp::LookupForm, bool, &kiln_pp::Found)> =
+        log_on.lookups.iter().map(|l| (l.name.as_str(), l.form, l.angled, &l.found)).collect();
+    let sys_idx = log_on.dirs.iter().position(|d| d == "sys").expect("sys dir in log") as u32;
+    assert_eq!(
+        on_entries,
+        [
+            ("boom.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Includer),
+            ("unguarded.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Includer),
+            ("once_hdr.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Includer),
+            (
+                "sys_only.h",
+                kiln_pp::LookupForm::Include,
+                true,
+                &kiln_pp::Found::Dir { dir: sys_idx, characteristic: Characteristic::System },
+            ),
+            ("definitely_missing.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Missing),
+            (
+                "res.bin",
+                kiln_pp::LookupForm::Embed,
+                false,
+                &kiln_pp::Found::Embed { path: "./res.bin".to_owned() },
+            ),
+        ]
+    );
+    assert_eq!(log_on.validate(), Ok(()));
 
     // Also verify `HeaderSearch::characteristic` (`dir_info`) is untouched by `probe_skipped`!
     {

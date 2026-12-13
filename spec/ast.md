@@ -693,6 +693,16 @@ struct VarData {                    // 28 bytes
 }
 ```
 
+**`inline` in the bits and in the standard (WP-5175).** `inline` and
+`inline_implied` follow clang: an implicitly instantiated static data
+member or variable template specialization gets them when its initializer
+is instantiated ([temp.inst]/4), not when its declaration is, so before
+then a C++17 `constexpr` or `inline` member of a class template
+specialization has neither. `Ast::is_inline_variable` (§29.7) answers as
+the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
+declaration too, reading its pattern; elsewhere it equals the bit, but for
+the three differences §29.7 names.
+
 **Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
 - **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
 - **Assignment rule.** A `DeclKind::Var` receives a fresh index from `FnState::next_local_index` (`Sema::assign_local_index`) iff:
@@ -2430,6 +2440,20 @@ and read-only tooling queries on a finished `Ast`:
     is absent), and `Ast::lookup_ns_path` (resolves `NamespaceAlias` chains
     and equivalent namespace/alias sets along each path segment). Respects
     C++20 module visibility (`Ast::module_visibility()`).
+- **Unified class member lookup core (`[class.member.lookup]`, WP-5191):**
+  `kiln_ast::lookup` also owns the single class member lookup implementation
+  (`Ast::lookup_in_class_core`, `BasePath`, `MemberAmbiguity`,
+  `ClassLookupOptions`, `ClassLookupResult`, `Ast::has_virtual_base`,
+  `Ast::is_static_member_kind`, and `Ast::effective_base_access`), shared
+  directly by `Sema::lookup_in_class_with` (which retains lookup-mark and
+  base-choice read recording) and read-only class-scope shadow checks in
+  `NamespaceLookupAt`. It searches a class's own members (including its
+  injected-class-name per `[class.pre]/2`), walks direct and indirect bases
+  with barren/virtual-base memoization, applies virtual-base dominance and
+  type/subobject ambiguity rules (`[class.member.lookup]/6`), and when
+  `require_complete_bases` is set reports dependent, pack-expansion,
+  non-record, invalid, or incomplete bases via
+  `ClassLookupResult::unknown_base` without duplicating lookup logic.
 
 #### 4.3.3 Exact-path `DeclMap` and pre-image lookup annotation (WP-3994)
 When a tooling client applies a text edit for real and re-parses the edited
@@ -3581,7 +3605,12 @@ written name, including its `::` tokens, a comment or a phase-two line
 splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
 removing a leading `::` gives `QualifierGlues` when the preceding token
 could attach to the new spelling or merge with its first token. The
-boundary check uses preprocessing tokens, skipping comments.
+boundary check uses preprocessing tokens, skipping comments. After
+`)`, an added root is allowed at a file-spelled name when the parser
+recorded that token as the close of a C-style cast's type-id and the
+name begins its operand ([expr.cast]). Other closing parentheses,
+including those in `decltype` specifiers and named and functional
+casts, keep the `QualifierGlues` refusal.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -4058,6 +4087,14 @@ before an existing token at that position, in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
+Ordinary lookup applies tag hiding within each declaration's projected
+namespace, including its inline namespace, under [basic.lookup.general]/4.
+A class or enumeration in one nominated namespace and a non-type declaration
+of the same name in another are ambiguous, even if their declarations shared
+a namespace before the split ([namespace.udir]). Keeping such an unqualified
+spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
+uses tag lookup ([dcl.type.elab]).
+
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for a retained declaration. When `respell_admissible`
 is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
@@ -4276,6 +4313,74 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
 
+###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
+
+When `NamespaceLookupAt` checks local and enclosing class scopes before an
+unqualified name or an unrooted qualifier component (`prove_no_local_shadow`),
+a class with base-specifiers is no longer refused unconditionally. Instead,
+each enclosing class scope delegates to the unified `[class.member.lookup]`
+search (`Ast::lookup_in_class_core`, §4.3.2) with `require_complete_bases: true`
+and C++20 module visibility:
+
+- **(a) Dependent bases, incomplete bases, and base-clauses:** Any class that
+  lacks a complete valid definition (`!DefinitionBits::COMPLETE` or
+  `DeclFlags::INVALID`), or whose base search encounters a dependent base
+  (template parameter, dependent template-id, dependent member, pack expansion,
+  or a base declared in a `DEPENDENT_CTX`), a non-record base, an incomplete or
+  invalid base, or a depth/leaf-limit truncation, fails closed with
+  `NsViewError::Unanswerable` (reported by requalification as `NoEvidence`).
+  Concrete non-dependent complete bases — including concrete class-template
+  specializations and non-dependent bases of class templates — are searched
+  normally. When the queried location lies strictly before the class's opening
+  `{` (for example, in its base-clause, `[class.derived.general]/2`,
+  `[basic.scope.pdecl]/1`), the class's own body members and bases are not yet
+  in scope, so only its template parameters and its own class-name are checked
+  for that class (outer enclosing classes whose `{` precedes the location are
+  still searched with their bases).
+- **(b) Injected-class-names (`[class.pre]/2`) and class-scope boundaries
+  (`[basic.lookup.unqual]`, `[class.mfct]`, `[class.static.data]`):** A base's
+  (or enclosing class's) injected-class-name is found by
+  `[class.member.lookup]`. Positive injected-class-name resolution applies
+  **only** when the queried location `at` is proven to lie inside that class's
+  scope: either physically inside the class's `{ ... }` body (`extent.body.lo <
+  at < extent.body.hi` in file-backed translation-unit order), or (on the
+  semantic context chain) strictly after the qualified declarator-id of an
+  out-of-line member or nested tag of that class (`e.name.hi < at < e.full.hi`,
+  bounded by `e.own.hi` when present, with file-backed extents). Positions
+  outside class scope — such as decl-specifiers, return types, static-member
+  types, or template-heads appearing before an out-of-line member's
+  declarator-id (`Base User::f()`, `Base User::s{}`, `template<class T = Base>
+  void User::g()`, `User User::make()`) — fail closed with
+  `NsViewError::Unanswerable(class)` rather than resolving via the class's
+  injected-class-name. When `at` is proven inside class scope and class member
+  lookup finds solely an unambiguous, concrete (non-template,
+  non-specialization, non-dependent) injected-class-name that is accessible
+  from the naming class along at least one base path (step 0 may have any
+  access; every subsequent step must be effectively `public` or `protected`,
+  accounting for `class` defaulting to `private`), and the class remains alive
+  and visible in the view, a terminal unqualified `NamespaceLookupAt::lookup`
+  stops at that class scope and resolves to that class entity directly. It
+  therefore certifies when the projection targets the same class entity and
+  mismatches (`QualifierUnstable` in requalification) when the target is a
+  different entity. Inaccessible indirect private paths, ambiguous
+  injected-class-names across distinct bases, templated/specialized
+  injected-class-names, namespace qualifier prefix components (where a class
+  shadows a namespace, forcing rooted `::`), and declarator trailing-return
+  scope-continuation checks (`check_declarator_type_scope`) all refuse with
+  `Unanswerable`.
+- **(c) `using`-declarations, inheritance topology, access, and ambiguity:**
+  Class-scope `using`-declarations and `using enum` shadows in bases are stored
+  in each base's `lookup_local` table and found by `Ast::lookup_in_class_core`;
+  virtual diamonds use virtual-base memoization and dominance
+  (`[class.member.lookup]/6`); repeated non-virtual bases follow subobject and
+  type ambiguity rules (`MemberAmbiguity::Subobjects` and
+  `MemberAmbiguity::Types`, both refused); and access control does not filter
+  lookup (`[basic.lookup.general]/1`), so private bases and private members in
+  bases still hide outer names and refuse.
+- **(d) Moved base classes:** Class member lookup operates purely on the record
+  hierarchy keyed by class `DeclId`, independent of which namespace any base
+  class moves to under a split, rename, or counterfactual view.
+
 ###### Projected semantic namespace ownership (WP-4735)
 
 `RequalSession::projected_owner(&self, decl)` reads directly from the session's
@@ -4290,6 +4395,21 @@ traversal order for split projections, or directly indexing
 `NsCounterfactual::new_ns`), and are scoped to the session that produced them;
 they can be passed directly to `requal_admissible` or `respell_admissible` on
 that session.
+
+`RequalSession::projected_namespace(&self, target)` reads the namespace's
+metadata through `NamespaceLookupAt::projected_namespace` in the same checked
+projection. It accepts `NsRef::Real` and `NsRef::New`, including IDs returned
+by projected ownership. The `ProjectedNamespace` record contains the canonical
+namespace ID, its immediate projected parent and name, and its own inline and
+anonymous flags. Query successive parents to walk the chain to the translation
+unit. The translation unit has no parent or name and both flags are false.
+An unnamed namespace has a parent and the anonymous flag and has no name
+(`[namespace.unnamed]`). The inline flag follows the first opening of the
+resulting namespace (`[namespace.def.general]`), including when the split
+separates an inline original from a plain reopening. Aliases and merged
+namespaces report the canonical target's metadata. Rehomes report the new
+parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
+belong to the session that assigned them.
 
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
@@ -15801,9 +15921,16 @@ special-member, type-trait, and partial-specialization match attempts:
   `Key(scope)` (innermost recording key scope, disambiguated by stack index and
   monotonic `serial`), `Entity { entity, synth_class }` (innermost entity
   instantiation or synthesized special-member/inheriting-constructor home), or
-  `Unit` (top-level parsing/checking). In addition to synthesized member bodies,
-  lazy declaration of an implicit special member (`declare_implicit`,
-  `SynthKind::Declaring`) and an inheriting constructor's deletion check
+  `Unit` (top-level parsing/checking). A function template's default template
+  argument, substituted by a deduction, has that deduction's recording
+  `Deduction` scope as its home; a deduction without one (an implicit
+  deduction guide's, which records no key) is transparent, and the default's
+  home is the home the deduction runs in, so CTAD inside an alias template
+  places a partial specialization that a guide's default selects at the alias
+  key (WP-5110; the deduction's frames open no home boundary, I5; tests
+  `ctad-alias-default-partial`, `ctad-class-default-partial`). In addition to
+  synthesized member bodies, lazy declaration of an implicit special member
+  (`declare_implicit`, `SynthKind::Declaring`) and an inheriting constructor's deletion check
   (`find_inheriting_ctor`, `SynthKind::Inheriting`) push a `SynthContext` so
   selection attempts during lazy declaration stay owned by the class being
   declared rather than leaking to the triggering caller or enclosing template
@@ -21174,13 +21301,15 @@ variable `d` is odr-used by this translation unit ([basic.def.odr]/4-11).
 It is for a tooling client that unions the answer per entity across the
 units it compiles. `Used` and `Unknown` both count as used. The contract
 is that `NotUsed` is sound: no answer is `NotUsed` for an entity that the
-unit odr-uses, but for the one known under-approximation §29.6.7 names.
-`Used` may over-approximate, and §29.6.7 lists every case where it does. The query reads records that sema makes at its one
+unit odr-uses. `Used` may over-approximate, and §29.6.7 lists every case
+where it does. The query reads records that sema makes at its one
 mark-used site (spec/sema.md §5.2 "Odr-use records (WP-5133)"). Recording
 is off by default. `ParseOptions::odr_uses`, `-fkiln-odr-uses`,
-`-fkiln-dump-odr-uses` and `FrontEndOptions::odr_uses` turn it on. With
-recording off the query answers `Unknown(not-recorded)`. When no query
-runs, recording costs nothing: each mark site tests one flag.
+`-fkiln-dump-odr-uses`, `KILN_VERIFY_ODR_USES=1` and
+`FrontEndOptions::odr_uses` turn it on. With recording off the query
+answers `Unknown(not-recorded)`. When no query runs, recording costs
+nothing: each mark site tests one flag. `KILN_VERIFY_ODR_USES` checks the
+answers against the unit's definitions and its module (§29.6.10).
 
 #### 29.6.1 Entities
 
@@ -21221,7 +21350,7 @@ is never renamed or reused.
 
 | variant | spelling | when |
 |---|---|---|
-| `NotRecorded` | `not-recorded` | Recording was off. Or part of the unit came from a PCH prefix or module image without records, and the entity has no record of this unit: a restored or unrecorded prefix (§29.6.6), or an entity owned by an imported unit. |
+| `NotRecorded` | `not-recorded` | Recording was off. Or part of the unit was parsed without records, and the entity has no record of this unit: a prefix parsed in process without recording (§29.6.6), or an entity owned by an imported unit. |
 | `TrivialDestructor` | `trivial-destructor` | A trivial destructor. Sema returns before the mark for a trivial destructor, and code generation never calls one. |
 | `InvalidUnit` | `invalid-unit` | The unit has errors and the entity has no record. Error recovery may have dropped the expression that held a use. |
 
@@ -21236,9 +21365,10 @@ location of its own is located at the entity. The holder follows the rule
 of §18.15. It is the function whose body, mem-initializers or default
 arguments are being analysed (for a lambda body, the call operator; for
 an implicitly defined member, that member). Otherwise it is the variable
-or static data member whose initializer is being analysed. It is `None`
-at namespace or class scope outside an initializer, and in a
-template-head. A derived clause's witness (D1, D2) has no holder. The
+or static data member whose initializer is being analysed. The base and
+member destructors that a destructor definition uses, marked once its
+body is finished, are held by that destructor. It is `None` at namespace
+or class scope outside an initializer, and in a template-head. A derived clause's witness (D1, D2) has no holder. The
 `pattern` witness is the first naming in a template definition (§29.6.5),
 with the same holder rule.
 
@@ -21291,10 +21421,26 @@ odr kinds: any of them makes the entity used.
   template definition is a pattern witness. The witness is formed in the
   template-definition branch of every mark site (spec/sema.md §5.2; the
   sites are the same set), outside a statement already known to be
-  discarded. Its unit is the outermost function that encloses the naming.
-  Until the units are tracked, every pattern witness gives
-  `PatternUnheld`, which is used. A pattern witness alone sets `pattern`
-  and the kind `Pattern`.
+  discarded. Its unit is the outermost function that encloses the naming
+  (a member of a local class and a closure's call operator count with the
+  function that contains them), as the first declaration at the end of
+  its chain (`odr_uses::pattern_end`). A naming outside a function body
+  has no unit: a template-head, class scope, a default argument, a
+  default member initializer, a variable template's initializer. Nor
+  does a naming in the body of a lambda that is not generic, written in
+  one of those places (or in a lambda or local class nested in such a
+  body): its call operator is instantiated with the expression that holds
+  the lambda, never as a function definition of its own, so no unit
+  records its instantiation. A
+  witness whose unit's body this unit instantiated, or whose unit is not
+  itself templated, gives `PatternInstantiated`. A witness without a unit
+  gives `PatternUnheld` (fail-closed). Both are used, and roll up like a
+  record. A witness whose templated unit was never instantiated gives
+  nothing ([temp.inst]/11: the template odr-uses nothing until a
+  specialization is instantiated). A pattern witness alone sets `pattern`
+  and the kind `Pattern`. A variable's witness is decided at the end of
+  its full-expression, and a constant usable in constant expressions that
+  is only read there leaves none.
 
   A witness is recorded on the entity that the named declaration
   declares, whatever scope the declaration is in. A block-scope `extern`
@@ -21314,8 +21460,9 @@ odr kinds: any of them makes the entity used.
   namespace-scope variable of a block-scope `extern` first declared in
   the template; the function of a block-scope function declaration). An
   entity with linkage has an edge to each template that declares it. D3
-  makes used, with `PatternUnheld`, every entity reachable from a
-  witnessed entity along these edges, through every level of
+  makes used every entity reachable from a witnessed entity along these
+  edges, with the kind of the witness it is reached from
+  (`PatternInstantiated` or `PatternUnheld`), through every level of
   instantiation (a static local of a generic lambda's specialization in a
   function template's specialization).
 
@@ -21340,13 +21487,14 @@ odr kinds: any of them makes the entity used.
   `Implicit`. When the named function is a specialization of a member
   template of the current instantiation (`cleanup(sf<int>)`,
   `cleanup(P::sf<int>)`, `cleanup(P<T>::template sf<int>)`), the copied
-  attribute keeps that specialization and the instantiation declares no
-  specialization of its own member template: the use rolls up to the
-  instantiation's member template, with kind `ViaSpecialization` (when
-  that specialization already exists, it answers `NotUsed`: §29.6.7). In the
-  other kept positions (an array bound, a template argument) the
-  instantiation resolves such a name again and records the specialization
-  of its own member template.
+  attribute is resolved again to the specialization of the
+  instantiation's member template with the same arguments: the one that
+  already exists (an explicit specialization, one an unevaluated
+  `&P<int>::sf<int>` declared) or a new one. That specialization is
+  recorded `Implicit`, and rolls up to its templates. In the other kept
+  positions (an array bound, a template argument) the instantiation
+  likewise resolves such a name again and records the specialization of
+  its own member template.
 - **Roll-up.** A record with an odr kind is also made, with kind
   `ViaSpecialization`, on every templated entity of the entity's chain
   (`odr_uses::pattern_chain`). The derived clauses roll up the same way.
@@ -21379,13 +21527,26 @@ odr kinds: any of them makes the entity used.
   `ViaSpecialization` to each entity it was declared from, and to that
   entity's chain.
 
+- **Default member initializers.** A mark with an odr kind made
+  directly in a default member initializer (not in a lambda body written
+  there, not in an instantiation it triggers) counts as
+  `DefaultMemberInit` when an initialization of this unit uses the
+  initializer ([class.base.init]/9, [dcl.init.aggr]/5): aggregate or
+  designated initialization that leaves the member to it, an implicit or
+  defaulted constructor, a constructor without a mem-initializer for the
+  member. Otherwise the entity gets the non-odr kind `UnconsumedDefault`:
+  a member that every constructor initializes uses nothing through its
+  default member initializer. The witness of a consumed mark is its
+  location in the initializer, with no holder.
+
 **Kinds and the witness of a derived answer.** The kinds of an answer are
 the union of the kinds of its records and of every derived clause and
 roll-up that applies to the entity. The answer does not depend on the
 order in which the clauses are evaluated or in which instantiations were
 made, so it is the same at every clang level that accepts the unit in the
 same way. When no record has an odr kind, the witness is the derived one:
-a clause of the entity's own (D3, then D1, then D2) goes before a roll-up.
+a clause of the entity's own (a consumed default member initializer,
+D3, D1, then D2) goes before a roll-up.
 Inside D3 it is the first pattern witness in record order; an entity
 reached along edges takes the witness of the entity it is first reached
 from, breadth first, edges in the order they were made.
@@ -21421,18 +21582,21 @@ The answer is formed in this order:
 | f | the unit has errors | `Unknown(invalid-unit)` |
 | g | otherwise | `NotUsed` |
 
-The prefix is unrecorded in two cases:
-
-- A PCH snapshot is restored. The snapshot carries no records.
-- The prefix was parsed in process without recording, and the consumer
-  turns recording on at `continue_preprocessed`.
+The prefix is unrecorded when it was parsed in process without
+recording and the consumer turns recording on at `continue_preprocessed`.
+A PCH snapshot carries the producer's records (§29.6.11): a consumer that
+records continues them, and one that does not drops them. A consumer
+that records refuses a snapshot made without records (spec/pch.md
+"Identity"), so a restored prefix is never unrecorded.
 
 A module image's use marks are replayed as `Imported` records
 (`bmi_image::image_flags`, `mark_function_referenced_as` at the replay of
 defaulted members and function specializations). An entity owned by an
 imported unit has no records of its own, so without a replayed mark it
-answers `Unknown(not-recorded)`. The records are not part of a precompiled
-header's identity or of the module cache key (spec/driver.md).
+answers `Unknown(not-recorded)`, never `NotUsed`, and one the importing
+unit odr-uses has that unit's record, so it answers `Used`. The module
+image carries no records, and they are not part of the module cache key
+(spec/driver.md, spec/modules.md).
 
 #### 29.6.7 Where the answer is not the standard's
 
@@ -21443,28 +21607,29 @@ odr-use. Every one is safe for the consumer.
 |---|---|
 | `x;` or `(void)x;` on a variable that is not a constant | kiln marks it, as clang does |
 | the operand of a requires-clause | marked as an evaluated operand, as clang 19 does |
-| D3, `PatternUnheld` | the unit kind is not tracked |
-| D3, a name in a branch that every instantiation discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
-| D3, a constant variable read by an lvalue-to-rvalue conversion in a template definition (a local's copies included) | the witness is formed before the full-expression decides the read |
+| D3, `PatternUnheld` | a naming outside a function body (a body of a lambda that is not generic written there included) has no tracked unit |
+| D3, a name in a branch that every instantiation of the unit discards, when the condition is dependent (a local's copies included) | the definition does not say which branch an instantiation takes |
+| D3, a variable named in a type-dependent full-expression of an instantiated unit | the conversion that would decide it is built only by the instantiation |
+| D3, a generic lambda's body or a local class member counted with the function that contains it | the lambda or the member may never be called |
 | D2, a base's allocation function when the derived class whose constructor is defined declares its own | the clause does not run the lookup |
 | a speculative mark (a tentative parse, or a trial rolled back after a mark) | marks are never retracted |
-| a default member initializer's mark, made when the initializer is checked | the per-initializer consumed rule is not implemented yet |
 | `Imported` | a use in the interface counts in the importer |
-| D3, a block-scope variable of a template definition that the definition names, when no instantiation uses its copy | the witness's unit is not tracked; the same as for any other entity a template definition names |
+| D3, a block-scope variable of a template definition that the definition names, when the instantiations of its unit use only their copies | the witness is on the entity the definition names, as for any other entity a template definition names |
 | D3, an entity declared from a witnessed one, when the instantiation that declared it does not keep the naming position (a nested generic lambda that is never called) | an edge says which declaration an entity came from, not which positions were kept |
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
 
-There is one known under-approximation: `NotUsed` where the standard has
-an odr-use. A `cleanup` attribute in a member of a class template can
-name a specialization of a member template of the current instantiation
-(`cleanup(sf<int>)`, §29.6.5). When the instantiation's specialization
-already exists (an explicit specialization `template<> template<> void
-P<int>::sf<int>(int *)`, or one an unevaluated `&P<int>::sf<int>`
-declared), that specialization answers `NotUsed`; only the
-instantiation's member template is recorded (`ViaSpecialization`). The
-copied attribute is not resolved again to the instantiation's
-specialization; re-resolving it removes this case.
+There is no known under-approximation.
+
+No other under-approximation is known. The verifier (§29.6.10) bounds
+where one could hide: V1 checks every position a definition of this unit keeps,
+the array bounds and template arguments of its block-scope declarations'
+types and their `cleanup` functions included, and that every block-scope
+declaration an instantiation made is linked to the declaration it was
+declared from; V2 checks the module. A position V1 does not walk (listed
+in §29.6.10) is not checked. V1 does not
+report the case above: the copied attribute names the template's
+specialization, which is used.
 
 #### 29.6.8 Recording and the dump
 
@@ -21484,18 +21649,28 @@ odr-use <state> <kinds|-> "<key>" [witness <pos> [in "<holder key>"]] [pattern <
 - The keys are the declaration keys of spec/types.md §12.1, with the base
   name of the file in a closure's or unnamed tag's location.
 
-The harness directive is `odr-uses: <golden>` (spec/harness.md). The flag
-is outside the PCH identity, and a producer with the dump flag takes two
-passes. A module built in process for an importer records nothing.
+The harness directive is `odr-uses: <golden>` (spec/harness.md); the
+producer of a test's `pch:` header records too (`-fkiln-odr-uses`). The
+dump flag is outside the PCH identity, and a producer with it takes two
+passes; whether the producer recorded is the identity component "odr-use
+records" (§29.6.11). A module built in process for an importer records
+nothing.
 
 #### 29.6.9 Tests
 
 - `kiln_ast::odr_uses::tests`: `unknown_reasons_are_stable`,
   `kinds_are_stable` and `first_odr_record_is_the_witness`.
-- `tests/conformance/basic.def.odr/odr-use/`: the matrix rows M1-M14, M16,
-  M19 and M20. Each row has a used twin and a clean twin. Each twin runs
-  at `-fclang-compat=22` and, in `clang19/`, at `-fclang-compat=19`, and
-  both levels check one golden.
+- `tests/conformance/basic.def.odr/odr-use/`: the matrix rows M1-M20.
+  Each row has a used twin and a clean twin (M12 a used twin only, M13
+  and M17 a clean twin only). Each twin runs at `-fclang-compat=22` and,
+  in `clang19/`, at `-fclang-compat=19`, and both levels check one
+  golden. M15 pins the default member initializer rule (aggregate,
+  designated and implicit-constructor consumption; a member every
+  constructor initializes), M17 a templated unit never instantiated, M18
+  the D3 positions (names in instantiated bodies, template-heads of
+  instantiated templates, local types and lambdas). `pch-recorded.cpp`
+  and `include-recorded.cpp` check one golden through a recorded PCH and
+  through the header as text.
 - `crates/kiln_parse/tests/odr_uses.rs`: the probe table. Each annotated
   entity of `odr_uses/probes.cpp` is checked against the standard's
   answer. The test reports how many answers are exact, over-approximate
@@ -21514,3 +21689,253 @@ passes. A module built in process for an importer records nothing.
   - the per-class D2 witness.
 - `xtask` `odr_use_lint` (lint V3): `DeclFlags::USED` is written only in
   `crates/kiln_sema/src/odr_uses.rs`.
+- `crates/kiln_parse/tests/odr_uses.rs` also holds the verifier's tests
+  (§29.6.10), `subobject_destructors_are_held_by_the_destructor`, and
+  `crates/kiln_parse/tests/odr_used` the `USED` cases of a used default
+  template argument and of instantiated `noexcept` operands (WP-5141):
+  one that does not depend, and a dependent one whose specification a
+  call or a `noexcept` query in an evaluated context needs, with the
+  twin no one needs. Matrix M12 has the same rows as answers.
+- `crates/kiln_codegen/tests/odr_verify.rs`: V1 and V2 on a mutated
+  unit and on its clean twin.
+- `crates/kiln_driver/tests/odr_use_carry.rs`: the carry of §29.6.11.
+
+#### 29.6.10 Verification (`KILN_VERIFY_ODR_USES`, WP-5141)
+
+`KILN_VERIFY_ODR_USES=1` (and `-fkiln-dump-odr-uses`) turns recording on
+and checks the answers. Each fault is the error `drv_verify_odr_uses`
+("kiln internal check failed (odr-use records): ..."). A fault is fixed
+at the mark site. A skip or an exemption below covers only a definition
+or an emission that no odr-use causes, whose `NotUsed` answer is right.
+A unit with errors is not
+checked. A module built in process for an importer is not checked.
+
+- **V1, the definitions** (`kiln_abi::odr_verify::verify_definitions`,
+  called by `Sema::report_odr_use_faults` at the end of the unit). It
+  walks every function body, mem-initializer list and namespace- or
+  class-scope variable initializer that is a definition of this unit
+  (not a template pattern; instantiated and implicitly defined ones
+  included), with the default arguments and default member initializers
+  it uses. Every function or variable that a node carries in a
+  potentially-evaluated position (a name sema did not mark as a
+  non-odr-use, a constructor, a destructor of a bound temporary, an
+  allocation or deallocation function) must not answer `NotUsed`. The
+  walk is its own, closed over expression and statement kinds. It skips
+  the unevaluated operands, the discarded branch of `if constexpr`,
+  lambda bodies (their call operators are definitions of their own),
+  reflections, a pure virtual function named without a qualified name or
+  to form a pointer to member, the trivial default constructor of a
+  value-initialization (zero-initialization only), the definition of an
+  implicitly defined function that answers `NotUsed` (sema defines the
+  conversion function of a lambda in a default argument, or in a default
+  member initializer, that nothing uses), and the forms it does
+  not model yet (`_Generic`, expansion statements, attribute arguments
+  other than the function of `cleanup`). A skip lowers coverage; it
+  cannot make a fault.
+
+  A block-scope declaration is walked with its initializer, the
+  positions its type keeps as written (an array bound, the bit width of
+  `_BitInt`, a vector size, each template argument of a
+  template-id: an expression, or a constant that points to a variable or
+  function or is a pointer to member) and the function of its `cleanup`
+  attribute. These are the positions an instantiation keeps from the
+  template definition (D3). In a constant expression of a type (a
+  template argument, an array bound) it checks the functions and what
+  the expression takes the address of: a variable named otherwise is
+  read as a constant or bound to a reference parameter, which the walk
+  does not tell apart. In a type it does not walk what was
+  substituted for a template parameter (written and checked where the
+  argument is), the operand of `decltype` or `typeof` (unevaluated), a
+  deduced type, a function type or a class's members.
+
+  In a definition an instantiation made (the function, or a function or
+  class around it, was instantiated or rebuilt from a pattern; not an
+  explicit specialization or a function whose pattern has no body, as a
+  befriended function defined outside the class template or a defaulted
+  function, whose bodies are written or synthesized), every
+  block-scope declaration that declares a new entity, not implicit, must
+  be linked to the declaration it was declared from: a declared-from edge
+  (`OdrUses::note_decl_edge`) or a pattern step
+  (`odr_uses::pattern_step`). A declaration that redeclares an entity
+  declared before it declares the same entity as its pattern and needs
+  no link. The variables an expansion statement declares are not walked
+  (§29.6.5).
+
+  The message names the entity, the node (`named`, `constructor`,
+  `destructor of a temporary`, `operator new`, `operator delete`, `in a
+  declared type`, `cleanup function`) and the definition, and ends
+  "answers not-used"; for a declaration without a link the node is
+  `declared by an instantiation` and the message ends "has no
+  declared-from edge".
+- **V2, the module** (`Cg::verify_odr_uses`, at the end of code
+  generation). Every function and global variable that code generation
+  created for a declaration of the unit is checked when the module only
+  declares it, or defines it because the unit used it (a function whose
+  emission is `OnUse`, a variable with `linkonce_odr` or
+  `available_externally` linkage). Exempt: builtins, runtime functions
+  and the ABI's objects (no declaration), definitions emitted whether
+  used or not (`Always`, a retained function, a variable with GNU `used`
+  or `retain`, a variable clang `DeclMustBeEmitted` keeps for its
+  initialization or destruction, such as a module's inline variable), a
+  symbol an `alias` or `ifunc` names (by string, not an odr-use),
+  variables usable in constant expressions by form ([expr.const]/4:
+  `constexpr`, a `const` non-volatile integral or enumeration, a
+  reference), whose named non-odr-uses code generation still emits as
+  references to the variable, as clang does (`vt<int>.v`, `S<T>::r[1]`,
+  a written redundant redeclaration), internal variables and block-scope
+  statics.
+- **The mutation test.** The `kiln_sema` feature `odr-verify-mutation`
+  (enabled only by the tests of `kiln_parse` and `kiln_codegen`) drops
+  every record of an entity named `odr_verify_dropped_mark`, as a
+  missing mark site would. `verify_reports_a_dropped_mark` and
+  `crates/kiln_codegen/tests/odr_verify.rs` require V1 and V2 to report
+  it, and the same unit with the name changed to be clean. The feature
+  also drops the instantiated unit of a function named
+  `odr_verify_dropped_unit` (its pattern witnesses give nothing, D3) and
+  the declared-from edge of a block-scope declaration named
+  `odr_verify_dropped_edge`: `verify_reports_a_dropped_instantiated_unit`
+  and `verify_reports_a_dropped_declared_from_edge` require V1 to report
+  each (the first through the array bound and template arguments of the
+  instantiation's locals).
+
+The verifier is clean on the conformance and codegen corpora and on
+`<bits/stdc++.h>` at C++20, at `-fclang-compat=19` and 22.
+
+#### 29.6.11 Carry: PCH and modules (WP-5141)
+
+- **PCH.** A prefix header is part of the unit's text: a use in it is
+  the unit's use. The records live on `Ast` and the snapshot saves them
+  (the table of `crates/kiln_ast/src/ast/snap.rs`, without the query
+  cache), the links from an instantiation to its pattern included: the
+  closure links, the local links and local pattern witnesses, and the
+  implicit sites (`records_survive_a_snapshot_round_trip`,
+  `a_restored_prefix_keeps_local_and_closure_links`).
+  Instantiations the prefix queued run at the end of the consuming unit
+  and are recorded then. The snapshot identity has the component
+  "odr-use records" (`1`, the record version, or `off`). A consumer that
+  records refuses a snapshot without records (`-Wpch-snapshot-unused`,
+  "odr-use records differ") and processes the header again, which
+  records everything. A consumer that does not record accepts either and
+  drops the records. A consumer that records and restores a recorded
+  snapshot answers as for the header included as text.
+- **Modules and header units.** A use in an imported unit counts for
+  the importer with kind `Imported` (its image's use marks, replayed).
+  An entity an imported unit owns has no records of its own: it answers
+  `Used` when the importer odr-uses it, else `Unknown(not-recorded)`,
+  never `NotUsed`. The module image carries no records (no
+  `IMAGE_VERSION` change), and pattern witnesses of an imported template
+  are not carried.
+
+### 29.7 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1; WP-5175)
+
+`Ast::is_inline_variable(v) -> bool` (`crates/kiln_ast/src/var_def.rs`)
+answers as the standard does, for any variable declaration: one declared
+`inline` ([dcl.inline]/1), or, from C++17, a static data member "declared
+with the `constexpr` or `consteval` specifier on its first declaration"
+([dcl.constexpr]/1 as amended by CWG 2531, a defect report). It is false
+for a declaration that is not a variable.
+
+`inline` implied by `constexpr` counts only when the entity's first
+declaration is `constexpr`; `inline` written on any declaration of the
+entity counts ([dcl.inline]). So a member declared `static const int y;`
+in its class and defined `constexpr int N::y = 2;` is not inline, nor is
+`template <class T> constexpr int S<T>::x = 1;` after `static const int
+x;` in its class, nor any instantiation of it.
+
+The first declaration decides. For an implicit or explicit instantiation
+of a variable template, use the first declaration of the selected partial
+specialization when there is one. Otherwise, and for a variable template's
+pattern, use the pattern of the primary template's first declaration.
+A member variable
+template declared `template <class U> static const int m;` in its class
+and defined `template <class U> constexpr int M::m = 1;` is not inline,
+nor is any specialization `M::m<int>`, used or named only in `decltype`.
+The rule also holds when a member variable template partial specialization
+is first declared `static const` and later defined `constexpr`, even if
+the primary was declared `constexpr`. A variable template instantiation
+carries the bits of the definition it was instantiated from.
+An explicit specialization of a variable
+template is an entity of its own and its own first declaration (clang
+gives it no previous declaration; an implicit instantiation before it
+makes it ill-formed, [temp.expl.spec]/7): `template <> constexpr int
+M::m<int> = 5;` is inline from C++17 although the template is declared
+`static const int m;`, as is `template <> template <> constexpr int
+A<int>::m<char> = 5;`, while `template <> const int M3::m<int> = 2;` of a
+template declared `static constexpr` is not. For an explicit
+specialization of a member of a class template, it is the instantiated
+in-class declaration the specialization redeclares: `template <> constexpr int S<char>::x = 5;`
+after `static const int x;` in the class is not inline, whether `S<char>`
+was instantiated before the specialization or by it. A member variable
+template declared `constexpr` in its class, and an explicit specialization
+of a member declared `constexpr` in its class, stay inline from C++17.
+
+clang 19 and 22 and GCC still make each such declaration inline
+(`weak_odr` in a comdat for a non-template definition and for an explicit
+specialization, the AST printing `inline constexpr`), and kiln's bits follow
+clang (`inline` with `inline_implied` from C++17); the query follows the
+standard, and false is the safe answer for a client, which then never
+relies on a definition in every unit.
+
+The specifier bits (`VarSpec::is_inline`, `is_inline_implied`, §4) follow
+clang instead: an implicitly instantiated static data member (of a class
+template, of a member class of one, of a partial specialization) or
+variable template specialization whose initializer is not instantiated yet
+is declared without `inline`, which comes with the initializer (clang
+`InstantiateVariableInitializer` propagates `inline` with it, so the
+in-class declaration is not a definition before then; [temp.inst]/4 keeps
+the initializer lazy). clang 19 and 22 dump such a member as `static
+constexpr`, kiln's dump does the same
+(`tests/conformance/templates/class/temp.inst-static-member-deferred.cpp`),
+and code generation reads the bits. The query covers the gap without
+touching them: such a declaration answers from the declaration it was
+instantiated from (`Ast::instantiated_from`; a variable template
+specialization whose definition is not instantiated, from its template's
+pattern; the pattern of a member variable template of a class template
+specialization, which never gets its initializer, from the pattern of the
+member template it was instantiated from), level by level. An explicit
+specialization written by the user answers from its own bits, under the
+first-declaration rule above (the in-class declaration it replaced keeps
+its own bits); one instantiated from
+a class-scope explicit specialization of the pattern class
+([temp.expl.spec]/2, CWG 727) answers from that one. The answer is per
+declaration, as the bits are: for an entity, ask its defining declaration.
+
+Nothing is instantiated and no `Sema` is needed: the query reads the
+finished unit. The language mode needs no state of its own, since it is in
+the patterns' bits (a `constexpr` static data member is implicitly inline
+only when its in-class declaration was parsed as C++17 or later; in C++14
+the member's initializer is instantiated with the class, its bits are
+final, and the query says what they say). PCH snapshots and module
+declaration images carry every input (the bits, the template links and
+tables), so the query needs no format change. Wherever the initializer was
+instantiated, or the declaration was written rather than instantiated, the
+query equals `VarSpec::is_inline`, with three differences. The first two
+are the deliberate ones above, inline in the bits from C++17 and not by
+the query: a declaration made `constexpr` after a first declaration that
+is not (a definition, a member variable template's pattern definition and
+its specializations), and a `constexpr` explicit specialization of a
+member not `constexpr` in its class. The third is a known gap in the
+bits: the
+instantiated out-of-class definition of a member written `inline` only
+there (`template <class T> struct S { static const int x; }; template
+<class T> inline const int S<T>::x = 1;`). clang 19 and 22 give that
+definition `inline`, since it is instantiated from the inline pattern
+definition; kiln's bits take the in-class declaration's (not inline) and
+miss it, while the query answers as clang and the standard do. Code
+generation is not affected (the specialization is `linkonce_odr` either
+way). The in-class declaration of such a member is not inline, by its
+bits and by the query, as in clang: the answer is the definition's.
+
+Tests: `crates/kiln_parse/tests/unit_queries.rs`
+`inline_variable_query_forms` (every form at C++14 and C++17,
+`-fclang-compat=19` and `22`, with the initializers instantiated and
+without), `inline_variable_repro_lazy_initializer` (a base's `constexpr`
+member named only by a derived class's using-declaration, reduced from
+real code, and an initializer ill-formed if instantiated: inline, the
+initializer not instantiated; the control that reads the value; C++14),
+`inline_variable_query_matches_bits` (the sweep of every variable
+declaration of those units against the bits, the three differences
+above pinned with exact row counts);
+`crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
+module importer, module file kinds 1 and 2, the latter replayed and from a
+declaration image).

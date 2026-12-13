@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 315)
+u32 FORMAT_VERSION                      little-endian (now 318)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -481,6 +481,10 @@ functions whose parsed or instantiated body read a part no written proof or
 key covers (a body extent, spec/ast.md §18.14.11): a key whose evaluation
 calls one after the prefix charges as one in the prefix's own evaluation did.
 
+Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
+string-literal operands in `PpRecord::fates` (validated on restore against
+the restored source manager and expansion count alongside `puncts`).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -610,6 +614,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference member alias keys | `4` since WP-4767, for C++ (`2` in WP-4657, `3` in WP-4765) | member alias keys include dependent type-id bindings already resolved by the enclosing instantiation, including direct enumerator/built-in bindings and enclosing using-shadow member routes (spec/ast.md §18.14.1) |
 | dependent alias coverage marks | `2` since WP-4658, present in C++ (`1` added alias marks) | settled dependent alias substitutions have keys. Bound rows of expansions without a key carry the Alias mark (spec/ast.md §18.14.1, §18.14.8) |
 | destructor written types | `1` since WP-4668, present in C++ | explicit destructor calls record `ColdExprData::dtor_written_type` and companion written destructor `type` rows when written references are enabled (spec/ast.md §5.11, §18.4) |
+| odr-use records | `1` (the record version) when the producer recorded the odr-use records (`-fkiln-odr-uses`, `-fkiln-dump-odr-uses`, `KILN_VERIFY_ODR_USES=1`), else `off`; since WP-5141 (`FORMAT_VERSION` 318) | the records of `Ast::odr_uses`, which the snapshot carries (spec/ast.md §29.6.11). Compared one way only: a consumer that records refuses `off` ("odr-use records differ"); a consumer that does not record accepts either and drops the records |
 | target | the triple and the resolved target features | `--target`, `-march`, `-mcpu`, `-m<feature>`, `-target-feature` |
 | include search path | the resolved search list (each directory with its characteristic: `-v`'s text does not tell `-I` from `-isystem`) and the `--embed-dir` list; equal text is the fast path, other text is compared by the prefix's lookups (below) | `-I`, `-iquote`, `-isystem`, `-idirafter`, `-cxx-isystem`, `--sysroot`, `-isysroot`, `--gcc-toolchain`, `--gcc-install-dir`, the GCC installation found, `-stdlib`, `--llvm-dir`, `-resource-dir`, `-nostdinc*` |
 | -D/-U list | `-D`/`-U` in order | the command-line macros |
@@ -667,14 +672,19 @@ does the snapshot (WP-1403).
 **The lookup log.** The producer records every header lookup the prefix
 performed (spec/pp.md "Lookup log"): for each `#include`,
 `#include_next`, `#import`, `__has_include`, `__has_include_next`,
-`#embed` and `__has_embed` evaluated (nothing is looked up in a skipped
-group), its key (the spelling, `"..."` or `<...>`, the includer's
+`#embed` and `__has_embed` evaluated (and, when
+`-fkiln-pp-record-resolve-skipped` is enabled, each skipped-group
+`HeaderName` probe via `IncludeResolver::probe_skipped`, WP-5181; nothing
+is looked up in a skipped group otherwise), its key (the spelling, `"..."`
+or `<...>`, the includer's
 directory where the form tries it, and for the `_next` forms the
 directory the search continues after) and its result (not found; found
 relative to the includer; or found in search directory `D` with `D`'s
 characteristic, user, system or `extern "C"` system). A lookup of an
 absolute name does not use the search list; it is recorded too, with
-its result (WP-2620; a found file is also in the record's file list).
+its result (WP-2620; a found file is also in the record's file list when
+the file was opened, whereas an identify-only skipped probe stays out of
+the record's file list and is checked by `stat` without reading it).
 Equal keys are recorded once.
 
 **The comparison.** The consumer compares the `include search path`
@@ -972,6 +982,7 @@ processed again [-Wpch-snapshot-unused]` (`drv_pch_snapshot_unused`).
 | another schema hash (`written by another build (schema hash)`) | **yes** |
 | the head or the lookup log cannot be decoded | no |
 | an identity component differs (`<component> differs ...`) | **yes** |
+| the consumer records odr-use records and the producer did not (`odr-use records differ`, WP-5141) | **yes** |
 | a file the record lists changed (`'<f>' changed`, `changed size`, `is gone`) | **yes** |
 | a lookup finds something else (`include search path: ...`) | **yes** |
 | the roots cannot be read from the file | no |

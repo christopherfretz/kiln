@@ -51,7 +51,7 @@ use crate::written_refs::{
 mod exact;
 pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
-    RequalTag, SplitSegment, SplitSide, SplitUsingDirective,
+    ProjectedNamespace, RequalTag, SplitSegment, SplitSide, SplitUsingDirective,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 
@@ -2140,7 +2140,7 @@ impl<'a, 'c> View<'a, 'c> {
         }
     }
 
-    fn is_inline(&self, y: NsRef) -> bool {
+    pub(super) fn is_inline(&self, y: NsRef) -> bool {
         if let Some(layout) = &self.rename_layout {
             return layout.groups.get(&self.norm(y)).is_some_and(|g| g.inline);
         }
