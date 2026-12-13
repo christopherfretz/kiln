@@ -454,10 +454,13 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 323 (WP-5141) writes the odr-use records of `Ast::odr_uses`
 /// (spec/ast.md §29.6.11), the links from an instantiation to its pattern
 /// included, and the `odr-use records` identity component.
-/// Version 324 (WP-5165) carries the quiet-window count of written
+/// Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
+/// string-literal operands in the snapshot-carried fate logs.
+/// Version 325 (WP-5165) carries the quiet-window count of written
 /// references (`suspended_instantiations`) and the selection-coverage
 /// region parts, and adds `Args::dump_selection_coverage`, excluded from
 /// the identity.
+pub(crate) const FORMAT_VERSION: u32 = 325;
 pub(crate) const FORMAT_VERSION: u32 = 324;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
