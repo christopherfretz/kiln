@@ -1042,7 +1042,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 for d in ast.redecls_of(entity) {
                     let decl = ast.decls.get(d);
                     if d.index() <= row.before
-                        && !decl.flags().intersects(DeclFlags::INVALID | DeclFlags::IMPLICIT)
+                        && !decl.has(DeclFlags::INVALID)
+                        && !decl.has(DeclFlags::IMPLICIT)
                         && decl.misc().friend() == FriendKind::None
                         && ast.module_visible_redecl(d, self.module_visibility()) == Some(d)
                         && ast
