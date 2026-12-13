@@ -701,7 +701,7 @@ then a C++17 `constexpr` or `inline` member of a class template
 specialization has neither. `Ast::is_inline_variable` (§29.7) answers as
 the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
 declaration too, reading its pattern; elsewhere it equals the bit, but for
-the three differences §29.7 names.
+the two differences §29.7 names.
 
 **Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
 - **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
@@ -3602,15 +3602,69 @@ gives `QualifierIsMacro(component)`. A written name inside an invocation
 gives `InsideMacroInvocation` unless a placement certificate admits it
 (below). Between the first and last token of the
 written name, including its `::` tokens, a comment or a phase-two line
-splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or
-removing a leading `::` gives `QualifierGlues` when the preceding token
-could attach to the new spelling or merge with its first token. The
-boundary check uses preprocessing tokens, skipping comments. After
-`)`, an added root is allowed at a file-spelled name when the parser
-recorded that token as the close of a C-style cast's type-id and the
-name begins its operand ([expr.cast]). Other closing parentheses,
-including those in `decltype` specifiers and named and functional
-casts, keep the `QualifierGlues` refusal.
+splice gives `TriviaInExtent`. Ordinary whitespace is allowed. Adding or removing a leading `::` gives `QualifierGlues` when the preceding
+token could attach to the new spelling or merge with its first token. The
+boundary check uses preprocessing tokens, skipping comments, and classifies
+every token kind, punctuator and keyword exhaustively for the translation
+unit's language standard (WP-5200):
+
+- **Removing a leading `::`** is allowed whenever whitespace or a newline
+  separates the preceding token; without separation, an identifier, pp-number,
+  character/string/raw-string literal, `#` or `##` refuses with
+  `QualifierGlues`.
+- **Adding a leading `::` after a punctuator** refuses with `QualifierGlues`
+  after `>`, `>>`, `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
+  `)` unless the parser recorded that file-spelled `)` as the close of a
+  C-style cast's type-id and the name begins its operand ([expr.cast]; other
+  closing parentheses, including those in `decltype` specifiers and named and
+  functional casts, keep `QualifierGlues`), and `]` (including digraph `:>`)
+  unless the preceding file tokens prove a macro-free C++11 attribute-specifier
+  (`[[...]]`, primary brackets only, balanced, not preceded by `...`) or array
+  `delete[]` (other `]`/`:>`, including C++26 pack-index-specifiers
+  `Ts...[0]::` and `Ts...[arr[0]]::`, keep `QualifierGlues`). Without
+  separating whitespace, `:`, `[:`, `%` (when digraphs are enabled, since `%::`
+  lexes as `%:` + `:`), and `<` before C++11 (when digraphs are enabled, since
+  `<::` lexes as `<:` + `:`) also refuse with `QualifierGlues`.
+- **Adding a leading `::` after an identifier or keyword** admits only C++
+  alternative operator tokens (`and`, `or`, `not`, `bitand`, `bitor`, `xor`,
+  `compl`, `and_eq`, `or_eq`, `xor_eq`, `not_eq`; [lex.digraph]/2) and keywords
+  active in the unit's language standard that cannot glue with `::`:
+  decl-specifiers and access specifiers (`auto`, `const`, `consteval`,
+  `constexpr`, `constinit`, `explicit`, `export`, `extern`, `friend`, `inline`,
+  `mutable`, `namespace`, `private`, `protected`, `public`, `register`,
+  `static`, `thread_local`, `typedef`, `using`, `virtual`, `volatile`, plus GNU
+  `__auto_type`, `__restrict`, `__extension__`, `_Noreturn`), elaborated and
+  dependent type introducers (`class`, `struct`, `union`, `enum`, `typename` —
+  after `typename`, a written reference begins a `nested-name-specifier` in
+  [temp.res.general] / [namespace.udecl] and cannot glue), builtin
+  simple-type-specifiers (`bool`, `char`, `char16_t`, `char32_t`, `double`,
+  `float`, `int`, `long`, `short`, `signed`, `unsigned`, `void`, `wchar_t`),
+  and statement, expression, constraint and operator keywords (`case`,
+  `co_await`, `co_return`, `co_yield`, `delete`, `do`, `else`, `new`,
+  `operator`, `requires`, `return`, `sizeof`, `throw`, plus GNU `__alignof`,
+  `__real__`, `__imag__`; `::` is not overloadable in [over.oper] so
+  `operator ::ns::T()` and `operator::ns::T()` parse cleanly, and
+  `new ::ns::T` / `delete ::ns::p` parse cleanly in [expr.new] / [expr.delete]).
+  Every other identifier and keyword refuses with `QualifierGlues`: ordinary
+  identifiers (which may name a namespace, class or alias), contextual keywords
+  (`final`, `override`, `import`, `module`, `pre`, `post`,
+  `trivially_relocatable_if_eligible`, `replaceable_if_eligible`),
+  standard-gated keywords before their standard (such as C++20 keywords in
+  C++17), flag-dependent keywords not recorded in `LexOptions` (`char8_t`,
+  `contract_assert`), builtin/revertible trait keywords, `template`
+  (disambiguator `x.template ::ns::f()` is ill-formed), `decltype`, and
+  keywords that cannot legally precede a bare qualified name (`alignof`,
+  `noexcept`, `goto`, `this`, `true`, `false`, `nullptr`, etc.).
+- **Literals and macro boundaries:** an ordinary string literal (`extern "C"
+  ::ns::T`) is admitted when adding `::`; numeric, character, non-ordinary
+  string and raw-string literals refuse with `QualifierGlues`. At a
+  file-spelled site, an admitted keyword or alternative token that is an active
+  macro (`MacroState::Defined`) at either the preceding token or the edit
+  location refuses with `QualifierGlues` because its expansion can alter the
+  boundary; missing macro history gives `NoEvidence`. An object-like macro
+  spelled as a non-keyword identifier (`#define KW friend`) is refused as a
+  non-keyword identifier, and a function-like macro invocation ends in `)` and
+  is refused unless it is a file-spelled C-style cast close.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -3674,7 +3728,7 @@ file. Inside a delivered run the predecessor is the site's own neighbour.
 At the start of a run it is the previous run's last token. That token can
 be a body token before a parameter use, the previous argument's last
 token, or, first in a body, the token before the outermost invocation.
-After `::`, `.`, `->`, `~` or `template`, `QualifierGlues` is always
+After `::`, `.`, `->`, `~` (`compl`) or `template`, `QualifierGlues` is always
 given, so an argument declarator-id after a body `::` is refused there.
 When the root changes, the adding table applies, without the lexical
 cases. For example, an identifier before an inserted `::` glues.
@@ -4510,6 +4564,74 @@ Ownership projection fails closed:
   incomplete-evidence inputs refuse with their corresponding closed
   `RequalReason` (`NoNameToken`, `DependentName`, `InjectedClassName`,
   `NoEvidence`, `FriendDeclares`, `DeclaratorId`).
+
+###### Split redeclaration detail queries (WP-5198)
+
+When an in-place namespace split session (`RequalSession::with_retained_openings`
+or `RequalSession::with_split_segments`) refuses a row or ownership query with
+`RequalReason::QualifierUnstable` because an entity's declarations land on both
+sides of the split (`NsViewError::SplitRedeclaration`), `RequalReason` stays
+unchanged and the session exposes exact detail queries naming the conflicting
+declaration(s) on the opposite side:
+
+- `RequalSession::split_redeclarations(&self, decl: DeclId) -> Result<SplitRedeclarations, RequalReason>`
+  (delegating to `NamespaceLookupAt::split_redeclarations`) queries an entity by
+  declaration ID.
+- `RequalSession::split_ref_redeclarations(&self, row: WrittenRefId) -> Result<SplitRedeclarations, RequalReason>`
+  queries a written-reference row (walking `RefRole::Nns` namespace prefix rows
+  via `written_member_after_ns`, inspecting recorded candidate routes and closed
+  qualified call sets, and inspecting owning/enclosing classes on out-of-line
+  member declarators).
+- `NamespaceLookupAt::split_redeclarations_from_side(&self, decl: DeclId, site_side: Option<SplitSide>)`,
+  `NamespaceLookupAt::split_site_side(&self, at: Loc, enclosing: DeclId)`, and
+  `NamespaceLookupAt::split_decl_side(&self, decl: DeclId)` provide the
+  underlying projection-level primitives.
+
+Each reported entry is a `SplitRedeclaration { decl: DeclId, span: Span, side: SplitSide }`
+carrying the declaration ID, its file-backed source span `[lo, hi)`, and which
+side of the split (`SplitSide::Retained` or `SplitSide::Moved`) it belongs to.
+The result enum `SplitRedeclarations` distinguishes non-split sessions from
+empty split answers:
+
+- **`SplitRedeclarations::NotApplicable`**: returned whenever the session or
+  view is not an in-place namespace split (`RequalSession::new`,
+  `RequalSession::with_placements`, `NamespaceLookupAt::new`).
+- **`SplitRedeclarations::Opposite(Vec<SplitRedeclaration>)`**: returned on a
+  split session or view, ordered deterministically in translation-unit order
+  and deduplicated.
+  - When the queried entity has participating declarations on both `Retained`
+    and `Moved` sides:
+    - If the queried declaration or row lies inside a `Moved` opening/segment,
+      only `SplitSide::Retained` declaration(s) are returned.
+    - If it lies inside a `Retained` opening/segment of the split namespace
+      tree, only `SplitSide::Moved` declaration(s) are returned.
+    - If it lies outside the split namespace tree (for example, at
+      translation-unit scope or in an unaffected namespace) or a single
+      declaration itself has extent rows on both sides, participating
+      declarations from both sides are returned, each tagged with its
+      `SplitSide`.
+  - When no split redeclaration applies — including an entity whose declarations
+    all move (certified), an entity whose declarations all stay (certified), an
+    out-of-line qualified definition at translation-unit scope alongside
+    single-side namespace declarations, non-namespace references (locals,
+    parameters, member accesses), dependent/unresolved/ambiguous references,
+    `UsingDirective`/`NamespaceAlias` rows, split overload sets of distinct
+    functions, or rows refused for another reason (such as `QualifierGlues`) —
+    returns an empty `SplitRedeclarations::Opposite(vec![])`.
+  - Out-of-range `WrittenRefId` returns `Err(RequalReason::NoNameToken)`;
+    invalid `DeclId` or missing file-span evidence in a split session fails
+    closed with `Err(RequalReason::NoEvidence)` (`NsViewError::NoSuchDecl` /
+    `NsViewError::Unanswerable`).
+
+Agreement invariant: entity normalization (template patterns, implicit/undeclared
+instantiations, specializations, partial specializations, explicit instantiation
+directives, using shadows), participant filtering (ordinary redeclarations,
+unqualified friends, block-scope `extern`s, nested class redeclarations,
+skipping `DeclFlags::INVALID` and `is_split_instantiation_backing`), and
+per-declaration side/span placement all share the exact same
+`split_decl_file_spans` and `OpeningSplit::decl_scope` rules used by the cut
+straddle scan and `projected_owner`, so the detail query never disagrees with
+the split decision.
 
 ### 4.4 Redeclaration chains
 `RedeclGroup { first: DeclId, latest: DeclId, definition: Option<DeclId> }`
@@ -16075,7 +16197,17 @@ special-member, type-trait, and partial-specialization match attempts:
     `PatternNode` entries (`pattern_heads`) and dependent NNS component token
     locations (`Templates::nns_component_locs`) across PCH and BMI so
     replayed `Spec` / `SpecEntry` performers carry the exact pattern head
-    `Loc` without reading from any row.
+    `Loc` without reading from any row. For dependent operator entries
+    (`PatternNode::Oper(e, slot)`), `push_written_dependent_oper` records the
+    written operator token's start location in `pattern_heads` at parse time
+    (including dependent calls, subscripts, `->`, unary/binary operators, and
+    each slot of a unary or binary fold-expression), still-dependent rebuilds
+    (`OperSel::Dependent`) carry that head onto the rebuilt expression (so a
+    rebuilt dependent `CallExpr` whose AST location is `begin_loc(callee)`
+    still heads its per-specialization rows at `(`), per-specialization
+    operator attempt attachment pairs each slot's rows with that slot's own
+    head, and BMI declaration images carry `head` on `NodeRec::Oper`
+    (`IMAGE_VERSION` 210, WP-5123).
 - **Routing rules (R1–R5):**
   - *R1 (direct note):* attempts noted in `Exempt(r)` mark `PLACE_INCOMPLETE(r)`;
     attempts in `Key(s)` go to the innermost collector in `s` or `s.attempt_keys`;
@@ -16099,6 +16231,10 @@ special-member, type-trait, and partial-specialization match attempts:
     module images. `PatternNode::ExprType` holds type-naming constructs only
     (casts, `new`, `sizeof`/`alignof`, `typeid`); operand, operator, callee,
     and member rows live in `PatternNode::ExprRow` (read by `expr_row_place`).
+    Still-dependent expression rebuilds inside templates carry both
+    `PatternNode::ExprRow` and `PatternNode::ExprType` (entry and head) onto
+    the rebuilt expression so nested templates and generic lambdas preserve
+    their pattern places across multi-stage substitution (WP-5123).
   - *R5 (boundary stamps):* collectors, declared places, and `expr_attempts`
     hand-overs are stamped with `(frames, synth, const_eval, scopes, spec_key,
     rebuild)` so they never cross a home boundary, and any `expr_attempts`
@@ -22037,22 +22173,21 @@ final, and the query says what they say). PCH snapshots and module
 declaration images carry every input (the bits, the template links and
 tables), so the query needs no format change. Wherever the initializer was
 instantiated, or the declaration was written rather than instantiated, the
-query equals `VarSpec::is_inline`, with three differences. The first two
-are the deliberate ones above, inline in the bits from C++17 and not by
-the query: a declaration made `constexpr` after a first declaration that
-is not (a definition, a member variable template's pattern definition and
-its specializations), and a `constexpr` explicit specialization of a
-member not `constexpr` in its class. The third is a known gap in the
-bits: the
-instantiated out-of-class definition of a member written `inline` only
-there (`template <class T> struct S { static const int x; }; template
-<class T> inline const int S<T>::x = 1;`). clang 19 and 22 give that
-definition `inline`, since it is instantiated from the inline pattern
-definition; kiln's bits take the in-class declaration's (not inline) and
-miss it, while the query answers as clang and the standard do. Code
-generation is not affected (the specialization is `linkonce_odr` either
-way). The in-class declaration of such a member is not inline, by its
-bits and by the query, as in clang: the answer is the definition's.
+query equals `VarSpec::is_inline`, with two deliberate differences, inline
+in the bits from C++17 and not by the query: a declaration made `constexpr`
+after a first declaration that is not (a definition, including the
+instantiated out-of-class definition of a class template's static data
+member, a member variable template's pattern definition and its
+specializations), and a `constexpr` explicit specialization of a member not
+`constexpr` in its class. An instantiated out-of-class definition of a
+static data member carries `inline` (with `inline_implied` when not
+written on the pattern definition) and `constexpr` from both its in-class
+declaration and its out-of-class pattern definition (WP-5190): for a member
+written `inline` only on its out-of-class definition (`template <class T>
+struct OD { static const int x; }; template <class T> inline const int
+OD<T>::x = 1;`), the instantiated definition is `inline` (not implied) in
+both the bits and the query, matching clang 19 and 22, while its in-class
+declaration stays non-inline in both.
 
 Tests: `crates/kiln_parse/tests/unit_queries.rs`
 `inline_variable_query_forms` (every form at C++14 and C++17,
@@ -22062,8 +22197,15 @@ member named only by a derived class's using-declaration, reduced from
 real code, and an initializer ill-formed if instantiated: inline, the
 initializer not instantiated; the control that reads the value; C++14),
 `inline_variable_query_matches_bits` (the sweep of every variable
-declaration of those units against the bits, the three differences
-above pinned with exact row counts);
-`crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
-module importer, module file kinds 1 and 2, the latter replayed and from a
-declaration image).
+declaration of those units against the bits, the two differences
+above pinned with exact row counts),
+`static_member_out_of_line_inline_constexpr_bits` and
+`static_member_out_of_line_constexpr_non_constant_error` (WP-5190: `inline`,
+`inline_implied`, `constexpr`, AST dump, constexpr evaluation and
+diagnostics for instantiated out-of-class static data member definitions);
+`crates/kiln_driver/tests/inline_variable_carry.rs` (the member and
+instantiated out-of-class definitions read in a module importer, module
+file kinds 1 and 2, the latter replayed and from a declaration image);
+`crates/kiln_driver/tests/pch_snapshot.rs`
+`pch_snapshot_preserves_out_of_line_static_member_inline_constexpr`;
+`tests/codegen/static_member_out_of_line_inline_constexpr.cpp`.

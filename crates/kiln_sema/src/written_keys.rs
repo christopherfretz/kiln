@@ -23881,6 +23881,76 @@ mod tests {
         });
     }
 
+    /// WP-4981 / WP-5123 (spec/ast.md §18.14.12 "Places of the other key
+    /// kinds"): a non-attempt key (`Satisfaction`) linked through a misheaded
+    /// performer is refused with the performer's `unswept:*` reason in every
+    /// mode (even when the verifier is off), never attached to the row and
+    /// never marked `Unplaced`.
+    #[test]
+    fn non_attempt_misheaded_link_refuses_as_unswept_in_every_mode() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            PlaceIncomplete, RefLookup, RefQualifier, RefRole, SubstAccountCommit, SubstOutcome,
+            WrittenRef,
+        };
+        use kiln_source::Span;
+
+        for verify in [false, true] {
+            with_diagnostics(|s, _sink| {
+                s.set_verify_written_refs(verify);
+                let f =
+                    s.diags.sm().add_virtual("mishead_non_att.cpp", "a b c".to_owned()).unwrap();
+                let lo = |off| s.diags.sm().loc(f, off);
+                let row_loc = lo(0);
+                let wrong_head = lo(2);
+                let w0 = s
+                    .ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(row_loc, lo(1)),
+                        entity: Some(s.ast.tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        flags: 0,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("row");
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+                let k_sat = s
+                    .ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        SubstKind::Satisfaction,
+                        SubstOutcome::Substituted,
+                        s.ast.tu,
+                        args,
+                        0,
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .expect("commit");
+                let misheaded = crate::performer::Performer::written_expr(w0, wrong_head);
+                assert!(s.push_attempt_collector());
+                s.note_selection_attempt_key(k_sat);
+                let buf = s.pop_attempt_collector();
+                s.attach_selection_attempts(misheaded, buf);
+
+                assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
+                assert!(s.ast.written_refs.subst_attempt_places(k_sat).is_empty());
+                assert_eq!(
+                    s.ast.written_refs.subst_place_incomplete(k_sat),
+                    Some(PlaceIncomplete::UnsweptHook),
+                    "verify={verify}: misheaded non-attempt key must refuse with performer's unswept reason"
+                );
+            });
+        }
+    }
+
     /// Mutation test for the head-sourcing invariant: sourcing `Performer.head`
     /// from the construct token catches linking a wrong (decoy) row with
     /// `"misheaded link"`, whereas mutating `Performer.head` to copy from the

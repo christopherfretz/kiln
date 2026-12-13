@@ -1474,7 +1474,7 @@ impl<'a> Cg<'a> {
                 }
                 // Any out-of-class redeclaration of a static data member
                 // is its definition ([class.static.data]/2).
-                DeclKind::Var if explicit_member && !self.var_is_inline(m) => {
+                DeclKind::Var if explicit_member && !ast.is_var_definition(m) => {
                     if let Some(def) =
                         ast.redecls_of(m).find(|&r| r != ast.first(m) && ast.is_var_definition(r))
                     {
@@ -1483,7 +1483,7 @@ impl<'a> Cg<'a> {
                 }
                 // An in-class static data member declaration is a
                 // definition only when inline ([class.static.data]/3,4).
-                DeclKind::Var if self.var_is_inline(m) => self.emit_global_var(m)?,
+                DeclKind::Var if ast.is_var_definition(m) => self.emit_global_var(m)?,
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
                     self.emit_class_members(m, explicit_member_root)?;
                 }
