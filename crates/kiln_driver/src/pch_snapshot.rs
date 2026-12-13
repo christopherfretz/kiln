@@ -461,7 +461,6 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// region parts, and adds `Args::dump_selection_coverage`, excluded from
 /// the identity.
 pub(crate) const FORMAT_VERSION: u32 = 325;
-pub(crate) const FORMAT_VERSION: u32 = 324;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
