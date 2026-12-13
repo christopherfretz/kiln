@@ -1,0 +1,130 @@
+//! Definition-time lookup evidence for independently parsed images.
+
+use kiln_ast::written_refs::{
+    FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, REF_INEXACT, RefLookup, RefRole,
+    WrittenRefId,
+};
+use kiln_ast::{Ast, DeclId};
+use kiln_sema::{NamespaceRename, decl_identity_key};
+use kiln_source::{SourceManager, Span};
+
+/// One definition-time candidate with both its target and its lookup origin.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinitionCandidate {
+    /// The declaration denoted.
+    pub decl: DeclId,
+    /// The visible declaration or using-shadow lookup found.
+    pub found: DeclId,
+    /// How lookup reached the candidate.
+    pub how: RefLookup,
+    /// The target declaration's parse-independent identity.
+    pub decl_key: Box<[u8]>,
+    /// The found declaration's parse-independent identity.
+    pub found_key: Box<[u8]>,
+}
+
+/// Ways new candidates can enter the lookup at instantiation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OpenDefinitionLookup {
+    /// Argument-dependent lookup can add candidates.
+    pub adl: bool,
+    /// A dependent base can add candidates.
+    pub dependent_base: bool,
+    /// A dependent using-declaration can add candidates.
+    pub unresolved_using: bool,
+}
+
+/// Definition-time lookup evidence for one written expression name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DefinitionCandidates {
+    /// A qualified function name with a resolved definition-time binding.
+    Resolved(DefinitionCandidate),
+    /// All candidates are known at definition time. Compare them as a set.
+    Closed(Vec<DefinitionCandidate>),
+    /// Instantiation can contribute candidates.
+    Open(OpenDefinitionLookup),
+    /// There is no supported definition-time lookup evidence for the entry.
+    None,
+}
+
+/// Evidence that could not be used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefinitionCandidatesError {
+    /// A recorded candidate has no parse-independent identity under the rule.
+    Unkeyable(DeclId),
+    /// More than one expression row has the same written range.
+    AmbiguousRange,
+}
+
+/// Find the expression-name row with exactly this token range in this
+/// parse. The range is in kiln token locations.
+pub fn definition_candidate_row(
+    ast: &Ast,
+    range: Span,
+) -> Result<Option<WrittenRefId>, DefinitionCandidatesError> {
+    let mut rows =
+        ast.written_refs.iter().filter(|(_, r)| r.range == range && r.role == RefRole::Expr);
+    let id = rows.next().map(|(id, _)| id);
+    if rows.next().is_some() {
+        return Err(DefinitionCandidatesError::AmbiguousRange);
+    }
+    Ok(id)
+}
+
+/// Read definition-time candidates from an ordinary parse with written
+/// references enabled. This query performs no lookup or instantiation.
+pub fn definition_candidates(
+    ast: &Ast,
+    sm: &SourceManager,
+    id: WrittenRefId,
+    rename: Option<NamespaceRename<'_>>,
+) -> Result<DefinitionCandidates, DefinitionCandidatesError> {
+    let refs = &ast.written_refs;
+    let Some((_, row)) = refs.entry_id_at(id.index()) else {
+        return Ok(DefinitionCandidates::None);
+    };
+    if row.role != RefRole::Expr || row.flags & REF_INEXACT != 0 {
+        return Ok(DefinitionCandidates::None);
+    }
+    let key =
+        |d| decl_identity_key(ast, sm, d, rename).ok_or(DefinitionCandidatesError::Unkeyable(d));
+    let candidate = |decl, found, how| {
+        let decl_key = key(decl)?;
+        let found_key = if decl == found { decl_key.clone() } else { key(found)? };
+        Ok(DefinitionCandidate { decl, found, how, decl_key, found_key })
+    };
+
+    if let Some(set) = refs.found_at_definition(id) {
+        if !set.is_closed() {
+            return Ok(DefinitionCandidates::Open(OpenDefinitionLookup {
+                adl: set.flags & FOUND_ADL != 0,
+                dependent_base: set.flags & FOUND_DEPENDENT_BASE != 0,
+                unresolved_using: set.flags & FOUND_UNRESOLVED_USING != 0,
+            }));
+        }
+        if row.held_by_mangled_type().is_none() || set.is_empty() {
+            return Ok(DefinitionCandidates::None);
+        }
+        let candidates = set
+            .decls
+            .iter()
+            .map(|d| candidate(d.decl, d.found, set.how))
+            .collect::<Result<Vec<_>, _>>()?;
+        return Ok(DefinitionCandidates::Closed(candidates));
+    }
+
+    // A singleton qualified, non-template callee resolved at definition
+    // has no found set or dependent-call marker. Do not infer a closed
+    // set from a resolved unqualified call, where ADL may participate.
+    if let Some(entity) = row.entity
+        && row.how == RefLookup::Qualified
+        && ast.decls.get(entity).kind().is_function()
+    {
+        return Ok(DefinitionCandidates::Resolved(candidate(
+            entity,
+            row.found.unwrap_or(entity),
+            row.how,
+        )?));
+    }
+    Ok(DefinitionCandidates::None)
+}

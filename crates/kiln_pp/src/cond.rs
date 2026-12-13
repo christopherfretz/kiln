@@ -53,6 +53,23 @@ pub trait IfContext {
     fn clang19_escapes(&self) -> bool {
         false
     }
+    /// If `tok` is the `0`/`1` token produced by a literal-operand
+    /// `__has_include` / `__has_include_next` check in the current `#if` /
+    /// `#elif` expression, returns its guard-atom bit index (`0..64`).
+    #[doc(hidden)]
+    fn has_include_guard(&self, tok: &Token) -> Option<u8> {
+        let _ = tok;
+        None
+    }
+    /// Reports the local Boolean guard proof for the `#if` / `#elif`
+    /// expression just evaluated (WP-5183): bit `i` of `must_true` is set iff
+    /// atom `i` being 0 forces the expression to 0; bit `i` of `must_false` is
+    /// set iff atom `i` being 0 forces the expression to nonzero. Called only
+    /// when the expression parsed completely without errors.
+    #[doc(hidden)]
+    fn report_include_guards(&mut self, must_true: u64, must_false: u64) {
+        let _ = (must_true, must_false);
+    }
 }
 
 /// Evaluates the controlling expression of `#if` / `#elif`.

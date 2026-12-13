@@ -34,7 +34,7 @@
 //! | `module_lines` | rebuilt | by the next main file's entry |
 //! | `pool`, `arg_pool`, `paste_buf`, `dir_hash`, `dir_end`, `rec_dir_start` | transient | recycled buffers, the last directive's `#` and end, and the line start of the one being read: reset |
 //! | `frames`, `markers`, `pending`, `include_depth` | transient, at rest | no file open, nothing queued |
-//! | `if_ndef`, `disable_expand`, `in_args`, `arg_preexpand`, `parsing_if`, `va_scope`, `in_directive`, `dir_eod`, `quiet_lex`, `imacros_discard` | transient, at rest | no directive, argument, `#if` or `-imacros` file being read |
+//! | `if_ndef`, `if_guard_atoms`, `if_guard_locs`, `if_guard_result`, `disable_expand`, `in_args`, `arg_preexpand`, `parsing_if`, `va_scope`, `in_directive`, `dir_eod`, `quiet_lex`, `imacros_discard` | transient, at rest | no directive, argument, `#if` or `-imacros` file being read |
 //! | `name_gate` | at rest | must be off (`-fkiln-bmi-image` is not supported with snapshots) |
 //! | `record` | carried apart | not a field of this root: the driver writes it after every root ([`Preprocessor::snap_put_record`], spec/pp.md "Preprocessing record", stage 4) when the producer recorded; a restore marks the consumer's record `RESTORED` (`not-carried`) until [`Preprocessor::snap_restore_record`] replaces it with the prefix's, fate logs included |
 //! | `rec_cur`, `rec_builtin`, `rec_pragma`, `rec_scratch_depth`, `rec_inc`, `rec_inc_exp0`, `rec_import_at`, `rec_hu` | transient, at rest | the row being built: none between files |
@@ -89,14 +89,15 @@ macro_rules! pp_fields {
             diag: [include_limit_reached],
             configuration: [sm, diags, interner, opts, lex_opts, resolver, evaluator, nested_eval,
                 features, callbacks, observers, comment_handler, state_hooks, builtin_lits, shadow],
-            transient: [frames, markers, pending, if_ndef, include_depth, disable_expand, in_args,
-                arg_preexpand, parsing_if, va_scope, in_directive, dir_eod, quiet_lex,
-                imacros_discard, dir_hash, dir_end, rec_dir_start, fp_eval_pragma, name_gate, rec_cur,
-                rec_builtin, rec_pragma, rec_scratch_depth, rec_inc, rec_inc_exp0, rec_import_at,
-                rec_hu, pending_dir_obs, pending_dir_digest_override],
-            scratch: [pool, arg_pool, paste_buf, timestamp_expansions, observed_directives,
-                observed_macro_events, observed_macro_uses, observed_builtin_uses,
-                directive_sites, macro_history],
+            transient: [frames, markers, pending, if_ndef, if_guard_atoms, if_guard_locs,
+                if_guard_result, include_depth, disable_expand, in_args, arg_preexpand,
+                parsing_if, va_scope, in_directive, dir_eod, quiet_lex, imacros_discard, dir_hash,
+                dir_end, rec_dir_start, fp_eval_pragma, name_gate, rec_cur, rec_builtin,
+                rec_pragma, rec_scratch_depth, rec_inc, rec_inc_exp0, rec_import_at, rec_hu,
+                pending_dir_obs, pending_dir_digest_override],
+            scratch: [pool, arg_pool, paste_buf, macro_exp_count, timestamp_expansions,
+                observed_directives, observed_macro_events, observed_macro_uses,
+                observed_builtin_uses, directive_sites, macro_history],
             rebuilt: [syms, dirs, date_time, time_zone, module_lines],
             carried_apart: [record],
         }
@@ -310,6 +311,9 @@ impl Preprocessor<'_, '_> {
         let busy = [
             ("include_depth", self.include_depth != 0),
             ("if_ndef", self.if_ndef.is_some()),
+            ("if_guard_atoms", !self.if_guard_atoms.is_empty()),
+            ("if_guard_locs", !self.if_guard_locs.is_empty()),
+            ("if_guard_result", self.if_guard_result.is_some()),
             ("disable_expand", self.disable_expand),
             ("in_args", self.in_args.is_some()),
             ("arg_preexpand", self.arg_preexpand != 0),
@@ -374,6 +378,10 @@ impl Preprocessor<'_, '_> {
             once_files,
             guards,
             if_ndef: _,
+            macro_exp_count: _,
+            if_guard_atoms: _,
+            if_guard_locs: _,
+            if_guard_result: _,
             poisoned,
             pushed,
             entered,

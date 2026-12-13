@@ -93,7 +93,7 @@ impl Sema<'_, '_> {
             self.ast.odr_uses.note_dmi(field, f, loc, kind);
             return;
         }
-        let holder = self.odr_holder();
+        let holder = (kind != OdrUseKind::DefaultMemberInit).then(|| self.odr_holder()).flatten();
         self.ast.odr_uses.note(f, loc, holder, None, kind);
         if !kind.is_odr() {
             return;
@@ -169,7 +169,7 @@ impl Sema<'_, '_> {
     /// The field whose default member initializer is being analysed,
     /// when a mark made now is made directly in it: not in the body of a
     /// lambda written there and not in an instantiation it triggers.
-    fn odr_dmi_field(&self) -> Option<DeclId> {
+    pub(crate) fn odr_dmi_field(&self) -> Option<DeclId> {
         let &(field, func, depth) = self.odr_dmi.last()?;
         (self.func.as_ref().map(|s| s.decl) == func && self.inst.stack.len() == depth)
             .then_some(field)

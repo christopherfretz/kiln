@@ -100,6 +100,12 @@ pub struct Lookup {
     pub after: Option<u32>,
     /// What was found.
     pub found: Found,
+    /// Whether a skipped-group inclusion probe (`IncludeResolver::probe_skipped`,
+    /// WP-3865 / WP-5181 / WP-5196) observed this lookup. Skipped-probe entries
+    /// do not trust producer misses on PCH snapshot restore and are re-checked
+    /// by `stat` even when the search list matches, because unopened skipped
+    /// targets are absent from the snapshot's opened-file list.
+    pub skipped_probe: bool,
 }
 
 /// The lookups a prefix performed, each distinct one once, in the order
@@ -136,7 +142,8 @@ pub struct LookupLog {
 pub(crate) struct Recorder {
     log: LookupLog,
     dir_ids: HashMap<String, u32>,
-    seen: HashSet<Lookup>,
+    /// Lookup normalized with `skipped_probe: false` -> index in `log.lookups`.
+    seen: HashMap<Lookup, usize>,
 }
 
 impl Recorder {
@@ -161,9 +168,17 @@ impl Recorder {
         self.log.dropped = list.dropped().to_vec();
     }
 
-    /// Records `l` unless it was recorded before.
+    /// Records `l` unless it was recorded before; when both a live lookup and
+    /// a skipped-group probe observe the same `(key, found)`, keeps one entry
+    /// with `skipped_probe = true`.
     pub(crate) fn add(&mut self, l: Lookup) {
-        if self.seen.insert(l.clone()) {
+        let mut key = l.clone();
+        key.skipped_probe = false;
+        if let Some(&idx) = self.seen.get(&key) {
+            self.log.lookups[idx].skipped_probe |= l.skipped_probe;
+        } else {
+            let idx = self.log.lookups.len();
+            self.seen.insert(key, idx);
             self.log.lookups.push(l);
         }
     }
@@ -358,6 +373,13 @@ impl LookupLog {
         }
     }
 
+    /// Whether the log contains any skipped-group probe lookup
+    /// ([`Lookup::skipped_probe`], WP-5196).
+    #[must_use]
+    pub fn has_skipped_probes(&self) -> bool {
+        self.lookups.iter().any(|l| l.skipped_probe)
+    }
+
     /// Repeats every lookup, in order, over `list` (and `embed_dirs`, the
     /// consumer's `--embed-dir` list: [`LookupLog::embed_dir_names`] is
     /// the producer's) and `fs`, and names the first whose result
@@ -365,9 +387,11 @@ impl LookupLog {
     /// path", spec/pp.md "Lookup log"). `known(path)` says that a file is
     /// known to exist (the PCH record's file list, just checked), so it
     /// is not asked about. `trust` says which of the producer's misses
-    /// are taken as they were ([`Trust`]), for `#embed` as for
-    /// `#include`: a directory [`LookupLog::tried`] names is not asked
-    /// again when trusted.
+    /// are taken as they were ([`Trust`]), for live `#embed` and
+    /// `#include` lookups: a directory [`LookupLog::tried`] names is not
+    /// asked again when trusted. Skipped-group probes
+    /// ([`Lookup::skipped_probe`], WP-5196) never trust producer misses
+    /// and are always re-checked by `stat` without opening files.
     ///
     /// # Errors
     /// The first lookup that finds something else, as `-v` names it.
@@ -379,6 +403,51 @@ impl LookupLog {
         known: &dyn Fn(&str) -> bool,
         trust: Trust,
     ) -> Result<(), String> {
+        self.check_inner(list, embed_dirs, fs, known, trust, CheckScope::All)
+    }
+
+    /// Repeats the lookups that must be re-checked even when the consumer's
+    /// search list and working directory match the producer's: absolute names
+    /// (WP-2620, [`LookupLog::check_absolute`]) and skipped-group probes
+    /// (WP-5196, [`Lookup::skipped_probe`]). Live non-absolute lookups are not
+    /// repeated; when the log has no skipped-group probes this reduces directly
+    /// to [`LookupLog::check_absolute`].
+    ///
+    /// # Errors
+    /// The first lookup that finds something else, as `-v` names it.
+    pub fn check_same_list(
+        &self,
+        list: &SearchList,
+        embed_dirs: &[String],
+        fs: &mut dyn HeaderFs,
+        known: &dyn Fn(&str) -> bool,
+    ) -> Result<(), String> {
+        if !self.has_skipped_probes() {
+            return self.check_absolute(fs, known);
+        }
+        self.check_inner(
+            list,
+            embed_dirs,
+            fs,
+            known,
+            Trust::ProducerMisses { same_cwd: true },
+            CheckScope::AbsoluteAndSkipped,
+        )
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "unified lookup replay across include/next/embed/module"
+    )]
+    fn check_inner(
+        &self,
+        list: &SearchList,
+        embed_dirs: &[String],
+        fs: &mut dyn HeaderFs,
+        known: &dyn Fn(&str) -> bool,
+        trust: Trust,
+        scope: CheckScope,
+    ) -> Result<(), String> {
         let mut p = Prober::new(fs, known);
         // The position of each directory of `list`, by name.
         let index: HashMap<&str, usize> =
@@ -389,13 +458,21 @@ impl LookupLog {
         };
         // The position of each directory of the producer's list, and its
         // position in `list` when a miss there can be trusted.
-        let producer: HashMap<u32, usize> =
-            self.list.iter().enumerate().map(|(i, &d)| (d, i)).collect();
-        let to_consumer: Vec<Option<usize>> = self
-            .list
-            .iter()
-            .map(|&d| Some(self.dir(d)).filter(|d| trusted(d)).and_then(|d| index.get(d).copied()))
-            .collect();
+        let producer: HashMap<u32, usize> = if scope == CheckScope::All {
+            self.list.iter().enumerate().map(|(i, &d)| (d, i)).collect()
+        } else {
+            HashMap::new()
+        };
+        let to_consumer: Vec<Option<usize>> = if scope == CheckScope::All {
+            self.list
+                .iter()
+                .map(|&d| {
+                    Some(self.dir(d)).filter(|d| trusted(d)).and_then(|d| index.get(d).copied())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         // Per directory of `list`: searched in vain by the producer's
         // current lookup; its listing, once read.
         let mut missed = vec![false; list.dirs().len()];
@@ -403,21 +480,26 @@ impl LookupLog {
         // The directories the producer's list does not have are read
         // first, together: each is listed when first reached anyway,
         // and a read waits on the file system.
-        let new: Vec<usize> = (0..list.dirs().len())
-            .filter(|c| {
-                let d = list.dirs()[*c].path.as_str();
-                !d.is_empty() && d != "." && !to_consumer.contains(&Some(*c))
-            })
-            .collect();
-        if !self.lookups.is_empty() && new.len() > 1 {
-            let paths: Vec<&str> = new.iter().map(|&c| list.dirs()[c].path.as_str()).collect();
-            for (&c, names) in new.iter().zip(p.fs.list_dirs(&paths)) {
-                tops[c] = Top::of(names);
+        if scope == CheckScope::All {
+            let new: Vec<usize> = (0..list.dirs().len())
+                .filter(|c| {
+                    let d = list.dirs()[*c].path.as_str();
+                    !d.is_empty() && d != "." && !to_consumer.contains(&Some(*c))
+                })
+                .collect();
+            if !self.lookups.is_empty() && new.len() > 1 {
+                let paths: Vec<&str> = new.iter().map(|&c| list.dirs()[c].path.as_str()).collect();
+                for (&c, names) in new.iter().zip(p.fs.list_dirs(&paths)) {
+                    tops[c] = Top::of(names);
+                }
             }
         }
         for l in &self.lookups {
             if is_absolute(l) {
                 self.repeat_absolute(l, &mut p)?;
+                continue;
+            }
+            if scope == CheckScope::AbsoluteAndSkipped && !l.skipped_probe {
                 continue;
             }
             let now = match l.form {
@@ -437,9 +519,11 @@ impl LookupLog {
                         _ => 0,
                     };
                     missed.fill(false);
-                    for j in self.searched(l, &producer) {
-                        if let Some(Some(c)) = to_consumer.get(j) {
-                            missed[*c] = true;
+                    if !l.skipped_probe {
+                        for j in self.searched(l, &producer) {
+                            if let Some(Some(c)) = to_consumer.get(j) {
+                                missed[*c] = true;
+                            }
                         }
                     }
                     let hit = match self.result(&l.found) {
@@ -455,7 +539,7 @@ impl LookupLog {
                         (!first.is_empty() && first != "." && first != ".." && first.is_ascii())
                             .then(|| first.to_ascii_lowercase());
                     if relative
-                        && !(l.found != Found::Includer && trusted(includer))
+                        && (l.skipped_probe || !(l.found != Found::Includer && trusted(includer)))
                         && p.has(includer, &l.name)
                     {
                         Res::Includer
@@ -477,7 +561,7 @@ impl LookupLog {
                     }
                 }
                 LookupForm::Embed => {
-                    self.embed(l, embed_dirs, &mut p, &trusted)?;
+                    self.embed(l, embed_dirs, &mut p, &|d| !l.skipped_probe && trusted(d))?;
                     continue;
                 }
                 // Repeated above, as an absolute name.
@@ -492,12 +576,13 @@ impl LookupLog {
     }
 
     /// Repeats only the lookups of absolute names, in order, over `fs`
-    /// (WP-2620): what [`LookupLog::check`] repeats of them, for a
-    /// consumer that takes every other lookup as recorded (the PCH
-    /// consumer with the producer's search list and working directory).
-    /// An absolute name's result depends on the file system alone, so a
-    /// miss is asked again whatever the trust: one `stat` each, none for
-    /// a `known` file.
+    /// (WP-2620): what [`LookupLog::check`] repeats of them. For a PCH
+    /// consumer with the producer's search list and working directory,
+    /// [`LookupLog::check_same_list`] also repeats any skipped-group probes
+    /// ([`Lookup::skipped_probe`], WP-5196) and reduces to this method when
+    /// none were recorded. An absolute name's result depends on the file
+    /// system alone, so a miss is asked again whatever the trust: one `stat`
+    /// each, none for a `known` file.
     ///
     /// # Errors
     /// The first lookup that finds something else, as `-v` names it.
@@ -740,6 +825,16 @@ pub enum Trust {
     Nothing,
 }
 
+/// Which entries [`LookupLog::check_inner`] repeats.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CheckScope {
+    /// Every lookup in the log (another search list or working directory).
+    All,
+    /// Only absolute names and skipped-group probes (same search list and
+    /// working directory).
+    AbsoluteAndSkipped,
+}
+
 /// A result with its directory named (the recorded one, or the
 /// consumer's).
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -913,6 +1008,7 @@ mod tests {
                     includer: None,
                     after: None,
                     found: Found::Dir { dir: 0, characteristic: Characteristic::User },
+                    skipped_probe: false,
                 },
                 Lookup {
                     name: "miss.h".into(),
@@ -921,6 +1017,7 @@ mod tests {
                     includer: None,
                     after: None,
                     found: Found::Missing,
+                    skipped_probe: false,
                 },
             ],
             list: vec![0, 1],
@@ -939,6 +1036,7 @@ mod tests {
                     includer: None,
                     after: None,
                     found: Found::Missing,
+                    skipped_probe: false,
                 },
                 Lookup {
                     name: "a.h".into(),
@@ -947,6 +1045,7 @@ mod tests {
                     includer: None,
                     after: None,
                     found: Found::Dir { dir: 1, characteristic: Characteristic::User },
+                    skipped_probe: false,
                 },
             ],
             list: vec![1, 0],
@@ -972,6 +1071,7 @@ mod tests {
             includer: None,
             after: None,
             found: Found::Missing,
+            skipped_probe: false,
         });
         let diff2 = log_a.first_difference(&log_d).expect("must detect extra lookup");
         assert!(diff2.contains("extra.h"), "diff2={diff2}");

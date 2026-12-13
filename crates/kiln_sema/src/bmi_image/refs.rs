@@ -264,11 +264,12 @@ pub(super) enum NodeRec {
         loc: u32,
     },
     /// A dependent operator's token in a body expression
-    /// (`PatternNode::Oper`, spec/ast.md §18.13.6).
+    /// (`PatternNode::Oper`, spec/ast.md §18.13.6; `head` since WP-5123).
     Oper {
         entry: u32,
         expr: u32,
         slot: u8,
+        head: u32,
     },
     /// Declarator type entry of a declaration (`PatternNode::DeclType`, WP-4790).
     DeclType {
@@ -2201,13 +2202,13 @@ impl Writer<'_, '_, '_> {
                 PatternNode::Decl(d) => {
                     NodeRec::Decl { entry, decl: self.ref_word(d).ok_or(UNCARRIED)? }
                 }
-                PatternNode::Oper(e, slot) => NodeRec::Oper {
-                    entry,
-                    expr: self
+                PatternNode::Oper(e, slot) => {
+                    let expr = self
                         .expr_word(e)
-                        .map_err(|_| "a dependent written operator outside the image's bodies")?,
-                    slot,
-                },
+                        .map_err(|_| "a dependent written operator outside the image's bodies")?;
+                    let head = t.pattern_head(n).and_then(|h| self.ref_loc(h).ok()).unwrap_or(NONE);
+                    NodeRec::Oper { entry, expr, slot, head }
+                }
                 PatternNode::Template(n, l) => {
                     let TemplateName::DependentIdentifier { nns, name } =
                         self.s.ast.types.template_name_view(n)
@@ -2295,11 +2296,12 @@ fn encode_node(b: &mut Wr, n: &NodeRec) {
             b.u32(entry);
             b.u32(decl);
         }
-        NodeRec::Oper { entry, expr, slot } => {
+        NodeRec::Oper { entry, expr, slot, head } => {
             b.u8(3);
             b.u32(entry);
             b.u32(expr);
             b.u8(slot);
+            b.u32(head);
         }
         NodeRec::Template { entry, ty, loc } => {
             b.u8(4);
@@ -2995,7 +2997,7 @@ pub(super) fn decode_refs(r: &mut Rd, want: bool) -> Res<Refs> {
             0 => NodeRec::Expr { entry: r.u32()?, expr: r.u32()? },
             1 => NodeRec::Type { entry: r.u32()?, ty: r.q()?, loc: r.u32()? },
             2 => NodeRec::Decl { entry: r.u32()?, decl: r.u32()? },
-            3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()? },
+            3 => NodeRec::Oper { entry: r.u32()?, expr: r.u32()?, slot: r.u8()?, head: r.u32()? },
             4 => NodeRec::Template { entry: r.u32()?, ty: r.u32()?, loc: r.u32()? },
             5 => NodeRec::DeclType { entry: r.u32()?, decl: r.u32()?, head: r.u32()? },
             6 => NodeRec::ExprType { entry: r.u32()?, expr: r.u32()?, head: r.u32()? },
@@ -3561,7 +3563,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         | NodeRec::DeclType { entry, decl, .. }
         | NodeRec::Base { entry, decl, .. }
         | NodeRec::MemInit { entry, decl, .. } => entry < ne && word_ok(decl),
-        NodeRec::Oper { entry, expr, slot } => entry < ne && expr < nx && slot < 2,
+        NodeRec::Oper { entry, expr, slot, .. } => entry < ne && expr < nx && slot < 2,
         NodeRec::Template { entry, ty, .. } => {
             entry < ne && qref_ok(QRef { ty, quals: 0 }) && super::tttp::dep_tname_ty(img, ty)
         }
@@ -4504,8 +4506,8 @@ impl Sema<'_, '_> {
                     (entry, PatternNode::Decl(d), None)
                 }
             }
-            NodeRec::Oper { entry, expr, slot } => {
-                (entry, PatternNode::Oper(cx.built.expr(expr), slot), None)
+            NodeRec::Oper { entry, expr, slot, head } => {
+                (entry, PatternNode::Oper(cx.built.expr(expr), slot), opt_head(head))
             }
             NodeRec::Template { entry, ty, loc: l } => {
                 let q = self.image_ty(img, tys, cx.ids, QRef { ty, quals: 0 });
@@ -5663,8 +5665,8 @@ mod tests {
                 NodeRec::Expr { entry: 1, expr: 0 },
                 NodeRec::Type { entry: 0, ty: int, loc: 5 },
                 NodeRec::Decl { entry: 1, decl: 1 },
-                // A binary fold's second operator token (WP-2910).
-                NodeRec::Oper { entry: 1, expr: 0, slot: 1 },
+                // A binary fold's second operator token (WP-2910; head WP-5123).
+                NodeRec::Oper { entry: 1, expr: 0, slot: 1, head: 7 },
             ],
             udirs: vec![[1, 1, 0]],
             spec_ord_routes: vec![[1, 1, 0]],
@@ -6560,10 +6562,10 @@ mod tests {
             ("row naming class past the records", |t| t.specs[0].words[6] = 1000),
             ("directive of no entry", |t| t.udirs[0][0] = 4),
             ("operator node past the expressions", |t| {
-                t.nodes[3] = NodeRec::Oper { entry: 1, expr: 9999, slot: 0 }
+                t.nodes[3] = NodeRec::Oper { entry: 1, expr: 9999, slot: 0, head: NONE }
             }),
             ("operator node slot past a fold's two", |t| {
-                t.nodes[3] = NodeRec::Oper { entry: 1, expr: 0, slot: 2 }
+                t.nodes[3] = NodeRec::Oper { entry: 1, expr: 0, slot: 2, head: NONE }
             }),
             ("using node past the records", |t| {
                 t.nodes[2] = NodeRec::Decl { entry: 1, decl: 1000 }

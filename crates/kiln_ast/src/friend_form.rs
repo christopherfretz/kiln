@@ -178,6 +178,15 @@ impl Ast {
         if binding.rule == FriendBindingRule::Qualified {
             return FriendEntity::NamedPerSpecialization(binding.bound.map(entity));
         }
+        // An unqualified non-template friend function whose type depends on
+        // the enclosing template's parameters (`friend int g(T);`): each
+        // specialization declares or redeclares its own function
+        // ([temp.friend]/1, [temp.friend]/4; WP-5193).
+        if self.decls.get(t).kind().is_function()
+            && self.decls.get(t).ty().is_some_and(|ty| self.types.is_dependent(ty))
+        {
+            return FriendEntity::NamedPerSpecialization(binding.bound.map(entity));
+        }
         match binding.bound.map(entity) {
             Some(b) if b != own => FriendEntity::Redeclares(b),
             _ => FriendEntity::NewFriendOnly(own),

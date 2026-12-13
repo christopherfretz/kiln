@@ -632,6 +632,7 @@ impl Sema<'_, '_> {
         // The template-id's spelling (spec/ast.md §18.14.13): how many
         // converted arguments it wrote, and whether substitution formed it.
         let conv_spelling = self.templ.conv_done.filter(|c| c.template == tmpl);
+        let written_count = conv_spelling.map_or(usize::MAX, |c| c.written);
         // [temp.names]/9: a non-dependent alias template-id requires the
         // alias's associated constraints satisfied (clang's
         // `CheckTemplateIdType`; a SFINAE failure in an immediate context,
@@ -705,7 +706,7 @@ impl Sema<'_, '_> {
             if let Some(d) = deleg {
                 self.note_subst_key_use(d);
             }
-            return Ok(self.alias_spec_type(name, list, u, conv, dependent));
+            return Ok(self.alias_spec_type(name, list, u, conv, written_count));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
         let depth = self.template_param_depth(tmpl);
@@ -966,7 +967,7 @@ impl Sema<'_, '_> {
                 self.written_memos.rhs.remove(&key);
             }
         }
-        Ok(self.alias_spec_type(name, list, u, conv, dependent))
+        Ok(self.alias_spec_type(name, list, u, conv, written_count))
     }
 
     /// Number of cached alias-template expansions in `alias_cache` (for tests).
@@ -1040,23 +1041,24 @@ impl Sema<'_, '_> {
         if held.has_error() { None } else { result.ok() }
     }
     /// The sugar type `name<written>` over aliased type `u`. It keeps the
-    /// arguments as written for printing; a non-dependent one records its
-    /// canonical converted arguments as its identity ([temp.alias]/2,
-    /// [temp.type]/1: `A<1 + 2>` and `A<3>` are the same specialization;
-    /// clang's `CheckTemplateArgumentList`), which `^^A<1 + 2>` reflects
-    /// (spec/sema-templates.md §4.10).
+    /// arguments as written for printing, and records its full canonical
+    /// converted argument list and leading written count as its identity
+    /// ([temp.alias]/2, [temp.type]/1: `A<1 + 2>` and `A<3>` are the same
+    /// specialization; clang's `CheckTemplateArgumentList`), for both
+    /// non-dependent sites (which `^^A<1 + 2>` reflects,
+    /// spec/sema-templates.md §4.10) and dependent sites (so a tooling
+    /// client can match defaulted parameters against `DefaultArg` keys,
+    /// spec/ast.md §18.14.13).
     fn alias_spec_type(
         &mut self,
         name: TemplateNameId,
         written: ArgListId,
         u: QualType,
         conv: ConvertedArgs,
-        dependent: bool,
+        written_count: usize,
     ) -> QualType {
         let t = self.ast.types.template_specialization(name, written, Some(u), true);
-        if !dependent {
-            self.ast.types.note_alias_converted(t.ty(), written, conv.canonical);
-        }
+        self.ast.types.note_alias_converted(t.ty(), written, conv.canonical, written_count);
         t
     }
 
@@ -3013,13 +3015,16 @@ impl Sema<'_, '_> {
         let ty = self.static_member_def_type(v, pdef, spec, &args, &pairs);
         let vspec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let pspec = self.ast.decls.var(pdef).map(|x| x.spec).unwrap_or_default();
+        // Carry `inline` (written vs implied) and `constexpr` from both the
+        // in-class declaration and the out-of-class pattern definition
+        // ([dcl.inline]/2, [dcl.constexpr]/1; WP-5190).
+        let inline = vspec.is_inline() || pspec.is_inline();
+        let inline_written = pspec.is_inline() && !pspec.is_inline_implied();
         let spec_bits = pspec
             .with_storage(kiln_ast::decl::VarStorage::None)
-            .with_inline(vspec.is_inline())
-            .with_inline_implied(
-                vspec.is_inline() && (!pspec.is_inline() || pspec.is_inline_implied()),
-            )
-            .with_constexpr(vspec.is_constexpr());
+            .with_inline(inline)
+            .with_inline_implied(inline && !inline_written)
+            .with_constexpr(vspec.is_constexpr() || pspec.is_constexpr());
         // A member of a member class of the specialization
         // (`template<class T> int Out<T>::In::c = …;`) belongs to that
         // class, as its in-class declaration does: a closure in its
@@ -3491,17 +3496,28 @@ impl Sema<'_, '_> {
         // transferring the inner argument's uses to the outer one.
         let uses = uses.to_vec();
         let saved = self.inst.default_arg_uses.take();
+        let kind = if self.kind_of(p) == DeclKind::Field {
+            kiln_ast::odr_uses::OdrUseKind::DefaultMemberInit
+        } else {
+            kiln_ast::odr_uses::OdrUseKind::DefaultArg
+        };
         for (f, at) in uses {
-            self.mark_used_as(f, Some(at), kiln_ast::odr_uses::OdrUseKind::DefaultArg);
+            self.mark_used_as(f, Some(at), kind);
             self.note_used_for_instantiation(f, at);
             self.note_undefined_use(f, at);
         }
         self.inst.default_arg_uses = saved;
     }
 
-    /// References recorded while parsing the default argument of `p`.
+    /// References recorded while parsing the default argument of parameter `p`
+    /// or the default member initializer of field `p`.
     pub(crate) fn deferred_default_arg_uses(&self, p: DeclId) -> Option<&[(DeclId, Loc)]> {
-        let arg = self.ast.decls.param(p)?.default_arg?;
+        let arg = self
+            .ast
+            .decls
+            .param(p)
+            .and_then(|x| x.default_arg)
+            .or_else(|| self.ast.decls.field(p).and_then(|x| x.init))?;
         self.inst.deferred_default_uses.get(&arg).map(Vec::as_slice)
     }
 }

@@ -931,17 +931,7 @@ impl Sema<'_, '_> {
     /// by the class-key of the definition (`class A; struct A : B {};`
     /// derives publicly).
     pub(crate) fn base_access(&self, r: DeclId, written: Access) -> Access {
-        match written {
-            Access::None => {
-                let def = self.ast.definition(r).unwrap_or(r);
-                if self.ast.decls.record(def).is_some_and(|x| x.tag == TagKind::Class) {
-                    Access::Private
-                } else {
-                    Access::Public
-                }
-            }
-            a => a,
-        }
+        self.ast.effective_base_access(r, written)
     }
 
     /// [temp.dep.type]/7, [dcl.fct.default]/5: a parameter of (reference
