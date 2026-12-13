@@ -583,8 +583,12 @@ fn check_call_site_soundness(fe: &FrontEnd<'_, '_>, src: &str, compat: &str) {
     let tu_dbl = ref_in(fe, src, "legacy::ov(1.5)", "legacy::", RefRole::Expr);
     let tu_int = ref_in(fe, src, "legacy::ov(1)", "legacy::", RefRole::Expr);
     assert_eq!(respell_admissible(&session, tu_dbl, 0, tu, false), Err(R::QualifierUnstable));
-    assert_eq!(session.projected_ref_owner(tu_dbl), Err(R::QualifierUnstable));
-    assert_eq!(session.projected_ref_owner(tu_int), Err(R::QualifierUnstable));
+    // WP-5202: qualified direct call callees project to their selected overload's
+    // namespace while still refusing unchanged `legacy::ov(1.5)`.
+    assert_eq!(session.projected_ref_owner(tu_dbl), Ok(acme_ns));
+    assert_eq!(respell_admissible_projected(&session, tu_dbl, 1, false), Ok(vec![acme]));
+    assert_eq!(session.projected_ref_owner(tu_int), Ok(legacy_ns));
+    assert_eq!(respell_admissible_projected(&session, tu_int, 1, false), Ok(vec![legacy]));
 }
 
 /// Negative 2 (critical soundness check): call sites and non-callee uses of
