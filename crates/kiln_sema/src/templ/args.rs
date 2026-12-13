@@ -1928,13 +1928,12 @@ impl Sema<'_, '_> {
         use kiln_ast::consts::{PtrBase, Scalar, ValueKind};
         let consts = &self.ast.consts;
         let one = |value| {
-            let decl = match consts.scalar(value) {
-                Some(Scalar::Pointer {
-                    base: PtrBase::Decl(decl) | PtrBase::Function(decl),
-                    ..
-                })
-                | Some(Scalar::MemberPtr { member: decl, .. }) => decl,
-                _ => return false,
+            let Some(
+                Scalar::Pointer { base: PtrBase::Decl(decl) | PtrBase::Function(decl), .. }
+                | Scalar::MemberPtr { member: decl, .. },
+            ) = consts.scalar(value)
+            else {
+                return false;
             };
             self.ast.decls.get(decl).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
         };
