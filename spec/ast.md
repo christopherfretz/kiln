@@ -3834,20 +3834,32 @@ selected-overload keys so any extra post-edit candidate fails closed
 with `QualifierUnstable`, while a non-callee use fails closed with
 `NoEvidence`. Symmetrically, for a non-dependent qualified non-member
 function or function-template expression (`RefRole::Expr`,
-`how == RefLookup::Qualified`) with complete, unambiguous `RouteKind::Qualified`
-routes (§18.16.4), the recorded routes already list every candidate `before`
-found by qualified lookup; when the reference is directly the callee
-(postfix-expression) of a non-UDL `CallExpr` (peeling only `ParenExpr` and
-`ImplicitCastExpr(FunctionToPointerDecay)`) and at least one route is selected
-(`WrittenRefs::route_selected`), `selected` is the set of canonical entity keys
-of the selected route(s), and any edited lookup set satisfying
-`selected ⊆ after ⊆ before` certifies (`[over.match.best]`, WP-5202), while
-non-callee uses (`&ns::f`, function/template arguments, initializers),
-`using`-declarations (`[namespace.udecl]/1`), dependent qualified calls
-(`closed_qualified_call`), split redeclarations, gained candidates,
+`how == RefLookup::Qualified`), qualified function or function-template
+declarator (`RefRole::Redecl`, `RefRole::SpecTarget`, `[dcl.meaning]/1`), or
+qualified friend function or function template (`RefRole::Elaborated` on a
+`Friend` declaration, `[class.friend]/11`) with complete, unambiguous
+`RouteKind::Qualified` routes (§18.16.4), the recorded routes already list
+every candidate `before` found by qualified lookup; when an `Expr` reference is
+directly the callee (postfix-expression) of a non-UDL `CallExpr` (peeling only
+`ParenExpr` and `ImplicitCastExpr(FunctionToPointerDecay)`), or when a
+declarator or friend's routes are all functions or function templates, and at
+least one route is selected (`WrittenRefs::route_selected`), `selected` is the
+set of canonical entity keys of the selected route(s), and any edited lookup
+set satisfying `selected ⊆ after ⊆ before` certifies (`[over.match.best]`,
+`[dcl.meaning]/1`, `[class.friend]/11`, WP-5202; `Redecl` also retains WP-4726
+added-overload admission when `selected ⊆ after`), while non-callee uses
+(`&ns::f`, function/template arguments, initializers), `using`-declarations
+(`[namespace.udecl]/1`), dependent qualified calls (`closed_qualified_call`),
+split redeclarations, gained candidates on calls/friends/specializations,
 `UsingShadow` bypasses, scattered default-argument scopes, ADL-activating
-unqualifications, and mangled signature positions all stay refused. For a
-qualified redeclaration, specialization,
+unqualifications, and mangled signature positions all stay refused. Namespace
+`RefRole::Nns` prefix rows qualifying a non-directive, non-alias,
+non-destructor member answer consistently with their first non-namespace member
+step (`written_member_after_ns`): in split sessions (and for qualified
+selected-route references in counterfactual sessions), prefix rows delegate to
+the member step so both `projected_ref_owner` and `respell_admissible` /
+`respell_admissible_projected` certify or refuse identically to the terminal.
+For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it
@@ -4473,14 +4485,17 @@ belong to the session that assigned them.
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
 candidate route — or, for a non-dependent qualified direct call callee
-`RefRole::Expr` with complete unambiguous `RouteKind::Qualified` routes and at
-least one selected route, only the selected route(s) via
-`WrittenRefs::route_selected`, WP-5202 — as well as the declared
-`Using`/`UsingEnum` on a `UsingDecl` row) and delegates to `projected_owner`.
-`respell_admissible_projected(&session, row, replaced, rooted)` resolves
-`session.projected_ref_owner(row)` and calls `respell_admissible` with that
-projected target directly so clients never need to construct or guess
-`NsRef::New` indices.
+`RefRole::Expr`, qualified function/function-template declarator (`Redecl`,
+`SpecTarget`), or qualified friend function (`Elaborated`) with complete
+unambiguous `RouteKind::Qualified` routes and at least one selected route, only
+the selected route(s) via `WrittenRefs::route_selected`; namespace
+`RefRole::Nns` prefix rows qualifying a non-directive, non-alias,
+non-destructor member delegate to their first non-namespace member step,
+WP-5202 — as well as the declared `Using`/`UsingEnum` on a `UsingDecl` row) and
+delegates to `projected_owner`. `respell_admissible_projected(&session, row,
+replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
+`respell_admissible` with that projected target directly so clients never need
+to construct or guess `NsRef::New` indices.
 
 Ownership projection fails closed:
 - Non-namespace declarations (class members, local variables, parameters,

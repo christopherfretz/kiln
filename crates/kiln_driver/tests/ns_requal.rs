@@ -3286,10 +3286,18 @@ fn operator_declarator_respelling_preserves_the_complete_lookup() {
         let path = respell_admissible(&unchanged, terminal, 1, detail, true).unwrap();
         assert_eq!(spell(ast, &path, true), "::legacy::detail::");
 
-        let cf = NsCounterfactual { remove: &[(detail, other)], ..NsCounterfactual::NONE };
-        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        // Removing a distinct sibling overload keeps the matched declarator
+        // (`[dcl.meaning]/1`, WP-5202), whereas removing the matched
+        // declaration itself still refuses with `QualifierUnstable`.
+        let drop_sibling =
+            NsCounterfactual { remove: &[(detail, other)], ..NsCounterfactual::NONE };
+        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &drop_sibling);
+        assert_eq!(respell_admissible(&edited, terminal, 1, detail, true), Ok(path.clone()));
+        let drop_selected =
+            NsCounterfactual { remove: &[(detail, selected)], ..NsCounterfactual::NONE };
+        let missing = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &drop_selected);
         assert_eq!(
-            respell_admissible(&edited, terminal, 1, detail, true),
+            respell_admissible(&missing, terminal, 1, detail, true),
             Err(RequalReason::QualifierUnstable)
         );
         src.replacen("detail::operator+=", &format!("{}operator+=", spell(ast, &path, true)), 1)

@@ -181,23 +181,27 @@ fn check_declared_only_stayer_rows(
     );
     let cu = respell_admissible_projected(&session, cl_call, 2, false).unwrap();
     let cr = respell_admissible_projected(&session, cl_call, 2, true).unwrap();
-    // Replacing only the leading `legacy` prefix on the terminal row certifies;
-    // the split `cl` Nns prefix row itself stays refused because `cl` exists on both sides.
+    // Prefix `legacy` and `cl` Nns rows answer consistently with `cl_call` (WP-5202).
     assert_eq!(respell_admissible(&session, cl_call, 1, acme_ns, false).unwrap(), ru);
     assert_eq!(respell_admissible(&session, cl_call, 1, acme_ns, true).unwrap(), rr);
+    let legacy_nns =
+        row(fe, main_src.find("legacy::cl::expandResponseFiles(7)").unwrap(), RefRole::Nns);
     let cl_nns = row(
         fe,
         main_src.find("legacy::cl::expandResponseFiles(7)").unwrap() + "legacy::".len(),
         RefRole::Nns,
     );
-    assert_eq!(
-        respell_admissible(&session, cl_nns, 1, acme_ns, false),
-        Err(RequalReason::QualifierUnstable)
-    );
-    assert_eq!(
-        respell_admissible(&session, cl_nns, 1, acme_ns, true),
-        Err(RequalReason::QualifierUnstable)
-    );
+    for prefix in [legacy_nns, cl_nns] {
+        assert_eq!(session.projected_ref_owner(prefix), Ok(acme_cl));
+        assert_eq!(
+            respell_admissible(&session, prefix, 0, tu, false),
+            Err(RequalReason::QualifierUnstable)
+        );
+        assert_eq!(respell_admissible(&session, prefix, 1, acme_ns, false), Ok(ru.clone()));
+        assert_eq!(respell_admissible(&session, prefix, 1, acme_ns, true), Ok(rr.clone()));
+        assert_eq!(respell_admissible_projected(&session, prefix, 2, false), Ok(cu.clone()));
+        assert_eq!(respell_admissible_projected(&session, prefix, 2, true), Ok(cr.clone()));
+    }
 
     let in_call = row(
         fe,
@@ -886,6 +890,310 @@ int use_guards() {
                 respell_admissible(&session, sig_call, 1, legacy_ns, true),
                 Err(RequalReason::DependentName)
             );
+        });
+    }
+}
+
+fn check_tiled_split_a_cpp_rows(fe: &FrontEnd<'_, '_>, header: &str, main_src: &str) {
+    let ast = fe.ast;
+    let h_top = top_opening_in(fe, "a.h", "legacy");
+    let c_top = top_opening_in(fe, "a.cpp", "legacy");
+    let cl_sym = ast.symbols().intern("cl");
+    let h_cl = ast
+        .namespace_defs()
+        .find(|n| {
+            ast.decls.get(n.decl).name().as_ident() == Some(cl_sym)
+                && fe
+                    .sm
+                    .offset_of(n.namespace_kw)
+                    .is_some_and(|(file, _)| Path::new(fe.sm.file_name(file)).ends_with("a.h"))
+        })
+        .unwrap()
+        .decl;
+    let cut = header_loc(fe, "a.h", header, "bool expand(int a, int b);");
+    let segments = [
+        OpeningWrapSegment {
+            opening: h_top,
+            start: None,
+            end: Some(cut),
+            side: SplitSide::Retained,
+        },
+        OpeningWrapSegment { opening: h_top, start: Some(cut), end: None, side: SplitSide::Moved },
+        OpeningWrapSegment {
+            opening: h_cl,
+            start: None,
+            end: Some(cut),
+            side: SplitSide::Retained,
+        },
+        OpeningWrapSegment { opening: h_cl, start: Some(cut), end: None, side: SplitSide::Moved },
+        OpeningWrapSegment { opening: c_top, start: None, end: None, side: SplitSide::Moved },
+    ];
+    let session = RequalSession::with_split_segments(
+        ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &[h_top, c_top],
+        &segments,
+        ast.symbols().intern("acme"),
+        &[],
+    )
+    .unwrap();
+    let tu = NsRef::Real(ast.tu);
+    let acme_sym = ast.symbols().intern("acme");
+    let acme_ns = NsRef::New(0);
+    let acme_cl = NsRef::New(1);
+
+    // 1. Out-of-line qualified declarator inside moved `namespace legacy`: `bool cl::expand(...)`.
+    let redecl_cl = row(fe, main_src.find("cl::expand(int a, int b)").unwrap(), RefRole::Nns);
+    let redecl_fn =
+        row(fe, main_src.find("cl::expand(int a, int b)").unwrap() + "cl::".len(), RefRole::Redecl);
+    for id in [redecl_cl, redecl_fn] {
+        assert_eq!(session.projected_ref_owner(id), Ok(acme_cl));
+        assert_eq!(respell_admissible(&session, id, 0, tu, false), Ok(Vec::new()));
+        assert_eq!(respell_admissible(&session, id, 0, acme_ns, false), Ok(vec![acme_sym]));
+        assert_eq!(
+            respell_admissible_projected(&session, id, 1, false),
+            Ok(vec![acme_sym, cl_sym])
+        );
+        assert_eq!(respell_admissible_projected(&session, id, 1, true), Ok(vec![acme_sym, cl_sym]));
+    }
+
+    // 2. Qualified direct call in `main`: `legacy::cl::expand(1, 2)` and both prefix Nns rows.
+    let call_legacy = row(fe, main_src.find("legacy::cl::expand(1, 2)").unwrap(), RefRole::Nns);
+    let call_cl = row(
+        fe,
+        main_src.find("legacy::cl::expand(1, 2)").unwrap() + "legacy::".len(),
+        RefRole::Nns,
+    );
+    let call_fn = row(
+        fe,
+        main_src.find("legacy::cl::expand(1, 2)").unwrap() + "legacy::cl::".len(),
+        RefRole::Expr,
+    );
+    for id in [call_legacy, call_cl, call_fn] {
+        assert_eq!(session.projected_ref_owner(id), Ok(acme_cl));
+        assert_eq!(
+            respell_admissible(&session, id, 0, tu, false),
+            Err(RequalReason::QualifierUnstable)
+        );
+        assert_eq!(respell_admissible(&session, id, 1, acme_ns, false), Ok(vec![acme_sym]));
+        assert_eq!(respell_admissible(&session, id, 1, acme_ns, true), Ok(vec![acme_sym]));
+        assert_eq!(
+            respell_admissible_projected(&session, id, 2, false),
+            Ok(vec![acme_sym, cl_sym])
+        );
+        assert_eq!(respell_admissible_projected(&session, id, 2, true), Ok(vec![acme_sym, cl_sym]));
+    }
+}
+
+/// Tiled nested-namespace split (`[basic.lookup.qual]`, `[dcl.meaning]/1`,
+/// `[over.match.best]`): every written-reference row in `a.cpp` — both the
+/// qualified `Redecl` (`bool cl::expand`) and its `cl` `Nns` prefix inside the
+/// moved opening, and the qualified call (`legacy::cl::expand(1, 2)`) and its
+/// `legacy`/`cl` `Nns` prefixes — certifies consistently and runs cleanly under
+/// `clang++-19` and `clang++-22`.
+#[test]
+fn tiled_split_qualified_redecl_and_prefix_nns_certify_and_run() {
+    let header = "\
+#pragma once
+namespace legacy {
+namespace cl {
+bool expand(int a);
+bool expand(int a, int b);
+}
+}
+";
+    let main_src = "\
+#include \"a.h\"
+namespace legacy {
+bool cl::expand(int a, int b) { return a == b; }
+}
+int main() { return legacy::cl::expand(1, 2); }
+";
+    let edited_header = "\
+#pragma once
+namespace legacy {
+namespace cl {
+bool expand(int a);
+}
+}
+namespace acme {
+namespace cl {
+bool expand(int a, int b);
+}
+}
+";
+    for compat in [19, 22] {
+        let scratch = Scratch::new();
+        scratch.write("a.h", header);
+        let path = scratch.write("a.cpp", main_src);
+        parse_at_compat(&path, main_src, compat, |fe, _, _| {
+            check_tiled_split_a_cpp_rows(fe, header, main_src);
+        });
+        for call_prefix in ["acme::cl::", "::acme::cl::"] {
+            let applied = Scratch::new();
+            applied.write("a.h", edited_header);
+            let edited_main = main_src
+                .replace("namespace legacy {", "namespace acme {")
+                .replace("legacy::cl::expand(1, 2)", &format!("{call_prefix}expand(1, 2)"));
+            let main_path = applied.write("a.cpp", &edited_main);
+            parse_at_compat(&main_path, &edited_main, compat, |_, _, _| {});
+            clang(&main_path, compat, true);
+        }
+    }
+}
+
+/// Qualified friend declarations (`[class.friend]/11`, `[dcl.meaning]/1`,
+/// `[basic.lookup.qual]`) over a split overload set certify both the
+/// `Elaborated` terminal row and its `Nns` prefix, while a staying friend
+/// overload keeps `legacy::` and a split-redeclaration friend stays refused.
+#[test]
+fn qualified_friend_over_split_overload_set_certifies_and_runs() {
+    let src = "\
+namespace legacy {
+  inline int ps() { return 1; }
+  // CUT
+  int ps(int);
+}
+struct Stat { friend int legacy::ps(); };
+int main() { return legacy::ps() == 1 ? 0 : 1; }
+";
+    for compat in [19, 22] {
+        let scratch = Scratch::new();
+        let path = scratch.write("test.cpp", src);
+        let (unrooted, rooted) = parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let session = split_at_cut(fe, src, "// CUT");
+            let tu = NsRef::Real(ast.tu);
+            let acme = NsRef::New(0);
+            let acme_sym = ast.symbols().intern("acme");
+
+            let friend_nns = row(
+                fe,
+                src.find("friend int legacy::ps();").unwrap() + "friend int ".len(),
+                RefRole::Nns,
+            );
+            let friend_elab = row(
+                fe,
+                src.find("friend int legacy::ps();").unwrap() + "friend int legacy::".len(),
+                RefRole::Elaborated,
+            );
+            let call_nns = row(fe, src.find("legacy::ps() ==").unwrap(), RefRole::Nns);
+            let call_fn =
+                row(fe, src.find("legacy::ps() ==").unwrap() + "legacy::".len(), RefRole::Expr);
+
+            for id in [friend_nns, friend_elab, call_nns, call_fn] {
+                assert_eq!(session.projected_ref_owner(id), Ok(acme));
+                assert_eq!(
+                    respell_admissible(&session, id, 0, tu, false),
+                    Err(RequalReason::QualifierUnstable)
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, id, 1, false),
+                    Ok(vec![acme_sym])
+                );
+                assert_eq!(respell_admissible_projected(&session, id, 1, true), Ok(vec![acme_sym]));
+            }
+            (spell(ast, &[acme_sym], false), spell(ast, &[acme_sym], true))
+        });
+        assert_eq!(unrooted, "acme::");
+        assert_eq!(rooted, "::acme::");
+
+        for prefix in [&unrooted, &rooted] {
+            let edited = src
+                .replace("namespace legacy {", "namespace acme {")
+                .replace("// CUT", "}\nnamespace legacy {")
+                .replace("legacy::ps()", &format!("{prefix}ps()"));
+            let edited_path = scratch.write("edited_friend.cpp", &edited);
+            parse_at_compat(&edited_path, &edited, compat, |_, _, _| {});
+            clang(&edited_path, compat, true);
+        }
+    }
+}
+
+/// Negative twin (`[basic.lookup.qual]`, `[temp.deduct.call]/6`): when the
+/// terminal row refuses (non-callee split overload set `&legacy::cl::expand`,
+/// or a split redeclaration `legacy::cl::both()`), its prefix `Nns` rows
+/// (`legacy`, `cl`) also refuse with the exact same `RequalReason`.
+#[test]
+fn prefix_nns_rows_refuse_consistently_with_refused_terminal() {
+    let src = "\
+namespace legacy {
+  namespace cl {
+    inline int expand(int a) { return a; }
+    int both();
+  }
+  // --- CUT ---
+  namespace cl {
+    inline int expand(int a, int b) { return a + b; }
+    inline int both() { return 0; }
+  }
+}
+int main() {
+  int (*fp)(int) = &legacy::cl::expand;
+  return fp(1) + legacy::cl::both();
+}
+";
+    for compat in [19, 22] {
+        let scratch = Scratch::new();
+        let path = scratch.write("test.cpp", src);
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let session = split_at_cut(fe, src, "// --- CUT ---");
+            let tu = NsRef::Real(ast.tu);
+            let acme_cl = NsRef::New(1);
+
+            let addr_legacy = row(fe, src.find("&legacy::cl::expand;").unwrap() + 1, RefRole::Nns);
+            let addr_cl = row(
+                fe,
+                src.find("&legacy::cl::expand;").unwrap() + "&legacy::".len(),
+                RefRole::Nns,
+            );
+            let addr_fn = row(
+                fe,
+                src.find("&legacy::cl::expand;").unwrap() + "&legacy::cl::".len(),
+                RefRole::Expr,
+            );
+            let both_legacy = row(fe, src.find("legacy::cl::both()").unwrap(), RefRole::Nns);
+            let both_cl =
+                row(fe, src.find("legacy::cl::both()").unwrap() + "legacy::".len(), RefRole::Nns);
+            let both_fn = row(
+                fe,
+                src.find("legacy::cl::both()").unwrap() + "legacy::cl::".len(),
+                RefRole::Expr,
+            );
+
+            for (label, id) in [
+                ("addr_legacy", addr_legacy),
+                ("addr_cl", addr_cl),
+                ("addr_fn", addr_fn),
+                ("both_legacy", both_legacy),
+                ("both_cl", both_cl),
+                ("both_fn", both_fn),
+            ] {
+                assert_eq!(
+                    session.projected_ref_owner(id),
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} c{compat} projected_ref_owner"
+                );
+                assert_eq!(
+                    respell_admissible(&session, id, 0, tu, false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} c{compat} unchanged"
+                );
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, id, 2, acme_cl, rooted),
+                        Err(RequalReason::QualifierUnstable),
+                        "{label} c{compat} respell rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible_projected(&session, id, 2, rooted),
+                        Err(RequalReason::QualifierUnstable),
+                        "{label} c{compat} projected rooted={rooted}"
+                    );
+                }
+            }
         });
     }
 }
