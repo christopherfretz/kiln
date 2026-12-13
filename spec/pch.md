@@ -492,8 +492,8 @@ bits 2..4) and adds the transient `#[snap(skip)]` `Stage3::scope_state` for
 `PpRecord::cond_local_provenance` and `PpRecord::cond_ambient_provenance`
 (spec/pp.md "Preprocessing record"). Because every scope in a completed PCH
 prefix has closed before snapshot write, `scope_state` writes zero bytes to
-the snapshot and restores `push_scoped` from `push_prov` in
-`rebuild_indexes`.
+the snapshot and starts empty on restore (restored `push_prov` frames fall back
+to `SCOPE_ALWAYS` automatically).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

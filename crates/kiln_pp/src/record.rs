@@ -4030,4 +4030,131 @@ mod tests {
         }
         assert!(checked > 2 * 12 * 5);
     }
+
+    /// WP-5182: `Stage3::scope_state` reclaims its transient side tables to 0
+    /// bytes as soon as the outermost provenanced scope pops, preserves exact
+    /// attribution for definitions/`#undef`s/skipped directives/`push_macro`
+    /// frames from the closed scope via permanent fallbacks, and keeps LIFO
+    /// `push_scoped` alignment across prune + re-open.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn scope_state_prunes_on_outermost_pop_and_keeps_push_lifo_alignment() {
+        use super::{CondIx, CondKind, IncContext, Provenance};
+        use crate::{CmdMacro, PpOptions, PredefConfig, Preprocessor, build_predefines};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_lex::{Std, TokKind};
+        use kiln_source::{SourceManager, symbol::Interner};
+
+        let base = "#define _GNU_SOURCE 1\n";
+        let src = "\
+#define TO_UNDEF 1
+#ifdef AMBIENT
+  #define FROM_AMB 1
+  #undef TO_UNDEF
+  #ifndef LOCAL
+    #define SKIP_M 1
+  #endif
+  #pragma push_macro(\"P\")
+  #define P 1
+  int inside_ambient_marker;
+#endif
+int after_ambient_marker;
+#ifdef FROM_AMB
+#endif
+#ifdef TO_UNDEF
+#endif
+#ifdef SKIP_M
+#endif
+#ifdef _GNU_SOURCE
+  #pragma push_macro(\"P\")
+  #define P 2
+  #pragma pop_macro(\"P\")
+  #ifdef P
+  #endif
+  #pragma pop_macro(\"P\")
+  #ifdef P
+  #endif
+#endif
+int end_marker;
+";
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("prune.cpp", src.to_owned()).unwrap();
+        let interner = Interner::new();
+        let diags = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(
+            base,
+            &PredefConfig::new(true),
+            &[CmdMacro::Define("AMBIENT=1".into()), CmdMacro::Define("LOCAL=1".into())],
+        );
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &diags, &interner, opts);
+        pp.enter_main_file(file);
+
+        let inside_sym = interner.intern("inside_ambient_marker");
+        let after_sym = interner.intern("after_ambient_marker");
+        let end_sym = interner.intern("end_marker");
+        let mut saw_inside = false;
+        let mut saw_after = false;
+        let mut saw_end = false;
+        loop {
+            let t = pp.next();
+            if t.kind == TokKind::Eof {
+                break;
+            }
+            if let TokKind::Identifier(s) = t.kind {
+                let rec = pp.record().unwrap();
+                if s == inside_sym {
+                    saw_inside = true;
+                    assert!(!rec.s3.scope_state.is_empty());
+                    assert!(rec.s3.scope_state.bytes() > 0);
+                } else if s == after_sym {
+                    saw_after = true;
+                    assert!(rec.s3.scope_state.is_empty());
+                    assert_eq!(rec.s3.scope_state.bytes(), 0);
+                } else if s == end_sym {
+                    saw_end = true;
+                    assert!(rec.s3.scope_state.is_empty());
+                    assert_eq!(rec.s3.scope_state.bytes(), 0);
+                }
+            }
+        }
+        assert!(saw_inside && saw_after && saw_end);
+        assert_eq!(diags.error_count(), 0);
+
+        let rec = pp.record().unwrap();
+        let main_conds: Vec<(CondKind, Provenance, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.kind() != CondKind::Endif && rec.inclusion_of(&sm, c.hash) == IncContext::Main
+            })
+            .map(|(i, c)| {
+                let ix = CondIx::from_index(i);
+                (c.kind(), rec.cond_local_provenance(ix), rec.cond_ambient_provenance(ix))
+            })
+            .collect();
+        assert_eq!(
+            main_conds,
+            vec![
+                // #ifdef AMBIENT
+                (CondKind::Ifdef, Provenance::CMDLINE, Provenance::EMPTY),
+                // #ifndef LOCAL (inside AMBIENT)
+                (CondKind::Ifndef, Provenance::CMDLINE, Provenance::CMDLINE),
+                // After prune: #ifdef FROM_AMB, #ifdef TO_UNDEF, #ifdef SKIP_M
+                (CondKind::Ifdef, Provenance::CMDLINE, Provenance::EMPTY),
+                (CondKind::Ifdef, Provenance::CMDLINE, Provenance::EMPTY),
+                (CondKind::Ifdef, Provenance::CMDLINE, Provenance::EMPTY),
+                // #ifdef _GNU_SOURCE
+                (CondKind::Ifdef, Provenance::PREDEFINE, Provenance::EMPTY),
+                // First pop_macro("P") inside _GNU_SOURCE: restores P=1 (CMDLINE from closed AMBIENT),
+                // excludes open _GNU_SOURCE PREDEFINE!
+                (CondKind::Ifdef, Provenance::CMDLINE, Provenance::PREDEFINE),
+                // Second pop_macro("P") inside _GNU_SOURCE: restores undefined P pushed inside closed
+                // AMBIENT (CMDLINE via fallback), excludes open _GNU_SOURCE PREDEFINE!
+                (CondKind::Ifdef, Provenance::CMDLINE, Provenance::PREDEFINE),
+            ]
+        );
+    }
 }

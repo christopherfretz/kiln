@@ -1262,25 +1262,28 @@ things happened:
       units save and restore `active` around `begin_unit`/`end_unit`.
     - *Representation, cost, and PCH carriage.* Packing `local` and `ambient`
       into `CondProv(u8)` adds **0 bytes per conditional row** in memory and in
-      PCH snapshots (`Stage3::cond_prov` remains 1 byte/row). In memory during
-      `Full`-scope preprocessing, `Stage3::scope_state` holds transient side
-      tables counted in `PpRecord::bytes()`: `active` (`Vec<(u32, ScopedProv)>`,
-      12 bytes per currently-open provenanced scope, typically 0–5 entries);
-      `def_scoped` (one `FxHashMap<u32, ScopedProv>` entry—12 bytes plus hash
-      control byte—per definition made while at least one provenanced scope is
-      open); and `undef_scoped`, `skipped_scoped`, and `push_scoped` (per-name
-      entries only for names updated while a provenanced scope is open). Entries
-      in `def_scoped` and the name maps are not pruned on scope pop because a
-      closed `ScopeId` evaluates identically to `SCOPE_ALWAYS`, and zero entries
-      are inserted when no provenanced scope is open. Because every scope in a
-      completed PCH prefix has closed before snapshot write, any non-empty bit
-      on a restored `Definition::provenance`, `undef_prov`, `skipped_macro_prov`,
-      or `push_prov` entry acts identically to `SCOPE_ALWAYS`, so
-      `Stage3::scope_state` is `#[snap(skip)]` (**0 bytes in PCH snapshots**;
-      `push_scoped` is rebuilt from `push_prov` on restore, and all side tables
-      are cleared on `Structure` narrowing). `Stage3::cond_prov` (`Vec<CondProv>`)
-      is carried in PCH snapshots (`FORMAT_VERSION` 325); BMI capsules and
-      module declaration images do not carry `PpRecord`.
+      PCH snapshots (`Stage3::cond_prov` remains 1 byte/row). While at least
+      one provenanced scope is open during `Full`-scope preprocessing,
+      `Stage3::scope_state` holds transient side tables counted in
+      `PpRecord::bytes()`: `active` (`Vec<(u32, ScopedProv)>`, 12 bytes per
+      currently-open provenanced scope, typically 0–5 entries); `def_scoped`
+      (one `FxHashMap<u32, ScopedProv>` entry—12 bytes plus hash control
+      byte—per definition made while a provenanced scope is open); and
+      `undef_scoped`, `skipped_scoped`, and `push_scoped` (per-name entries
+      only for names updated while a provenanced scope is open, with
+      `push_scoped` maintaining a suffix of `push_prov` so popped frames below
+      the suffix fall back to `SCOPE_ALWAYS`). As soon as the outermost
+      provenanced scope closes outside an isolated `begin_unit`/`end_unit`
+      save (`active.is_empty() && unit_depth == 0`), all transient side tables
+      and `active` are reset to empty defaults, reclaiming their heap memory to
+      **0 bytes** because monotonic `ScopeId`s can never reopen and every
+      closed entry evaluates identically to its permanent `Provenance` fallback
+      (`SCOPE_ALWAYS`). Zero entries are allocated when no provenanced scope is
+      open. Because every scope in a completed PCH prefix has closed before
+      snapshot write, `Stage3::scope_state` is `#[snap(skip)]` (**0 bytes in
+      PCH snapshots**, and cleared on `Structure` narrowing). `Stage3::cond_prov`
+      (`Vec<CondProv>`) is carried in PCH snapshots (`FORMAT_VERSION` 325); BMI
+      capsules and module declaration images do not carry `PpRecord`.
 - **Skipped macro directives (`skipped_macros()`, `skipped_macro(i)`,
   `skipped_macros_in(span)`, dense `SkippedMacroIx`; WP-3970):** one
   `SkippedMacro` row per `#define` and `#undef` met inside a skipped
@@ -2502,14 +2505,15 @@ unique read in its outermost expansion's shared prefix, per conditional row 4 (`
 and 8 more once `cond_at` is called, per query 32 plus its operand text,
 per stack event 24, plus one reused `Left`-only scratch buffer (`Vec<(u32, Read)>`,
 20 bytes per entry, capped at 8,192 total reads per outermost expansion), plus
-the transient `Stage3::scope_state` side tables in `Full` scope (WP-5182: 12
-bytes per open provenanced scope in `active`; one `FxHashMap<u32, ScopedProv>`
-entry per definition made while any provenanced scope is open in `def_scoped`;
-and per-name entries in `undef_scoped`, `skipped_scoped`, and `push_scoped`
-only for names updated while a provenanced scope is open—all counted in
-`bytes()`, not pruned on scope pop since closed scope IDs evaluate identically
-to `SCOPE_ALWAYS`, 0 entries when no provenanced scope is open, and `#[snap(skip)]`
-so 0 bytes in PCH snapshots). Stage 4 adds 16 per header-unit export (the alias
+the transient `Stage3::scope_state` side tables while a provenanced scope is
+open in `Full` scope (WP-5182: 12 bytes per open provenanced scope in `active`;
+one `FxHashMap<u32, ScopedProv>` entry per definition made while any provenanced
+scope is open in `def_scoped`; and per-name entries in `undef_scoped`,
+`skipped_scoped`, and `push_scoped` only for names updated while a provenanced
+scope is open—all counted in `bytes()`, reclaimed to 0 bytes as soon as the
+outermost provenanced scope closes outside an isolated `begin_unit`/`end_unit`
+save, 0 entries when no provenanced scope is open, and `#[snap(skip)]` so 0
+bytes in PCH snapshots). Stage 4 adds 16 per header-unit export (the alias
 and its index entry), per image import 24 plus its module name and 4 per
 file, and per `#embed` resource 24 plus its path. The image lookup
 index adds one `(FileId, usize)` entry per distinct imported file to

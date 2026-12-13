@@ -3724,15 +3724,17 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
     );
 
     // (d) Header-unit `import` inside ambient `#ifdef` (`begin_unit`/`end_unit`
-    // saves and restores the importer's active scope stack while isolating the
-    // header unit from ambient importer conditionals).
+    // saves and restores the importer's active scope stack, isolates the header
+    // unit from ambient importer conditionals, and defers `scope_state` pruning
+    // while `unit_depth > 0` so an importer macro defined inside `#ifdef AMBIENT`
+    // before the import still sees `local = EMPTY` inside `#ifdef AMBIENT`).
     let _hu_h = s.write(
         "hu.h",
         b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n#if 0\n#define ENABLE0 1\n#endif\n",
     );
     let main_d = s.write(
         "main_d.cpp",
-        b"#ifdef AMBIENT\nimport \"hu.h\";\n#ifdef ENABLE\n#endif\n#ifdef ENABLE0\n#endif\n#ifdef UNBOUND\n#endif\n#endif\nint ok = 0;\n",
+        b"#ifdef AMBIENT\n#define OUTER_M 1\nimport \"hu.h\";\n#ifdef OUTER_M\n#endif\n#ifdef ENABLE\n#endif\n#ifdef ENABLE0\n#endif\n#ifdef UNBOUND\n#endif\n#endif\n#ifdef OUTER_M\n#endif\nint ok = 0;\n",
     );
 
     let find_cond =
@@ -3947,8 +3949,30 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
         let r = run_front_end("kiln++", &cl, opts, |fe| {
             let rec = fe.pp.record().expect("pp_record enabled");
             let dump = rec.dump(fe.sm, fe.pp.interner(), &[]);
+            let outer_m_rows: Vec<_> = rec
+                .conds()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    if c.kind() != CondKind::Ifdef
+                        || rec.inclusion_of(fe.sm, c.hash) != IncContext::Main
+                    {
+                        return None;
+                    }
+                    let text = fe.sm.span_text(c.condition()).unwrap_or("").trim();
+                    (text == "OUTER_M").then(|| {
+                        let ix = CondIx::from_index(i);
+                        (
+                            rec.cond_local_provenance(ix),
+                            rec.cond_ambient_provenance(ix),
+                            rec.cond_provenance(ix),
+                        )
+                    })
+                })
+                .collect();
             (
                 find_cond(fe, CondKind::If, "0", Some("hu.h")),
+                outer_m_rows,
                 find_cond(fe, CondKind::Ifdef, "ENABLE", None),
                 find_cond(fe, CondKind::Ifdef, "ENABLE0", None),
                 find_cond(fe, CondKind::Ifdef, "UNBOUND", None),
@@ -3957,11 +3981,23 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
         })
         .unwrap();
         assert_eq!(r.errors, 0, "{compat} (d): {:?}", r.first_error);
-        let (hu_if0, enable, enable0, unbound, dump) = r.value.unwrap();
+        let (hu_if0, outer_m_rows, enable, enable0, unbound, dump) = r.value.unwrap();
         assert_eq!(
             hu_if0,
             Some((Provenance::EMPTY, Provenance::EMPTY, Provenance::EMPTY)),
             "{compat} (d) hu.h #if 0"
+        );
+        // `OUTER_M` inside `#ifdef AMBIENT` after `import "hu.h";` must STILL
+        // have `local = EMPTY` (proving `hu.h`'s closing `#endif` did not
+        // prematurely prune the importer's saved scope state); after `#endif`
+        // of `#ifdef AMBIENT`, `OUTER_M` has `local = CMDLINE, ambient = EMPTY`.
+        assert_eq!(
+            outer_m_rows,
+            vec![
+                (Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE),
+                (Provenance::CMDLINE, Provenance::EMPTY, Provenance::CMDLINE),
+            ],
+            "{compat} (d) OUTER_M inside vs outside AMBIENT"
         );
         assert_eq!(
             enable,

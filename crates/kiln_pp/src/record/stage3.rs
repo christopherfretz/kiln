@@ -469,6 +469,10 @@ impl ScopedProv {
 #[derive(Debug)]
 pub(super) struct ScopeProvState {
     next_id: u32,
+    /// Number of enclosing isolated `begin_unit`/`end_unit` saves currently
+    /// holding an outer importer's `active` stack; pruning is deferred until
+    /// both `active.is_empty()` and `unit_depth == 0`.
+    unit_depth: u32,
     active: Vec<(u32, ScopedProv)>,
     def_scoped: FxHashMap<u32, ScopedProv>,
     undef_scoped: FxHashMap<Symbol, ScopedProv>,
@@ -480,6 +484,7 @@ impl Default for ScopeProvState {
     fn default() -> Self {
         Self {
             next_id: 1,
+            unit_depth: 0,
             active: Vec::new(),
             def_scoped: FxHashMap::default(),
             undef_scoped: FxHashMap::default(),
@@ -492,6 +497,7 @@ impl Default for ScopeProvState {
 impl ScopeProvState {
     pub(super) fn is_empty(&self) -> bool {
         self.active.is_empty()
+            && self.unit_depth == 0
             && self.def_scoped.is_empty()
             && self.undef_scoped.is_empty()
             && self.skipped_scoped.is_empty()
@@ -500,6 +506,21 @@ impl ScopeProvState {
 
     pub(super) fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Reclaims all transient side-table allocations once no provenanced scope
+    /// is open (and no outer importer scope is saved across `begin_unit`/
+    /// `end_unit`): since `next_id` is strictly monotonic, every previously
+    /// allocated `ScopeId` is permanently closed and evaluates identically to
+    /// its permanent `Provenance` fallback (`SCOPE_ALWAYS`).
+    pub(super) fn prune_if_idle(&mut self) {
+        if self.active.is_empty() && self.unit_depth == 0 {
+            self.active = Vec::new();
+            self.def_scoped = FxHashMap::default();
+            self.undef_scoped = FxHashMap::default();
+            self.skipped_scoped = BTreeMap::new();
+            self.push_scoped = BTreeMap::new();
+        }
     }
 
     pub(super) fn cur(&self) -> ScopedProv {
@@ -529,20 +550,7 @@ impl ScopeProvState {
         }
         let popped = self.active.pop();
         debug_assert_eq!(popped.map(|(s, _)| s), Some(id));
-    }
-
-    pub(super) fn rebuild_push_scoped(
-        &mut self,
-        push_prov: &BTreeMap<Symbol, Vec<(Provenance, Provenance)>>,
-    ) {
-        self.push_scoped.clear();
-        for (&sym, stack) in push_prov {
-            let v = stack
-                .iter()
-                .map(|&(u, s)| (ScopedProv::from_always(u), ScopedProv::from_always(s)))
-                .collect();
-            self.push_scoped.insert(sym, v);
-        }
+        self.prune_if_idle();
     }
 
     pub(super) fn bytes(&self) -> usize {
@@ -713,7 +721,6 @@ impl Stage3 {
                 StackKind::PopUnmatched => {}
             }
         }
-        self.scope_state.rebuild_push_scoped(&self.push_prov);
     }
 
     /// The stage-3 part of a decoded record's check (stage 4,
@@ -1242,13 +1249,17 @@ record_methods! {
     /// Saves and clears the active-scope stack while preprocessing an isolated
     /// module or header unit (`modules.rs` `begin_unit`).
     pub(crate) fn save_active_scopes(&mut self) -> SavedScopes {
+        self.s3.scope_state.unit_depth += 1;
         std::mem::take(&mut self.s3.scope_state.active)
     }
 
     /// Restores the active-scope stack saved by [`Self::save_active_scopes`]
     /// (`modules.rs` `end_unit`).
     pub(crate) fn restore_active_scopes(&mut self, active: SavedScopes) {
+        debug_assert!(self.s3.scope_state.unit_depth > 0);
+        self.s3.scope_state.unit_depth = self.s3.scope_state.unit_depth.saturating_sub(1);
         self.s3.scope_state.active = active;
+        self.s3.scope_state.prune_if_idle();
     }
 
     pub(super) fn set_def_scoped(&mut self, d: DefIx, sp: ScopedProv) {
@@ -1436,7 +1447,15 @@ record_methods! {
         debug_assert_eq!(u_sp.as_provenance(), u);
         debug_assert_eq!(s_sp.as_provenance(), s);
         self.s3.push_prov.entry(name).or_default().push((u, s));
-        self.s3.scope_state.push_scoped.entry(name).or_default().push((u_sp, s_sp));
+        // Maintain the suffix invariant: `push_scoped[name]` mirrors the top
+        // frames of `push_prov[name]` whenever any active scope is open or an
+        // existing suffix is already tracked; frames below it have no active
+        // scopes and fall back to `ScopedProv::from_always` on pop.
+        if !self.s3.scope_state.active.is_empty()
+            || self.s3.scope_state.push_scoped.contains_key(&name)
+        {
+            self.s3.scope_state.push_scoped.entry(name).or_default().push((u_sp, s_sp));
+        }
     }
 
     pub(super) fn pop_macro_prov(
