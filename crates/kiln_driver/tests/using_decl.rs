@@ -124,6 +124,7 @@ fn location<'sm>(
 
 #[test]
 fn clean_inline_paste_and_use_before_paste_are_certified() {
+    // [namespace.def] covers this reopening of an inline namespace.
     let code = "int N = 40; namespace moved { int N = 7; }
         namespace dest { inline namespace version { int unrelated; } }
         namespace dest { inline namespace version { int old = N; /*paste*/ } }
@@ -142,6 +143,7 @@ fn clean_inline_paste_and_use_before_paste_are_certified() {
 
 #[test]
 fn direct_reopening_and_same_signature_conflicts_refuse() {
+    // [namespace.udecl]/10–11 governs conflicts in the destination.
     for (name, code) in [
         (
             "N",
@@ -170,7 +172,79 @@ fn direct_reopening_and_same_signature_conflicts_refuse() {
 }
 
 #[test]
+fn inline_and_using_declaration_conflicts_refuse_as_unproved() {
+    // [namespace.udecl]/10–11 governs the existing using-declaration.
+    // [namespace.def] governs the inline namespace case.
+    for (name, code, edited) in [
+        (
+            "N",
+            "namespace moved { int N = 7; }
+            namespace dest { inline namespace v { int N = 40; } }
+            namespace dest { /*paste*/ }
+            int main() { return dest::N != 40; }",
+            Oracle::Error("ambiguous"),
+        ),
+        (
+            "pick",
+            "namespace moved { int pick(int) { return 7; } }
+            namespace other { int pick(long) { return 40; } }
+            namespace dest { using other::pick; }
+            namespace dest { /*paste*/ }
+            int main() { return dest::pick(0) != 40; }",
+            Oracle::Exit(1),
+        ),
+    ] {
+        check_case(
+            code,
+            name,
+            |fe, result| {
+                let Err(R::UnprovedConflict(decl)) = result else { panic!("{result:?}") };
+                assert_eq!(
+                    fe.ast.decls.get(decl).name().as_ident(),
+                    Some(fe.interner.intern(name))
+                );
+            },
+            edited,
+        );
+    }
+}
+
+#[test]
+fn insertion_into_std_refuses() {
+    // [namespace.std] governs declarations in std, which language facilities can use.
+    let code = "namespace moved { int N = 7; }
+        namespace std { /*paste*/ }
+        int main() {}";
+    check_case(
+        code,
+        "N",
+        |_, result| assert_eq!(result, Err(R::UnsupportedObserver)),
+        Oracle::Exit(0),
+    );
+}
+
+#[test]
+fn a_template_observer_can_certify_the_targets_introducing_token() {
+    // [temp.dep.candidate] and [temp.point] govern lookup at instantiation.
+    // The introduced name occurs only in its own declaration.
+    let code = "template<class T> struct Box { T t; };
+        namespace moved { int N = 7; }
+        namespace dest { /*paste*/ }
+        int main() { Box<int> b{0}; return b.t; }";
+    check_case(
+        code,
+        "N",
+        |fe, result| {
+            let cert = result.unwrap();
+            assert_eq!(cert.checked, [fe.ast.decls.get(cert.target).loc()]);
+        },
+        Oracle::Exit(0),
+    );
+}
+
+#[test]
 fn ordinary_lookup_overload_growth_and_ambiguity_refuse_at_the_use() {
+    // [basic.scope.scope] and [basic.lookup] describe the effect of a new binding.
     for (name, code, needle, edited) in [
         (
             "N",
@@ -218,6 +292,7 @@ fn ordinary_lookup_overload_growth_and_ambiguity_refuse_at_the_use() {
 
 #[test]
 fn dependent_adl_before_the_insertion_refuses_at_the_pattern() {
+    // [basic.lookup.argdep] and [temp.dep.candidate] govern ADL after insertion.
     let code = "namespace old { struct Base {}; }
         namespace dest { struct Tag : old::Base {}; }
         namespace moved { int pick(dest::Tag) { return 7; } }
@@ -237,6 +312,7 @@ fn dependent_adl_before_the_insertion_refuses_at_the_pattern() {
 
 #[test]
 fn macro_spelling_and_delivered_macro_identifiers_are_checked() {
+    // [cpp.replace] governs the spelled and expanded identifiers.
     let code = "namespace moved { int N; }
         #define using typedef
         namespace dest { /*paste*/ }
@@ -278,7 +354,36 @@ fn macro_spelling_and_delivered_macro_identifiers_are_checked() {
 }
 
 #[test]
+fn unavailable_macro_history_refuses_an_otherwise_valid_insertion() {
+    // Under [cpp.include] and [cpp.replace], this position-sensitive invocation
+    // begins in a header and ends in the includer, leaving a gap in the history.
+    let dir = scratch::scratch("using-decl-macro-history");
+    let source = dir.join("main.cpp");
+    let applied = dir.join("applied.cpp");
+    let code = r#"namespace moved { int N = 7; }
+namespace dest { /*paste*/ }
+#define COUNT(arg) (__COUNTER__ + (arg))
+constexpr int count =
+#include "call.h"
+0);
+int main() { return count; }
+"#;
+    fs::write(dir.join("call.h"), "COUNT(\n").unwrap();
+    fs::write(&source, code).unwrap();
+    fs::write(&applied, edit(code, "N")).unwrap();
+    for compat in ["19", "22"] {
+        run(&source, compat, true, |fe| {
+            let result = query(fe, "main.cpp", "N");
+            assert_eq!(result, Err(R::UnknownMacroState(fe.interner.intern("using"))));
+        });
+        clang(&source, compat, Oracle::Exit(0));
+        clang(&applied, compat, Oracle::Exit(0));
+    }
+}
+
+#[test]
 fn a_header_is_checked_independently_in_each_observer() {
+    // [cpp.include] and [basic.scope.scope] make textual include order significant.
     let dir = scratch::scratch("using-decl-observers");
     let placements = "namespace dest { /*paste*/ }\n";
     let use_header = "namespace dest { int seen = N; }\n";
@@ -314,6 +419,7 @@ fn a_header_is_checked_independently_in_each_observer() {
 
 #[test]
 fn a_synthesized_range_lookup_is_outside_the_identifier_proof() {
+    // [stmt.ranged] and [basic.lookup.argdep] govern the implicit begin lookup.
     let code = "namespace old {
         struct Base { int array[1] = {40}; };
         int *begin(Base &r) { return r.array; }
@@ -339,6 +445,7 @@ fn a_synthesized_range_lookup_is_outside_the_identifier_proof() {
 
 #[test]
 fn an_implicit_std_lookup_can_reach_the_destination_through_a_directive() {
+    // [dcl.struct.bind] and [namespace.qual] govern the implicit tuple_size lookup.
     let code = "namespace moved {
         template<class T> struct tuple_size { static constexpr int value = 1; };
     }
@@ -360,6 +467,7 @@ fn an_implicit_std_lookup_can_reach_the_destination_through_a_directive() {
 
 #[test]
 fn expanded_pragma_operands_refuse_at_the_use() {
+    // [cpp.pragma] permits these implementation-defined lookup operands.
     for (pragma, needle) in [
         ("#pragma clang loop unroll_count(Count)", "Count)"),
         (r#"_Pragma("clang loop unroll_count(Count)")"#, "_Pragma"),
@@ -407,7 +515,54 @@ fn expanded_pragma_operands_refuse_at_the_use() {
 }
 
 #[test]
+fn earlier_lookup_pragma_operands_refuse_at_the_operand() {
+    // Under [cpp.pragma], delayed processing can consult an earlier token.
+    for (name, code, operand) in [
+        (
+            "pick",
+            "extern \"C\" int pick() { return 0; }
+            #pragma weak pick
+            namespace moved { int pick(int) { return 7; } }
+            namespace dest { /*paste*/ }
+            int main() { return pick(); }",
+            "pick\n",
+        ),
+        (
+            "pick",
+            "extern \"C\" int pick() { return 0; }
+            #pragma redefine_extname pick other_pick
+            namespace moved { int pick(int) { return 7; } }
+            namespace dest { /*paste*/ }
+            int main() { return pick(); }",
+            "pick other_pick",
+        ),
+        (
+            "N",
+            "namespace moved { int N = 7; }
+            namespace dest {
+                void f() { int N;
+                    #pragma unused(N)
+                }
+                /*paste*/
+            }
+            int main() { dest::f(); }",
+            "N)",
+        ),
+    ] {
+        check_case(
+            code,
+            name,
+            |fe, result| {
+                assert_eq!(location(fe, &result).1 as usize, code.find(operand).unwrap());
+            },
+            Oracle::Exit(0),
+        );
+    }
+}
+
+#[test]
 fn the_inserted_spelling_must_precede_any_poisoning() {
+    // Under [cpp.pragma], poisoning rejects a subsequently introduced identifier.
     for pragma in ["#pragma GCC poison N", r#"_Pragma("clang poison N")"#] {
         let code = format!(
             "namespace moved {{ int N = 7; }}
