@@ -693,6 +693,16 @@ struct VarData {                    // 28 bytes
 }
 ```
 
+**`inline` in the bits and in the standard (WP-5175).** `inline` and
+`inline_implied` follow clang: an implicitly instantiated static data
+member or variable template specialization gets them when its initializer
+is instantiated ([temp.inst]/4), not when its declaration is, so before
+then a C++17 `constexpr` or `inline` member of a class template
+specialization has neither. `Ast::is_inline_variable` (§29.7) answers as
+the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
+declaration too, reading its pattern; elsewhere it equals the bit, but for
+the three differences §29.7 names.
+
 **Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
 - **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
 - **Assignment rule.** A `DeclKind::Var` receives a fresh index from `FnState::next_local_index` (`Sema::assign_local_index`) iff:
@@ -2430,6 +2440,20 @@ and read-only tooling queries on a finished `Ast`:
     is absent), and `Ast::lookup_ns_path` (resolves `NamespaceAlias` chains
     and equivalent namespace/alias sets along each path segment). Respects
     C++20 module visibility (`Ast::module_visibility()`).
+- **Unified class member lookup core (`[class.member.lookup]`, WP-5191):**
+  `kiln_ast::lookup` also owns the single class member lookup implementation
+  (`Ast::lookup_in_class_core`, `BasePath`, `MemberAmbiguity`,
+  `ClassLookupOptions`, `ClassLookupResult`, `Ast::has_virtual_base`,
+  `Ast::is_static_member_kind`, and `Ast::effective_base_access`), shared
+  directly by `Sema::lookup_in_class_with` (which retains lookup-mark and
+  base-choice read recording) and read-only class-scope shadow checks in
+  `NamespaceLookupAt`. It searches a class's own members (including its
+  injected-class-name per `[class.pre]/2`), walks direct and indirect bases
+  with barren/virtual-base memoization, applies virtual-base dominance and
+  type/subobject ambiguity rules (`[class.member.lookup]/6`), and when
+  `require_complete_bases` is set reports dependent, pack-expansion,
+  non-record, invalid, or incomplete bases via
+  `ClassLookupResult::unknown_base` without duplicating lookup logic.
 
 #### 4.3.3 Exact-path `DeclMap` and pre-image lookup annotation (WP-3994)
 When a tooling client applies a text edit for real and re-parses the edited
@@ -4298,6 +4322,74 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 `Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
+
+###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
+
+When `NamespaceLookupAt` checks local and enclosing class scopes before an
+unqualified name or an unrooted qualifier component (`prove_no_local_shadow`),
+a class with base-specifiers is no longer refused unconditionally. Instead,
+each enclosing class scope delegates to the unified `[class.member.lookup]`
+search (`Ast::lookup_in_class_core`, §4.3.2) with `require_complete_bases: true`
+and C++20 module visibility:
+
+- **(a) Dependent bases, incomplete bases, and base-clauses:** Any class that
+  lacks a complete valid definition (`!DefinitionBits::COMPLETE` or
+  `DeclFlags::INVALID`), or whose base search encounters a dependent base
+  (template parameter, dependent template-id, dependent member, pack expansion,
+  or a base declared in a `DEPENDENT_CTX`), a non-record base, an incomplete or
+  invalid base, or a depth/leaf-limit truncation, fails closed with
+  `NsViewError::Unanswerable` (reported by requalification as `NoEvidence`).
+  Concrete non-dependent complete bases — including concrete class-template
+  specializations and non-dependent bases of class templates — are searched
+  normally. When the queried location lies strictly before the class's opening
+  `{` (for example, in its base-clause, `[class.derived.general]/2`,
+  `[basic.scope.pdecl]/1`), the class's own body members and bases are not yet
+  in scope, so only its template parameters and its own class-name are checked
+  for that class (outer enclosing classes whose `{` precedes the location are
+  still searched with their bases).
+- **(b) Injected-class-names (`[class.pre]/2`) and class-scope boundaries
+  (`[basic.lookup.unqual]`, `[class.mfct]`, `[class.static.data]`):** A base's
+  (or enclosing class's) injected-class-name is found by
+  `[class.member.lookup]`. Positive injected-class-name resolution applies
+  **only** when the queried location `at` is proven to lie inside that class's
+  scope: either physically inside the class's `{ ... }` body (`extent.body.lo <
+  at < extent.body.hi` in file-backed translation-unit order), or (on the
+  semantic context chain) strictly after the qualified declarator-id of an
+  out-of-line member or nested tag of that class (`e.name.hi < at < e.full.hi`,
+  bounded by `e.own.hi` when present, with file-backed extents). Positions
+  outside class scope — such as decl-specifiers, return types, static-member
+  types, or template-heads appearing before an out-of-line member's
+  declarator-id (`Base User::f()`, `Base User::s{}`, `template<class T = Base>
+  void User::g()`, `User User::make()`) — fail closed with
+  `NsViewError::Unanswerable(class)` rather than resolving via the class's
+  injected-class-name. When `at` is proven inside class scope and class member
+  lookup finds solely an unambiguous, concrete (non-template,
+  non-specialization, non-dependent) injected-class-name that is accessible
+  from the naming class along at least one base path (step 0 may have any
+  access; every subsequent step must be effectively `public` or `protected`,
+  accounting for `class` defaulting to `private`), and the class remains alive
+  and visible in the view, a terminal unqualified `NamespaceLookupAt::lookup`
+  stops at that class scope and resolves to that class entity directly. It
+  therefore certifies when the projection targets the same class entity and
+  mismatches (`QualifierUnstable` in requalification) when the target is a
+  different entity. Inaccessible indirect private paths, ambiguous
+  injected-class-names across distinct bases, templated/specialized
+  injected-class-names, namespace qualifier prefix components (where a class
+  shadows a namespace, forcing rooted `::`), and declarator trailing-return
+  scope-continuation checks (`check_declarator_type_scope`) all refuse with
+  `Unanswerable`.
+- **(c) `using`-declarations, inheritance topology, access, and ambiguity:**
+  Class-scope `using`-declarations and `using enum` shadows in bases are stored
+  in each base's `lookup_local` table and found by `Ast::lookup_in_class_core`;
+  virtual diamonds use virtual-base memoization and dominance
+  (`[class.member.lookup]/6`); repeated non-virtual bases follow subobject and
+  type ambiguity rules (`MemberAmbiguity::Subobjects` and
+  `MemberAmbiguity::Types`, both refused); and access control does not filter
+  lookup (`[basic.lookup.general]/1`), so private bases and private members in
+  bases still hide outer names and refuse.
+- **(d) Moved base classes:** Class member lookup operates purely on the record
+  hierarchy keyed by class `DeclId`, independent of which namespace any base
+  class moves to under a split, rename, or counterfactual view.
 
 ###### Projected semantic namespace ownership (WP-4735)
 
@@ -21746,3 +21838,117 @@ The verifier is clean on the conformance and codegen corpora and on
   never `NotUsed`. The module image carries no records (no
   `IMAGE_VERSION` change), and pattern witnesses of an imported template
   are not carried.
+
+### 29.7 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1; WP-5175)
+
+`Ast::is_inline_variable(v) -> bool` (`crates/kiln_ast/src/var_def.rs`)
+answers as the standard does, for any variable declaration: one declared
+`inline` ([dcl.inline]/1), or, from C++17, a static data member "declared
+with the `constexpr` or `consteval` specifier on its first declaration"
+([dcl.constexpr]/1 as amended by CWG 2531, a defect report). It is false
+for a declaration that is not a variable.
+
+`inline` implied by `constexpr` counts only when the entity's first
+declaration is `constexpr`; `inline` written on any declaration of the
+entity counts ([dcl.inline]). So a member declared `static const int y;`
+in its class and defined `constexpr int N::y = 2;` is not inline, nor is
+`template <class T> constexpr int S<T>::x = 1;` after `static const int
+x;` in its class, nor any instantiation of it.
+
+The first declaration decides. For an implicit or explicit instantiation
+of a variable template, use the first declaration of the selected partial
+specialization when there is one. Otherwise, and for a variable template's
+pattern, use the pattern of the primary template's first declaration.
+A member variable
+template declared `template <class U> static const int m;` in its class
+and defined `template <class U> constexpr int M::m = 1;` is not inline,
+nor is any specialization `M::m<int>`, used or named only in `decltype`.
+The rule also holds when a member variable template partial specialization
+is first declared `static const` and later defined `constexpr`, even if
+the primary was declared `constexpr`. A variable template instantiation
+carries the bits of the definition it was instantiated from.
+An explicit specialization of a variable
+template is an entity of its own and its own first declaration (clang
+gives it no previous declaration; an implicit instantiation before it
+makes it ill-formed, [temp.expl.spec]/7): `template <> constexpr int
+M::m<int> = 5;` is inline from C++17 although the template is declared
+`static const int m;`, as is `template <> template <> constexpr int
+A<int>::m<char> = 5;`, while `template <> const int M3::m<int> = 2;` of a
+template declared `static constexpr` is not. For an explicit
+specialization of a member of a class template, it is the instantiated
+in-class declaration the specialization redeclares: `template <> constexpr int S<char>::x = 5;`
+after `static const int x;` in the class is not inline, whether `S<char>`
+was instantiated before the specialization or by it. A member variable
+template declared `constexpr` in its class, and an explicit specialization
+of a member declared `constexpr` in its class, stay inline from C++17.
+
+clang 19 and 22 and GCC still make each such declaration inline
+(`weak_odr` in a comdat for a non-template definition and for an explicit
+specialization, the AST printing `inline constexpr`), and kiln's bits follow
+clang (`inline` with `inline_implied` from C++17); the query follows the
+standard, and false is the safe answer for a client, which then never
+relies on a definition in every unit.
+
+The specifier bits (`VarSpec::is_inline`, `is_inline_implied`, §4) follow
+clang instead: an implicitly instantiated static data member (of a class
+template, of a member class of one, of a partial specialization) or
+variable template specialization whose initializer is not instantiated yet
+is declared without `inline`, which comes with the initializer (clang
+`InstantiateVariableInitializer` propagates `inline` with it, so the
+in-class declaration is not a definition before then; [temp.inst]/4 keeps
+the initializer lazy). clang 19 and 22 dump such a member as `static
+constexpr`, kiln's dump does the same
+(`tests/conformance/templates/class/temp.inst-static-member-deferred.cpp`),
+and code generation reads the bits. The query covers the gap without
+touching them: such a declaration answers from the declaration it was
+instantiated from (`Ast::instantiated_from`; a variable template
+specialization whose definition is not instantiated, from its template's
+pattern; the pattern of a member variable template of a class template
+specialization, which never gets its initializer, from the pattern of the
+member template it was instantiated from), level by level. An explicit
+specialization written by the user answers from its own bits, under the
+first-declaration rule above (the in-class declaration it replaced keeps
+its own bits); one instantiated from
+a class-scope explicit specialization of the pattern class
+([temp.expl.spec]/2, CWG 727) answers from that one. The answer is per
+declaration, as the bits are: for an entity, ask its defining declaration.
+
+Nothing is instantiated and no `Sema` is needed: the query reads the
+finished unit. The language mode needs no state of its own, since it is in
+the patterns' bits (a `constexpr` static data member is implicitly inline
+only when its in-class declaration was parsed as C++17 or later; in C++14
+the member's initializer is instantiated with the class, its bits are
+final, and the query says what they say). PCH snapshots and module
+declaration images carry every input (the bits, the template links and
+tables), so the query needs no format change. Wherever the initializer was
+instantiated, or the declaration was written rather than instantiated, the
+query equals `VarSpec::is_inline`, with three differences. The first two
+are the deliberate ones above, inline in the bits from C++17 and not by
+the query: a declaration made `constexpr` after a first declaration that
+is not (a definition, a member variable template's pattern definition and
+its specializations), and a `constexpr` explicit specialization of a
+member not `constexpr` in its class. The third is a known gap in the
+bits: the
+instantiated out-of-class definition of a member written `inline` only
+there (`template <class T> struct S { static const int x; }; template
+<class T> inline const int S<T>::x = 1;`). clang 19 and 22 give that
+definition `inline`, since it is instantiated from the inline pattern
+definition; kiln's bits take the in-class declaration's (not inline) and
+miss it, while the query answers as clang and the standard do. Code
+generation is not affected (the specialization is `linkonce_odr` either
+way). The in-class declaration of such a member is not inline, by its
+bits and by the query, as in clang: the answer is the definition's.
+
+Tests: `crates/kiln_parse/tests/unit_queries.rs`
+`inline_variable_query_forms` (every form at C++14 and C++17,
+`-fclang-compat=19` and `22`, with the initializers instantiated and
+without), `inline_variable_repro_lazy_initializer` (a base's `constexpr`
+member named only by a derived class's using-declaration, reduced from
+real code, and an initializer ill-formed if instantiated: inline, the
+initializer not instantiated; the control that reads the value; C++14),
+`inline_variable_query_matches_bits` (the sweep of every variable
+declaration of those units against the bits, the three differences
+above pinned with exact row counts);
+`crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
+module importer, module file kinds 1 and 2, the latter replayed and from a
+declaration image).
