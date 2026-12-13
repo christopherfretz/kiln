@@ -123,6 +123,14 @@ pub struct Ast {
     /// The parser's lexical options for source queries. Never carried.
     #[doc(hidden)]
     pub placement_lex_options: Option<kiln_lex::LexOptions>,
+    /// File-spelled `)` tokens recorded by the parser as closing a construct
+    /// after which an added leading `::` cannot glue (selection/iteration
+    /// headers, placement-`new` argument lists, C-style cast type-ids,
+    /// `requires`-clauses, `alignas(...)`, and GNU `__attribute__((...))`;
+    /// WP-5204). Populated only when written-reference recording is active;
+    /// transient in snapshots.
+    #[doc(hidden)]
+    pub non_gluing_rparens: kiln_source::fx::FxHashSet<kiln_source::Loc>,
     /// The finished unit's lazy placement index. Never carried.
     pub(crate) placement_index: std::sync::OnceLock<Box<crate::ns_placement::PlacementIndex>>,
     /// The clause-extent table (§27, WP-3703): opt-in, off by default;
@@ -680,6 +688,7 @@ impl Ast {
             written_refs: crate::written_refs::WrittenRefs::default(),
             decl_extents: crate::decl_extents::DeclExtents::default(),
             placement_lex_options: None,
+            non_gluing_rparens: kiln_source::fx::FxHashSet::default(),
             placement_index: std::sync::OnceLock::new(),
             clause_extents: crate::clause_extents::ClauseExtents::default(),
             fn_names: crate::fn_names::FnNames::default(),

@@ -3185,16 +3185,48 @@ independently (WP-4671).
 
 `respell_namespace_declarator_admissible(&session, terminal, replaced,
 target, form)` checks a kept qualified namespace function or variable
-declarator under the supplied view (WP-4694). For a kept non-friend,
-non-specialization, non-`extern "C"` namespace function or function-template
-declarator, both `respell_admissible` and
+declarator under the supplied view (WP-4694). In an in-place split session
+(`with_split_segments` / `with_retained_openings`), for a kept namespace-scope
+function or function-template declarative reference (`RefRole::Redecl`,
+`RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`),
+`respell_admissible`, `respell_admissible_projected`, and (for
+`RefRole::Redecl`) `respell_namespace_declarator_admissible` certify when the
+edited found set retains the declarator's own directly-found canonical function
+or primary function-template entity, drops only distinct sibling
+namespace-scope functions or function templates divided across retained and
+moved sides, and gains no candidates outside the original lookup set
+(`[dcl.meaning.general]/2`, `[namespace.memdef]/2`, `[temp.expl.spec]`,
+`[class.friend]`; WP-5205); same-signature redeclarations split across sides
+(`SplitRedeclaration`), dropped entries of the declarator's own entity, dropped
+non-function entries, and any newly-gained candidate continue to refuse with
+`QualifierUnstable`, and `RequalSession::projected_ref_owner` likewise ignores
+distinct sibling namespace-scope function routes on those declarative function
+rows while keeping split-overload refusal on calls (`RefRole::Expr`) and
+`using`-declarations (`RefRole::UsingDecl`). In a split session, lookup for an
+out-of-line declaration whose semantic namespace is affected by the split
+(including its parameters, default arguments, trailing return, initializers,
+body, and nested local/class/lambda scopes) starts from the declaration's
+projected owner namespace rather than its written namespace
+(`[basic.lookup.unqual]`, `[namespace.memdef]/2`; WP-5205), failing closed when
+the owner is split or cannot be uniquely projected. Moreover, certifying a
+moving out-of-line qualified declarator whose projected owner is a renamed
+namespace (`NsRef::New(_)`) across `respell_admissible`,
+`respell_admissible_projected`, `respell_namespace_declarator_admissible`, or
+`respell_member_declarator_admissible` additionally checks every interior
+unqualified (or unrooted relative-qualified leader) written reference after its
+declarator-id (`WrittenRefCoverage::rows_covering`), refusing when any such
+reference does not certify identically as-written from the projected owner or
+lacks usable evidence so respelling the declarator can never silently rebind an
+interior name (`[basic.lookup.unqual]`, `[over.match]`). In a non-split counterfactual, for
+a kept non-friend, non-specialization, non-`extern "C"` namespace function or
+function-template `RefRole::Redecl` declarator, both `respell_admissible` and
 `respell_namespace_declarator_admissible` certify when the edited found set
 retains every original entry and differs only by directly-added non-`extern "C"`
 functions whose stable parameter-type-list differs (or, for a non-template
 declarator, directly-added function templates), since none of those can match
 the declarator (`[dcl.meaning.general]`, `[over.load]`, `[temp.fct]`;
 WP-4726); non-declarator sites (such as calls) still require the exact found
-set. It uses the same
+set (subject to WP-5199 for unqualified direct call callees). It uses the same
 `MemberDeclaratorForm` and edit record. The requested forms are
 independent. Unrooted lookup begins at the exact original lexical
 site, with the normal shadowing and ambiguity checks. A parenthesized
@@ -3659,17 +3691,29 @@ unit's language standard (WP-5200):
   `QualifierGlues`.
 - **Adding a leading `::` after a punctuator** refuses with `QualifierGlues`
   after `>`, `>>`, `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
-  `)` unless the parser recorded that file-spelled `)` as the close of a
-  C-style cast's type-id and the name begins its operand ([expr.cast]; other
-  closing parentheses, including those in `decltype` specifiers and named and
-  functional casts, keep `QualifierGlues`), and `]` (including digraph `:>`)
-  unless the preceding file tokens prove a macro-free C++11 attribute-specifier
-  (`[[...]]`, primary brackets only, balanced, not preceded by `...`) or array
-  `delete[]` (other `]`/`:>`, including C++26 pack-index-specifiers
-  `Ts...[0]::` and `Ts...[arr[0]]::`, keep `QualifierGlues`). Without
-  separating whitespace, `:`, `[:`, `%` (when digraphs are enabled, since `%::`
-  lexes as `%:` + `:`), and `<` before C++11 (when digraphs are enabled, since
-  `<::` lexes as `<:` + `:`) also refuse with `QualifierGlues`.
+  `)` unless the parser recorded that file-spelled `)` as closing a non-gluing
+  construct (WP-5204) — specifically: an `if`/`if constexpr`, `switch`,
+  `while`, `for`, or range-based `for` header ([stmt.select], [stmt.iter]), a
+  placement-`new` argument list ([expr.new]), a C-style cast's type-id
+  ([expr.cast]), a `requires`-clause ([temp.pre]), an
+  `alignas(...)`/`_Alignas(...)` specifier ([dcl.align]), or the outer close of
+  a GNU `__attribute__((...))` specifier. At a file-spelled edit site, admission
+  also requires that no macro invocation owns `)` or intervenes between `)` and
+  the name (`macro_position` unchanged); all other closing parentheses —
+  including `decltype(...)`, `decltype(auto)`, GNU
+  `typeof(...)`/`__typeof__(...)`, builtin type-transform traits,
+  macro-produced `)`, file-site macro-intervening `)`, replacement-list `)`,
+  `sizeof(...)`, and named or functional casts — keep `QualifierGlues`. At a
+  delivered macro landing, a file-spelled recorded `)` that is the delivered
+  predecessor is admitted (see the landing rule below). `]` (including
+  digraph `:>`) unless the preceding file tokens prove a macro-free C++11
+  attribute-specifier (`[[...]]`, primary brackets only, balanced, not preceded
+  by `...`) or array `delete[]` (other `]`/`:>`, including C++26
+  pack-index-specifiers `Ts...[0]::` and `Ts...[arr[0]]::`, keep
+  `QualifierGlues`). Without separating whitespace, `:`, `[:`, `%` (when
+  digraphs are enabled, since `%::` lexes as `%:` + `:`), and `<` before C++11
+  (when digraphs are enabled, since `<::` lexes as `<:` + `:`) also refuse with
+  `QualifierGlues`.
 - **Adding a leading `::` after an identifier or keyword** admits only C++
   alternative operator tokens (`and`, `or`, `not`, `bitand`, `bitor`, `xor`,
   `compl`, `and_eq`, `or_eq`, `xor_eq`, `not_eq`; [lex.digraph]/2) and keywords
@@ -3709,7 +3753,8 @@ unit's language standard (WP-5200):
   boundary; missing macro history gives `NoEvidence`. An object-like macro
   spelled as a non-keyword identifier (`#define KW friend`) is refused as a
   non-keyword identifier, and a function-like macro invocation ends in `)` and
-  is refused unless it is a file-spelled C-style cast close.
+  is refused because its `)` belongs to the invocation rather than a
+  file-spelled parsed non-gluing close.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -3776,7 +3821,11 @@ token, or, first in a body, the token before the outermost invocation.
 After `::`, `.`, `->`, `~` (`compl`) or `template`, `QualifierGlues` is always
 given, so an argument declarator-id after a body `::` is refused there.
 When the root changes, the adding table applies, without the lexical
-cases. For example, an identifier before an inserted `::` glues.
+cases: for `)`, the file-site no-intervening-invocation condition does not
+apply because the macro invocation itself delivers the landing, so a
+file-spelled recorded non-gluing `)` that is the delivered predecessor is
+admitted while a replacement-list or non-recorded `)` refuses with
+`QualifierGlues`. For example, an identifier before an inserted `::` glues.
 `QualifierIsMacro` uses the landing's expansion location, where rescan
 ran.
 
@@ -4428,6 +4477,26 @@ using-directive edge to its projected unnamed child starting at that side's
 earliest unnamed opening or segment start, and inline namespaces require each
 side's first opening to be written `inline` and cannot be reopened at a cut
 boundary.
+
+An opening can extend a namespace through omitted inline parents
+(`[namespace.def.general]/3`, WP-5219). The lexical opening supplies the
+segment and source ordering. The extended namespace supplies the projected
+semantic parent. At each opening or cut that writes the name, the omitted
+parents must already be inline and visible on that side, and lookup in the
+lexical namespace and its inline set must uniquely identify the namespace
+being extended. Using-directives and namespace aliases cannot establish an
+omitted parent.
+
+`NamespaceLookupAt::lookup_split_namespace_at` answers one namespace nomination
+at one site. It uses the complete projection when available. When a strictly
+later file-spelled opening prevents construction, it can instead use the
+projected prefix through the site. Include points determine the order of
+textual headers, and an in-place segment preserves the order of existing
+tokens. An earlier or unorderable opening, a potentially visible module
+dependency, or a restored precompiled prefix can keep the site unanswerable.
+The prefix uses only earlier insertions and resolves written directives by
+their text. Any `New` identifier belongs to that site's answer. The prefix
+does not provide a view for later queries.
 
 Wrap segments move no member text: the projection closes and reopens braces at
 the boundaries and keeps every declaration at its position. As for an in-place
