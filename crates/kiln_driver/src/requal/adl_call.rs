@@ -56,7 +56,10 @@ use kiln_ast::written_refs::{
 use kiln_ast::{Ast, DeclId};
 use kiln_source::Loc;
 
-use super::{RequalReason, RequalSession, WrittenName, found_key, found_set, is_function_name};
+use super::{
+    FoundKey, RequalReason, RequalSession, WrittenName, found_key, is_function_name,
+    positioned_found_set,
+};
 
 /// A non-dependent unqualified call, written outside a macro, whose
 /// lookup refused with `HiddenEntity` because argument-dependent lookup
@@ -84,7 +87,7 @@ pub(super) fn selection_keys(
     session: &RequalSession<'_, '_>,
     lookup: &NamespaceLookupAt<'_, '_>,
     id: WrittenRefId,
-) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+) -> Result<Vec<FoundKey>, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -124,17 +127,22 @@ pub(super) fn check_qualified_candidates(
     lookup: &NamespaceLookupAt<'_, '_>,
     (id, call, enclosing, name): (WrittenRefId, Loc, DeclId, DeclName),
     after: &PositionedLookup,
-    selected: &[(DeclId, DeclId)],
+    selected: &[FoundKey],
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let associated = ast.written_refs.adl_set(id).ok_or(R::NoEvidence)?.namespaces();
+    if !after.new_namespaces.is_empty() {
+        return Err(R::QualifierUnstable);
+    }
     let original_lookup = session.original_lookup()?;
     let ordinary_before = original_lookup
         .lookup(call, enclosing, &[], false, name, LookupKind::Ordinary)
         .ok()
         .flatten()
-        .and_then(|before| found_set(ast, original_lookup, LookupKind::Ordinary, &before.found));
+        .and_then(|before| {
+            positioned_found_set(ast, original_lookup, LookupKind::Ordinary, &before)
+        });
     let NsLookupResult::Found(entries) = &after.found else {
         return Err(R::QualifierUnstable);
     };
@@ -142,8 +150,10 @@ pub(super) fn check_qualified_candidates(
     for entry in entries {
         let key = found_key(ast, lookup, LookupKind::Ordinary, entry.decl, entry.found)
             .ok_or(R::NoEvidence)?;
-        let (decl, _) = key;
-        if selected.iter().any(|&(winner, _)| winner == decl) {
+        let FoundKey::Decl(decl, _) = key else {
+            return Err(R::QualifierUnstable);
+        };
+        if selected.iter().any(|winner| winner.entity_decl() == Some(decl)) {
             keeps_selection = true;
             continue;
         }

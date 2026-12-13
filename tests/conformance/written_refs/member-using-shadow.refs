@@ -38,7 +38,7 @@
 50:5-50:7  nns  'DD' -> DD@30:8 in=DD::b@50:12 how=injected
 50:9-50:11  type  'Ty' -> B::Ty@14:9 found=DD::Ty@31:12 q=50:5 in=DD::b@50:12
 50:16-50:18  nns  'DD' -> DD@30:8 in=DD::b@50:12 how=injected
-50:20-50:22  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=50:16 in=DD::b@50:12
+50:20-50:22  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=50:16 in=DD::b@50:12 routes=member(DD@30:8->DD::EV@34:12)
 51:5-51:10  type  'Inner' -> B::Inner@15:10 found=DD::Inner@32:12 in=DD::in@51:11
 52:5-52:7  nns  'DD' -> DD@30:8 in=DD::in2@52:15 how=injected
 52:9-52:14  type  'Inner' -> B::Inner@15:10 found=DD::Inner@32:12 q=52:5 in=DD::in2@52:15
@@ -47,7 +47,7 @@
 54:5-54:7  nns  'DD' -> DD@30:8 in=DD::e2@54:11 how=injected
 54:9-54:10  type  'E' -> B::E@16:8 found=DD::E@33:12 q=54:5 in=DD::e2@54:11
 54:16-54:18  nns  'DD' -> DD@30:8 in=DD::e2@54:11 how=injected
-54:20-54:22  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=54:16 in=DD::e2@54:11
+54:20-54:22  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=54:16 in=DD::e2@54:11 routes=member(DD@30:8->DD::EV@34:12)
 55:5-55:7  template  'NT' -> B::NT@26:29 found=DD::NT@44:12 in=DD::nt@55:13
 56:5-56:7  nns  'DD' -> DD@30:8 in=DD::nt2@56:17 how=injected
 56:9-56:11  template  'NT' -> B::NT@26:29 found=DD::NT@44:12 q=56:5 in=DD::nt2@56:17
@@ -55,19 +55,19 @@
 58:5-58:7  nns  'DD' -> DD@30:8 in=DD::at2@58:17 how=injected
 58:9-58:11  template  'AT' -> B::AT@27:28 found=DD::AT@45:12 q=58:5 in=DD::at2@58:17
 59:16-59:18  nns  'DD' -> DD@30:8 in=DD::pm@59:10 how=injected
-59:20-59:21  expr  'm' -> B::m@17:7 found=DD::m@35:12 q=59:16 in=DD::pm@59:10
+59:20-59:21  expr  'm' -> B::m@17:7 found=DD::m@35:12 q=59:16 in=DD::pm@59:10 routes=member(DD@30:8->DD::m@35:12)
 60:16-60:18  nns  'DD' -> DD@30:8 in=DD::pg@60:10 how=injected
-60:20-60:21  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=60:16 in=DD::pg@60:10
+60:20-60:21  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=60:16 in=DD::pg@60:10 routes=member(DD@30:8->DD::g@36:12)
 61:10-61:12  nns  'DD' -> DD@30:8 in=DD::ph0@61:15 how=injected
 61:25-61:27  nns  'DD' -> DD@30:8 in=DD::ph0@61:15 how=injected
-61:29-61:30  expr  'h' -> B::h@19:7 found=DD::h@37:12 q=61:25 in=DD::ph0@61:15
+61:29-61:30  expr  'h' -> B::h@19:7 found=DD::h@37:12 q=61:25 in=DD::ph0@61:15 routes=member(DD@30:8->DD::h@37:12),member(DD@30:8->DD::h@46:7)
 62:10-62:12  nns  'DD' -> DD@30:8 in=DD::ph1@62:15 how=injected
 62:28-62:30  nns  'DD' -> DD@30:8 in=DD::ph1@62:15 how=injected
 62:32-62:33  expr  'h' -> DD::h@46:7 q=62:28 in=DD::ph1@62:15
 63:17-63:19  nns  'DD' -> DD@30:8 in=DD::pmt@63:10 how=injected
-63:21-63:23  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=63:17 in=DD::pmt@63:10
+63:21-63:23  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=63:17 in=DD::pmt@63:10 routes=member(DD@30:8->DD::mt@41:12)
 64:18-64:20  nns  'DD' -> DD@30:8 in=DD::psmt@64:10 how=injected
-64:22-64:25  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=64:18 in=DD::psmt@64:10
+64:22-64:25  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=64:18 in=DD::psmt@64:10 routes=member(DD@30:8->DD::smt@42:12)
 65:12-65:13  expr  'a' -> DD::a@49:8 in=DD::f@48:7
 65:16-65:17  expr  'b' -> DD::b@50:12 in=DD::f@48:7
 65:20-65:22  expr  'in' -> DD::in@51:11 in=DD::f@48:7
@@ -85,54 +85,54 @@
 65:60-65:62  expr  'at' -> DD::at@57:13 in=DD::f@48:7
 65:66-65:69  expr  'at2' -> DD::at2@58:17 in=DD::f@48:7
 66:12-66:13  expr  'm' -> B::m@17:7 found=DD::m@35:12 in=DD::f@48:7
-66:22-66:23  member  'm' -> B::m@17:7 found=DD::m@35:12 in=DD::f@48:7
+66:22-66:23  member  'm' -> B::m@17:7 found=DD::m@35:12 in=DD::f@48:7 routes=member(DD@30:8->DD::m@35:12)
 66:26-66:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-66:30-66:31  expr  'm' -> B::m@17:7 found=DD::m@35:12 q=66:26 in=DD::f@48:7
+66:30-66:31  expr  'm' -> B::m@17:7 found=DD::m@35:12 q=66:26 in=DD::f@48:7 routes=member(DD@30:8->DD::m@35:12)
 67:12-67:13  expr  'g' -> B::g@18:7 found=DD::g@36:12 in=DD::f@48:7 routes=none
-67:24-67:25  member  'g' -> B::g@18:7 found=DD::g@36:12 in=DD::f@48:7
+67:24-67:25  member  'g' -> B::g@18:7 found=DD::g@36:12 in=DD::f@48:7 routes=member(DD@30:8->DD::g@36:12)
 67:30-67:32  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-67:34-67:35  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=67:30 in=DD::f@48:7
+67:34-67:35  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=67:30 in=DD::f@48:7 routes=member(DD@30:8->DD::g@36:12)
 68:12-68:13  expr  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7 routes=none
 68:18-68:19  expr  'h' -> DD::h@46:7 in=DD::f@48:7 routes=none
-68:31-68:32  member  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7
+68:31-68:32  member  'h' -> B::h@19:7 found=DD::h@37:12 in=DD::f@48:7 routes=member(DD@30:8->DD::h@37:12),member(DD@30:8->DD::h@46:7)
 68:43-68:44  member  'h' -> DD::h@46:7 in=DD::f@48:7
 68:50-68:52  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-68:54-68:55  expr  'h' -> B::h@19:7 found=DD::h@37:12 q=68:50 in=DD::f@48:7
+68:54-68:55  expr  'h' -> B::h@19:7 found=DD::h@37:12 q=68:50 in=DD::f@48:7 routes=member(DD@30:8->DD::h@37:12),member(DD@30:8->DD::h@46:7)
 68:60-68:62  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
 68:64-68:65  expr  'h' -> DD::h@46:7 q=68:60 in=DD::f@48:7
 69:12-69:13  expr  's' -> B::s@20:14 found=DD::s@38:12 in=DD::f@48:7
-69:22-69:23  member  's' -> B::s@20:14 found=DD::s@38:12 in=DD::f@48:7
+69:22-69:23  member  's' -> B::s@20:14 found=DD::s@38:12 in=DD::f@48:7 routes=member(DD@30:8->DD::s@38:12)
 69:26-69:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-69:30-69:31  expr  's' -> B::s@20:14 found=DD::s@38:12 q=69:26 in=DD::f@48:7
+69:30-69:31  expr  's' -> B::s@20:14 found=DD::s@38:12 q=69:26 in=DD::f@48:7 routes=member(DD@30:8->DD::s@38:12)
 70:12-70:14  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=DD::f@48:7 routes=none
-70:25-70:27  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=DD::f@48:7
+70:25-70:27  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=DD::f@48:7 routes=member(DD@30:8->DD::sf@39:12)
 70:32-70:34  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-70:36-70:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=70:32 in=DD::f@48:7
+70:36-70:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=70:32 in=DD::f@48:7 routes=member(DD@30:8->DD::sf@39:12)
 71:12-71:13  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
-71:22-71:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7
+71:22-71:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=DD::f@48:7 routes=incomplete
 71:26-71:28  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-71:30-71:31  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 q=71:26 in=DD::f@48:7
+71:30-71:31  expr  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 q=71:26 in=DD::f@48:7 routes=incomplete
 72:12-72:14  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=none
 72:20-72:22  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=none
-72:39-72:41  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
-72:53-72:55  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7
+72:39-72:41  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=member(DD@30:8->DD::mt@41:12)
+72:53-72:55  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=DD::f@48:7 routes=member(DD@30:8->DD::mt@41:12)
 72:66-72:68  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-72:70-72:72  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=72:66 in=DD::f@48:7
+72:70-72:72  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=72:66 in=DD::f@48:7 routes=member(DD@30:8->DD::mt@41:12)
 72:78-72:80  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-72:82-72:84  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=72:78 in=DD::f@48:7
+72:82-72:84  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=72:78 in=DD::f@48:7 routes=member(DD@30:8->DD::mt@41:12)
 73:12-73:15  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7 routes=none
 73:21-73:24  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7 routes=none
-73:41-73:44  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7
-73:56-73:59  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7
+73:41-73:44  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7 routes=member(DD@30:8->DD::smt@42:12)
+73:56-73:59  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=DD::f@48:7 routes=member(DD@30:8->DD::smt@42:12)
 73:70-73:72  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-73:74-73:77  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=73:70 in=DD::f@48:7
+73:74-73:77  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=73:70 in=DD::f@48:7 routes=member(DD@30:8->DD::smt@42:12)
 73:83-73:85  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-73:87-73:90  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=73:83 in=DD::f@48:7
+73:87-73:90  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=73:83 in=DD::f@48:7 routes=member(DD@30:8->DD::smt@42:12)
 74:12-74:14  expr  'vt' -> B::vt@25:43 found=DD::vt@43:12 in=DD::f@48:7
-74:28-74:30  member  'vt' -> B::vt@25:43 found=DD::vt@43:12 in=DD::f@48:7
+74:28-74:30  member  'vt' -> B::vt@25:43 found=DD::vt@43:12 in=DD::f@48:7 routes=member(DD@30:8->DD::vt@43:12)
 74:38-74:40  nns  'DD' -> DD@30:8 in=DD::f@48:7 how=injected
-74:42-74:44  expr  'vt' -> B::vt@25:43 found=DD::vt@43:12 q=74:38 in=DD::f@48:7
-74:58-74:60  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=DD::f@48:7
+74:42-74:44  expr  'vt' -> B::vt@25:43 found=DD::vt@43:12 q=74:38 in=DD::f@48:7 routes=member(DD@30:8->DD::vt@43:12)
+74:58-74:60  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=DD::f@48:7 routes=member(DD@30:8->DD::EV@34:12)
 74:50-74:51  operator  '+' -> (builtin) in=DD::f@48:7 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 75:20-75:22  expr  'pm' -> DD::pm@59:10 in=DD::f@48:7
 75:34-75:36  expr  'pg' -> DD::pg@60:10 in=DD::f@48:7
@@ -168,31 +168,31 @@
 92:3-92:5  nns  'DD' -> DD@30:8 in=a@92:10
 92:7-92:9  type  'Ty' -> B::Ty@14:9 found=DD::Ty@31:12 q=92:3 in=a@92:10
 92:14-92:16  nns  'DD' -> DD@30:8 in=a@92:10
-92:18-92:20  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=92:14 in=a@92:10
+92:18-92:20  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=92:14 in=a@92:10 routes=member(DD@30:8->DD::EV@34:12)
 93:3-93:5  nns  'DD' -> DD@30:8 in=in@93:13
 93:7-93:12  type  'Inner' -> B::Inner@15:10 found=DD::Inner@32:12 q=93:3 in=in@93:13
 94:3-94:5  nns  'DD' -> DD@30:8 in=e@94:9
 94:7-94:8  type  'E' -> B::E@16:8 found=DD::E@33:12 q=94:3 in=e@94:9
 94:13-94:15  nns  'DD' -> DD@30:8 in=e@94:9
-94:17-94:19  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=94:13 in=e@94:9
+94:17-94:19  expr  'EV' -> B::EV@16:12 found=DD::EV@34:12 q=94:13 in=e@94:9 routes=member(DD@30:8->DD::EV@34:12)
 95:3-95:5  nns  'DD' -> DD@30:8 in=nt@95:15
 95:7-95:9  template  'NT' -> B::NT@26:29 found=DD::NT@44:12 q=95:3 in=nt@95:15
 96:3-96:5  nns  'DD' -> DD@30:8 in=at@96:15
 96:7-96:9  template  'AT' -> B::AT@27:28 found=DD::AT@45:12 q=96:3 in=at@96:15
 97:14-97:16  nns  'DD' -> DD@30:8 in=pm@97:8
-97:18-97:19  expr  'm' -> B::m@17:7 found=DD::m@35:12 q=97:14 in=pm@97:8
+97:18-97:19  expr  'm' -> B::m@17:7 found=DD::m@35:12 q=97:14 in=pm@97:8 routes=member(DD@30:8->DD::m@35:12)
 98:14-98:16  nns  'DD' -> DD@30:8 in=pg@98:8
-98:18-98:19  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=98:14 in=pg@98:8
+98:18-98:19  expr  'g' -> B::g@18:7 found=DD::g@36:12 q=98:14 in=pg@98:8 routes=member(DD@30:8->DD::g@36:12)
 99:8-99:10  nns  'DD' -> DD@30:8 in=ph0@99:13
 99:23-99:25  nns  'DD' -> DD@30:8 in=ph0@99:13
-99:27-99:28  expr  'h' -> B::h@19:7 found=DD::h@37:12 q=99:23 in=ph0@99:13
+99:27-99:28  expr  'h' -> B::h@19:7 found=DD::h@37:12 q=99:23 in=ph0@99:13 routes=member(DD@30:8->DD::h@37:12),member(DD@30:8->DD::h@46:7)
 100:8-100:10  nns  'DD' -> DD@30:8 in=ph1@100:13
 100:26-100:28  nns  'DD' -> DD@30:8 in=ph1@100:13
 100:30-100:31  expr  'h' -> DD::h@46:7 q=100:26 in=ph1@100:13
 101:15-101:17  nns  'DD' -> DD@30:8 in=pmt@101:8
-101:19-101:21  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=101:15 in=pmt@101:8
+101:19-101:21  expr  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=101:15 in=pmt@101:8 routes=member(DD@30:8->DD::mt@41:12)
 102:16-102:18  nns  'DD' -> DD@30:8 in=psmt@102:8
-102:20-102:23  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=102:16 in=psmt@102:8
+102:20-102:23  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=102:16 in=psmt@102:8 routes=member(DD@30:8->DD::smt@42:12)
 103:14-103:20  nns  'Direct' -> Direct@80:8 in=dm@103:8
 103:22-103:23  expr  'm' -> B::m@17:7 q=103:14 in=dm@103:8
 104:14-104:20  nns  'Direct' -> Direct@80:8 in=dg@104:8
@@ -206,92 +206,92 @@
 105:28-105:29  member  'v' -> B::NT<int>::v@26:36 in=outside@91:5
 105:33-105:35  expr  'at' -> at@96:15 in=outside@91:5
 106:10-106:12  expr  'dd' -> dd@91:16 in=outside@91:5
-106:13-106:14  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5
+106:13-106:14  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5 routes=member(DD@30:8->DD::m@35:12)
 106:17-106:20  expr  'pdd' -> pdd@91:24 in=outside@91:5
-106:22-106:23  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5
+106:22-106:23  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5 routes=member(DD@30:8->DD::m@35:12)
 106:28-106:30  expr  'dd' -> dd@91:16 in=outside@91:5
 106:27-106:28  operator  '&' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=DD@30:8,B@13:8 adl-bring=::<-DD@30:8,B@13:8 routes=none search=operator&:member+unqualified+adl()
-106:33-106:34  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5
+106:33-106:34  member  'm' -> B::m@17:7 found=DD::m@35:12 in=outside@91:5 routes=member(DD@30:8->DD::m@35:12)
 106:37-106:39  expr  'dd' -> dd@91:16 in=outside@91:5
 106:40-106:42  nns  'DD' -> DD@30:8 in=outside@91:5
-106:44-106:45  member  'm' -> B::m@17:7 found=DD::m@35:12 q=106:40 in=outside@91:5
+106:44-106:45  member  'm' -> B::m@17:7 found=DD::m@35:12 q=106:40 in=outside@91:5 routes=member(DD@30:8->DD::m@35:12)
 106:48-106:51  expr  'pdd' -> pdd@91:24 in=outside@91:5
 106:53-106:55  nns  'DD' -> DD@30:8 in=outside@91:5
-106:57-106:58  member  'm' -> B::m@17:7 found=DD::m@35:12 q=106:53 in=outside@91:5
+106:57-106:58  member  'm' -> B::m@17:7 found=DD::m@35:12 q=106:53 in=outside@91:5 routes=member(DD@30:8->DD::m@35:12)
 107:10-107:12  expr  'dd' -> dd@91:16 in=outside@91:5
-107:13-107:14  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5
+107:13-107:14  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5 routes=member(DD@30:8->DD::g@36:12)
 107:19-107:22  expr  'pdd' -> pdd@91:24 in=outside@91:5
-107:24-107:25  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5
+107:24-107:25  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5 routes=member(DD@30:8->DD::g@36:12)
 107:32-107:34  expr  'dd' -> dd@91:16 in=outside@91:5
 107:31-107:32  operator  '&' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=DD@30:8,B@13:8 adl-bring=::<-DD@30:8,B@13:8 routes=none search=operator&:member+unqualified+adl()
-107:37-107:38  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5
+107:37-107:38  member  'g' -> B::g@18:7 found=DD::g@36:12 in=outside@91:5 routes=member(DD@30:8->DD::g@36:12)
 107:43-107:45  expr  'dd' -> dd@91:16 in=outside@91:5
 107:46-107:48  nns  'DD' -> DD@30:8 in=outside@91:5
-107:50-107:51  member  'g' -> B::g@18:7 found=DD::g@36:12 q=107:46 in=outside@91:5
+107:50-107:51  member  'g' -> B::g@18:7 found=DD::g@36:12 q=107:46 in=outside@91:5 routes=member(DD@30:8->DD::g@36:12)
 107:56-107:59  expr  'pdd' -> pdd@91:24 in=outside@91:5
 107:61-107:63  nns  'DD' -> DD@30:8 in=outside@91:5
-107:65-107:66  member  'g' -> B::g@18:7 found=DD::g@36:12 q=107:61 in=outside@91:5
+107:65-107:66  member  'g' -> B::g@18:7 found=DD::g@36:12 q=107:61 in=outside@91:5 routes=member(DD@30:8->DD::g@36:12)
 108:10-108:12  expr  'dd' -> dd@91:16 in=outside@91:5
-108:13-108:14  member  'h' -> B::h@19:7 found=DD::h@37:12 in=outside@91:5
+108:13-108:14  member  'h' -> B::h@19:7 found=DD::h@37:12 in=outside@91:5 routes=member(DD@30:8->DD::h@37:12),member(DD@30:8->DD::h@46:7)
 108:19-108:21  expr  'dd' -> dd@91:16 in=outside@91:5
 108:22-108:23  member  'h' -> DD::h@46:7 in=outside@91:5
 108:29-108:32  expr  'pdd' -> pdd@91:24 in=outside@91:5
-108:34-108:35  member  'h' -> B::h@19:7 found=DD::h@37:12 in=outside@91:5
+108:34-108:35  member  'h' -> B::h@19:7 found=DD::h@37:12 in=outside@91:5 routes=member(DD@30:8->DD::h@37:12),member(DD@30:8->DD::h@46:7)
 108:40-108:43  expr  'pdd' -> pdd@91:24 in=outside@91:5
 108:45-108:46  member  'h' -> DD::h@46:7 in=outside@91:5
 109:10-109:12  expr  'dd' -> dd@91:16 in=outside@91:5
-109:13-109:14  member  's' -> B::s@20:14 found=DD::s@38:12 in=outside@91:5
+109:13-109:14  member  's' -> B::s@20:14 found=DD::s@38:12 in=outside@91:5 routes=member(DD@30:8->DD::s@38:12)
 109:17-109:20  expr  'pdd' -> pdd@91:24 in=outside@91:5
-109:22-109:23  member  's' -> B::s@20:14 found=DD::s@38:12 in=outside@91:5
+109:22-109:23  member  's' -> B::s@20:14 found=DD::s@38:12 in=outside@91:5 routes=member(DD@30:8->DD::s@38:12)
 109:26-109:28  nns  'DD' -> DD@30:8 in=outside@91:5
-109:30-109:31  expr  's' -> B::s@20:14 found=DD::s@38:12 q=109:26 in=outside@91:5
+109:30-109:31  expr  's' -> B::s@20:14 found=DD::s@38:12 q=109:26 in=outside@91:5 routes=member(DD@30:8->DD::s@38:12)
 110:10-110:12  expr  'dd' -> dd@91:16 in=outside@91:5
-110:13-110:15  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=outside@91:5
+110:13-110:15  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=outside@91:5 routes=member(DD@30:8->DD::sf@39:12)
 110:20-110:23  expr  'pdd' -> pdd@91:24 in=outside@91:5
-110:25-110:27  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=outside@91:5
+110:25-110:27  member  'sf' -> B::sf@21:14 found=DD::sf@39:12 in=outside@91:5 routes=member(DD@30:8->DD::sf@39:12)
 110:32-110:34  nns  'DD' -> DD@30:8 in=outside@91:5
-110:36-110:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=110:32 in=outside@91:5
+110:36-110:38  expr  'sf' -> B::sf@21:14 found=DD::sf@39:12 q=110:32 in=outside@91:5 routes=member(DD@30:8->DD::sf@39:12)
 111:10-111:12  expr  'dd' -> dd@91:16 in=outside@91:5
-111:13-111:14  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
+111:13-111:14  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5 routes=incomplete
 111:17-111:20  expr  'pdd' -> pdd@91:24 in=outside@91:5
-111:22-111:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5
+111:22-111:23  member  'u' -> B::(anonymous union at member-using-shadow.cpp:22:3)::u@22:15 found=DD::u@40:12 in=outside@91:5 routes=incomplete
 112:10-112:12  expr  'dd' -> dd@91:16 in=outside@91:5
-112:13-112:15  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5
+112:13-112:15  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5 routes=member(DD@30:8->DD::mt@41:12)
 112:21-112:23  expr  'dd' -> dd@91:16 in=outside@91:5
-112:24-112:26  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5
+112:24-112:26  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5 routes=member(DD@30:8->DD::mt@41:12)
 112:37-112:40  expr  'pdd' -> pdd@91:24 in=outside@91:5
-112:42-112:44  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5
+112:42-112:44  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5 routes=member(DD@30:8->DD::mt@41:12)
 112:50-112:53  expr  'pdd' -> pdd@91:24 in=outside@91:5
-112:55-112:57  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5
+112:55-112:57  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 in=outside@91:5 routes=member(DD@30:8->DD::mt@41:12)
 112:68-112:70  expr  'dd' -> dd@91:16 in=outside@91:5
 112:71-112:73  nns  'DD' -> DD@30:8 in=outside@91:5
-112:75-112:77  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=112:71 in=outside@91:5
+112:75-112:77  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=112:71 in=outside@91:5 routes=member(DD@30:8->DD::mt@41:12)
 112:83-112:85  expr  'dd' -> dd@91:16 in=outside@91:5
 112:86-112:88  nns  'DD' -> DD@30:8 in=outside@91:5
-112:90-112:92  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=112:86 in=outside@91:5
+112:90-112:92  member  'mt' -> B::mt<int>@23:26 found=DD::mt@41:12 q=112:86 in=outside@91:5 routes=member(DD@30:8->DD::mt@41:12)
 113:10-113:12  expr  'dd' -> dd@91:16 in=outside@91:5
-113:13-113:16  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5
+113:13-113:16  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5 routes=member(DD@30:8->DD::smt@42:12)
 113:22-113:24  expr  'dd' -> dd@91:16 in=outside@91:5
-113:25-113:28  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5
+113:25-113:28  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5 routes=member(DD@30:8->DD::smt@42:12)
 113:39-113:42  expr  'pdd' -> pdd@91:24 in=outside@91:5
-113:44-113:47  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5
+113:44-113:47  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5 routes=member(DD@30:8->DD::smt@42:12)
 113:53-113:56  expr  'pdd' -> pdd@91:24 in=outside@91:5
-113:58-113:61  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5
+113:58-113:61  member  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 in=outside@91:5 routes=member(DD@30:8->DD::smt@42:12)
 113:72-113:74  nns  'DD' -> DD@30:8 in=outside@91:5
-113:76-113:79  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=113:72 in=outside@91:5
+113:76-113:79  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=113:72 in=outside@91:5 routes=member(DD@30:8->DD::smt@42:12)
 113:85-113:87  nns  'DD' -> DD@30:8 in=outside@91:5
-113:89-113:92  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=113:85 in=outside@91:5
+113:89-113:92  expr  'smt' -> B::smt<int>@24:33 found=DD::smt@42:12 q=113:85 in=outside@91:5 routes=member(DD@30:8->DD::smt@42:12)
 114:10-114:12  expr  'dd' -> dd@91:16 in=outside@91:5
-114:13-114:15  member  'vt' -> B::vt@25:43 found=DD::vt@43:12 in=outside@91:5
+114:13-114:15  member  'vt' -> B::vt@25:43 found=DD::vt@43:12 in=outside@91:5 routes=member(DD@30:8->DD::vt@43:12)
 114:23-114:26  expr  'pdd' -> pdd@91:24 in=outside@91:5
-114:28-114:30  member  'vt' -> B::vt@25:43 found=DD::vt@43:12 in=outside@91:5
+114:28-114:30  member  'vt' -> B::vt@25:43 found=DD::vt@43:12 in=outside@91:5 routes=member(DD@30:8->DD::vt@43:12)
 114:38-114:40  nns  'DD' -> DD@30:8 in=outside@91:5
-114:42-114:44  expr  'vt' -> B::vt@25:43 found=DD::vt@43:12 q=114:38 in=outside@91:5
+114:42-114:44  expr  'vt' -> B::vt@25:43 found=DD::vt@43:12 q=114:38 in=outside@91:5 routes=member(DD@30:8->DD::vt@43:12)
 115:10-115:12  expr  'dd' -> dd@91:16 in=outside@91:5
-115:13-115:15  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=outside@91:5
+115:13-115:15  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=outside@91:5 routes=member(DD@30:8->DD::EV@34:12)
 115:8-115:9  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 115:18-115:21  expr  'pdd' -> pdd@91:24 in=outside@91:5
-115:23-115:25  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=outside@91:5
+115:23-115:25  member  'EV' -> B::EV@16:12 found=DD::EV@34:12 in=outside@91:5 routes=member(DD@30:8->DD::EV@34:12)
 115:16-115:17  operator  '+' -> (builtin) in=outside@91:5 how=builtin adl-ns=:: adl-cls=B@13:8 adl-enum=B::E@16:8 adl-bring=::<-B@13:8,B::E@16:8 routes=none search=operator+:unqualified+adl()
 116:11-116:13  expr  'dd' -> dd@91:16 in=outside@91:5
 116:15-116:17  expr  'pm' -> pm@97:8 in=outside@91:5
