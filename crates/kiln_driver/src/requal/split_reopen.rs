@@ -300,31 +300,32 @@ fn reopen_macro_proof(
     cut: (Loc, SplitSide),
     seg_idx: Option<usize>,
 ) -> Result<MacroChainProof, SplitSegmentRefusal> {
-    if !chain.iter().any(|d| has_macro_structural_token(*d)) {
+    let has_macro_tokens = chain.iter().any(|d| has_macro_structural_token(*d));
+    if !has_macro_tokens && !chain.iter().any(|def| def.not_spelled) {
         return Ok(MacroChainProof::empty(groups.len()));
     }
-    let ast = session.ast;
-    match validate_macro_chain_purity(session, opts, chain, groups, cut, seg_idx) {
-        Ok(proof) => Ok(proof),
-        Err(_)
-            if chain.iter().all(|def| {
-                !def.has_attrs
-                    && def.inline_kw.is_none()
-                    && kept_attrs(ast, def.decl).is_empty()
-                    && ast
-                        .decls
-                        .namespace(ast.primary_context(def.decl))
-                        .is_some_and(|ns| !ns.is_inline())
-            }) =>
-        {
-            // These components can be spelled from their declarations. The
-            // original invocations stay in place, so none needs to be replayed.
-            let mut proof = MacroChainProof::empty(groups.len());
-            proof.attr_counts.extend(chain.iter().map(|def| (def.decl, 0)));
-            Ok(proof)
-        }
-        Err(refusal) => Err(refusal),
+    let proof = if has_macro_tokens {
+        validate_macro_chain_purity(session, opts, chain, groups, cut, seg_idx)
+    } else {
+        Ok(MacroChainProof::empty(groups.len()))
+    };
+    if has_macro_tokens && proof.is_ok() {
+        return proof;
     }
+    let ast = session.ast;
+    if chain.iter().all(|def| {
+        !def.has_attrs
+            && def.inline_kw.is_none()
+            && kept_attrs(ast, def.decl).is_empty()
+            && ast.decls.namespace(ast.primary_context(def.decl)).is_some_and(|ns| !ns.is_inline())
+    }) {
+        // These components can be spelled from their declarations. The
+        // original invocations stay in place, including macros delivering no tokens.
+        let mut proof = MacroChainProof::empty(groups.len());
+        proof.attr_counts.extend(chain.iter().map(|def| (def.decl, 0)));
+        return Ok(proof);
+    }
+    proof
 }
 
 #[allow(clippy::too_many_arguments, reason = "threaded validation context")]
