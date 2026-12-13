@@ -706,3 +706,99 @@ fn conformance_corpus_orphan_sweep() {
         eprintln!("  {o:>5}/{tot:<6}  {f}");
     }
 }
+
+/// WP-5193: friend function templates whose head or trailing `requires`-clause
+/// uses a `requires`-expression (`a + b`) must not allocate orphaned expression
+/// copies during pattern matching or class template instantiation (0, 1, or 2
+/// specializations, unqualified and qualified, with unrelated overloads present).
+#[test]
+fn friend_head_constraint_requires_fn_has_zero_orphans() {
+    let cases = [
+        // Unqualified head requires-expression, 0 / 1 / 2 instantiations.
+        (
+            "unqualified_0",
+            "namespace n {
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int f(U);
+               };
+             }",
+        ),
+        (
+            "unqualified_1",
+            "namespace n {
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int f(U);
+               };
+               S<int> s1;
+             }",
+        ),
+        (
+            "unqualified_2_with_unrelated_overload",
+            "namespace n {
+               template <class U> requires (sizeof(U) > 4) int f(U);
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int f(U);
+               };
+               S<int> s1;
+               S<double> s2;
+             }",
+        ),
+        // Qualified (`n::` and `::n::`) head and trailing requires-expressions.
+        (
+            "qualified_2_head_and_trailing",
+            "namespace n {
+               template <class U> requires requires(U a, U b) { a + b; } int f(U);
+               template <class U> int g(U) requires requires(U a, U b) { a + b; };
+               template <class T> struct S {
+                 template <class U> requires requires(U a, U b) { a + b; } friend int n::f(U);
+                 template <class U> requires requires(U a, U b) { a + b; } friend int ::n::f(U);
+                 template <class U> friend int n::g(U) requires requires(U a, U b) { a + b; };
+               };
+               S<int> s1;
+               S<double> s2;
+             }",
+        ),
+    ];
+    for (label, src) in cases {
+        let opts = ParseOptions { std: Std::Cxx20, ..ParseOptions::default() };
+        let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+        assert!(!has_error, "{label}: unexpected errors: {diags:?}");
+        let orphans = ast.unreachable_exprs();
+        assert!(
+            orphans.is_empty(),
+            "{label}: found {} orphaned expr(s) out of {}: {:?}",
+            orphans.len(),
+            ast.exprs.len(),
+            orphans.iter().map(|&e| (e.raw(), ast.exprs.get(e).kind())).collect::<Vec<_>>()
+        );
+    }
+}
+
+/// WP-5193: friend class templates with head `requires`-clauses must leave zero
+/// orphaned expressions across 0, 1, and 2 instantiations.
+#[test]
+fn friend_class_template_head_requires_has_zero_orphans() {
+    let src = "namespace n {
+                 template <class U> requires requires(U a, U b) { a + b; } struct Box;
+                 template <class T> struct S {
+                   template <class U> requires requires(U a, U b) { a + b; } friend struct Box;
+                   template <class U> requires requires(U a, U b) { a + b; } friend struct n::Box;
+                 };
+                 S<int> s1;
+                 S<double> s2;
+               }";
+    let opts = ParseOptions { std: Std::Cxx20, ..ParseOptions::default() };
+    let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+    assert!(!has_error, "unexpected errors: {diags:?}");
+    let orphans = ast.unreachable_exprs();
+    assert!(
+        orphans.is_empty(),
+        "found {} orphaned expr(s) out of {}: {:?}",
+        orphans.len(),
+        ast.exprs.len(),
+        orphans.iter().map(|&e| (e.raw(), ast.exprs.get(e).kind())).collect::<Vec<_>>()
+    );
+}

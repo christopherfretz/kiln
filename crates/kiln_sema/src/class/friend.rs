@@ -330,6 +330,92 @@ impl Sema<'_, '_> {
         cs.iter().any(|&c| self.expr_names_enclosing(c, max_depth, &enclosing_records, 0))
     }
 
+    /// True if `self.pending_friend_cmp` has constraints that pure depth
+    /// shifting cannot compare against a shallower candidate (WP-5193):
+    /// a trailing requires-clause whose function parameters depend on an
+    /// enclosing template, or a constraint referencing a declaration owned by
+    /// an enclosing templated class.
+    pub(crate) fn pending_friend_cmp_needs_subst(&self) -> bool {
+        let Some(pending) = &self.pending_friend_cmp else { return false };
+        let max_depth = u32::from(pending.old_depth);
+        if max_depth == 0 {
+            return false;
+        }
+        let trailing = self.ast.templates.trailing_requires.get(pending.pattern).copied();
+        if trailing.is_some()
+            && let Some(fd) = self.ast.decls.function(pending.pattern)
+            && self.ast.lists.iter::<DeclId>(fd.params).any(|p| {
+                self.ast
+                    .decls
+                    .get(p)
+                    .ty()
+                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, &[], 0))
+            })
+        {
+            return true;
+        }
+        let mut stack: Vec<kiln_ast::ExprId> = pending
+            .old_params
+            .iter()
+            .filter_map(|&p| self.ast.template_parm(p).and_then(|i| i.constraint))
+            .collect();
+        stack.extend(pending.req);
+        stack.extend(trailing);
+        let mut kids = Vec::new();
+        while let Some(e) = stack.pop() {
+            let n = self.ast.exprs.get(e);
+            match n.kind() {
+                kiln_ast::expr::ExprKind::DeclRefExpr | kiln_ast::expr::ExprKind::MemberExpr => {
+                    let d = self.ast.exprs.decl(e);
+                    if !matches!(
+                        self.kind_of(d),
+                        DeclKind::ParmVar
+                            | DeclKind::TemplateTypeParm
+                            | DeclKind::NonTypeTemplateParm
+                            | DeclKind::TemplateTemplateParm
+                    ) && self.in_templated_class(self.ast.decls.get(d).ctx())
+                    {
+                        return true;
+                    }
+                }
+                kiln_ast::expr::ExprKind::UnresolvedLookupExpr => {
+                    if self
+                        .ast
+                        .lists
+                        .iter::<DeclId>(kiln_ast::ids::ListId::new(n.b()))
+                        .any(|d| self.in_templated_class(self.ast.decls.get(d).ctx()))
+                    {
+                        return true;
+                    }
+                }
+                kiln_ast::expr::ExprKind::RequiresExpr => {
+                    if let Some(r) = self.ast.requires_of(e) {
+                        for req in self.ast.templates.requirements(r) {
+                            match *req {
+                                kiln_ast::templates::Requirement::Simple(s)
+                                | kiln_ast::templates::Requirement::Nested(s) => stack.push(s),
+                                kiln_ast::templates::Requirement::Compound {
+                                    expr,
+                                    constraint,
+                                    ..
+                                } => {
+                                    stack.push(expr);
+                                    stack.extend(constraint);
+                                }
+                                kiln_ast::templates::Requirement::Type(..) => {}
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            kids.clear();
+            self.ast.exprs.children_into(e, &self.ast.lists, &mut kids);
+            stack.extend(kids.iter().copied());
+        }
+        false
+    }
+
     /// Whether the template head of `t`, a friend template of a templated
     /// class, names the enclosing class's template parameters
     /// (`template <V v> friend struct Y;`): it is then checked against the
@@ -1570,13 +1656,24 @@ impl Sema<'_, '_> {
             && !self.is_invalid_decl(f)
             && (head.is_some() || self.ast.types.is_dependent(ty));
         let (specs, _) = friend_decl_specs(ds);
+        let dname = d.fn_decl_name(name);
+        let qualified_prev = if deferred
+            && !def
+            && !self.is_invalid_decl(f)
+            && d.qualifier.is_some()
+            && let Some(h) = head
+        {
+            self.match_qualified_pattern_friend_template(f, record, d, dname, ty, h)
+        } else {
+            None
+        };
         if d.qualifier_nns.is_some() || !specs.is_empty() || unqualified_dependent {
-            let dname = d.fn_decl_name(name);
             let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Function, ds, d, dname);
             row.heads = self.friend_heads_list(head.as_slice());
             let found = if qualified_dependent {
                 row.flags |= FriendFormFlags::DEPENDENT;
                 let (candidate, found) = self.friend_fn_candidate(f, d, dname, ty, head);
+                let candidate = candidate.or_else(|| qualified_prev.map(|p| self.ast.first(p)));
                 row.entity = candidate;
                 bound = candidate;
                 found
@@ -1596,6 +1693,11 @@ impl Sema<'_, '_> {
         if let Some((f, _)) = pending {
             self.friend_fn_decls.insert(f, fd);
         }
+        if bound.is_none()
+            && let Some(p) = qualified_prev
+        {
+            bound = Some(self.ast.first(p));
+        }
         self.write_friend_binding(
             fd,
             FriendBinding {
@@ -1606,17 +1708,20 @@ impl Sema<'_, '_> {
                 deferred_to_instantiation: deferred && bound.is_none() && !self.is_invalid_decl(f),
             },
         );
-        // An unqualified friend of a templated class redeclares the function
-        // (template) it is bound to once instantiated: it stays off that
-        // entity's chain, but its entity is that one from now on
-        // (`Ast::link_pattern_friend`, spec/ast.md §4.4; WP-5134). Bound to
-        // none, a non-template friend redeclares the entity an earlier such
-        // friend of a templated class declared first. A friend definition
-        // (a body, `= delete` or `= default`) keeps an entity of its own: it
-        // defines the function only in the specializations that instantiate
-        // it. A friend of a non-templated class, an instantiated one
-        // included, declares the function in its namespace now, as a
-        // declaration outside any class does (`link_after_pattern_friend_fn`).
+        // A friend of a templated class that resolves to an existing entity
+        // (unqualified, or a qualified friend function template naming a
+        // non-dependent declaration whose signature, head, and constraints do
+        // not depend on the enclosing template's parameters; [temp.friend]/1,
+        // [dcl.meaning]/1) stays off that entity's chain, but its entity is
+        // that one from now on (`Ast::link_pattern_friend`, spec/ast.md §4.4;
+        // WP-5134, WP-5193). Bound to none, an unqualified non-template friend
+        // redeclares the entity an earlier such friend of a templated class
+        // declared first. A friend definition (a body, `= delete` or
+        // `= default`) keeps an entity of its own: it defines the function
+        // only in the specializations that instantiate it. A friend of a
+        // non-templated class, an instantiated one included, declares the
+        // function in its namespace now, as a declaration outside any class
+        // does (`link_after_pattern_friend_fn`).
         let linkable = d.qualifier.is_none() && !self.is_invalid_decl(f);
         if deferred && def {
             let _ = self.templ.pattern_friend_fn_defs.insert(f);
@@ -1626,6 +1731,8 @@ impl Sema<'_, '_> {
             if let Some(p) = prev {
                 self.ast.link_pattern_friend(target, p);
             }
+        } else if deferred && let Some(p) = qualified_prev {
+            self.ast.link_pattern_friend(target, p);
         } else if !deferred && !local && linkable {
             self.link_after_pattern_friend_fn(target);
         }
@@ -2040,9 +2147,21 @@ impl Sema<'_, '_> {
                 (Some(own), Some(pty)) if self.same_ignoring_exc_spec(pty, ty) => {
                     if self.heads_equivalent(own, head) {
                         true
-                    } else if self.pending_friend_cmp.is_some() {
-                        self.ensure_friend_cmp_constraints();
-                        self.heads_equivalent(own, head)
+                    } else if let Some(old_depth) =
+                        self.pending_friend_cmp.as_ref().map(|p| p.old_depth)
+                    {
+                        let target_depth = self.ast.templates.param_list(own).depth;
+                        let shift = kiln_ast::types::DepthShift::new(target_depth, old_depth);
+                        if shift.is_active()
+                            && self.heads_equivalent_constraints_shifted(own, head, shift)
+                        {
+                            true
+                        } else if self.pending_friend_cmp_needs_subst() {
+                            self.ensure_friend_cmp_constraints();
+                            self.heads_equivalent(own, head)
+                        } else {
+                            false
+                        }
                     } else {
                         false
                     }

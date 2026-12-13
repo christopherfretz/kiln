@@ -52,6 +52,78 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Shifted [`Self::exprs_equivalent`]: compares `a` (at `shift.target`)
+    /// with `b` (at `shift.source`), read-only without allocating AST
+    /// expressions (WP-5193).
+    pub(crate) fn exprs_equivalent_shifted(
+        &self,
+        a: ExprId,
+        b: ExprId,
+        shift: kiln_ast::types::DepthShift,
+    ) -> bool {
+        if !shift.is_active() {
+            return self.exprs_equivalent(a, b);
+        }
+        let m = &self.friend_cmp_constraints;
+        let a = if m.is_empty() { a } else { m.get(&a).copied().unwrap_or(a) };
+        let mut s = self.equiv_scratch.take();
+        let r = self.ast.exprs_equivalent_shifted_in(a, b, shift, &mut s);
+        self.equiv_scratch.replace(s);
+        r
+    }
+
+    /// [`Self::exprs_equivalent_shifted`] over optional expressions.
+    pub(crate) fn opt_exprs_equivalent_shifted(
+        &self,
+        a: Option<ExprId>,
+        b: Option<ExprId>,
+        shift: kiln_ast::types::DepthShift,
+    ) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => self.exprs_equivalent_shifted(a, b, shift),
+            _ => false,
+        }
+    }
+
+    /// Shifted canonical type equivalence: compares `a` (at `shift.target`)
+    /// with `b` (at `shift.source`), read-only without allocating AST types
+    /// (WP-5193).
+    pub(crate) fn types_equivalent_shifted(
+        &self,
+        a: QualType,
+        b: QualType,
+        shift: kiln_ast::types::DepthShift,
+    ) -> bool {
+        if !shift.is_active() {
+            return self.ast.types.same_type(a, b);
+        }
+        let mut s = self.equiv_scratch.take();
+        let r = self.ast.types_equivalent_shifted_in(a, b, shift, &mut s);
+        self.equiv_scratch.replace(s);
+        r
+    }
+
+    /// Shifted [`Self::nttp_types_equivalent`] (WP-5193).
+    pub(crate) fn nttp_types_equivalent_shifted(
+        &self,
+        a: QualType,
+        b: QualType,
+        shift: kiln_ast::types::DepthShift,
+    ) -> bool {
+        if !shift.is_active() {
+            return self.nttp_types_equivalent(a, b);
+        }
+        let t = &self.ast.types;
+        let ca = t.canonical(a);
+        let cb = t.canonical(b);
+        if t.is_reference(ca) || t.is_reference(cb) {
+            self.types_equivalent_shifted(ca, cb, shift)
+        } else {
+            self.types_equivalent_shifted(ca.without_quals(), cb.without_quals(), shift)
+        }
+    }
+
     /// [temp.over.link]/7: whether function (template) declarations `a`
     /// and `b` have equivalent signatures — the same parameter-type-lists
     /// (after adjustment, [dcl.fct]/5), the same object parameters

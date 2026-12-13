@@ -1399,3 +1399,346 @@ fn no_chain_outside_the_patterns_reaches_a_pattern_friend() {
     // The sources do key entities: the invariant is not checked vacuously.
     assert!(keyed > 50, "{keyed} keying friends");
 }
+
+/// `[temp.friend]/1`, `[dcl.meaning]/1` (WP-5193): unqualified, `n::`-qualified,
+/// and `::n::`-qualified pattern friend spellings naming an existing namespace
+/// function template or non-template function must report one identical entity
+/// (`first`, `entity_key`, and `FriendEntity::Redeclares`) whether the class
+/// template is instantiated 0, 1, or 2 times.
+#[test]
+fn qualified_pattern_friend_matches_unqualified_entity_identity() {
+    let spellings = [
+        ("unqualified", "template <class U> friend int f(U);", "friend int g(int);"),
+        ("n_qualified", "template <class U> friend int n::f(U);", "friend int n::g(int);"),
+        ("global_qualified", "template <class U> friend int ::n::f(U);", "friend int ::n::g(int);"),
+    ];
+    let insts = [
+        ("inst0", "", 0usize),
+        ("inst1", "S<int> s1;", 1),
+        ("inst2", "S<int> s1; S<double> s2;", 2),
+    ];
+    for compat in [19, 22] {
+        for (inst_label, inst_tail, expected_inst) in insts {
+            let mut baseline_template: Option<(bool, bool)> = None;
+            for (spell_label, ft_friend, fn_friend) in spellings {
+                let src = format!(
+                    "namespace n {{\n\
+                       template <class T> int f(T);\n\
+                       int g(int);\n\
+                       template <class T> struct S {{\n\
+                         {ft_friend}\n\
+                         {fn_friend}\n\
+                       }};\n\
+                       {inst_tail}\n\
+                     }}\n"
+                );
+                let ctx = format!("compat {compat} {inst_label} {spell_label}");
+                let sig = assert_qualified_spelling_parity(&src, compat, expected_inst, &ctx);
+                match baseline_template {
+                    None => baseline_template = Some(sig),
+                    Some(b) => assert_eq!(sig, b, "{ctx}: parity with unqualified"),
+                }
+            }
+        }
+    }
+}
+
+fn assert_qualified_spelling_parity(
+    src: &str,
+    compat: u32,
+    expected_inst: usize,
+    ctx: &str,
+) -> (bool, bool) {
+    let u = unit(src, compat);
+    assert_eq!(keys(&u, "f").len(), 1, "{ctx}: f keys: {:?}", decls_named(&u, "f"));
+    assert_eq!(keys(&u, "g").len(), 1, "{ctx}: g keys: {:?}", decls_named(&u, "g"));
+    let find_decl = |kind: DeclKind, sym: &str| {
+        u.ast
+            .decls
+            .ids()
+            .find(|&d| {
+                u.ast.decls.get(d).kind() == kind
+                    && written(&u.ast, d)
+                    && !in_pattern(&u, d)
+                    && name_of(&u.ast, d) == sym
+            })
+            .unwrap_or_else(|| panic!("{ctx}: missing {sym}"))
+    };
+    let first_f = find_decl(DeclKind::FunctionTemplate, "f");
+    let first_g = find_decl(DeclKind::Function, "g");
+    let (mut pat_f, mut pat_g, mut inst_f, mut inst_g) = (0, 0, 0, 0);
+    let mut pat_sig = None;
+    for fd in u.ast.decls.ids().filter(|&d| u.ast.decls.get(d).kind() == DeclKind::Friend) {
+        let FriendTarget::Decl(t) = u.ast.decls.friend_target(fd) else {
+            panic!("{ctx}: expected FriendTarget::Decl");
+        };
+        let is_pat = written(&u.ast, fd);
+        match name_of(&u.ast, t).as_str() {
+            "f" => {
+                assert_eq!(u.ast.first(t), first_f, "{ctx}: f first");
+                assert_eq!(u.ast.entity_key(t), first_f, "{ctx}: f entity_key");
+                assert_eq!(u.ast.friend_entity(fd), FriendEntity::Redeclares(first_f), "{ctx}: f");
+                if is_pat {
+                    assert!(u.ast.is_pattern_friend_link(t), "{ctx}: pattern f must link");
+                    pat_sig = Some((true, true));
+                    pat_f += 1;
+                } else {
+                    inst_f += 1;
+                }
+            }
+            "g" => {
+                assert_eq!(u.ast.first(t), first_g, "{ctx}: g first");
+                assert_eq!(u.ast.entity_key(t), first_g, "{ctx}: g entity_key");
+                assert_eq!(u.ast.friend_entity(fd), FriendEntity::Redeclares(first_g), "{ctx}: g");
+                if is_pat {
+                    pat_g += 1;
+                } else {
+                    inst_g += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    assert_eq!((pat_f, pat_g, inst_f, inst_g), (1, 1, expected_inst, expected_inst), "{ctx}");
+    pat_sig.expect("pattern f")
+}
+
+fn qname_of(ast: &Ast, d: DeclId) -> String {
+    let mut s = String::new();
+    AstNames::new(ast).write_decl_name(d, true, &mut s);
+    s
+}
+
+fn friends_in_record(u: &Unit, rec_name: &str, ctx: &str) -> Vec<DeclId> {
+    let rec = u
+        .ast
+        .decls
+        .ids()
+        .find(|&d| {
+            u.ast.decls.get(d).kind() == DeclKind::CXXRecord
+                && u.ast.definition(d) == Some(d)
+                && qname_of(&u.ast, d) == rec_name
+        })
+        .unwrap_or_else(|| panic!("{ctx}: missing record {rec_name}"));
+    u.ast.decls.members(rec).filter(|&d| u.ast.decls.get(d).kind() == DeclKind::Friend).collect()
+}
+
+const QUALIFIED_EDGE_CASES_SRC: &str = "\
+namespace n {
+  int ov(int);
+  template <class U> int ov(U);
+  template <class U, class V> int ov(U, V);
+  inline namespace v1 {
+    template <class U> int inf(U);
+    int ing(int);
+  }
+  inline namespace v2 {
+    template <class U> int enc_in(U);
+  }
+  template <class U> int enc_in(U);
+  struct HiddenOwner { template <class U> friend int hft(U); };
+  struct Host { template <class U> int mem(U); };
+  template <class T> struct S {
+    template <class U> friend int n::ov(U);
+    friend int n::ov(int);
+    template <class U> friend int n::inf(U);
+    template <class U> friend int ::n::inf(U);
+    friend int n::ing(int);
+    friend int ::n::ing(int);
+    template <class U> friend int n::enc_in(U);
+    template <class U> friend int n::hft(U);
+    template <class U> friend int Host::mem(U);
+    friend int n::ov<>(int);
+    friend int ::n::ov<int>(int);
+    friend int n::ov<>(T);
+    friend int n::ov<T>(T);
+    template <class U> friend int fresh_t(U);
+    friend int fresh_f(int);
+    friend void T::dep_m();
+    template <class U> friend int n::ov(T, U);
+    friend int n::ov(T);
+  };
+  struct Outer { template <class T> struct Inner {
+    template <class U> friend int n::ov(U);
+    template <class U> friend int ::n::ov(U);
+  }; };
+  template <class T> struct OuterT { struct Inner {
+    template <class U> friend int n::ov(U);
+    template <class U> friend int ::n::ov(U);
+  }; };
+  template <class T> struct Box { template <class U> int bx(U); };
+  template <class T> struct DepBox { template <class U> friend int Box<T>::bx(U); };
+}
+";
+
+/// `[temp.friend]/1`, `[dcl.meaning]/1` (WP-5193): overload sets, inline
+/// namespaces, enclosing+inline, nested classes, non-dependent class member
+/// templates, hidden friend targets, template-id specializations, hidden
+/// friends, and dependent qualified friends.
+#[test]
+fn qualified_pattern_friend_edge_cases() {
+    for compat in [19, 22] {
+        let u = unit(QUALIFIED_EDGE_CASES_SRC, compat);
+        let ctx = format!("compat {compat}");
+        let find_ns = |kind: DeclKind, suffix: &str, pred: &dyn Fn(&Ast, DeclId) -> bool| {
+            u.ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    u.ast.decls.get(d).kind() == kind
+                        && written(&u.ast, d)
+                        && !in_pattern(&u, d)
+                        && qname_of(&u.ast, d).ends_with(suffix)
+                        && pred(&u.ast, d)
+                })
+                .unwrap_or_else(|| panic!("{ctx}: missing {suffix}"))
+        };
+        let ov_fn = find_ns(DeclKind::Function, "::ov", &|_, _| true);
+        let ov_1 = find_ns(DeclKind::FunctionTemplate, "::ov", &|ast, d| {
+            ast.lists.len(ast.templates.param_list(ast.template_info(d).unwrap().params).params)
+                == 1
+        });
+        let inf = find_ns(DeclKind::FunctionTemplate, "::inf", &|_, _| true);
+        let ing = find_ns(DeclKind::Function, "::ing", &|_, _| true);
+        let enc_in_first = find_ns(DeclKind::FunctionTemplate, "::enc_in", &|_, _| true);
+        let hft = u
+            .ast
+            .decls
+            .ids()
+            .find(|&d| {
+                u.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && qname_of(&u.ast, d).ends_with("::hft")
+                    && !u.ast.is_pattern_friend_link(d)
+            })
+            .expect("hidden hft");
+        let host_mem = find_ns(DeclKind::FunctionTemplate, "Host::mem", &|_, _| true);
+        let s_friends = friends_in_record(&u, "n::S", &ctx);
+        assert_eq!(s_friends.len(), 18, "{ctx}");
+        let expected = [ov_1, ov_fn, inf, inf, ing, ing, enc_in_first, hft, host_mem];
+        for (idx, want) in expected.into_iter().enumerate() {
+            assert_eq!(
+                u.ast.friend_entity(s_friends[idx]),
+                FriendEntity::Redeclares(want),
+                "{ctx} #{idx}"
+            );
+        }
+        for idx in [9, 10] {
+            assert!(
+                matches!(u.ast.friend_entity(s_friends[idx]), FriendEntity::Redeclares(_)),
+                "{ctx} #{idx}"
+            );
+        }
+        for idx in [11, 12, 15, 16, 17] {
+            assert!(
+                matches!(
+                    u.ast.friend_entity(s_friends[idx]),
+                    FriendEntity::NamedPerSpecialization(_)
+                ),
+                "{ctx} #{idx}"
+            );
+            if let FriendTarget::Decl(t) = u.ast.decls.friend_target(s_friends[idx]) {
+                assert!(!u.ast.is_pattern_friend_link(t), "{ctx} #{idx}");
+            }
+        }
+        for idx in [13, 14] {
+            assert!(
+                matches!(u.ast.friend_entity(s_friends[idx]), FriendEntity::NewFriendOnly(_)),
+                "{ctx} #{idx}"
+            );
+        }
+        for rec_name in ["n::Outer::Inner", "n::OuterT::Inner"] {
+            let fs = friends_in_record(&u, rec_name, &ctx);
+            assert_eq!(fs.len(), 2, "{ctx}: {rec_name}");
+            for f in fs {
+                assert_eq!(
+                    u.ast.friend_entity(f),
+                    FriendEntity::Redeclares(ov_1),
+                    "{ctx}: {rec_name}"
+                );
+            }
+        }
+        let db = friends_in_record(&u, "n::DepBox", &ctx);
+        assert_eq!(db.len(), 1, "{ctx}");
+        assert!(
+            matches!(u.ast.friend_entity(db[0]), FriendEntity::NamedPerSpecialization(_)),
+            "{ctx}"
+        );
+    }
+}
+
+/// `[temp.friend]/1`, `[dcl.meaning]/1` (WP-5193): sibling inline namespace
+/// ambiguity and undeclared qualified friend names must not link or invent targets.
+#[test]
+fn qualified_pattern_friend_ambiguity_and_undeclared_stay_unlinked() {
+    let amb_src = "\
+namespace n {
+  inline namespace a { template <class U> int amb(U); }
+  inline namespace b { template <class U> int amb(U); }
+  template <class T> struct S {
+    template <class U> friend int n::amb(U);
+  };
+}
+";
+    for compat in [19, 22] {
+        let u = unit(amb_src, compat);
+        let fd = u
+            .ast
+            .decls
+            .ids()
+            .find(|&d| u.ast.decls.get(d).kind() == DeclKind::Friend)
+            .expect("friend");
+        let FriendTarget::Decl(t) = u.ast.decls.friend_target(fd) else { panic!("decl") };
+        assert!(
+            !u.ast.is_pattern_friend_link(t),
+            "compat {compat}: ambiguous sibling must not link"
+        );
+        assert!(matches!(u.ast.friend_entity(fd), FriendEntity::NamedPerSpecialization(_)));
+    }
+    let before_src = "\
+namespace n {
+  template <class T> struct S {
+    template <class U> friend int n::late_f(U);
+  };
+  template <class U> int late_f(U);
+}
+";
+    for compat in [19, 22] {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("t.cpp", before_src.to_owned()).expect("location space");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let dopts = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+        let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+        let opts = ParseOptions { clang_compat: compat, ..ParseOptions::default() };
+        let ast = parse_file(&sm, &interner, file, &engine, Target::for_arch(Arch::X86_64), &opts);
+        let errs: Vec<String> = sink
+            .take()
+            .iter()
+            .filter(|d| d.level >= Level::Error)
+            .map(|d| d.message.clone())
+            .collect();
+        assert!(!errs.is_empty(), "compat {compat}: undeclared qualified friend must diagnose");
+        let late_f = ast
+            .decls
+            .ids()
+            .find(|&d| {
+                ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && name_of(&ast, d) == "late_f"
+                    && ast
+                        .decls
+                        .lexical_ctx(d)
+                        .is_none_or(|c| ast.decls.get(c).kind() != DeclKind::CXXRecord)
+            })
+            .expect("later late_f");
+        for fd in ast.decls.ids().filter(|&d| ast.decls.get(d).kind() == DeclKind::Friend) {
+            if let FriendTarget::Decl(t) = ast.decls.friend_target(fd) {
+                assert!(!ast.is_pattern_friend_link(t), "compat {compat}: must not invent link");
+                assert_ne!(
+                    ast.entity_key(t),
+                    ast.entity_key(late_f),
+                    "compat {compat}: must not join later decl"
+                );
+            }
+        }
+    }
+}

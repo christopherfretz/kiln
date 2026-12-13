@@ -492,6 +492,7 @@ impl Substituter<'_, '_, '_> {
                 .iter()
                 .any(|&p| self.sema.ast.template_parm(p).and_then(|i| i.constraint).is_some());
         let pending = (!apart && has_constraints).then(|| crate::PendingFriendCmp {
+            old_depth: ol.depth,
             old_params: old.clone(),
             new_params: params.clone(),
             req: ol.requires,
