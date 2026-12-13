@@ -45,6 +45,7 @@ mod in_place;
 mod landing;
 mod member;
 mod namespace_declarator;
+mod operator;
 mod position;
 mod scopes;
 mod signature;
@@ -850,7 +851,12 @@ pub fn respell_admissible(
 /// without requiring the caller to construct or pass an `NsRef`.
 ///
 /// Equivalent to resolving [`RequalSession::projected_ref_owner`] and calling
-/// [`respell_admissible`] with the resulting target namespace.
+/// [`respell_admissible`] with the resulting target namespace. For
+/// `RefRole::Operator` and `RefRole::UdSuffix` rows (which cannot accept a
+/// qualifier in place), `replaced == 0 && !rooted` checks the spelling as
+/// written (`Ok(vec![])` when post-edit lookup preserves the selected function,
+/// else a closed refusal reason), while `replaced != 0 || rooted` refuses with
+/// [`RequalReason::NoNameToken`].
 ///
 /// # Errors
 /// Returns the first reason why the projected target cannot be determined or
@@ -861,6 +867,16 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    let refs = &session.ast.written_refs;
+    if row.index() >= refs.len() {
+        return Err(RequalReason::NoNameToken);
+    }
+    if matches!(refs.get(row).role, RefRole::Operator | RefRole::UdSuffix) {
+        if replaced != 0 || rooted {
+            return Err(RequalReason::NoNameToken);
+        }
+        return respell_admissible(session, row, 0, NsRef::Real(session.ast.tu), false);
+    }
     let whole = if session.opening_split {
         split::whole_nomination_target(session, row, replaced)?
     } else {
@@ -897,6 +913,13 @@ fn check_spelling(
     rooted: bool,
     declarative: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    let refs = &session.ast.written_refs;
+    if id.index() >= refs.len() {
+        return Err(RequalReason::NoNameToken);
+    }
+    if matches!(refs.get(id).role, RefRole::Operator | RefRole::UdSuffix) {
+        return operator::check_operator_or_ud_suffix(session, id, replaced, target, rooted);
+    }
     let _certified = landing::certify(session, id, (replaced, target, rooted, declarative))?;
     if declarative
         && session.opening_split

@@ -4000,7 +4000,75 @@ query refuses with:
   operator-function-id written as a call, a unit that uses modules, and
   a site whose lookup runs in more than one scope (an in-place split).
   An operator expression (`a + b`, [over.match.oper]) has no editable
-  name and keeps its refusal.
+  name token for qualification (refusing any non-empty or rooted
+  qualification request with `NoNameToken`); its as-written check is
+  defined below (WP-5174).
+
+**As-written lookup for operator expressions and user-defined literal suffixes
+(WP-5174).** A `RefRole::Operator` row (`a + b`, `a != b`, `co_await x`,
+`[over.match.oper]/3-4`) or `RefRole::UdSuffix` row (`42_km`, `"hi"_s`,
+`[lex.ext]`, `[over.literal]`) cannot accept an in-place namespace qualifier.
+Any request that adds or replaces a qualifier (`replaced != 0`, `rooted == true`,
+or `target != NsRef::Real(ast.tu)` in `respell_admissible` / `requal_admissible`,
+or `replaced != 0 || rooted` in `respell_admissible_projected`) refuses with
+`RequalReason::NoNameToken`. An as-written query (`respell_admissible(&session,
+row, 0, NsRef::Real(ast.tu), false)`, `requal_admissible(&session, row,
+NsRef::Real(ast.tu), false)`, or `respell_admissible_projected(&session, row, 0,
+false)`) checks whether post-edit lookup in the session's edited namespace view
+preserves the selected non-member function, returning `Ok(vec![])` when
+certified and a closed `RequalReason` otherwise:
+
+- **`RefRole::UdSuffix` (`[lex.ext]`, `[over.literal]`):** Literal-operator
+  lookup performs unqualified lookup only and never runs argument-dependent
+  lookup (`[lex.ext]/3`, `[over.literal]/1`). The query reconstructs the
+  pre-edit unqualified lookup set `before` via
+  `NamespaceLookupAt::lookup_operator_unqualified` (skipping class scopes, since
+  literal operators are namespace-scope declarations, while still blocking on
+  block-scope `using`-directives or local declarations), verifies the selected
+  literal operator (or primary literal operator template) is uniquely projected
+  without splitting across namespaces, and certifies in every applicable scope
+  when `selected ∈ after` and `after ⊆ before` (`[over.match.best]`,
+  `[lex.ext]/3`, covering cooked, raw, and template literal operators). A paired
+  `using`-directive outside the moved namespace tree preserves lookup; missing
+  directives, directives inside the moved tree that do not reach the use site,
+  split redeclarations, or newly gained competing literal operators refuse with
+  `QualifierUnstable`.
+- **`RefRole::Operator` (`[over.match.oper]/3-4`, `[basic.lookup.argdep]`):**
+  For a non-dependent, file-spelled non-member overloaded operator whose
+  recorded routes are complete and unambiguous and whose `OperSearch` record is
+  available:
+  - For every searched operator name `N_i` in `OperSearch::names()` (including
+    C++20 rewrite targets such as `operator==` for `a != b` and `operator<=>`
+    for relational comparisons, `[over.match.oper]/3.4`), the query forms the
+    pre-edit non-member candidate set `U_before(N_i) ∪ A_before(N_i)` from
+    pre-edit unqualified lookup (`NamespaceLookupAt::lookup_operator_unqualified`,
+    ignoring all member functions per `[over.match.oper]/3.2` while checking
+    block scopes) and the recorded pre-edit ADL found set (`OperSearch::adl`).
+  - Post-edit non-member candidates `U_after(N_i) ∪ A_after(N_i)` are computed
+    from post-edit unqualified lookup and `NamespaceLookupAt::adl_lookup`, which
+    projects every associated namespace of `AdlSet` through its recorded bringer
+    entities (`[basic.lookup.argdep]/3`), searches each projected namespace and
+    its inline namespace set without `using`-directives
+    (`[basic.lookup.argdep]/4`), and includes visible hidden friends of
+    associated classes (`[basic.lookup.argdep]/4.2`) when all friend
+    redeclarations of the hidden friend project to one namespace.
+  - Certification requires the selected non-member function (or primary
+    template) to project to a single namespace, to remain present in
+    `U_after(N_sel) ∪ A_after(N_sel)`, and for every searched name `N_i`,
+    `U_after(N_i) ∪ A_after(N_i) ⊆ U_before(N_i) ∪ A_before(N_i)` so no new
+    non-member candidate enters overload resolution.
+  - For C++20 rewritten/reversed equality comparisons (`OperSearch::ne_scopes`
+    present, `[over.match.oper]/4`), every surviving non-member `operator==`
+    candidate must also retain the same direct `operator!=` sibling set in its
+    innermost namespace (`NamespaceLookupAt::direct_namespace_lookup`), refusing
+    with `QualifierUnstable` if splitting or moving `operator==` relative to
+    `operator!=` could lift or introduce rewrite-target suppression.
+- **Closed refusals:** Dependent operators (`DependentName`), unresolved or
+  inexact rows or active C++20 modules or block-scope `using`-directives
+  (`NoEvidence`), macro-expanded tokens (`InsideMacroInvocation`), member and
+  built-in operators (`NotNamespaceMember`), and allocation/deallocation
+  operators (`new`/`delete`/`::new`/`::delete`, `UnsupportedForm`) all fail
+  closed.
 
 **Default arguments of a function declared in several scopes (WP-5135
 round 2).** A found set compared by entity does not tell which
