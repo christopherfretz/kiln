@@ -124,6 +124,39 @@ template<class T> void probe(T t) {
 }
 
 #[test]
+fn rename_preserves_inline_namespace_components_unless_explicitly_mapped() {
+    let dir = scratch("candidate-inline-namespace");
+    let pre = dir.join("pre.cpp");
+    let retained = dir.join("retained.cpp");
+    let flattened = dir.join("flattened.cpp");
+    let before = "namespace legacy { inline namespace v1 { template<class T> int sort(T); } }
+template<class T> void probe(T t) { legacy::sort(t); }
+";
+    let with_inline = before.replace("legacy", "mason");
+    let without_inline = "namespace mason { template<class T> int sort(T); }
+template<class T> void probe(T t) { mason::sort(t); }
+";
+    std::fs::write(&pre, before).unwrap();
+    std::fs::write(&retained, &with_inline).unwrap();
+    std::fs::write(&flattened, without_inline).unwrap();
+
+    let rename = NamespaceRename { from: &["legacy"], to: &["mason"] };
+    let rename_inline = NamespaceRename { from: &["legacy", "v1"], to: &["mason"] };
+    for compat in [19, 22] {
+        let read = |path: &Path, source: &str, rename| {
+            parse(path, compat, |fe| closed(at(fe, source, "::sort(t);", "sort", rename)))
+        };
+        let original = read(&pre, before, Some(rename));
+        let kept = read(&retained, &with_inline, None);
+        let flat = read(&flattened, without_inline, None);
+        assert_eq!((original.len(), kept.len(), flat.len()), (1, 1, 1));
+        assert_eq!(original, kept);
+        assert_ne!(original, flat);
+        assert_eq!(read(&pre, before, Some(rename_inline)), flat);
+    }
+}
+
+#[test]
 fn unknown_and_adl_calls_keep_their_distinct_answers() {
     let dir = scratch("candidate-open");
     let path = dir.join("calls.cpp");

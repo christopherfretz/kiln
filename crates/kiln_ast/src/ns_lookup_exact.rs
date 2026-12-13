@@ -28,8 +28,8 @@ use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 mod split;
 use split::OpeningSplit;
 pub use split::{
-    BoundarySide, SplitSegment, SplitSide, SplitUsingDirective, is_split_instantiation_backing,
-    split_decl_file_spans,
+    BoundarySide, SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide,
+    SplitUsingDirective, is_split_instantiation_backing, split_decl_file_spans,
 };
 
 /// A namespace's identity and structure in a checked lookup projection.
