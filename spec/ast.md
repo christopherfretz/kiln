@@ -4547,6 +4547,52 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
 
+###### Guarded nested namespace imports (WP-5231)
+
+`with_split_directive_pair` builds a complete opening split in which a
+written using-directive keeps its retained nested nominee with a checked
+absolute spelling. It resolves the spelling at the directive's original
+position. The optional guarded import inserts an empty namespace opening
+chain at a file-scope declaration boundary and then nominates that chain's
+innermost namespace by an absolute spelling. The stub uses named, non-inline
+components corresponding to the retained nominee under the destination
+root. The stub opens before directives at the same insertion point. The
+guarded import follows ordinary inserted directives at that point. Lookup
+elsewhere sees the stub and import according to translation-unit order.
+
+The caller can construct either alternative from the same split and
+ordinary inserted directives. Both alternatives keep every opening and
+segment that the split produces independently of the guard, including empty
+nested openings. A caller considering omission checks the actual
+without-guard view at every observing site. An empty namespace can still
+introduce an ambiguous qualifier through an import of its enclosing
+namespace ([namespace.udir], [basic.lookup.qual]).
+
+`split_nominee_emptiness` checks the prospective moved counterpart of a
+retained nested namespace across the complete observing translation unit.
+It reports an empty part, a defining declaration or opening, or an added
+directive. Independently produced openings of the queried namespace can
+be empty. A descendant opening, an owned declaration, or an alias or
+directive nominating the part disqualifies it. Later textual openings are
+included. An unproved placement or nomination refuses, as do bounded
+projections, imported module inputs, and restored PCH prefixes.
+
+`retained_namespace_lookup` replays a namespace qualifier, an alias target
+or an unqualified namespace member at the written site in either complete
+alternative. The role and lexical frame determine its starting scope.
+Each applicable component reports the scope where lookup stops, matched
+namespaces, ambiguity and contributing directive edges. A member lookup
+reports the projected namespaces of its candidates. A qualified namespace
+lookup stops searching directives when it finds declarations in the named
+scope or its inline set, and unqualified lookup uses the normal nomination
+ancestor rule. Directive IDs identify a declaration in this unit, an
+ordinary insertion's ordinal in the supplied plan, or the caller's stable
+identifier for the guarded import. The answer also checks the rooted
+retained qualifier independently at the same token boundary. A missing
+or ambiguous component ends replay of that spelling. Evidence that cannot
+establish the site or binding refuses. Clients use the declarator form
+queries to check the other requirements of a complete declarator edit.
+
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 
 When `NamespaceLookupAt` checks local and enclosing class scopes before an

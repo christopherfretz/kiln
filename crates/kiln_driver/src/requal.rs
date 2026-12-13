@@ -13,7 +13,9 @@ pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 pub use kiln_ast::ns_lookup::{
-    BoundarySide, ProjectedNamespace, SplitRedeclaration, SplitRedeclarations, SplitSide,
+    BoundarySide, ProjectedNamespace, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
+    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitRedeclaration,
+    SplitRedeclarations, SplitSide,
 };
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
@@ -66,7 +68,7 @@ pub use namespace_declarator::respell_namespace_declarator_admissible;
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
-pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
+pub use split::{OpeningWrapSegment, RetainedNamespaceLookup, SplitSegmentRefusal};
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
 
@@ -261,7 +263,49 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
-        split::build_split_session(ast, sm, pp, edited_openings, segments, new_root, added)
+        split::build_split_session(ast, sm, pp, (edited_openings, segments), new_root, added, None)
+    }
+
+    /// Constructs one complete alternative of a namespace split with a
+    /// checked rooted retained directive and an optional guarded import.
+    ///
+    /// # Errors
+    /// Returns a named split refusal when a segment, insertion site or
+    /// either directive nomination fails its exact lookup check.
+    pub fn with_split_directive_pair(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        pair: SplitDirectivePair<'_>,
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(ast, sm, pp, openings, new_root, added, Some(pair))
+    }
+
+    /// Checks whether the prospective moved counterpart of a retained nested
+    /// namespace has contents or nominations in this observing unit.
+    ///
+    /// # Errors
+    /// There is no complete split proof for the namespace in this unit.
+    pub fn split_nominee_emptiness(
+        &self,
+        retained: DeclId,
+    ) -> Result<SplitNomineeEmptiness, RequalReason> {
+        self.edited_lookup()?.split_nominee_emptiness(retained).map_err(lookup_refusal)
+    }
+
+    /// Replays a retained written namespace qualifier or namespace-alias
+    /// target in this split alternative, including every winning nomination.
+    ///
+    /// # Errors
+    /// The row, retained site, or lookup context has no complete evidence.
+    pub fn retained_namespace_lookup(
+        &self,
+        id: WrittenRefId,
+    ) -> Result<RetainedNamespaceLookup, RequalReason> {
+        split::retained_namespace_lookup(self, id)
     }
 
     /// Gives the tag-specific refusal at a file-spelled name location.
