@@ -88,6 +88,11 @@ pub mod time_trace;
 pub mod toolchain;
 mod used_undefined;
 pub use used_undefined::used_but_undefined;
+mod using_declaration_routes;
+pub use using_declaration_routes::{
+    AdlUsingRoutes, UsingDeclarationBinding, UsingDeclarationRoutes, UsingDeclarationStep,
+    UsingRouteUnknown, spec_using_declaration_routes, using_declaration_routes,
+};
 mod using_directive_openings;
 pub use using_directive_openings::{
     NamespaceAliasDependency, NamespaceOpening, UsingDirectiveOpeningError,

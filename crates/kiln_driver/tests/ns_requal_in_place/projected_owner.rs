@@ -173,6 +173,8 @@ fn split_redeclarations_overloads_extern_c_and_out_of_line_defs() {
         "void use() {\n",
         "  legacy::detail::both();\n",
         "  legacy::detail::split_ov(1);\n",
+        "  void (*ov_ptr)(int) = &legacy::detail::split_ov;\n",
+        "  (void)ov_ptr;\n",
         "  legacy::detail::ool();\n",
         "  a::shared_c();\n",
         "}\n",
@@ -213,17 +215,26 @@ fn split_redeclarations_overloads_extern_c_and_out_of_line_defs() {
                 Err(R::QualifierUnstable)
             );
 
-            // 2. Split overload set: each individual overload has its own owner,
-            //    but the call's overload candidate set spans both sides -> QualifierUnstable.
+            // 2. Split overload set: each individual overload has its own owner.
+            //    A direct qualified call certifies on the selected overload (WP-5202),
+            //    while a non-callee address-of spanning both sides refuses -> QualifierUnstable.
             let ov_decls = decl_by_name(fe, "split_ov", DeclKind::Function);
             assert_eq!(ov_decls.len(), 2);
-            assert!(matches!(session.projected_owner(ov_decls[0]), Ok(NsRef::New(_))));
+            let ov_moved = session.projected_owner(ov_decls[0]).unwrap();
+            assert!(matches!(ov_moved, NsRef::New(_)));
             assert!(matches!(session.projected_owner(ov_decls[1]), Ok(NsRef::Real(_))));
             let ov_call =
                 ref_after(fe, source, "legacy::detail::split_ov(1)", "split_ov", RefRole::Expr);
-            assert_eq!(session.projected_ref_owner(ov_call), Err(R::QualifierUnstable));
+            assert_eq!(session.projected_ref_owner(ov_call), Ok(ov_moved));
             assert_eq!(
                 respell_admissible_projected(&session, ov_call, 2, true),
+                Ok(vec![mason, detail])
+            );
+            let ov_addr =
+                ref_after(fe, source, "&legacy::detail::split_ov;", "split_ov", RefRole::Expr);
+            assert_eq!(session.projected_ref_owner(ov_addr), Err(R::QualifierUnstable));
+            assert_eq!(
+                respell_admissible_projected(&session, ov_addr, 2, true),
                 Err(R::QualifierUnstable)
             );
 

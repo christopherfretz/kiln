@@ -20,7 +20,7 @@
 50:67-50:69  expr  'dv' -> d::dv@33:5 q=::50:65 in=qualified@50:5 udir=d@37:1 routes=qual(::,steps=udir:d@37:1->d::dv@33:5)
 53:7-53:8  nns  'a' -> a@15:11 in=e::y@53:10 routes=ord(::->a@15:11)
 53:10-53:11  using-decl  'y' -> a::y@17:5 q=53:7 in=e::y@53:10 routes=qual(a@15:11->a::y@17:5)
-54:18-54:19  expr  'y' -> a::y@17:5 found=e::y@53:10 in=e::f@54:5
+54:18-54:19  expr  'y' -> a::y@17:5 found=e::y@53:10 in=e::f@54:5 routes=ord(e@52:11->e::y@53:10)
 57:17-57:18  using-directive  'e' -> e@52:11 in=using-directive@57:1 routes=ord(::->e@52:11)
 58:18-58:19  expr  'y' -> a::y@17:5 found=e::y@53:10 in=g::h@58:5 udir=e@57:1 routes=ord(::,udir=e@57:1->e::y@53:10)
 66:17-66:19  using-directive  'dd' -> dd@61:11 in=using-directive@66:1 routes=ord(::->dd@61:11)
