@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 pub use kiln_ast::decl::LinkageLang;
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::expr_extent::WrittenExtents;
@@ -347,8 +347,19 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             Some(entity) => Some(self.projected_owner(entity)?),
             None => None,
         };
+        let fn_target = self
+            .opening_split
+            .then(|| refs.declared(row))
+            .flatten()
+            .and_then(|declared| declarative_function_target(self.ast, entry, declared));
         if refs.route_state(row) == RouteState::Complete {
             for route in refs.routes(row) {
+                if let Some(target) = fn_target {
+                    let found = canonical_function_target(self.ast, route.found);
+                    if found != target && is_namespace_function(self.ast, found) {
+                        continue;
+                    }
+                }
                 let route_owner = self.projected_owner(route.found)?;
                 if owner.is_some_and(|prev| prev != route_owner) {
                     return Err(R::QualifierUnstable);
@@ -1266,6 +1277,7 @@ fn check_namespace_spelling_impl(
         check_after_lookup_and_ownership(
             session.ast,
             lookup,
+            session.opening_split,
             (id, row, kind, member, definition),
             (original.start, enclosing, &qualifier),
             &after,
@@ -1296,12 +1308,15 @@ fn check_in_expansion(
 
 /// Checks that `after` matches `expected` (or satisfies
 /// `selected ⊆ after ⊆ expected` for an unqualified direct call callee,
-/// WP-5199, or differs for a namespace function declarator only by added
-/// functions/templates that cannot match, WP-4726), then checks declarative
-/// ownership when required.
+/// WP-5199, or drops only distinct sibling namespace-scope functions for a
+/// declarative function reference in a split session, WP-5205, or differs for
+/// a namespace function declarator only by added functions/templates that
+/// cannot match, WP-4726), then checks declarative ownership when required.
+#[expect(clippy::too_many_arguments, reason = "exact post-edit lookup and ownership check")]
 fn check_after_lookup_and_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
+    opening_split: bool,
     (id, row, kind, member, definition): (
         WrittenRefId,
         &WrittenRef,
@@ -1317,7 +1332,7 @@ fn check_after_lookup_and_ownership(
     check_after_found_set(
         ast,
         lookup,
-        (kind, member, ownership.is_some()),
+        (kind, member, ownership.is_some(), opening_split),
         (id, row),
         after,
         expected,
@@ -1339,16 +1354,22 @@ fn check_after_lookup_and_ownership(
 /// Checks that `after` matches `expected`, or satisfies
 /// `selected ⊆ after ⊆ expected` when the reference is the direct callee
 /// (postfix-expression) of a `CallExpr` (`[over.match.best]`, WP-5199), or
-/// differs for a namespace function declarator only by added functions (or
-/// added function templates, for a non-template declarator) that cannot match
-/// the declarator (WP-4726). Non-callee uses of an overload set (arguments,
-/// initializers, `&f`, template arguments) always require `after == expected`
-/// because dropping an overload can change template argument deduction
-/// (`[temp.deduct.call]/6`).
+/// in a split session (`opening_split`) for a namespace-scope function or
+/// function-template declarative reference (`RefRole::Redecl`,
+/// `RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`)
+/// retains the declarator's own directly-found target entity while dropping
+/// only distinct sibling namespace-scope functions/function templates and
+/// gaining no new candidates (WP-5205), or in a non-split counterfactual
+/// differs for a namespace function declarator (`RefRole::Redecl`) only by
+/// directly-added functions (or function templates, for a non-template
+/// declarator) that cannot match the declarator (WP-4726). Non-callee uses of
+/// an overload set (arguments, initializers, `&f`, template arguments) always
+/// require `after == expected` because dropping an overload can change
+/// template argument deduction (`[temp.deduct.call]/6`).
 fn check_after_found_set(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
-    (kind, member, needs_ownership): (LookupKind, Option<DeclId>, bool),
+    (kind, member, needs_ownership, opening_split): (LookupKind, Option<DeclId>, bool, bool),
     (id, row): (WrittenRefId, &WrittenRef),
     after: &PositionedLookup,
     expected: &OriginalFound,
@@ -1366,11 +1387,7 @@ fn check_after_found_set(
             .then_some(())
             .ok_or(RequalReason::QualifierUnstable);
     }
-    if !needs_ownership
-        || member.is_some()
-        || kind != LookupKind::Ordinary
-        || row.role != RefRole::Redecl
-    {
+    if !needs_ownership || member.is_some() || kind != LookupKind::Ordinary {
         return Err(RequalReason::QualifierUnstable);
     }
     let Some(after_set) = after_set else {
@@ -1379,7 +1396,23 @@ fn check_after_found_set(
     let Some(declared) = ast.written_refs.declared(id) else {
         return Err(RequalReason::QualifierUnstable);
     };
-    if !candidates.iter().all(|item| after_set.contains(item)) {
+    if opening_split {
+        let Some(target_entity) = declarative_function_target(ast, row, declared) else {
+            return Err(RequalReason::QualifierUnstable);
+        };
+        let target_key = (target_entity, target_entity);
+        if !candidates.contains(&target_key) || !after_set.contains(&target_key) {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        let dropped_only_other_functions = candidates.iter().all(|key| {
+            after_set.contains(key) || (key.0 != target_entity && is_namespace_function(ast, key.0))
+        });
+        let no_new_candidates = after_set.iter().all(|key| candidates.contains(key));
+        return (dropped_only_other_functions && no_new_candidates)
+            .then_some(())
+            .ok_or(RequalReason::QualifierUnstable);
+    }
+    if row.role != RefRole::Redecl || !candidates.iter().all(|item| after_set.contains(item)) {
         return Err(RequalReason::QualifierUnstable);
     }
     let NsLookupResult::Found(entries) = &after.found else {
@@ -1397,6 +1430,71 @@ fn check_after_found_set(
         })
     });
     ok.then_some(()).ok_or(RequalReason::QualifierUnstable)
+}
+
+fn is_namespace_function(ast: &Ast, decl: DeclId) -> bool {
+    matches!(ast.decls.get(decl).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+        && in_place::namespace_parent(ast, decl, false).is_some()
+}
+
+fn canonical_function_target(ast: &Ast, decl: DeclId) -> DeclId {
+    let decl = ast.strip_shadow(decl);
+    let decl = ast.described_template(decl).unwrap_or(decl);
+    let decl = ast.first(decl);
+    let decl = ast.described_template(decl).unwrap_or(decl);
+    let decl = ast.spec_info(decl).map_or(decl, |(_, info)| info.template);
+    ast.first(decl)
+}
+
+/// Returns the canonical function or primary function-template entity for a
+/// namespace-scope declarative reference (`RefRole::Redecl`,
+/// `RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`)
+/// whose declaration matching selects that single entity
+/// (`[dcl.meaning.general]/2`, `[namespace.memdef]/2`, `[temp.expl.spec]`,
+/// `[class.friend]`; WP-5205).
+///
+/// In a split session, removing a distinct sibling overload from the lookup
+/// set cannot alter declaration matching when the target entity remains
+/// directly found and no new candidate is gained.
+fn declarative_function_target(ast: &Ast, row: &WrittenRef, declared: DeclId) -> Option<DeclId> {
+    let row_entity = row.entity?;
+    match row.role {
+        RefRole::Redecl => {
+            let decl = ast.decls.get(declared);
+            if decl.kind() == DeclKind::Friend
+                || decl.misc().friend() != FriendKind::None
+                || ast.spec_info(declared).is_some()
+            {
+                return None;
+            }
+            let target = ast.first(ast.described_template(declared).unwrap_or(declared));
+            let row_target = canonical_function_target(ast, row_entity);
+            (row_target == target && is_namespace_function(ast, target)).then_some(target)
+        }
+        RefRole::SpecTarget => {
+            let decl_template = ast
+                .spec_info(declared)
+                .or_else(|| ast.spec_info(ast.first(declared)))
+                .map(|(_, info)| ast.first(info.template))?;
+            let row_target = canonical_function_target(ast, row_entity);
+            (row_target == decl_template
+                && ast.decls.get(decl_template).kind() == DeclKind::FunctionTemplate
+                && in_place::namespace_parent(ast, decl_template, false).is_some())
+            .then_some(decl_template)
+        }
+        RefRole::Elaborated => {
+            if ast.decls.get(declared).kind() != DeclKind::Friend {
+                return None;
+            }
+            let FriendTarget::Decl(friend_target) = ast.decls.friend_target(declared) else {
+                return None;
+            };
+            let target = canonical_function_target(ast, friend_target);
+            let row_target = canonical_function_target(ast, row_entity);
+            (row_target == target && is_namespace_function(ast, target)).then_some(target)
+        }
+        _ => None,
+    }
 }
 
 fn member_lookup_refusal(ast: &Ast, member: Option<DeclId>, reason: RequalReason) -> RequalReason {

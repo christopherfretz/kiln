@@ -3140,16 +3140,33 @@ independently (WP-4671).
 
 `respell_namespace_declarator_admissible(&session, terminal, replaced,
 target, form)` checks a kept qualified namespace function or variable
-declarator under the supplied view (WP-4694). For a kept non-friend,
-non-specialization, non-`extern "C"` namespace function or function-template
-declarator, both `respell_admissible` and
+declarator under the supplied view (WP-4694). In an in-place split session
+(`with_split_segments` / `with_retained_openings`), for a kept namespace-scope
+function or function-template declarative reference (`RefRole::Redecl`,
+`RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`),
+`respell_admissible`, `respell_admissible_projected`, and (for
+`RefRole::Redecl`) `respell_namespace_declarator_admissible` certify when the
+edited found set retains the declarator's own directly-found canonical function
+or primary function-template entity, drops only distinct sibling
+namespace-scope functions or function templates divided across retained and
+moved sides, and gains no candidates outside the original lookup set
+(`[dcl.meaning.general]/2`, `[namespace.memdef]/2`, `[temp.expl.spec]`,
+`[class.friend]`; WP-5205); same-signature redeclarations split across sides
+(`SplitRedeclaration`), dropped entries of the declarator's own entity, dropped
+non-function entries, and any newly-gained candidate continue to refuse with
+`QualifierUnstable`, and `RequalSession::projected_ref_owner` likewise ignores
+distinct sibling namespace-scope function routes on those declarative function
+rows while keeping split-overload refusal on calls (`RefRole::Expr`) and
+`using`-declarations (`RefRole::UsingDecl`). In a non-split counterfactual, for
+a kept non-friend, non-specialization, non-`extern "C"` namespace function or
+function-template `RefRole::Redecl` declarator, both `respell_admissible` and
 `respell_namespace_declarator_admissible` certify when the edited found set
 retains every original entry and differs only by directly-added non-`extern "C"`
 functions whose stable parameter-type-list differs (or, for a non-template
 declarator, directly-added function templates), since none of those can match
 the declarator (`[dcl.meaning.general]`, `[over.load]`, `[temp.fct]`;
 WP-4726); non-declarator sites (such as calls) still require the exact found
-set. It uses the same
+set (subject to WP-5199 for unqualified direct call callees). It uses the same
 `MemberDeclaratorForm` and edit record. The requested forms are
 independent. Unrooted lookup begins at the exact original lexical
 site, with the normal shadowing and ambiguity checks. A parenthesized
