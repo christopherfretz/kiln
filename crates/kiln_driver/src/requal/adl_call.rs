@@ -40,7 +40,7 @@ use kiln_ast::written_refs::{
 use kiln_ast::{Ast, DeclId};
 use kiln_source::Loc;
 
-use super::{RequalReason, RequalSession, WrittenName, found_key, is_function_name};
+use super::{FoundKey, RequalReason, RequalSession, WrittenName, found_key, is_function_name};
 
 /// A non-dependent unqualified call, written outside a macro, whose
 /// lookup refused with `HiddenEntity` because argument-dependent lookup
@@ -68,7 +68,7 @@ pub(super) fn selection_keys(
     session: &RequalSession<'_, '_>,
     lookup: &NamespaceLookupAt<'_, '_>,
     id: WrittenRefId,
-) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+) -> Result<Vec<FoundKey>, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -106,19 +106,26 @@ pub(super) fn check_qualified_candidates(
     lookup: &NamespaceLookupAt<'_, '_>,
     (id, call): (WrittenRefId, Loc),
     after: &PositionedLookup,
-    selected: &[(DeclId, DeclId)],
+    selected: &[FoundKey],
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let associated = ast.written_refs.adl_set(id).ok_or(R::NoEvidence)?.namespaces();
+    if !after.new_namespaces.is_empty() {
+        return Err(R::QualifierUnstable);
+    }
     let NsLookupResult::Found(entries) = &after.found else {
         return Err(R::QualifierUnstable);
     };
     let mut keeps_selection = false;
     for entry in entries {
-        let (decl, _) = found_key(ast, lookup, LookupKind::Ordinary, entry.decl, entry.found)
-            .ok_or(R::NoEvidence)?;
-        if selected.iter().any(|&(winner, _)| winner == decl) {
+        let FoundKey::Decl(decl, _) =
+            found_key(ast, lookup, LookupKind::Ordinary, entry.decl, entry.found)
+                .ok_or(R::NoEvidence)?
+        else {
+            return Err(R::QualifierUnstable);
+        };
+        if selected.iter().any(|key| key.entity_decl() == Some(decl)) {
             keeps_selection = true;
             continue;
         }

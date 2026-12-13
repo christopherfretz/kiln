@@ -490,6 +490,10 @@ impl OpeningSplit {
         }
     }
 
+    pub(super) fn original_for_new(&self, index: u32) -> Option<DeclId> {
+        self.destinations.get(index as usize).map(|dest| dest.original)
+    }
+
     pub(super) fn parent(&self, ast: &Ast, ns: NsRef) -> Option<NsRef> {
         match ns {
             NsRef::Real(d) => (d != ast.tu).then(|| NsRef::Real(semantic_namespace(ast, d))),
@@ -941,14 +945,13 @@ impl OpeningSplit {
         Ok(out)
     }
 
-    pub(super) fn projected_namespace_owner(
+    pub(super) fn projected_namespace_target(
         &self,
-        ast: &Ast,
         decl: DeclId,
         primary: DeclId,
-    ) -> Result<Option<NsRef>, NsViewError> {
+    ) -> Result<NsRef, NsViewError> {
         if !self.affected_primaries.contains(&primary) {
-            return Ok(Some(NsRef::Real(semantic_namespace(ast, primary))));
+            return Ok(NsRef::Real(primary));
         }
         let has_real =
             self.ns_starts.get(&NsRef::Real(primary)).is_some_and(|starts| !starts.is_empty());
@@ -959,7 +962,21 @@ impl OpeningSplit {
             .filter(|ns| self.ns_starts.get(ns).is_some_and(|starts| !starts.is_empty()));
         match (has_real, moved) {
             (true, Some(_)) => Err(NsViewError::SplitRedeclaration(decl)),
-            (false, Some(new_ns)) => {
+            (false, Some(new_ns)) => Ok(new_ns),
+            (true, None) => Ok(NsRef::Real(primary)),
+            (false, None) => Err(NsViewError::Unanswerable(decl)),
+        }
+    }
+
+    pub(super) fn projected_namespace_owner(
+        &self,
+        ast: &Ast,
+        decl: DeclId,
+        primary: DeclId,
+    ) -> Result<Option<NsRef>, NsViewError> {
+        match self.projected_namespace_target(decl, primary)? {
+            NsRef::Real(_) => Ok(Some(NsRef::Real(semantic_namespace(ast, primary)))),
+            new_ns @ NsRef::New(_) => {
                 let parent = self.parent(ast, new_ns);
                 if parent == Some(NsRef::Real(ast.tu)) {
                     Err(NsViewError::SplitRedeclaration(decl))
@@ -967,8 +984,6 @@ impl OpeningSplit {
                     Ok(parent)
                 }
             }
-            (true, None) => Ok(Some(NsRef::Real(semantic_namespace(ast, primary)))),
-            (false, None) => Err(NsViewError::Unanswerable(decl)),
         }
     }
 
@@ -1222,6 +1237,10 @@ impl OpeningSplit {
             self.direct(lookup, holder, name, kind, limit, &mut entries);
         }
         if ns == NsRef::Real(ast.tu)
+            && matches!(
+                kind,
+                LookupKind::Namespace | LookupKind::Nested | LookupKind::All | LookupKind::Ordinary
+            )
             && let Some(new) = self.destinations.first()
             && new.name.is_some_and(|symbol| DeclName::ident(symbol) == name)
             && self.opening_before(lookup, new.original, NsRef::New(0), limit).is_some()
