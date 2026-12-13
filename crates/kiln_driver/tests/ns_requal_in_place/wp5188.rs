@@ -31,36 +31,38 @@ fn kept(fe: &FrontEnd<'_, '_>, source: &str, nominee: &str) -> DeclId {
 fn sessions<'a>(
     fe: &'a FrontEnd<'_, '_>,
     moved: DeclId,
-    added: &[AddedUsingDirective<'_>],
-    kept: &[DeclId],
-) -> [RequalSession<'a, 'static>; 2] {
+    added: &'a [AddedUsingDirective<'a>],
+    kept: &'a [DeclId],
+) -> impl Iterator<Item = Result<RequalSession<'a, 'static>, RequalReason>> {
     let (ast, sm, pp) = (fe.ast, fe.sm, fe.pp.record().unwrap());
     let acme = ast.symbols().intern("acme");
     let segments =
         [OpeningWrapSegment { opening: moved, start: None, end: None, side: SplitSide::Moved }];
-    [
-        RequalSession::with_retained_openings_and_kept_directives(
-            ast,
-            sm,
-            pp,
-            &[moved],
-            acme,
-            added,
-            kept,
-        )
-        .unwrap(),
-        RequalSession::with_split_segments_and_kept_directives(
-            ast,
-            sm,
-            pp,
-            &[moved],
-            &segments,
-            acme,
-            added,
-            kept,
-        )
-        .unwrap(),
-    ]
+    [false, true].into_iter().map(move |segmented| {
+        if segmented {
+            RequalSession::with_split_segments_and_kept_directives(
+                ast,
+                sm,
+                pp,
+                &[moved],
+                &segments,
+                acme,
+                added,
+                kept,
+            )
+            .map_err(|refusal| refusal.reason)
+        } else {
+            RequalSession::with_retained_openings_and_kept_directives(
+                ast,
+                sm,
+                pp,
+                &[moved],
+                acme,
+                added,
+                kept,
+            )
+        }
+    })
 }
 
 const ORIGINAL: &str = "namespace legacy { inline int g() { return 1; } }
@@ -87,6 +89,7 @@ fn kept_directive_cannot_nominate_the_gone_namespace() {
             let call = written_row(fe, ORIGINAL, "g();", RefRole::Expr);
             let tu = NsRef::Real(fe.ast.tu);
             for session in sessions(fe, moved, &[], &[directive]) {
+                let session = session.unwrap();
                 assert_eq!(
                     respell_admissible(&session, nomination, 0, tu, false),
                     Err(RequalReason::KeptDirectiveNomination(directive)),
@@ -99,6 +102,7 @@ fn kept_directive_cannot_nominate_the_gone_namespace() {
                 );
             }
             for session in sessions(fe, moved, &[], &[]) {
+                let session = session.unwrap();
                 assert_eq!(respell_admissible(&session, call, 0, tu, false).unwrap(), []);
             }
         });
@@ -134,6 +138,7 @@ int main() { return h() + g() != 16; }
             let g = written_row(fe, src, "g() !=", RefRole::Expr);
             let tu = NsRef::Real(fe.ast.tu);
             for session in sessions(fe, moved, &[], &[directive]) {
+                let session = session.unwrap();
                 assert_eq!(respell_admissible(&session, h, 0, tu, false).unwrap(), [], "c{compat}");
                 assert_eq!(
                     respell_admissible(&session, g, 0, tu, false),
@@ -165,6 +170,7 @@ int main() { return f() != 13; }
             let call = written_row(fe, src, "f() !=", RefRole::Expr);
             let tu = NsRef::Real(fe.ast.tu);
             for session in sessions(fe, moved, &[], &[directive]) {
+                let session = session.unwrap();
                 assert_eq!(
                     respell_admissible(&session, call, 0, tu, false),
                     Err(RequalReason::KeptDirectiveNomination(directive)),
@@ -222,6 +228,7 @@ int main() { return g() != 17; }
                 },
             ];
             for session in sessions(fe, moved, &added, &[directive]) {
+                let session = session.unwrap();
                 assert!(
                     respell_admissible_projected(&session, nomination, 1, true).is_err(),
                     "the new binding does not certify a rewrite of the kept directive"
@@ -242,5 +249,47 @@ int main() { return g() != 17; }
             )
             .replace("int main()", "using namespace inner;\nint main()");
         clang(&sources, compat, &edited.replace("!= 17", "!= 29"), None);
+    }
+}
+
+#[test]
+fn added_directive_cannot_rely_on_an_unreadable_kept_directive() {
+    let src = "namespace legacy { namespace inner { inline int g() { return 1; } } }
+using namespace legacy;
+int main() { return 0; }
+";
+    let sources = Sources::new("", src);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let moved = opening(fe, "main.cpp", "legacy");
+            let directive = kept(fe, src, "legacy;");
+            let syms = fe.ast.symbols();
+            let target = [syms.intern("acme"), syms.intern("inner")];
+            let added = [AddedUsingDirective {
+                at: at(fe, src, "int main()"),
+                written: &target[1..],
+                rooted: false,
+                target: &target,
+                at_boundary: None,
+            }];
+            for session in sessions(fe, moved, &added, &[directive]) {
+                assert_eq!(session.unwrap_err(), RequalReason::DirectiveNomination, "c{compat}");
+            }
+            // The implicit rewrite retargets the earlier directive to acme.
+            for session in sessions(fe, moved, &added, &[]) {
+                assert!(session.is_ok(), "c{compat}: {session:?}");
+            }
+        });
+        clang(&sources, compat, src, None);
+        let edited = src
+            .replacen("namespace legacy {", "namespace acme {", 1)
+            .replace("int main()", "using namespace inner;\nint main()");
+        clang(&sources, compat, &edited, Some(":2:17: error: expected namespace name"));
+        clang(
+            &sources,
+            compat,
+            &edited.replace("using namespace legacy;", "using namespace acme;"),
+            None,
+        );
     }
 }
