@@ -18894,13 +18894,18 @@ parts also pair with the copies in its out-of-line member declarations.
    rules ([temp.over.link]/6). A type root uses canonical identity.
    `Contract(i)` requires the same kind and an equivalent predicate.
    `Args` requires the same canonical argument list of the same template.
-   A part with no established root cannot pair.
+   In addition, the written discarded dependent arguments of any alias
+   template appearing in the root must match structurally, so an alias
+   template that drops a dependent argument (such as `Void<typename T::a>`
+   versus `Void<typename T::b>`) cannot collapse distinct written parts to
+   twins. A part with no established root cannot pair.
 2. *Alignment.* The spans have the same length, and per offset the entries
    agree in role, flags, lookup kind and qualifier shape (a qualifier
    inside the span at the same offset, one outside it the same entry); a
    non-dependent pair names the same declaration after `Ast::first`,
    template parameters of one depth, index and packness, or function
-   parameters at one position; a dependent pair has one `found_set_id`.
+   parameters at one position; a dependent pair has the same written name
+   spelling (unavailable spelling fails closed) and one `found_set_id`.
 
 The twins of an entry are the entries at its offset in the paired parts.
 `selection_group(ast, ix, id)` returns them with the parts, or the gap that
@@ -18930,7 +18935,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `SuspendedInstantiation` | `suspended_instantiations() != 0` |
 | `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
-| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition) |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DiscardedAliasArg` (a dependent entry inside a discarded alias template argument with no specialization row in its group) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
 | `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
@@ -18958,9 +18963,12 @@ Snapshots and module images carry the count and the consumer adds it.
 
 **Token-less selections.** `holder_coverage(ast, ix, d)` answers for the
 token-less rows (§18.15) whose holder is a declaration or specialization of
-`d`'s entity: `Complete` when every part of every declaration of the entity
-is in a closed group and no unit-wide gap (any `unrecorded()` source),
-uncovered kind, applicable miss or open account exists for the entity.
+`d`'s entity (lifting function and template parameters to their declaring
+entity): `Complete` when every part of every declaration of the entity is
+in a closed group and no unit-wide gap (any `unrecorded()` source),
+uncovered kind, applicable miss (including any `spec_misses()` element
+whose `at` is a site owned by or inside the entity's parts), or open
+account exists for the entity.
 
 **Census and dump.** `coverage_census(ast, ix)` counts the answers of the
 dependent entries by class (`complete`, `complete-twins`, each gap's

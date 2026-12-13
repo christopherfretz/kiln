@@ -1559,6 +1559,9 @@ struct SelectionCoverageState {
     /// The unit had an error (§18.18 `UnitErrors`): set when it is
     /// finished. Never carried: a prefix or image is made without errors.
     unit_errors: bool,
+    /// Entry index runs `[lo, hi)` imported from module declaration images
+    /// (§18.18 `ModuleImagePattern`). Carried by PCH snapshots.
+    image_entries: Vec<(u32, u32)>,
 }
 
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
@@ -5208,6 +5211,26 @@ impl WrittenRefs {
         }
     }
 
+    /// Marks the entry run `[lo, hi)` as imported from a module declaration
+    /// image (§18.18 `ModuleImagePattern`).
+    pub fn note_image_entries(&mut self, lo: u32, hi: u32) {
+        if lo >= hi {
+            return;
+        }
+        if let Some(last) = self.selection.image_entries.last_mut()
+            && last.1 == lo
+        {
+            last.1 = hi;
+            return;
+        }
+        self.selection.image_entries.push((lo, hi));
+    }
+
+    /// Entry index runs `[lo, hi)` imported from module declaration images.
+    pub fn image_entry_ranges(&self) -> &[(u32, u32)] {
+        &self.selection.image_entries
+    }
+
     /// True when recording is on and pattern nodes are not suspended (§18.8).
     #[inline]
     pub fn records_pattern_nodes(&self) -> bool {
@@ -6641,6 +6664,7 @@ impl WrittenRefs {
     }
 
     /// Drops the entries recorded after `m` (and their pending patches).
+    #[allow(clippy::too_many_lines, reason = "rolls back every subtable to the saved mark")]
     pub fn truncate(&mut self, m: RefMark) {
         let tl = m.token_less as usize;
         let tl_truncated = tl < self.token_less.len();
@@ -6740,6 +6764,17 @@ impl WrittenRefs {
         if !self.friend_head_refs.is_empty() {
             self.friend_head_refs.retain(|&(_, start, len)| {
                 start <= m.entries && start.saturating_add(len) <= m.entries
+            });
+        }
+        if !self.selection.image_entries.is_empty() {
+            self.selection.image_entries.retain_mut(|(lo, hi)| {
+                if *lo >= m.entries {
+                    return false;
+                }
+                if *hi > m.entries {
+                    *hi = m.entries;
+                }
+                *lo < *hi
             });
         }
     }

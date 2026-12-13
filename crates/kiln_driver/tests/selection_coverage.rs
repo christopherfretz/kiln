@@ -783,3 +783,418 @@ fn holder_coverage_tracks_closed_and_open_groups() {
         assert!(out.value.is_some(), "{out:?}");
     }
 }
+
+#[test]
+fn alias_collapsed_twins_stay_open() {
+    let dir = scratch("selection-coverage-alias-collapse");
+    let cases = [
+        (
+            "free_requires.cpp",
+            "template<class> using Void = void;\n\
+             template<class> constexpr bool C = true;\n\
+             template<class T> void f(T) requires C<Void<typename T::a>>;\n\
+             template<class T> void f(T) requires C<Void<typename T::b>> {}\n\
+             struct S { using a = int; using b = int; };\n\
+             void use() { f(S{}); }\n",
+        ),
+        (
+            "member_requires.cpp",
+            "template<class> using Void = void;\n\
+             template<class> constexpr bool C = true;\n\
+             template<class T> struct M {\n\
+                 void g() requires C<Void<typename T::a>>;\n\
+             };\n\
+             template<class T> void M<T>::g() requires C<Void<typename T::b>> {}\n\
+             struct S { using a = int; using b = int; };\n\
+             void use() { M<S>{}.g(); }\n",
+        ),
+        (
+            "noexcept_clause.cpp",
+            "template<class> using Void = void;\n\
+             template<class> constexpr bool C = true;\n\
+             template<class T> void h(T) noexcept(C<Void<typename T::a>>);\n\
+             template<class T> void h(T) noexcept(C<Void<typename T::b>>) {}\n\
+             struct S { using a = int; using b = int; };\n\
+             void use() { h(S{}); }\n",
+        ),
+    ];
+    for (file, source) in cases {
+        std::fs::write(dir.join(file), source).unwrap();
+        let a_pos = positions(source, "T::a");
+        let b_pos = positions(source, "T::b");
+        assert_eq!((a_pos.len(), b_pos.len()), (1, 1), "{file}");
+        let shift = |pos: &str| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("{line}:{}", col.parse::<usize>().unwrap() + 3)
+        };
+        let sites = [shift(&a_pos[0]), shift(&b_pos[0])];
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out =
+                kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", file]);
+            assert!(
+                out.status.success(),
+                "{compat} {file}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let dump = String::from_utf8(out.stdout).unwrap();
+            for site in &sites {
+                assert_eq!(
+                    section(&dump, site),
+                    ["incomplete(open-group(not-equivalent))"],
+                    "{compat} {file} {site}\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn module_image_type_patterns_report_uncovered() {
+    let dir = scratch("selection-coverage-module-image");
+    let lib = "export module lib;\n\
+               export template<class, class, class> struct P {};\n\
+               export template<class, class> struct P2 {};\n\
+               export template<class U> void fp(P<typename U::Z, typename U::Z, typename U::Z>) {}\n\
+               export template<class T> struct Box {\n\
+                   void m(P2<typename T::Z, typename T::Z>) {}\n\
+               };\n\
+               export template<class U> P2<typename U::Z, typename U::Z> vt{};\n";
+    let use_src = "import lib;\n\
+                   struct S { using Z = int; };\n\
+                   void run() {\n\
+                       fp<S>({});\n\
+                       Box<S>{}.m({});\n\
+                       (void)vt<S>;\n\
+                   }\n";
+    std::fs::write(dir.join("lib.cppm"), lib).unwrap();
+    std::fs::write(dir.join("use.cpp"), use_src).unwrap();
+    let sites: Vec<String> = positions(lib, "::Z")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("lib.cppm:{line}:{}", col.parse::<usize>().unwrap() + 2)
+        })
+        .collect();
+    assert_eq!(sites.len(), 7);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let made = kiln(
+            &dir,
+            &[
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "lib.cppm",
+                "-o",
+                "lib.pcm",
+            ],
+        );
+        assert!(made.status.success(), "{compat}\n{}", String::from_utf8_lossy(&made.stderr));
+        let used = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+            .current_dir(&dir)
+            .arg("-std=c++20")
+            .args([
+                compat,
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-selection-coverage",
+                "-fkiln-bmi-image",
+                "-fmodule-file=lib=lib.pcm",
+                "use.cpp",
+            ])
+            .output()
+            .unwrap();
+        let diagnostic = String::from_utf8(used.stderr).unwrap();
+        assert!(used.status.success(), "{compat}\n{diagnostic}");
+        assert!(
+            diagnostic.contains("imported 'lib' from its declaration image"),
+            "{compat}\n{diagnostic}"
+        );
+        let dump = String::from_utf8(used.stdout).unwrap();
+        for site in &sites {
+            let lines = section(&dump, site);
+            assert!(
+                !lines.is_empty()
+                    && lines
+                        .iter()
+                        .all(|l| l.starts_with("incomplete(uncovered(module-image-pattern))")),
+                "{compat} {site}\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn holder_coverage_sees_site_miss_on_parm_and_constructor() {
+    use kiln_ast::decl::DeclKind;
+    use kiln_ast::written_refs::{CoverageGap, REF_DEPENDENT, SelectionCoverage};
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("selection-coverage-holder-site-miss");
+    let source = "namespace n { struct S { using X = int; }; }\n\
+                  template<class T> struct Outer {\n\
+                      template<class U> struct Inner {\n\
+                          Inner(U, typename T::X) {}\n\
+                      };\n\
+                  };\n\
+                  Outer<n::S>::Inner i(42, 7);\n";
+    let path = dir.join("site_miss.cpp");
+    std::fs::write(&path, source).unwrap();
+    let x_offset = source.find("T::X").unwrap() + 3;
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let args =
+            ["-std=c++20", "-fsyntax-only", compat, path.to_str().unwrap()].map(str::to_owned);
+        let mut options = FrontEndOptions::default();
+        options.written_refs = true;
+        options.written_ref_keys = true;
+        let out = run_front_end("kiln++", &args, options, |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let ix = refs.selection_coverage_index(ast, fe.sm);
+            let (site, entry) = refs
+                .iter()
+                .find(|(_, row)| {
+                    row.flags & REF_DEPENDENT != 0
+                        && fe
+                            .sm
+                            .offset_of(row.range.lo)
+                            .is_some_and(|(_, off)| off as usize == x_offset)
+                })
+                .expect("dependent X in Inner constructor parameter");
+            let parm = entry.enclosing.expect("parameter enclosing X");
+            assert_eq!(ast.decls.get(parm).kind(), DeclKind::ParmVar);
+            let ctor = ast.decls.get(parm).ctx().expect("constructor context");
+            assert_eq!(ast.decls.get(ctor).kind(), DeclKind::CXXConstructor);
+
+            let site_cov = refs.selection_coverage(ast, &ix, site);
+            let parm_cov = refs.holder_coverage(ast, &ix, parm);
+            let ctor_cov = refs.holder_coverage(ast, &ix, ctor);
+            assert!(
+                matches!(site_cov, SelectionCoverage::Incomplete(CoverageGap::Miss { .. })),
+                "{compat} site={site_cov:?}"
+            );
+            assert!(
+                matches!(parm_cov, SelectionCoverage::Incomplete(CoverageGap::Miss { .. })),
+                "{compat} parm={parm_cov:?}"
+            );
+            assert!(
+                matches!(ctor_cov, SelectionCoverage::Incomplete(CoverageGap::Miss { .. })),
+                "{compat} ctor={ctor_cov:?}"
+            );
+        })
+        .unwrap();
+        assert!(out.value.is_some(), "{out:?}");
+    }
+}
+
+#[test]
+fn member_partial_spec_requires_clause_is_classified() {
+    let dir = scratch("selection-coverage-member-partial-req");
+    let source = "template<class A, class B> inline constexpr bool same_v = false;\n\
+                  template<class A> inline constexpr bool same_v<A, A> = true;\n\
+                  template<class T> class Outer;\n\
+                  template<class T> class Outer {\n\
+                      template<class, class> struct Impl {};\n\
+                      template<class A, class B> requires (!same_v<A, B>)\n\
+                      struct Impl<A*, B> {};\n\
+                  };\n\
+                  Outer<int> o;\n";
+    std::fs::write(dir.join("member_partial.cpp"), source).unwrap();
+    let sites = positions(source, "!same_v<A, B>");
+    assert_eq!(sites.len(), 1);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for std_flag in ["-std=c++20", "-std=c++23"] {
+            let out = kiln(
+                &dir,
+                &[
+                    compat,
+                    std_flag,
+                    "-fsyntax-only",
+                    "-fkiln-dump-selection-coverage",
+                    "member_partial.cpp",
+                ],
+            );
+            assert!(
+                out.status.success(),
+                "{compat} {std_flag}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let dump = String::from_utf8(out.stdout).unwrap();
+            let lines = section(&dump, &sites[0]);
+            assert!(
+                lines.iter().any(|l| l.starts_with("complete part=Constraint[0]")),
+                "{compat} {std_flag} {}\n{dump}",
+                sites[0]
+            );
+        }
+    }
+}
+
+#[test]
+fn discarded_alias_arguments_without_rows_refuse() {
+    let dir = scratch("selection-coverage-discarded-alias");
+    let source = "template<class> using Void = void;\n\
+                  template<class> constexpr bool T1 = false;\n\
+                  template<class> constexpr int N1 = 1;\n\
+                  template<class T> void f1() noexcept(T1<Void<typename T::a>>) {}\n\
+                  template<class T> void f3() { static_assert(!T1<Void<typename T::a>>); }\n\
+                  template<class T> constexpr bool v4 = T1<Void<typename T::a>>;\n\
+                  template<class T> struct C5 { static constexpr bool v = T1<Void<typename T::a>>; };\n\
+                  template<class T, bool B = T1<Void<typename T::a>>> struct C6 {};\n\
+                  template<class T> struct C7 : C6<Void<typename T::a>*, false> {};\n\
+                  template<class T> struct C8 {\n\
+                      template<class U> explicit(T1<Void<typename U::a>>) C8(U) {}\n\
+                      template<class U> void m(U) noexcept(T1<Void<typename U::a>>) {}\n\
+                      int arr[N1<Void<typename T::a>>];\n\
+                  };\n\
+                  struct S { using a = int; };\n\
+                  void run() {\n\
+                      f1<S>();\n\
+                      f3<S>();\n\
+                      (void)v4<S>;\n\
+                      (void)C5<S>::v;\n\
+                      C6<S> c6;\n\
+                      C7<S> c7;\n\
+                      C8<S> c8(S{});\n\
+                      c8.m(S{});\n\
+                      (void)c6; (void)c7; (void)c8.arr[0];\n\
+                  }\n";
+    std::fs::write(dir.join("discarded.cpp"), source).unwrap();
+    let sites: Vec<(usize, String)> = positions(source, "::a")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            let line_num = line.parse::<usize>().unwrap();
+            (line_num, format!("{line_num}:{}", col.parse::<usize>().unwrap() + 2))
+        })
+        .collect();
+    assert_eq!(sites.len(), 9);
+    let c7_line = source.lines().position(|l| l.contains("struct C7")).unwrap() + 1;
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "discarded.cpp"],
+        );
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for (line_num, site) in &sites {
+            let lines = section(&dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
+            if *line_num == c7_line {
+                assert!(
+                    line.starts_with("complete ") && !line.ends_with(" rows=0"),
+                    "{compat} C7 {site}: {line}\n{dump}"
+                );
+            } else {
+                assert!(
+                    line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+                    "{compat} {site}: {line}\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn complete_twin_group_rows_carry_complete_ordinary_and_adl_routes() {
+    use kiln_ast::written_refs::{
+        REF_DEPENDENT, RefRole, RouteKind, RouteState, SelectionCoverage,
+    };
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("selection-coverage-twin-routes");
+    let source = "namespace ops {\n\
+                  struct X {};\n\
+                  constexpr bool operator==(X, X) { return true; }\n\
+                  }\n\
+                  namespace caller {\n\
+                  using namespace ops;\n\
+                  template<class T> bool check(T) requires (T{} == T{});\n\
+                  template<class T> bool check(T) requires (T{} == T{}) { return true; }\n\
+                  bool ok = check(ops::X{});\n\
+                  }\n";
+    let path = dir.join("twin_routes.cpp");
+    std::fs::write(&path, source).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let args =
+            ["-std=c++20", "-fsyntax-only", compat, path.to_str().unwrap()].map(str::to_owned);
+        let mut options = FrontEndOptions::default();
+        options.written_refs = true;
+        options.written_ref_keys = true;
+        let out = run_front_end("kiln++", &args, options, |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let ix = refs.selection_coverage_index(ast, fe.sm);
+            let op_sites: Vec<_> = refs
+                .iter()
+                .filter_map(|(id, row)| {
+                    (row.flags & REF_DEPENDENT != 0 && row.role == RefRole::Operator).then_some(id)
+                })
+                .collect();
+            assert_eq!(op_sites.len(), 2, "{compat}: expected both requires-clause == sites");
+
+            for &site in &op_sites {
+                assert_eq!(
+                    refs.selection_coverage(ast, &ix, site),
+                    SelectionCoverage::Complete,
+                    "{compat}: twin site must be Complete"
+                );
+                let group = refs.selection_group(ast, &ix, site).expect("closed twin group");
+                assert_eq!(group.twins.len(), 1, "{compat}: expected one twin");
+
+                let mut row_count = 0usize;
+                let mut saw_ordinary_udir = false;
+                let mut saw_adl = false;
+                for member in std::iter::once(site).chain(group.twins.iter().copied()) {
+                    for (_, r) in refs.specs_of(member) {
+                        row_count += 1;
+                        assert_eq!(
+                            refs.spec_route_state(r),
+                            RouteState::Complete,
+                            "{compat}: spec row must have RouteState::Complete"
+                        );
+                        assert!(refs.spec_routes_complete(r), "{compat}: ROUTES_COMPLETE unset");
+                        for route in refs.spec_routes(r) {
+                            match route.kind {
+                                RouteKind::Ordinary { udir: Some(_), .. } => {
+                                    saw_ordinary_udir = true;
+                                }
+                                RouteKind::AdlNamespace { .. } => saw_adl = true,
+                                _ => {}
+                            }
+                        }
+                    }
+                    for (_, r) in refs.subst_rows_of(member) {
+                        row_count += 1;
+                        assert_eq!(
+                            refs.subst_route_state(r),
+                            RouteState::Complete,
+                            "{compat}: subst row must have RouteState::Complete"
+                        );
+                        assert!(refs.subst_routes_complete(r), "{compat}: ROUTES_COMPLETE unset");
+                        for route in refs.subst_routes(r) {
+                            match route.kind {
+                                RouteKind::Ordinary { udir: Some(_), .. } => {
+                                    saw_ordinary_udir = true;
+                                }
+                                RouteKind::AdlNamespace { .. } => saw_adl = true,
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                assert!(row_count >= 1, "{compat}: expected recorded rows on twin group");
+                assert!(
+                    saw_ordinary_udir,
+                    "{compat}: expected Ordinary route with using-directive path"
+                );
+                assert!(saw_adl, "{compat}: expected AdlNamespace route");
+            }
+        })
+        .unwrap();
+        assert!(out.value.is_some(), "{out:?}");
+    }
+}

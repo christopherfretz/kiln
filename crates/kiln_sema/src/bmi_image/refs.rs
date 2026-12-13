@@ -4344,6 +4344,9 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.set_routes(id, *rs);
             }
         }
+        if let (Some(&first), Some(&last)) = (pushed.first(), pushed.last()) {
+            self.ast.written_refs.note_image_entries(first.index() as u32, last.index() as u32 + 1);
+        }
         for &[entry, decl] in &t.declared {
             self.ast.written_refs.set_declared(pushed[entry as usize], cx.ids[decl as usize]);
         }
