@@ -3707,7 +3707,8 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
     );
 
     // (b) Skipped `#define` read in an `#include_next`'d header.
-    let _inc1_h = s.write("inc1/h.h", b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n#include_next <h.h>\n");
+    let _inc1_h =
+        s.write("inc1/h.h", b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n#include_next <h.h>\n");
     let _inc2_h = s.write("inc2/h.h", b"#ifdef ENABLE\n#endif\n#ifdef UNBOUND\n#endif\n");
     let main_b = s.write("main_b.cpp", b"#ifdef AMBIENT\n#include <h.h>\n#endif\nint ok = 0;\n");
     let inc1_arg = format!("-I{}", s.path("inc1"));
@@ -3734,35 +3735,33 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
         b"#ifdef AMBIENT\nimport \"hu.h\";\n#ifdef ENABLE\n#endif\n#ifdef ENABLE0\n#endif\n#ifdef UNBOUND\n#endif\n#endif\nint ok = 0;\n",
     );
 
-    let find_cond = |fe: &kiln_driver::FrontEnd<'_, '_>,
-                     kind: CondKind,
-                     want_text: &str,
-                     file_suffix: Option<&str>| {
-        let rec = fe.pp.record().expect("pp_record enabled");
-        rec.conds().iter().enumerate().find_map(|(i, c)| {
-            if c.kind() != kind {
-                return None;
-            }
-            if let Some(suffix) = file_suffix {
-                let (file, _) = fe.sm.offset_of(fe.sm.spelling_loc(c.hash))?;
-                let fname = fe.sm.file_name(file);
-                if !fname.ends_with(suffix) {
+    let find_cond =
+        |fe: &FrontEnd<'_, '_>, kind: CondKind, want_text: &str, file_suffix: Option<&str>| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            rec.conds().iter().enumerate().find_map(|(i, c)| {
+                if c.kind() != kind {
                     return None;
                 }
-            } else if rec.inclusion_of(fe.sm, c.hash) != IncContext::Main {
-                return None;
-            }
-            let text = fe.sm.span_text(c.condition()).unwrap_or("").trim();
-            (text == want_text).then(|| {
-                let ix = CondIx::from_index(i);
-                (
-                    rec.cond_local_provenance(ix),
-                    rec.cond_ambient_provenance(ix),
-                    rec.cond_provenance(ix),
-                )
+                if let Some(suffix) = file_suffix {
+                    let (file, _) = fe.sm.offset_of(fe.sm.spelling_loc(c.hash))?;
+                    let fname = fe.sm.file_name(file);
+                    if !fname.ends_with(suffix) {
+                        return None;
+                    }
+                } else if rec.inclusion_of(fe.sm, c.hash) != IncContext::Main {
+                    return None;
+                }
+                let text = fe.sm.span_text(c.condition()).unwrap_or("").trim();
+                (text == want_text).then(|| {
+                    let ix = CondIx::from_index(i);
+                    (
+                        rec.cond_local_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_provenance(ix),
+                    )
+                })
             })
-        })
-    };
+        };
 
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         // (a) `-DAMBIENT -DLOCAL -UGONE`: `#ifndef GONE` and `#ifdef ENABLE`
@@ -3807,8 +3806,14 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
             Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
             "{compat} (a) UNBOUND"
         );
-        assert!(dump.contains("ifndef taken prov cmdline local-prov cmdline"), "{compat} (a):\n{dump}");
-        assert!(dump.contains("ifdef not-taken prov cmdline local-prov none"), "{compat} (a):\n{dump}");
+        assert!(
+            dump.contains("ifndef taken prov cmdline local-prov cmdline"),
+            "{compat} (a):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (a):\n{dump}"
+        );
 
         // (b) `#include_next <h.h>`: `inc2/h.h`'s `#ifdef ENABLE` gets
         // `local = CMDLINE`; `#ifdef UNBOUND` gets `local = EMPTY`.
@@ -3846,8 +3851,14 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
             Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
             "{compat} (b) UNBOUND"
         );
-        assert!(dump.contains("ifdef not-taken prov cmdline local-prov cmdline"), "{compat} (b):\n{dump}");
-        assert!(dump.contains("ifdef not-taken prov cmdline local-prov none"), "{compat} (b):\n{dump}");
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov cmdline"),
+            "{compat} (b):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (b):\n{dump}"
+        );
 
         // (c1) `-DLOCAL -imacros m.h` at top level: `#ifdef ENABLE` has
         // `local = CMDLINE, ambient = EMPTY`.
@@ -3862,10 +3873,9 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
             "-fsyntax-only",
             &main_c_plain,
         ]);
-        let r = run_front_end("kiln++", &cl, opts, |fe| {
-            find_cond(fe, CondKind::Ifdef, "ENABLE", None)
-        })
-        .unwrap();
+        let r =
+            run_front_end("kiln++", &cl, opts, |fe| find_cond(fe, CondKind::Ifdef, "ENABLE", None))
+                .unwrap();
         assert_eq!(r.errors, 0, "{compat} (c1): {:?}", r.first_error);
         assert_eq!(
             r.value.unwrap(),
@@ -3909,8 +3919,14 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
             Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
             "{compat} (c2) UNBOUND"
         );
-        assert!(dump.contains("ifdef not-taken prov cmdline local-prov cmdline"), "{compat} (c2):\n{dump}");
-        assert!(dump.contains("ifdef not-taken prov cmdline local-prov none"), "{compat} (c2):\n{dump}");
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov cmdline"),
+            "{compat} (c2):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (c2):\n{dump}"
+        );
 
         // (d) Header-unit `import "hu.h";` inside `#ifdef AMBIENT`:
         // - inside `hu.h`, `#if 0` has `ambient = EMPTY` (isolated from importer's AMBIENT);
@@ -3962,7 +3978,13 @@ fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
             Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
             "{compat} (d) UNBOUND"
         );
-        assert!(dump.contains("ifdef not-taken prov cmdline local-prov cmdline"), "{compat} (d):\n{dump}");
-        assert!(dump.contains("ifdef not-taken prov cmdline local-prov none"), "{compat} (d):\n{dump}");
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov cmdline"),
+            "{compat} (d):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (d):\n{dump}"
+        );
     }
 }

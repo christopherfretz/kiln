@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 315)
+u32 FORMAT_VERSION                      little-endian (now 318)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -481,7 +481,11 @@ functions whose parsed or instantiated body read a part no written proof or
 key covers (a body extent, spec/ast.md §18.14.11): a key whose evaluation
 calls one after the prefix charges as one in the prefix's own evaluation did.
 
-Version 324 (WP-5182) changes `PpRecord`'s `Stage3::cond_prov` from
+Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
+string-literal operands in `PpRecord::fates` (validated on restore against
+the restored source manager and expansion count alongside `puncts`).
+
+Version 325 (WP-5182) changes `PpRecord`'s `Stage3::cond_prov` from
 `Vec<Provenance>` to `Vec<CondProv>` (still 1 byte per conditional row,
 packing 2-bit local provenance in bits 0..2 and 2-bit ambient provenance in
 bits 2..4) and adds the transient `#[snap(skip)]` `Stage3::scope_state` for
