@@ -275,7 +275,7 @@ int main() {
                 let tu = NsRef::Real(ast.tu);
                 assert_eq!(
                     respell_admissible(&s, call, 0, tu, false),
-                    Err(RequalReason::HiddenEntity)
+                    Err(RequalReason::QualifierUnstable)
                 );
                 let u1 = requal_admissible(&s, call, target, false).unwrap();
                 assert_eq!(respell_admissible(&s, call, 0, target, false).unwrap(), u1);
@@ -287,17 +287,19 @@ int main() {
             });
         assert_eq!(unrooted, "acme::endian::");
         assert_eq!(rooted, "::acme::endian::");
+        let moved = ENDIAN_SPLIT_SRC
+            .replace("namespace legacy::endian {", "namespace acme::endian {")
+            .replace(
+                "inline unsigned short read16le",
+                "}\nnamespace legacy::endian {\ninline unsigned short read16le",
+            );
+        let negative = scratch.write("unchanged-call.cpp", &moved);
+        clang_std(&negative, "-std=c++20", compat, false);
         for prefix in [&unrooted, &rooted] {
-            let edited = ENDIAN_SPLIT_SRC
-                .replace("namespace legacy::endian {", "namespace acme::endian {")
-                .replace(
-                    "inline unsigned short read16le",
-                    "}\nnamespace legacy::endian {\ninline unsigned short read16le",
-                )
-                .replace(
-                    "return read<unsigned short>(p, legacy::endianness::little);",
-                    &format!("return {prefix}read<unsigned short>(p, legacy::endianness::little);"),
-                );
+            let edited = moved.replace(
+                "return read<unsigned short>(p, legacy::endianness::little);",
+                &format!("return {prefix}read<unsigned short>(p, legacy::endianness::little);"),
+            );
             let applied = Scratch::new();
             let edited_path = applied.write("edited.cpp", &edited);
             parse_std_compat(&edited_path, &edited, "-std=c++20", compat, |_, _, _| {});
