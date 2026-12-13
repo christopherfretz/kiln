@@ -4889,8 +4889,13 @@ impl Sema<'_, '_> {
             None
         };
         let udir = self.written_udir_from_walk(key, target, name, &p);
+        let candidate_through_directive = !p.udirs.is_empty()
+            && (found.decls.len() > 1
+                || p.udirs
+                    .iter()
+                    .any(|hit| self.ast.first(self.ast.strip_shadow(hit.decl)) == key));
         if r.qualifier.link() == QualLink::None
-            && (has_shadow || udir.path != RefUdirPath::Absent || !p.udirs.is_empty())
+            && (has_shadow || udir.path != RefUdirPath::Absent || candidate_through_directive)
             && !p.in_class
             && !self.kind_of(key).is_function()
             && self.kind_of(key) != DeclKind::FunctionTemplate
@@ -4990,7 +4995,9 @@ impl Sema<'_, '_> {
             return;
         }
         let row = *self.ast.written_refs.get(id);
-        if row.found.is_none_or(|raw| self.ast.shadow_using(raw).is_none()) {
+        if (row.qualifier.link() == QualLink::None && row.flags & REF_MEMBER == 0)
+            || row.found.is_none_or(|raw| self.ast.shadow_using(raw).is_none())
+        {
             return;
         }
         let class = if let Some(qualifier) = self.written_expr_qualifier(x) {
@@ -5009,7 +5016,8 @@ impl Sema<'_, '_> {
             self.ast.types.as_record(ty)
         };
         if let Some(class) = class
-            && let Some(routes) = self.specifier_member_routes(class, row.role, row.entity, row.found, None)
+            && let Some(routes) =
+                self.specifier_member_routes(class, row.role, row.entity, row.found, None)
         {
             self.ast.written_refs.set_routes(id, routes);
         }
@@ -5060,7 +5068,11 @@ impl Sema<'_, '_> {
             class,
             name,
             kind,
-            kiln_ast::lookup::ClassLookupOptions { is_c: self.is_c(), injected_all: false, require_complete_bases: true },
+            kiln_ast::lookup::ClassLookupOptions {
+                is_c: self.is_c(),
+                injected_all: false,
+                require_complete_bases: true,
+            },
             &mut |d| self.module_visible_redecl(d),
             &mut |_| false,
         );
@@ -5071,9 +5083,9 @@ impl Sema<'_, '_> {
         let origins = self.member_route_origins(class, name, kind, &found);
         let complete = selected
             && self.member_lookup_final(class, &found.decls, &found.found)
-            && origins.as_ref().is_some_and(|origins| raw.is_none_or(|raw| {
-                self.ast.shadow_using(raw).is_none() || origins.contains(&raw)
-            }));
+            && origins.as_ref().is_some_and(|origins| {
+                raw.is_none_or(|raw| self.ast.shadow_using(raw).is_none() || origins.contains(&raw))
+            });
         let mut routes = Vec::new();
         if complete {
             let mut seen = FxHashSet::default();

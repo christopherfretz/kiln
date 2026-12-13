@@ -127,7 +127,7 @@ pub(crate) struct WalkProvenance {
     /// The unqualified walk includes duplicate arrivals for route sets
     /// (WP-3961). Both walks keep first arrivals for the row path (WP-4004).
     pub udir_graph: Vec<UdirArrival>,
-    /// For a block-scope lookup that found a function or function template:
+    /// For a block-scope lookup that found a function, function template or using-shadow:
     /// the raw visible declarations directly in that block scope (before
     /// `filter` strips shadows, spec/ast.md §18.16, WP-3885). Empty for
     /// namespace/TU scopes (read directly via `ast.lookup_local(scope, name)`)
@@ -425,7 +425,7 @@ impl Sema<'_, '_> {
             prov && matches!(self.kind_of(ctx), DeclKind::Namespace | DeclKind::TranslationUnit);
         let mut origins = Vec::new();
         let holder = self.ast.primary_context(ctx);
-        let filtered = self.ast.walk_ns_qualified(
+        let filtered = self.ast.walk_ns_qualified_origins(
             &self.ast,
             ctx,
             name,
@@ -1114,6 +1114,7 @@ impl Sema<'_, '_> {
                         p.scope = self.enclosing_scope_decl(i);
                         p.in_block = true;
                         if purpose == WalkPurpose::NamespaceRoutes
+                            || found.found.iter().any(|&raw| self.ast.shadow_using(raw).is_some())
                             || found.decls.iter().any(|&d| {
                                 matches!(
                                     self.kind_of(d),

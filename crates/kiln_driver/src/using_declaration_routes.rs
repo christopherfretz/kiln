@@ -147,8 +147,7 @@ pub fn spec_using_declaration_routes(
     if entry.flags & REF_INEXACT != 0 || row.flags & REF_UNRESOLVED != 0 {
         return UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding);
     }
-    RouteQuery { ast, sm, rename }
-        .selected(row.entity, row.found, row.how, row.routes)
+    RouteQuery { ast, sm, rename }.selected(row.entity, row.found, row.how, row.routes)
 }
 
 struct RouteQuery<'a> {
@@ -212,6 +211,13 @@ impl RouteQuery<'_> {
         if self.ambiguous(routes) {
             return R::Unknown(UsingRouteUnknown::Ambiguous);
         }
+        // A recorded shadow witnesses one of the origins. It can detect
+        // missing evidence without making the raw representative decisive.
+        if let Some(raw) = found.filter(|&raw| self.is_shadow(raw))
+            && !self.has_origin(entity, raw, how, routes)
+        {
+            return R::Unknown(UsingRouteUnknown::MissingOrigin);
+        }
         let ordinary = if matches!(how, RefLookup::Builtin | RefLookup::Injected) {
             self.binding(entity, found.unwrap_or(entity), how).map(|binding| vec![binding])
         } else {
@@ -233,6 +239,24 @@ impl RouteQuery<'_> {
             R::Selected { binding: bindings.remove(0), adl }
         } else {
             R::Several { bindings, adl }
+        }
+    }
+
+    fn has_origin(
+        &self,
+        entity: DeclId,
+        raw: DeclId,
+        how: RefLookup,
+        routes: Option<RouteSetId>,
+    ) -> bool {
+        let reaches = |adl| {
+            self.winner_routes(entity, routes, adl)
+                .is_some_and(|mut origins| origins.any(|found| found == raw))
+        };
+        match how {
+            RefLookup::Adl => reaches(true),
+            RefLookup::Both => reaches(false) || reaches(true),
+            _ => reaches(false),
         }
     }
 
@@ -274,7 +298,8 @@ impl RouteQuery<'_> {
         routes: Option<RouteSetId>,
         adl: bool,
     ) -> Result<Vec<UsingDeclarationBinding>, UsingRouteUnknown> {
-        let raws = self.winner_routes(entity, routes, adl).ok_or(UsingRouteUnknown::MissingOrigin)?;
+        let raws =
+            self.winner_routes(entity, routes, adl).ok_or(UsingRouteUnknown::MissingOrigin)?;
         let mut alternatives: Vec<UsingDeclarationBinding> = Vec::new();
         for raw in raws {
             if !alternatives.iter().any(|r| r.found == raw) {

@@ -2710,9 +2710,9 @@ fn verify_routes_and_bringers_with(
             let anon_member = is_ns_anon_member(entity);
             // C1: ordinary paths can name non-member functions, namespaces
             // or namespace aliases, and namespace-scope anonymous-union members.
-            // A using-directive can also bring in other namespace-scope names.
-            // Qualified namespace routes and class-specifier Member routes can
-            // also name types, variables, or an overload set without a
+            // A using-directive or using-declaration can bring in other
+            // namespace-scope names. Qualified namespace and class Member
+            // routes can name types, variables, or an overload set without a
             // selection yet. On member Alias/DefaultArg keys, replayed
             // enclosing-class bindings also carry Member routes for
             // class-qualified lookups (WP-4657/WP-4659) and for unqualified
@@ -2731,12 +2731,13 @@ fn verify_routes_and_bringers_with(
             }
             let qualified = routes.iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
                 || (has_member && (has_class_specifier || unqual_member_key_shadow));
-            let ordinary_udir = how == RefLookup::Unqualified
+            let ordinary_using = how == RefLookup::Unqualified
                 && entity.and_then(enclosing_ns).is_some()
                 && routes.iter().all(|r| matches!(r.kind, RouteKind::Ordinary { .. }))
-                && routes
-                    .iter()
-                    .any(|r| matches!(r.kind, RouteKind::Ordinary { udir: Some(_), .. }));
+                && routes.iter().any(|r| {
+                    matches!(r.kind, RouteKind::Ordinary { udir: Some(_), .. })
+                        || ast.shadow_using(r.found).is_some()
+                });
             if (nonmember || namespace || anon_member) && routes.is_empty() {
                 bad.push(format!(
                     "{label}: C1 violated: non-member function, namespace, or anonymous-union member {entity:?} has empty complete routes"
@@ -2746,7 +2747,7 @@ fn verify_routes_and_bringers_with(
                 && !namespace
                 && !anon_member
                 && !qualified
-                && !ordinary_udir
+                && !ordinary_using
                 && !failed
                 && !routes.is_empty()
             {
@@ -2990,6 +2991,7 @@ fn verify_routes_and_bringers_with(
             r.entity.is_none() && r.flags & REF_UNRESOLVED != 0,
             r.how,
             r.qualifier.link() != QualLink::None
+                || r.flags & REF_MEMBER != 0
                 || matches!(r.role, RefRole::Member | RefRole::MemInit),
             false,
             refs.adl_set(id),

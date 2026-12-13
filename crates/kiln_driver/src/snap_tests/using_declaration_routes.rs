@@ -47,7 +47,11 @@ fn key_chain(ast: &Ast, sm: &SourceManager, prefix: bool) -> Vec<Box<[u8]>> {
             row.role == RefRole::Type
                 && sm.is_snapshot_prefix_loc(row.range.lo) == prefix
                 && row.entity.is_some_and(|d| {
-                    ast.decls.get(d).name().as_ident().is_some_and(|n| ast.symbols().as_str(n) == "Item")
+                    ast.decls
+                        .get(d)
+                        .name()
+                        .as_ident()
+                        .is_some_and(|n| ast.symbols().as_str(n) == "Item")
                 })
         })
         .expect("type use reached both directly and through two using-declarations")
@@ -58,7 +62,9 @@ fn key_chain(ast: &Ast, sm: &SourceManager, prefix: bool) -> Vec<Box<[u8]>> {
     assert!(direct.chain.is_empty());
     assert_eq!(direct.entity_key, forwarded.entity_key);
     assert_eq!(forwarded.chain.len(), 2);
-    std::iter::once(direct.entity_key.clone()).chain(forwarded.chain.iter().map(|s| s.key.clone())).collect()
+    std::iter::once(direct.entity_key.clone())
+        .chain(forwarded.chain.iter().map(|s| s.key.clone()))
+        .collect()
 }
 
 fn observe(compat: u8, args: &[&str], prefix: bool) -> (Vec<Box<[u8]>>, String) {
@@ -109,12 +115,11 @@ fn using_chains_survive_bmi_declaration_image_import() {
         &module,
         format!(
             "export module routes;\n{}\n{USE}",
-            FORWARDERS.replace("namespace ", "export namespace "),
+            FORWARDERS.replace("\nnamespace ", "\nexport namespace "),
         ),
     )
     .unwrap();
-    std::fs::write(&main, "import routes;\ninline int use(mixed::Item *) { return 0; }\n")
-        .unwrap();
+    std::fs::write(&main, "import routes;\ninline int use(mixed::Item *) { return 0; }\n").unwrap();
     let (module, pcm, main) =
         (module.to_str().unwrap(), pcm.to_str().unwrap(), main.to_str().unwrap());
     let imported = format!("-fmodule-file=routes={pcm}");

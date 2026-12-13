@@ -828,11 +828,30 @@ impl Ast {
     /// notifying `on_arrive(nominated, via)` upon entering each nominated
     /// namespace (before collecting local entries), reporting each contributed
     /// raw entry to `on_udir_hit(decl, nominated, via)`, and uniting the
-    /// results through [`Ast::filter_lookup`]. When `origins` is supplied,
-    /// it receives every visible raw origin of the winning declarations.
+    /// results through [`Ast::filter_lookup`].
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn walk_ns_qualified<E: LookupEdgeProvider>(
+        &self,
+        edges: &E,
+        ctx: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+        accept: &mut impl FnMut(DeclId) -> bool,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+        on_arrive: &mut impl FnMut(DeclId, DeclId),
+        on_udir_hit: &mut impl FnMut(DeclId, DeclId, DeclId),
+    ) -> FilteredLookup {
+        self.walk_ns_qualified_origins(
+            edges, ctx, name, kind, accept, visible, on_arrive, on_udir_hit, None,
+        )
+    }
+
+    /// [`Ast::walk_ns_qualified`] with an optional list of every visible raw
+    /// origin of the winning declarations, before entity coalescing.
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    pub fn walk_ns_qualified_origins<E: LookupEdgeProvider>(
         &self,
         edges: &E,
         ctx: DeclId,
@@ -1158,7 +1177,6 @@ impl Ast {
             &mut |raw| self.module_visible_redecl(raw, &vis),
             &mut |_, _| {},
             &mut |_, _, _| {},
-            None,
         );
         self.classify_ns_lookup(&filtered, kind)
     }

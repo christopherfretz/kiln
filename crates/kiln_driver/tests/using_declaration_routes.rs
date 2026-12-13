@@ -293,8 +293,11 @@ fn reports_all_winning_chains_independent_of_directive_order() {
                 outer::N own; all::N three;\n";
     std::fs::write(dir.join("defs.h"), defs).unwrap();
     for ns in ["mason", "legacy"] {
-        std::fs::write(dir.join(format!("{ns}.h")), format!("#include \"defs.h\"\n{}", directives(ns)))
-            .unwrap();
+        std::fs::write(
+            dir.join(format!("{ns}.h")),
+            format!("#include \"defs.h\"\n{}", directives(ns)),
+        )
+        .unwrap();
     }
     for compat in [19, 22] {
         let mut expected = None;
@@ -303,7 +306,12 @@ fn reports_all_winning_chains_independent_of_directive_order() {
                 let src = if headers {
                     format!("#include \"{first}.h\"\n#include \"{second}.h\"\n{uses}")
                 } else {
-                    format!("{}{}{}{uses}", defs.trim_start_matches("#pragma once\n"), directives(first), directives(second))
+                    format!(
+                        "{}{}{}{uses}",
+                        defs.trim_start_matches("#pragma once\n"),
+                        directives(first),
+                        directives(second)
+                    )
                 };
                 std::fs::write(&path, &src).unwrap();
                 parse(&path, compat, |fe| {

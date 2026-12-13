@@ -17586,13 +17586,17 @@ Scope: every `WrittenRef`, `SpecRef`, `SubstRef`, and existing
   nested-name-specifier or as the target of a using-directive or
   namespace-alias definition (WP-4163);
 - a resolved, unqualified non-function written name found through a
-  using-directive, including functional-cast types, type-valued qualifier
-  components, and unscoped enumerators (WP-4536);
+  using-directive or with a recorded using-shadow, including functional-cast
+  types, type-valued qualifier components, and unscoped enumerators
+  (WP-4536, WP-5214);
 - a namespace-qualified name, including intermediate qualifier components
   and the terminal name, also when a splice names the namespace
   ([namespace.qual]/2, WP-4142);
 - a class member name qualified by a type-valued specifier such as
   `decltype(e)::`, a type splice, or a pack-index-specifier (WP-4537);
+- a class-qualified expression, explicit member access, or specialized
+  lookup with a recorded using-shadow and an available naming class
+  (WP-5214);
 - a replayed enclosing-class binding on a member `Alias` or `DefaultArg`
   key (`SubstRef`), both for class-qualified bindings
   (`naming_class.is_some()`; WP-4657, WP-4659) and for unqualified
@@ -17662,7 +17666,7 @@ namespace or namespace-alias lookup in scope has a route set. Every
 unqualified expression reference to a namespace-scope anonymous-union member
 (including nested anonymous structs/unions inside one) has a route set.
 A resolved unqualified non-function written name reached through a directive
-gets its route set from the verified walk used for the first directive path.
+or with a recorded using-shadow gets its route set from the verified scope walk.
 Each route names the raw visible declaration and all steps along that path.
 If an ambiguous lookup recovered with one declaration, its route set is
 incomplete.
@@ -17682,8 +17686,8 @@ Other rows have no set. `route_state(id) -> RouteState`
 and the `Ast::token_less_route_state` forwarder) answers
 
 - `NotInScope`: no route set for a lookup outside the scope above,
-  such as a name qualified by an ordinary class name outside a replayed
-  member `Alias`/`DefaultArg` key, a non-call member access, or a
+  such as an ordinary class qualifier or explicit member access without
+  a recorded using-shadow outside a replayed member `Alias`/`DefaultArg` key, or a
   direct qualified enumeration-member enumerator lookup;
 - `Complete`: the set carries `ROUTES_COMPLETE` (C5); its routes are all
   of them (empty for a final unqualified member or built-in winner —
@@ -17765,6 +17769,8 @@ and `RouteKind` is:
   under [namespace.qual]/2;
 - `Member { class: DeclId }` for class member lookup
   ([class.member.lookup]): through a type-valued specifier (WP-4537),
+  through a class qualifier or explicit member access with a recorded
+  using-shadow and an available naming class (WP-5214),
   through a replayed enclosing-class qualified member lookup on a member
   `Alias`/`DefaultArg` key (WP-4657, WP-4659), or through an unqualified
   lookup resolved via an enclosing class's dependent `using`-declaration
@@ -18061,7 +18067,8 @@ PCH/BMI round-trip tests in `written_refs.rs`
 (`found_decl_redecl_round_trips_through_pch_and_module_image`).
 
 - **C1:** a complete set for qualified namespace lookup, class lookup
-  through a type-valued specifier, unqualified lookup of a namespace or
+  through a type-valued specifier or a using-shadow, unqualified lookup of a
+  namespace or
   alias, or a replayed enclosing-class binding on a member `Alias` or
   `DefaultArg` key—both class-qualified member replays (WP-4657, WP-4659)
   and unqualified lookups through an enclosing specialization's
@@ -18069,9 +18076,9 @@ PCH/BMI round-trip tests in `written_refs.rs`
   `using`-declaration sets, variables, enumerators, types, and
   templates)—is non-empty when lookup found a declaration, and empty for a
   miss. A complete non-function route set for an unqualified name reached
-  through a directive includes at least one ordinary route through such a
-  directive. Unqualified uses of namespace-scope anonymous-union members
-  also have non-empty complete sets. For a failed unqualified/ADL call,
+  through a using-directive or a using-declaration includes at least one
+  ordinary route through an introduction. Unqualified uses of namespace-scope
+  anonymous-union members also have non-empty complete sets. For a failed unqualified/ADL call,
   operator, or literal operator lookup (`REF_UNRESOLVED`, WP-4730), a
   complete route set lists every distinct ordinary and ADL route to the
   non-member candidates lookup found (even when none were viable), and is
