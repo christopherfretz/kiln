@@ -802,3 +802,112 @@ fn friend_class_template_head_requires_has_zero_orphans() {
         orphans.iter().map(|&e| (e.raw(), ast.exprs.get(e).kind())).collect::<Vec<_>>()
     );
 }
+
+const CONSTRAINED_FRIEND_ORPHAN_CASES: &[(&str, &str)] = &[
+    (
+        "constrained_then_unconstrained_unqual",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <class U> int f(U);
+           template <C U> int f(U);
+           template <class T> struct S {
+             template <C U> friend int f(U);
+             template <class U> friend int f(U);
+           };
+           S<int> s1;
+         }",
+    ),
+    (
+        "constrained_then_unconstrained_qual",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <class U> int f(U);
+           template <C U> int f(U);
+           template <class T> struct S {
+             template <C U> friend int n::f(U);
+             template <class U> friend int ::n::f(U);
+           };
+           S<int> s1;
+           S<char> s2;
+         }",
+    ),
+    (
+        "mixed_overload_set_two_insts",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           int f(int);
+           template <class U> int f(U);
+           template <C U> int f(U);
+           template <class U> int f(U) requires (sizeof(U) > 2);
+           template <class T> struct S {
+             template <C U> friend int f(U);
+             template <class U> friend int f(U);
+             template <class U> friend int n::f(U) requires (sizeof(U) > 2);
+           };
+           S<int> s1;
+           S<char> s2;
+         }",
+    ),
+    (
+        "enclosing_static_constexpr_decl",
+        "namespace n {
+           template <class U> requires requires(U a, U b) { a + b; } int f(U);
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && requires(U a, U b) { a + b; }) friend int f(U);
+           };
+           S<int> s1;
+         }",
+    ),
+    (
+        "enclosing_static_constexpr_def",
+        "namespace n {
+           template <class U> requires requires(U a, U b) { a + b; } int f(U);
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && requires(U a, U b) { a + b; })
+             friend int f(U) { return 0; }
+           };
+           S<int> s1;
+         }",
+    ),
+    (
+        "nested_ttp_head_requires_and_concept",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <template <class W> requires C<W> class TT> int f();
+           template <template <C W> class TT> int g();
+           template <class T> struct S {
+             template <template <class W> requires C<W> class TT> friend int f();
+             template <template <class W> requires C<W> class TT> friend int n::f();
+             template <template <C W> class TT> friend int ::n::g();
+           };
+           S<int> s1;
+           S<double> s2;
+         }",
+    ),
+];
+
+/// WP-5193: mixed constrained and unconstrained friend function templates in an
+/// overload set (across unqualified, `n::`, and `::n::` spellings) and friend
+/// constraints naming an enclosing static constexpr member (declaration and
+/// definition forms) must leave zero orphaned expressions.
+#[test]
+fn constrained_friend_overloads_and_enclosing_member_have_zero_orphans() {
+    for compat in [19, 22] {
+        for &(label, src) in CONSTRAINED_FRIEND_ORPHAN_CASES {
+            let opts =
+                ParseOptions { std: Std::Cxx20, clang_compat: compat, ..ParseOptions::default() };
+            let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+            assert!(!has_error, "compat {compat} {label}: unexpected errors: {diags:?}");
+            let orphans = ast.unreachable_exprs();
+            assert!(
+                orphans.is_empty(),
+                "compat {compat} {label}: found {} orphaned expr(s) out of {}: {:?}",
+                orphans.len(),
+                ast.exprs.len(),
+                orphans.iter().map(|&e| (e.raw(), ast.exprs.get(e).kind())).collect::<Vec<_>>()
+            );
+        }
+    }
+}

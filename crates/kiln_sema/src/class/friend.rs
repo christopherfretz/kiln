@@ -290,6 +290,52 @@ impl Sema<'_, '_> {
     /// misses these and wrongly treats them as non-enclosing): outer
     /// `sizeof...(Ts)`, outer template template parameters, and
     /// compound-requirement type-constraints naming enclosing parameters.
+    /// True if `list` or any nested template template parameter head inside
+    /// `list` carries a `requires`-clause or constrained template parameter
+    /// (WP-5193).
+    pub(crate) fn param_list_has_constraints(&self, list: TemplateParamListId, depth: u32) -> bool {
+        if depth > 64 {
+            return false;
+        }
+        let l = *self.ast.templates.param_list(list);
+        if l.requires.is_some() {
+            return true;
+        }
+        self.ast.lists.iter::<DeclId>(l.params).any(|p| {
+            self.ast.template_parm(p).is_some_and(|i| {
+                i.constraint.is_some()
+                    || i.params
+                        .is_some_and(|inner| self.param_list_has_constraints(inner, depth + 1))
+            })
+        })
+    }
+
+    /// Collects every constraint expression in `list` and its nested template
+    /// template parameter heads (WP-5193).
+    pub(crate) fn collect_param_list_constraints(
+        &self,
+        list: TemplateParamListId,
+        out: &mut Vec<kiln_ast::ExprId>,
+        depth: u32,
+    ) {
+        if depth > 64 {
+            return;
+        }
+        let l = *self.ast.templates.param_list(list);
+        for p in self.ast.lists.iter::<DeclId>(l.params) {
+            if let Some(i) = self.ast.template_parm(p) {
+                out.extend(i.constraint);
+                if let Some(inner) = i.params {
+                    self.collect_param_list_constraints(inner, out, depth + 1);
+                }
+            }
+        }
+        out.extend(l.requires);
+    }
+
+    /// True if the constraints of a template head (and optional trailing
+    /// requires-clause) name any enclosing template parameter or enclosing
+    /// class; recurses into nested template template parameter heads (WP-5193).
     pub(crate) fn constraints_name_enclosing(
         &self,
         list: TemplateParamListId,
@@ -300,13 +346,8 @@ impl Sema<'_, '_> {
         if l.depth == 0 {
             return false;
         }
-        let mut cs: Vec<kiln_ast::ExprId> = self
-            .ast
-            .lists
-            .iter::<DeclId>(l.params)
-            .filter_map(|p| self.ast.template_parm(p).and_then(|i| i.constraint))
-            .collect();
-        cs.extend(l.requires);
+        let mut cs = Vec::new();
+        self.collect_param_list_constraints(list, &mut cs, 0);
         cs.extend(trailing);
         cs.retain(|&c| !self.is_err_expr(c));
         if cs.is_empty() {
@@ -330,37 +371,124 @@ impl Sema<'_, '_> {
         cs.iter().any(|&c| self.expr_names_enclosing(c, max_depth, &enclosing_records, 0))
     }
 
-    /// True if `self.pending_friend_cmp` has constraints that pure depth
-    /// shifting cannot compare against a shallower candidate (WP-5193):
-    /// a trailing requires-clause whose function parameters depend on an
-    /// enclosing template, or a constraint referencing a declaration owned by
-    /// an enclosing templated class.
-    pub(crate) fn pending_friend_cmp_needs_subst(&self) -> bool {
-        let Some(pending) = &self.pending_friend_cmp else { return false };
-        let max_depth = u32::from(pending.old_depth);
-        if max_depth == 0 {
-            return false;
+    /// Collects all constraint expressions held by `self.pending_friend_cmp`
+    /// (including nested template template parameter heads).
+    pub(crate) fn collect_pending_friend_constraints(&self) -> Vec<kiln_ast::ExprId> {
+        let Some(pending) = &self.pending_friend_cmp else { return Vec::new() };
+        let mut cs = Vec::new();
+        for &p in &pending.old_params {
+            if let Some(i) = self.ast.template_parm(p) {
+                cs.extend(i.constraint);
+                if let Some(inner) = i.params {
+                    self.collect_param_list_constraints(inner, &mut cs, 0);
+                }
+            }
         }
-        let trailing = self.ast.templates.trailing_requires.get(pending.pattern).copied();
-        if trailing.is_some()
-            && let Some(fd) = self.ast.decls.function(pending.pattern)
-            && self.ast.lists.iter::<DeclId>(fd.params).any(|p| {
-                self.ast
-                    .decls
-                    .get(p)
-                    .ty()
-                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, &[], 0))
-            })
-        {
-            return true;
+        cs.extend(pending.req);
+        cs.extend(self.ast.templates.trailing_requires.get(pending.pattern).copied());
+        cs
+    }
+
+    fn find_inst_member(&self, inst_cls: DeclId, pat_decl: DeclId) -> Option<DeclId> {
+        let first_inst = self.ast.first(inst_cls);
+        let first_pat = self.ast.first(pat_decl);
+        let t = &self.ast.templates;
+        t.find_member(inst_cls, pat_decl)
+            .or_else(|| t.find_member(first_inst, pat_decl))
+            .or_else(|| t.find_member(inst_cls, first_pat))
+            .or_else(|| t.find_member(first_inst, first_pat))
+    }
+
+    fn push_decl_remap(
+        &self,
+        d: DeclId,
+        pairs: &[(DeclId, DeclId)],
+        out: &mut Vec<(DeclId, DeclId)>,
+    ) {
+        let first_d = self.ast.first(d);
+        if out.iter().any(|&(k, _)| k == first_d) {
+            return;
         }
-        let mut stack: Vec<kiln_ast::ExprId> = pending
-            .old_params
-            .iter()
-            .filter_map(|&p| self.ast.template_parm(p).and_then(|i| i.constraint))
-            .collect();
-        stack.extend(pending.req);
-        stack.extend(trailing);
+        let d_ctx = self.ast.decls.get(d).ctx().map(|c| self.ast.first(c));
+        for &(pat_cls, inst_cls) in pairs {
+            let pat_first = self.ast.first(pat_cls);
+            if first_d == pat_first {
+                out.push((first_d, self.ast.first(inst_cls)));
+                return;
+            }
+            if d_ctx == Some(pat_first)
+                && let Some(inst_m) = self.find_inst_member(inst_cls, d)
+            {
+                out.push((first_d, self.ast.first(inst_m)));
+                return;
+            }
+        }
+    }
+
+    /// Builds a read-only `(pattern_decl, inst_decl)` remap table for
+    /// enclosing-class members referenced in `roots` using context `pairs`
+    /// (`(pattern_class, inst_class)`), allocating no AST nodes (WP-5193).
+    pub(crate) fn collect_enclosing_decl_remap(
+        &self,
+        pairs: &[(DeclId, DeclId)],
+        roots: &[kiln_ast::ExprId],
+    ) -> Vec<(DeclId, DeclId)> {
+        if pairs.is_empty() || roots.is_empty() {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let mut stack = roots.to_vec();
+        let mut kids = Vec::new();
+        while let Some(e) = stack.pop() {
+            let n = self.ast.exprs.get(e);
+            match n.kind() {
+                kiln_ast::expr::ExprKind::DeclRefExpr | kiln_ast::expr::ExprKind::MemberExpr => {
+                    self.push_decl_remap(self.ast.exprs.decl(e), pairs, &mut out);
+                }
+                kiln_ast::expr::ExprKind::RequiresExpr => {
+                    if let Some(r) = self.ast.requires_of(e) {
+                        for req in self.ast.templates.requirements(r) {
+                            match *req {
+                                kiln_ast::templates::Requirement::Simple(s)
+                                | kiln_ast::templates::Requirement::Nested(s) => stack.push(s),
+                                kiln_ast::templates::Requirement::Compound {
+                                    expr,
+                                    constraint,
+                                    ..
+                                } => {
+                                    stack.push(expr);
+                                    stack.extend(constraint);
+                                }
+                                kiln_ast::templates::Requirement::Type(ty, _) => {
+                                    if let Some(d) = self.ast.types.as_record(ty) {
+                                        self.push_decl_remap(d, pairs, &mut out);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if let Some(d) = self.ast.types.as_record(n.ty()) {
+                self.push_decl_remap(d, pairs, &mut out);
+            }
+            kids.clear();
+            self.ast.exprs.children_into(e, &self.ast.lists, &mut kids);
+            stack.extend(kids.iter().copied());
+        }
+        out
+    }
+
+    /// True if `roots` contains a reference to a member of an enclosing
+    /// templated class that is not already resolved by `mapped` (such as an
+    /// `UnresolvedLookupExpr` overloaded member name; WP-5193).
+    pub(crate) fn exprs_have_unmapped_enclosing_ref(
+        &self,
+        roots: &[kiln_ast::ExprId],
+        mapped: &[(DeclId, DeclId)],
+    ) -> bool {
+        let mut stack = roots.to_vec();
         let mut kids = Vec::new();
         while let Some(e) = stack.pop() {
             let n = self.ast.exprs.get(e);
@@ -375,7 +503,10 @@ impl Sema<'_, '_> {
                             | DeclKind::TemplateTemplateParm
                     ) && self.in_templated_class(self.ast.decls.get(d).ctx())
                     {
-                        return true;
+                        let first_d = self.ast.first(d);
+                        if !mapped.iter().any(|&(k, _)| k == d || k == first_d) {
+                            return true;
+                        }
                     }
                 }
                 kiln_ast::expr::ExprKind::UnresolvedLookupExpr => {
@@ -414,6 +545,37 @@ impl Sema<'_, '_> {
             stack.extend(kids.iter().copied());
         }
         false
+    }
+
+    /// True if `self.pending_friend_cmp` still needs AST substitution because
+    /// read-only depth shift + `decl_map` / `parm_remap` cannot represent all
+    /// of its enclosing references (WP-5193).
+    pub(crate) fn pending_friend_cmp_needs_subst(
+        &self,
+        decl_map: &[(DeclId, DeclId)],
+        has_parm_remap: bool,
+    ) -> bool {
+        let Some(pending) = &self.pending_friend_cmp else { return false };
+        let max_depth = u32::from(pending.old_depth);
+        if max_depth == 0 {
+            return false;
+        }
+        let trailing = self.ast.templates.trailing_requires.get(pending.pattern).copied();
+        if !has_parm_remap
+            && trailing.is_some()
+            && let Some(fd) = self.ast.decls.function(pending.pattern)
+            && self.ast.lists.iter::<DeclId>(fd.params).any(|p| {
+                self.ast
+                    .decls
+                    .get(p)
+                    .ty()
+                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, &[], 0))
+            })
+        {
+            return true;
+        }
+        let roots = self.collect_pending_friend_constraints();
+        self.exprs_have_unmapped_enclosing_ref(&roots, decl_map)
     }
 
     /// Whether the template head of `t`, a friend template of a templated
@@ -2147,16 +2309,28 @@ impl Sema<'_, '_> {
                 (Some(own), Some(pty)) if self.same_ignoring_exc_spec(pty, ty) => {
                     if self.heads_equivalent(own, head) {
                         true
-                    } else if let Some(old_depth) =
-                        self.pending_friend_cmp.as_ref().map(|p| p.old_depth)
+                    } else if self.heads_same_constraint_slots(own, head)
+                        && let Some(old_depth) =
+                            self.pending_friend_cmp.as_ref().map(|p| p.old_depth)
                     {
                         let target_depth = self.ast.templates.param_list(own).depth;
                         let shift = kiln_ast::types::DepthShift::new(target_depth, old_depth);
-                        if shift.is_active()
-                            && self.heads_equivalent_constraints_shifted(own, head, shift)
+                        let roots = self.collect_pending_friend_constraints();
+                        let decl_map = self
+                            .pending_friend_cmp
+                            .as_ref()
+                            .map(|p| self.collect_enclosing_decl_remap(&p.pairs, &roots))
+                            .unwrap_or_default();
+                        let remap = kiln_ast::types::ProfileRemap { decls: &decl_map, parms: &[] };
+                        if (shift.is_active() || !remap.is_empty())
+                            && self.heads_equivalent_constraints_shifted_remapped(
+                                own, head, shift, remap,
+                            )
                         {
                             true
-                        } else if self.pending_friend_cmp_needs_subst() {
+                        } else if self.pending_friend_cmp_needs_subst(&decl_map, false)
+                            && self.constraints_shape_compatible(Some(own), None, Some(head), None)
+                        {
                             self.ensure_friend_cmp_constraints();
                             self.heads_equivalent(own, head)
                         } else {

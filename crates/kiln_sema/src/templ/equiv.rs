@@ -61,13 +61,25 @@ impl Sema<'_, '_> {
         b: ExprId,
         shift: kiln_ast::types::DepthShift,
     ) -> bool {
-        if !shift.is_active() {
+        self.exprs_equivalent_shifted_remapped(a, b, shift, kiln_ast::types::ProfileRemap::NONE)
+    }
+
+    /// Shifted [`Self::exprs_equivalent`] with a read-only
+    /// [`kiln_ast::types::ProfileRemap`] applied to `b` (WP-5193).
+    pub(crate) fn exprs_equivalent_shifted_remapped(
+        &self,
+        a: ExprId,
+        b: ExprId,
+        shift: kiln_ast::types::DepthShift,
+        remap: kiln_ast::types::ProfileRemap<'_>,
+    ) -> bool {
+        if !shift.is_active() && remap.is_empty() {
             return self.exprs_equivalent(a, b);
         }
         let m = &self.friend_cmp_constraints;
         let a = if m.is_empty() { a } else { m.get(&a).copied().unwrap_or(a) };
         let mut s = self.equiv_scratch.take();
-        let r = self.ast.exprs_equivalent_shifted_in(a, b, shift, &mut s);
+        let r = self.ast.exprs_equivalent_shifted_remapped_in(a, b, shift, remap, &mut s);
         self.equiv_scratch.replace(s);
         r
     }
@@ -79,9 +91,20 @@ impl Sema<'_, '_> {
         b: Option<ExprId>,
         shift: kiln_ast::types::DepthShift,
     ) -> bool {
+        self.opt_exprs_equivalent_shifted_remapped(a, b, shift, kiln_ast::types::ProfileRemap::NONE)
+    }
+
+    /// [`Self::exprs_equivalent_shifted_remapped`] over optional expressions.
+    pub(crate) fn opt_exprs_equivalent_shifted_remapped(
+        &self,
+        a: Option<ExprId>,
+        b: Option<ExprId>,
+        shift: kiln_ast::types::DepthShift,
+        remap: kiln_ast::types::ProfileRemap<'_>,
+    ) -> bool {
         match (a, b) {
             (None, None) => true,
-            (Some(a), Some(b)) => self.exprs_equivalent_shifted(a, b, shift),
+            (Some(a), Some(b)) => self.exprs_equivalent_shifted_remapped(a, b, shift, remap),
             _ => false,
         }
     }

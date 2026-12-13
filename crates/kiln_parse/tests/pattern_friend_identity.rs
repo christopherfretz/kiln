@@ -1742,3 +1742,154 @@ namespace n {
         }
     }
 }
+
+/// `[temp.friend]/1`, `[dcl.meaning]/1` (WP-5193): friend function templates
+/// whose nested template template parameter head carries a `requires`-clause or
+/// constrained template parameter must link pattern and every specialization
+/// identically across unqualified, `n::`-qualified, and `::n::`-qualified
+/// spellings (0, 1, and 2 instantiations) with zero orphaned expressions.
+#[test]
+fn nested_ttp_head_constraint_friend_parity() {
+    let heads = [
+        ("ttp_requires", "template <template <class W> requires C<W> class TT>"),
+        ("ttp_concept", "template <template <C W> class TT>"),
+    ];
+    let spellings = [("unqual", "f()"), ("n_qual", "n::f()"), ("global_qual", "::n::f()")];
+    let insts = [
+        ("inst0", "", 0usize),
+        ("inst1", "S<int> s1;", 1),
+        ("inst2", "S<int> s1; S<double> s2;", 2),
+    ];
+    for compat in [19, 22] {
+        for (head_label, head) in heads {
+            for (inst_label, inst_tail, expected_inst) in insts {
+                for (spell_label, call) in spellings {
+                    let src = format!(
+                        "template <class X> concept C = sizeof(X) > 1;\n\
+                         namespace n {{\n\
+                           {head} int f();\n\
+                           template <class T> struct S {{\n\
+                             {head} friend int {call};\n\
+                           }};\n\
+                           {inst_tail}\n\
+                         }}\n"
+                    );
+                    let u = unit(&src, compat);
+                    let ctx = format!("compat {compat} {head_label} {inst_label} {spell_label}");
+                    assert!(
+                        u.ast.unreachable_exprs().is_empty(),
+                        "{ctx}: orphans: {:?}",
+                        u.ast.unreachable_exprs()
+                    );
+                    assert_eq!(keys(&u, "f").len(), 1, "{ctx}: {:?}", decls_named(&u, "f"));
+                    let ns_f = u
+                        .ast
+                        .decls
+                        .ids()
+                        .find(|&d| {
+                            u.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                                && written(&u.ast, d)
+                                && !in_pattern(&u, d)
+                                && name_of(&u.ast, d) == "f"
+                        })
+                        .unwrap_or_else(|| panic!("{ctx}: missing namespace f"));
+                    let (mut pat_seen, mut inst_seen) = (0, 0);
+                    for fd in
+                        u.ast.decls.ids().filter(|&d| u.ast.decls.get(d).kind() == DeclKind::Friend)
+                    {
+                        let FriendTarget::Decl(t) = u.ast.decls.friend_target(fd) else {
+                            panic!("{ctx}: expected FriendTarget::Decl");
+                        };
+                        assert_eq!(u.ast.first(t), ns_f, "{ctx}: first");
+                        assert_eq!(u.ast.entity_key(t), ns_f, "{ctx}: entity_key");
+                        assert_eq!(
+                            u.ast.friend_entity(fd),
+                            FriendEntity::Redeclares(ns_f),
+                            "{ctx}: friend_entity"
+                        );
+                        if written(&u.ast, fd) {
+                            assert!(u.ast.is_pattern_friend_link(t), "{ctx}: pattern link");
+                            pat_seen += 1;
+                        } else {
+                            inst_seen += 1;
+                        }
+                    }
+                    assert_eq!((pat_seen, inst_seen), (1, expected_inst), "{ctx}");
+                }
+            }
+        }
+    }
+}
+
+/// `[temp.friend]/1`, `[temp.friend]/4`, `[dcl.meaning]/1` (WP-5193):
+/// dependent non-template friend functions (`friend int g(T);`, `n::g(T)`,
+/// `::n::g(T)`) must all answer `FriendEntity::NamedPerSpecialization(None)` on
+/// the pattern and `FriendEntity::Redeclares` on each specialization across 0,
+/// 1, and 2 instantiations.
+#[test]
+fn dependent_non_template_friend_spelling_parity() {
+    let spellings = [("unqual", "g(T)"), ("n_qual", "n::g(T)"), ("global_qual", "::n::g(T)")];
+    let insts = [
+        ("inst0", "", 0usize),
+        ("inst1", "S<int> s1;", 1),
+        ("inst2", "S<int> s1; S<double> s2;", 2),
+    ];
+    for compat in [19, 22] {
+        for (inst_label, inst_tail, expected_inst) in insts {
+            for (spell_label, call) in spellings {
+                let src = format!(
+                    "namespace n {{\n\
+                       int g(int);\n\
+                       int g(double);\n\
+                       template <class T> struct S {{\n\
+                         friend int {call};\n\
+                       }};\n\
+                       {inst_tail}\n\
+                     }}\n"
+                );
+                let u = unit(&src, compat);
+                let ctx = format!("compat {compat} {inst_label} {spell_label}");
+                let ns_gs: Vec<DeclId> = u
+                    .ast
+                    .decls
+                    .ids()
+                    .filter(|&d| {
+                        u.ast.decls.get(d).kind() == DeclKind::Function
+                            && u.ast.decls.get(d).misc().friend() == FriendKind::None
+                            && written(&u.ast, d)
+                            && name_of(&u.ast, d) == "g"
+                    })
+                    .collect();
+                assert_eq!(ns_gs.len(), 2, "{ctx}");
+                let (mut pat_seen, mut inst_targets) = (0, Vec::new());
+                for fd in
+                    u.ast.decls.ids().filter(|&d| u.ast.decls.get(d).kind() == DeclKind::Friend)
+                {
+                    let FriendTarget::Decl(t) = u.ast.decls.friend_target(fd) else {
+                        panic!("{ctx}: expected FriendTarget::Decl");
+                    };
+                    if written(&u.ast, fd) {
+                        assert_eq!(u.ast.first(t), t, "{ctx}: pattern first");
+                        assert_eq!(u.ast.entity_key(t), t, "{ctx}: pattern key");
+                        assert_eq!(
+                            u.ast.friend_entity(fd),
+                            FriendEntity::NamedPerSpecialization(None),
+                            "{ctx}: pattern friend_entity"
+                        );
+                        pat_seen += 1;
+                    } else {
+                        let FriendEntity::Redeclares(target) = u.ast.friend_entity(fd) else {
+                            panic!(
+                                "{ctx}: inst expected Redeclares, got {:?}",
+                                u.ast.friend_entity(fd)
+                            );
+                        };
+                        inst_targets.push(target);
+                    }
+                }
+                assert_eq!(pat_seen, 1, "{ctx}");
+                assert_eq!(inst_targets, ns_gs[..expected_inst], "{ctx}");
+            }
+        }
+    }
+}

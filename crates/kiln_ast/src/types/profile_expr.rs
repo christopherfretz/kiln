@@ -136,11 +136,38 @@ pub(crate) enum Work {
     TemplateName(TemplateNameId),
 }
 
+/// Optional read-only remapping overlay applied during shifted equivalence
+/// comparison ([`Ast::exprs_equivalent_shifted_remapped_in`]; WP-5193):
+/// - `decls`: maps pattern declarations (e.g. an enclosing class template's
+///   member `S<T>::ok`) to their instantiated counterparts (`S<int>::ok`).
+/// - `parms`: maps pattern function parameters (`ParmVar`) to their
+///   already-substituted types.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct ProfileRemap<'a> {
+    /// `(pattern_decl, instantiated_decl)` pairs.
+    pub decls: &'a [(DeclId, DeclId)],
+    /// `(pattern_parm_var, substituted_type)` pairs.
+    pub parms: &'a [(DeclId, QualType)],
+}
+
+impl ProfileRemap<'_> {
+    /// Empty remapping (no substitutions).
+    pub const NONE: ProfileRemap<'static> = ProfileRemap { decls: &[], parms: &[] };
+
+    /// True if no declaration or parameter remappings are present.
+    #[inline]
+    pub const fn is_empty(&self) -> bool {
+        self.decls.is_empty() && self.parms.is_empty()
+    }
+}
+
 /// Mutable buffers and mode for one profile walk.
 struct ProfileWalk<'a> {
     out: &'a mut Vec<u32>,
     stack: &'a mut Vec<Work>,
     mode: Option<DepthShift>,
+    remap: ProfileRemap<'a>,
+    remap_decls_active: bool,
     failed: bool,
 }
 
@@ -327,15 +354,43 @@ impl Ast {
         shift: DepthShift,
         s: &mut EquivScratch,
     ) -> bool {
-        if !shift.is_active() {
+        self.exprs_equivalent_shifted_remapped_in(a, b, shift, ProfileRemap::NONE, s)
+    }
+
+    /// [`Self::exprs_equivalent_shifted_in`] with an additional read-only
+    /// [`ProfileRemap`] applied to `b` (WP-5193). Allocates no AST nodes.
+    pub fn exprs_equivalent_shifted_remapped_in(
+        &self,
+        a: ExprId,
+        b: ExprId,
+        shift: DepthShift,
+        remap: ProfileRemap<'_>,
+        s: &mut EquivScratch,
+    ) -> bool {
+        if !shift.is_active() && remap.is_empty() {
             return self.exprs_equivalent_in(a, b, s);
         }
+        let decls_active = !remap.decls.is_empty();
         s.a.clear();
         s.b.clear();
-        if !self.profile_walk_mode(Work::Expr(a), Some(DepthShift::NONE), &mut s.a, &mut s.stack) {
+        if !self.profile_walk_mode(
+            Work::Expr(a),
+            Some(DepthShift::NONE),
+            ProfileRemap::NONE,
+            decls_active,
+            &mut s.a,
+            &mut s.stack,
+        ) {
             return false;
         }
-        if !self.profile_walk_mode(Work::Expr(b), Some(shift), &mut s.b, &mut s.stack) {
+        if !self.profile_walk_mode(
+            Work::Expr(b),
+            Some(shift),
+            remap,
+            decls_active,
+            &mut s.b,
+            &mut s.stack,
+        ) {
             return false;
         }
         s.a == s.b
@@ -360,29 +415,46 @@ impl Ast {
         }
         s.a.clear();
         s.b.clear();
-        if !self.profile_walk_mode(Work::Type(a), Some(DepthShift::NONE), &mut s.a, &mut s.stack) {
+        if !self.profile_walk_mode(
+            Work::Type(a),
+            Some(DepthShift::NONE),
+            ProfileRemap::NONE,
+            false,
+            &mut s.a,
+            &mut s.stack,
+        ) {
             return false;
         }
-        if !self.profile_walk_mode(Work::Type(b), Some(shift), &mut s.b, &mut s.stack) {
+        if !self.profile_walk_mode(
+            Work::Type(b),
+            Some(shift),
+            ProfileRemap::NONE,
+            false,
+            &mut s.b,
+            &mut s.stack,
+        ) {
             return false;
         }
         s.a == s.b
     }
 
     fn profile_walk(&self, root: ExprId, out: &mut Vec<u32>, stack: &mut Vec<Work>) {
-        let _ = self.profile_walk_mode(Work::Expr(root), None, out, stack);
+        let _ =
+            self.profile_walk_mode(Work::Expr(root), None, ProfileRemap::NONE, false, out, stack);
     }
 
     fn profile_walk_mode(
         &self,
         root: Work,
         mode: Option<DepthShift>,
+        remap: ProfileRemap<'_>,
+        remap_decls_active: bool,
         out: &mut Vec<u32>,
         stack: &mut Vec<Work>,
     ) -> bool {
         stack.clear();
         stack.push(root);
-        let mut w = ProfileWalk { out, stack, mode, failed: false };
+        let mut w = ProfileWalk { out, stack, mode, remap, remap_decls_active, failed: false };
         while let Some(item) = w.stack.pop() {
             if w.failed {
                 return false;
@@ -398,6 +470,18 @@ impl Ast {
             }
         }
         !w.failed
+    }
+
+    fn map_decl(&self, d: DeclId, w: &ProfileWalk<'_>) -> DeclId {
+        let first = self.first(d);
+        if w.remap.decls.is_empty() {
+            return first;
+        }
+        w.remap
+            .decls
+            .iter()
+            .find(|&&(k, _)| k == d || k == first)
+            .map_or(first, |&(_, v)| self.first(v))
     }
 
     fn canon_word(&self, q: QualType) -> u32 {
@@ -458,7 +542,9 @@ impl Ast {
     fn profile_type_shifted(&self, q: QualType, w: &mut ProfileWalk<'_>) {
         let shift = w.mode.unwrap_or(DepthShift::NONE);
         let c = self.types.canonical(q);
-        if !self.types.qflags(c).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+        if !w.remap_decls_active
+            && !self.types.qflags(c).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
             w.out.extend([0, c.raw()]);
             return;
         }
@@ -655,9 +741,9 @@ impl Ast {
                 w.out.extend([29, self.first(associated).raw(), index]);
                 w.stack.push(Work::Args(Some(pack)));
             }
-            TypeView::Record(d) => w.out.extend([30, self.first(d).raw()]),
-            TypeView::Enum(d) => w.out.extend([31, self.first(d).raw()]),
-            TypeView::UnresolvedUsing(d) => w.out.extend([32, self.first(d).raw()]),
+            TypeView::Record(d) => w.out.extend([30, self.map_decl(d, w).raw()]),
+            TypeView::Enum(d) => w.out.extend([31, self.map_decl(d, w).raw()]),
+            TypeView::UnresolvedUsing(d) => w.out.extend([32, self.map_decl(d, w).raw()]),
             TypeView::BitInt { signed, width, .. } => {
                 w.out.extend([33, u32::from(signed), width]);
             }
@@ -688,7 +774,8 @@ impl Ast {
         };
         let canon = self.types.canonical_args(l);
         let args = self.types.args(canon);
-        if !self.types.arg_list_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        if !w.remap_decls_active
+            && !self.types.arg_list_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
             && !args.iter().any(|a| matches!(a.view(), ArgView::Expr { profile: None, .. }))
         {
             w.out.extend([0, canon.raw()]);
@@ -731,7 +818,9 @@ impl Ast {
             return;
         };
         let canon = self.types.canonical_nns(n);
-        if !self.types.nns_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+        if !w.remap_decls_active
+            && !self.types.nns_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
             w.out.extend([0, canon.raw()]);
             return;
         }
@@ -761,13 +850,15 @@ impl Ast {
     fn profile_tname_shifted(&self, tn: TemplateNameId, w: &mut ProfileWalk<'_>) {
         let shift = w.mode.unwrap_or(DepthShift::NONE);
         let canon = self.types.canonical_template_name(tn);
-        if !self.types.template_name_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION) {
+        if !w.remap_decls_active
+            && !self.types.template_name_flags(canon).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
+        {
             w.out.extend([0, canon.raw()]);
             return;
         }
         let mark = w.stack.len();
         match self.types.template_name_view(canon) {
-            TemplateName::Template(d) => w.out.extend([1, self.first(d).raw()]),
+            TemplateName::Template(d) => w.out.extend([1, self.map_decl(d, w).raw()]),
             TemplateName::Qualified { underlying, .. } | TemplateName::Using { underlying, .. } => {
                 w.stack.push(Work::TemplateName(underlying));
             }
@@ -832,7 +923,7 @@ impl Ast {
                 TypeView::Using { underlying, .. } => cur = underlying,
                 TypeView::Paren(inner) => cur = inner,
                 TypeView::Typedef { decl, .. } => {
-                    w.out.extend([1, self.first(decl).raw()]);
+                    w.out.extend([1, self.map_decl(decl, w).raw()]);
                     return;
                 }
                 TypeView::TemplateSpecialization { name, args, alias: true, .. } => {
@@ -905,10 +996,17 @@ impl Ast {
                     | (u32::from(in_requires) << 17)
                     | (depth << 18);
                 w.out.extend([D_PARM, pos]);
-                self.emit_opt_type(node.ty(), w);
+                let parm_ty = w
+                    .remap
+                    .parms
+                    .iter()
+                    .find(|&&(p, _)| p == d)
+                    .map(|&(_, ty)| ty)
+                    .or_else(|| node.ty());
+                self.emit_opt_type(parm_ty, w);
             }
             DeclKind::ContractResultName => w.out.push(D_RESULT_NAME),
-            _ => w.out.extend([D_DECL, self.first(d).raw()]),
+            _ => w.out.extend([D_DECL, self.map_decl(d, w).raw()]),
         }
     }
 

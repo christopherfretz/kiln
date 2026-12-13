@@ -4566,9 +4566,11 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     parameters, so that it names an entity only in each specialization,
     whose instantiated friend answers `Redeclares` ([temp.friend]/1): a
     qualified friend with a dependent qualifier (`friend void W<T>::f();`,
-    no candidate), a dependent function template specialization
-    (`friend void h<>(T);`, the template its lookup found) or a special
-    member of a dependent class (`friend Z<T>::Z();`, `friend M::M(T);`,
+    no candidate), a dependent non-template friend function (`friend int g(T);`,
+    `friend int n::g(T);`, `friend int ::n::g(T);`, matching across unqualified
+    and qualified spellings; WP-5193), a dependent function template
+    specialization (`friend void h<>(T);`, the template its lookup found) or a
+    special member of a dependent class (`friend Z<T>::Z();`, `friend M::M(T);`,
     the class template pattern's member); `Type` only for a friend that
     names a type and declares nothing (`friend T;`, `friend class ns::C;`).
     A PCH snapshot carries the links with the arena (and sema's table of

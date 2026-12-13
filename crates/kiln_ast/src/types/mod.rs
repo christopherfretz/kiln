@@ -38,7 +38,7 @@ mod query_tests;
 mod snap;
 mod written_exprs;
 pub use intern::take_rebuild_time;
-pub use profile_expr::{DepthShift, EquivScratch};
+pub use profile_expr::{DepthShift, EquivScratch, ProfileRemap};
 
 pub use args::{ArgKind, ArgView, TemplateArg};
 pub use context::{
