@@ -15,6 +15,7 @@ use kiln_ast::ns_lookup::{NsRef, SplitSide};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{LexOptions, Lexer, Punct, Std, TokFlags, TokKind, Token, token_end};
 use kiln_pp::{Builtin, ExpFlags, ExpIx, PpRecord, PpRecordScope};
+use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::{Interner, Symbol};
 use kiln_source::{ExpansionKind, Loc, SourceManager, Span};
 
@@ -48,6 +49,20 @@ pub struct SplitReopenComponent {
 pub struct SplitReopenGroup {
     /// Outer-to-inner components sharing this brace group.
     pub components: Vec<SplitReopenComponent>,
+    /// Written macro-invocation spelling that opens this brace group when
+    /// proved pure under `PpRecordScope::Full`, or `None` for a file-spelled
+    /// opening.
+    pub opener_macro: Option<String>,
+    /// Written macro-invocation spelling that closes this brace group when
+    /// proved pure under `PpRecordScope::Full`, or `None` for a file-spelled
+    /// `}`.
+    pub closer_macro: Option<String>,
+    /// Source span of `opener_macro` (prevents duplicating a single
+    /// multi-group opener macro during rendering).
+    pub(crate) opener_macro_span: Option<Span>,
+    /// Source span of `closer_macro` (prevents duplicating a single
+    /// multi-group closer macro during rendering).
+    pub(crate) closer_macro_span: Option<Span>,
 }
 
 /// Exact certified close/reopen plan at one cut boundary of a split session
@@ -59,7 +74,7 @@ pub struct SplitReopenChain {
     pub boundary: Loc,
     /// Side of the segment starting at `boundary`.
     pub side: SplitSide,
-    /// Number of physical `}` tokens to emit before reopening (equals
+    /// Number of physical brace groups closed before reopening (equals
     /// `groups.len()`).
     pub close_braces: usize,
     /// Outer-to-inner brace groups to reopen at `boundary`.
@@ -68,23 +83,57 @@ pub struct SplitReopenChain {
 
 impl SplitReopenChain {
     /// Renders the exact close/reopen C++ text to insert at `self.boundary`:
-    /// `close_braces` closing braces followed by a newline and the
-    /// outer-to-inner reopening namespace headers (preserving `inline`, C++20
+    /// inner-to-outer closers (emitting proved-pure closer macro invocations
+    /// as written, or `}` for file-spelled groups) followed by a newline and
+    /// outer-to-inner reopeners (emitting proved-pure opener macro invocations
+    /// as written, or `[inline] namespace ... {` preserving `inline`, C++20
     /// `::inline`, and certified attributes).
     #[must_use]
     pub fn render(&self, symbols: &Interner) -> String {
         let mut out = String::new();
-        for i in 0..self.close_braces {
-            if i > 0 {
-                out.push(' ');
+        let mut close_first = true;
+        let mut prev_close_span: Option<Span> = None;
+        for group in self.groups.iter().rev() {
+            if let Some(macro_text) = &group.closer_macro {
+                if prev_close_span.is_some() && prev_close_span == group.closer_macro_span {
+                    continue;
+                }
+                if !close_first {
+                    out.push(' ');
+                }
+                out.push_str(macro_text);
+                close_first = false;
+                prev_close_span = group.closer_macro_span;
+            } else {
+                if !close_first {
+                    out.push(' ');
+                }
+                out.push('}');
+                close_first = false;
+                prev_close_span = None;
             }
-            out.push('}');
         }
         out.push('\n');
-        for (gi, group) in self.groups.iter().enumerate() {
-            if gi > 0 {
+        let mut open_first = true;
+        let mut prev_open_span: Option<Span> = None;
+        for group in &self.groups {
+            if let Some(macro_text) = &group.opener_macro {
+                if prev_open_span.is_some() && prev_open_span == group.opener_macro_span {
+                    continue;
+                }
+                if !open_first {
+                    out.push(' ');
+                }
+                out.push_str(macro_text);
+                open_first = false;
+                prev_open_span = group.opener_macro_span;
+                continue;
+            }
+            prev_open_span = None;
+            if !open_first {
                 out.push(' ');
             }
+            open_first = false;
             if group.components.len() == 1 {
                 let c = &group.components[0];
                 if c.inline {
@@ -171,10 +220,10 @@ pub(super) fn validate_reopen_chain(
     }
 
     let groups = group_by_brace(&chain).ok_or_else(|| refuse(Some(inner), R::UnsupportedForm))?;
-    let macro_attr_counts = if chain.iter().any(|d| has_macro_structural_token(*d)) {
-        validate_macro_chain_purity(session, opts, &chain, &groups, b, seg_idx)?
+    let macro_proof = if chain.iter().any(|d| has_macro_structural_token(*d)) {
+        validate_macro_chain_purity(session, opts, &chain, &groups, (b, next_side), seg_idx)?
     } else {
-        HashMap::new()
+        MacroChainProof::empty(groups.len())
     };
 
     let root_decl = chain[0].decl;
@@ -185,15 +234,19 @@ pub(super) fn validate_reopen_chain(
 
     let mut out_groups = Vec::with_capacity(groups.len());
     let mut words = vec![ast.symbols().intern("namespace")];
+    words.extend(macro_proof.arg_idents);
     let mut any_inline = false;
 
-    for group in &groups {
+    for (gi, group) in groups.iter().enumerate() {
+        let group_macro = macro_proof.group_macros[gi].as_ref();
+        let is_macro_opened = group_macro.is_some();
         let comps = if group.len() > 1 {
             validate_multi_group(
                 ast,
                 opts,
                 group,
-                &macro_attr_counts,
+                &macro_proof.attr_counts,
+                is_macro_opened,
                 (root_decl, root_sym),
                 (b, seg_idx),
                 &mut words,
@@ -204,14 +257,29 @@ pub(super) fn validate_reopen_chain(
                 session,
                 opts,
                 group[0],
-                macro_attr_counts.get(&group[0].decl).copied(),
+                macro_proof.attr_counts.get(&group[0].decl).copied(),
                 (root_decl, root_sym),
                 (b, seg_idx),
                 &mut words,
                 &mut any_inline,
             )?]
         };
-        out_groups.push(SplitReopenGroup { components: comps });
+        let (opener_macro, opener_macro_span, closer_macro, closer_macro_span) = match group_macro {
+            Some(info) => (
+                Some(info.opener_macro.clone()),
+                Some(info.opener_span),
+                Some(info.closer_macro.clone()),
+                Some(info.closer_span),
+            ),
+            None => (None, None, None, None),
+        };
+        out_groups.push(SplitReopenGroup {
+            components: comps,
+            opener_macro,
+            closer_macro,
+            opener_macro_span,
+            closer_macro_span,
+        });
     }
 
     if any_inline {
@@ -234,6 +302,7 @@ fn validate_multi_group(
     opts: LexOptions,
     group: &[NamespaceDef],
     macro_attr_counts: &HashMap<DeclId, usize>,
+    is_macro_opened: bool,
     (root_decl, root_sym): (DeclId, Symbol),
     (b, seg_idx): (Loc, Option<usize>),
     words: &mut Vec<Symbol>,
@@ -257,6 +326,7 @@ fn validate_multi_group(
             if def.component_index == 0
                 || opts.std < Std::Cxx20
                 || !matches!(canonical_abi_tag(ast, primary), AbiTagCheck::None)
+                || (is_macro_opened && def.inline_kw.is_none())
             {
                 return Err(err_here(R::UnsupportedForm));
             }
@@ -293,10 +363,20 @@ fn validate_single_group(
     words: &mut Vec<Symbol>,
     any_inline: &mut bool,
 ) -> Result<SplitReopenComponent, SplitSegmentRefusal> {
+    use RequalReason as R;
     let ast = session.ast;
     let primary = ast.primary_context(def.decl);
     let is_inline = ast.decls.namespace(primary).is_some_and(NamespaceData::is_inline);
     if is_inline {
+        if macro_attr_count.is_some() && def.inline_kw.is_none() {
+            return Err(SplitSegmentRefusal::new(
+                seg_idx,
+                Some(def.decl),
+                Some(b),
+                Some(def.decl),
+                R::UnsupportedForm,
+            ));
+        }
         *any_inline = true;
     }
     let certified = validate_single_opening_attrs(
@@ -452,6 +532,9 @@ fn validate_single_opening_attrs(
     let has_own_abi_tag = kept.iter().any(|n| n.kind == AttrKind::ABI_TAG);
     let has_visibility = kept.iter().any(|n| n.kind == AttrKind::VISIBILITY);
     let extra_tag = (!has_own_abi_tag).then_some(inherited_tag).flatten();
+    if macro_attr_count.is_some() && extra_tag.is_some() {
+        return Err(err(R::UnsupportedForm));
+    }
 
     if !def.has_attrs {
         if !kept.is_empty() || (def.not_spelled && macro_attr_count.is_none()) {
@@ -484,6 +567,7 @@ fn validate_single_opening_attrs(
                 (before_span, after_span),
                 &kept,
                 has_visibility,
+                b,
             )
             .ok_or_else(|| err(R::UnsupportedForm))?
         } else {
@@ -558,22 +642,28 @@ fn validate_macro_spelled_attrs(
     (before_span, after_span): (Option<Span>, Option<Span>),
     kept: &[AttrNode],
     has_visibility: bool,
+    b: Loc,
 ) -> Option<CertifiedAttrs> {
     if session.pp.scope() != PpRecordScope::Full {
         return None;
     }
     let mut total_items = 0usize;
+    let mut idents = Vec::new();
+    let mut before = None;
+    let mut after = None;
     if let Some(span) = before_span {
-        total_items += parse_macro_attr_region(session, opts, span, true)?;
+        let (count, text, syms) = parse_macro_attr_region(session, opts, span, true, b)?;
+        total_items += count;
+        idents.extend(syms);
+        before = Some(text);
     }
     if let Some(span) = after_span {
-        total_items += parse_macro_attr_region(session, opts, span, false)?;
+        let (count, text, syms) = parse_macro_attr_region(session, opts, span, false, b)?;
+        total_items += count;
+        idents.extend(syms);
+        after = Some(text);
     }
-    if total_items != kept.len() {
-        return None;
-    }
-    let (before, idents) = format_canonical_attrs(session.ast, kept)?;
-    Some(CertifiedAttrs { before: Some(before), after: None, has_visibility, idents })
+    (total_items == kept.len()).then_some(CertifiedAttrs { before, after, has_visibility, idents })
 }
 
 fn header_attr_spans(
@@ -973,14 +1063,137 @@ fn check_no_visibility_pragma_across_cut(
 
 // -- Pure opener/closer/attribute macro proof (`PpRecordScope::Full` only) ----
 
+struct MacroGroupInfo {
+    opener_macro: String,
+    opener_span: Span,
+    closer_macro: String,
+    closer_span: Span,
+}
+
+struct MacroChainProof {
+    attr_counts: HashMap<DeclId, usize>,
+    group_macros: Vec<Option<MacroGroupInfo>>,
+    arg_idents: Vec<Symbol>,
+}
+
+impl MacroChainProof {
+    fn empty(group_count: usize) -> Self {
+        Self {
+            attr_counts: HashMap::new(),
+            group_macros: (0..group_count).map(|_| None).collect(),
+            arg_idents: Vec::new(),
+        }
+    }
+}
+
+struct ExpandedMacro {
+    toks: Vec<Token>,
+    used_macros: Vec<Symbol>,
+    arg_idents: Vec<Symbol>,
+}
+
+fn macro_state_stable(ast: &Ast, name: Symbol, at_inv: Loc, at_cut: Loc) -> bool {
+    let Some(inv_state) = ast.macro_state_at(name, at_inv) else { return false };
+    let Some(cut_state) = ast.macro_state_at(name, at_cut) else { return false };
+    matches!(inv_state, MacroState::Defined(_)) && inv_state == cut_state
+}
+
+fn all_macros_stable(ast: &Ast, names: &[Symbol], at_inv: Loc, at_cut: Loc) -> bool {
+    names.iter().all(|&sym| macro_state_stable(ast, sym, at_inv, at_cut))
+}
+
+fn is_contiguous_group_run(indices: &[usize]) -> bool {
+    indices.windows(2).all(|w| w[1] == w[0] + 1)
+}
+
+struct CollectedMacroInvs<'a> {
+    opener_inv_order: Vec<Span>,
+    opener_invs: HashMap<Span, Vec<(usize, &'a [NamespaceDef])>>,
+    closer_inv_order: Vec<Span>,
+    closer_invs: HashMap<Span, (Vec<usize>, DeclId)>,
+    group_spans: Vec<Option<(Span, Span)>>,
+}
+
+fn collect_macro_invocations<'a>(
+    sm: &SourceManager,
+    groups: &'a [Vec<NamespaceDef>],
+    b: Loc,
+    seg_idx: Option<usize>,
+) -> Result<CollectedMacroInvs<'a>, SplitSegmentRefusal> {
+    use RequalReason as R;
+    let refuse =
+        |decl, reason| SplitSegmentRefusal::new(seg_idx, Some(decl), Some(b), Some(decl), reason);
+    let mut opener_inv_order: Vec<Span> = Vec::new();
+    let mut opener_invs: HashMap<Span, Vec<(usize, &'a [NamespaceDef])>> = HashMap::new();
+    let mut closer_inv_order: Vec<Span> = Vec::new();
+    let mut closer_invs: HashMap<Span, (Vec<usize>, DeclId)> = HashMap::new();
+    let mut group_spans: Vec<Option<(Span, Span)>> = vec![None; groups.len()];
+
+    for (gi, group) in groups.iter().enumerate() {
+        let opener_macro = group.iter().any(|d| {
+            d.namespace_kw.is_macro()
+                || d.inline_kw.is_some_and(Loc::is_macro)
+                || d.name.is_some_and(|s| s.lo.is_macro() || s.hi.is_macro())
+                || d.lbrace.is_macro()
+        });
+        let rb = group[0].rbrace.ok_or_else(|| refuse(group[0].decl, R::UnsupportedForm))?;
+        let closer_macro = rb.is_macro();
+        if opener_macro != closer_macro {
+            return Err(refuse(group[0].decl, R::UnsupportedForm));
+        }
+        if !opener_macro {
+            continue;
+        }
+        let open_inv = sm.expansion_span(group[0].lbrace);
+        let close_inv = sm.expansion_span(rb);
+        if !open_inv.lo.is_file()
+            || !open_inv.hi.is_file()
+            || !close_inv.lo.is_file()
+            || !close_inv.hi.is_file()
+        {
+            return Err(refuse(group[0].decl, R::InsideMacroInvocation));
+        }
+        for &d in group {
+            let all_in_inv =
+                [Some(d.namespace_kw), d.inline_kw, d.name.map(|s| s.lo), Some(d.lbrace)]
+                    .into_iter()
+                    .flatten()
+                    .all(|loc| loc.is_macro() && sm.expansion_span(loc) == open_inv);
+            if !all_in_inv {
+                return Err(refuse(d.decl, R::InsideMacroInvocation));
+            }
+        }
+        opener_invs
+            .entry(open_inv)
+            .or_insert_with(|| {
+                opener_inv_order.push(open_inv);
+                Vec::new()
+            })
+            .push((gi, group.as_slice()));
+        closer_invs.entry(close_inv).and_modify(|(idxs, _)| idxs.push(gi)).or_insert_with(|| {
+            closer_inv_order.push(close_inv);
+            (vec![gi], group[0].decl)
+        });
+        group_spans[gi] = Some((open_inv, close_inv));
+    }
+
+    Ok(CollectedMacroInvs {
+        opener_inv_order,
+        opener_invs,
+        closer_inv_order,
+        closer_invs,
+        group_spans,
+    })
+}
+
 fn validate_macro_chain_purity(
     session: &RequalSession<'_, '_>,
     opts: LexOptions,
     chain: &[NamespaceDef],
     groups: &[Vec<NamespaceDef>],
-    b: Loc,
+    (b, next_side): (Loc, SplitSide),
     seg_idx: Option<usize>,
-) -> Result<HashMap<DeclId, usize>, SplitSegmentRefusal> {
+) -> Result<MacroChainProof, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
@@ -993,78 +1206,68 @@ fn validate_macro_chain_purity(
         return Err(refuse(first_macro_decl, R::InsideMacroInvocation));
     }
 
-    // Group brace groups whose opener has any macro structural token by outer
-    // invocation span. Every opener token in a macro-opened group must come
-    // from that single invocation.
-    let mut opener_inv_order: Vec<Span> = Vec::new();
-    let mut opener_invs: HashMap<Span, Vec<&[NamespaceDef]>> = HashMap::new();
-    let mut closer_inv_order: Vec<Span> = Vec::new();
-    let mut closer_counts: HashMap<Span, (usize, DeclId)> = HashMap::new();
-
-    for group in groups {
-        let opener_macro = group.iter().any(|d| {
-            d.namespace_kw.is_macro()
-                || d.inline_kw.is_some_and(Loc::is_macro)
-                || d.name.is_some_and(|s| s.lo.is_macro() || s.hi.is_macro())
-                || d.lbrace.is_macro()
-        });
-        if opener_macro {
-            let inv = sm.expansion_span(group[0].lbrace);
-            if !inv.lo.is_file() || !inv.hi.is_file() {
-                return Err(refuse(group[0].decl, R::InsideMacroInvocation));
-            }
-            for &d in group {
-                let all_in_inv =
-                    [Some(d.namespace_kw), d.inline_kw, d.name.map(|s| s.lo), Some(d.lbrace)]
-                        .into_iter()
-                        .flatten()
-                        .all(|loc| loc.is_macro() && sm.expansion_span(loc) == inv);
-                if !all_in_inv {
-                    return Err(refuse(d.decl, R::InsideMacroInvocation));
-                }
-            }
-            opener_invs
-                .entry(inv)
-                .or_insert_with(|| {
-                    opener_inv_order.push(inv);
-                    Vec::new()
-                })
-                .push(group.as_slice());
-        }
-        if let Some(rb) = group[0].rbrace
-            && rb.is_macro()
-        {
-            let inv = sm.expansion_span(rb);
-            if !inv.lo.is_file() || !inv.hi.is_file() {
-                return Err(refuse(group[0].decl, R::InsideMacroInvocation));
-            }
-            closer_counts.entry(inv).and_modify(|(n, _)| *n += 1).or_insert_with(|| {
-                closer_inv_order.push(inv);
-                (1, group[0].decl)
-            });
-        }
-    }
-
+    let collected = collect_macro_invocations(sm, groups, b, seg_idx)?;
     let mut attr_counts = HashMap::new();
-    for inv in opener_inv_order {
-        let inv_groups = &opener_invs[&inv];
-        let offending = inv_groups[0][0].decl;
-        let toks = expand_macro_invocation(pp, sm, ast.symbols(), opts, inv)
-            .ok_or_else(|| refuse(offending, R::InsideMacroInvocation))?;
-        match_macro_opener_tokens(ast, &toks, inv_groups, &mut attr_counts)
-            .ok_or_else(|| refuse(offending, R::InsideMacroInvocation))?;
-    }
-    for inv in closer_inv_order {
-        let (expected_rbraces, offending) = closer_counts[&inv];
-        let toks = expand_macro_invocation(pp, sm, ast.symbols(), opts, inv)
-            .ok_or_else(|| refuse(offending, R::InsideMacroInvocation))?;
-        if toks.len() != expected_rbraces
-            || !toks.iter().all(|t| t.kind == TokKind::Punct(Punct::RBrace))
-        {
-            return Err(refuse(offending, R::InsideMacroInvocation));
+    let mut arg_idents = Vec::new();
+    let mut opener_texts: HashMap<Span, String> = HashMap::new();
+    let mut closer_texts: HashMap<Span, String> = HashMap::new();
+
+    for inv in collected.opener_inv_order {
+        let entries = &collected.opener_invs[&inv];
+        let offending = entries[0].1[0].decl;
+        let idxs: Vec<usize> = entries.iter().map(|&(gi, _)| gi).collect();
+        if !is_contiguous_group_run(&idxs) {
+            return Err(refuse(offending, R::UnsupportedForm));
         }
+        let inv_groups: Vec<&[NamespaceDef]> = entries.iter().map(|&(_, g)| g).collect();
+        let exp = expand_macro_invocation(pp, sm, ast.symbols(), opts, inv)
+            .ok_or_else(|| refuse(offending, R::InsideMacroInvocation))?;
+        match_macro_opener_tokens(ast, &exp.toks, &inv_groups, &mut attr_counts)
+            .ok_or_else(|| refuse(offending, R::InsideMacroInvocation))?;
+        if !all_macros_stable(ast, &exp.used_macros, inv.lo, b) {
+            return Err(refuse(offending, R::UnsupportedForm));
+        }
+        let text = sm.span_text(inv).ok_or_else(|| refuse(offending, R::UnsupportedForm))?;
+        opener_texts.insert(inv, text.to_owned());
+        arg_idents.extend(exp.arg_idents);
     }
-    Ok(attr_counts)
+    for inv in collected.closer_inv_order {
+        let (idxs, offending) = &collected.closer_invs[&inv];
+        if !is_contiguous_group_run(idxs) {
+            return Err(refuse(*offending, R::UnsupportedForm));
+        }
+        let exp = expand_macro_invocation(pp, sm, ast.symbols(), opts, inv)
+            .ok_or_else(|| refuse(*offending, R::InsideMacroInvocation))?;
+        if exp.toks.len() != idxs.len()
+            || !exp.toks.iter().all(|t| t.kind == TokKind::Punct(Punct::RBrace))
+        {
+            return Err(refuse(*offending, R::InsideMacroInvocation));
+        }
+        if !all_macros_stable(ast, &exp.used_macros, inv.lo, b) {
+            return Err(refuse(*offending, R::UnsupportedForm));
+        }
+        let text = sm.span_text(inv).ok_or_else(|| refuse(*offending, R::UnsupportedForm))?;
+        closer_texts.insert(inv, text.to_owned());
+        arg_idents.extend(exp.arg_idents);
+    }
+
+    if collected.group_spans[0].is_some() && next_side == SplitSide::Moved {
+        return Err(refuse(groups[0][0].decl, R::UnsupportedForm));
+    }
+
+    let group_macros = collected
+        .group_spans
+        .into_iter()
+        .map(|entry| {
+            entry.map(|(open_inv, close_inv)| MacroGroupInfo {
+                opener_macro: opener_texts[&open_inv].clone(),
+                opener_span: open_inv,
+                closer_macro: closer_texts[&close_inv].clone(),
+                closer_span: close_inv,
+            })
+        })
+        .collect();
+    Ok(MacroChainProof { attr_counts, group_macros, arg_idents })
 }
 
 fn match_macro_opener_tokens(
@@ -1151,23 +1354,27 @@ fn parse_macro_attr_region(
     opts: LexOptions,
     span: Span,
     allow_cxx11: bool,
-) -> Option<usize> {
-    let symbols = session.ast.symbols();
+    b: Loc,
+) -> Option<(usize, String, Vec<Symbol>)> {
+    let ast = session.ast;
+    let symbols = ast.symbols();
     let raw = lex_file_span(session.sm, symbols, opts, span)?;
     if raw.is_empty() {
         return None;
     }
     let mut expanded = Vec::new();
+    let mut idents = Vec::new();
     let mut i = 0usize;
     while i < raw.len() {
         let tok = raw[i];
-        if let Some((exp_toks, inv_hi)) =
+        if let Some((exp, inv_hi)) =
             try_expand_at(session.pp, session.sm, symbols, opts, tok.span.lo)
         {
-            if exp_toks.is_empty() {
+            if exp.toks.is_empty() || !all_macros_stable(ast, &exp.used_macros, tok.span.lo, b) {
                 return None;
             }
-            expanded.extend(exp_toks);
+            expanded.extend(exp.toks);
+            idents.extend(exp.arg_idents);
             while i < raw.len() && raw[i].span.hi <= inv_hi {
                 i += 1;
             }
@@ -1179,8 +1386,10 @@ fn parse_macro_attr_region(
         expanded.push(tok);
         i += 1;
     }
-    let mut idents = Vec::new();
-    parse_attr_specifier_seq(&expanded, symbols, allow_cxx11, &mut idents)
+    let count = parse_attr_specifier_seq(&expanded, symbols, allow_cxx11, &mut idents)?;
+    let text_span = Span::new(raw.first()?.span.lo, raw.last()?.span.hi);
+    let text = session.sm.span_text(text_span)?.to_owned();
+    Some((count, text, idents))
 }
 
 fn try_expand_at(
@@ -1189,15 +1398,15 @@ fn try_expand_at(
     symbols: &Interner,
     opts: LexOptions,
     loc: Loc,
-) -> Option<(Vec<Token>, Loc)> {
+) -> Option<(ExpandedMacro, Loc)> {
     let root_ix = pp.exps().iter().enumerate().find_map(|(idx, exp)| {
         let ix = ExpIx::from_index(idx);
         (pp.parent(ix).is_none() && exp.name == loc).then_some(ix)
     })?;
     let exp = pp.exp(root_ix);
     let end_hi = token_end(sm, symbols, exp.end, opts)?;
-    let toks = expand_macro_tree(pp, sm, symbols, opts, root_ix)?;
-    Some((toks, end_hi))
+    let expanded = expand_macro_tree(pp, sm, symbols, opts, root_ix)?;
+    Some((expanded, end_hi))
 }
 
 fn expand_macro_invocation(
@@ -1206,7 +1415,7 @@ fn expand_macro_invocation(
     symbols: &Interner,
     opts: LexOptions,
     inv_span: Span,
-) -> Option<Vec<Token>> {
+) -> Option<ExpandedMacro> {
     let root_ix = pp.exps().iter().enumerate().find_map(|(idx, exp)| {
         let ix = ExpIx::from_index(idx);
         if pp.parent(ix).is_some() || exp.name != inv_span.lo {
@@ -1224,9 +1433,10 @@ fn expand_macro_tree(
     symbols: &Interner,
     opts: LexOptions,
     root_ix: ExpIx,
-) -> Option<Vec<Token>> {
+) -> Option<ExpandedMacro> {
     let mut children_by_parent: HashMap<(ExpIx, Loc), ExpIx> = HashMap::new();
     let mut total_children = 0usize;
+    let mut used_macros = Vec::new();
 
     for (idx, exp) in pp.exps().iter().enumerate() {
         let ix = ExpIx::from_index(idx);
@@ -1245,6 +1455,7 @@ fn expand_macro_tree(
         if def.body().any(|t| matches!(t.kind, TokKind::Punct(Punct::Hash | Punct::HashHash))) {
             return None;
         }
+        used_macros.push(def.name());
         if let Some(parent) = pp.parent(ix) {
             let key = (parent, sm.spelling_loc(exp.name));
             if children_by_parent.insert(key, ix).is_some() {
@@ -1255,6 +1466,7 @@ fn expand_macro_tree(
     }
 
     let mut out = Vec::new();
+    let mut arg_idents = Vec::new();
     let mut consumed = 0usize;
     collect_exp_tokens(
         pp,
@@ -1265,9 +1477,14 @@ fn expand_macro_tree(
         &children_by_parent,
         &mut consumed,
         &mut out,
+        &mut arg_idents,
         0,
     )?;
-    (consumed == total_children && !out.is_empty()).then_some(out)
+    (consumed == total_children && !out.is_empty()).then_some(ExpandedMacro {
+        toks: out,
+        used_macros,
+        arg_idents,
+    })
 }
 
 fn is_descendant_of(pp: &PpRecord, mut ix: ExpIx, ancestor: ExpIx) -> bool {
@@ -1291,6 +1508,7 @@ fn collect_exp_tokens(
     children: &HashMap<(ExpIx, Loc), ExpIx>,
     consumed: &mut usize,
     out: &mut Vec<Token>,
+    arg_idents: &mut Vec<Symbol>,
     depth: usize,
 ) -> Option<()> {
     if depth > 16 {
@@ -1309,6 +1527,11 @@ fn collect_exp_tokens(
             } else {
                 lex_file_span(sm, symbols, opts, arg.span)?
             };
+            for tok in &toks {
+                if let TokKind::Identifier(sym) = tok.kind {
+                    arg_idents.push(sym);
+                }
+            }
             args.push(toks);
         }
         args
@@ -1330,6 +1553,7 @@ fn collect_exp_tokens(
                 children,
                 consumed,
                 out,
+                arg_idents,
                 depth + 1,
             )?;
             i += 1;

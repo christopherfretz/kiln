@@ -4299,19 +4299,22 @@ certified under strict soundness rules (WP-5178):
 - **Inline namespace chains (`[namespace.def.general]/1, /3, /5`,
   `[namespace.unnamed]/1`):** Nested inline openings (`inline namespace v1 {`,
   C++20 `namespace a::inline b {`, anonymous `inline namespace {`, and
-  non-inline reopenings of an earlier inline namespace) certify at cut
-  boundaries. Every synthesized reopen of an originally-inline namespace emits
-  `inline` so that both sides stay inline without `-Winline-namespace-reopened-noninline`
-  warnings (including when the reopened segment becomes the first opening on
-  its side in the translation unit). Reopening a multi-component
-  nested-namespace-definition with an inline component (`component_index > 0`)
-  preserves its single physical brace group and requires C++20
-  (`Std::Cxx20`); component 0 cannot be inline (`[namespace.def.general]/1`).
-  Top-level `inline namespace` roots at translation-unit scope remain refused
-  with `UnsupportedForm`. When a projected side's earliest opening in
-  translation-unit order is an unedited non-inline opening, that side is
-  non-inline and any later `inline` opening or cut reopen on that side is
-  refused.
+  non-inline reopenings of an earlier inline namespace when both projected
+  sides start inline) certify at cut boundaries. Every synthesized reopen of an
+  originally-inline namespace emits `inline` so that both sides stay inline
+  without `-Winline-namespace-reopened-noninline` warnings (including when the
+  reopened segment becomes the first opening on its side in the translation
+  unit). Reopening a multi-component nested-namespace-definition with an inline
+  component (`component_index > 0`) preserves its single physical brace group
+  and requires C++20 (`Std::Cxx20`); component 0 cannot be inline
+  (`[namespace.def.general]/1`). Top-level `inline namespace` roots at
+  translation-unit scope remain refused with `UnsupportedForm`. Whenever an
+  inline namespace participates in a cut split, the split refuses if either
+  projected side's earliest start in translation-unit order is an unedited
+  non-inline opening (preventing either side from silently becoming
+  non-inline). For whole-opening splits with no cuts, a projected side whose
+  earliest opening is non-inline remains non-inline and refuses any later
+  `inline` opening on that side.
 - **Allowlisted namespace attributes:** Single-component openings in the reopen
   chain carrying only non-implicit, non-pragma attributes from the closed
   allowlist `{visibility, type_visibility, abi_tag, deprecated}` certify and
@@ -4325,30 +4328,41 @@ certified under strict soundness rules (WP-5178):
   with `UnsupportedForm` if any `#pragma ... visibility`, `_Pragma`, or
   `#include` appears inside the opening before the cut (avoiding Clang's
   unmatched `#pragma visibility push` error on the closing `}`). For inline
-  namespaces whose canonical `abi_tag` was written on an earlier opening and
-  omitted on the cut opening, the reopen synthesizes the canonical
-  `__attribute__((abi_tag(...)))`; conflicting `abi_tag`s across openings
-  refuse with `UnsupportedForm`.
+  namespaces carrying a canonical `abi_tag`, Clang takes the `abi_tag` solely
+  from the namespace's first opening in the translation unit and silently
+  ignores tags on later reopens; accordingly, **every** split (cut or
+  whole-opening) refuses whenever either projected side's earliest start in
+  translation-unit order is an untagged opening (a synthesized tagged reopen at
+  a cut counts only when it is itself that side's earliest start in the
+  translation unit). Conflicting `abi_tag`s across openings also refuse.
 - **Pure opener, closer, and attribute macros (`PpRecordScope::Full` only):**
   Under `PpRecordScope::Full`, a cut inside a file-spelled opening with
-  attribute-only macros (e.g. `namespace MY_VIS legacy {`), a root opener/closer
-  macro whose initial segment is `Retained` (e.g. `ABSL_NAMESPACE_BEGIN` /
-  `ABSL_NAMESPACE_END`), or a nested opener/closer macro inside a file-spelled
-  root (e.g. `VER_BEGIN` / `VER_END`) certifies when the macro expansion tree
-  is proven pure (no builtins/`_Pragma`, no directives, no `#`/`##`, no
-  variadics, no empty expansions) and delivers **nothing** besides the exact
-  namespace header tokens (with allowlisted attributes matching Sema 1-to-1) or
-  the exact matching closing `}` tokens. Root opener macros whose initial
-  segment is `Moved` (requiring an in-place root-name rename inside the macro),
-  impure macros, and all macro-expanded headers under `PpRecordScope::Structure`
-  fail closed (`InsideMacroInvocation` / `UnsupportedForm`).
+  attribute-only macros (e.g. `namespace MY_VIS legacy {`), a `Retained` root
+  opener/closer macro pair (e.g. `ABSL_NAMESPACE_BEGIN` / `ABSL_NAMESPACE_END`
+  reopened on `SplitSide::Retained`), or a nested opener/closer macro pair
+  inside a file-spelled root (e.g. `VER_BEGIN` / `VER_END`) certifies when
+  **both** the opener and closer are proved pure (symmetric macro pairing; no
+  builtins/`_Pragma`, directives, `#`/`##`, variadics, or empty expansions;
+  delivering nothing besides the exact namespace header tokens with allowlisted
+  attributes matching Sema 1-to-1 or the exact matching closing `}` tokens) and
+  every macro in the expansion tree has an unchanged `MacroState::Defined`
+  identity at the cut boundary. `SplitReopenChain::render` emits those written
+  macro invocations verbatim (rather than hardcoding their expansion text),
+  preserving `#ifdef`-configurable macro builds. Root opener macros reopened on
+  `SplitSide::Moved` (where rendering the macro cannot rename the root),
+  asymmetric macro/file opener-closer pairs, macro-opened inline namespaces
+  omitting `inline` or requiring an inherited `abi_tag`, redefined/`#undef`'d
+  macros, impure macros, and all macro-expanded headers under
+  `PpRecordScope::Structure` fail closed (`InsideMacroInvocation` /
+  `UnsupportedForm`).
 - **Certified close/reopen query API (`SplitReopenChain`):** Every validated
   `RequalSession::with_split_segments` stores one deduplicated
   `SplitReopenChain { boundary, side, close_braces, groups }` per distinct cut
   boundary in deterministic translation-unit order, each `SplitReopenGroup`
   carrying its outer-to-inner `SplitReopenComponent`s (`opening`, projected
   `namespace: NsRef`, `name`, `inline`, `attrs_before_name`,
-  `attrs_after_name`). `RequalSession::split_reopen_chains()` and
+  `attrs_after_name`) and optional written `opener_macro` / `closer_macro`
+  invocations. `RequalSession::split_reopen_chains()` and
   `RequalSession::split_reopen_chain(boundary)` return the stored validation
   results directly without recomputing, and `SplitReopenChain::render(symbols)`
   emits the exact close/reopen C++ text. Both return empty/`None` on non-split
