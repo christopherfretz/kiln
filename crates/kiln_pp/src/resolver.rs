@@ -59,6 +59,36 @@ pub enum SearchEvent<'s> {
 /// An observer of [`SearchEvent`]s.
 pub type SearchObserver = Box<dyn FnMut(&SourceManager, SearchEvent<'_>)>;
 
+/// Whether a recorded lookup came from a live directive/query or a skipped-group
+/// inclusion probe (`IncludeResolver::probe_skipped`, WP-5196).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LookupSource {
+    Live,
+    SkippedProbe,
+}
+
+/// Parameters identifying an include-style lookup recorded in [`LookupLog`].
+#[derive(Clone, Copy)]
+struct IncludeLookupKey<'a> {
+    next: bool,
+    name: &'a str,
+    angled: bool,
+    includer: Option<FileId>,
+    lookup_from: Option<u32>,
+    source: LookupSource,
+}
+
+/// Resolution outcome of an include-style lookup recorded in [`LookupLog`].
+#[derive(Clone, Copy)]
+enum IncludeLookupFound {
+    /// Not found.
+    Missing,
+    /// Found relative to the includer or at an absolute name.
+    Direct,
+    /// Found in search directory `index`.
+    Dir(u32),
+}
+
 /// Cached path resolution state for [`HeaderSearch`].
 #[derive(Clone, Copy, Debug)]
 enum CacheEntry {
@@ -150,38 +180,72 @@ impl<F: HeaderFs> HeaderSearch<F> {
     /// continues after a directory finds none, and is recorded as
     /// [`LookupForm::Next`].
     fn record(&mut self, sm: &SourceManager, req: &IncludeRequest, r: Option<&ResolvedInclude>) {
-        let Some(rec) = self.recorder.as_mut() else { return };
         let next = matches!(req.kind, IncludeKind::IncludeNext | IncludeKind::HasIncludeNext);
-        let from = if next { req.lookup_from } else { None };
-        let after = from.and_then(|i| self.list.dirs().get(i as usize)).map(|d| rec.dir(&d.path));
-        if req.name.starts_with('/') {
-            rec.add(Lookup {
-                name: req.name.clone(),
-                form: if from.is_some() { LookupForm::Next } else { LookupForm::Include },
+        let found = match r {
+            None => IncludeLookupFound::Missing,
+            Some(r) => r.lookup_index.map_or(IncludeLookupFound::Direct, IncludeLookupFound::Dir),
+        };
+        self.record_include_lookup(
+            sm,
+            IncludeLookupKey {
+                next,
+                name: &req.name,
                 angled: req.angled,
+                includer: req.includer,
+                lookup_from: req.lookup_from,
+                source: LookupSource::Live,
+            },
+            found,
+        );
+    }
+
+    /// Records an include-style lookup (live `#include`/`#import`/`__has_include`
+    /// or a skipped-group probe via [`IncludeResolver::probe_skipped`], WP-5181,
+    /// WP-5196).
+    fn record_include_lookup(
+        &mut self,
+        sm: &SourceManager,
+        key: IncludeLookupKey<'_>,
+        found: IncludeLookupFound,
+    ) {
+        let Some(rec) = self.recorder.as_mut() else { return };
+        let skipped_probe = key.source == LookupSource::SkippedProbe;
+        let from = if key.next { key.lookup_from } else { None };
+        let after = from.and_then(|i| self.list.dirs().get(i as usize)).map(|d| rec.dir(&d.path));
+        if key.name.starts_with('/') {
+            rec.add(Lookup {
+                name: key.name.to_owned(),
+                form: if from.is_some() { LookupForm::Next } else { LookupForm::Include },
+                angled: key.angled,
                 includer: None,
                 after,
-                found: if r.is_some() { Found::Absolute } else { Found::Missing },
+                found: match found {
+                    IncludeLookupFound::Missing => Found::Missing,
+                    IncludeLookupFound::Direct | IncludeLookupFound::Dir(_) => Found::Absolute,
+                },
+                skipped_probe,
             });
             return;
         }
-        let includer = (!req.angled && from.is_none())
-            .then(|| rec.dir(req.includer.map_or(".", |f| parent_dir(sm.include_search_name(f)))));
-        let found = match r {
-            None => Found::Missing,
-            Some(r) => match r.lookup_index.and_then(|i| self.list.dirs().get(i as usize)) {
+        let includer = (!key.angled && from.is_none())
+            .then(|| rec.dir(key.includer.map_or(".", |f| parent_dir(sm.include_search_name(f)))));
+        let found = match found {
+            IncludeLookupFound::Missing => Found::Missing,
+            IncludeLookupFound::Direct => Found::Includer,
+            IncludeLookupFound::Dir(i) => match self.list.dirs().get(i as usize) {
                 Some(d) => Found::Dir { dir: rec.dir(&d.path), characteristic: d.characteristic },
                 None => Found::Includer,
             },
         };
         let form = if after.is_some() { LookupForm::Next } else { LookupForm::Include };
         rec.add(Lookup {
-            name: req.name.clone(),
+            name: key.name.to_owned(),
             form,
-            angled: req.angled,
+            angled: key.angled,
             includer,
             after,
             found,
+            skipped_probe,
         });
     }
 
@@ -194,11 +258,25 @@ impl<F: HeaderFs> HeaderSearch<F> {
         req: &EmbedRequest,
         path: Option<(&str, Option<u32>)>,
     ) {
+        self.record_embed_lookup(sm, &req.name, req.angled, req.includer, path, LookupSource::Live);
+    }
+
+    /// Records an `#embed` / `__has_embed` or skipped `#embed` probe lookup
+    /// (WP-5181, WP-5196) without reading the file.
+    fn record_embed_lookup(
+        &mut self,
+        sm: &SourceManager,
+        name: &str,
+        angled: bool,
+        includer: Option<FileId>,
+        path: Option<(&str, Option<u32>)>,
+        source: LookupSource,
+    ) {
         let Some(rec) = self.recorder.as_mut() else { return };
-        let includer = if req.angled || req.name.starts_with('/') {
+        let includer = if angled || name.starts_with('/') {
             None
         } else {
-            req.includer.map(|f| rec.dir(parent_dir(sm.include_search_name(f))))
+            includer.map(|f| rec.dir(parent_dir(sm.include_search_name(f))))
         };
         let found = match path {
             None => Found::Missing,
@@ -206,12 +284,13 @@ impl<F: HeaderFs> HeaderSearch<F> {
             Some((p, None)) => Found::Embed { path: p.to_owned() },
         };
         rec.add(Lookup {
-            name: req.name.clone(),
+            name: name.to_owned(),
             form: LookupForm::Embed,
-            angled: req.angled,
+            angled,
             includer,
             after: None,
             found,
+            skipped_probe: source == LookupSource::SkippedProbe,
         });
     }
 
@@ -563,65 +642,102 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
     ) -> crate::record::SkippedIncResolution {
         use crate::record::{IncKind, SkippedIncResolution};
         if kind == IncKind::Embed {
-            if name.starts_with('/') {
-                return self
-                    .identify(sm, name)
-                    .map_or(SkippedIncResolution::NotFound, SkippedIncResolution::Found);
-            }
-            if !angled {
-                if let Some(f) = includer {
-                    let dir = parent_dir(sm.include_search_name(f)).to_owned();
-                    if let Some(id) = self.identify_in(sm, &dir, name) {
-                        return SkippedIncResolution::Found(id);
+            let found = if name.starts_with('/') {
+                self.identify(sm, name).map(|id| (id, name.to_owned(), None))
+            } else {
+                let mut hit = None;
+                if !angled {
+                    if let Some(f) = includer {
+                        let dir = parent_dir(sm.include_search_name(f)).to_owned();
+                        if let Some(id) = self.identify_in(sm, &dir, name) {
+                            hit = Some((id, join_path(&dir, name), None));
+                        }
+                    }
+                    if hit.is_none()
+                        && let Some(id) = self.identify(sm, name)
+                    {
+                        hit = Some((id, name.to_owned(), None));
                     }
                 }
-                if let Some(id) = self.identify(sm, name) {
-                    return SkippedIncResolution::Found(id);
+                if hit.is_none() {
+                    for i in 0..self.embed_dirs.len() {
+                        let dir = self.embed_dirs[i].clone();
+                        if let Some(id) = self.identify_in(sm, &dir, name) {
+                            hit = Some((id, join_path(&dir, name), u32::try_from(i).ok()));
+                            break;
+                        }
+                    }
                 }
-            }
-            for i in 0..self.embed_dirs.len() {
-                let dir = self.embed_dirs[i].clone();
-                if let Some(id) = self.identify_in(sm, &dir, name) {
-                    return SkippedIncResolution::Found(id);
-                }
-            }
-            return SkippedIncResolution::NotFound;
+                hit
+            };
+            self.record_embed_lookup(
+                sm,
+                name,
+                angled,
+                includer,
+                found.as_ref().map(|(_, p, idx)| (p.as_str(), *idx)),
+                LookupSource::SkippedProbe,
+            );
+            return found.map_or(SkippedIncResolution::NotFound, |(id, _, _)| {
+                SkippedIncResolution::Found(id)
+            });
         }
-        let from = if kind == IncKind::IncludeNext { lookup_from } else { None };
-        if name.starts_with('/') {
+        let next = kind == IncKind::IncludeNext;
+        let from = if next { lookup_from } else { None };
+        let found: Option<(FileId, IncludeLookupFound)> = if name.starts_with('/') {
             if from.is_some() {
-                return SkippedIncResolution::NotFound;
+                None
+            } else {
+                self.identify(sm, name).map(|file| (file, IncludeLookupFound::Direct))
             }
-            return self
-                .identify(sm, name)
-                .map_or(SkippedIncResolution::NotFound, SkippedIncResolution::Found);
-        }
-        if !angled && from.is_none() {
-            let dir = includer
-                .map_or(".".to_owned(), |f| parent_dir(sm.include_search_name(f)).to_owned());
-            if let Some(file) = self.identify_in(sm, &dir, name) {
-                return SkippedIncResolution::Found(file);
+        } else if !angled
+            && from.is_none()
+            && let Some(file) = {
+                let dir = includer
+                    .map_or(".".to_owned(), |f| parent_dir(sm.include_search_name(f)).to_owned());
+                self.identify_in(sm, &dir, name)
             }
-        }
-        let start = match from {
-            Some(i) => i as usize + 1,
-            None if angled => self.list.angled_start(),
-            None => 0,
-        };
-        let key = (name.to_owned(), start);
-        let hit =
-            if let Some(&hit) = self.lookups.get(&key).or_else(|| self.probe_lookups.get(&key)) {
+        {
+            Some((file, IncludeLookupFound::Direct))
+        } else {
+            let start = match from {
+                Some(i) => i as usize + 1,
+                None if angled => self.list.angled_start(),
+                None => 0,
+            };
+            let key = (name.to_owned(), start);
+            let hit = if let Some(&hit) =
+                self.lookups.get(&key).or_else(|| self.probe_lookups.get(&key))
+            {
                 hit
             } else {
                 let hit = self.search_identify(sm, start, name);
                 self.probe_lookups.insert(key, hit);
                 hit
             };
-        let Some(i) = hit else {
-            return SkippedIncResolution::NotFound;
+            hit.and_then(|i| {
+                let path = join_path(&self.list.dirs()[i].path, name);
+                self.identify(sm, &path).map(|file| {
+                    let loc = u32::try_from(i)
+                        .ok()
+                        .map_or(IncludeLookupFound::Direct, IncludeLookupFound::Dir);
+                    (file, loc)
+                })
+            })
         };
-        let path = join_path(&self.list.dirs()[i].path, name);
-        self.identify(sm, &path).map_or(SkippedIncResolution::NotFound, SkippedIncResolution::Found)
+        self.record_include_lookup(
+            sm,
+            IncludeLookupKey {
+                next,
+                name,
+                angled,
+                includer,
+                lookup_from,
+                source: LookupSource::SkippedProbe,
+            },
+            found.map_or(IncludeLookupFound::Missing, |(_, loc)| loc),
+        );
+        found.map_or(SkippedIncResolution::NotFound, |(file, _)| SkippedIncResolution::Found(file))
     }
 
     fn take_lookup_log(&mut self) -> Option<LookupLog> {
@@ -637,6 +753,7 @@ impl<F: HeaderFs> IncludeResolver for HeaderSearch<F> {
             includer: None,
             after: None,
             found: if found { Found::Absolute } else { Found::Missing },
+            skipped_probe: false,
         });
     }
 

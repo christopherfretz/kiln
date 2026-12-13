@@ -730,6 +730,43 @@ int legacy::both() { extern int lm(); return lm(); }\n";
             "Expr lm@118 | ok | QualifierUnstable | QualifierUnstable",
         ],
     );
+    for compat in ["19", "22"] {
+        Sources::new(header, source).check(compat, |fe| {
+            let ast = fe.ast;
+            let (edited, segments) = plan(fe, header, source);
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &edited,
+                &segments,
+                ast.symbols().intern("acme"),
+                &[],
+            )
+            .unwrap();
+            let ordinary = |name| {
+                let sym = ast.symbols().intern(name);
+                ast.decls
+                    .ids()
+                    .find(|&d| {
+                        ast.decls.get(d).kind() == DeclKind::Function
+                            && ast.decls.get(d).name().as_ident() == Some(sym)
+                            && !ast.is_block_scope_extern(d)
+                    })
+                    .unwrap()
+            };
+            let le = ordinary("le");
+            let block = ast.redecls_of(le).find(|&d| ast.is_block_scope_extern(d)).unwrap();
+            let redecls = session.split_redeclarations(le).unwrap();
+            let [moved] = redecls.as_slice().unwrap() else {
+                panic!("expected one moved declaration, got {redecls:?}");
+            };
+            assert_eq!(moved.decl, block);
+            assert_eq!(moved.side, SplitSide::Moved);
+            let same_side = session.split_redeclarations(ordinary("lm")).unwrap();
+            assert_eq!(same_side.as_slice(), Some(&[][..]));
+        });
+    }
     let edited = source
         .replace(
             "int legacy::user() { extern int le(); return le(); }",

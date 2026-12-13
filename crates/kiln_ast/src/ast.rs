@@ -1332,24 +1332,6 @@ impl Ast {
         })
     }
 
-    /// Whether `d` is the instantiated variable behind a separate written
-    /// explicit-instantiation directive. The directive redeclaration owns
-    /// the source extent and lexical placement of the written declaration.
-    pub fn is_var_instantiation_backing(&self, d: DeclId) -> bool {
-        let decl = self.decls.get(d);
-        decl.kind() == DeclKind::Var
-            && !decl.misc().expl_inst_directive()
-            && self.spec_info(d).is_some_and(|(_, spec)| {
-                matches!(
-                    spec.kind,
-                    crate::templates::SpecKind::ExplicitInstantiationDeclaration
-                        | crate::templates::SpecKind::ExplicitInstantiationDefinition
-                )
-            })
-            && self.decl_extent(d).is_none()
-            && self.redecls_of(d).any(|r| self.decls.get(r).misc().expl_inst_directive())
-    }
-
     /// Every explicit instantiation targeting declaration `d`, in source order,
     /// as `(directive_loc, qualifier)` (spec/ast.md §4.2, WP-3721).
     ///

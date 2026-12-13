@@ -162,9 +162,12 @@ pub trait IncludeResolver {
 
     /// Probes what a skipped-group inclusion directive (`#include`,
     /// `#include_next`, `#import`, or `#embed`) with a header-name operand
-    /// would resolve to under the current search state, without firing
-    /// observers, recording lookup logs, updating header characteristic state,
-    /// or emitting diagnostics (spec/pp.md "Preprocessing record", WP-3865).
+    /// would resolve to under the current search state, without opening or
+    /// reading target files, firing observers, updating header characteristic
+    /// state, or emitting diagnostics (spec/pp.md "Preprocessing record",
+    /// WP-3865). When lookup logging is enabled, implementations such as
+    /// [`crate::HeaderSearch`] record the probe in [`crate::LookupLog`]
+    /// (WP-5181).
     ///
     /// The default returns [`crate::SkippedIncResolution::Unresolved`].
     fn probe_skipped(

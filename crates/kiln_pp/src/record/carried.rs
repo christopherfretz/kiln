@@ -19,7 +19,7 @@ use kiln_lex::Punct;
 use kiln_source::{ExpansionKind, Loc, SourceManager};
 
 use super::fates::{
-    Ctx, DIR, FateIndex, GNU_COMMA, IN_VA_OPT, OPERATOR, OpKind, TOP, body_classes, is_paren,
+    Ctx, DIR, FateIndex, GNU_COMMA, IN_VA_OPT, OPERATOR, OpKind, TOP, body_classes,
 };
 use super::{DefIx, Dumper, EntryKind, ExpFlags, ExpIx, Origin, ParamUse, PpRecord, RecordFlags};
 use crate::macros::MacroDef;
@@ -293,13 +293,11 @@ impl PpRecord {
         {
             return Carried::Invoked { exp: ExpIx(x) };
         }
+        if let Some(x) = FateIndex::find(&ix.pragma_ops, l, here) {
+            return Carried::Directive { exp: ExpIx(x) };
+        }
         if let Some(x) = ix.builtin(sm, l, ctx) {
-            let def = &self.defs[self.exps[x as usize].def.index()].def;
-            return if def.builtin == Some(crate::Builtin::Pragma) && !is_paren(sm, l) {
-                Carried::Directive { exp: ExpIx(x) }
-            } else {
-                Carried::Invoked { exp: ExpIx(x) }
-            };
+            return Carried::Invoked { exp: ExpIx(x) };
         }
         match ctx {
             TOP | DIR if ix.delivered(l) => {

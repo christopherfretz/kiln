@@ -389,7 +389,9 @@ fn transformed_stringized_copies_still_refuse() {
     for (replacement, reason) in [
         ("wide((c), L ## #c)", LandingReason::Pasted),
         ("udl((c), #c ## _q)", LandingReason::Pasted),
-        ("plain((c), \"\"); _Pragma(#c)", LandingReason::Unrecorded),
+        // The #c literal reaches [cpp.pragma.op] destringizing, so it is a
+        // directive operand (WP-4972), not an unrecorded copy.
+        ("plain((c), \"\"); _Pragma(#c)", LandingReason::Directive),
         ("twice((c), COPY(#c))", LandingReason::Unrecorded),
     ] {
         let src = format!(
