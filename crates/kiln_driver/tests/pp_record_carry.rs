@@ -1466,3 +1466,272 @@ int ok = 1;
         );
     }
 }
+
+/// WP-5181: PCH snapshots built with `-fkiln-pp-record-resolve-skipped` carry
+/// `probe_skipped` lookups in the snapshot's `LookupLog` (at both compat 19
+/// and compat 22):
+/// - Unrelated `-I` dirs or unrelated files still restore the snapshot.
+/// - An added `-I` dir that resolves a previously missing skipped `#include`
+///   or shadows a previously resolved skipped `#include_next` refuses the
+///   snapshot and re-resolves on replay.
+/// - Creating or removing an absolute skipped target refuses the snapshot even
+///   with the same search list (`check_absolute`).
+/// - Unopened skipped targets stay out of `-M` dependencies.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5181_pch_snapshot_carries_probe_skipped_lookups() {
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = scratch::scratch(&format!("wp5181-pch-{compat}"));
+        for sub in ["d1", "d2", "extra", "add", "shadow", "abs"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        let abs_target = d.join("abs/abs_skipped.h");
+        let abs_str = abs_target.to_string_lossy().into_owned();
+        std::fs::write(
+            d.join("d1/chain.h"),
+            "#if 0\n#include_next \"chain.h\"\n#endif\ninline int chain_val() { return 7; }\n",
+        )
+        .unwrap();
+        std::fs::write(d.join("d2/chain.h"), "#error MUST_NOT_OPEN_D2_CHAIN\n").unwrap();
+        std::fs::write(d.join("only_skipped.h"), "#error MUST_NOT_OPEN_ONLY\n").unwrap();
+        std::fs::write(d.join("extra/unrelated.h"), "int u;\n").unwrap();
+        std::fs::write(d.join("add/opt_skipped.h"), "#error MUST_NOT_OPEN_OPT\n").unwrap();
+        std::fs::write(d.join("shadow/chain.h"), "#error MUST_NOT_OPEN_SHADOW\n").unwrap();
+        std::fs::write(
+            d.join("pre.h"),
+            format!(
+                "\
+#ifndef PRE_H
+#define PRE_H
+#include \"chain.h\"
+#if 0
+#include \"only_skipped.h\"
+#include <opt_skipped.h>
+#include \"{abs_str}\"
+#endif
+#endif
+"
+            ),
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "int main() { return chain_val(); }\n").unwrap();
+
+        // Build PCH snapshot with `-fkiln-pp-record-resolve-skipped`.
+        let p = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-pch-snapshot=write",
+                "-v",
+                "-x",
+                "c++-header",
+                "pre.h",
+                "-o",
+                "pre.pch",
+            ],
+        );
+        assert!(p.stderr.contains("snapshot written"), "{compat}: {}", p.stderr);
+
+        // 1. `-M` dependency output never lists any unopened skipped target.
+        let deps = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "-M",
+                "-include",
+                "pre.h",
+                "-fkiln-pp-record-resolve-skipped",
+                "t.cpp",
+            ],
+        );
+        for unopened in ["only_skipped.h", "d2/chain.h", "opt_skipped.h", "abs_skipped.h"] {
+            assert!(
+                !deps.stdout.contains(unopened),
+                "{compat}: {unopened} in -M:\n{}",
+                deps.stdout
+            );
+        }
+
+        // 2. Consumer with an unrelated `-I extra` (holding `unrelated.h`) restores
+        //    the snapshot and carries the resolved skipped rows.
+        let restore_extra = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "extra",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "-include-pch",
+                "pre.pch",
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "t.cpp",
+            ],
+        );
+        assert!(
+            restore_extra.stderr.contains("snapshot matches; restoring it"),
+            "{compat}: {}",
+            restore_extra.stderr
+        );
+        assert!(
+            restore_extra.stdout.contains("include_next \"chain.h\" header-name")
+                && restore_extra.stdout.contains(" file chain.h "),
+            "{compat}: {}",
+            restore_extra.stdout
+        );
+        assert!(
+            restore_extra.stdout.contains("include <opt_skipped.h> header-name")
+                && restore_extra.stdout.contains(" not-found "),
+            "{compat}: {}",
+            restore_extra.stdout
+        );
+
+        // 3. Consumer adding `-I add` (which supplies previously missing `<opt_skipped.h>`)
+        //    refuses the snapshot via the carried `LookupLog` and replays accurately.
+        let add_opt = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "-I",
+                "add",
+                "-include-pch",
+                "pre.pch",
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "t.cpp",
+            ],
+        );
+        assert!(
+            !add_opt.stderr.contains("snapshot matches; restoring it")
+                && add_opt.stderr.contains("add/opt_skipped.h"),
+            "{compat}: expected refusal for add/opt_skipped.h:\n{}",
+            add_opt.stderr
+        );
+        assert!(
+            add_opt.stdout.contains("include <opt_skipped.h> header-name")
+                && add_opt.stdout.contains(" file opt_skipped.h "),
+            "{compat}: {}",
+            add_opt.stdout
+        );
+
+        // 4. Consumer inserting `-I shadow` between `d1` and `d2` (shadowing skipped
+        //    `#include_next "chain.h"`) refuses the snapshot and resolves to `shadow/chain.h`.
+        let shadow_next = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "shadow",
+                "-I",
+                "d2",
+                "-include-pch",
+                "pre.pch",
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "t.cpp",
+            ],
+        );
+        assert!(
+            !shadow_next.stderr.contains("snapshot matches; restoring it")
+                && shadow_next.stderr.contains("shadow/chain.h"),
+            "{compat}: expected refusal for shadowed #include_next:\n{}",
+            shadow_next.stderr
+        );
+        assert!(
+            shadow_next.stdout.contains("include_next \"chain.h\" header-name")
+                && shadow_next.stdout.contains(" file chain.h "),
+            "{compat}: {}",
+            shadow_next.stdout
+        );
+
+        // 5. Creating the absolute skipped target refuses even on the SAME search list
+        //    (`check_absolute`), and removing it restores again!
+        std::fs::write(&abs_target, "#error MUST_NOT_OPEN_ABS\n").unwrap();
+        let abs_appear = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "-include-pch",
+                "pre.pch",
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "t.cpp",
+            ],
+        );
+        assert!(
+            !abs_appear.stderr.contains("snapshot matches; restoring it")
+                && abs_appear.stderr.contains(&abs_str),
+            "{compat}: expected check_absolute refusal:\n{}",
+            abs_appear.stderr
+        );
+        assert!(
+            abs_appear.stdout.contains(" file abs_skipped.h "),
+            "{compat}: {}",
+            abs_appear.stdout
+        );
+        std::fs::remove_file(&abs_target).unwrap();
+        let abs_gone = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "-include-pch",
+                "pre.pch",
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fsyntax-only",
+                "t.cpp",
+            ],
+        );
+        assert!(
+            abs_gone.stderr.contains("snapshot matches; restoring it"),
+            "{compat}: {}",
+            abs_gone.stderr
+        );
+    }
+}
