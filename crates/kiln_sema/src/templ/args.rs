@@ -1925,9 +1925,10 @@ impl Sema<'_, '_> {
     /// its subobjects, holds a pointer to such a member, or contains one
     /// of those addresses in an aggregate ([temp.pre]/8).
     pub(crate) fn const_designates_templated(&self, value: kiln_ast::ids::ConstValueId) -> bool {
-        use kiln_ast::consts::{PtrBase, Scalar};
+        use kiln_ast::consts::{PtrBase, Scalar, ValueKind};
+        let consts = &self.ast.consts;
         let one = |value| {
-            let decl = match self.ast.consts.scalar(value) {
+            let decl = match consts.scalar(value) {
                 Some(Scalar::Pointer {
                     base: PtrBase::Decl(decl) | PtrBase::Function(decl),
                     ..
@@ -1937,9 +1938,10 @@ impl Sema<'_, '_> {
             };
             self.ast.decls.get(decl).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
         };
-        match self.ast.consts.aggregate(value) {
-            Some(image) => image.relocs.iter().any(|reloc| one(reloc.value)),
-            None => one(value),
+        match consts.kind(value) {
+            ValueKind::Pointer | ValueKind::MemberPtr => one(value),
+            ValueKind::Aggregate => consts.relocs(value).iter().any(|reloc| one(reloc.value)),
+            _ => false,
         }
     }
 
