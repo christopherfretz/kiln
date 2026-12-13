@@ -2468,6 +2468,7 @@ impl Preprocessor<'_, '_> {
         self.do_include(name, Dir::Include);
     }
 
+    #[allow(clippy::too_many_lines)]
     fn do_include(&mut self, name: PpTok, d: Dir) {
         crate::profile::time!(t_include_ns);
         if self.state_hooks.is_some() && self.in_predefines() {

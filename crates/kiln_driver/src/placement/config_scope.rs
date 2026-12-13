@@ -1601,7 +1601,7 @@ fn tu_is_strictly_after(
         return match (pos_a, pos_b) {
             (Some(a), Some(b)) => a > b,
             (None, Some(_)) => true,
-            (Some(_), None) | (None, None) => false,
+            (_, None) => false,
         };
     }
     for k in 0..pa.len().min(pb.len()) {

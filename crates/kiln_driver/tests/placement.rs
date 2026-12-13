@@ -4710,6 +4710,7 @@ void mid();
 /// `SystemIncludesUserText`, while including the user headers directly refuses
 /// with `ConditionalArmChangesScope`.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn config_scope_tu_system_header_includes_user_text() {
     let dir = scratch::scratch("wp5217-sys-includes-user");
     let sys_dir = dir.join("sys");
