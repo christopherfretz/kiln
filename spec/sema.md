@@ -10640,7 +10640,7 @@ P2564 escalation ([expr.const]/16-20, [dcl.constexpr]/2).
   escalating definition in the consumer is diagnosed identically to a
   textual include (clang 19 and 22 load AST-file `UndefinedButUsed` entries
   only at the end of the TU and do not diagnose across a PCH split).
-  (`expr.const/immediate-escalating-used-before-defined-{neg,ok,defaulted,defaults,pch}.cpp`,
+  (`expr.const/immediate-escalating-used-before-defined-{neg,ok,tolerated,defaulted,defaults,pch}.cpp`,
   `expr.const/out-of-line-defaulted-escalation.cpp`,
   `expr.const/out-of-line-defaulted-template-special-member.cpp`,
   `expr.const/escalation-reason-operator-calls.cpp`,

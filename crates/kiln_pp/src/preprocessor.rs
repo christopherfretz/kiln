@@ -416,6 +416,54 @@ pub(crate) struct Cond {
     /// While recording: the conditional's latest row in the preprocessing
     /// record (`u32::MAX`: none).
     pub(crate) rec: u32,
+    /// While recording in `Full` scope: active provenance scope ID pushed by
+    /// this conditional branch (`0`: none, WP-5182).
+    pub(crate) scope: u32,
+}
+
+/// One positive `__has_include` / `__has_include_next` check with a literal
+/// header-name operand and its exact search start (WP-5183).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct IncludeGuardAtom {
+    /// `true` for `__has_include_next`, `false` for `__has_include`.
+    pub(crate) next: bool,
+    /// Exact spelled header-name operand with delimiters (`<...>` or `"..."`).
+    pub(crate) written: Box<str>,
+    /// Physical file containing the check ([`Preprocessor::includer`]).
+    pub(crate) includer: Option<FileId>,
+    /// For `__has_include_next`: the includer file's search-directory index
+    /// ([`FileFrame::lookup`]). `None` for `__has_include` or primary/relative.
+    pub(crate) lookup_from: Option<u32>,
+}
+
+/// Local Boolean `__has_include*` guard requirements carried by one open
+/// conditional directive in a file (WP-5183).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CondGuards {
+    /// Atoms proven required for all earlier branches of this conditional to
+    /// evaluate false (`Union_{j < k} F(E_j)`).
+    pub(crate) prior_false: Vec<IncludeGuardAtom>,
+    /// Atoms proven required for the current branch's condition to evaluate
+    /// true (`T(E_k)`).
+    pub(crate) current_required: Vec<IncludeGuardAtom>,
+    /// Atoms proven required for the current branch's condition to evaluate
+    /// false (`F(E_k)`), folded into `prior_false` when advancing to
+    /// `#elif`/`#else`.
+    pub(crate) current_false: Vec<IncludeGuardAtom>,
+}
+
+impl CondGuards {
+    pub(crate) fn from_parts(
+        prior_false: Vec<IncludeGuardAtom>,
+        current_required: Vec<IncludeGuardAtom>,
+        current_false: Vec<IncludeGuardAtom>,
+    ) -> Option<Box<Self>> {
+        if prior_false.is_empty() && current_required.is_empty() && current_false.is_empty() {
+            None
+        } else {
+            Some(Box::new(Self { prior_false, current_required, current_false }))
+        }
+    }
 }
 
 /// The include-guard detector of one file (clang `MultipleIncludeOpt`):
@@ -494,6 +542,9 @@ pub(crate) struct FileFrame<'a> {
     /// expansion, `ORed` into the next token.
     pub(crate) pend: TokFlags,
     pub(crate) conds: Vec<Cond>,
+    /// Local Boolean `__has_include*` guard sets, in lockstep with `conds`
+    /// (`None` when the conditional carries no proven guard; WP-5183).
+    pub(crate) cond_guards: Vec<Option<Box<CondGuards>>>,
     /// Search-path index the file was found at (for `#include_next`).
     pub(crate) lookup: Option<u32>,
     /// The producer's index for the same include in its recorded unit.
@@ -530,6 +581,9 @@ pub(crate) struct FileFrame<'a> {
     /// included file (e.g. `#include "g.h"` inside `#ifdef CMD` propagates
     /// `CMDLINE` into `g.h` and transitively into files `g.h` includes).
     pub(crate) base_prov: crate::record::Provenance,
+    /// While recording in `Full` scope: active provenance scope ID pushed when
+    /// entering this file frame (`0`: none, WP-5182).
+    pub(crate) scope: u32,
     /// Shadow preprocessing's instance bits (`crate::shadow::F_*`; 0
     /// when off).
     pub(crate) sh: u8,
@@ -626,6 +680,19 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) guards: FxHashMap<FileId, Symbol>,
     /// The `X` of a `#if !defined(X)` just evaluated by `eval_if`.
     pub(crate) if_ndef: Option<Symbol>,
+    /// Monotonic count of macro/builtin expansions in this run, used to detect
+    /// macro-form operands inside `__has_include*` regardless of record scope
+    /// (WP-5183).
+    pub(crate) macro_exp_count: u64,
+    /// Distinct literal-operand `__has_include*` atoms seen during the active
+    /// `eval_if` (capped at 64; empty outside `eval_if`; WP-5183).
+    pub(crate) if_guard_atoms: Vec<IncludeGuardAtom>,
+    /// Maps each builtin result token `Loc` produced by `__has_include*` during
+    /// the active `eval_if` to its bit index in `if_guard_atoms` (WP-5183).
+    pub(crate) if_guard_locs: Vec<(Loc, u8)>,
+    /// `(must_true, must_false)` guard atoms proven by the `eval_if` that just
+    /// finished; taken immediately by `do_if` / `skipped_elif` (WP-5183).
+    pub(crate) if_guard_result: Option<(Vec<IncludeGuardAtom>, Vec<IncludeGuardAtom>)>,
     pub(crate) poisoned: SymMap<Span>,
     pub(crate) pushed: SymMap<Vec<Option<Arc<MacroDef>>>>,
     pub(crate) entered: FxHashSet<FileId>,
@@ -829,6 +896,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             once_files: FxHashSet::default(),
             guards: FxHashMap::default(),
             if_ndef: None,
+            macro_exp_count: 0,
+            if_guard_atoms: Vec::new(),
+            if_guard_locs: Vec::new(),
+            if_guard_result: None,
             poisoned: SymMap::default(),
             pushed: SymMap::default(),
             entered: FxHashSet::default(),
@@ -1487,6 +1558,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             back: Vec::new(),
             pend: TokFlags::empty(),
             conds: Vec::new(),
+            cond_guards: Vec::new(),
             lookup,
             replay_lookup: spelling
                 .map_or(ReplayLookup::Live, |s| ReplayLookup::Recorded(s.lookup_index)),
@@ -1501,6 +1573,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             rec_inc: u32::MAX,
             forced_include: false,
             base_prov: crate::record::Provenance::EMPTY,
+            scope: 0,
             sh,
         })));
         self.file_change(FileChange::Enter { file, from, system, extern_c });
@@ -2211,15 +2284,19 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             None
         };
         let conds = match self.frames.last_mut() {
-            Some(Frame::File(f)) => std::mem::take(&mut f.conds),
+            Some(Frame::File(f)) => {
+                f.cond_guards.clear();
+                std::mem::take(&mut f.conds)
+            }
             _ => Vec::new(),
         };
         for c in conds.iter().rev() {
             self.emit(Diag::new(DiagId::pp_unterminated_conditional, c.span));
         }
         if let Some(r) = self.record.as_deref_mut() {
-            for c in &conds {
+            for c in conds.iter().rev() {
                 r.set_unterminated(c.rec);
+                r.pop_scope(c.scope);
             }
         }
         if self.frames.len() <= 1 {
@@ -2231,6 +2308,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         }
         self.suspend_macro_history();
         let Some(Frame::File(mut f)) = self.frames.pop() else { unreachable!("top is a file") };
+        if f.scope != 0
+            && let Some(r) = self.record.as_deref_mut()
+        {
+            r.pop_scope(f.scope);
+        }
         if f.traced {
             kiln_source::trace::source_end();
         }

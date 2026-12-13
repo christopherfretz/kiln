@@ -269,10 +269,30 @@ that the list does not search (`dropped`, WP-3275, below):
 - the result (`Found`): `Missing`; `Includer` (found relative to the
   includer; it inherits the includer's characteristic, which an earlier
   lookup fixed); `Dir { dir, characteristic }` (found in that search
-  directory); `Embed { path }` (an `#embed` resource read beside its
-  includer, in the working directory, or at an absolute name);
+  directory); `Embed { path }` (an `#embed` resource located beside its
+  includer, in the working directory, or at an absolute name — read for
+  live directives and checked by `stat` only for skipped `#embed` probes);
   `EmbedDir { index }` (found in `embed_dirs[index]`, WP-2829); `Absolute`
   (found at an absolute name, below).
+
+When both `PpOptions::pp_record_resolve_skipped` and lookup recording
+(`HeaderSearch::record_lookups` / `FrontEndOptions::record_lookups`) are
+enabled (WP-3865, WP-5181), `HeaderSearch::probe_skipped` also records each
+probed skipped-group `HeaderName` directive (`#include`, `#include_next`,
+`#import`, `#embed`) in `LookupLog` under the same `Lookup` key and `Found`
+result representation (using identify-only `stat` queries without opening the
+target file or adding it to content inputs). Because `LookupLog` captures both
+hits and misses (and the search-directory chain via `LookupLog::tried`), a
+`LookupLog` digest changes if and only if a probe's resolution changes (a
+target appearing, disappearing, or being shadowed by an earlier directory),
+while remaining unchanged when unrelated files are added or removed. During PCH
+snapshot search-path replay (`spec/pch.md`), the consumer re-checks skipped
+probe entries under the same rules as live lookups: absolute names are always
+re-checked (`LookupLog::check_absolute`); under a different search list or
+working directory, directories the producer did not search are checked
+(`LookupLog::check`); and misses in directories the producer already searched
+are trusted (`Trust::ProducerMisses`). When `pp_record_resolve_skipped` is off,
+skipped groups perform no probes and add no entries to `LookupLog`.
 
 `LookupLog::tried(lookup)` names the directories a lookup searched
 without finding its name, in order, up to its result (everything it
@@ -1206,9 +1226,84 @@ things happened:
     `once_prov[file]` recorded when `#pragma once` or `#import` marked the
     file once (`SkippedOnce`). Exposed via `Definition::provenance`,
     `Undef::provenance`, `Inclusion::provenance`,
-    `PpRecord::cond_provenance(c)`, `skipped_inclusion_provenance(i)`, and
-    `skipped_macro_provenance(i)` (all `Provenance::EMPTY` in `Structure`
+    `PpRecord::cond_provenance(c)`, `PpRecord::cond_local_provenance(c)`,
+    `PpRecord::cond_ambient_provenance(c)`, `skipped_inclusion_provenance(i)`,
+    and `skipped_macro_provenance(i)` (all `Provenance::EMPTY` in `Structure`
     scope).
+  - *Local vs. ambient conditional provenance (WP-5182).* Aggregate
+    `cond_provenance(c)` mixes a conditional's own reads and earlier branches
+    with provenance inherited from the enclosing conditional groups and file
+    entry (`base_prov`), making it impossible to distinguish an undefined read
+    whose macro would have been defined by a skipped `#define` under a local
+    `-D`/`PREDEFINE` branch from an unrelated ambient bit carried across
+    `#include` or an enclosing `#if`. For every non-`#endif` conditional row
+    `c`, kiln therefore splits provenance into two 2-bit sets packed into the
+    same 1-byte `Stage3::cond_prov` entry (`CondProv`: bits 0..2 `local`, bits
+    2..4 `ambient`, with `cond_provenance(c) == local | ambient`):
+    - *Ambient provenance (`cond_ambient_provenance(c)`):*
+      `base_prov | cond_provenance(enclosing(c))` (`Provenance::EMPTY` for
+      `#endif` rows and in `Structure` scope).
+    - *Local provenance (`cond_local_provenance(c)`):* `prev_local |
+      reads_local`, where `prev_local` is `cond_local_provenance(prev)` for
+      non-`Dead` `#elif`/`#elifdef`/`#elifndef`/`#else` rows (and `EMPTY` for
+      openers, `Dead`, `#endif`, and stray rows), and `reads_local` is the
+      union over every read of an evaluated condition (`Expanded`, `Tested`,
+      `Left`) of the provenance contributed strictly below the lowest common
+      enclosing scope (LCA) of the directive that governed that macro's state
+      and the query site.
+    - *Scope-tree LCA attribution.* During `Full`-scope preprocessing,
+      `Stage3::scope_state` (transient, `#[snap(skip)]`) assigns a monotonic
+      `ScopeId` (`1..u32::MAX`) to each entered provenanced scope—a
+      non-`#endif` conditional group with non-empty `local` provenance, a
+      top-level `-include`/`-imacros` file entry (`CMDLINE`), or an `#include`
+      whose expanded header-name operand carries non-empty local provenance—and
+      maintains the strictly increasing stack `active` of currently-open
+      provenanced scopes together with each level's deepest `(cmdline,
+      predefine)` scope IDs (`ScopedProv`). Because preprocessing visits scopes
+      in DFS order, a provenance bit whose deepest contributing scope is `s`
+      lies strictly below `LCA(u, v)` at the current scope `v` if and only if
+      `s` is no longer on `active` (`active.binary_search(s).is_err()`,
+      `O(log d)` on the active provenanced-scope depth, typically 0–5 entries).
+      Multiple skipped `#define`/`#undef` directives (or merged `undef`/
+      `push_macro`/`pop_macro` states) for the same macro collapse exactly per
+      bit to one `u32` (`SCOPE_NONE = 0`, `SCOPE_ALWAYS = u32::MAX` once any
+      contributing scope has closed, or `max(s1, s2)` when both scopes are
+      still open on `active`). Live definitions (`#define`), live `#undef`s,
+      skipped `#define`/`#undef` directives, `push_macro`/`pop_macro` frames,
+      and macro-expanded `#include` operands all use this same rule: e.g., when
+      `dep.h` is entered under `#ifdef AMBIENT` (`s1`) and skips `#define
+      ENABLE 1` inside `#ifndef LOCAL` (`s2`), `#ifdef ENABLE` inside `dep.h`
+      sees `s1` still active (excluded) and `s2` closed (included), yielding
+      `local = LOCAL` only; if `#ifndef LOCAL` was itself inside an enclosing
+      `#ifdef OUTER_IN_DEP` (`s_out`) that closed before `#ifdef ENABLE`, both
+      `s_out` and `s2` are closed so both contribute; if `#if 0` skips
+      `#define ENABLE 1` inside `dep.h`, its deepest scope is `s1` (still
+      active), so `#ifdef ENABLE` sees `local = EMPTY`. Isolated module/header
+      units save and restore `active` around `begin_unit`/`end_unit`.
+    - *Representation, cost, and PCH carriage.* Packing `local` and `ambient`
+      into `CondProv(u8)` adds **0 bytes per conditional row** in memory and in
+      PCH snapshots (`Stage3::cond_prov` remains 1 byte/row). While at least
+      one provenanced scope is open during `Full`-scope preprocessing,
+      `Stage3::scope_state` holds transient side tables counted in
+      `PpRecord::bytes()`: `active` (`Vec<(u32, ScopedProv)>`, 12 bytes per
+      currently-open provenanced scope, typically 0–5 entries); `def_scoped`
+      (one `FxHashMap<u32, ScopedProv>` entry—12 bytes plus hash control
+      byte—per definition made while a provenanced scope is open); and
+      `undef_scoped`, `skipped_scoped`, and `push_scoped` (per-name entries
+      only for names updated while a provenanced scope is open, with
+      `push_scoped` maintaining a suffix of `push_prov` so popped frames below
+      the suffix fall back to `SCOPE_ALWAYS`). As soon as the outermost
+      provenanced scope closes outside an isolated `begin_unit`/`end_unit`
+      save (`active.is_empty() && unit_depth == 0`), all transient side tables
+      and `active` are reset to empty defaults, reclaiming their heap memory to
+      **0 bytes** because monotonic `ScopeId`s can never reopen and every
+      closed entry evaluates identically to its permanent `Provenance` fallback
+      (`SCOPE_ALWAYS`). Zero entries are allocated when no provenanced scope is
+      open. Because every scope in a completed PCH prefix has closed before
+      snapshot write, `Stage3::scope_state` is `#[snap(skip)]` (**0 bytes in
+      PCH snapshots**, and cleared on `Structure` narrowing). `Stage3::cond_prov`
+      (`Vec<CondProv>`) is carried in PCH snapshots (`FORMAT_VERSION` 325); BMI
+      capsules and module declaration images do not carry `PpRecord`.
 - **Skipped macro directives (`skipped_macros()`, `skipped_macro(i)`,
   `skipped_macros_in(span)`, dense `SkippedMacroIx`; WP-3970):** one
   `SkippedMacro` row per `#define` and `#undef` met inside a skipped
@@ -1429,7 +1524,7 @@ row with `file` set, and no inclusion row.
 
 **Skipped inclusions** (`skipped_inclusions()`, `skipped_inclusion(i)`,
 `skipped_inclusions_in(span)`, dense `SkippedIncIx`; stage 2, WP-3728,
-WP-3865). One row per `#include`, `#include_next`, `#import` and `#embed`
+WP-3865, WP-5183). One row per `#include`, `#include_next`, `#import` and `#embed`
 met inside a skipped conditional group, in the order met. A
 `SkippedInclusion` has `kind` (`IncKind`: `Include`, `IncludeNext`,
 `Import` or `Embed`), `hash` (the `#`; the row's key), `end` (the end of
@@ -1437,6 +1532,7 @@ its logical line, defined as `Conditional::end`; `directive()` is
 `hash..end`), `operand` (the file span of the operand as written; an
 empty span right after the directive name when missing), `written` (the
 spelled operand text), `operand_kind` (`SkippedIncOperandKind`),
+`guarded_by_has_include` (`bool`, WP-5183; with helper `is_settled_missing()`),
 `resolution` (`SkippedIncResolution`, with helper `resolved_file()`),
 `angled()`, `cond()` (`Option<CondIx>`, the innermost enclosing skipped
 conditional directive whose group holds it) and `parent()`
@@ -1445,6 +1541,90 @@ semantics). By default (`PpOptions::pp_record_resolve_skipped == false`)
 no macro expansion, header lookup or evaluation takes place and every row
 has `resolution == SkippedIncResolution::Unresolved`; the live inclusion
 table (`incs()`) and its consumers are unchanged.
+
+*Local `__has_include` / `__has_include_next` guard proof (WP-5183).* For
+every skipped `#include` and `#include_next` directive with a literal
+`HeaderName` operand, kiln computes `guarded_by_has_include: bool` (in both
+`Full` and `Structure` scopes, whether or not `pp_record_resolve_skipped`
+is enabled; zero extra filesystem lookups or diagnostics): `true` iff an
+enclosing conditional group's controlling condition is locally proven to
+require a positive `__has_include` (for `#include`) or `__has_include_next`
+(for `#include_next`) check with the exact same literal header-name operand
+(including `"..."` vs `<...>`) and the exact same search start (same
+physical `includer` file and same `include_next` start directory index) as
+the skipped directive. When paired with `pp_record_resolve_skipped`,
+`is_settled_missing()` (`guarded_by_has_include && resolution ==
+SkippedIncResolution::NotFound`) certifies that the controlling group
+cannot be entered in the TU's header-search configuration (for example,
+GCC 14 `<cstdint>`'s `#if !_GLIBCXX_HOSTED && __has_include(<stdint-gcc.h>)`
+wrapping `#include <stdint-gcc.h>`, where `!_GLIBCXX_HOSTED` short-circuits
+`&&` to false and `<stdint-gcc.h>` probes `NotFound`). The certificate is
+relative to this translation unit's macro definitions; a consumer must not
+carry it to another macro configuration.
+
+*Proof rules (sound; fail closed on anything not proven).* Every condition
+expression $E$ is abstracted over the set of distinct literal-operand
+guard atoms $g = (\text{next}, \text{written}, \text{includer},
+\text{lookup\_from})$ appearing in $E$ (capped at 64 distinct atoms per
+directive) by two sets:
+
+- $T(E)$ (`must_true`): atoms $g$ such that $g = 0 \implies E = 0$
+  (equivalently $E \neq 0 \implies g \neq 0$);
+- $F(E)$ (`must_false`): atoms $g$ such that $g = 0 \implies E \neq 0$
+  (equivalently $E = 0 \implies g \neq 0$).
+
+Transfer rules:
+
+1. A valid literal-operand `__has_include` / `__has_include_next` atom $g$
+   yields $T(g) = \{g\}, F(g) = \emptyset$. Any other primary (`defined(...)`,
+   identifiers, literals, other builtins, macro-form `__has_include(MACRO)`)
+   yields $(\emptyset, \emptyset)$.
+2. Parentheses `(E)` and unary `+E` preserve $(T(E), F(E))$.
+3. Logical negation `!E` (`not E` in C++) swaps $(T(!E), F(!E)) = (F(E), T(E))$.
+4. Logical conjunction `A && B` (`and` in C++) yields
+   $T(A \land B) = T(A) \cup T(B)$ and $F(A \land B) = F(A) \cap F(B)$.
+   Because `IfEval` parses the right-hand side even when the left-hand side
+   is `0` (short-circuiting only liveness/diagnostics), a required conjunct
+   to the right of a false operand is still proven.
+5. Logical disjunction `A || B` (`or` in C++) yields
+   $T(A \lor B) = T(A) \cap T(B)$ and $F(A \lor B) = F(A) \cup F(B)$.
+   A guard present in only one disjunct (`FOO || __has_include(...)`) has
+   empty intersection and is refused; factored disjunctions
+   `(A && g) || (B && g)` with the same atom retain $g$.
+6. Every other operator (arithmetic, bitwise, shift, relational, equality,
+   ternary `?:`, comma, unary `-` and `~`) and any expression with a parse
+   or evaluation error or trailing tokens fails closed to $(\emptyset, \emptyset)$.
+7. Conditional chains and nesting: branch $k$ of `#if E_1 ... #elif E_k`
+   (or `#else` with $T = \emptyset$) requires
+   $\left(\bigcup_{j < k} F(E_j)\right) \cup T(E_k)$ (so `#if !g ... #else`
+   proves $g$ for the `#else` branch, while `#if g ... #else` or a sibling
+   `#elif` drops $T(E_1)$). Malformed directives after `#else` fail closed.
+   A skipped directive is guarded iff its atom appears in the active
+   required set of any enclosing open conditional in the same file.
+8. Evaluated `#if` / `#elif` conditions run the proof inside `IfEval` on
+   the macro-expanded token stream (so macros expanding to conjuncts or
+   operators, e.g. `!_GLIBCXX_HOSTED && HAS_HDR` or `BOTH(a, __has_include(...))`,
+   are proven while macro-form operands `__has_include(MACRO)`,
+   `#define H(X) __has_include(X)`, pasted/stringized operands, and
+   `#include MACRO` are refused by checking that no macro expanded inside
+   `__has_include(...)` and no header-name token came from `MacroArg` or
+   `<scratch space>`).
+9. Unevaluated `#elif` directives (`CondOutcome::NotEvaluated`, after a
+   taken branch) and nested `#if` / `#elif` directives inside skipped groups
+   (`CondOutcome::Dead`) run a read-only, side-effect-free syntactic check
+   on the raw condition slice without expanding macros or interning symbols:
+   only `&&`, `||`, `!`, `(...)`, `defined(...)`, `and`/`or`/`not` (in C++),
+   plain integer literals, and intact `__has_include` / `__has_include_next`
+   builtins with literal header names are admitted; any other identifier or
+   operator fails closed (preventing unexpanded macros such as
+   `#define A 1 || 0` from producing an unsound proof).
+10. Refused (always `false`): guard in a disjunction, negated guard
+    (`!__has_include(...)` in its own branch), different operand,
+    quoted-vs-angled mismatch (`"a.h"` vs `<a.h>`), directive-kind /
+    `include_next` start mismatch (`__has_include` vs `#include_next` or
+    `__has_include_next` vs `#include`), `#import`, `#embed`, macro-form
+    operands (`#include MACRO` and `__has_include(MACRO)`), and malformed
+    operands.
 
 *Opt-in resolution (WP-3865).* With `PpOptions::pp_record_resolve_skipped`
 (`FrontEndOptions::pp_record_resolve_skipped`, driver flag
@@ -1476,18 +1656,32 @@ never perturbs preprocessor or driver state:
    resolved file.
 3. No diagnostics are emitted (missing files, `#include_next` in the main
    file, malformed operands, etc. stay silent).
-4. No `LookupLog`, `HeaderSearch::characteristic` (`dir_info`), live
+4. No `HeaderSearch::characteristic` (`dir_info`), live
    `HeaderSearch::lookups` (`LookupFileCache`), include-guard, macro,
    header-map, or module-map side effects occur. The source manager
    identifies the skipped file with zero content reads and zero file
-   location space. PCH snapshots store zero content bytes for it.
+   location space (`FileOrigin::Identified`, `!SourceManager::is_loaded`),
+   so an unopened skipped target stays out of content inputs, and PCH
+   snapshots store zero content bytes for it. When lookup logging
+   (`HeaderSearch::record_lookups` / `FrontEndOptions::record_lookups`) is
+   also enabled, `HeaderSearch::probe_skipped` records each probe in
+   `LookupLog` (spelling, angled/quoted, `#include_next` continuation
+   directory, includer directory, search state, and `Found` outcome,
+   without opening the file, WP-5181) so `LookupLog` digests reflect
+   skipped-target appearance, removal, and shadowing (and PCH snapshot
+   consumers re-check absolute names always and directories the producer did
+   not search when the search list or working directory changes, while
+   trusting probe misses in producer-searched directories like live lookups).
    Probing populates the shared filesystem path
    (`Missing`/`Identified`), directory-existence (`is_dir`), and
    miss-triggered directory-listing (`list_dir`) caches, which cannot
    change lookup results unless the filesystem changes mid-TU.
 
-Carried through PCH snapshots (`FORMAT_VERSION` 216; module declaration
-images do not carry `PpRecord`, so `IMAGE_VERSION` is unchanged at 118);
+Carried through PCH snapshots (`FORMAT_VERSION` 216 for `resolution`,
+`FORMAT_VERSION` 326 for `guarded_by_has_include`, validated on restore so
+`guarded_by_has_include` is only set for `HeaderName` `Include`/`IncludeNext`
+rows; module declaration images do not carry `PpRecord`, so `IMAGE_VERSION`
+is unchanged);
 `pp_record_resolve_skipped` is excluded from PCH identity like `pp_record`.
 Because it is excluded from PCH identity, a consumer running with
 `-fkiln-pp-record-resolve-skipped` on top of a PCH built without that flag
@@ -2117,9 +2311,11 @@ line per output token at a macro location comes first (an `#embed`'s bytes too, 
 `inc <key> <kind> <written> [macro <exp>] [name <lo>..<hi>] <outcome>
 [file <name>] [dir <n>] [guard <def>] [prov <flags>] [ctx i<n>]`,
 `skipped-inc <key> <kind> <written>|- <header-name|macro|malformed>
-operand <lo>..<hi> [file <name>|not-found] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
-<outcome> [guard] [unterminated] [prov <flags>] [open <key>|stray] cond <lo>..<hi>
-[group <lo>..<hi>]`, `once <key> [spelling <loc> [at <origin>]]` (when the
+operand <lo>..<hi> [file <name>|not-found] [has-include-guard] [prov <flags>] [cond <cond-key>]`, `cond <key> <kind>
+<outcome> [guard] [unterminated] [prov <flags>] [local-prov <flags|none>] [open <key>|stray] cond <lo>..<hi>
+[group <lo>..<hi>]` (`local-prov` is printed in `Full` scope whenever
+`cond_ambient_provenance(c)` is non-empty, making ambient-only and mixed
+ambient+local rows explicit while leaving zero-ambient rows concise; WP-5182), `once <key> [spelling <loc> [at <origin>]]` (when the
 `_Pragma("once")` came from a macro, `<key>` is its expansion location, `<loc>`
 its spelling location or `<built-in>` when spelled in `<built-in>`, and
 `at <origin>` its macro origin in `Full` scope; literal `#pragma once` and
@@ -2329,7 +2525,7 @@ nothing was recorded:
 | `expansions_of(d)` | empty iterator |
 | `undefs()` | `&[]` |
 | `skipped_macros()`, `skipped_macros_in(span)` | `&[]` / empty iterator |
-| `cond_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
+| `cond_provenance(c)`, `cond_local_provenance(c)`, `cond_ambient_provenance(c)`, `skipped_inclusion_provenance(i)`, `skipped_macro_provenance(i)`, `Inclusion::provenance` | `Provenance::EMPTY` |
 | `origin(sm, loc)` | `Origin::File(loc)` for file locations; `Origin::Made { exp: None, kind: MadeKind::Embed, .. }` for `#embed` locations; `Origin::Imported { image }` for macro locations in a declaration-image module's files (from kept `images`); `Origin::Unknown` for every other macro location |
 | `spelled_in(sm, loc)` | `SpelledIn::File` for direct locations in the main file or entered inclusions, `Outside` otherwise |
 | `made(sm, loc)` | `Some(Made { kind: MadeKind::Embed, .. })` for `#embed` locations; `None` for every macro and file location |
@@ -2405,11 +2601,11 @@ measurement host to measure `SemaExpr.cpp`.)
 **Cost.** Per expansion 24 bytes, per argument 8, per argument token 4,
 per definition 32 plus the retained `MacroDef` (with `Provenance` in existing padding), per parameter 4, per
 `#undef` 24 (with `Provenance` in existing padding), per skipped macro directive 48 plus its name text (in `Full` scope only), and 8 per source-manager macro entry; per conditional
-directive 20 (plus 1 byte in `Stage3::cond_prov` in `Full` scope), per inclusion directive 72 plus its written name (with `Provenance` in existing padding), per
+directive 20 (plus 1 byte in `Stage3::cond_prov` packing both local and ambient provenance in `Full` scope, WP-5182), per inclusion directive 72 plus its written name (with `Provenance` in existing padding), per
 skipped inclusion 56 plus its written operand text, per live `#line` /
 GNU line marker 8, per
 instance 8 and per `#pragma once` 4 (checked by a unit test in
-`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 231; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
+`record.rs`). Carried through PCH snapshots (`FORMAT_VERSION` 325; BMI capsules and module declaration images do not carry `PpRecord`, so neither schema changes). `bytes()` is the total, including the definitions
 only the record keeps alive. Recording off allocates nothing.
 `PpRecord::audit_reads()` reports the number of calls to that record's
 public shared accessors (WP-4489). It counts calls at entry, including
@@ -2427,7 +2623,16 @@ read something 8 plus 16 per read, per stack event with reads 12 plus 16 per
 unique read in its outermost expansion's shared prefix, per conditional row 4 (`enclosing`)
 and 8 more once `cond_at` is called, per query 32 plus its operand text,
 per stack event 24, plus one reused `Left`-only scratch buffer (`Vec<(u32, Read)>`,
-20 bytes per entry, capped at 8,192 total reads per outermost expansion). Stage 4 adds 16 per header-unit export (the alias
+20 bytes per entry, capped at 8,192 total reads per outermost expansion), plus
+the transient `Stage3::scope_state` side tables while a provenanced scope is
+open in `Full` scope (WP-5182: 12 bytes per open provenanced scope in `active`;
+one `FxHashMap<u32, ScopedProv>` entry per definition made while any provenanced
+scope is open in `def_scoped`; and per-name entries in `undef_scoped`,
+`skipped_scoped`, and `push_scoped` only for names updated while a provenanced
+scope is open—all counted in `bytes()`, reclaimed to 0 bytes as soon as the
+outermost provenanced scope closes outside an isolated `begin_unit`/`end_unit`
+save, 0 entries when no provenanced scope is open, and `#[snap(skip)]` so 0
+bytes in PCH snapshots). Stage 4 adds 16 per header-unit export (the alias
 and its index entry), per image import 24 plus its module name and 4 per
 file, and per `#embed` resource 24 plus its path. The image lookup
 index adds one `(FileId, usize)` entry per distinct imported file to

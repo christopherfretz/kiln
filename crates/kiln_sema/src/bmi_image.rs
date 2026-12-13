@@ -253,11 +253,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// are still the first declaration of their entity, which key a later class
 /// template of their namespace (`Sema::pattern_friend_class_firsts`), in an
 /// importing unit too.
-/// Version 207 (WP-4977) adds the `deferred_default_uses` section after
+/// Version 207 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) in `refs`.
+/// Version 208 (WP-4977) adds the `deferred_default_uses` section after
 /// `pattern_friend_class_firsts`: `(expr_idx, [(decl_rec, loc), ...])` rows in
 /// ascending `expr_idx` order carrying `InstState::deferred_default_uses` for
 /// carried default arguments and default member initializers.
-pub(crate) const IMAGE_VERSION: u32 = 207;
+pub(crate) const IMAGE_VERSION: u32 = 208;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

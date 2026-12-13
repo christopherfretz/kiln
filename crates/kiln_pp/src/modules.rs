@@ -251,6 +251,9 @@ pub(crate) struct UnitSave {
     /// ([`PpCallbacks::module_unit`](crate::PpCallbacks::module_unit)).
     from_module_file: bool,
     import_loc: Loc,
+    /// Saved active provenance scopes of the importer while the isolated unit
+    /// is preprocessed (WP-5182).
+    saved_scopes: crate::record::SavedScopes,
 }
 
 /// A module file (`.pcm`) loaded during preprocessing, with its byte size and
@@ -2301,6 +2304,10 @@ impl Preprocessor<'_, '_> {
         let from_module_file = replay.is_some()
             || (header && matches!(ctx, Ctx::Replay(i) if m.main_replay != Some(i)));
         self.suspend_macro_history();
+        let saved_scopes = self
+            .record
+            .as_deref_mut()
+            .map_or_else(Vec::new, crate::record::PpRecord::save_active_scopes);
         let save = UnitSave {
             key: key.clone(),
             header,
@@ -2317,6 +2324,7 @@ impl Preprocessor<'_, '_> {
             module,
             from_module_file,
             import_loc: span.lo,
+            saved_scopes,
         };
         self.callbacks.module_unit(true, from_module_file);
         self.define_builtins();
@@ -2416,6 +2424,9 @@ impl Preprocessor<'_, '_> {
         self.include_depth = save.include_depth;
         self.unit_first_hash = save.first_hash;
         self.unit_pre_directive = save.pre_directive;
+        if let Some(r) = self.record.as_deref_mut() {
+            r.restore_active_scopes(save.saved_scopes);
+        }
         if let Some((entered, once)) = &hu_state {
             self.import_entered.extend(entered.iter().copied());
             self.once_files.extend(once.iter().copied());

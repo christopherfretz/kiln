@@ -3516,3 +3516,711 @@ fn decl_order_forced_include_precedes_main_file() {
     .unwrap();
     assert_eq!(res.errors, 0, "{:?}", res.first_error);
 }
+
+/// WP-5182 (Repro 2 native witness + Repro 1 end-to-end):
+/// - On the native GNU include stack (`#include <cstdlib>` then
+///   `#include <cstdarg>`, `-std=c++20`, compat 19 & 22), the live inclusion of
+///   Kiln's resource `stddef.h` carries `PREDEFINE` ambient provenance; its
+///   skipped `#if defined(__MVS__) && __has_include_next(<stddef.h>)` branch
+///   keeps `PREDEFINE` in `cond_provenance` / `cond_ambient_provenance` while
+///   its `cond_local_provenance` is `Provenance::EMPTY`.
+/// - Repro 1 (`-DAMBIENT -DLOCAL`, `dep.h` entered under `#ifdef AMBIENT` with
+///   `#ifndef LOCAL / #define ENABLE 1 / #endif / #ifdef ENABLE / #include "owned.h"`)
+///   attributes `#ifdef ENABLE`'s local provenance to `CMDLINE` (excluding
+///   ambient `PREDEFINE` when entered under `#ifdef _GNU_SOURCE`) and `EMPTY`
+///   when the skipped `#define` is inside `#if 0`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5182_native_stddef_and_repro1_local_provenance() {
+    use kiln_pp::{CondIx, CondKind, CondOutcome, Provenance};
+
+    let s = Scratch::new("wp5182-local-prov");
+    let native_main =
+        s.write("native.cpp", b"#include <cstdlib>\n#include <cstdarg>\nint ok = 0;\n");
+    let _owned = s.write("owned.h", b"int owned_v;\n");
+    let _dep = s.write(
+        "dep.h",
+        b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n#ifdef ENABLE\n#include \"owned.h\"\n#endif\n",
+    );
+    let _dep_if0 = s.write(
+        "dep_if0.h",
+        b"#if 0\n#define ENABLE0 1\n#endif\n#ifdef ENABLE0\n#include \"owned.h\"\n#endif\n",
+    );
+    let repro1_main = s.write(
+        "repro1.cpp",
+        b"#ifdef AMBIENT\n#include \"dep.h\"\n#include \"dep_if0.h\"\n#endif\nint ok = 0;\n",
+    );
+    let repro1_predef_main = s.write(
+        "repro1_predef.cpp",
+        b"#ifdef _GNU_SOURCE\n#include \"dep.h\"\n#endif\nint ok = 0;\n",
+    );
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // 1. Repro 2 (native `<cstdlib>` + `<cstdarg>` witness).
+        let mut fe_opts = quiet();
+        fe_opts.pp_record = true;
+        let cl = argv(&["-std=c++20", compat, "-fsyntax-only", &native_main]);
+        let r = run_front_end("kiln++", &cl, fe_opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            assert!(rec.is_complete());
+            let mut mvs_rows = Vec::new();
+            for (i, c) in rec.conds().iter().enumerate() {
+                if c.kind() != CondKind::If || c.outcome() != CondOutcome::NotTaken {
+                    continue;
+                }
+                let Some((file, _)) = fe.sm.offset_of(fe.sm.spelling_loc(c.hash)) else {
+                    continue;
+                };
+                let fname = fe.sm.file_name(file);
+                if !fname.ends_with("/stddef.h") && fname != "stddef.h" {
+                    continue;
+                }
+                let cond_text = fe.sm.span_text(c.condition()).unwrap_or("");
+                if cond_text.contains("__MVS__") && cond_text.contains("__has_include_next") {
+                    let ix = CondIx::from_index(i);
+                    mvs_rows.push((
+                        rec.cond_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_local_provenance(ix),
+                    ));
+                }
+            }
+            mvs_rows
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+        let mvs_rows = r.value.unwrap();
+        assert!(
+            !mvs_rows.is_empty(),
+            "{compat}: expected at least one stddef.h __MVS__ skipped branch"
+        );
+        assert!(
+            mvs_rows.iter().any(|&(agg, amb, loc)| {
+                agg == Provenance::PREDEFINE
+                    && amb == Provenance::PREDEFINE
+                    && loc == Provenance::EMPTY
+            }),
+            "{compat}: expected stddef.h __MVS__ branch with agg=PREDEFINE, amb=PREDEFINE, local=EMPTY; got {mvs_rows:?}"
+        );
+        for &(agg, amb, loc) in &mvs_rows {
+            assert_eq!(loc, Provenance::EMPTY, "{compat}: local prov must be EMPTY: {mvs_rows:?}");
+            assert_eq!(agg, amb | loc, "{compat}: aggregate must equal ambient | local");
+        }
+
+        // 2. Repro 1 (`-DAMBIENT -DLOCAL`): `#ifdef ENABLE` has local CMDLINE,
+        //    whereas `#ifdef ENABLE0` (skipped under `#if 0`) has local EMPTY.
+        let mut fe_opts = quiet();
+        fe_opts.pp_record = true;
+        let cl =
+            argv(&["-std=c++20", compat, "-DAMBIENT", "-DLOCAL", "-fsyntax-only", &repro1_main]);
+        let r = run_front_end("kiln++", &cl, fe_opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            let mut found_enable = None;
+            let mut found_enable0 = None;
+            for (i, c) in rec.conds().iter().enumerate() {
+                if c.kind() != CondKind::Ifdef {
+                    continue;
+                }
+                let ix = CondIx::from_index(i);
+                let text = fe.sm.span_text(c.condition()).unwrap_or("").trim();
+                if text == "ENABLE" {
+                    found_enable = Some((
+                        rec.cond_local_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_provenance(ix),
+                    ));
+                } else if text == "ENABLE0" {
+                    found_enable0 = Some((
+                        rec.cond_local_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_provenance(ix),
+                    ));
+                }
+            }
+            (found_enable, found_enable0)
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+        let (found_enable, found_enable0) = r.value.unwrap();
+        assert_eq!(
+            found_enable,
+            Some((Provenance::CMDLINE, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat}"
+        );
+        assert_eq!(
+            found_enable0,
+            Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat}"
+        );
+
+        // 3. Repro 1 with ambient PREDEFINE (`_GNU_SOURCE`) and local CMDLINE (`-DLOCAL`):
+        //    `#ifdef ENABLE` excludes ambient PREDEFINE from local provenance.
+        let mut fe_opts = quiet();
+        fe_opts.pp_record = true;
+        let cl = argv(&["-std=c++20", compat, "-DLOCAL", "-fsyntax-only", &repro1_predef_main]);
+        let r = run_front_end("kiln++", &cl, fe_opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            rec.conds().iter().enumerate().find_map(|(i, c)| {
+                let ix = CondIx::from_index(i);
+                (c.kind() == CondKind::Ifdef
+                    && fe.sm.span_text(c.condition()).unwrap_or("").trim() == "ENABLE")
+                    .then(|| {
+                        (
+                            rec.cond_local_provenance(ix),
+                            rec.cond_ambient_provenance(ix),
+                            rec.cond_provenance(ix),
+                        )
+                    })
+            })
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+        assert_eq!(
+            r.value.unwrap(),
+            Some((Provenance::CMDLINE, Provenance::PREDEFINE, Provenance::ALL)),
+            "{compat}"
+        );
+    }
+}
+
+/// WP-5182: local vs. ambient conditional provenance for `-U` + live `#undef`
+/// under ambient `#ifdef`, skipped `#define` read across `#include_next`,
+/// `-imacros`, and header-unit `import` inside an ambient `#ifdef`
+/// (`begin_unit`/`end_unit` scope-stack save/restore), across compat 19 & 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5182_undef_include_next_imacros_and_header_unit_local_provenance() {
+    use kiln_pp::{CondIx, CondKind, IncContext, Provenance};
+
+    let s = Scratch::new("wp5182-forms");
+    std::fs::create_dir_all(s.0.join("inc1")).unwrap();
+    std::fs::create_dir_all(s.0.join("inc2")).unwrap();
+
+    // (a) `-U` + live `#undef` under ambient `#ifdef`.
+    let _dep_a = s.write(
+        "dep_a.h",
+        b"#ifdef LOCAL\n#undef ENABLE\n#endif\n#ifdef ENABLE\n#endif\n#ifndef GONE\n#endif\n#ifdef UNBOUND\n#endif\n",
+    );
+    let main_a = s.write(
+        "main_a.cpp",
+        b"#define ENABLE 1\n#ifdef AMBIENT\n#include \"dep_a.h\"\n#endif\nint ok = 0;\n",
+    );
+
+    // (b) Skipped `#define` read in an `#include_next`'d header.
+    let _inc1_h =
+        s.write("inc1/h.h", b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n#include_next <h.h>\n");
+    let _inc2_h = s.write("inc2/h.h", b"#ifdef ENABLE\n#endif\n#ifdef UNBOUND\n#endif\n");
+    let main_b = s.write("main_b.cpp", b"#ifdef AMBIENT\n#include <h.h>\n#endif\nint ok = 0;\n");
+    let inc1_arg = format!("-I{}", s.path("inc1"));
+    let inc2_arg = format!("-I{}", s.path("inc2"));
+
+    // (c) `-imacros`: skipped `#define` in `-imacros` header, tested both at
+    // top-level and inside an ambient `#ifdef`.
+    let imac_h = s.write("m.h", b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n");
+    let main_c_plain = s.write("main_c_plain.cpp", b"#ifdef ENABLE\n#endif\nint ok = 0;\n");
+    let main_c_amb = s.write(
+        "main_c_amb.cpp",
+        b"#ifdef AMBIENT\n#ifdef ENABLE\n#endif\n#ifdef UNBOUND\n#endif\n#endif\nint ok = 0;\n",
+    );
+
+    // (d) Header-unit `import` inside ambient `#ifdef` (`begin_unit`/`end_unit`
+    // saves and restores the importer's active scope stack, isolates the header
+    // unit from ambient importer conditionals, and defers `scope_state` pruning
+    // while `unit_depth > 0` so an importer macro defined inside `#ifdef AMBIENT`
+    // before the import still sees `local = EMPTY` inside `#ifdef AMBIENT`).
+    let _hu_h = s.write(
+        "hu.h",
+        b"#ifndef LOCAL\n#define ENABLE 1\n#endif\n#if 0\n#define ENABLE0 1\n#endif\n",
+    );
+    let main_d = s.write(
+        "main_d.cpp",
+        b"#ifdef AMBIENT\n#define OUTER_M 1\nimport \"hu.h\";\n#ifdef OUTER_M\n#endif\n#ifdef ENABLE\n#endif\n#ifdef ENABLE0\n#endif\n#ifdef UNBOUND\n#endif\n#endif\n#ifdef OUTER_M\n#endif\nint ok = 0;\n",
+    );
+
+    let find_cond =
+        |fe: &FrontEnd<'_, '_>, kind: CondKind, want_text: &str, file_suffix: Option<&str>| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            rec.conds().iter().enumerate().find_map(|(i, c)| {
+                if c.kind() != kind {
+                    return None;
+                }
+                if let Some(suffix) = file_suffix {
+                    let (file, _) = fe.sm.offset_of(fe.sm.spelling_loc(c.hash))?;
+                    let fname = fe.sm.file_name(file);
+                    if !fname.ends_with(suffix) {
+                        return None;
+                    }
+                } else if rec.inclusion_of(fe.sm, c.hash) != IncContext::Main {
+                    return None;
+                }
+                let text = fe.sm.span_text(c.condition()).unwrap_or("").trim();
+                (text == want_text).then(|| {
+                    let ix = CondIx::from_index(i);
+                    (
+                        rec.cond_local_provenance(ix),
+                        rec.cond_ambient_provenance(ix),
+                        rec.cond_provenance(ix),
+                    )
+                })
+            })
+        };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // (a) `-DAMBIENT -DLOCAL -UGONE`: `#ifndef GONE` and `#ifdef ENABLE`
+        // have `local = CMDLINE, ambient = CMDLINE`; `#ifdef UNBOUND` has
+        // `local = EMPTY, ambient = CMDLINE`.
+        let mut opts = in_dir(&s.0);
+        opts.pp_record = true;
+        let cl = argv(&[
+            "-std=c++20",
+            compat,
+            "-DAMBIENT",
+            "-DLOCAL",
+            "-UGONE",
+            "-fsyntax-only",
+            &main_a,
+        ]);
+        let r = run_front_end("kiln++", &cl, opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            let dump = rec.dump(fe.sm, fe.pp.interner(), &[]);
+            (
+                find_cond(fe, CondKind::Ifdef, "ENABLE", Some("dep_a.h")),
+                find_cond(fe, CondKind::Ifndef, "GONE", Some("dep_a.h")),
+                find_cond(fe, CondKind::Ifdef, "UNBOUND", Some("dep_a.h")),
+                dump,
+            )
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat} (a): {:?}", r.first_error);
+        let (enable, gone, unbound, dump) = r.value.unwrap();
+        assert_eq!(
+            enable,
+            Some((Provenance::CMDLINE, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (a) ENABLE"
+        );
+        assert_eq!(
+            gone,
+            Some((Provenance::CMDLINE, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (a) GONE"
+        );
+        assert_eq!(
+            unbound,
+            Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (a) UNBOUND"
+        );
+        assert!(
+            dump.contains("ifndef taken prov cmdline local-prov cmdline"),
+            "{compat} (a):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (a):\n{dump}"
+        );
+
+        // (b) `#include_next <h.h>`: `inc2/h.h`'s `#ifdef ENABLE` gets
+        // `local = CMDLINE`; `#ifdef UNBOUND` gets `local = EMPTY`.
+        let mut opts = in_dir(&s.0);
+        opts.pp_record = true;
+        let cl = argv(&[
+            "-std=c++20",
+            compat,
+            "-DAMBIENT",
+            "-DLOCAL",
+            &inc1_arg,
+            &inc2_arg,
+            "-fsyntax-only",
+            &main_b,
+        ]);
+        let r = run_front_end("kiln++", &cl, opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            let dump = rec.dump(fe.sm, fe.pp.interner(), &[]);
+            (
+                find_cond(fe, CondKind::Ifdef, "ENABLE", Some("inc2/h.h")),
+                find_cond(fe, CondKind::Ifdef, "UNBOUND", Some("inc2/h.h")),
+                dump,
+            )
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat} (b): {:?}", r.first_error);
+        let (enable, unbound, dump) = r.value.unwrap();
+        assert_eq!(
+            enable,
+            Some((Provenance::CMDLINE, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (b) ENABLE"
+        );
+        assert_eq!(
+            unbound,
+            Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (b) UNBOUND"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov cmdline"),
+            "{compat} (b):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (b):\n{dump}"
+        );
+
+        // (c1) `-DLOCAL -imacros m.h` at top level: `#ifdef ENABLE` has
+        // `local = CMDLINE, ambient = EMPTY`.
+        let mut opts = in_dir(&s.0);
+        opts.pp_record = true;
+        let cl = argv(&[
+            "-std=c++20",
+            compat,
+            "-DLOCAL",
+            "-imacros",
+            &imac_h,
+            "-fsyntax-only",
+            &main_c_plain,
+        ]);
+        let r =
+            run_front_end("kiln++", &cl, opts, |fe| find_cond(fe, CondKind::Ifdef, "ENABLE", None))
+                .unwrap();
+        assert_eq!(r.errors, 0, "{compat} (c1): {:?}", r.first_error);
+        assert_eq!(
+            r.value.unwrap(),
+            Some((Provenance::CMDLINE, Provenance::EMPTY, Provenance::CMDLINE)),
+            "{compat} (c1) ENABLE"
+        );
+
+        // (c2) `-DAMBIENT -DLOCAL -imacros m.h` inside `#ifdef AMBIENT`:
+        // `#ifdef ENABLE` has `local = CMDLINE`, `#ifdef UNBOUND` has `local = EMPTY`.
+        let mut opts = in_dir(&s.0);
+        opts.pp_record = true;
+        let cl = argv(&[
+            "-std=c++20",
+            compat,
+            "-DAMBIENT",
+            "-DLOCAL",
+            "-imacros",
+            &imac_h,
+            "-fsyntax-only",
+            &main_c_amb,
+        ]);
+        let r = run_front_end("kiln++", &cl, opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            let dump = rec.dump(fe.sm, fe.pp.interner(), &[]);
+            (
+                find_cond(fe, CondKind::Ifdef, "ENABLE", None),
+                find_cond(fe, CondKind::Ifdef, "UNBOUND", None),
+                dump,
+            )
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat} (c2): {:?}", r.first_error);
+        let (enable, unbound, dump) = r.value.unwrap();
+        assert_eq!(
+            enable,
+            Some((Provenance::CMDLINE, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (c2) ENABLE"
+        );
+        assert_eq!(
+            unbound,
+            Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (c2) UNBOUND"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov cmdline"),
+            "{compat} (c2):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (c2):\n{dump}"
+        );
+
+        // (d) Header-unit `import "hu.h";` inside `#ifdef AMBIENT`:
+        // - inside `hu.h`, `#if 0` has `ambient = EMPTY` (isolated from importer's AMBIENT);
+        // - back in `main_d.cpp` (still inside `#ifdef AMBIENT`), `#ifdef ENABLE`
+        //   has `local = CMDLINE, ambient = CMDLINE`, while `#ifdef ENABLE0` and
+        //   `#ifdef UNBOUND` have `local = EMPTY, ambient = CMDLINE`.
+        let mut opts = in_dir(&s.0);
+        opts.pp_record = true;
+        let cl = argv(&[
+            "-std=c++20",
+            compat,
+            "-Wno-experimental-header-units",
+            "-DAMBIENT",
+            "-DLOCAL",
+            "-fsyntax-only",
+            &main_d,
+        ]);
+        let r = run_front_end("kiln++", &cl, opts, |fe| {
+            let rec = fe.pp.record().expect("pp_record enabled");
+            let dump = rec.dump(fe.sm, fe.pp.interner(), &[]);
+            let outer_m_rows: Vec<_> = rec
+                .conds()
+                .iter()
+                .enumerate()
+                .filter_map(|(i, c)| {
+                    if c.kind() != CondKind::Ifdef
+                        || rec.inclusion_of(fe.sm, c.hash) != IncContext::Main
+                    {
+                        return None;
+                    }
+                    let text = fe.sm.span_text(c.condition()).unwrap_or("").trim();
+                    (text == "OUTER_M").then(|| {
+                        let ix = CondIx::from_index(i);
+                        (
+                            rec.cond_local_provenance(ix),
+                            rec.cond_ambient_provenance(ix),
+                            rec.cond_provenance(ix),
+                        )
+                    })
+                })
+                .collect();
+            (
+                find_cond(fe, CondKind::If, "0", Some("hu.h")),
+                outer_m_rows,
+                find_cond(fe, CondKind::Ifdef, "ENABLE", None),
+                find_cond(fe, CondKind::Ifdef, "ENABLE0", None),
+                find_cond(fe, CondKind::Ifdef, "UNBOUND", None),
+                dump,
+            )
+        })
+        .unwrap();
+        assert_eq!(r.errors, 0, "{compat} (d): {:?}", r.first_error);
+        let (hu_if0, outer_m_rows, enable, enable0, unbound, dump) = r.value.unwrap();
+        assert_eq!(
+            hu_if0,
+            Some((Provenance::EMPTY, Provenance::EMPTY, Provenance::EMPTY)),
+            "{compat} (d) hu.h #if 0"
+        );
+        // `OUTER_M` inside `#ifdef AMBIENT` after `import "hu.h";` must STILL
+        // have `local = EMPTY` (proving `hu.h`'s closing `#endif` did not
+        // prematurely prune the importer's saved scope state); after `#endif`
+        // of `#ifdef AMBIENT`, `OUTER_M` has `local = CMDLINE, ambient = EMPTY`.
+        assert_eq!(
+            outer_m_rows,
+            vec![
+                (Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE),
+                (Provenance::CMDLINE, Provenance::EMPTY, Provenance::CMDLINE),
+            ],
+            "{compat} (d) OUTER_M inside vs outside AMBIENT"
+        );
+        assert_eq!(
+            enable,
+            Some((Provenance::CMDLINE, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (d) ENABLE"
+        );
+        assert_eq!(
+            enable0,
+            Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (d) ENABLE0"
+        );
+        assert_eq!(
+            unbound,
+            Some((Provenance::EMPTY, Provenance::CMDLINE, Provenance::CMDLINE)),
+            "{compat} (d) UNBOUND"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov cmdline"),
+            "{compat} (d):\n{dump}"
+        );
+        assert!(
+            dump.contains("ifdef not-taken prov cmdline local-prov none"),
+            "{compat} (d):\n{dump}"
+        );
+    }
+}
+
+/// WP-5181: `probe_skipped` logs each probed skipped-group `HeaderName` lookup
+/// (quoted, angled, `#include_next`) in `LookupLog` without opening target
+/// files, at both compat 19 and compat 22:
+/// - Creating or removing a skipped target (or shadowing it in an earlier `-I`
+///   directory) changes the `LookupLog` digest and `first_difference`.
+/// - Creating or removing an unrelated file (or adding a shadowed target in a
+///   lower-precedence `-I` directory) leaves the `LookupLog` digest unchanged.
+/// - A target found without being opened stays out of content inputs
+///   (`!is_loaded`, `FileOrigin::Identified`, `original_bytes().is_none()`,
+///   `!was_entered`, absent from `fe.consulted`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5181_probe_skipped_lookup_log_digest_and_content_inputs() {
+    #[derive(Debug)]
+    struct SkippedTargetInfo {
+        name: String,
+        is_loaded: bool,
+        origin: FileOrigin,
+        has_bytes: bool,
+        entered: bool,
+    }
+
+    let digest = |log: &LookupLog| -> u64 {
+        let mut w = kiln_snap::Writer::new();
+        w.put(log);
+        kiln_pp::bmi::checksum(&w.into_bytes())
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let s = Scratch::new(&format!("wp5181-{compat}"));
+        let d1 = s.path("d1");
+        let d2 = s.path("d2");
+        let d3 = s.path("d3");
+        for dir in [&d1, &d2, &d3] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        s.write(
+            "d1/chain.h",
+            b"#if 0\n#include_next \"chain.h\"\n#endif\ninline int from_chain() { return 1; }\n",
+        );
+        let main = s.write(
+            "main.cpp",
+            b"#include \"chain.h\"\n#if 0\n#include \"x.h\"\n#include <y.h>\n#endif\nint v = from_chain();\n",
+        );
+        let cl =
+            argv(&[compat, "-std=c++20", "-I", &d1, "-I", &d2, "-I", &d3, "-fsyntax-only", &main]);
+
+        let run_once = |resolve_skipped: bool| {
+            let mut o = quiet();
+            o.record_lookups = true;
+            o.pp_record = true;
+            o.pp_record_resolve_skipped = resolve_skipped;
+            let r = run_front_end("kiln++", &cl, o, |fe| {
+                let log = fe.lookups.expect("lookup log").clone();
+                let rec = fe.pp.record().expect("pp record");
+                let skipped: Vec<(String, Option<SkippedTargetInfo>)> = rec
+                    .skipped_inclusions()
+                    .iter()
+                    .map(|row| {
+                        let info = row.resolved_file().map(|fid| SkippedTargetInfo {
+                            name: fe.sm.file_name(fid).to_owned(),
+                            is_loaded: fe.sm.is_loaded(fid),
+                            origin: fe.sm.file_origin(fid),
+                            has_bytes: fe.sm.original_bytes(fid).is_some(),
+                            entered: fe.pp.was_entered(fid),
+                        });
+                        (row.written.to_string(), info)
+                    })
+                    .collect();
+                let consulted_paths: Vec<String> =
+                    fe.consulted.iter().map(|c| c.path.clone()).collect();
+                let loaded_names: Vec<String> = fe
+                    .sm
+                    .file_ids()
+                    .filter(|&fid| fe.sm.is_loaded(fid))
+                    .map(|fid| fe.sm.file_name(fid).to_owned())
+                    .collect();
+                (log, skipped, consulted_paths, loaded_names)
+            })
+            .unwrap();
+            assert_eq!(r.errors, 0, "{compat}: {:?}", r.first_error);
+            r.value.expect("front end result")
+        };
+
+        // 0. Opt-in OFF records zero skipped lookups.
+        let (log_off, skipped_off, _, _) = run_once(false);
+        assert!(skipped_off.iter().all(|(_, info)| info.is_none()));
+        assert!(!log_off.lookups.iter().any(|l| l.name == "x.h" || l.name == "y.h"));
+
+        // 1. Baseline: `x.h`, `y.h`, and next `chain.h` are all missing.
+        let (log0, skipped0, consulted0, loaded0) = run_once(true);
+        let hash_base = digest(&log0);
+        assert!(skipped0.iter().all(|(_, info)| info.is_none()), "{compat}: {skipped0:?}");
+        assert!(consulted0.is_empty(), "{compat}: {consulted0:?}");
+        assert!(log0.lookups.iter().any(|l| {
+            l.name == "x.h"
+                && l.form == LookupForm::Include
+                && !l.angled
+                && l.found == Found::Missing
+        }));
+        assert!(log0.lookups.iter().any(|l| {
+            l.name == "y.h"
+                && l.form == LookupForm::Include
+                && l.angled
+                && l.found == Found::Missing
+        }));
+        assert!(log0.lookups.iter().any(|l| {
+            l.name == "chain.h" && l.form == LookupForm::Next && l.found == Found::Missing
+        }));
+
+        // 2. Creating and removing an unrelated file does NOT change the LookupLog digest.
+        let unrelated = s.write("d1/unrelated.h", b"int u;\n");
+        let (log_unrel_add, _, _, _) = run_once(true);
+        assert_eq!(digest(&log_unrel_add), hash_base, "{compat}: unrelated create changed digest");
+        assert_eq!(log0.first_difference(&log_unrel_add), None);
+        std::fs::remove_file(&unrelated).unwrap();
+        let (log_unrel_rm, _, _, _) = run_once(true);
+        assert_eq!(digest(&log_unrel_rm), hash_base, "{compat}: unrelated remove changed digest");
+        assert_eq!(log0.first_difference(&log_unrel_rm), None);
+
+        // 3. Creating skipped targets in `d3` changes the LookupLog digest, while
+        //    keeping every unopened target out of content inputs!
+        let d3_x = s.write("d3/x.h", b"#error MUST_NOT_OPEN_X\n");
+        let (log_x, skipped_x, consulted_x, loaded_x) = run_once(true);
+        let hash_x = digest(&log_x);
+        assert_ne!(hash_x, hash_base, "{compat}: creating x.h must change LookupLog digest");
+        assert!(log0.first_difference(&log_x).is_some());
+        assert!(consulted_x.is_empty(), "{compat}: skipped x.h leaked into consulted");
+        assert_eq!(loaded_x, loaded0, "{compat}: skipped x.h must not enter loaded content inputs");
+        let (_, x_info) = skipped_x.iter().find(|(w, _)| w == "\"x.h\"").expect("x.h row");
+        let x_info = x_info.as_ref().expect("x.h resolved");
+        assert!(x_info.name.ends_with("d3/x.h"), "{}", x_info.name);
+        assert!(!x_info.is_loaded, "{compat}: x.h must not be loaded");
+        assert_eq!(x_info.origin, FileOrigin::Identified);
+        assert!(!x_info.has_bytes, "{compat}: x.h must have zero original bytes");
+        assert!(!x_info.entered, "{compat}: x.h must not be entered");
+
+        // Also test angled `<y.h>` and `#include_next "chain.h"` appearing in `d3`.
+        let d3_y = s.write("d3/y.h", b"#error MUST_NOT_OPEN_Y\n");
+        let d3_chain = s.write("d3/chain.h", b"#error MUST_NOT_OPEN_CHAIN\n");
+        let (log_all_d3, skipped_d3, consulted_d3, loaded_d3) = run_once(true);
+        let hash_all_d3 = digest(&log_all_d3);
+        assert_ne!(
+            hash_all_d3, hash_x,
+            "{compat}: creating <y.h> / next chain.h must change digest"
+        );
+        assert!(consulted_d3.is_empty());
+        assert_eq!(
+            loaded_d3, loaded0,
+            "{compat}: unopened skipped targets must stay out of loaded"
+        );
+        for (w, info) in &skipped_d3 {
+            let info = info.as_ref().unwrap_or_else(|| panic!("{compat}: {w} should resolve"));
+            assert!(
+                !info.is_loaded
+                    && !info.has_bytes
+                    && !info.entered
+                    && info.origin == FileOrigin::Identified
+            );
+        }
+
+        // 4. Higher-precedence `d2` adding shadowing `x.h` and `chain.h` changes the digest.
+        let d2_x = s.write("d2/x.h", b"#error SHADOW_X\n");
+        let (log_shadow_x, _, _, loaded_shadow_x) = run_once(true);
+        let hash_shadow_x = digest(&log_shadow_x);
+        assert_ne!(hash_shadow_x, hash_all_d3, "{compat}: shadowing x.h in d2 must change digest");
+        assert_eq!(loaded_shadow_x, loaded0);
+
+        let d2_chain = s.write("d2/chain.h", b"#error SHADOW_CHAIN\n");
+        let (log_shadow_chain, _, _, _) = run_once(true);
+        let hash_shadow_chain = digest(&log_shadow_chain);
+        assert_ne!(
+            hash_shadow_chain, hash_shadow_x,
+            "{compat}: shadowing #include_next chain.h in d2 must change digest"
+        );
+
+        // 5. Removing lower-precedence `d3/x.h` behind winning `d2/x.h` does NOT change digest.
+        std::fs::remove_file(&d3_x).unwrap();
+        let (log_rm_shadowed, _, _, _) = run_once(true);
+        assert_eq!(
+            digest(&log_rm_shadowed),
+            hash_shadow_chain,
+            "{compat}: removing shadowed d3/x.h behind d2/x.h must not change digest"
+        );
+
+        // 6. Removing winning targets restores the original baseline digest.
+        std::fs::remove_file(&d2_x).unwrap();
+        std::fs::remove_file(&d2_chain).unwrap();
+        std::fs::remove_file(&d3_y).unwrap();
+        std::fs::remove_file(&d3_chain).unwrap();
+        let (log_back, _, _, _) = run_once(true);
+        assert_eq!(
+            digest(&log_back),
+            hash_base,
+            "{compat}: removing all targets must restore digest"
+        );
+        assert_eq!(log0.first_difference(&log_back), None);
+    }
+}
