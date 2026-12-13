@@ -837,7 +837,6 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             | DeclKind::AccessSpec
             | DeclKind::Friend
             | DeclKind::FriendTemplate
-            | DeclKind::Field
             | DeclKind::ParmVar
             | DeclKind::ImplicitParam
             | DeclKind::TemplateTypeParm
@@ -849,6 +848,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             | DeclKind::Label
             | DeclKind::ContractResultName
             | DeclKind::ConstevalBlock => Ok(None),
+            DeclKind::Field => match namespace_anon_union_indirect(ast, decl) {
+                Some(ind) => self.projected_owner_inner(ind, depth + 1),
+                None => Ok(None),
+            },
             DeclKind::UnresolvedUsingValue
             | DeclKind::UnresolvedUsingTypename
             | DeclKind::UnresolvedUsingIfExists
@@ -1139,11 +1142,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let entity = ast.strip_shadow(found);
         if let Some(split) = &self.split {
             let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            let mut saw_decl = false;
+            let mut all_moved_elaborated = true;
             for d in ast.redecls_of(entity) {
-                if matches!(split.decl_scope(ast, exact.sm, d)?, NsRef::New(_)) {
-                    return Err(NsViewError::Unanswerable(entity));
+                if ast.decls.get(d).has(DeclFlags::INVALID) {
+                    continue;
+                }
+                let scope = split.decl_scope(ast, exact.sm, d)?;
+                if is_friend_decl(ast, d) {
+                    continue;
+                }
+                saw_decl = true;
+                let moved_elab = table.by_name.get(&row.name).into_iter().flatten().any(|&index| {
+                    let decl_site = &table.uses[index as usize];
+                    matches!(
+                        decl_site.outcome,
+                        ElaboratedOutcome::Declared(declared) if declared == d
+                    ) && (matches!(scope, NsRef::New(_))
+                        || split.site_side(ast, exact.sm, decl_site.site, decl_site.context)
+                            == Some(SplitSide::Moved))
+                });
+                if !moved_elab {
+                    all_moved_elaborated = false;
                 }
             }
+            return Ok((saw_decl && all_moved_elaborated).then_some(RequalTag::FindsMovedTag));
         }
         let edits = view.tag_edits(table);
         let moved_elaborated_decl = |d: DeclId| {
@@ -4056,4 +4079,41 @@ fn is_injected_path_accessible(ast: &Ast, naming: DeclId, path: &BasePath) -> bo
     }
     let _ = naming;
     true
+}
+
+/// If `field` is a named non-static data member of a namespace-scope or
+/// translation-unit-scope anonymous union (including nested anonymous records
+/// inside one, `[class.union.anon]/1`), returns the injected `IndirectField`
+/// in its enclosing namespace or translation unit. Returns `None` for
+/// class-scope or block-scope fields (including class-scope and block-scope
+/// anonymous unions).
+fn namespace_anon_union_indirect(ast: &Ast, field: DeclId) -> Option<DeclId> {
+    if ast.decls.get(field).kind() != DeclKind::Field {
+        return None;
+    }
+    let name = ast.decls.get(field).name();
+    if name == DeclName::EMPTY {
+        return None;
+    }
+    let mut cur = ast.decls.get(field).ctx()?;
+    if !ast.is_anonymous_record(cur) {
+        return None;
+    }
+    for _ in 0..CHAIN_BOUND {
+        if ast.is_anonymous_record(cur) || ast.is_transparent(cur) {
+            cur = ast.decls.get(cur).ctx()?;
+            continue;
+        }
+        if matches!(ast.decls.get(cur).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            let ns = ast.primary_context(cur);
+            return ast.lookup_local(ns, name).iter_with_flags().find_map(|(d, flags)| {
+                (!flags.contains(LookupFlags::VIA_INLINE)
+                    && ast.decls.get(d).kind() == DeclKind::IndirectField
+                    && ast.indirect_field_leaf(d) == Some(field))
+                .then_some(d)
+            });
+        }
+        return None;
+    }
+    None
 }
