@@ -9,9 +9,10 @@
 using namespace std::meta;
 
 template <class T> struct D {
-  ~D();
+  int x;
+  constexpr ~D();
 };
-template <class T> D<T>::~D() = default;
+template <class T> constexpr D<T>::~D() = default;
 
 consteval info dtor_of() {
   for (auto m : members_of(^^D<int>, access_context::unchecked())) {
@@ -23,5 +24,9 @@ consteval info dtor_of() {
 }
 
 static_assert(is_user_provided(dtor_of()));
-void f() { D<int> d; }
+constexpr int f() {
+  D<int> d{1};
+  return d.x;
+}
+static_assert(f() == 1);
 static_assert(is_user_provided(dtor_of()));

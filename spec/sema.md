@@ -8265,8 +8265,9 @@ initialization, an implicit or defaulted constructor, a constructor
 without a mem-initializer for the field), notes the field consumed
 (`note_odr_dmi_consumed`). The query counts a kept mark as
 `DefaultMemberInit` once its field is consumed, and as the non-odr
-`UnconsumedDefault` otherwise (spec/ast.md §29.6.5). kiln still sets
-`USED` when it checks the initializer, as clang does.
+`UnconsumedDefault` otherwise (spec/ast.md §29.6.5). Like default
+arguments, default member initializers defer `USED` until an
+initialization consumes the initializer, matching clang.
 
 **Verification.** `KILN_VERIFY_ODR_USES=1` (and `-fkiln-dump-odr-uses`)
 checks the records at the end of the unit (`report_odr_use_faults`, V1)

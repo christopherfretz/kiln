@@ -6,10 +6,15 @@
 //@ std: c++20
 
 template <class T> struct D {
-  ~D();
+  int x;
+  constexpr ~D();
 };
-template <class T> D<T>::~D() = default;
+template <class T> constexpr D<T>::~D() = default;
 
 static_assert(!__is_trivially_destructible(D<int>));
-void f() { D<int> d; }
+constexpr int f() {
+  D<int> d{1};
+  return d.x;
+}
+static_assert(f() == 1);
 static_assert(!__is_trivially_destructible(D<int>));
