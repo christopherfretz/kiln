@@ -3157,7 +3157,22 @@ non-function entries, and any newly-gained candidate continue to refuse with
 `QualifierUnstable`, and `RequalSession::projected_ref_owner` likewise ignores
 distinct sibling namespace-scope function routes on those declarative function
 rows while keeping split-overload refusal on calls (`RefRole::Expr`) and
-`using`-declarations (`RefRole::UsingDecl`). In a non-split counterfactual, for
+`using`-declarations (`RefRole::UsingDecl`). In a split session, lookup for an
+out-of-line declaration whose semantic namespace is affected by the split
+(including its parameters, default arguments, trailing return, initializers,
+body, and nested local/class/lambda scopes) starts from the declaration's
+projected owner namespace rather than its written namespace
+(`[basic.lookup.unqual]`, `[namespace.memdef]/2`; WP-5205), failing closed when
+the owner is split or cannot be uniquely projected. Moreover, certifying a
+moving out-of-line qualified declarator whose projected owner is a renamed
+namespace (`NsRef::New(_)`) across `respell_admissible`,
+`respell_admissible_projected`, `respell_namespace_declarator_admissible`, or
+`respell_member_declarator_admissible` additionally checks every interior
+unqualified (or unrooted relative-qualified leader) written reference after its
+declarator-id (`WrittenRefCoverage::rows_covering`), refusing when any such
+reference does not certify identically as-written from the projected owner or
+lacks usable evidence so respelling the declarator can never silently rebind an
+interior name (`[basic.lookup.unqual]`, `[over.match]`). In a non-split counterfactual, for
 a kept non-friend, non-specialization, non-`extern "C"` namespace function or
 function-template `RefRole::Redecl` declarator, both `respell_admissible` and
 `respell_namespace_declarator_admissible` certify when the edited found set

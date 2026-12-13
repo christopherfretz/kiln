@@ -1,8 +1,6 @@
 //! Exact-site namespace qualifier edits (spec/ast.md §4.3.1).
 
-#[cfg(test)]
-use std::cell::Cell;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
@@ -24,8 +22,8 @@ use kiln_ast::ns_lookup::{
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{
-    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
-    RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
+    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_lex::{LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
@@ -79,6 +77,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    checking_ool_body: Cell<bool>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -125,6 +124,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            checking_ool_body: Cell::new(false),
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -1085,14 +1085,16 @@ fn check_row_spelling(
             .then(|| session.ast.written_refs.declared(terminal))
             .flatten()
             .filter(|&d| is_member_declarator_kind(session.ast.decls.get(d).kind()));
-            return check_namespace_spelling_impl(
+            let path = check_namespace_spelling_impl(
                 session,
                 class,
                 replaced,
                 target,
                 rooted,
                 NamespaceSpelling::Member { member, boundary: true },
-            );
+            )?;
+            check_split_moving_ool_body(session, terminal, row)?;
+            return Ok(path);
         }
     }
     check_namespace_spelling(session, id, replaced, target, rooted, declarative)
@@ -1287,7 +1289,182 @@ fn check_namespace_spelling_impl(
     }
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
+    check_split_moving_ool_body(session, id, row)?;
     Ok(path)
+}
+
+/// In a split session (`opening_split`), when an out-of-line qualified
+/// declarator moves from its written namespace to a renamed projected owner
+/// (`NsRef::New(_)`), C++ `[basic.lookup.unqual]` looks up every unqualified
+/// name after its declarator-id (parameters, default arguments, trailing
+/// return, exception/requires clauses, initializers, member-initializers,
+/// body, and nested local/class scopes) starting from that projected owner.
+///
+/// Certify the declarator only when every such unqualified (or unrooted
+/// relative-qualified leader) reference resolves identically as-written from
+/// the projected owner; otherwise — or if extent/coverage evidence is missing
+/// or any interior reference is unanswerable — refuse so a moving declarator
+/// never silently rebinds an interior name (WP-5205).
+pub(super) fn check_split_moving_ool_body(
+    session: &RequalSession<'_, '_>,
+    terminal: WrittenRefId,
+    row: &WrittenRef,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if !session.opening_split
+        || !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated)
+        || row.qualifier.link() == QualLink::None
+    {
+        return Ok(());
+    }
+    let ast = session.ast;
+    let sm = session.sm;
+    let Some(declared) = ast.written_refs.declared(terminal) else {
+        return Ok(());
+    };
+    let scope_decl = if ast.decls.get(declared).kind() == DeclKind::Friend {
+        match ast.decls.friend_target(declared) {
+            FriendTarget::Decl(target) => target,
+            FriendTarget::Type { .. } => return Ok(()),
+        }
+    } else if row.role == RefRole::Elaborated {
+        return Ok(());
+    } else {
+        declared
+    };
+    let Some(extent) = split_ool_decl_extent(ast, sm, declared, row) else {
+        return Err(R::NoEvidence);
+    };
+    if !extent.qual.is_valid() {
+        return Ok(());
+    }
+    if !extent.full.is_valid() || !extent.name.is_valid() {
+        return Err(R::NoEvidence);
+    }
+    let name_hi = sm.expansion_loc(extent.name.hi);
+    if !name_hi.is_file() {
+        return Err(R::NoEvidence);
+    }
+    let lookup = session.edited_lookup()?;
+    let projected = lookup.edit_namespace(name_hi, scope_decl).map_err(lookup_refusal)?;
+    if !matches!(projected, NsRef::New(_)) {
+        return Ok(());
+    }
+    if session.checking_ool_body.replace(true) {
+        return Ok(());
+    }
+    let result = verify_split_ool_body_rows(session, (terminal, row, declared), extent, name_hi);
+    session.checking_ool_body.set(false);
+    result
+}
+
+fn split_ool_decl_extent(
+    ast: &Ast,
+    sm: &SourceManager,
+    declared: DeclId,
+    row: &WrittenRef,
+) -> Option<kiln_ast::decl_extents::DeclExtent> {
+    let find = |d: DeclId| {
+        ast.decl_extents
+            .rows_of(d)
+            .find(|e| e.name.lo == row.range.lo)
+            .or_else(|| {
+                ast.decl_extents.rows_of(d).find(|e| position::contains(sm, e.name, row.range.lo))
+            })
+            .copied()
+    };
+    let with_template = |d: DeclId| {
+        find(d)
+            .or_else(|| ast.described_template(d).and_then(find))
+            .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(find))
+    };
+    with_template(declared).or_else(|| {
+        (ast.decls.get(declared).kind() == DeclKind::Friend)
+            .then(|| match ast.decls.friend_target(declared) {
+                FriendTarget::Decl(target) => with_template(target),
+                FriendTarget::Type { .. } => None,
+            })
+            .flatten()
+    })
+}
+
+fn verify_split_ool_body_rows(
+    session: &RequalSession<'_, '_>,
+    (terminal, row, declared): (WrittenRefId, &WrittenRef, DeclId),
+    extent: kiln_ast::decl_extents::DeclExtent,
+    name_hi: Loc,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let sm = session.sm;
+    let refs = &ast.written_refs;
+    let Some(rows) = session.rows_covering(declared, extent.full) else {
+        return Err(R::NoEvidence);
+    };
+    let decl_name_lo = sm.expansion_loc(row.range.lo);
+    let tu = NsRef::Real(ast.tu);
+    for (exp_lo, row_id) in rows {
+        if row_id == terminal
+            || exp_lo == decl_name_lo
+            || is_before_in_tu(sm, exp_lo, name_hi)
+            || refs.declared(row_id) == Some(declared)
+        {
+            continue;
+        }
+        let interior = refs.get(row_id);
+        if interior.qualifier.link() != QualLink::None
+            || matches!(interior.role, RefRole::Member | RefRole::Designator | RefRole::Label)
+            || interior.how == RefLookup::Builtin
+            || interior.flags & REF_BUILTIN != 0
+            || is_local_or_class_scoped_ref(ast, interior)
+        {
+            continue;
+        }
+        respell_admissible(session, row_id, 0, tu, false).map_err(|_| R::QualifierUnstable)?;
+    }
+    Ok(())
+}
+
+fn is_local_or_class_scoped_ref(ast: &Ast, row: &WrittenRef) -> bool {
+    if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
+        return false;
+    }
+    if matches!(row.how, RefLookup::Member | RefLookup::Injected) {
+        return true;
+    }
+    let Some(raw_entity) = row.entity else {
+        return false;
+    };
+    let entity = ast.strip_shadow(raw_entity);
+    let kind = ast.decls.get(entity).kind();
+    if matches!(
+        kind,
+        DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm
+    ) || is_local_var_or_param(ast, entity)
+    {
+        return true;
+    }
+    if ast.is_block_scope_extern(entity) {
+        return false;
+    }
+    let mut ctx = ast.decls.get(entity).ctx();
+    for _ in 0..64 {
+        let Some(c) = ctx else { break };
+        if ast.decls.record(c).is_some() {
+            return true;
+        }
+        let c_kind = ast.decls.get(c).kind();
+        if c_kind.is_function()
+            || matches!(c_kind, DeclKind::RequiresExprBody | DeclKind::ConstevalBlock)
+        {
+            return true;
+        }
+        if matches!(c_kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return false;
+        }
+        ctx = ast.decls.get(c).ctx();
+    }
+    false
 }
 
 /// KM-3: the lookup of a name received from a macro expansion runs at the

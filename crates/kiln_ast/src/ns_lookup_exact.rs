@@ -1910,7 +1910,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         if let Some(split) = &self.split {
             return Ok((
-                split.site_scope(view.ast, exact.sm, enclosing, at)?,
+                split.site_scope(self, enclosing, at)?,
                 ExactSite {
                     at,
                     written: at,

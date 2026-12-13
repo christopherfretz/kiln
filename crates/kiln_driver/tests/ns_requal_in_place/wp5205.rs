@@ -3,6 +3,8 @@
 //! `[namespace.memdef]/2`, `[basic.lookup.qual]`, `[temp.expl.spec]`,
 //! `[class.friend]`; WP-5205).
 
+use std::process::Command;
+
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ns_lookup::{
     NsCounterfactual, NsRef, SplitRedeclaration, SplitRedeclarations, SplitSide,
@@ -12,7 +14,7 @@ use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_driver::{
     AddedUsingDirective, BoundarySide, MemberDeclaratorForm, OpeningWrapSegment, RequalReason,
     RequalSession, requal_admissible, respell_admissible, respell_admissible_projected,
-    respell_namespace_declarator_admissible,
+    respell_member_declarator_admissible, respell_namespace_declarator_admissible,
 };
 use kiln_source::{Loc, Span};
 
@@ -826,5 +828,328 @@ fn gaining_conflicting_or_capturing_declaration_stays_refused() {
     for compat in ["19", "22"] {
         check_split_foreign_target_refuses(compat);
         check_counterfactual_conflict_and_deduced_spec(compat);
+    }
+}
+
+fn clang_exit_code(sources: &Sources, compat: &str, name: &str, program: &str) -> Option<i32> {
+    let path = sources.0.join(format!("{name}-{compat}.cpp"));
+    let exe = path.with_extension("run");
+    std::fs::write(&path, program).unwrap();
+    let compiler = format!("clang++-{compat}");
+    let out = match Command::new(&compiler)
+        .args(["-std=c++2c"])
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+    {
+        Ok(o) => o,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => panic!("{compiler} {name}: {e}"),
+    };
+    let diag = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{compiler} {name} failed:\n{diag}\n{program}");
+    Some(Command::new(&exe).status().unwrap().code().unwrap_or(-1))
+}
+
+fn assert_moving_ns_declarator_refuses_all_apis(
+    session: &RequalSession<'_, '_>,
+    decl_row: WrittenRefId,
+    tag: &str,
+) {
+    let acme_ns = NsRef::New(0);
+    for rooted in [false, true] {
+        assert_eq!(
+            respell_admissible(session, decl_row, 1, acme_ns, rooted),
+            Err(R::QualifierUnstable),
+            "{tag} respell_admissible rooted={rooted} must refuse"
+        );
+        assert_eq!(
+            respell_admissible_projected(session, decl_row, 1, rooted),
+            Err(R::QualifierUnstable),
+            "{tag} respell_admissible_projected rooted={rooted} must refuse"
+        );
+    }
+    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+        assert_eq!(
+            respell_namespace_declarator_admissible(session, decl_row, 1, acme_ns, form),
+            Err(R::QualifierUnstable),
+            "{tag} respell_namespace_declarator_admissible {form:?} must refuse"
+        );
+    }
+}
+
+/// `[basic.lookup.unqual]`, `[over.match]`: when a moving out-of-line
+/// definition (`legacy::ov(double d)`) calls an unqualified sibling overload
+/// (`ov(0)`) that stayed in `legacy`, moving the definition to `acme` rebinds
+/// `ov(0)` to `acme::ov(double)` (changing `ov(1.5)` exit `1 -> 2` under
+/// clang-19 and clang-22). Both the body row `ov(0)` (as written) and the
+/// moving declarator across all APIs MUST refuse, while staying `legacy::ov(int)`
+/// still certifies.
+#[test]
+fn moving_ool_body_rebind_to_moved_overload_refuses_body_and_declarator() {
+    const SRC: &str = "\
+namespace legacy {
+  int ov(int);
+  int pad = 1;
+  int ov(double);
+}
+int legacy::ov(int) { return 1; }
+int legacy::ov(double d) { return d > 0 ? ov(0) : 2; }
+";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let legacy_ns = NsRef::Real(ast.primary_context(opening(fe, "main.cpp", "legacy")));
+            let legacy = ast.symbols().intern("legacy");
+            let session =
+                cut_two_segments(fe, SRC, "  int pad = 1;", SplitSide::Retained, SplitSide::Moved);
+
+            let ov_int = ref_in(fe, SRC, "legacy::ov(int)", "legacy::", RefRole::Redecl);
+            let ov_dbl = ref_in(fe, SRC, "legacy::ov(double d)", "legacy::", RefRole::Redecl);
+            let body_ov = ref_in(fe, SRC, "? ov(0)", "? ", RefRole::Expr);
+
+            // Staying `legacy::ov(int)` still certifies.
+            assert_eq!(respell_admissible(&session, ov_int, 0, tu, false), Ok(vec![]));
+            assert_eq!(respell_admissible(&session, ov_int, 1, legacy_ns, false), Ok(vec![legacy]));
+
+            // Body row `ov(0)` sees projected owner `acme`, where `ov(int)` is absent:
+            // leaving `ov(0)` unqualified refuses; qualifying to `legacy::ov(0)` certifies.
+            assert_eq!(
+                respell_admissible(&session, body_ov, 0, tu, false),
+                Err(R::QualifierUnstable),
+                "c{compat}: unqualified ov(0) in moving ov(double) body must refuse"
+            );
+            assert_eq!(requal_admissible(&session, body_ov, legacy_ns, false), Ok(vec![legacy]));
+
+            // Moving declarator `legacy::ov(double d)` refuses across all APIs.
+            assert_moving_ns_declarator_refuses_all_apis(
+                &session,
+                ov_dbl,
+                &format!("c{compat} ov_dbl"),
+            );
+        });
+
+        let orig = format!("{SRC}\nint main() {{ return legacy::ov(1.5); }}\n");
+        let edited = "\
+namespace legacy {
+  int ov(int);
+}
+namespace acme {
+  int pad = 1;
+  int ov(double);
+}
+int legacy::ov(int) { return 1; }
+int acme::ov(double d) { return d > 0 ? ov(0) : 2; }
+int main() { return acme::ov(1.5); }
+";
+        if let Some(code) = clang_exit_code(&sources, compat, "ov-orig", &orig) {
+            assert_eq!(code, 1, "c{compat}: original legacy::ov(1.5) must exit 1");
+        }
+        if let Some(code) = clang_exit_code(&sources, compat, "ov-edited", edited) {
+            assert_eq!(code, 2, "c{compat}: edited acme::ov(1.5) silently flips to 2");
+        }
+    }
+}
+
+fn check_global_hide_rebind(fe: &FrontEnd<'_, '_>, src: &str, compat: &str) {
+    let ast = fe.ast;
+    let tu = NsRef::Real(ast.tu);
+    let legacy_ns = NsRef::Real(ast.primary_context(opening(fe, "main.cpp", "legacy")));
+    let acme_ns = NsRef::New(0);
+    let legacy = ast.symbols().intern("legacy");
+    let session =
+        cut_two_segments(fe, src, "  int pad = 1;", SplitSide::Retained, SplitSide::Moved);
+
+    let stay_h = ref_in(fe, src, "legacy::h(int)", "legacy::", RefRole::Redecl);
+    assert_eq!(respell_admissible(&session, stay_h, 0, tu, false), Ok(vec![]));
+
+    for (body_needle, body_prefix, decl_needle, decl_prefix, label) in [
+        ("mv() { return h(0);", "mv() { return ", "legacy::mv()", "legacy::", "mv"),
+        ("[] { return h(0);", "[] { return ", "legacy::mv_lambda()", "legacy::", "mv_lambda"),
+        ("legacy::v = h(0);", "legacy::v = ", "legacy::v = h(0);", "legacy::", "var_v"),
+    ] {
+        let body_h = ref_in(fe, src, body_needle, body_prefix, RefRole::Expr);
+        assert_eq!(
+            respell_admissible(&session, body_h, 0, tu, false),
+            Err(R::QualifierUnstable),
+            "c{compat} {label}: unqualified h(0) in moving scope must refuse"
+        );
+        assert_eq!(requal_admissible(&session, body_h, legacy_ns, false), Ok(vec![legacy]));
+        let decl_row = ref_in(fe, src, decl_needle, decl_prefix, RefRole::Redecl);
+        if label == "var_v" {
+            assert_eq!(
+                respell_admissible(&session, decl_row, 1, acme_ns, false),
+                Err(R::QualifierUnstable)
+            );
+            assert_eq!(
+                respell_admissible_projected(&session, decl_row, 1, false),
+                Err(R::QualifierUnstable)
+            );
+            for form in [Unrooted, ParenthesizedRooted] {
+                assert_eq!(
+                    respell_namespace_declarator_admissible(&session, decl_row, 1, acme_ns, form),
+                    Err(R::QualifierUnstable)
+                );
+            }
+        } else {
+            assert_moving_ns_declarator_refuses_all_apis(
+                &session,
+                decl_row,
+                &format!("c{compat} {label}"),
+            );
+        }
+    }
+
+    let mem_h = ref_in(fe, src, "C::m() { return h(0);", "C::m() { return ", RefRole::Expr);
+    let mem_c = ref_in(fe, src, "legacy::C::m()", "legacy::", RefRole::Nns);
+    let mem_m = ref_in(fe, src, "legacy::C::m()", "legacy::C::", RefRole::Redecl);
+    assert_eq!(respell_admissible(&session, mem_h, 0, tu, false), Err(R::QualifierUnstable));
+    assert_eq!(respell_admissible(&session, mem_c, 1, acme_ns, false), Err(R::QualifierUnstable));
+    assert_eq!(respell_admissible_projected(&session, mem_c, 1, false), Err(R::QualifierUnstable));
+    assert_eq!(respell_admissible(&session, mem_m, 1, acme_ns, false), Err(R::QualifierUnstable));
+    for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+        assert_eq!(
+            respell_member_declarator_admissible(&session, mem_m, 1, acme_ns, form),
+            Err(R::QualifierUnstable),
+            "c{compat} member m {form:?} must refuse"
+        );
+    }
+}
+
+/// `[basic.lookup.unqual]`, `[over.match]`: when a moving out-of-line
+/// definition (`legacy::mv()`, `legacy::v`, `legacy::C::m()`, or a lambda
+/// inside `legacy::mv_lambda()`) calls an unqualified name `h(0)` that resolved
+/// to retained `legacy::h(int)` (which hid global `::h(long)`), moving the
+/// definition to `acme` silently rebinds `h(0)` to `::h(long)` (exit `5 -> 7`
+/// under clang-19 and clang-22). Both the interior `h(0)` rows and the moving
+/// declarators MUST refuse across all APIs.
+#[test]
+fn moving_ool_body_rebind_to_global_hides_refuses_body_and_declarator() {
+    const SRC: &str = "\
+int h(long) { return 7; }
+namespace legacy {
+  int h(int);
+  int pad = 1;
+  int mv();
+  int mv_lambda();
+  extern int v;
+  struct C { int m(); };
+}
+int legacy::h(int) { return 5; }
+int legacy::mv() { return h(0); }
+int legacy::mv_lambda() { auto fn = [] { return h(0); }; return fn(); }
+int legacy::v = h(0);
+int legacy::C::m() { return h(0); }
+";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| check_global_hide_rebind(fe, SRC, compat));
+
+        let orig = format!("{SRC}\nint main() {{ return legacy::mv(); }}\n");
+        let edited = "\
+int h(long) { return 7; }
+namespace legacy {
+  int h(int);
+}
+namespace acme {
+  int pad = 1;
+  int mv();
+}
+int legacy::h(int) { return 5; }
+int acme::mv() { return h(0); }
+int main() { return acme::mv(); }
+";
+        if let Some(code) = clang_exit_code(&sources, compat, "mv-orig", &orig) {
+            assert_eq!(code, 5, "c{compat}: original legacy::mv() must exit 5");
+        }
+        if let Some(code) = clang_exit_code(&sources, compat, "mv-edited", edited) {
+            assert_eq!(code, 7, "c{compat}: edited acme::mv() silently flips to 7");
+        }
+    }
+}
+
+/// Positive controls for moving out-of-line bodies (`[basic.lookup.unqual]`):
+/// - Calling an unqualified helper that moved together to `acme` certifies on
+///   both the body row and the moving declarator.
+/// - Calling an explicitly qualified retained function (`legacy::h(0)`)
+///   certifies on both the body call and the moving declarator.
+/// - Edited program compiles and runs cleanly on clang-19 and clang-22.
+#[test]
+fn moving_ool_body_with_same_side_or_qualified_calls_certifies_and_runs() {
+    const SRC: &str = "\
+int h(long) { return 7; }
+namespace legacy {
+  int h(int);
+  int pad = 1;
+  int moved_helper();
+  int mv();
+  int mv_qual();
+}
+int legacy::h(int) { return 5; }
+int legacy::moved_helper() { return 11; }
+int legacy::mv() { return moved_helper(); }
+int legacy::mv_qual() { return legacy::h(0); }
+";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let tu = NsRef::Real(ast.tu);
+            let acme_ns = NsRef::New(0);
+            let acme = ast.symbols().intern("acme");
+            let session =
+                cut_two_segments(fe, SRC, "  int pad = 1;", SplitSide::Retained, SplitSide::Moved);
+
+            let body_moved = ref_in(fe, SRC, "return moved_helper();", "return ", RefRole::Expr);
+            let body_qual_nns = ref_in(fe, SRC, "return legacy::h(0);", "return ", RefRole::Nns);
+            let mv_decl = ref_in(fe, SRC, "legacy::mv()", "legacy::", RefRole::Redecl);
+            let mv_qual_decl = ref_in(fe, SRC, "legacy::mv_qual()", "legacy::", RefRole::Redecl);
+
+            assert_eq!(respell_admissible(&session, body_moved, 0, tu, false), Ok(vec![]));
+            assert_eq!(respell_admissible(&session, body_qual_nns, 0, tu, false), Ok(vec![]));
+
+            for (decl, label) in [(mv_decl, "mv"), (mv_qual_decl, "mv_qual")] {
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible(&session, decl, 1, acme_ns, rooted),
+                        Ok(vec![acme]),
+                        "c{compat} {label} rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible_projected(&session, decl, 1, rooted),
+                        Ok(vec![acme]),
+                        "c{compat} {label} projected rooted={rooted}"
+                    );
+                }
+                for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
+                    let edit =
+                        respell_namespace_declarator_admissible(&session, decl, 1, acme_ns, form)
+                            .unwrap_or_else(|e| panic!("c{compat} {label} {form:?}: {e:?}"));
+                    assert_eq!(edit.namespace_prefix, vec![acme]);
+                }
+            }
+        });
+
+        let edited = "\
+int h(long) { return 7; }
+namespace legacy {
+  int h(int);
+}
+namespace acme {
+  int pad = 1;
+  int moved_helper();
+  int mv();
+  int mv_qual();
+}
+int legacy::h(int) { return 5; }
+int acme::moved_helper() { return 11; }
+int acme::mv() { return moved_helper(); }
+int acme::mv_qual() { return legacy::h(0); }
+int main() { return (acme::mv() == 11 && acme::mv_qual() == 5) ? 0 : 1; }
+";
+        clang(&sources, compat, edited, None);
     }
 }
