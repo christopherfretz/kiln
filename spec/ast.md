@@ -2987,8 +2987,12 @@ architecture enforcing **Invariant I**:
 `kiln_driver::placement_admissible(ast, sm, pp, file, offset)` checks a
 decoded byte offset using the declaration extents (§19) and preprocessing
 record of the finished unit. A structure-only record is sufficient.
-`FrontEnd::placement_admissible(file, offset)` reads the same evidence
-from the run and returns `NoRecord` when the run omitted the record.
+`kiln_driver::placement_admissible_in(ast, sm, pp, file, offset, outer)`
+performs the same check with step 7 bounded to `outer`'s opening `{`
+(WP-5224); `placement_admissible` is equivalent to passing `outer = ast.tu`.
+`FrontEnd::placement_admissible(file, offset)` and
+`FrontEnd::placement_admissible_in(file, offset, outer)` read the same
+evidence from the run and return `NoRecord` when the run omitted the record.
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -2998,7 +3002,8 @@ pub enum PlacementReason {
     NotInUnit, NotEditable, MultipleInstances, OutsideIncludeGuard, SkippedGroup,
     InsideMacroInvocation, InsideDirective, InsideComment, NotMemberBoundary,
     InsideLinkageOrExport, OpeningSpansFiles, UnknownText,
-    ConditionalArmChangesScope { chain: CondIx, arm: CondIx }, NoRecord,
+    ConditionalArmChangesScope { chain: CondIx, arm: CondIx },
+    OuterNotEnclosing, NoRecord,
 }
 ```
 
@@ -3084,6 +3089,36 @@ The position must satisfy each step in order.
    already refused by `OpeningSpansFiles`). Positions before a non-neutral
    chain, before a hazardous macro expansion, or after neutral chains and
    neutral included headers remain admissible.
+
+   For `placement_admissible_in(..., outer)` (WP-5224), steps 1–6 are
+   unchanged. When `outer` is `ast.tu`, step 7 behaves identically to
+   `placement_admissible` (checking `base..at`, included files, the
+   includer chain, and PCH/`-include` prefixes). Otherwise `outer` must
+   be a recorded namespace opening (`DeclKind::Namespace`, including
+   `inline namespace` and components of a nested `namespace a::b {`) that
+   lexically encloses `opening` and whose opening `{` is a physical file
+   location in the same live instance (`base`) strictly before `at`; any
+   other `outer` (non-namespace, non-enclosing, reopened sibling,
+   macro-expanded `{`, or another file/instance) refuses with
+   `OuterNotEnclosing`. When `outer` is a valid namespace opening, step 7
+   narrows to the window from `outer`'s `{` to `at`:
+   - only conditional chains still open at `at` or whose `#endif` lies
+     after `outer`'s `{` are checked (a chain opening before `outer`'s `{`
+     and closing after it IS checked; one closing at or before `outer`'s
+     `{` is skipped),
+   - only live `ScopeMacroHazard` expansions and entered `#include`s
+     occurring between `outer`'s `{` and `at` (`[lbrace, at)`) are
+     checked (hazardous macro uses and included files wholly before
+     `outer`'s `{` are ignored, while those inside `outer` before `at` —
+     including macros defined in a prologue, header, or PCH prefix and
+     expanded live inside `outer` — remain refused), and
+   - the includer-chain and PCH/`-include`-prefix walks drop out because
+     those directives lie before `outer`'s `{`.
+   Because edits within `outer` close and reopen only the openings from
+   `outer` inwards, text before `outer`'s `{` shifts `outer` and its
+   halves alike, and conditional scope-macro definitions from before
+   `outer`'s `{` still trigger whenever expanded or referenced in a
+   skipped arm between `outer`'s `{` and `at`.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members

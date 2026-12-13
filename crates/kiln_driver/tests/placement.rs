@@ -8,7 +8,7 @@ use std::sync::Arc;
 use kiln_ast::decl::DeclKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
-use kiln_driver::{Placement, PlacementReason as R, placement_admissible};
+use kiln_driver::{Placement, PlacementReason as R, placement_admissible, placement_admissible_in};
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions};
 use kiln_pp::{MemoryResolver, PpOptions, PpRecord, PpRecordScope, Preprocessor};
@@ -28,8 +28,37 @@ impl Unit<'_> {
         placement_admissible(self.ast, self.sm, self.pp, file, u32::try_from(at).unwrap())
     }
 
+    fn check_in(&self, file: FileId, at: usize, outer: DeclId) -> Result<Placement, R> {
+        placement_admissible_in(self.ast, self.sm, self.pp, file, u32::try_from(at).unwrap(), outer)
+    }
+
     fn at(&self, at: usize) -> Result<Placement, R> {
         self.check(self.main, at)
+    }
+
+    fn at_in(&self, at: usize, outer: DeclId) -> Result<Placement, R> {
+        self.check_in(self.main, at, outer)
+    }
+
+    fn ns(&self, name: &str) -> DeclId {
+        self.all_ns(name).into_iter().next().unwrap_or_else(|| panic!("namespace `{name}`"))
+    }
+
+    fn all_ns(&self, name: &str) -> Vec<DeclId> {
+        self.ast
+            .namespace_defs()
+            .filter(|def| self.name(Some(def.decl)) == Some(name))
+            .map(|def| def.decl)
+            .collect()
+    }
+
+    fn decl(&self, name: &str) -> DeclId {
+        self.ast
+            .decl_extents
+            .iter()
+            .map(|(d, _)| d)
+            .find(|&d| self.name(Some(d)) == Some(name))
+            .unwrap_or_else(|| panic!("decl `{name}`"))
     }
 
     fn file(&self, name: &str) -> FileId {
@@ -1747,5 +1776,953 @@ void tail_decl();
             matches!(at_tail, Err(R::ConditionalArmChangesScope { .. })),
             "pch_chain {scope:?}: tail position must refuse, got {at_tail:?}"
         );
+    }
+}
+
+/// WP-5224: `placement_admissible_in` bounds step 7's conditional-chain
+/// scope-neutrality checks to chains whose `#endif` lies after `outer`'s
+/// opening `{` (or that remain open at the position). Verified at compat 19
+/// and 22, in `Structure` and `Full` scopes, and cross-checked with
+/// `clang++-19` and `clang++-22`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5224_placement_admissible_in_repro_and_chains() {
+    let dir = scratch::scratch("wp5224-placement-chains");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    // 1. Exact repro and include-guarded header pattern: unread `#include`
+    //    above `namespace legacy {` refuses under TU (`placement_admissible` /
+    //    `outer = ast.tu`) but certifies under `outer = legacy`.
+    let repro = "\
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+namespace legacy {
+int m();
+int s();
+}
+";
+    let guarded_repro = "\
+#ifndef GUARD_H
+#define GUARD_H
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+namespace legacy {
+int m();
+int s();
+}
+#endif
+";
+    for src in [repro, guarded_repro] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &[], src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let at_s = before(src, "int s();");
+                    let p = u.at_in(at_s, legacy).unwrap_or_else(|e| {
+                        panic!("{compat} {scope:?} outer=legacy should certify: {e:?}")
+                    });
+                    assert_eq!(p.opening, legacy);
+                    assert_eq!(u.name(p.prev), Some("m"));
+                    assert_eq!(u.name(p.next), Some("s"));
+                    assert!(matches!(u.at(at_s), Err(R::ConditionalArmChangesScope { .. })));
+                    assert_eq!(u.at_in(at_s, u.ast.tu), u.at(at_s));
+                });
+            }
+        }
+    }
+
+    // 2. Non-neutral chains inside `legacy` before position still refuse under
+    //    `outer = legacy` (including a skipped `#define` hazard defined before
+    //    `legacy`'s `{` and referenced in a skipped arm inside `legacy`).
+    let inside_refusals: &[(&str, &str, &[&str])] = &[
+        (
+            "missing_include_inside",
+            "namespace legacy {\n#if __has_include(\"missing.h\")\n#include \"missing.h\"\n#endif\nint s();\n}\n",
+            &[],
+        ),
+        (
+            "non_neutral_ns_inside",
+            "namespace legacy {\n#ifdef ALT\nnamespace shifted {\n#endif\nint s();\n#ifdef ALT\n}\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "skipped_define_before_used_inside",
+            "#ifdef ALT\n#define OPEN_SHIFTED namespace shifted {\n#endif\nnamespace legacy {\n#ifdef ALT\nOPEN_SHIFTED\n#endif\nint s();\n#ifdef ALT\n}\n#endif\n}\n",
+            &["-UALT"],
+        ),
+    ];
+    for &(label, src, flags) in inside_refusals {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Structure, |u| {
+                let legacy = u.ns("legacy");
+                assert!(
+                    matches!(
+                        u.at_in(before(src, "int s();"), legacy),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{label} ({compat}) expected ConditionalArmChangesScope",
+                );
+            });
+        }
+    }
+
+    // 3. Chains crossing `outer`'s `{`:
+    //    (a) live arm opened `legacy` and `#endif` lies before `at` (even with a
+    //        neutral `#else` arm);
+    //    (b) `extern "C" {` in unread `#else` arm of a chain crossing `legacy`'s `{`;
+    //    (c) `extern "C" {` opened before `legacy` and closed inside `legacy`;
+    //    (d) chain opening before `legacy` and still open at `at` with an unread
+    //        non-neutral `#else`.
+    let live_opens_outer = "\
+#ifndef ALT
+namespace legacy {
+int m();
+#else
+int dummy();
+#endif
+int s();
+#ifndef ALT
+}
+#endif
+";
+    let extern_c_crossing = "\
+#ifndef ALT
+namespace legacy {
+int m();
+#else
+extern \"C\" {
+namespace legacy {
+int m();
+#endif
+int s();
+}
+#ifdef ALT
+}
+#endif
+";
+    let extern_c_closes_inside = "\
+#ifdef ALT
+extern \"C\" {
+#endif
+namespace legacy {
+int m();
+#ifdef ALT
+}
+}
+namespace legacy {
+#endif
+int s();
+}
+";
+    let open_at_pos_unknown = "\
+#ifndef ALT
+namespace legacy {
+int m();
+int s();
+}
+#else
+#include \"missing.h\"
+#endif
+";
+    for &(label, src, both_configs) in &[
+        ("live_opens_outer", live_opens_outer, true),
+        ("extern_c_crossing", extern_c_crossing, true),
+        ("extern_c_closes_inside", extern_c_closes_inside, true),
+        ("open_at_pos_unknown", open_at_pos_unknown, false),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-UALT"]);
+            if both_configs {
+                compile_with_clang(cc, dir.as_ref(), src, &["-DALT"]);
+            }
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-UALT"], src, PpRecordScope::Structure, |u| {
+                let legacy = u.ns("legacy");
+                assert!(
+                    matches!(
+                        u.at_in(before(src, "int s();"), legacy),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{label} ({compat}) expected ConditionalArmChangesScope",
+                );
+            });
+        }
+    }
+
+    // 4. Chains still open at `at` with balanced/neutral `#else`, and `extern "C" {`
+    //    wrapping the entire `namespace legacy { ... }` cleanly before `{`:
+    //    both certify under `outer = legacy`.
+    let open_at_pos_neutral = "\
+#ifndef ALT
+namespace legacy {
+int m();
+int s();
+}
+#else
+namespace fallback {
+int f();
+}
+#endif
+";
+    let extern_c_wraps_whole = "\
+#ifdef ALT
+extern \"C\" {
+#endif
+namespace legacy {
+int m();
+int s();
+}
+#ifdef ALT
+}
+#endif
+";
+    for &(label, src, tu_refuses) in &[
+        ("open_at_pos_neutral", open_at_pos_neutral, false),
+        ("extern_c_wraps_whole", extern_c_wraps_whole, true),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-UALT"]);
+            compile_with_clang(cc, dir.as_ref(), src, &["-DALT"]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-UALT"], src, PpRecordScope::Structure, |u| {
+                let legacy = u.ns("legacy");
+                let at_s = before(src, "int s();");
+                let p = u.at_in(at_s, legacy).unwrap_or_else(|e| {
+                    panic!("{label} ({compat}) outer=legacy should certify: {e:?}")
+                });
+                assert_eq!(p.opening, legacy);
+                if tu_refuses {
+                    assert!(matches!(u.at(at_s), Err(R::ConditionalArmChangesScope { .. })));
+                } else {
+                    assert_eq!(u.at(at_s), Ok(p));
+                }
+            });
+        }
+    }
+}
+
+/// WP-5224: scope of narrowing for live hazardous macro expansions (`BEGIN_V`),
+/// included files (`open.inc`), and includer-chain conditionals — hazards
+/// before `outer`'s `{` drop out, while hazards between `outer`'s `{` and `at`
+/// remain refused. Verified at compat 19 and 22, `Structure` and `Full`, and
+/// cross-checked with `clang++-19` and `clang++-22`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5224_placement_admissible_in_narrowing_macros_includes_and_includers() {
+    let dir = scratch::scratch("wp5224-placement-narrowing");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    // Helper files in `dir`:
+    // - `macros.h`: defines a conditional scope-macro pair `BEGIN_V` / `END_V`
+    // - `open.inc`: non-neutral `#ifdef ALT namespace shifted { #endif`
+    // - `close.inc`: matching `#ifdef ALT } #endif`
+    // - `body.h`: `namespace legacy { int m(); int s(); }`
+    std::fs::write(
+        dir.join("macros.h"),
+        "#ifdef ALT\n#define BEGIN_V namespace shifted {\n#define END_V }\n#else\n#define BEGIN_V\n#define END_V\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("open.inc"), "#ifdef ALT\nnamespace shifted {\n#endif\n").unwrap();
+    std::fs::write(dir.join("close.inc"), "#ifdef ALT\n}\n#endif\n").unwrap();
+    let body_h = "namespace legacy {\nint m();\nint s();\n}\n";
+    std::fs::write(dir.join("body.h"), body_h).unwrap();
+
+    // 1. Live hazardous `BEGIN_V` macro expanded BEFORE `namespace legacy {`:
+    //    admissible under `outer = legacy`, refused under `outer = ast.tu`.
+    let macro_before_outer = "\
+#include \"macros.h\"
+BEGIN_V
+namespace legacy {
+int m();
+int s();
+}
+END_V
+";
+    // 2. Live hazardous `BEGIN_V` macro expanded INSIDE `namespace legacy {`
+    //    before `at` (defined in header `macros.h` before `{`):
+    //    MUST still refuse under `outer = legacy`!
+    let macro_inside_outer = "\
+#include \"macros.h\"
+namespace legacy {
+int m();
+BEGIN_V
+int s();
+END_V
+}
+";
+    // 3. Non-neutral `#include "open.inc"` BEFORE `namespace legacy {`:
+    //    admissible under `outer = legacy`, refused under `outer = ast.tu`.
+    let include_before_outer = "\
+#include \"open.inc\"
+namespace legacy {
+int m();
+int s();
+}
+#include \"close.inc\"
+";
+    // 4. Non-neutral `#include "open.inc"` INSIDE `namespace legacy {` before `at`:
+    //    MUST still refuse under `outer = legacy`!
+    let include_inside_outer = "\
+namespace legacy {
+int m();
+#include \"open.inc\"
+int s();
+#include \"close.inc\"
+}
+";
+    // 5. Includer wraps `#include "body.h"` in `#ifdef ALT namespace shifted { #endif`:
+    //    inside `body.h`, placement inside `legacy` with `outer = legacy`
+    //    drops the includer-chain check -> admissible; `outer = ast.tu` refuses!
+    let includer_wraps_body = "\
+#ifdef ALT
+namespace shifted {
+#endif
+#include \"body.h\"
+#ifdef ALT
+}
+#endif
+";
+
+    for src in [
+        macro_before_outer,
+        macro_inside_outer,
+        include_before_outer,
+        include_inside_outer,
+        includer_wraps_body,
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-UALT"]);
+            compile_with_clang(cc, dir.as_ref(), src, &["-DALT"]);
+        }
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(dir.as_ref(), compat, &["-UALT"], macro_before_outer, scope, |u| {
+                let legacy = u.ns("legacy");
+                let at_s = before(macro_before_outer, "int s();");
+                assert_eq!(u.at_in(at_s, legacy).unwrap().opening, legacy);
+                assert!(matches!(u.at(at_s), Err(R::ConditionalArmChangesScope { .. })));
+                assert_eq!(u.at_in(at_s, u.ast.tu), u.at(at_s));
+            });
+
+            with_front_end(dir.as_ref(), compat, &["-UALT"], macro_inside_outer, scope, |u| {
+                let legacy = u.ns("legacy");
+                let at_s = before(macro_inside_outer, "int s();");
+                assert!(
+                    matches!(u.at_in(at_s, legacy), Err(R::ConditionalArmChangesScope { .. })),
+                    "{compat} {scope:?}: live BEGIN_V inside legacy must refuse"
+                );
+            });
+
+            with_front_end(dir.as_ref(), compat, &["-UALT"], include_before_outer, scope, |u| {
+                let legacy = u.ns("legacy");
+                let at_s = before(include_before_outer, "int s();");
+                assert_eq!(u.at_in(at_s, legacy).unwrap().opening, legacy);
+                assert!(matches!(u.at(at_s), Err(R::ConditionalArmChangesScope { .. })));
+                assert_eq!(u.at_in(at_s, u.ast.tu), u.at(at_s));
+            });
+
+            with_front_end(dir.as_ref(), compat, &["-UALT"], include_inside_outer, scope, |u| {
+                let legacy = u.ns("legacy");
+                let at_s = before(include_inside_outer, "int s();");
+                assert!(
+                    matches!(u.at_in(at_s, legacy), Err(R::ConditionalArmChangesScope { .. })),
+                    "{compat} {scope:?}: open.inc inside legacy must refuse"
+                );
+            });
+
+            with_front_end(dir.as_ref(), compat, &["-UALT"], includer_wraps_body, scope, |u| {
+                let body_file = u.file("body.h");
+                let legacy = u.ns("legacy");
+                let at_s = before(body_h, "int s();");
+                let p = u.check_in(body_file, at_s, legacy).unwrap_or_else(|e| {
+                    panic!("{compat} {scope:?}: outer=legacy in body.h should certify: {e:?}")
+                });
+                assert_eq!(p.opening, legacy);
+                assert_eq!(u.name(p.prev), Some("m"));
+                assert_eq!(u.name(p.next), Some("s"));
+                assert!(
+                    matches!(u.check(body_file, at_s), Err(R::ConditionalArmChangesScope { .. })),
+                    "{compat} {scope:?}: outer=TU in body.h must refuse via includer chain"
+                );
+                assert_eq!(u.check_in(body_file, at_s, u.ast.tu), u.check(body_file, at_s));
+            });
+        }
+    }
+}
+
+/// WP-5224: nested `outer`, `inline namespace`, C++17/20 nested
+/// `namespace a::b {`, and byte-for-byte equivalence of `outer = ast.tu` with
+/// `placement_admissible` at compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5224_placement_admissible_in_nested_inline_and_tu_equiv() {
+    let dir = scratch::scratch("wp5224-placement-nested");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    // 1. Nested namespace: chain between `a`'s `{` and `b`'s `{` is skipped for
+    //    `outer = b` and checked for `outer = a`.
+    let nested = "\
+namespace a {
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+namespace b {
+int m();
+int s();
+}
+}
+";
+    // 2. Inline namespace as `outer`.
+    let inline_ns = "\
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+inline namespace v1 {
+int m();
+int s();
+}
+";
+    // 3. C++20 nested `namespace a::inline b {` (both `a` and `b` share `{`).
+    let nested_def = "\
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+namespace a::inline b {
+int m();
+int s();
+}
+";
+    // 4. Non-neutral chain inside `namespace a::b {` refuses for both `a` and `b`.
+    let nested_def_inside = "\
+namespace a::b {
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+int s();
+}
+";
+    for src in [nested, inline_ns, nested_def, nested_def_inside] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], nested, PpRecordScope::Structure, |u| {
+            let a = u.ns("a");
+            let b = u.ns("b");
+            let at_s = before(nested, "int s();");
+            let p = u.at_in(at_s, b).unwrap();
+            assert_eq!(p.opening, b);
+            assert_eq!(u.name(p.prev), Some("m"));
+            assert_eq!(u.name(p.next), Some("s"));
+            assert!(matches!(u.at_in(at_s, a), Err(R::ConditionalArmChangesScope { .. })));
+            assert!(matches!(u.at_in(at_s, u.ast.tu), Err(R::ConditionalArmChangesScope { .. })));
+            assert_eq!(u.at_in(before(nested, "namespace b {"), b), Err(R::OuterNotEnclosing));
+            assert!(matches!(
+                u.at_in(before(nested, "namespace b {"), a),
+                Err(R::ConditionalArmChangesScope { .. })
+            ));
+        });
+
+        with_front_end(dir.as_ref(), compat, &[], inline_ns, PpRecordScope::Structure, |u| {
+            let v1 = u.ns("v1");
+            let at_s = before(inline_ns, "int s();");
+            let p = u.at_in(at_s, v1).unwrap();
+            assert_eq!(p.opening, v1);
+            assert!(matches!(u.at_in(at_s, u.ast.tu), Err(R::ConditionalArmChangesScope { .. })));
+        });
+
+        with_front_end(dir.as_ref(), compat, &[], nested_def, PpRecordScope::Structure, |u| {
+            let a = u.ns("a");
+            let b = u.ns("b");
+            let at_s = before(nested_def, "int s();");
+            assert_eq!(u.at_in(at_s, b).unwrap().opening, b);
+            assert_eq!(u.at_in(at_s, a).unwrap().opening, b);
+            assert!(matches!(u.at_in(at_s, u.ast.tu), Err(R::ConditionalArmChangesScope { .. })));
+        });
+
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &[],
+            nested_def_inside,
+            PpRecordScope::Structure,
+            |u| {
+                let a = u.ns("a");
+                let b = u.ns("b");
+                let at_s = before(nested_def_inside, "int s();");
+                assert!(matches!(u.at_in(at_s, b), Err(R::ConditionalArmChangesScope { .. })));
+                assert!(matches!(u.at_in(at_s, a), Err(R::ConditionalArmChangesScope { .. })));
+            },
+        );
+
+        // Byte-for-byte equivalence: `outer = ast.tu` matches `placement_admissible`
+        // at every byte offset of a mixed file.
+        let mixed = "\
+#define M int k;
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+namespace legacy {
+// comment
+M
+#if 0
+int dead;
+#endif
+int s();
+}
+";
+        with_front_end(dir.as_ref(), compat, &[], mixed, PpRecordScope::Structure, |u| {
+            for off in 0..=mixed.len() {
+                assert_eq!(
+                    u.at_in(off, u.ast.tu),
+                    u.at(off),
+                    "{compat}: outer=tu diverged at offset {off}"
+                );
+            }
+        });
+    }
+}
+
+/// WP-5224: `PlacementReason::OuterNotEnclosing` cases and step 1–6 precedence.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5224_placement_admissible_in_outer_not_enclosing() {
+    // 1. Before `{`, after `}`, sibling namespace, reopened second block,
+    //    and non-namespace DeclIds (struct, function, out-of-range id).
+    let src = "\
+int before_ns();
+namespace legacy {
+  struct S { int field; };
+  int first();
+}
+namespace other {
+  int sibling();
+}
+namespace legacy {
+  int reopened();
+}
+int after_ns();
+";
+    with_structure(src, &[], |u| {
+        let legacies = u.all_ns("legacy");
+        assert_eq!(legacies.len(), 2);
+        let legacy1 = legacies[0];
+        let legacy2 = legacies[1];
+        let s_decl = u.decl("S");
+        let fn_decl = u.decl("first");
+
+        assert_eq!(u.at_in(before(src, "int before_ns();"), legacy1), Err(R::OuterNotEnclosing));
+        assert_eq!(u.at_in(before(src, "int after_ns();"), legacy1), Err(R::OuterNotEnclosing));
+        assert_eq!(u.at_in(before(src, "int sibling();"), legacy1), Err(R::OuterNotEnclosing));
+        assert_eq!(u.at_in(before(src, "int reopened();"), legacy1), Err(R::OuterNotEnclosing));
+        assert_eq!(u.at_in(before(src, "int reopened();"), legacy2).unwrap().opening, legacy2);
+
+        assert_eq!(u.at_in(before(src, "int first();"), s_decl), Err(R::OuterNotEnclosing));
+        assert_eq!(u.at_in(before(src, "int first();"), fn_decl), Err(R::OuterNotEnclosing));
+        assert_eq!(
+            u.at_in(before(src, "int first();"), DeclId::new(DeclId::MAX_INDEX)),
+            Err(R::OuterNotEnclosing)
+        );
+
+        // Steps 1–6 take precedence over `OuterNotEnclosing`.
+        assert_eq!(u.at_in(after(src, "namespace legacy"), legacy1), Err(R::NotMemberBoundary));
+    });
+
+    // 2. Macro-expanded `{` (both full-header macro and brace-only macro):
+    //    `placement_admissible` admits the position, while
+    //    `placement_admissible_in(..., legacy)` refuses with `OuterNotEnclosing`.
+    for macro_src in [
+        "#define OPEN_NS namespace legacy {\nOPEN_NS\nint s();\n}\n",
+        "#define LBRACE {\nnamespace legacy LBRACE\nint s();\n}\n",
+    ] {
+        with_structure(macro_src, &[], |u| {
+            let legacy = u.ns("legacy");
+            let at_s = before(macro_src, "int s();");
+            assert_eq!(u.at(at_s).unwrap().opening, legacy);
+            assert_eq!(u.at_in(at_s, legacy), Err(R::OuterNotEnclosing));
+        });
+    }
+
+    // 3. Namespace in another file: cross-file `outer` refuses with
+    //    `OuterNotEnclosing`, while same-header `outer` certifies even with
+    //    an unread `#include` prologue above it in the header.
+    let hdr = "\
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+namespace in_hdr {
+int h1();
+int h2();
+}
+";
+    let main_src = "#include \"h.h\"\nnamespace in_main {\nint m();\n}\n";
+    with_structure(main_src, &[("h.h", hdr)], |u| {
+        let hdr_file = u.file("h.h");
+        let in_hdr = u.ns("in_hdr");
+        let in_main = u.ns("in_main");
+
+        assert_eq!(u.at_in(before(main_src, "int m();"), in_hdr), Err(R::OuterNotEnclosing));
+        assert_eq!(
+            u.check_in(hdr_file, before(hdr, "int h2();"), in_main),
+            Err(R::OuterNotEnclosing)
+        );
+        let p = u.check_in(hdr_file, before(hdr, "int h2();"), in_hdr).unwrap();
+        assert_eq!(p.opening, in_hdr);
+        assert_eq!(u.name(p.prev), Some("h1"));
+        assert_eq!(u.name(p.next), Some("h2"));
+        assert!(matches!(
+            u.check(hdr_file, before(hdr, "int h2();")),
+            Err(R::ConditionalArmChangesScope { .. })
+        ));
+    });
+
+    // 4. Steps 1–6 precedence: linkage wrapper still gives `InsideLinkageOrExport`.
+    let wrapped = "extern \"C\" { namespace legacy { int s(); } }\n";
+    with_structure(wrapped, &[], |u| {
+        let legacy = u.ns("legacy");
+        assert_eq!(u.at_in(before(wrapped, "int s();"), legacy), Err(R::InsideLinkageOrExport));
+    });
+
+    // 5. `FrontEnd::placement_admissible_in` returns `NoRecord` without a record.
+    let dir = scratch::scratch("wp5224-no-record");
+    std::fs::write(dir.join("check.cpp"), "namespace legacy { int s(); }\n").unwrap();
+    let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+    opts.working_directory = Some(dir.to_path_buf());
+    opts.decl_extents = true;
+    let argv = ["-std=c++20", "-fsyntax-only", "check.cpp"].map(str::to_owned);
+    let result = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+        let legacy = fe.ast.namespace_defs().next().unwrap().decl;
+        fe.placement_admissible_in(fe.main_file.unwrap(), 20, legacy)
+    })
+    .unwrap();
+    assert_eq!(result.value, Some(Err(R::NoRecord)));
+}
+
+struct SharedVec(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for SharedVec {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// WP-5224: PCH-loaded and `-include` paths (`placement_admissible_in` and
+/// `FrontEnd::placement_admissible_in` after snapshot restore at compat 19 and
+/// 22, in both `Structure` and `Full` scopes, with zero PCH format bump beyond
+/// WP-5217's v331).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5224_placement_admissible_in_pch_snapshot_restore() {
+    let dir = scratch::scratch("wp5224-pch-snapshot");
+    let pre_src = "\
+#if __has_include(\"missing_pch.h\")
+#include \"missing_pch.h\"
+#endif
+#ifdef ALT
+#define SNAP_OPEN_NS namespace shifted {
+#define PCH_BEGIN_V namespace pch_v {
+#define PCH_END_V }
+#else
+#define PCH_BEGIN_V
+#define PCH_END_V
+#endif
+namespace in_pch {
+  void from_pch();
+}
+";
+    let main_src = "\
+#if __has_include(\"missing.h\")
+#include \"missing.h\"
+#endif
+PCH_BEGIN_V
+namespace consumer {
+  void before_cond();
+#ifdef ALT
+  SNAP_OPEN_NS
+#endif
+  void after_cond();
+#ifdef ALT
+  }
+#endif
+}
+namespace live_macro_ns {
+  void before_live_macro();
+  PCH_BEGIN_V
+  void after_live_macro();
+  PCH_END_V
+}
+PCH_END_V
+";
+    let pre_path = dir.join("pre.h");
+    let main_path = dir.join("main.cpp");
+    std::fs::write(&pre_path, pre_src).unwrap();
+    std::fs::write(&main_path, main_src).unwrap();
+
+    let find_ns = |ast: &Ast, target: &str| {
+        ast.namespace_defs()
+            .find(|def| {
+                ast.decls
+                    .get(def.decl)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|sym| ast.symbols().as_str(sym) == target)
+            })
+            .map_or_else(|| panic!("namespace `{target}`"), |def| def.decl)
+    };
+
+    let before_off = u32::try_from(before(main_src, "void before_cond();")).unwrap();
+    let after_off = u32::try_from(before(main_src, "void after_cond();")).unwrap();
+    let before_live_off = u32::try_from(before(main_src, "void before_live_macro();")).unwrap();
+    let after_live_off = u32::try_from(before(main_src, "void after_live_macro();")).unwrap();
+
+    for (compat_tag, compat, pp_compat) in [
+        ("19", "-fclang-compat=19", kiln_pp::ClangCompat::Clang19),
+        ("22", "-fclang-compat=22", kiln_pp::ClangCompat::Clang22),
+    ] {
+        for (scope_tag, scope_flag, scope) in [
+            ("structure", "-fkiln-pp-record=structure", PpRecordScope::Structure),
+            ("full", "-fkiln-pp-record=full", PpRecordScope::Full),
+        ] {
+            // (a) Real CLI PCH snapshot write + load round-trip (zero format bump).
+            let pch_name = format!("pre-{compat_tag}-{scope_tag}.pch");
+            let prod_argv: Vec<String> = vec![
+                "-working-directory".into(),
+                dir.to_string_lossy().into_owned(),
+                "-std=c++20".into(),
+                compat.into(),
+                scope_flag.into(),
+                "-fkiln-decl-extents".into(),
+                "-fkiln-pch-snapshot=write".into(),
+                "-v".into(),
+                "-x".into(),
+                "c++-header".into(),
+                "pre.h".into(),
+                "-o".into(),
+                pch_name.clone(),
+            ];
+            let prod_err = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+            let io = kiln_driver::Io {
+                stdout: Box::new(Vec::<u8>::new()),
+                stderr: kiln_driver::SharedWriter::new(SharedVec(Arc::clone(&prod_err))),
+                stdin: Box::new(std::io::empty()),
+            };
+            let prod_code = kiln_driver::run(&prod_argv, io);
+            let prod_err_text = String::from_utf8_lossy(&prod_err.lock().unwrap()).into_owned();
+            assert_eq!(prod_code, 0, "{compat} {scope_tag} PCH write:\n{prod_err_text}");
+            assert!(
+                prod_err_text.contains("snapshot written"),
+                "{compat} {scope_tag} expected snapshot written:\n{prod_err_text}"
+            );
+
+            let load_argv: Vec<String> = vec![
+                "-working-directory".into(),
+                dir.to_string_lossy().into_owned(),
+                "-std=c++20".into(),
+                compat.into(),
+                scope_flag.into(),
+                "-fkiln-decl-extents".into(),
+                "-include-pch".into(),
+                pch_name,
+                "-fkiln-pch-snapshot=load".into(),
+                "-v".into(),
+                "-fsyntax-only".into(),
+                "main.cpp".into(),
+            ];
+            let load_err = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+            let io = kiln_driver::Io {
+                stdout: Box::new(Vec::<u8>::new()),
+                stderr: kiln_driver::SharedWriter::new(SharedVec(Arc::clone(&load_err))),
+                stdin: Box::new(std::io::empty()),
+            };
+            let load_code = kiln_driver::run(&load_argv, io);
+            let load_err_text = String::from_utf8_lossy(&load_err.lock().unwrap()).into_owned();
+            assert_eq!(load_code, 0, "{compat} {scope_tag} PCH load:\n{load_err_text}");
+            assert!(
+                load_err_text.contains("snapshot matches; restoring it"),
+                "{compat} {scope_tag} expected snapshot restore:\n{load_err_text}"
+            );
+
+            // (b) In-process `kiln_snap` snapshot-restore of `SourceManager`,
+            //     `Interner`, `Preprocessor`, and `PpRecord` followed by
+            //     `placement_admissible_in` on the consumer file.
+            let sm = SourceManager::new();
+            let interner = Arc::new(Interner::new());
+            let pre_f = sm.add_virtual("pre.h", pre_src.to_owned()).unwrap();
+            let sink = MemorySink::new();
+            let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+            let mut po = PpOptions::new(Std::Cxx20);
+            po.pp_record = true;
+            po.pp_record_scope = scope;
+            let mut pp = Preprocessor::new(&sm, &engine, &interner, po);
+            pp.set_feature_queries(Box::new(
+                kiln_pp::ClangFeatures::new("x86_64-unknown-linux-gnu", Std::Cxx20, &[])
+                    .unwrap()
+                    .with_compat(pp_compat),
+            ));
+            pp.enter_main_file(pre_f);
+            while !pp.next().is_eof() {}
+            pp.end_main_file().unwrap();
+
+            let mut w = kiln_snap::Writer::new();
+            w.put(&sm);
+            w.put(&interner);
+            pp.snap_put(&mut w).unwrap();
+            pp.snap_put_record(&mut w);
+            let bytes = w.into_bytes();
+
+            let mut r = kiln_snap::Reader::new(&bytes);
+            let sm2: SourceManager = r.get().unwrap();
+            let interner2: Arc<Interner> = r.get().unwrap();
+            let sink2 = MemorySink::new();
+            let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), sink2.clone());
+            let mut po2 = PpOptions::new(Std::Cxx20);
+            po2.pp_record = true;
+            po2.pp_record_scope = scope;
+            let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, po2);
+            pp2.set_feature_queries(Box::new(
+                kiln_pp::ClangFeatures::new("x86_64-unknown-linux-gnu", Std::Cxx20, &[])
+                    .unwrap()
+                    .with_compat(pp_compat),
+            ));
+            pp2.snap_restore(&mut r).unwrap();
+            assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), kiln_pp::RecordCarry::Restored);
+            r.finish().unwrap();
+
+            let tail_f = sm2.add_virtual("main.cpp", main_src.to_owned()).unwrap();
+            pp2.enter_next_main_file(tail_f).unwrap();
+            let parse_opts =
+                ParseOptions { std: Std::Cxx20, decl_extents: true, ..Default::default() };
+            let (tu, pp2) = kiln_parse::parse_preprocessed(
+                pp2,
+                Arc::clone(&interner2),
+                &engine2,
+                Target::for_arch(Arch::X86_64),
+                &parse_opts,
+                ConstexprLimits::default(),
+            );
+            assert_eq!(engine2.error_count(), 0, "{compat} {scope_tag}: {:?}", sink2.take());
+            let rec = pp2.record().unwrap();
+            let consumer = find_ns(&tu.ast, "consumer");
+            let live_macro_ns = find_ns(&tu.ast, "live_macro_ns");
+
+            assert!(matches!(
+                placement_admissible(&tu.ast, &sm2, rec, tail_f, before_off),
+                Err(R::ConditionalArmChangesScope { .. })
+            ));
+            assert_eq!(
+                placement_admissible_in(&tu.ast, &sm2, rec, tail_f, before_off, consumer)
+                    .unwrap_or_else(|e| panic!("{compat} {scope_tag} snap outer=consumer: {e:?}"))
+                    .opening,
+                consumer
+            );
+            assert!(matches!(
+                placement_admissible_in(&tu.ast, &sm2, rec, tail_f, after_off, consumer),
+                Err(R::ConditionalArmChangesScope { .. })
+            ));
+            assert_eq!(
+                placement_admissible_in(&tu.ast, &sm2, rec, tail_f, before_live_off, live_macro_ns)
+                    .unwrap_or_else(|e| panic!(
+                        "{compat} {scope_tag} snap outer=live_macro_ns: {e:?}"
+                    ))
+                    .opening,
+                live_macro_ns
+            );
+            assert!(matches!(
+                placement_admissible_in(&tu.ast, &sm2, rec, tail_f, after_live_off, live_macro_ns),
+                Err(R::ConditionalArmChangesScope { .. })
+            ));
+
+            // (c) `FrontEnd::placement_admissible_in` with `-include pre.h`:
+            //     verifies forced-header prefix narrowing + cross-file `in_pch`
+            //     returning `OuterNotEnclosing`.
+            let cons_err = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+            let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+            opts.working_directory = Some(dir.to_path_buf());
+            opts.stderr = Some(kiln_driver::SharedWriter::new(SharedVec(Arc::clone(&cons_err))));
+            opts.pp_record = true;
+            opts.pp_record_scope = scope;
+            opts.decl_extents = true;
+            let cons_argv: Vec<String> = vec![
+                "-std=c++20".into(),
+                compat.into(),
+                "-include".into(),
+                "pre.h".into(),
+                "-fsyntax-only".into(),
+                "main.cpp".into(),
+            ];
+            let res = kiln_driver::front_end::run_front_end("kiln++", &cons_argv, opts, |fe| {
+                let main = fe.main_file.unwrap();
+                let consumer = find_ns(fe.ast, "consumer");
+                let live_macro_ns = find_ns(fe.ast, "live_macro_ns");
+                let in_pch = find_ns(fe.ast, "in_pch");
+                (
+                    consumer,
+                    live_macro_ns,
+                    fe.placement_admissible(main, before_off),
+                    fe.placement_admissible_in(main, before_off, consumer),
+                    fe.placement_admissible_in(main, after_off, consumer),
+                    fe.placement_admissible_in(main, before_live_off, live_macro_ns),
+                    fe.placement_admissible_in(main, after_live_off, live_macro_ns),
+                    fe.placement_admissible_in(main, before_off, in_pch),
+                )
+            })
+            .unwrap();
+            let cons_err_text = String::from_utf8_lossy(&cons_err.lock().unwrap()).into_owned();
+            assert_eq!(res.errors, 0, "{compat} {scope_tag} consumer errors:\n{cons_err_text}");
+            assert_eq!(
+                res.driver_errors, 0,
+                "{compat} {scope_tag} consumer driver errors:\n{cons_err_text}"
+            );
+            let (
+                consumer,
+                live_macro_ns,
+                tu_before,
+                in_before,
+                in_after,
+                in_live_before,
+                in_live_after,
+                pch_outer,
+            ) = res.value.unwrap();
+            assert!(
+                matches!(tu_before, Err(R::ConditionalArmChangesScope { .. })),
+                "{compat} {scope_tag}: TU query should fail on prologue/-include hazards: {tu_before:?}"
+            );
+            assert_eq!(in_before.unwrap().opening, consumer);
+            assert!(matches!(in_after, Err(R::ConditionalArmChangesScope { .. })));
+            assert_eq!(in_live_before.unwrap().opening, live_macro_ns);
+            assert!(matches!(in_live_after, Err(R::ConditionalArmChangesScope { .. })));
+            assert_eq!(pch_outer, Err(R::OuterNotEnclosing));
+        }
     }
 }

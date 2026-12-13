@@ -1,10 +1,13 @@
 //! Whether a file offset is between members of a namespace opening
 //! (spec/ast.md §4.3.1, WP-4046).
 
+use kiln_ast::decl::DeclKind;
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, PlacementSources};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{LexMode, Lexer, Punct, TokFlags, TokKind};
-use kiln_pp::{CondIx, CondOutcome, IncContext, IncKind, IncOutcome, PpRecord, RecordFlags};
+use kiln_pp::{
+    CondIx, CondKind, CondOutcome, IncContext, IncKind, IncOutcome, PpRecord, RecordFlags,
+};
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 /// The opening and adjacent members of an admissible paste.
@@ -54,6 +57,10 @@ pub enum PlacementReason {
         /// The offending arm directive within `chain`.
         arm: CondIx,
     },
+    /// The requested `outer` declaration is neither the translation unit nor a
+    /// namespace opening whose physical `{` lies in this file instance and
+    /// whose body encloses the position (WP-5224).
+    OuterNotEnclosing,
     /// The run has no usable preprocessing record.
     NoRecord,
 }
@@ -72,7 +79,32 @@ pub fn placement_admissible(
     file: FileId,
     offset: u32,
 ) -> Result<Placement, PlacementReason> {
-    placement_admissible_with_base(ast, sm, pp, file, offset).map(|(p, _)| p)
+    placement_admissible_in(ast, sm, pp, file, offset, ast.tu)
+}
+
+/// Like [`placement_admissible`], but bounds step 7's conditional-chain,
+/// scope-macro-hazard, and included-file checks to `outer`'s opening `{` and
+/// omits the includer/PCH-prefix walk when `outer` is a namespace opening
+/// (spec/ast.md §4.3.1, WP-5224).
+///
+/// `outer` is either the translation unit (`ast.tu`, behaving identically to
+/// [`placement_admissible`]) or a namespace opening (`DeclKind::Namespace`,
+/// including `inline namespace` and nested `namespace a::b {`) whose physical
+/// `{` lies in the live instance of `file` and whose body encloses
+/// `(file, offset)`. Any other `outer` returns
+/// [`PlacementReason::OuterNotEnclosing`].
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_in(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+) -> Result<Placement, PlacementReason> {
+    placement_admissible_in_with_base(ast, sm, pp, file, offset, outer).map(|(p, _)| p)
 }
 
 /// Like [`placement_admissible`], also returning the base `Loc` of the unique
@@ -83,6 +115,17 @@ pub(crate) fn placement_admissible_with_base(
     pp: &PpRecord,
     file: FileId,
     offset: u32,
+) -> Result<(Placement, Loc), PlacementReason> {
+    placement_admissible_in_with_base(ast, sm, pp, file, offset, ast.tu)
+}
+
+fn placement_admissible_in_with_base(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
 ) -> Result<(Placement, Loc), PlacementReason> {
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
@@ -150,8 +193,58 @@ pub(crate) fn placement_admissible_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    check_scope_neutrality_in_span(sm, pp, index, base, None, at, true)?;
+    let outer_floor = outer_lbrace(ast, sm, base, at, opening, outer)?;
+    check_scope_neutrality_in_span(sm, pp, index, base, outer_floor, at, outer_floor.is_none())?;
     Ok((Placement { opening, prev, next }, base))
+}
+
+/// Validates `outer` and returns the conditional-chain floor `Loc` for step 7
+/// (spec/ast.md §4.3.1, WP-5224):
+/// - `None` when `outer == ast.tu` (check every chain, hazardous macro use,
+///   included file, includer chain, and PCH/`-include` prefix before `at`).
+/// - `Some(lbrace)` when `outer` is a namespace opening enclosing `opening`
+///   whose opening `{` is a physical file location in the live instance `base`
+///   strictly before `at`.
+fn outer_lbrace(
+    ast: &Ast,
+    sm: &SourceManager,
+    base: Loc,
+    at: Loc,
+    opening: DeclId,
+    outer: DeclId,
+) -> Result<Option<Loc>, PlacementReason> {
+    if outer == ast.tu {
+        return Ok(None);
+    }
+    let Some(def) = ast.namespace_def(outer) else {
+        return Err(PlacementReason::OuterNotEnclosing);
+    };
+    if ast.decls.get(outer).kind() != DeclKind::Namespace
+        || !is_enclosing_opening(ast, opening, outer)
+        || !def.lbrace.is_file()
+    {
+        return Err(PlacementReason::OuterNotEnclosing);
+    }
+    let Some((lbrace_base, _)) = sm.entry_bounds(def.lbrace) else {
+        return Err(PlacementReason::OuterNotEnclosing);
+    };
+    if lbrace_base != base || def.lbrace >= at {
+        return Err(PlacementReason::OuterNotEnclosing);
+    }
+    Ok(Some(def.lbrace))
+}
+
+fn is_enclosing_opening(ast: &Ast, mut cur: DeclId, outer: DeclId) -> bool {
+    while cur != ast.tu {
+        if cur == outer {
+            return true;
+        }
+        let Some(parent) = ast.decls.lexical_ctx(cur).filter(|&p| p != cur) else {
+            return false;
+        };
+        cur = parent;
+    }
+    false
 }
 
 /// Checks that every conditional chain and live scope-macro hazard reaching
@@ -159,7 +252,7 @@ pub(crate) fn placement_admissible_with_base(
 /// user `#include`s in that window, and—when `check_includers` is true—the
 /// includer chain up to the translation-unit root plus any PCH or `-include`
 /// prefixes) preserves the enclosing namespace and linkage-specification scope
-/// (spec/ast.md §4.3.1 step 7, WP-5217).
+/// (spec/ast.md §4.3.1 step 7, WP-5217, WP-5224).
 pub(crate) fn check_scope_neutrality_in_span(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -238,8 +331,10 @@ fn check_file_span(
     let enclosing_openers: Vec<CondIx> =
         condition_stack(sm, pp, base, at).filter_map(|c| pp.cond(c).opener()).collect();
     for chain in pp.cond_openers_in(Span::new(base, at)) {
+        let is_enclosing = enclosing_openers.contains(&chain);
         if let Some(fl) = floor
-            && chain_end_loc(pp, chain).is_some_and(|end| end <= fl)
+            && !is_enclosing
+            && chain_end_loc(pp, chain).is_some_and(|end| base <= end && end <= fl)
         {
             continue;
         }
@@ -249,7 +344,7 @@ fn check_file_span(
         // For a conditional chain that already closed before `at`, also verify
         // that its live (`Taken`) arm did not change the enclosing lexical
         // namespace / linkage-spec / export scope across its boundaries.
-        if !enclosing_openers.contains(&chain) {
+        if !is_enclosing {
             let mut cur = Some(chain);
             while let Some(arm) = cur {
                 let row = pp.cond(arm);
@@ -290,7 +385,7 @@ fn chain_end_loc(pp: &PpRecord, chain: CondIx) -> Option<Loc> {
         cur = pp.cond(c).next();
     }
     let row = pp.cond(last);
-    (row.kind() == kiln_pp::CondKind::Endif).then_some(row.end)
+    (row.kind() == CondKind::Endif).then_some(row.end)
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
@@ -314,6 +409,24 @@ impl crate::front_end::FrontEnd<'_, '_> {
     ) -> Result<Placement, PlacementReason> {
         let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
         placement_admissible(self.ast, self.sm, pp, file, offset)
+    }
+
+    /// Like [`Self::placement_admissible`], bounding conditional-chain
+    /// scope-neutrality checks to `outer`'s opening `{` (WP-5224). See
+    /// [`placement_admissible_in`].
+    ///
+    /// # Errors
+    /// A refused position, [`PlacementReason::OuterNotEnclosing`], or
+    /// [`PlacementReason::NoRecord`] when the front-end run did not request
+    /// the preprocessing record.
+    pub fn placement_admissible_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> Result<Placement, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_in(self.ast, self.sm, pp, file, offset, outer)
     }
 }
 
