@@ -517,6 +517,7 @@ impl Rng {
 /// names and directories hold: empty, `.`, `..`, absolute, NUL, non-ASCII,
 /// separators only, very long ([cpp.include]/7).
 #[test]
+#[allow(clippy::too_many_lines)]
 fn hostile_logs_are_validated_and_repeat_without_panic() {
     use kiln_pp::{Characteristic, Found, Lookup, LookupForm};
     let deep = "x/".repeat(1 << 15);
@@ -560,9 +561,9 @@ fn hostile_logs_are_validated_and_repeat_without_panic() {
                 _ => rng.below(ndirs) as u32,
             }
         };
-        let list: Vec<u32> = (0..rng.below(4)).map(|_| idx(&mut rng)).collect();
+        let dir_list: Vec<u32> = (0..rng.below(4)).map(|_| idx(&mut rng)).collect();
         let angled_start =
-            if rng.below(8) == 0 { u32::MAX } else { rng.below(list.len() + 1) as u32 };
+            if rng.below(8) == 0 { u32::MAX } else { rng.below(dir_list.len() + 1) as u32 };
         let lookups: Vec<Lookup> = (0..rng.below(6))
             .map(|_| {
                 let found = match rng.below(5) {
@@ -579,14 +580,15 @@ fn hostile_logs_are_validated_and_repeat_without_panic() {
                     includer: (rng.below(2) == 0).then(|| idx(&mut rng)),
                     after: (rng.below(2) == 0).then(|| idx(&mut rng)),
                     found,
+                    skipped_probe: rng.below(2) == 0,
                 }
             })
             .collect();
         let log = LookupLog {
             dirs,
             lookups,
-            list_origins: vec![SearchDirOrigin::User; list.len()],
-            list,
+            list_origins: vec![SearchDirOrigin::User; dir_list.len()],
+            list: dir_list,
             angled_start,
             embed_dirs: Vec::new(),
             dropped: Vec::new(),
@@ -600,6 +602,8 @@ fn hostile_logs_are_validated_and_repeat_without_panic() {
         // never a panic (each query is a map lookup: no hang).
         let mut fs = tree();
         let _ = check(&log, &mut fs, DIRS);
+        let l = list(&mut fs, DIRS);
+        let _ = log.check_same_list(&l, &[], &mut fs, &|_| false);
         let _ = log.check_absolute(&mut fs, &|_| false);
         let _ = log.absolute();
     }
@@ -938,4 +942,220 @@ int ok = 1;
         .with_file("/emb/res.bin", "BYTES");
     let abs_err = log_d3.check_absolute(&mut no_abs, &|_| false).expect_err("missing abs");
     assert!(abs_err.contains("/abs/only.h"), "{abs_err}");
+}
+
+/// WP-5196: skipped-group probes are tagged `skipped_probe = true` in
+/// `LookupLog` (deduplicated with `skipped_probe = true` if also observed by a
+/// live lookup in either order), never trust producer misses in `check` or
+/// `check_same_list`, and catch appearing, disappearing, and shadowed skipped
+/// targets by `stat` only (zero opens), while live-lookup miss trust stays
+/// unchanged.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5196_skipped_probes_rechecked_while_live_trust_unchanged() {
+    let record_pp = |mut fs: MemoryFs, main: &str, dirs: &[(&str, DirGroup)], embed: &[&str]| {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let l = list(&mut fs, dirs);
+        let main_id = fs.open(&sm, main).expect("main file");
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = true;
+        let embed = embed.iter().map(|&d| d.to_owned()).collect();
+        let mut hs = HeaderSearch::new(fs, l).with_embed_dirs(embed);
+        hs.record_lookups();
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main_id);
+        let mut out = String::new();
+        print_preprocessed(
+            &mut pp,
+            PrintOptions { line_markers: false, line_directives: false, ucn_as_utf8: false },
+            &mut out,
+        );
+        assert_eq!(engine.error_count(), 0);
+        pp.take_lookup_log().expect("recorded")
+    };
+
+    let base_fs = || {
+        MemoryFs::new()
+            .with_file(
+                "/p/pre.h",
+                "\
+#include <live_hit.h>
+#if __has_include(<live_miss.h>)
+#endif
+#if 0
+#include <opt_skipped.h>
+#include \"q_skipped.h\"
+#include <found_skipped.h>
+#include \"only_skipped.h\"
+#embed <res_miss.bin>
+#embed <res_hit.bin>
+#endif
+",
+            )
+            .with_file("/d1/live_hit.h", "int live_v = 1;\n")
+            .with_file("/d2/found_skipped.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/p/only_skipped.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/e2/res_hit.bin", "DATA")
+            .with_dir("/d1")
+            .with_dir("/d2")
+            .with_dir("/extra")
+            .with_dir("/e1")
+            .with_dir("/e2")
+    };
+    let same_dirs = &[("/d1", A), ("/d2", A)];
+    let other_dirs = &[("/extra", A), ("/d1", A), ("/d2", A)];
+    let embeds = ["/e1".to_owned(), "/e2".to_owned()];
+
+    let log = record_pp(base_fs(), "/p/pre.h", same_dirs, &["/e1", "/e2"]);
+    assert!(log.has_skipped_probes());
+    let flag_of =
+        |name: &str| log.lookups.iter().find(|l| l.name == name).expect(name).skipped_probe;
+    assert!(!flag_of("live_hit.h"));
+    assert!(!flag_of("live_miss.h"));
+    assert!(flag_of("opt_skipped.h"));
+    assert!(flag_of("q_skipped.h"));
+    assert!(flag_of("found_skipped.h"));
+    assert!(flag_of("only_skipped.h"));
+    assert!(flag_of("res_miss.bin"));
+    assert!(flag_of("res_hit.bin"));
+
+    // Only live-opened files are in `known`; unopened skipped targets are NOT.
+    let known = |p: &str| p == "/d1/live_hit.h";
+    let check_both = |fs: &MemoryFs| -> (Result<(), String>, Result<(), String>) {
+        let mut fs1 = fs.clone();
+        let l1 = list(&mut fs1, same_dirs);
+        let opens1 = fs1.queries().0;
+        let r1 = log.check_same_list(&l1, &embeds, &mut fs1, &known);
+        assert_eq!(fs1.queries().0, opens1, "check_same_list must not open files");
+
+        let mut fs2 = fs.clone();
+        let l2 = list(&mut fs2, other_dirs);
+        let opens2 = fs2.queries().0;
+        let r2 = log.check(&l2, &embeds, &mut fs2, &known, SAME_CWD);
+        assert_eq!(fs2.queries().0, opens2, "check must not open files");
+        (r1, r2)
+    };
+
+    // Baseline and unrelated file in `/d2`: both pass!
+    assert_eq!(check_both(&base_fs()), (Ok(()), Ok(())));
+    assert_eq!(check_both(&base_fs().with_file("/d2/unrelated.h", "int u;\n")), (Ok(()), Ok(())));
+
+    // Live `__has_include(<live_miss.h>)` appearing in producer-searched `/d2`:
+    // live trust rule is unchanged (both pass under ProducerMisses / same_list).
+    assert_eq!(check_both(&base_fs().with_file("/d2/live_miss.h", "int m;\n")), (Ok(()), Ok(())));
+
+    // 1. Skipped miss `<opt_skipped.h>` appearing in producer-searched `/d2`: both refuse!
+    let (r1, r2) = check_both(&base_fs().with_file("/d2/opt_skipped.h", "#error X\n"));
+    let want =
+        Err("lookup of <opt_skipped.h> now finds '/d2/opt_skipped.h' (was not found)".into());
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    // 2. Skipped quoted miss `"q_skipped.h"` appearing beside includer `/p`: both refuse!
+    let (r1, r2) = check_both(&base_fs().with_file("/p/q_skipped.h", "#error X\n"));
+    let want = Err("lookup of \"q_skipped.h\" now finds '/p/q_skipped.h' (was not found)".into());
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    // 3. Unopened skipped hit `/d2/found_skipped.h` shadowed by `/d1/found_skipped.h`: both refuse!
+    let (r1, r2) = check_both(&base_fs().with_file("/d1/found_skipped.h", "#error SHADOW\n"));
+    let want = Err(
+        "lookup of <found_skipped.h> now finds '/d1/found_skipped.h' (was '/d2/found_skipped.h')"
+            .into(),
+    );
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    // 4. Unopened skipped hit `/d2/found_skipped.h` deleted: both refuse!
+    let no_found = MemoryFs::new()
+        .with_file("/p/pre.h", "")
+        .with_file("/d1/live_hit.h", "int live_v = 1;\n")
+        .with_file("/p/only_skipped.h", "#error MUST_NOT_OPEN\n")
+        .with_file("/e2/res_hit.bin", "DATA")
+        .with_dir("/d1")
+        .with_dir("/d2")
+        .with_dir("/extra")
+        .with_dir("/e1")
+        .with_dir("/e2");
+    let (r1, r2) = check_both(&no_found);
+    let want =
+        Err("lookup of <found_skipped.h> now finds nothing (was '/d2/found_skipped.h')".into());
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    // 5. Unopened skipped includer hit `/p/only_skipped.h` deleted: both refuse!
+    let no_only = MemoryFs::new()
+        .with_file("/p/pre.h", "")
+        .with_file("/d1/live_hit.h", "int live_v = 1;\n")
+        .with_file("/d2/found_skipped.h", "#error MUST_NOT_OPEN\n")
+        .with_file("/e2/res_hit.bin", "DATA")
+        .with_dir("/d1")
+        .with_dir("/d2")
+        .with_dir("/extra")
+        .with_dir("/e1")
+        .with_dir("/e2");
+    let (r1, r2) = check_both(&no_only);
+    let want =
+        Err("lookup of \"only_skipped.h\" now finds nothing (was '/p/only_skipped.h')".into());
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    // 6. Skipped `#embed <res_miss.bin>` appearing in `/e2`, and `#embed <res_hit.bin>` shadowed in `/e1` or removed:
+    let (r1, r2) = check_both(&base_fs().with_file("/e2/res_miss.bin", "NEW"));
+    let want =
+        Err("lookup of #embed <res_miss.bin> now finds '/e2/res_miss.bin' (was not found)".into());
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    let (r1, r2) = check_both(&base_fs().with_file("/e1/res_hit.bin", "SHADOW"));
+    let want =
+        Err("lookup of #embed <res_hit.bin> now finds '/e1/res_hit.bin' (was '/e2/res_hit.bin')"
+            .into());
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    let no_emb_hit = MemoryFs::new()
+        .with_file("/p/pre.h", "")
+        .with_file("/d1/live_hit.h", "int live_v = 1;\n")
+        .with_file("/d2/found_skipped.h", "#error MUST_NOT_OPEN\n")
+        .with_file("/p/only_skipped.h", "#error MUST_NOT_OPEN\n")
+        .with_dir("/d1")
+        .with_dir("/d2")
+        .with_dir("/extra")
+        .with_dir("/e1")
+        .with_dir("/e2");
+    let (r1, r2) = check_both(&no_emb_hit);
+    let want =
+        Err("lookup of #embed <res_hit.bin> now finds nothing (was '/e2/res_hit.bin')".into());
+    assert_eq!((r1, r2), (want.clone(), want));
+
+    // 7. Deduplication when both live and skipped probe observe the same lookup (in either order):
+    //    one entry, with `skipped_probe = true`.
+    let live_then_skipped = record_pp(
+        MemoryFs::new()
+            .with_file(
+                "/p/a.h",
+                "#if __has_include(<both.h>)\n#endif\n#if 0\n#include <both.h>\n#endif\n",
+            )
+            .with_dir("/d1")
+            .with_dir("/d2"),
+        "/p/a.h",
+        same_dirs,
+        &[],
+    );
+    let skipped_then_live = record_pp(
+        MemoryFs::new()
+            .with_file(
+                "/p/b.h",
+                "#if 0\n#include <both.h>\n#endif\n#if __has_include(<both.h>)\n#endif\n",
+            )
+            .with_dir("/d1")
+            .with_dir("/d2"),
+        "/p/b.h",
+        same_dirs,
+        &[],
+    );
+    for merged in [&live_then_skipped, &skipped_then_live] {
+        let both: Vec<_> = merged.lookups.iter().filter(|l| l.name == "both.h").collect();
+        assert_eq!(both.len(), 1, "must deduplicate live + skipped to one entry");
+        assert!(both[0].skipped_probe, "merged lookup must keep skipped_probe = true");
+    }
 }
