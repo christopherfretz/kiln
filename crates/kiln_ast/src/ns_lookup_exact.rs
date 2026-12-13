@@ -1148,12 +1148,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         view.take_fail();
         let (scope, mut lookup_at) = self.edit_scope(at, enclosing)?;
         lookup_at.member_owner = member_owner;
-        self.lookup_from_scope((at, enclosing), scope, lookup_at, qualifier, rooted, (name, kind))
+        self.lookup_from_scope(enclosing, scope, lookup_at, qualifier, rooted, (name, kind))
     }
 
     fn lookup_from_scope(
         &self,
-        (at, enclosing): (Loc, DeclId),
+        enclosing: DeclId,
         scope: NsRef,
         lookup_at: ExactSite,
         qualifier: &[Symbol],
@@ -1168,7 +1168,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             let found = if let Some(ns) = current {
                 self.qualified(ns, part, LookupKind::Nested, limit)
             } else {
-                match self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested)? {
+                match self.prove_no_local_shadow(enclosing, lookup_at, part, LookupKind::Nested)? {
                     LocalScopeOutcome::Clear => {}
                     LocalScopeOutcome::InjectedClass(class_scope, _) => {
                         return Err(NsViewError::Unanswerable(class_scope));
@@ -1185,7 +1185,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let found = if let Some(ns) = current {
             self.qualified(ns, name, kind, limit)
         } else {
-            match self.prove_no_local_shadow(enclosing, at, name, kind)? {
+            match self.prove_no_local_shadow(enclosing, lookup_at, name, kind)? {
                 LocalScopeOutcome::Clear => self.unqualified(scope, name, kind, limit),
                 LocalScopeOutcome::InjectedClass(class_scope, inj) => {
                     if !self.injected_class_available(inj, limit) {
@@ -1250,7 +1250,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let (_, site) = self.edit_scope(at, lexical)?;
         let scope = self.namespace(owner_namespace)?;
         view.check_decl(declaration)?;
-        self.lookup_from_scope((at, declaration), scope, site, qualifier, rooted, (name, kind))
+        self.lookup_from_scope(declaration, scope, site, qualifier, rooted, (name, kind))
     }
 
     /// Whether moving a class template leaves a declaration tied to its
@@ -1294,7 +1294,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
     ) -> Result<(), NsViewError> {
         self.view.check_decl(declaration)?;
-        match self.prove_no_local_shadow(declaration, at, name, kind)? {
+        match self.prove_no_local_shadow(declaration, ExactSite::kept_at(at), name, kind)? {
             LocalScopeOutcome::Clear => Ok(()),
             LocalScopeOutcome::InjectedClass(class_scope, _) => {
                 Err(NsViewError::Unanswerable(class_scope))
@@ -2003,9 +2003,22 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     fn prove_no_local_shadow(
         &self,
         enclosing: DeclId,
-        at: Loc,
+        site: ExactSite,
         name: DeclName,
         kind: LookupKind,
+    ) -> Result<LocalScopeOutcome, NsViewError> {
+        self.prove_local_scope(
+            enclosing,
+            LocalSearch { site, name, kind, nominating: None },
+            &mut HashMap::new(),
+        )
+    }
+
+    fn prove_local_scope(
+        &self,
+        enclosing: DeclId,
+        search: LocalSearch,
+        nominees: &mut HashMap<DeclId, Option<NsRef>>,
     ) -> Result<LocalScopeOutcome, NsViewError> {
         let view = &self.view;
         let ast = view.ast;
@@ -2020,7 +2033,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 if !visited.insert(cur) {
                     break;
                 }
-                match self.local_scope_check(cur, at, name, kind, &chain, !lexical) {
+                match self.local_scope_check(cur, search, &chain, !lexical, nominees) {
                     ScopeCheck::Clear => {}
                     ScopeCheck::Blocked => return Err(NsViewError::Unanswerable(cur)),
                     ScopeCheck::Injected(inj) => {
@@ -2056,14 +2069,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     fn local_scope_check(
         &self,
         scope: DeclId,
-        at: Loc,
-        name: DeclName,
-        kind: LookupKind,
+        search: LocalSearch,
         chain: &[DeclId],
         is_semantic: bool,
+        nominees: &mut HashMap<DeclId, Option<NsRef>>,
     ) -> ScopeCheck {
         let view = &self.view;
         let ast = view.ast;
+        let LocalSearch { site, name, kind, .. } = search;
+        let at = site.written;
         let accept = |d| ast.accept_lookup(ast.strip_shadow(d), kind, ast.lang_c);
         let decl = ast.decls.get(scope);
         let template = ast.described_template(scope).unwrap_or(scope);
@@ -2150,17 +2164,119 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         {
             return ScopeCheck::Clear;
         }
-        let locals = &self.source_index().locals;
-        let Some(exact) = view.exact.as_ref() else { return ScopeCheck::Blocked };
-        if locals.get(&scope).into_iter().flatten().any(|&d| {
-            let r = ast.decls.get(d);
-            (r.kind() == DeclKind::UsingDirective || (r.name() == name && accept(d)))
-                && (!r.loc().is_valid() || r.loc() == at || is_before_in_tu(exact.sm, r.loc(), at))
-        }) {
-            ScopeCheck::Blocked
-        } else {
+        if self.block_contents_clear(scope, search, nominees) {
             ScopeCheck::Clear
+        } else {
+            ScopeCheck::Blocked
         }
+    }
+
+    fn block_contents_clear(
+        &self,
+        scope: DeclId,
+        search: LocalSearch,
+        nominees: &mut HashMap<DeclId, Option<NsRef>>,
+    ) -> bool {
+        let view = &self.view;
+        let ast = view.ast;
+        let at = search.site.written;
+        let Some(exact) = view.exact.as_ref() else { return false };
+        !self.source_index().locals.get(&scope).into_iter().flatten().any(|&d| {
+            let r = ast.decls.get(d);
+            let directive = r.kind() == DeclKind::UsingDirective;
+            if directive {
+                // The directive takes effect after looking up its nomination.
+                if search.nominating == Some(d) {
+                    return false;
+                }
+            } else if r.name() != search.name
+                || !ast.accept_lookup(ast.strip_shadow(d), search.kind, ast.lang_c)
+            {
+                return false;
+            }
+            let loc = r.loc();
+            if loc.is_valid() && loc != at && !is_before_in_tu(exact.sm, loc, at) {
+                return false;
+            }
+            !directive || !loc.is_valid() || !self.local_directive_neutral(d, search, nominees)
+        })
+    }
+
+    fn local_directive_neutral(
+        &self,
+        directive: DeclId,
+        search: LocalSearch,
+        nominees: &mut HashMap<DeclId, Option<NsRef>>,
+    ) -> bool {
+        let view = &self.view;
+        if view.fail.borrow().is_some() || view.ast.decls.get(directive).has(DeclFlags::INVALID) {
+            return false;
+        }
+        let nominee = if let Some(split) = &self.split {
+            self.local_split_nominee(split, directive, nominees)
+        } else if view.cf.is_empty() {
+            // Replaying the original name uses the already-resolved
+            // nomination in the unedited unit.
+            view.ast.using_target(directive).map(|target| NsRef::Real(view.ns_primary(target)))
+        } else {
+            None
+        };
+        let Some(nominee) = nominee else { return false };
+        let limit = LookupLimit::Site(search.site);
+        let edges = ExactEdges::for_lookup(self, search.kind, limit);
+        let blocks = |ns| {
+            if self.split.as_ref().is_some_and(|split| !split.unchanged_namespace(ns)) {
+                return true;
+            }
+            let own = edges.own(ns, search.name);
+            !own.raw.is_empty() || !own.new.is_empty()
+        };
+        if blocks(nominee) {
+            return false;
+        }
+        // An unqualified nomination contributes from its full closure,
+        // including inline members. A qualified walk can stop a branch
+        // early and is not a proof that the nomination contributes nothing.
+        let mut blocked = false;
+        walk_closure(
+            nominee,
+            ClosureOrder::DepthFirst,
+            |ns, out| self.push_edges(ns, limit, out),
+            |ns, _| {
+                blocked |= blocks(ns);
+                blocked
+            },
+        );
+        !blocked && view.finish(()).is_ok()
+    }
+
+    fn local_split_nominee(
+        &self,
+        split: &OpeningSplit,
+        directive: DeclId,
+        nominees: &mut HashMap<DeclId, Option<NsRef>>,
+    ) -> Option<NsRef> {
+        if let Some(&nominee) = nominees.get(&directive) {
+            return nominee;
+        }
+        // Resolving an unrooted nomination can require earlier block-scope
+        // directives. Bound the depth and total replays of one local proof.
+        if nominees.len() >= 64 {
+            return None;
+        }
+        nominees.insert(directive, None);
+        let nominee = split.unchanged_block_directive_nominee(self, directive, |at, name, kind| {
+            let nomination = LocalSearch {
+                site: ExactSite::kept_at(at),
+                name,
+                kind,
+                nominating: Some(directive),
+            };
+            self.prove_local_scope(directive, nomination, nominees)
+                .is_ok_and(|s| s == LocalScopeOutcome::Clear)
+        });
+        nominees.insert(directive, nominee);
+        nominee
     }
 
     fn injected_class_available(&self, inj: DeclId, limit: LookupLimit) -> bool {
@@ -3125,6 +3241,14 @@ fn is_top_level_ns_member(ast: &Ast, d: DeclId) -> bool {
 enum LocalScopeOutcome {
     Clear,
     InjectedClass(DeclId, DeclId),
+}
+
+#[derive(Clone, Copy)]
+struct LocalSearch {
+    site: ExactSite,
+    name: DeclName,
+    kind: LookupKind,
+    nominating: Option<DeclId>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

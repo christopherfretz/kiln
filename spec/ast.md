@@ -4285,6 +4285,16 @@ New components are checked for macro state (`QualifierIsMacro`), and an added
 or removed `::` is checked at its token boundary. A directive that dangles, or
 whose nominee the split does not move, keeps its earlier check.
 
+A block-scope using-directive preceding a lookup is neutral to the split's
+local-scope check only when its written nomination still finds the same
+unchanged namespace at the directive's projected site and neither it nor
+its transitive nominations and inline namespaces contribute an eligible
+declaration at the lookup site (`[basic.lookup.unqual]`, `[namespace.udir]`).
+The original exact lookup checks the same closure from the parsed nominee.
+The directive is inactive during lookup of its own nomination. A possible
+contribution, an affected nominee, or missing evidence about the nomination
+or its closure leaves the local-scope check unanswerable (WP-5208).
+
 Other queries see the renamed nominee as well. A qualifier that finds the
 moved namespace through the directive no longer names a namespace that stays,
 so a target that stayed refuses with `QualifierUnstable` instead of

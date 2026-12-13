@@ -1056,6 +1056,46 @@ impl OpeningSplit {
         target
     }
 
+    pub(super) fn unchanged_namespace(&self, ns: NsRef) -> bool {
+        matches!(ns, NsRef::Real(primary) if !self.affected_primaries.contains(&primary))
+    }
+
+    /// Certify the original nomination before inspecting its contributions
+    /// at a later use. The lexical replay suffices only when its scope is
+    /// also the projected lookup scope of the directive.
+    pub(super) fn unchanged_block_directive_nominee(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        directive: DeclId,
+        prove_head: impl FnOnce(Loc, DeclName, LookupKind) -> bool,
+    ) -> Option<NsRef> {
+        let view = &lookup.view;
+        let ast = view.ast;
+        let original = NsRef::Real(view.ns_primary(ast.using_target(directive)?));
+        if !self.unchanged_namespace(original) {
+            return None;
+        }
+        let exact = view.exact.as_ref()?;
+        let at = ast.decl_extent(directive)?.name.lo;
+        if !at.is_file()
+            || exact.sm.offset_of(at).is_none()
+            || self.site_scope(ast, exact.sm, directive, at).ok()?
+                != self.decl_scope(ast, exact.sm, directive).ok()?
+        {
+            return None;
+        }
+        let Written::Known { names, global, .. } = view.directive_written(directive) else {
+            return None;
+        };
+        if !global {
+            let kind = if names.len() == 1 { LookupKind::Namespace } else { LookupKind::Nested };
+            if !prove_head(at, *names.last()?, kind) {
+                return None;
+            }
+        }
+        self.written_target(lookup, directive).ok().filter(|&target| target == original)
+    }
+
     fn resolve_written_target(
         &self,
         lookup: &NamespaceLookupAt<'_, '_>,
