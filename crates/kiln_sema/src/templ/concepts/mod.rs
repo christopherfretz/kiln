@@ -182,11 +182,11 @@ pub struct ConceptState {
 
 /// Snapshot of [`ConceptState`] expression-holding extents for guarded
 /// scratch expression rollback (WP-5207).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct ConceptExprMark {
     norm_nodes: usize,
-    used_params: usize,
-    atom_cache: usize,
+    expr_sat: usize,
+    new_auto_locs: usize,
     deferred_requires: usize,
 }
 
@@ -210,62 +210,31 @@ impl ConceptState {
     pub(crate) fn expr_mark(&self) -> ConceptExprMark {
         ConceptExprMark {
             norm_nodes: self.norm.len(),
-            used_params: self.used_params.len(),
-            atom_cache: self.atom_cache.len(),
+            expr_sat: self.expr_sat.len(),
+            new_auto_locs: self.new_auto_locs.len(),
             deferred_requires: self.deferred_requires.len(),
         }
     }
 
-    pub(crate) fn can_rollback_exprs(
-        &self,
-        mark: &ConceptExprMark,
-        limit: u32,
-        eval_replay_active: bool,
-    ) -> bool {
-        if self.norm.has_expr_after(mark.norm_nodes, limit) {
-            return false;
-        }
-        if self.deferred_requires.len() != mark.deferred_requires
-            && self
-                .deferred_requires
-                .iter()
-                .any(|(k, v)| k.index() <= limit && v.pattern.index() > limit)
-        {
-            return false;
-        }
-        if eval_replay_active
-            && self.atom_cache.len() != mark.atom_cache
-            && self.atom_cache.keys().any(|(e, _)| e.index() > limit)
-        {
-            return false;
-        }
-        true
+    pub(crate) fn can_rollback_exprs(&self, mark: &ConceptExprMark, limit: u32) -> bool {
+        !self.norm.has_expr_after(mark.norm_nodes, limit)
     }
 
-    pub(crate) fn forget_expr_range(
-        &mut self,
-        mark: &ConceptExprMark,
-        first: u32,
-        last: u32,
-        limit: u32,
-    ) {
-        for raw in first..=last {
-            let e = ExprId::new(raw);
-            if !self.expr_sat.is_empty() {
-                self.expr_sat.remove(&e);
-            }
-            if !self.new_auto_locs.is_empty() {
-                self.new_auto_locs.remove(&e);
-            }
-            if !self.deferred_requires.is_empty() {
-                self.deferred_requires.remove(&e);
+    pub(crate) fn forget_expr_range(&mut self, mark: &ConceptExprMark, first: u32, last: u32) {
+        if self.expr_sat.len() != mark.expr_sat {
+            for raw in first..=last {
+                self.expr_sat.remove(&ExprId::new(raw));
             }
         }
-        if self.used_params.len() != mark.used_params {
-            self.used_params.retain(|&(e, _), _| e.index() <= limit);
+        if self.new_auto_locs.len() != mark.new_auto_locs {
+            for raw in first..=last {
+                self.new_auto_locs.remove(&ExprId::new(raw));
+            }
         }
-        if self.atom_cache.len() != mark.atom_cache {
-            self.atom_cache.retain(|(e, _), _| e.index() <= limit);
+        if self.deferred_requires.len() != mark.deferred_requires {
+            for raw in first..=last {
+                self.deferred_requires.remove(&ExprId::new(raw));
+            }
         }
     }
 

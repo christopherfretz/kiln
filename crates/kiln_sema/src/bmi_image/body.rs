@@ -3775,7 +3775,7 @@ impl Sema<'_, '_> {
         if let Some(r) = rewrite
             && matches!(k, ExprKind::CXXDefaultArgExpr | ExprKind::CXXDefaultInitExpr)
         {
-            let _ = self.ast.exprs.set_default_arg_rewritten(id, r);
+            let _ = self.ast.set_default_arg_rewritten(id, r);
         }
         if e.cold & COLD_ELLIPSIS != 0 {
             self.templ.fold_ellipsis.insert(id, Loc::from_raw(next()));
@@ -3828,7 +3828,7 @@ impl Sema<'_, '_> {
             let dim = ExprId::from_raw(next());
             let value = u64::from(next()) | (u64::from(next()) << 32);
             let x = kiln_ast::expr::ArrayTraitExtra { dim, value };
-            let _ = self.ast.exprs.cold.array_trait.insert(id, x);
+            let _ = self.ast.set_array_trait(id, x);
         }
         if e.cold & COLD_PACK != 0
             && let Some(p) = DeclId::from_raw(next())
@@ -3846,7 +3846,7 @@ impl Sema<'_, '_> {
                     loc: Loc::from_raw(d[1]),
                 })
                 .collect();
-            let _ = self.ast.exprs.cold.designators.insert(id, d);
+            let _ = self.ast.set_designators(id, d);
         }
         if e.cold & COLD_OPER != 0 {
             // The definition's operator lookup set (WP-2021): the importer
@@ -3876,7 +3876,7 @@ impl Sema<'_, '_> {
         if e.cold & COLD_PACK_INDEX != 0
             && let Some(i) = ExprId::from_raw(next())
         {
-            let _ = self.ast.templates.pack_index_written.insert(id, i);
+            let _ = self.ast.set_pack_index_written(id, i);
         }
         if e.cold & COLD_STR_TOKS != 0
             && let Some(l) = ListId::from_raw(next())
@@ -3905,7 +3905,7 @@ impl Sema<'_, '_> {
         if e.cold & COLD_TEMPLATE_ID_REF != 0
             && let Some(ule) = ExprId::from_raw(next())
         {
-            let _ = self.ovl.template_id_refs.insert(id, ule);
+            self.insert_template_id_ref(id, ule);
         }
         if e.cold & COLD_DEP_MEMBER_FOUND != 0
             && let Some(l) = ListId::from_raw(next())
@@ -3919,7 +3919,7 @@ impl Sema<'_, '_> {
         if let Some(w) = rewrite
             && k == ExprKind::InitListExpr
         {
-            self.ast.exprs.set_syntactic_list(id, w);
+            self.ast.set_syntactic_list(id, w);
         }
         if e.kind == super::ovlmember::OVL_MEMBER {
             let w: [u32; super::ovlmember::OVL_FIELDS.len()] = std::array::from_fn(|_| next());

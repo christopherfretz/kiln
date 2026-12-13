@@ -3067,12 +3067,7 @@ impl<'a> AstBuilder<'a> {
             0,
         );
         self.ast.exprs.cold.end_loc.insert(e, rparen).expect(FRESH_EXPR);
-        self.ast
-            .exprs
-            .cold
-            .array_trait
-            .insert(e, ArrayTraitExtra { dim, value })
-            .expect(FRESH_EXPR);
+        self.ast.set_array_trait(e, ArrayTraitExtra { dim, value }).expect(FRESH_EXPR);
         e
     }
 
@@ -3188,7 +3183,7 @@ impl<'a> AstBuilder<'a> {
             init.raw(),
             0,
         );
-        let _ = self.ast.exprs.cold.designators.insert(e, designators.into());
+        let _ = self.ast.set_designators(e, designators.into());
         e
     }
 
@@ -3758,7 +3753,7 @@ impl<'a> AstBuilder<'a> {
         rparen: Loc,
     ) -> ExprId {
         let e = self.offsetof(ty, indices, designator, 0, invalid_record, loc, rparen);
-        self.ast.exprs.cold.offsetof_layout.insert(e, steps.into()).expect(FRESH_EXPR);
+        self.ast.set_offsetof_layout(e, steps.into()).expect(FRESH_EXPR);
         e
     }
 
@@ -3799,7 +3794,7 @@ impl<'a> AstBuilder<'a> {
             0,
         );
         self.ast.exprs.cold.end_loc.insert(e, rparen).expect(FRESH_EXPR);
-        self.ast.exprs.cold.offsetof_pattern.insert(e, (operand, comps.into())).expect(FRESH_EXPR);
+        self.ast.set_offsetof_pattern(e, operand, comps.into()).expect(FRESH_EXPR);
         e
     }
 

@@ -1674,10 +1674,69 @@ pub struct ColdExprData {
 }
 
 impl ColdExprData {
-    /// Removes all cold side-map entries keyed by `e` (for scratch expression
-    /// rollback; WP-5207). Exhaustive over every field so newly added maps
-    /// cannot be missed.
-    pub(crate) fn remove_expr(&mut self, e: ExprId) {
+    /// Snapshots the entry counts of all 24 write-once cold maps so
+    /// [`Self::remove_expr_range`] skips maps that received zero inserts
+    /// during a scratch window (WP-5207). Exhaustive over every field.
+    pub(crate) fn lens(&self) -> [usize; 24] {
+        let Self {
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        } = self;
+        [
+            end_loc.len(),
+            member_extra.len(),
+            member_overload.len(),
+            designators.len(),
+            syntactic_list.len(),
+            array_trait.len(),
+            trait_rhs_loc.len(),
+            source_loc.len(),
+            string_maker.len(),
+            default_imm.len(),
+            use_imm.len(),
+            union_field.len(),
+            cast_written.len(),
+            compound_literal_written.len(),
+            dtor_written_type.len(),
+            conv_written_type.len(),
+            offsetof_pattern.len(),
+            offsetof_layout.len(),
+            offsetof_designator.len(),
+            splice_args.len(),
+            default_arg_rewritten.len(),
+            fp_round.len(),
+            fp_env.len(),
+            string_token_locs.len(),
+        ]
+    }
+
+    /// Removes cold side-map entries keyed in `first..=last` for every cold
+    /// map whose length grew since `prev` (for scratch expression rollback;
+    /// WP-5207). Exhaustive over every field so newly added maps cannot be
+    /// missed.
+    pub(crate) fn remove_expr_range(&mut self, prev: &[usize; 24], first: u32, last: u32) {
         let Self {
             end_loc,
             member_extra,
@@ -1705,35 +1764,39 @@ impl ColdExprData {
             string_token_locs,
         } = self;
         macro_rules! rm {
-            ($($m:ident),+ $(,)?) => {
-                $(if !$m.is_empty() { let _ = $m.remove(e); })+
+            ($($idx:literal => $m:ident),+ $(,)?) => {
+                $(if $m.len() != prev[$idx] {
+                    for raw in first..=last {
+                        let _ = $m.remove(ExprId::new(raw));
+                    }
+                })+
             };
         }
         rm!(
-            end_loc,
-            member_extra,
-            member_overload,
-            designators,
-            syntactic_list,
-            array_trait,
-            trait_rhs_loc,
-            source_loc,
-            string_maker,
-            default_imm,
-            use_imm,
-            union_field,
-            cast_written,
-            compound_literal_written,
-            dtor_written_type,
-            conv_written_type,
-            offsetof_pattern,
-            offsetof_layout,
-            offsetof_designator,
-            splice_args,
-            default_arg_rewritten,
-            fp_round,
-            fp_env,
-            string_token_locs,
+            0 => end_loc,
+            1 => member_extra,
+            2 => member_overload,
+            3 => designators,
+            4 => syntactic_list,
+            5 => array_trait,
+            6 => trait_rhs_loc,
+            7 => source_loc,
+            8 => string_maker,
+            9 => default_imm,
+            10 => use_imm,
+            11 => union_field,
+            12 => cast_written,
+            13 => compound_literal_written,
+            14 => dtor_written_type,
+            15 => conv_written_type,
+            16 => offsetof_pattern,
+            17 => offsetof_layout,
+            18 => offsetof_designator,
+            19 => splice_args,
+            20 => default_arg_rewritten,
+            21 => fp_round,
+            22 => fp_env,
+            23 => string_token_locs,
         );
     }
 
@@ -2194,7 +2257,7 @@ fn push_side<T>(v: &mut Vec<T>, x: T) -> u32 {
 const REFLECT_DEPENDENT_NAME: u8 = crate::reflect::Reflectee::DEPENDENT_NAME_TAG;
 
 /// Snapshot of [`ExprArena`] extents for scratch expression rollback (WP-5207).
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub struct ExprArenaMark {
     pub(crate) nodes: usize,
     cond_arms: usize,
@@ -2203,6 +2266,7 @@ pub struct ExprArenaMark {
     init_lists: usize,
     news: usize,
     pub(crate) lambdas: usize,
+    cold_lens: [usize; 24],
 }
 
 impl ExprArena {
@@ -2221,12 +2285,14 @@ impl ExprArena {
             init_lists: self.init_lists.len(),
             news: self.news.len(),
             lambdas: self.lambdas.len(),
+            cold_lens: self.cold.lens(),
         }
     }
 
     /// Truncates expressions and side records allocated since `mark` and drops
     /// their cold-map entries. Returns `Some((first_raw, last_raw))` (inclusive
     /// 1-based `ExprId` indices) when at least one expression was rolled back.
+    #[allow(clippy::needless_pass_by_value, reason = "consumes one-shot non-Copy rollback mark")]
     pub(crate) fn rollback_to(&mut self, mark: ExprArenaMark) -> Option<(u32, u32)> {
         let cur = self.nodes.len();
         if cur <= mark.nodes {
@@ -2241,9 +2307,7 @@ impl ExprArena {
         self.news.truncate(mark.news);
         let first = mark.nodes as u32;
         let last = (cur - 1) as u32;
-        for raw in first..=last {
-            self.cold.remove_expr(ExprId::new(raw));
-        }
+        self.cold.remove_expr_range(&mark.cold_lens, first, last);
         Some((first, last))
     }
 
@@ -3108,7 +3172,7 @@ impl ExprArena {
     ///
     /// # Panics
     /// If `e` is neither kind.
-    pub fn set_default_arg_rewritten(
+    pub(crate) fn set_default_arg_rewritten(
         &mut self,
         e: ExprId,
         rewritten: ExprId,
@@ -3427,7 +3491,7 @@ impl ExprArena {
     /// Records the value `v` of immediate invocation `c` at use `u`
     /// ([`ExprArena::use_immediates`]; the first one for `c` wins: the
     /// use is evaluated in one context).
-    pub fn note_use_immediate(&mut self, u: ExprId, c: ExprId, v: ConstValueId) {
+    pub(crate) fn note_use_immediate(&mut self, u: ExprId, c: ExprId, v: ConstValueId) {
         let x = UseImmediate { invocation: c, value: v };
         match self.cold.use_imm.get(u) {
             None => {
@@ -3578,7 +3642,7 @@ impl ExprArena {
     }
 
     /// Records `syntactic` as the written form of `semantic` (§5.6).
-    pub fn set_syntactic_list(&mut self, semantic: ExprId, syntactic: ExprId) {
+    pub(crate) fn set_syntactic_list(&mut self, semantic: ExprId, syntactic: ExprId) {
         let _ = self.cold.syntactic_list.insert(semantic, syntactic);
     }
 

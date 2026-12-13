@@ -662,10 +662,16 @@ impl Oven {
         match root {
             Some(at) => {
                 self.thunks_at.insert((e, at, addr), idx);
+                if self.scratch_rollback.floor.is_some_and(|f| e.index() > f || at.index() > f) {
+                    self.scratch_rollback.thunks_at_journal.push((e, at, addr));
+                }
                 self.last_thunk = None;
             }
             None => {
                 self.thunks.insert((e, object, addr), idx);
+                if self.scratch_rollback.floor.is_some_and(|f| e.index() > f) {
+                    self.scratch_rollback.thunks_journal.push((e, object, addr));
+                }
                 self.note_thunk(idx, (e, object, addr));
             }
         }

@@ -1358,3 +1358,405 @@ static_assert(h<int> && !h<void*>);
         }
     }
 }
+
+/// Helper running `parse_preprocessed_retained` and returning `(errors, stats,
+/// ast_dump, used_var_names)` for rollback-contract tests.
+fn parse_retained_for_rollback_test(
+    src: &str,
+    std: Std,
+    compat: u32,
+) -> (Vec<String>, kiln_sema::RollbackStats, String, Vec<String>) {
+    use kiln_parse::parse_preprocessed_retained;
+    use kiln_pp::{ClangFeatures, PpOptions, Preprocessor};
+
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+    let dopts = DiagOptions { clang_compat: compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let ppo = PpOptions::new(std);
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
+    let features =
+        ClangFeatures::new("x86_64-unknown-linux-gnu", std, &[]).expect("x86-64 features");
+    pp.set_feature_queries(Box::new(features));
+    pp.enter_main_file(file);
+    let (sema, _pp) = parse_preprocessed_retained(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+        None,
+    );
+    let errors: Vec<String> = sink
+        .take()
+        .into_iter()
+        .filter(|d| matches!(d.level, Level::Error | Level::Fatal))
+        .map(|d| d.message)
+        .collect();
+    let stats = sema.rollback_stats();
+    #[cfg(debug_assertions)]
+    sema.assert_no_dangling_expr_ids(sema.ast.exprs.len() as u32);
+    let mut dump_buf = Vec::new();
+    let _ = dump(&sema.ast, &DumpOptions::default(), &mut dump_buf);
+    let dump_str = String::from_utf8_lossy(&dump_buf).into_owned();
+    let mut used_vars = Vec::new();
+    for raw in 1..=sema.ast.decls.len() as u32 {
+        let d = kiln_ast::DeclId::new(raw);
+        let n = sema.ast.decls.get(d);
+        if n.kind() == kiln_ast::decl::DeclKind::Var
+            && n.flags().contains(kiln_ast::decl::DeclFlags::USED)
+        {
+            used_vars.push(sema.decl_name(d));
+        }
+    }
+    (errors, stats, dump_str, used_vars)
+}
+
+/// WP-5207: cost-as-a-test verifying `RollbackStats::scanned == 0` and zero
+/// dangling `ExprId`s across all three rollback-contract workloads:
+/// 1. Persistent `ovl.members` table × repeated atom satisfactions (Class X).
+/// 2. Nested requirements (`requires { { e } -> concept; }`) populating
+///    `atom_cache` / `used_params` journals (Class J).
+/// 3. `source_location` default-argument uses populating `Oven::thunks_at`
+///    journals (Class J).
+#[test]
+fn rollback_cost_ovl_members_nested_req_and_srcloc_probes_scan_zero() {
+    use std::fmt::Write as _;
+
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
+
+    // 1. ovl.members Class X probe
+    let mut ovl_src = String::from(
+        "struct S { void f(int); void f(double); };\n\
+         template <class T> void h(S s, T x) {\n",
+    );
+    for _ in 0..200 {
+        ovl_src.push_str("  s.f(x);\n");
+    }
+    ovl_src.push_str(
+        "}\n\
+         template <int I> concept P = I >= 0;\n\
+         template <int I> requires P<I> constexpr int g() { return I; }\n\
+         constexpr int total = 0",
+    );
+    for i in 0..100 {
+        let _ = write!(ovl_src, " + g<{i}>()");
+    }
+    ovl_src.push_str(";\nstatic_assert(total == 4950);\n");
+
+    let (errs, stats, _, _) = parse_retained_for_rollback_test(&ovl_src, Std::Cxx26, 22);
+    assert!(errs.is_empty(), "ovl.members probe errors: {errs:?}");
+    assert!(stats.windows >= 100, "ovl.members probe windows: {stats:?}");
+    assert!(stats.rolled_back >= 100, "ovl.members probe rolled_back: {stats:?}");
+    assert_eq!(stats.scanned, 0, "ovl.members probe scanned must be 0: {stats:?}");
+
+    // 2. Nested-requirement Class J probe (atom_cache + used_params)
+    let mut nested_src = String::from(
+        "template <class T> concept IsInt = __is_same(T, int);\n\
+         template <class T, int N> concept Nested = requires (T x) {\n\
+           { x + N } -> IsInt;\n\
+           requires (sizeof(T) > 0 && N >= 0);\n\
+         };\n\
+         template <int N> requires Nested<int, N> constexpr int f() { return N; }\n\
+         constexpr int total = 0",
+    );
+    for i in 0..80 {
+        let _ = write!(nested_src, " + f<{i}>()");
+    }
+    nested_src.push_str(";\nstatic_assert(total == 3160);\n");
+
+    let (errs, stats, _, _) = parse_retained_for_rollback_test(&nested_src, Std::Cxx26, 22);
+    assert!(errs.is_empty(), "nested-req probe errors: {errs:?}");
+    assert!(stats.windows >= 80, "nested-req probe windows: {stats:?}");
+    assert!(stats.rolled_back >= 80, "nested-req probe rolled_back: {stats:?}");
+    assert_eq!(stats.scanned, 0, "nested-req probe scanned must be 0: {stats:?}");
+
+    // 3. source_location default-argument Class J probe (Oven::thunks_at)
+    let mut srcloc_src = String::from(
+        "namespace std {\n\
+         struct source_location {\n\
+           struct __impl { const char* _M_file_name; const char* _M_function_name; unsigned _M_line; unsigned _M_column; };\n\
+           const __impl* _M_impl;\n\
+           static consteval source_location current(const __impl* p = __builtin_source_location()) noexcept { return {p}; }\n\
+           constexpr unsigned line() const noexcept { return _M_impl->_M_line; }\n\
+         };\n\
+         }\n\
+         constexpr unsigned get_line(std::source_location loc = std::source_location::current()) { return loc.line(); }\n\
+         constexpr unsigned base_lines = 0",
+    );
+    for _ in 0..64 {
+        srcloc_src.push_str(" + get_line()");
+    }
+    srcloc_src.push_str(
+        ";\n\
+         template <int N> concept HasLine = (get_line() > 0) && (N >= 0);\n\
+         template <int N> requires HasLine<N> constexpr int g() { return N; }\n\
+         constexpr int total = 0",
+    );
+    for i in 0..64 {
+        let _ = write!(srcloc_src, " + g<{i}>()");
+    }
+    srcloc_src.push_str(";\nstatic_assert(base_lines > 0 && total == 2016);\n");
+
+    let (errs, stats, _, _) = parse_retained_for_rollback_test(&srcloc_src, Std::Cxx26, 22);
+    assert!(errs.is_empty(), "source_location probe errors: {errs:?}");
+    assert!(stats.windows >= 64, "source_location probe windows: {stats:?}");
+    assert!(stats.rolled_back >= 64, "source_location probe rolled_back: {stats:?}");
+    assert_eq!(stats.scanned, 0, "source_location probe scanned must be 0: {stats:?}");
+}
+
+/// WP-5207: inside an `EvalSession`, a nested scratch atom that emits a hard
+/// diagnostic is recorded in `session::Replay` (`Key::Atom(e, args)`) while
+/// `atom_cache` skips it. `Replay::max_atom_expr` must refuse rollback for
+/// that scratch window so no dangling `ExprId` survives in `Replay` under
+/// `ScopedExprRollbackAudit`, and re-running the session replays cleanly.
+#[test]
+fn eval_session_erroring_nested_scratch_atom_leaves_no_dangling_replay_ids() {
+    use kiln_parse::{
+        CancelToken, EvalSession, HostCalls, HostError, HostOut, RunBudget,
+        parse_preprocessed_retained,
+    };
+    use kiln_pp::{ClangFeatures, PpOptions, Preprocessor};
+
+    struct NoHost;
+    impl HostCalls for NoHost {
+        fn call(
+            &mut self,
+            op: u32,
+            _ints: &[u64],
+            _bytes: &[u8],
+            _out: &mut HostOut<'_>,
+        ) -> Result<u64, HostError> {
+            Err(HostError::new(format!("unknown op {op}")))
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
+
+    // `Outer<T>` contains an inline nested requirement `requires (non_const(T{}))`,
+    // whose substituted atom expression is allocated as a scratch `ExprId`
+    // during satisfaction and emits a hard non-constant atomic constraint
+    // error (recorded in `session::Replay` while `atom_cache` skips it).
+    // Following it with `ok_check<T>()` triggers a subsequent committed
+    // rollback so `ScopedExprRollbackAudit` checks `Replay` for dangling
+    // `ExprId`s.
+    let src = "
+bool non_const(int);
+template <class T> concept Outer = requires { requires (non_const(T{})); };
+template <class T> concept OkC = sizeof(T) > 0;
+template <class T> requires Outer<T> constexpr int check() { return 1; }
+template <class T> constexpr int check() { return 0; }
+template <class T> requires OkC<T> constexpr int ok_check() { return 2; }
+template <class T> struct A { static consteval int f() { return check<T>() + ok_check<T>(); } };
+static_assert(sizeof(A<int>) > 0);
+using XA = A<int>;
+";
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let opts = ParseOptions { std: Std::Cxx26, clang_compat: 22, ..ParseOptions::default() };
+    let dopts = DiagOptions { clang_compat: 22, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &dopts, sink.clone());
+    let ppo = PpOptions::new(Std::Cxx26);
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, ppo);
+    let features =
+        ClangFeatures::new("x86_64-unknown-linux-gnu", Std::Cxx26, &[]).expect("x86-64 features");
+    pp.set_feature_queries(Box::new(features));
+    pp.enter_main_file(file);
+    let (sema, _pp) = parse_preprocessed_retained(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &opts,
+        ConstexprLimits::default(),
+        None,
+    );
+    let tu_diags = sink.take();
+    assert!(tu_diags.is_empty(), "TU parse had unexpected diags: {tu_diags:?}");
+
+    let mut sess = EvalSession::open(sema).expect("session opens");
+    let entry = sess.entry_named("XA::f").expect("entry lookup");
+    let cancel = CancelToken::new();
+    let r1 = sess.run(entry, &mut NoHost, RunBudget::PROGRAM, &cancel);
+    assert!(
+        !r1.diagnostics.is_empty(),
+        "expected hard non-bool atomic constraint diagnostic on first run, got: {:?}",
+        r1.result
+    );
+    // Run a second time to verify Replay safely replays the recorded Key::Atom
+    // without any dangling ExprId.
+    let r2 = sess.run(entry, &mut NoHost, RunBudget::PROGRAM, &cancel);
+    assert!(
+        !r2.diagnostics.is_empty(),
+        "expected replayed diagnostic on second run, got: {:?}",
+        r2.result
+    );
+}
+
+/// WP-5207: pins odr-use marks, AST dump shape, and refused-rollback
+/// restoration of `pending_odr` / `potential_caps` through
+/// `Sema::with_scratch_exprs` across both committed and refused windows.
+#[test]
+fn rollback_preserves_odr_uses_and_ast_on_committed_and_refused_windows() {
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
+
+    let src = "
+template <class T> concept C_commit = sizeof(T) > 1;
+template <class T> concept C_refuse = requires { [] { return sizeof(T); }(); };
+template <class T> requires C_commit<T> int fc(T) { return 1; }
+template <class T> requires C_refuse<T> int fr(T) { return 2; }
+int use_odr() {
+  static int sx = 42;
+  constexpr int k = 7;
+  auto lam = [&]() {
+    return fc(k) + fr(sx);
+  };
+  return lam();
+}
+";
+    for compat in [19, 22] {
+        let (errs, stats, dump_str, used_vars) =
+            parse_retained_for_rollback_test(src, Std::Cxx26, compat);
+        assert!(errs.is_empty(), "compat {compat}: unexpected errors: {errs:?}");
+        assert!(stats.rolled_back >= 1, "compat {compat}: expected committed rollback: {stats:?}");
+        assert!(stats.refused >= 1, "compat {compat}: expected refused rollback: {stats:?}");
+        assert_eq!(stats.scanned, 0, "compat {compat}: scanned must be 0: {stats:?}");
+        assert!(
+            used_vars.iter().any(|v| v == "sx"),
+            "compat {compat}: expected `sx` to remain odr-used, got: {used_vars:?}"
+        );
+        assert!(
+            !used_vars.iter().any(|v| v == "k"),
+            "compat {compat}: `constexpr int k` passed by value must not be spuriously odr-used: {used_vars:?}"
+        );
+        assert!(
+            dump_str.contains("FunctionDecl") && dump_str.contains("use_odr"),
+            "compat {compat}: AST dump missing use_odr"
+        );
+    }
+}
+
+/// WP-5207: pins an erroring static data member initializer instantiated via
+/// `instantiate_deferred_atom_var` before `with_scratch_exprs` (hard error,
+/// matching base and clang 19/22).
+#[test]
+fn deferred_atom_var_erroring_static_member_initializer_reports_hard_error() {
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
+
+    let src = "
+template <class T> struct S {
+  static constexpr bool ok = T::missing;
+  template <class U> requires ok static int f(U) { return 1; }
+  template <class U> static int f(U) { return 2; }
+};
+int x = S<int>::f(1);
+";
+    for compat in [19, 22] {
+        let (errs, stats, _, _) = parse_retained_for_rollback_test(src, Std::Cxx26, compat);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("cannot be used prior to '::'") || e.contains("no members")),
+            "compat {compat}: expected hard instantiation error for S<int>::ok, got: {errs:?}"
+        );
+        assert_eq!(stats.scanned, 0, "compat {compat}: scanned must be 0: {stats:?}");
+    }
+}
+
+/// WP-5207: sweeps `tests/conformance/templates`, `temp.constr.*`, and
+/// `expr.prim.req.*` under `ScopedExprRollbackAudit` and prints aggregated
+/// `RollbackStats` (`windows`, `rolled_back`, `refused`, `scanned`).
+#[test]
+#[ignore = "conformance rollback-stats sweep; run explicitly with --ignored --nocapture"]
+fn conformance_templates_concepts_rollback_stats() {
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
+
+    let conf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/conformance");
+    let dirs = [
+        "templates",
+        "temp.constr.atomic",
+        "temp.constr.constr",
+        "temp.constr.decl",
+        "temp.constr.fold",
+        "temp.constr.normal",
+        "temp.constr.order",
+        "expr.prim.req.compound",
+        "expr.prim.req.general",
+        "expr.prim.req.nested",
+        "expr.prim.req.type",
+    ];
+    let mut files = Vec::new();
+    for d in dirs {
+        collect_cpp_files(&conf.join(d), &mut files);
+    }
+    files.sort();
+    let mut totals = kiln_sema::RollbackStats::default();
+    let mut tested = 0usize;
+    let mut skipped = 0usize;
+    for path in &files {
+        let Ok(src) = std::fs::read_to_string(path) else { continue };
+        let mut skip = false;
+        let mut std = Std::Cxx26;
+        for line in src.lines().take(60) {
+            let t = line.trim();
+            if let Some(rest) = t.strip_prefix("//@") {
+                let rest = rest.trim();
+                if rest.starts_with("module:")
+                    || rest.starts_with("header-unit:")
+                    || rest.starts_with("pch:")
+                    || rest.starts_with("args:")
+                {
+                    skip = true;
+                    break;
+                }
+                if let Some(s) = rest.strip_prefix("std:") {
+                    std = match s.trim() {
+                        "c++98" => Std::Cxx98,
+                        "c++03" => Std::Cxx03,
+                        "c++11" => Std::Cxx11,
+                        "c++14" => Std::Cxx14,
+                        "c++17" => Std::Cxx17,
+                        "c++20" => Std::Cxx20,
+                        "c++23" => Std::Cxx23,
+                        _ => Std::Cxx26,
+                    };
+                }
+            }
+            if t.starts_with("#include") {
+                skip = true;
+                break;
+            }
+        }
+        if skip {
+            skipped += 1;
+            continue;
+        }
+        let (_, stats, _, _) = parse_retained_for_rollback_test(&src, std, 22);
+        assert_eq!(stats.scanned, 0, "scanned != 0 on {}", path.display());
+        totals.windows += stats.windows;
+        totals.rolled_back += stats.rolled_back;
+        totals.refused += stats.refused;
+        totals.scanned += stats.scanned;
+        tested += 1;
+    }
+    println!(
+        "conformance_templates_concepts_rollback_stats: tested={tested} skipped={skipped} windows={} rolled_back={} refused={} empty={} scanned={}",
+        totals.windows,
+        totals.rolled_back,
+        totals.refused,
+        totals.windows - totals.rolled_back - totals.refused,
+        totals.scanned,
+    );
+    assert!(totals.windows > 0);
+    assert_eq!(totals.scanned, 0);
+}

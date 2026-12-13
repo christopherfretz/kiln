@@ -2882,7 +2882,7 @@ impl Sema<'_, '_> {
             return;
         }
         let w = self.dependent_init_list_in(l, true, false);
-        self.ast.exprs.set_syntactic_list(sem, w);
+        self.ast.set_syntactic_list(sem, w);
         if l.lbrace.is_valid() {
             let _ = self.written_lists.insert((l.lbrace, l.rbrace), w);
         }

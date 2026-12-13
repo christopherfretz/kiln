@@ -612,35 +612,34 @@ impl Sema<'_, '_> {
         // substituted. So does a deferred friend member template instantiated
         // with its class (`template <C U> friend int A<T>::f(U);` in W<T>
         // naming A<int>::f, [temp.friend]/1, WP-1145).
-        let rb = self.expr_rollback_mark();
-        let mut cmp = self.member_cmp_constraints(x);
-        if cmp.is_empty() {
-            self.try_rollback_exprs(&rb);
-            return false;
-        }
-        for (&k, &v) in &self.friend_cmp_constraints {
-            cmp.entry(k).or_insert(v);
-        }
-        let pending_shift = self.pending_friend_cmp.as_ref().map(|p| {
-            let target_depth = old_head.map_or(0, |h| self.ast.templates.param_list(h).depth);
-            DepthShift::new(target_depth, p.old_depth)
-        });
-        let saved = std::mem::replace(&mut self.friend_cmp_constraints, cmp);
-        let ok = match pending_shift {
-            Some(shift) if shift.is_active() => {
-                old_head
-                    .zip(new.head)
-                    .is_none_or(|(a, b)| self.heads_equivalent_constraints_shifted(a, b, shift))
-                    && self.opt_exprs_equivalent_shifted(old_req, new.requires, shift)
+        self.with_scratch_exprs(|s| {
+            let mut cmp = s.member_cmp_constraints(x);
+            if cmp.is_empty() {
+                return false;
             }
-            _ => {
-                old_head.zip(new.head).is_none_or(|(a, b)| self.heads_equivalent(a, b))
-                    && self.opt_exprs_equivalent(old_req, new.requires)
+            for (&k, &v) in &s.friend_cmp_constraints {
+                cmp.entry(k).or_insert(v);
             }
-        };
-        self.friend_cmp_constraints = saved;
-        self.try_rollback_exprs(&rb);
-        ok
+            let pending_shift = s.pending_friend_cmp.as_ref().map(|p| {
+                let target_depth = old_head.map_or(0, |h| s.ast.templates.param_list(h).depth);
+                DepthShift::new(target_depth, p.old_depth)
+            });
+            let saved = std::mem::replace(&mut s.friend_cmp_constraints, cmp);
+            let ok = match pending_shift {
+                Some(shift) if shift.is_active() => {
+                    old_head
+                        .zip(new.head)
+                        .is_none_or(|(a, b)| s.heads_equivalent_constraints_shifted(a, b, shift))
+                        && s.opt_exprs_equivalent_shifted(old_req, new.requires, shift)
+                }
+                _ => {
+                    old_head.zip(new.head).is_none_or(|(a, b)| s.heads_equivalent(a, b))
+                        && s.opt_exprs_equivalent(old_req, new.requires)
+                }
+            };
+            s.friend_cmp_constraints = saved;
+            ok
+        })
     }
 
     /// [basic.scope.scope]/4.3: the object parameters of two non-static

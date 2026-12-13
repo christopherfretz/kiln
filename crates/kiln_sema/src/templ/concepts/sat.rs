@@ -822,7 +822,7 @@ impl Sema<'_, '_> {
             if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
                 self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
             }
-            self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
+            self.insert_atom_cache(k, (ok, mine.clone()));
         }
         recs.extend(mine);
         ok
@@ -1038,14 +1038,9 @@ impl Sema<'_, '_> {
         let loc = self.begin_loc(e);
         if root.is_none() && !self.ast.written_refs.is_on() {
             self.instantiate_deferred_atom_var(entity, e, loc);
-            let rb = self.expr_rollback_mark();
-            let saved_odr = std::mem::take(&mut self.pending_odr);
-            let saved_caps = std::mem::take(&mut self.potential_caps);
-            let ok = self.sat_atom_uncached_in(entity, e, levels, loc, recs, None);
-            self.pending_odr = saved_odr;
-            self.potential_caps = saved_caps;
-            self.try_rollback_exprs(&rb);
-            return ok;
+            return self.with_scratch_exprs(|s| {
+                s.sat_atom_uncached_in(entity, e, levels, loc, recs, None)
+            });
         }
         self.sat_atom_uncached_in(entity, e, levels, loc, recs, root)
     }

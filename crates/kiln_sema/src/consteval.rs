@@ -1078,7 +1078,7 @@ impl Sema<'_, '_> {
     /// [`Sema::eval_default_invocation`]).
     fn keep_default_value(&mut self, u: ExprId, at: Option<ExprId>, c: ExprId, v: ConstValueId) {
         if at.is_some() {
-            self.ast.exprs.note_use_immediate(u, c, v);
+            self.ast.note_use_immediate(u, c, v);
         } else {
             self.ast.exprs.set_default_immediate_value(c, v);
         }

@@ -113,14 +113,8 @@ impl FrameState {
         self.stubs.values().flatten().map(|&(_, f)| f)
     }
 
-    pub(crate) fn stubs_len(&self) -> usize {
-        self.stubs.len()
-    }
-
-    pub(crate) fn forget_expr_range(&mut self, prev_len: usize, first_raw: u32, last_raw: u32) {
-        if self.stubs.len() != prev_len {
-            self.stubs.retain(|&(e, _), _| e.index() < first_raw || e.index() > last_raw);
-        }
+    pub(crate) fn remove_stub(&mut self, key: &(ExprId, FrameHow)) {
+        self.stubs.remove(key);
     }
 
     #[cfg(debug_assertions)]
@@ -441,7 +435,11 @@ impl Oven {
             return f;
         }
         let f = self.compile_frame(b, e, &decls, how);
-        self.frame.stubs.entry((e, how)).or_default().push((decls, f));
+        let list = self.frame.stubs.entry((e, how)).or_default();
+        if list.is_empty() && self.scratch_rollback.floor.is_some_and(|f| e.index() > f) {
+            self.scratch_rollback.frame_stubs_journal.push((e, how));
+        }
+        list.push((decls, f));
         f
     }
 
