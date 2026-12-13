@@ -2,7 +2,7 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
-    REF_INEXACT, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefRole, RouteKind,
+    REF_INEXACT, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RouteKind,
     RouteSetId, SpecRefId, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
@@ -31,7 +31,7 @@ pub struct UsingDeclarationBinding {
     /// How lookup found the entity.
     pub how: RefLookup,
     /// Using-declarations from the first shadow found to the last one named.
-    /// An empty chain means that this recorded binding used no using-declaration.
+    /// An empty chain represents a direct route to the selected entity.
     pub chain: Vec<UsingDeclarationStep>,
 }
 
@@ -40,8 +40,8 @@ pub struct UsingDeclarationBinding {
 pub enum AdlUsingRoutes {
     /// The row does not mark ADL as a channel that found the selected entity.
     NotUsed,
-    /// The recorded routes are complete. Each entry represents a binding
-    /// from argument-dependent lookup, with its own chain.
+    /// The recorded routes are complete. Each entry represents a distinct
+    /// argument-dependent chain, in introducer key order.
     Known(Vec<UsingDeclarationBinding>),
     /// The argument-dependent route evidence is incomplete.
     Unknown(UsingRouteUnknown),
@@ -65,8 +65,15 @@ pub enum UsingRouteUnknown {
 pub enum UsingDeclarationRoutes {
     /// A selected binding and, when applicable, its independent ADL routes.
     Selected {
-        /// The binding that the written reference recorded as selected.
+        /// The only recorded origin chain for the selected entity.
         binding: UsingDeclarationBinding,
+        /// Separate evidence for argument-dependent lookup of the same entity.
+        adl: AdlUsingRoutes,
+    },
+    /// Several origin chains reached the same selected entity.
+    Several {
+        /// All distinct chains, ordered by their introducer key sequences.
+        bindings: Vec<UsingDeclarationBinding>,
         /// Separate evidence for argument-dependent lookup of the same entity.
         adl: AdlUsingRoutes,
     },
@@ -84,9 +91,9 @@ pub enum UsingDeclarationRoutes {
 
 /// Read using-declaration evidence for a written reference in a completed parse.
 ///
-/// Uses only the recorded lookup and shadow links. An alternate lookup route
-/// never substitutes for an explicitly recorded selected shadow. The optional
-/// namespace rule is used for both the entity and introducer keys.
+/// Uses only the recorded lookup and shadow links. Different chains to the
+/// same selected entity remain distinct. The optional namespace rule is used
+/// for both the entity and introducer keys.
 #[must_use]
 pub fn using_declaration_routes(
     ast: &Ast,
@@ -119,7 +126,7 @@ pub fn using_declaration_routes(
             },
         };
     }
-    query.selected(row.entity, row.found, row.how, row.role, routes, false)
+    query.selected(row.entity, row.found, row.how, routes)
 }
 
 /// Read the binding of a particular per-specialization lookup row.
@@ -141,7 +148,7 @@ pub fn spec_using_declaration_routes(
         return UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding);
     }
     RouteQuery { ast, sm, rename }
-        .selected(row.entity, row.found, row.how, entry.role, row.routes, true)
+        .selected(row.entity, row.found, row.how, row.routes)
 }
 
 struct RouteQuery<'a> {
@@ -196,9 +203,7 @@ impl RouteQuery<'_> {
         entity: Option<DeclId>,
         found: Option<DeclId>,
         how: RefLookup,
-        role: RefRole,
         routes: Option<RouteSetId>,
-        specialization: bool,
     ) -> UsingDeclarationRoutes {
         use UsingDeclarationRoutes as R;
         let Some(entity) = entity.filter(|_| how != RefLookup::None) else {
@@ -207,54 +212,28 @@ impl RouteQuery<'_> {
         if self.ambiguous(routes) {
             return R::Unknown(UsingRouteUnknown::Ambiguous);
         }
-        let needs_route = specialization || self.may_have_lost_shadow(entity, how, role);
-        let Some(found) = self.selected_origin(entity, found, how, routes, needs_route) else {
-            return R::Unknown(UsingRouteUnknown::MissingOrigin);
+        let ordinary = if matches!(how, RefLookup::Builtin | RefLookup::Injected) {
+            self.binding(entity, found.unwrap_or(entity), how).map(|binding| vec![binding])
+        } else {
+            self.bindings(entity, how, routes, how == RefLookup::Adl)
         };
-        match self.binding(entity, found, how) {
-            Ok(binding) => R::Selected { binding, adl: self.adl_routes(entity, how, routes) },
-            Err(reason) => R::Unknown(reason),
+        let mut bindings = match ordinary {
+            Ok(bindings) => bindings,
+            Err(reason) => return R::Unknown(reason),
+        };
+        let adl = match how {
+            RefLookup::Adl => AdlUsingRoutes::Known(bindings.clone()),
+            RefLookup::Both => match self.bindings(entity, RefLookup::Adl, routes, true) {
+                Ok(routes) => AdlUsingRoutes::Known(routes),
+                Err(reason) => AdlUsingRoutes::Unknown(reason),
+            },
+            _ => AdlUsingRoutes::NotUsed,
+        };
+        if bindings.len() == 1 {
+            R::Selected { binding: bindings.remove(0), adl }
+        } else {
+            R::Several { bindings, adl }
         }
-    }
-
-    fn selected_origin(
-        &self,
-        entity: DeclId,
-        found: Option<DeclId>,
-        how: RefLookup,
-        routes: Option<RouteSetId>,
-        needs_route: bool,
-    ) -> Option<DeclId> {
-        if found.is_some_and(|d| self.is_shadow(d)) || !needs_route {
-            return Some(found.unwrap_or(entity));
-        }
-        // Some producers record the denoted declaration even where the
-        // lookup retained a shadow. Infer a route only if the complete
-        // higher-fidelity evidence has a single origin for the winner.
-        let mut paths = self.winner_routes(entity, routes, how == RefLookup::Adl)?;
-        let first = paths.next()?;
-        paths.all(|raw| raw == first).then_some(first)
-    }
-
-    fn may_have_lost_shadow(&self, entity: DeclId, how: RefLookup, role: RefRole) -> bool {
-        matches!(how, RefLookup::Adl | RefLookup::Both)
-            || matches!(
-                role,
-                RefRole::Type
-                    | RefRole::Template
-                    | RefRole::Base
-                    | RefRole::MemInit
-                    | RefRole::Elaborated
-                    | RefRole::UsingDecl
-                    | RefRole::Operator
-                    | RefRole::UdSuffix
-            )
-            || (role == RefRole::Nns
-                && !matches!(
-                    self.ast.decls.get(entity).kind(),
-                    DeclKind::Namespace | DeclKind::NamespaceAlias
-                )
-                && how != RefLookup::Injected)
     }
 
     fn winner_routes(
@@ -288,32 +267,29 @@ impl RouteQuery<'_> {
         }))
     }
 
-    fn adl_routes(
+    fn bindings(
         &self,
         entity: DeclId,
         how: RefLookup,
         routes: Option<RouteSetId>,
-    ) -> AdlUsingRoutes {
-        if !matches!(how, RefLookup::Adl | RefLookup::Both) {
-            return AdlUsingRoutes::NotUsed;
-        }
-        let Some(raws) = self.winner_routes(entity, routes, true) else {
-            return AdlUsingRoutes::Unknown(UsingRouteUnknown::MissingOrigin);
-        };
-        let mut alternatives = Vec::new();
+        adl: bool,
+    ) -> Result<Vec<UsingDeclarationBinding>, UsingRouteUnknown> {
+        let raws = self.winner_routes(entity, routes, adl).ok_or(UsingRouteUnknown::MissingOrigin)?;
+        let mut alternatives: Vec<UsingDeclarationBinding> = Vec::new();
         for raw in raws {
-            if alternatives.iter().any(|r: &UsingDeclarationBinding| r.found == raw) {
-                continue;
-            }
-            match self.binding(entity, raw, RefLookup::Adl) {
-                Ok(route) => alternatives.push(route),
-                Err(reason) => return AdlUsingRoutes::Unknown(reason),
+            if !alternatives.iter().any(|r| r.found == raw) {
+                alternatives.push(self.binding(entity, raw, how)?);
             }
         }
         if alternatives.is_empty() {
-            AdlUsingRoutes::Unknown(UsingRouteUnknown::MissingOrigin)
-        } else {
-            AdlUsingRoutes::Known(alternatives)
+            return Err(UsingRouteUnknown::MissingOrigin);
         }
+        alternatives.sort_by(compare_chains);
+        alternatives.dedup_by(|a, b| compare_chains(a, b).is_eq());
+        Ok(alternatives)
     }
+}
+
+fn compare_chains(a: &UsingDeclarationBinding, b: &UsingDeclarationBinding) -> std::cmp::Ordering {
+    a.chain.iter().map(|step| &step.key).cmp(b.chain.iter().map(|step| &step.key))
 }

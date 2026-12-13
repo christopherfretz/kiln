@@ -688,6 +688,19 @@ impl Ast {
         visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
         scope: impl Fn(DeclId) -> S,
     ) -> FilteredLookup {
+        self.filter_lookup_record(v, kind, accept, visible, scope, |_, _| {})
+    }
+
+    #[inline]
+    fn filter_lookup_record<S: Eq>(
+        &self,
+        v: impl IntoIterator<Item = DeclId>,
+        kind: LookupKind,
+        accept: &mut impl FnMut(DeclId) -> bool,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+        scope: impl Fn(DeclId) -> S,
+        mut record: impl FnMut(DeclId, DeclId),
+    ) -> FilteredLookup {
         let mut out = FilteredLookup::default();
         // The `first` of each kept result, by index (WP-655): one `first`
         // per result instead of one per pair. Inline for the usual few.
@@ -703,6 +716,7 @@ impl Ast {
                 continue;
             }
             let f = self.first(d);
+            record(raw, f);
             let n = out.decls.len();
             let first_of = |i: usize| {
                 if i < firsts.len() { firsts[i] } else { firsts_spill[i - firsts.len()] }
@@ -774,6 +788,33 @@ impl Ast {
         out
     }
 
+    /// Filter one scope, optionally retaining all visible origins of every
+    /// surviving entity alongside the usual coalesced lookup result.
+    #[inline]
+    pub fn filter_lookup_origins(
+        &self,
+        v: impl IntoIterator<Item = DeclId>,
+        kind: LookupKind,
+        accept: &mut impl FnMut(DeclId) -> bool,
+        visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
+        origins: Option<&mut Vec<DeclId>>,
+    ) -> FilteredLookup {
+        let Some(origins) = origins else { return self.filter_lookup(v, kind, accept, visible) };
+        let mut accepted = Vec::new();
+        let found = self.filter_lookup_record(
+            v,
+            kind,
+            accept,
+            visible,
+            |d| scope_for_hiding(self, d),
+            |raw, key| accepted.push((raw, key)),
+        );
+        origins.extend(accepted.into_iter().filter_map(|(raw, key)| {
+            found.decls.iter().any(|&d| self.first(d) == key).then_some(raw)
+        }));
+        found
+    }
+
     /// Unified core namespace-qualified lookup walk (`[namespace.qual]/2`,
     /// spec/ast.md §4.3.2), shared by `Sema::lookup_qualified_walk` and
     /// read-only lookups on a finished [`Ast`] (and counterfactual edge
@@ -787,7 +828,8 @@ impl Ast {
     /// notifying `on_arrive(nominated, via)` upon entering each nominated
     /// namespace (before collecting local entries), reporting each contributed
     /// raw entry to `on_udir_hit(decl, nominated, via)`, and uniting the
-    /// results through [`Ast::filter_lookup`].
+    /// results through [`Ast::filter_lookup`]. When `origins` is supplied,
+    /// it receives every visible raw origin of the winning declarations.
     #[inline]
     #[allow(clippy::too_many_arguments)]
     pub fn walk_ns_qualified<E: LookupEdgeProvider>(
@@ -800,15 +842,21 @@ impl Ast {
         visible: &mut impl FnMut(DeclId) -> Option<DeclId>,
         on_arrive: &mut impl FnMut(DeclId, DeclId),
         on_udir_hit: &mut impl FnMut(DeclId, DeclId, DeclId),
+        mut origins: Option<&mut Vec<DeclId>>,
     ) -> FilteredLookup {
         let holder = self.primary_context(ctx);
-        let found =
-            self.filter_lookup(edges.local_ordinary(holder, name), kind, accept, &mut |raw| {
+        let found = self.filter_lookup_origins(
+            edges.local_ordinary(holder, name),
+            kind,
+            accept,
+            &mut |raw| {
                 visible(raw).or_else(|| {
                     self.is_exported_unscoped_enumerator_in_edges(edges, holder, raw, visible)
                         .then_some(raw)
                 })
-            });
+            },
+            origins.as_deref_mut(),
+        );
         if !found.is_empty() || edges.has_no_using_directives() {
             return found;
         }
@@ -836,7 +884,15 @@ impl Ast {
                             .then_some(raw)
                     })
                 };
-                if self.filter_lookup(here.iter().copied(), kind, accept, &mut vis_in_n).is_empty()
+                if self
+                    .filter_lookup_origins(
+                        here.iter().copied(),
+                        kind,
+                        accept,
+                        &mut vis_in_n,
+                        origins.as_deref_mut(),
+                    )
+                    .is_empty()
                 {
                     return false;
                 }
@@ -853,7 +909,14 @@ impl Ast {
                 true
             },
         );
-        self.filter_lookup(v, kind, accept, &mut Some)
+        let found = self.filter_lookup(v, kind, accept, &mut Some);
+        if let Some(origins) = origins {
+            origins.retain(|&raw| {
+                let key = self.first(self.strip_shadow(raw));
+                found.decls.iter().any(|&d| self.first(d) == key)
+            });
+        }
+        found
     }
 
     /// The type of tag `d` (shared by all its redeclarations).
@@ -1095,6 +1158,7 @@ impl Ast {
             &mut |raw| self.module_visible_redecl(raw, &vis),
             &mut |_, _| {},
             &mut |_, _, _| {},
+            None,
         );
         self.classify_ns_lookup(&filtered, kind)
     }

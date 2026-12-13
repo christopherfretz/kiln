@@ -278,41 +278,125 @@ template<class T> void deferred(T value) { T::unknown(value); }
 }
 
 #[test]
-fn follows_the_winner_when_direct_and_forwarded_names_are_both_visible() {
+fn reports_all_winning_chains_independent_of_directive_order() {
     let dir = scratch("using-route-direct-and-forwarder");
     let path = dir.join("uses.cpp");
+    let defs = "#pragma once\n\
+                namespace mason { struct N { struct Inner {}; }; \
+                constexpr int f(int) { return 1; } }\n\
+                namespace legacy { using mason::N; using mason::f; }\n";
+    let uses = "N both; N::Inner nested; mason::N direct; both_scope::N qualified;\n\
+                static_assert(f(1) == 1); static_assert(both_scope::f(1) == 1);\n\
+                namespace outer { using legacy::N; using namespace mason; }\n\
+                namespace all { using namespace mason; using namespace legacy; \
+                using namespace outer; }\n\
+                outer::N own; all::N three;\n";
+    std::fs::write(dir.join("defs.h"), defs).unwrap();
+    for ns in ["mason", "legacy"] {
+        std::fs::write(dir.join(format!("{ns}.h")), format!("#include \"defs.h\"\n{}", directives(ns)))
+            .unwrap();
+    }
     for compat in [19, 22] {
-        for first in ["mason", "legacy"] {
-            let second = if first == "mason" { "legacy" } else { "mason" };
-            let src = format!(
-                "namespace mason {{ struct N {{ struct Inner {{}}; }}; }}\n\
-                 namespace legacy {{ using mason::N; }}\n\
-                 using namespace {first}; using namespace {second};\n\
-                 N both; N::Inner nested; mason::N direct;\n",
-            );
-            std::fs::write(&path, &src).unwrap();
-            parse(&path, compat, |fe| {
-                let id = at(fe, &src, "N both", "N", RefRole::Type);
-                let route = using_declaration_routes(fe.ast, fe.sm, id, None);
-                if second == "legacy" {
-                    let (binding, _) = selected(route);
-                    assert_eq!(chain(fe, &binding), ["legacy"], "{src}");
+        let mut expected = None;
+        for headers in [false, true] {
+            for [first, second] in [["mason", "legacy"], ["legacy", "mason"]] {
+                let src = if headers {
+                    format!("#include \"{first}.h\"\n#include \"{second}.h\"\n{uses}")
                 } else {
-                    assert_eq!(
-                        route,
-                        UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin)
-                    );
-                }
-                let nested = at(fe, &src, "N::Inner nested", "N", RefRole::Nns);
-                assert_eq!(
-                    using_declaration_routes(fe.ast, fe.sm, nested, None),
-                    UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin),
-                );
-                let direct = at(fe, &src, "mason::N direct", "N", RefRole::Type);
-                let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, direct, None));
-                assert!(binding.chain.is_empty());
-            });
+                    format!("{}{}{}{uses}", defs.trim_start_matches("#pragma once\n"), directives(first), directives(second))
+                };
+                std::fs::write(&path, &src).unwrap();
+                parse(&path, compat, |fe| {
+                    let keys = check_winning_chains(fe, &src);
+                    assert_eq!(&keys, expected.get_or_insert_with(|| keys.clone()), "{src}");
+                });
+            }
         }
+    }
+}
+
+fn directives(ns: &str) -> String {
+    format!("using namespace {ns};\nnamespace both_scope {{ using namespace {ns}; }}\n")
+}
+
+fn check_winning_chains(fe: &FrontEnd<'_, '_>, src: &str) -> Vec<(Box<[u8]>, Box<[u8]>)> {
+    let mut keys = Vec::new();
+    for (phrase, name, role) in [
+        ("N both", "N", RefRole::Type),
+        ("N::Inner nested", "N", RefRole::Nns),
+        ("both_scope::N qualified", "N", RefRole::Type),
+        ("static_assert(f(1)", "f", RefRole::Expr),
+        ("both_scope::f(1)", "f", RefRole::Expr),
+    ] {
+        let id = at(fe, src, phrase, name, role);
+        let route = using_declaration_routes(fe.ast, fe.sm, id, None);
+        let UsingDeclarationRoutes::Several { bindings, adl } = route else {
+            panic!("{phrase}: {route:?}");
+        };
+        let [direct, forwarded] = bindings.as_slice() else { panic!("{phrase}: {bindings:?}") };
+        assert_eq!(adl, AdlUsingRoutes::NotUsed);
+        assert!(direct.chain.is_empty(), "{phrase}");
+        assert_eq!(chain(fe, forwarded), ["legacy"], "{phrase}");
+        assert_eq!(direct.entity_key, forwarded.entity_key, "{phrase}");
+        keys.push((forwarded.entity_key.clone(), forwarded.chain[0].key.clone()));
+    }
+    let direct = at(fe, src, "mason::N direct", "N", RefRole::Type);
+    let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, direct, None));
+    assert!(binding.chain.is_empty());
+    let own = at(fe, src, "outer::N own", "N", RefRole::Type);
+    let (binding, _) = selected(using_declaration_routes(fe.ast, fe.sm, own, None));
+    assert_eq!(chain(fe, &binding), ["outer", "legacy"]);
+
+    let three = at(fe, src, "all::N three", "N", RefRole::Type);
+    let route = using_declaration_routes(fe.ast, fe.sm, three, None);
+    let UsingDeclarationRoutes::Several { bindings, .. } = route else { panic!("{route:?}") };
+    let [direct, first, second] = bindings.as_slice() else { panic!("{bindings:?}") };
+    assert!(direct.chain.is_empty());
+    let owners = [chain(fe, first), chain(fe, second)];
+    assert!(owners.contains(&vec!["legacy"]));
+    assert!(owners.contains(&vec!["outer", "legacy"]));
+    assert!(first.chain[0].key < second.chain[0].key);
+    for binding in [first, second] {
+        keys.push((binding.entity_key.clone(), binding.chain[0].key.clone()));
+    }
+    keys
+}
+
+#[test]
+fn refuses_a_member_representative_without_all_base_origins() {
+    let dir = scratch("using-route-member-origins");
+    let path = dir.join("uses.cpp");
+    let src = "
+struct Base { static constexpr int f(int) { return 1; } struct N {}; };
+struct ViaUsing : Base { using Base::f; using Base::N; };
+struct Direct : Base {};
+struct Join : ViaUsing, Direct {};
+struct Reverse : Direct, ViaUsing {};
+static_assert(Join::f(0) == 1);
+static_assert(Reverse::f(0) == 1);
+Join::N object;
+Reverse::N reverse;
+int main() { return Join{}.f(0) + Reverse{}.f(0) != 2; }
+";
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            for (phrase, name, role) in [
+                ("Join::f(0)", "f", RefRole::Expr),
+                ("Reverse::f(0)", "f", RefRole::Expr),
+                ("Join::N object", "N", RefRole::Type),
+                ("Reverse::N reverse", "N", RefRole::Type),
+                ("Join{}.f(0)", "f", RefRole::Member),
+                ("Reverse{}.f(0)", "f", RefRole::Member),
+            ] {
+                let id = at(fe, src, phrase, name, role);
+                assert_eq!(
+                    using_declaration_routes(fe.ast, fe.sm, id, None),
+                    UsingDeclarationRoutes::Unknown(UsingRouteUnknown::MissingOrigin),
+                    "{phrase}",
+                );
+            }
+        });
     }
 }
 

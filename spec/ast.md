@@ -17883,11 +17883,11 @@ PCH/BMI round-trip tests in `written_refs.rs`
   member function or operator found by an ordinary/ADL lookup, or a
   built-in candidate, gives empty `routes` with `ROUTES_COMPLETE` set.
 - **C2:** a qualified namespace route set records one verified path to each
-  raw declaration that lookup retained. When lookup coalesces declarations
-  of the same entity from several nominated namespaces, it keeps the
-  declaration contributed by the last such directive in its walk.
-  The path is conservative: it certifies that declaration and makes
-  no claim about discarded paths. A member route set records each raw
+  raw declaration that survives its originating lookup and the final
+  qualified lookup ([namespace.qual]/2). This includes distinct raw
+  declarations of the same entity from different nominated namespaces.
+  The single `found` on a use row still reports the representative of the
+  lookup. A member route set records each raw
   declaration the class lookup retained. An ordinary or ADL route set
   lists every distinct route. The same
   function found in multiple associated namespaces, or by both ordinary
@@ -18113,13 +18113,18 @@ lookup evidence of a `WrittenRefId` in a completed parse.
 selects a binding, including an instantiated operator. Neither query
 performs lookup or instantiates a declaration.
 
-- `Selected` gives the denoted entity, its parse-independent key, the
-  raw declaration recorded by lookup, and how lookup found it. A
+- `Selected` gives a single proven origin of the denoted entity, its
+  parse-independent key, the raw declaration recorded by lookup, and how
+  lookup found it. A
   using-shadow supplies its introducing declaration via `shadow_using`
   (§4.2). Repeated `shadow_named` links give the whole chain, with the
   declaration whose shadow lookup found first. Each link has the
   introducing declaration's ID and its own `decl_identity_key`
   (§18.12.9). The same optional namespace rule applies to every key.
+- `Several` gives every proven origin chain to the same selected entity,
+  ordered lexicographically by the sequence of introducing declaration
+  keys. A direct origin gives the empty chain and sorts first. Repeated
+  directive paths with the same chain give one entry.
 - `Definition` reports each definition-time candidate's evidence and
   the kinds of lookup still open at instantiation. This includes
   ordinary definition-time candidates for dependent operators
@@ -18130,29 +18135,32 @@ performs lookup or instantiates a declaration.
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
 
-A selected shadow takes precedence over alternative routes for the
-same entity. Some producers can omit the raw shadow, including type
-names such as elaborated type specifiers, type-valued qualifier
-components, mem-initializer names, operators, and ADL calls. For such a
-row, a base or template name, or a per-specialization row with no
-recorded shadow, the query requires complete, unambiguous route
-evidence that identifies a single origin for the winner. It answers
-`Unknown` without that evidence. A raw template candidate can match
-the specialization it produced. Two distinct concrete specializations
-do not match. Exact macro-spelled tokens use their written-reference
-IDs and the same evidence as file tokens. Inexact or unresolved entries
-answer `Unknown`.
+Every name role uses complete, unambiguous route evidence for the
+winner. Ordinary unqualified lookup and qualified lookup can both find
+the winner directly and through a using-declaration ([basic.lookup.unqual],
+[namespace.udir], [namespace.qual]). The representative `found` is one
+discovery, and the query uses the recorded route set to recover all its
+origins. A class lookup that coalesced different base subobjects without
+retaining their individual origins gives incomplete evidence. Where
+evidence is absent or incomplete the query answers `Unknown`. Builtins
+and injected-class-names establish their own direct
+origins. A raw template candidate can match the specialization it produced.
+Two distinct concrete specializations do not match. Exact macro-spelled
+tokens use their written-reference IDs and the same evidence as file
+tokens. Inexact or unresolved entries answer `Unknown`.
 
-When ADL also finds the selected entity, `Selected` gives the ADL
-routes separately. For example, a recorded ordinary shadow and an
-independent direct ADL binding yield a nonempty selected chain and an
-empty chain on the ADL binding. Incomplete ADL route evidence is
-`Unknown` in that field. A known selected chain describes the recorded
+When ADL also finds the selected entity, `Selected` and `Several` give
+the ADL routes separately, in the same chain order. For example, a
+recorded ordinary shadow and an independent direct ADL binding yield a
+nonempty ordinary chain and an empty chain on the ADL binding. Incomplete
+ADL route evidence is `Unknown` in that field. A known selected chain describes the recorded
 binding, so it does not assert that the source would fail lookup
 without that using-declaration.
 
-The queries use the lookup and shadow IDs already carried in native
-PCH and declaration images. There is no change to either format.
+The queries use the lookup and shadow IDs carried in native PCH and
+declaration images. Native snapshots require the qualified route origins
+policy and older declaration images are declined. The route fields keep
+their existing layout.
 
 ### 18.17 Lookup-time marks (WP-3918)
 

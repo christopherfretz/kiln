@@ -15,8 +15,9 @@ const FORWARDERS: &str = "
 namespace input { struct Item {}; }
 namespace middle { using input::Item; }
 namespace boundary { using middle::Item; }
+namespace mixed { using namespace input; using namespace boundary; }
 ";
-const USE: &str = "inline int inspect(boundary::Item *) { return 0; }\n";
+const USE: &str = "inline int inspect(mixed::Item *) { return 0; }\n";
 
 fn run(compat: u8, args: &[&str], observer: Option<Check>) -> String {
     let mut cmd = vec![format!("-fclang-compat={compat}")];
@@ -44,15 +45,20 @@ fn key_chain(ast: &Ast, sm: &SourceManager, prefix: bool) -> Vec<Box<[u8]>> {
         .iter()
         .find(|(_, row)| {
             row.role == RefRole::Type
-                && row.found.and_then(|d| ast.shadow_named(d)).is_some()
                 && sm.is_snapshot_prefix_loc(row.range.lo) == prefix
+                && row.entity.is_some_and(|d| {
+                    ast.decls.get(d).name().as_ident().is_some_and(|n| ast.symbols().as_str(n) == "Item")
+                })
         })
-        .expect("type use through two using-declarations")
+        .expect("type use reached both directly and through two using-declarations")
         .0;
     let answer = using_declaration_routes(ast, sm, id, None);
-    let UsingDeclarationRoutes::Selected { binding, .. } = answer else { panic!("{answer:?}") };
-    assert_eq!(binding.chain.len(), 2);
-    std::iter::once(binding.entity_key).chain(binding.chain.into_iter().map(|s| s.key)).collect()
+    let UsingDeclarationRoutes::Several { bindings, .. } = answer else { panic!("{answer:?}") };
+    let [direct, forwarded] = bindings.as_slice() else { panic!("{bindings:?}") };
+    assert!(direct.chain.is_empty());
+    assert_eq!(direct.entity_key, forwarded.entity_key);
+    assert_eq!(forwarded.chain.len(), 2);
+    std::iter::once(direct.entity_key.clone()).chain(forwarded.chain.iter().map(|s| s.key.clone())).collect()
 }
 
 fn observe(compat: u8, args: &[&str], prefix: bool) -> (Vec<Box<[u8]>>, String) {
@@ -107,7 +113,7 @@ fn using_chains_survive_bmi_declaration_image_import() {
         ),
     )
     .unwrap();
-    std::fs::write(&main, "import routes;\ninline int use(boundary::Item *) { return 0; }\n")
+    std::fs::write(&main, "import routes;\ninline int use(mixed::Item *) { return 0; }\n")
         .unwrap();
     let (module, pcm, main) =
         (module.to_str().unwrap(), pcm.to_str().unwrap(), main.to_str().unwrap());

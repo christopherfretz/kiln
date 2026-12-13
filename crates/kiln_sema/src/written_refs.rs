@@ -349,6 +349,9 @@ impl Sema<'_, '_> {
                 })
                 .or_else(|| e.and_then(|x| self.take_qualified_written_udir(&r, x)));
             self.fill_written_provenance_with_udir(id, udir);
+            if let Some(x) = peeled_expr {
+                self.note_forwarded_member_routes(id, x);
+            }
         }
         if let Some(x) = pending {
             self.ast.written_refs.defer(id, x);
@@ -3665,6 +3668,7 @@ impl Sema<'_, '_> {
             Some(WrittenUdir { terminal, path })
         });
         self.fill_written_provenance_with_udir(id, udir);
+        self.note_forwarded_member_routes(id, self.peel_written_expr(x));
         self.note_function_name_routes(id, x, candidate);
     }
 
@@ -4812,8 +4816,9 @@ impl Sema<'_, '_> {
                     | RefRole::UsingDecl
             );
         let may_udir = self.any_using_directive() && self.in_namespace_scope(target);
+        let has_shadow = self.ast.shadow_using(target).is_some();
         let qual_ns = self.written_namespace_qualifier(id, r);
-        if !may_inject && !may_udir && qual_ns.is_none() {
+        if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() {
             return None;
         }
         let name = self.ast.decls.get(target).name();
@@ -4851,7 +4856,7 @@ impl Sema<'_, '_> {
             && r.role != RefRole::Redecl
             && !self.ast.written_refs.routes_complete(id)
             && r.found.is_none_or(|raw| {
-                found.found.contains(&raw)
+                p.qualified.as_ref().is_some_and(|(_, origins)| origins.contains(&raw))
                     || (self.kind_of(raw) != DeclKind::UsingShadow
                         && found.found.iter().any(|&f| {
                             self.kind_of(f) != DeclKind::UsingShadow
@@ -4885,7 +4890,8 @@ impl Sema<'_, '_> {
         };
         let udir = self.written_udir_from_walk(key, target, name, &p);
         if r.qualifier.link() == QualLink::None
-            && (udir.path != RefUdirPath::Absent || (found.decls.len() > 1 && !p.udirs.is_empty()))
+            && (has_shadow || udir.path != RefUdirPath::Absent || !p.udirs.is_empty())
+            && !p.in_class
             && !self.kind_of(key).is_function()
             && self.kind_of(key) != DeclKind::FunctionTemplate
             && self.ast.written_refs.route_set_id(id).is_none()
@@ -4977,6 +4983,38 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// The selected raw declaration is a witness to one member path. Keep
+    /// the full lookup's evidence while its naming class is still available.
+    fn note_forwarded_member_routes(&mut self, id: WrittenRefId, x: ExprId) {
+        if self.ast.written_refs.route_set_id(id).is_some() {
+            return;
+        }
+        let row = *self.ast.written_refs.get(id);
+        if row.found.is_none_or(|raw| self.ast.shadow_using(raw).is_none()) {
+            return;
+        }
+        let class = if let Some(qualifier) = self.written_expr_qualifier(x) {
+            self.written_nns_class(qualifier)
+        } else {
+            let expr = self.ast.exprs.get(x);
+            if expr.kind() != ExprKind::MemberExpr {
+                return;
+            }
+            let base = self.peel_member_base(self.ast.exprs.operand(x));
+            let mut ty = self.ety(base);
+            if expr.has(ExprFlags::ARROW) {
+                let Some(pointee) = self.pointee_sugared(ty) else { return };
+                ty = pointee;
+            }
+            self.ast.types.as_record(ty)
+        };
+        if let Some(class) = class
+            && let Some(routes) = self.specifier_member_routes(class, row.role, row.entity, row.found, None)
+        {
+            self.ast.written_refs.set_routes(id, routes);
+        }
+    }
+
     /// A dependent type-valued specifier's actual naming class is known
     /// once substitution resolves the name. A pack-index-specifier keeps
     /// the pack's own written entry as its qualifier link.
@@ -4990,6 +5028,7 @@ impl Sema<'_, '_> {
         match row.qualifier.link() {
             QualLink::Specifier => {}
             QualLink::Entry(q) if self.ast.written_refs.get(q).is_pack_index_qualifier() => {}
+            _ if found.is_some_and(|raw| self.ast.shadow_using(raw).is_some()) => {}
             _ => return None,
         }
         self.specifier_member_routes(class, row.role, Some(entity?), found, None)
@@ -5017,26 +5056,28 @@ impl Sema<'_, '_> {
         }
         let kind =
             Self::written_lookup_kind(role, target.map(|d| self.kind_of(self.ast.strip_shadow(d))));
-        self.lmarks.suspend(true);
-        self.suspend_attempt_lookup_count(true);
-        let found = self.lookup_in_class_dn(class, name, kind);
-        self.suspend_attempt_lookup_count(false);
-        self.lmarks.suspend(false);
+        let found = self.ast.lookup_in_class_core(
+            class,
+            name,
+            kind,
+            kiln_ast::lookup::ClassLookupOptions { is_c: self.is_c(), injected_all: false, require_complete_bases: true },
+            &mut |d| self.module_visible_redecl(d),
+            &mut |_| false,
+        );
         let selected = entity.is_none_or(|d| {
             let key = self.qualified_route_key(d);
-            if let Some(raw) = raw
-                && self.kind_of(raw) == DeclKind::UsingShadow
-            {
-                found.found.contains(&raw)
-            } else {
-                found.decls.iter().any(|&f| self.qualified_route_key(f) == key)
-            }
+            found.decls.iter().any(|&f| self.qualified_route_key(f) == key)
         });
-        let complete = selected && self.member_lookup_final(class, &found.decls, &found.found);
+        let origins = self.member_route_origins(class, name, kind, &found);
+        let complete = selected
+            && self.member_lookup_final(class, &found.decls, &found.found)
+            && origins.as_ref().is_some_and(|origins| raw.is_none_or(|raw| {
+                self.ast.shadow_using(raw).is_none() || origins.contains(&raw)
+            }));
         let mut routes = Vec::new();
         if complete {
             let mut seen = FxHashSet::default();
-            routes.extend(found.found.into_iter().filter_map(|raw| {
+            routes.extend(origins.into_iter().flatten().filter_map(|raw| {
                 let found = self.unwrap_indirect_field(raw);
                 seen.insert(found).then_some(Route { found, kind: RouteKind::Member { class } })
             }));
@@ -5047,6 +5088,38 @@ impl Sema<'_, '_> {
             0
         };
         Some(self.ast.written_refs.intern_routes(&[name], &routes, flags))
+    }
+
+    fn member_route_origins(
+        &self,
+        class: DeclId,
+        name: DeclName,
+        kind: crate::lookup::LookupKind,
+        found: &kiln_ast::lookup::ClassLookupResult,
+    ) -> Option<Vec<DeclId>> {
+        if found.cut || found.unknown_base {
+            return None;
+        }
+        if found.all_injected {
+            return Some(found.found.clone());
+        }
+        // Class lookup coalesces equivalent declaration sets across base
+        // subobjects. Without the per-leaf evidence its representative is
+        // insufficient to prove all member origins.
+        let [path] = found.paths.as_slice() else {
+            return found.found.is_empty().then(Vec::new);
+        };
+        let mut origins = Vec::new();
+        let leaf = path.classes.last().copied().unwrap_or(class);
+        let leaf = self.ast.definition(leaf).unwrap_or(leaf);
+        self.ast.filter_lookup_origins(
+            self.ast.lookup_local(leaf, name).iter_ordinary(),
+            kind,
+            &mut |d| self.ast.accept_lookup(d, kind, self.is_c()),
+            &mut |d| self.module_visible_redecl(d),
+            Some(&mut origins),
+        );
+        found.found.iter().all(|raw| origins.contains(raw)).then_some(origins)
     }
 
     /// The lookup of entry `r`'s name `name` re-run in its provenance
@@ -5192,7 +5265,8 @@ impl Sema<'_, '_> {
             };
             routes.push(Route { found, kind: RouteKind::Qualified { ns, path } });
         }
-        let complete = routes.len() == raws.len()
+        let complete = p.qualified_origins_complete
+            && routes.len() == raws.len()
             && self.ast.written_refs.get(id).entity.is_none_or(|e| {
                 let key = self.qualified_route_key(e);
                 routes.iter().any(|rt| self.qualified_route_key(rt.found) == key)
