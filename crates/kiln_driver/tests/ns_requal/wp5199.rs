@@ -1458,3 +1458,58 @@ int main() { return legacy::Keep{}.m(); }
         }
     }
 }
+
+/// Negative soundness (`[namespace.udir]`, `[temp.deduct.call]/6`): a
+/// block-scope `using`-directive makes pre-edit unqualified lookup unanswerable
+/// for a non-callee overload-set argument (`g(f, 0)`), so qualifying `f` into
+/// `legacy` (which drops `extra::f(int)` and silently flips `g` from `2` to
+/// `1`) fails closed with `NoEvidence` for both unrooted and rooted spellings.
+#[test]
+fn non_callee_block_using_directive_refuses_no_evidence() {
+    let src = "\
+namespace legacy {
+inline int f(char) { return 0; }
+template <class T> int g(int (*)(T), int) { return 1; }
+inline int g(int (*)(char), long) { return 2; }
+}
+namespace extra {
+inline int f(int) { return 0; }
+}
+int use() {
+  using namespace legacy;
+  using namespace extra;
+  return g(f, 0);
+}
+int main() { return use(); }
+";
+    for compat in [19, 22] {
+        let scratch = Scratch::new();
+        let path = scratch.write("block_udir_non_callee.cpp", src);
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let arg = row(fe, src.rfind("g(f, 0)").unwrap() + 2, RefRole::Expr);
+            let legacy = NsRef::Real(ns(ast, &["legacy"]));
+            for rooted in [false, true] {
+                assert_eq!(
+                    requal_admissible(&session, arg, legacy, rooted),
+                    Err(RequalReason::NoEvidence),
+                    "non-callee block using-directive c{compat} rooted={rooted}"
+                );
+            }
+        });
+        if let Some(orig_code) = clang_exit_code(&path, compat) {
+            assert_eq!(orig_code, 2, "c{compat} original exit code");
+            for prefix in ["legacy::", "::legacy::"] {
+                let edited = src.replace("g(f, 0)", &format!("g({prefix}f, 0)"));
+                let bad_path = scratch.write("block_udir_non_callee_bad.cpp", &edited);
+                assert_eq!(
+                    clang_exit_code(&bad_path, compat),
+                    Some(1),
+                    "c{compat} {prefix} should silently flip exit code from 2 to 1"
+                );
+            }
+        }
+    }
+}
