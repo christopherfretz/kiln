@@ -77,6 +77,7 @@
 44:81-44:85  type  'type' -> (unresolved) key=partial:PS@44:38<int, x_ctad_guide, void> naming=EI<false, void>@35:35 failed
 44:81-44:85  type  'type' -> (unresolved) key=partial:PS@44:38<int, x_ctad_warm, void> naming=EI<false, void>@35:35 failed
 44:81-44:85  type  'type' -> (unresolved) key=partial:PS@44:38<int, x_lambda, void> naming=EI<false, void>@35:35 failed
+44:81-44:85  type  'type' -> (unresolved) key=partial:PS@44:38<int, x_lambda_nested, void> naming=EI<false, void>@35:35 failed
 44:81-44:85  type  'type' -> (unresolved) key=partial:PS@44:38<int, x_memtmpl, void> naming=EI<false, void>@35:35 failed
 44:81-44:85  type  'type' -> (unresolved) key=partial:PS@44:38<int, x_oper, void> naming=EI<false, void>@35:35 failed
 44:81-44:85  type  'type' -> (unresolved) key=partial:PS@44:38<int, x_requires_inline, void> naming=EI<false, void>@35:35 failed
@@ -1292,6 +1293,32 @@
 416:15-416:25  nns  'x_lambda_A' -> x_lambda_A@415:26 in=static_assert@416:1
 416:32-416:37  expr  'value' -> IC<int, 2>::value@32:56 q=416:15 in=static_assert@416:1
 416:41-416:45  expr  'want' -> want@42:15 in=static_assert@416:1
+422:71-422:72  expr  'v' -> v@422:45 in=(lambda)::operator()@422:37
+422:75-422:90  type  'x_lambda_nested' -> x_lambda_nested@419:8 in=(lambda)::operator()@422:37
+422:59-422:61  nns  'PS' -> PS@43:52 in=(lambda)::operator()@422:37
+422:93-422:98  expr  'value' -> (dependent) q=422:59 in=(lambda)::operator()@422:37 dep-lookup=type-member
+422:93-422:98  expr  'value' -> PS<int, x_lambda_nested>::value@43:78 spec=(lambda)::operator()<int>@422:37
+422:93-422:98  expr  'value' -> (dependent) key=alias:x_lambda_nested_A@420:26<int>
+422:51-422:53  template  'IC' -> IC@32:32 in=(lambda)::operator()@422:37
+424:7-424:8  expr  'u' -> u@422:22 in=(lambda)::operator()@422:14
+424:6-424:7  operator  '(' -> (dependent) close=424:8 in=(lambda)::operator()@422:14 search=operator():per-instantiation(member,conversions)
+424:6-424:7  operator  '(' -> (lambda)::operator()<int>@422:37 found=(lambda)::operator()@422:37 spec=(lambda)::operator()<int>@422:14 how=member routes=none search=operator():member+conversions
+424:6-424:7  operator  '(' -> (dependent) key=alias:x_lambda_nested_A@420:26<int>
+424:26-424:27  type  'T' -> T@420:17 in=x_lambda_nested_A@420:26
+424:25-424:26  operator  '(' -> (dependent) close=424:29 in=x_lambda_nested_A@420:26 search=operator():per-instantiation(member,conversions)
+424:25-424:26  operator  '(' -> (lambda)::operator()<int>@422:14 found=(lambda)::operator()@422:14 spec=x_lambda_nested_A@420:26 how=member routes=none search=operator():member+conversions
+424:25-424:26  operator  '(' -> (lambda)::operator()<int>@422:14 found=(lambda)::operator()@422:14 key=alias:x_lambda_nested_A@420:26<int> how=member routes=none
+424:33-424:38  expr  'value' -> (dependent) q=specifier:422:5 in=x_lambda_nested_A@420:26 dep-lookup=type-member
+424:33-424:38  expr  'value' -> IC<int, 2>::value@32:56 spec=x_lambda_nested_A@420:26 routes=member(IC<int, 2>@32:32->IC<int, 2>::value@32:56)
+424:33-424:38  expr  'value' -> IC<int, 2>::value@32:56 key=alias:x_lambda_nested_A@420:26<int> routes=member(IC<int, 2>@32:32->IC<int, 2>::value@32:56)
+424:39-424:40  operator  '+' -> (dependent) in=x_lambda_nested_A@420:26 search=operator+:unqualified+per-instantiation(member,adl) def=1+adl
+424:39-424:40  operator  '+' def=operator+@65:50
+424:39-424:40  operator  '+' -> (builtin) spec=x_lambda_nested_A@420:26 how=builtin routes=none
+424:39-424:40  operator  '+' -> (builtin) key=alias:x_lambda_nested_A@420:26<int> how=builtin routes=none
+420:46-420:48  template  'IC' -> IC@32:32 in=x_lambda_nested_A@420:26
+425:15-425:32  nns  'x_lambda_nested_A' -> x_lambda_nested_A@420:26 in=static_assert@425:1
+425:39-425:44  expr  'value' -> IC<int, 2>::value@32:56 q=425:15 in=static_assert@425:1
+425:48-425:52  expr  'want' -> want@42:15 in=static_assert@425:1
 keys  key=alias:c_abbrev_A@264:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:c_abbrev_A@264:26<int> delegation=partial:PS@44:38<int, c_abbrev, void>
 keys  key=alias:c_abbrev_A@264:26<int> place=written:nns@265:15
@@ -1616,6 +1643,14 @@ keys  key=alias:x_lambda_A@415:26<int> made=spec:415:76-415:81 expr 'value' -> P
 keys  key=alias:x_lambda_A@415:26<int> made=spec:415:84-415:85 operator '(' -> (lambda)::operator()@415:47 spec=x_lambda_A@415:26 how=member routes=none search=operator():member+conversions
 keys  key=alias:x_lambda_A@415:26<int> root[0]=IC<int, ...()>
 keys  key=alias:x_lambda_A@415:26<int> unaccounted-misses=1
+keys  key=alias:x_lambda_nested_A@420:26<int> rows=5 unaccounted=1 cert=0
+keys  key=alias:x_lambda_nested_A@420:26<int> delegation=partial:PS@44:38<int, x_lambda_nested, void>
+keys  key=alias:x_lambda_nested_A@420:26<int> place=written:nns@425:15
+keys  key=alias:x_lambda_nested_A@420:26<int> made=spec:424:25-424:26 operator '(' -> (lambda)::operator()<int>@422:14 found=(lambda)::operator()@422:14 spec=x_lambda_nested_A@420:26 how=member routes=none search=operator():member+conversions
+keys  key=alias:x_lambda_nested_A@420:26<int> made=spec:424:33-424:38 expr 'value' -> IC<int, 2>::value@32:56 spec=x_lambda_nested_A@420:26 routes=member(IC<int, 2>@32:32->IC<int, 2>::value@32:56)
+keys  key=alias:x_lambda_nested_A@420:26<int> made=spec:424:39-424:40 operator '+' -> (builtin) spec=x_lambda_nested_A@420:26 how=builtin routes=none
+keys  key=alias:x_lambda_nested_A@420:26<int> root[0]=IC<int, decltype(...(int()))::value + 0>
+keys  key=alias:x_lambda_nested_A@420:26<int> unaccounted-misses=1
 keys  key=alias:x_memtmpl_A@59:26<int> rows=3 unaccounted=1 cert=0
 keys  key=alias:x_memtmpl_A@59:26<int> delegation=partial:PS@44:38<int, x_memtmpl, void>
 keys  key=alias:x_memtmpl_A@59:26<int> place=written:nns@60:15
@@ -2044,6 +2079,13 @@ keys  key=partial:PS@44:38<int, x_lambda, void> place=subst:alias:x_lambda_A@415
 keys  key=partial:PS@44:38<int, x_lambda, void> root[0]=int
 keys  key=partial:PS@44:38<int, x_lambda, void> root[1]=x_lambda
 keys  key=partial:PS@44:38<int, x_lambda, void> root[2]=failed
+keys  key=partial:PS@44:38<int, x_lambda_nested, void> rows=1 unaccounted=0 failed cert=0
+keys  key=partial:PS@44:38<int, x_lambda_nested, void> fail=sema_typename_nested_not_found at=44:81
+keys  key=partial:PS@44:38<int, x_lambda_nested, void> delegation=sat:Cw@41:28<Wrap<int>>
+keys  key=partial:PS@44:38<int, x_lambda_nested, void> place=spec:operator@424:6 in=(lambda)::operator()<int>@422:14
+keys  key=partial:PS@44:38<int, x_lambda_nested, void> root[0]=int
+keys  key=partial:PS@44:38<int, x_lambda_nested, void> root[1]=x_lambda_nested
+keys  key=partial:PS@44:38<int, x_lambda_nested, void> root[2]=failed
 keys  key=partial:PS@44:38<int, x_memtmpl, void> rows=1 unaccounted=0 failed cert=0
 keys  key=partial:PS@44:38<int, x_memtmpl, void> fail=sema_typename_nested_not_found at=44:81
 keys  key=partial:PS@44:38<int, x_memtmpl, void> delegation=sat:Cw@41:28<Wrap<int>>
@@ -2157,6 +2199,7 @@ keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_conv, void
 keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_ctad_guide, void>
 keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_ctad_warm, void>
 keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_lambda, void>
+keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_lambda_nested, void>
 keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_memtmpl, void>
 keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_oper, void>
 keys  key=sat:Cw@41:28<Wrap<int>> place=subst:partial:PS@44:38<int, x_requires_inline, void>

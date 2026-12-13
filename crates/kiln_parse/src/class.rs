@@ -1072,6 +1072,7 @@ impl Parser<'_, '_> {
         let wmark = self.s.written_ref_mark();
         self.trace(|p| format!("start_field_init({})", p.decl_name(field)));
         self.s.act_on_start_field_init(field);
+        let mark = self.s.begin_default_arg_uses();
         // clang 19's `ActOnFinishCXXInClassMemberInitializer` corrects the
         // delayed typos before the initialization, with no filter (WP-408).
         let typos = self.begin_typo_correction();
@@ -1091,6 +1092,10 @@ impl Parser<'_, '_> {
             self.s.act_on_failed_field_init(field);
         }
         self.s.end_part_reads(reads, kiln_sema::PartRead::MemberInit, Some(field));
+        let arg = (!self.s.ast.decls.get(field).has(DeclFlags::INVALID))
+            .then(|| self.s.ast.decls.field(field).and_then(|x| x.init))
+            .flatten();
+        self.s.end_default_arg_uses(mark, arg);
         self.s.claim_written_refs(wmark, Some(field));
         self.finish_replay();
     }

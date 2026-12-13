@@ -2614,6 +2614,9 @@ impl Parser<'_, '_> {
             underlying: underlying_name,
         });
         let r = types.template_specialization(qn, args, underlying, alias);
+        if alias {
+            types.copy_alias_converted(t.ty(), r.ty());
+        }
         QualType::new(r.ty(), t.quals_bits())
     }
 
