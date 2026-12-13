@@ -5036,7 +5036,8 @@ impl Sema<'_, '_> {
         match row.qualifier.link() {
             QualLink::Specifier => {}
             QualLink::Entry(q) if self.ast.written_refs.get(q).is_pack_index_qualifier() => {}
-            _ if found.is_some_and(|raw| self.ast.shadow_using(raw).is_some()) => {}
+            _ if (row.qualifier.link() != QualLink::None || row.flags & REF_MEMBER != 0)
+                && found.is_some_and(|raw| self.ast.shadow_using(raw).is_some()) => {}
             _ => return None,
         }
         self.specifier_member_routes(class, row.role, Some(entity?), found, None)
