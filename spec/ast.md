@@ -2997,7 +2997,8 @@ pub struct Placement { pub opening: DeclId, pub prev: Option<DeclId>, pub next: 
 pub enum PlacementReason {
     NotInUnit, NotEditable, MultipleInstances, OutsideIncludeGuard, SkippedGroup,
     InsideMacroInvocation, InsideDirective, InsideComment, NotMemberBoundary,
-    InsideLinkageOrExport, OpeningSpansFiles, UnknownText, NoRecord,
+    InsideLinkageOrExport, OpeningSpansFiles, UnknownText,
+    ConditionalArmChangesScope { chain: CondIx, arm: CondIx }, NoRecord,
 }
 ```
 
@@ -3060,6 +3061,17 @@ The position must satisfy each step in order.
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
    `NoRecord`.
+7. Every live conditional chain in the same file instance that encloses
+   or precedes the position (`opener.hash < at`) must be scope-neutral
+   (WP-5217): every unread arm of the chain must have
+   `ScopeNeutrality::Neutral` (`PpRecord::first_non_neutral_arm`), and for
+   a chain that closed before `at`, its `Taken` arm must enter and exit in
+   the same enclosing lexical namespace / linkage-specification / export
+   opening (`PlacementIndex::lexical_opening_at`). Otherwise the query
+   refuses with `ConditionalArmChangesScope { chain, arm }`. Positions
+   before a non-neutral chain (`at <= opener.hash`) and positions after or
+   inside a chain whose unread arms are all `Neutral` (and whose completed
+   live arm preserves its enclosing opening) remain admissible.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members

@@ -18,7 +18,8 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, Provenance,
-    RecordFlags, RestoredWhy, SkippedIncOperandKind, SkippedIncResolution, SkippedMacroKind, ptr,
+    RecordFlags, RestoredWhy, ScopeNeutrality, SkippedIncOperandKind, SkippedIncResolution,
+    SkippedMacroKind, ptr,
 };
 use crate::Preprocessor;
 use crate::macros::MacroDef;
@@ -202,6 +203,31 @@ record_methods! {
         Ok(())
     }
 
+    fn check_conds(&self) -> Result<(), &'static str> {
+        let nc = self.conds.len();
+        let masked = |v: u32| v & IX_MASK == IX_MASK || ((v & IX_MASK) as usize) < nc;
+        for c in &self.conds {
+            if !masked(c.opener) || !masked(c.next) {
+                return Err("a conditional's links out of range");
+            }
+        }
+        if self.cond_scope_non_neutral.windows(2).any(|w| w[0].0 >= w[1].0) {
+            return Err("the conditional scope-neutrality table is not strictly sorted");
+        }
+        for &(c, n) in &self.cond_scope_non_neutral {
+            if (c as usize) >= nc
+                || n == ScopeNeutrality::Neutral
+                || !self.conds[c as usize].is_skipped_arm()
+            {
+                return Err("a conditional scope-neutrality row is invalid or out of range");
+            }
+        }
+        if self.skipped_scope_macros.iter().any(|s| s.is_empty()) {
+            return Err("an empty skipped scope-macro name");
+        }
+        Ok(())
+    }
+
     /// The invariants the record's readers rely on without a check, for a
     /// decoded record: every index in range, every sorted table sorted,
     /// every start within its table and in order. `file` and `sym` say
@@ -294,11 +320,7 @@ record_methods! {
                 return Err("a skipped macro row out of range");
             }
         }
-        for c in &self.conds {
-            if !masked(c.opener, nc) || !masked(c.next, nc) {
-                return Err("a conditional's links out of range");
-            }
-        }
+        self.check_conds()?;
         self.check_inclusions(file)?;
         let res_sorted = self.resources.windows(2).all(|w| w[0].0 < w[1].0);
         if !res_sorted || !self.resources.iter().all(|r| below(r.0, ni)) {

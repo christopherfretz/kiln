@@ -472,7 +472,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `ArgListId` to `AliasConvertedArgs { args, written }` and records full
 /// canonical converted argument tuples for dependent alias template
 /// specialization sites as well as non-dependent ones (validated on restore).
-pub(crate) const FORMAT_VERSION: u32 = 329;
+/// Version 330 (WP-5217) adds `PpRecord::cond_scope_non_neutral` and
+/// `PpRecord::skipped_scope_macros` to carry skipped-conditional-arm
+/// `ScopeNeutrality` facts across PCH snapshots in both `Full` and `Structure`
+/// scopes (validated on restore).
+pub(crate) const FORMAT_VERSION: u32 = 330;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

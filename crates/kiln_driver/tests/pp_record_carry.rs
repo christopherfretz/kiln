@@ -1888,3 +1888,190 @@ fn wp5181_pch_snapshot_carries_probe_skipped_lookups() {
         );
     }
 }
+
+/// WP-5217: PCH snapshot restore and header replay carry `ScopeNeutrality`
+/// and skipped-scope-macro hazards identically across `-fclang-compat=19` and
+/// `-fclang-compat=22` in both `Full` and `Structure` record scopes, and
+/// `FrontEnd::placement_admissible` enforces carried hazards in the consumer.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5217_pch_snapshot_and_replay_carry_scope_neutrality() {
+    let d = tree(
+        "wp5217-pch-scope-neutrality",
+        &[
+            (
+                "pre.h",
+                "\
+#ifndef PRE_H
+#define PRE_H
+namespace pre_ns {
+  void keep1();
+#ifndef ALT
+  void keep2();
+#else
+  void keep2_alt();
+  namespace shifted {
+#endif
+  void other();
+#ifdef ALT
+  }
+#endif
+}
+#ifdef ALT
+#define PCH_OPEN_NS namespace from_pch {
+#endif
+#endif
+",
+            ),
+            (
+                "main.cpp",
+                "\
+namespace consumer {
+  void before_cond();
+#ifdef ALT
+  PCH_OPEN_NS
+#endif
+  void after_cond();
+#ifdef ALT
+  }
+#endif
+}
+",
+            ),
+        ],
+    );
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (prod_flag, cons_flag) in [
+            ("-fkiln-pp-record", "-fkiln-dump-pp-record"),
+            ("-fkiln-pp-record=structure", "-fkiln-pp-record=structure"),
+        ] {
+            let pch = format!(
+                "pre-{}-{}.pch",
+                if compat.ends_with("19") { "19" } else { "22" },
+                if prod_flag.contains("structure") { "struct" } else { "full" }
+            );
+            let p = ok(
+                &d,
+                &[
+                    "-std=c++20",
+                    compat,
+                    prod_flag,
+                    "-fkiln-pch-snapshot=write",
+                    "-v",
+                    "-x",
+                    "c++-header",
+                    "pre.h",
+                    "-o",
+                    &pch,
+                ],
+            );
+            assert!(p.stderr.contains("snapshot written"), "{compat} {prod_flag}: {}", p.stderr);
+
+            let snap = ok(
+                &d,
+                &[
+                    "-std=c++20",
+                    compat,
+                    "-include-pch",
+                    &pch,
+                    "-fkiln-pch-snapshot=load",
+                    "-v",
+                    cons_flag,
+                    "-fkiln-dump-pp-record",
+                    "-fsyntax-only",
+                    "main.cpp",
+                ],
+            );
+            assert!(
+                snap.stderr.contains("snapshot matches; restoring it"),
+                "{compat} {prod_flag}: {}",
+                snap.stderr
+            );
+
+            let replay = ok(
+                &d,
+                &[
+                    "-std=c++20",
+                    compat,
+                    "-include-pch",
+                    &pch,
+                    "-fno-kiln-pch-snapshot",
+                    cons_flag,
+                    "-fkiln-dump-pp-record",
+                    "-fsyntax-only",
+                    "main.cpp",
+                ],
+            );
+
+            let plain = ok(
+                &d,
+                &[
+                    "-std=c++20",
+                    compat,
+                    "-include",
+                    "pre.h",
+                    cons_flag,
+                    "-fkiln-dump-pp-record",
+                    "-fsyntax-only",
+                    "main.cpp",
+                ],
+            );
+
+            assert_eq!(snap.stdout, plain.stdout, "{compat} {prod_flag} snap vs plain");
+            assert_eq!(replay.stdout, plain.stdout, "{compat} {prod_flag} replay vs plain");
+            // Prefix `#else` arm carries `scope changes(1,0)`, prefix `#ifdef ALT` carries
+            // `scope changes(0,1)`, and consumer `#ifdef ALT` using `PCH_OPEN_NS` carries
+            // `scope unknown`!
+            assert!(
+                snap.stdout.contains("scope changes(1,0)@pre.h:"),
+                "{compat} {prod_flag}:\n{}",
+                snap.stdout
+            );
+            assert!(
+                snap.stdout.contains("scope changes(0,1)@pre.h:"),
+                "{compat} {prod_flag}:\n{}",
+                snap.stdout
+            );
+            assert!(
+                snap.stdout.contains("cond main.cpp:") && snap.stdout.contains("scope unknown"),
+                "{compat} {prod_flag}:\n{}",
+                snap.stdout
+            );
+        }
+
+        // Also verify `FrontEnd::placement_admissible` with `-include pre.h`
+        // enforces the carried `PCH_OPEN_NS` skipped-define hazard in `main.cpp`.
+        let main_src = std::fs::read_to_string(d.join("main.cpp")).unwrap();
+        let before_off = u32::try_from(main_src.find("void before_cond();").unwrap()).unwrap();
+        let after_off = u32::try_from(main_src.find("void after_cond();").unwrap()).unwrap();
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.working_directory = Some(d.to_path_buf());
+        opts.pp_record = true;
+        opts.pp_record_scope = kiln_pp::PpRecordScope::Structure;
+        opts.decl_extents = true;
+        let argv: Vec<String> =
+            ["-std=c++20", compat, "-include", "pre.h", "-fsyntax-only", "main.cpp"]
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+        let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+            let main = fe.main_file.unwrap();
+            let before_res = fe.placement_admissible(main, before_off);
+            let after_res = fe.placement_admissible(main, after_off);
+            (before_res, after_res)
+        })
+        .unwrap();
+        assert_eq!(res.errors, 0, "{compat}");
+        assert_eq!(res.driver_errors, 0, "{compat}");
+        let (before_res, after_res) = res.value.unwrap();
+        assert!(before_res.is_ok(), "{compat}: before_cond should certify: {before_res:?}");
+        assert!(
+            matches!(
+                after_res,
+                Err(kiln_driver::PlacementReason::ConditionalArmChangesScope { .. })
+            ),
+            "{compat}: after_cond must refuse via carried PCH_OPEN_NS hazard: {after_res:?}"
+        );
+    }
+}

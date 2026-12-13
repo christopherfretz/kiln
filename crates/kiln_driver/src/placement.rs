@@ -45,6 +45,15 @@ pub enum PlacementReason {
     OpeningSpansFiles,
     /// The source gap has tokens the extent index does not account for.
     UnknownText,
+    /// A conditional chain enclosing or preceding the position has an arm that
+    /// changes (or cannot be proved to preserve) the enclosing namespace or
+    /// linkage-specification scope (WP-5217).
+    ConditionalArmChangesScope {
+        /// The `#if` / `#ifdef` / `#ifndef` opener of the offending chain.
+        chain: CondIx,
+        /// The offending arm directive within `chain`.
+        arm: CondIx,
+    },
     /// The run has no usable preprocessing record.
     NoRecord,
 }
@@ -141,7 +150,41 @@ pub(crate) fn placement_admissible_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
+    check_conditional_scope_neutrality(sm, pp, index, base, at)?;
     Ok((Placement { opening, prev, next }, base))
+}
+
+fn check_conditional_scope_neutrality(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    base: Loc,
+    at: Loc,
+) -> Result<(), PlacementReason> {
+    let enclosing_openers: Vec<CondIx> =
+        condition_stack(sm, pp, base, at).filter_map(|c| pp.cond(c).opener()).collect();
+    for chain in pp.cond_openers_in(Span::new(base, at)) {
+        if let Some((arm, _)) = pp.first_non_neutral_arm(chain) {
+            return Err(PlacementReason::ConditionalArmChangesScope { chain, arm });
+        }
+        // For a conditional chain that already closed before `at`, also verify
+        // that its live (`Taken`) arm did not change the enclosing lexical
+        // namespace / linkage-spec / export scope across its boundaries.
+        if !enclosing_openers.contains(&chain) {
+            let mut cur = Some(chain);
+            while let Some(arm) = cur {
+                let row = pp.cond(arm);
+                if row.outcome() == CondOutcome::Taken
+                    && let Some(g) = pp.group(sm, arm)
+                    && index.lexical_opening_at(g.lo) != index.lexical_opening_at(g.hi)
+                {
+                    return Err(PlacementReason::ConditionalArmChangesScope { chain, arm });
+                }
+                cur = row.next();
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {

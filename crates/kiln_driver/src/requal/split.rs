@@ -780,7 +780,8 @@ fn validate_cut_boundary(
             PlacementReason::OpeningSpansFiles
             | PlacementReason::InsideDirective
             | PlacementReason::InsideComment
-            | PlacementReason::UnknownText,
+            | PlacementReason::UnknownText
+            | PlacementReason::ConditionalArmChangesScope { .. },
         ) => return Err(refuse(None, R::UnsupportedForm)),
         Err(
             PlacementReason::NotInUnit

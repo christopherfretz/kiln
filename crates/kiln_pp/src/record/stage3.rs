@@ -2275,6 +2275,42 @@ record_methods! {
         None
     }
 
+    /// Live conditional chain openers (`#if` / `#ifdef` / `#ifndef`, excluding
+    /// `Dead` directives nested inside skipped arms) whose `#` lies in `span`,
+    /// in ascending source order. O(log n + k) via the cached conditional
+    /// index (WP-5217).
+    pub fn cond_openers_in(&self, span: Span) -> Vec<CondIx> {
+        if span.lo >= span.hi {
+            return Vec::new();
+        }
+        let ix = self.s3.cond_index.get(self.conds.len(), || {
+            let mut v: Vec<(Loc, u32)> = (0..self.conds.len())
+                .filter(|&i| {
+                    let x = &self.conds[i];
+                    x.kind() != CondKind::Endif && x.opener().is_some()
+                })
+                .map(|i| (self.conds[i].end, i as u32))
+                .collect();
+            v.sort_unstable();
+            v
+        });
+        let lo = ix.partition_point(|&(end, _)| end < span.lo);
+        let hi = ix.partition_point(|&(end, _)| end <= span.hi);
+        let end_idx = (hi + 1).min(ix.len());
+        let mut out = Vec::new();
+        for &(_, c) in &ix[lo..end_idx] {
+            let x = &self.conds[c as usize];
+            if x.kind().is_opener()
+                && x.outcome() != CondOutcome::Dead
+                && span.lo <= x.hash
+                && x.hash < span.hi
+            {
+                out.push(CondIx(c));
+            }
+        }
+        out
+    }
+
     // ---- reading: queries ----
 
     fn query_at(&self, i: usize) -> Query<'_> {

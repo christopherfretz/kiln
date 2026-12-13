@@ -1444,6 +1444,45 @@ non-conditional directive in a skipped group is not recorded. When the file ends
 dead ones included, is flagged `UNTERMINATED` and its chain has no
 `#endif`.
 
+**Skipped-arm scope neutrality (`ScopeNeutrality`, WP-5217).** When
+recording is enabled (in both `Full` and `Structure` scope), each
+completed skipped conditional arm (`NotTaken`, `NotEvaluated`, or a
+non-`#endif` `Dead` directive with an opener; `Conditional::is_skipped_arm()`)
+is scanned token-by-token using a private `Interner` (never mutating the
+main `Interner` or emitting diagnostics) to determine whether it leaves the
+enclosing namespace and linkage-specification scope unchanged at its end:
+
+- `ScopeNeutrality::Neutral`: proven to leave the enclosing namespace and
+  linkage-specification scope unchanged (balanced braces with minimum depth
+  `>= 0`, properly terminated comments and string/char/raw-string literals,
+  neutral nested conditionals or nested `#if`/`#else` chains whose arms all
+  have the same scope delta, and no macro or `#include` hazards).
+- `ScopeNeutrality::ChangesScope { opens, closes, at }`: detected a
+  namespace/linkage-spec open, unmatched closing brace, or brace imbalance
+  crossing the arm boundary (including `} namespace other {`, which closes
+  an enclosing scope before reopening another: `closes: 1, opens: 1`), or a
+  nested conditional whose branches disagree on scope delta. `at` names the
+  first offending token (`}`, `namespace`, `extern`, `export`, or `{`).
+- `ScopeNeutrality::Unknown`: fail-closed whenever the scan cannot see
+  through the skipped text—an active or earlier-skipped macro whose
+  replacement list contains unbalanced braces, `##`, or another hazardous
+  macro; an unread `#include` / `#include_next` / `#import`; a lexer error
+  such as an unterminated string, character, raw-string, or block comment or
+  invalid raw-string delimiter; or an unterminated/malformed conditional.
+
+`PpRecord::cond_scope_neutrality(c)` returns `Some(ScopeNeutrality)` for
+skipped arms and `None` for live (`Taken`), `#endif`, or stray rows.
+`PpRecord::chain_scope_neutrality(c)` and `PpRecord::first_non_neutral_arm(c)`
+summarize the unread arms of `c`'s conditional chain (`Unknown` for stray
+or unterminated chains). `PpRecord::cond_openers_in(span)` returns live
+conditional openers whose `#` lies in `span` in `O(log n + k)` via the
+cached conditional index. Non-neutral rows (`cond_scope_non_neutral`) and
+hazardous skipped `#define` names (`skipped_scope_macros`) are stored
+sparsely on `PpRecord`, preserved when narrowing `Full` to `Structure`,
+validated on snapshot restore, and printed on non-neutral `cond` lines of
+`-fkiln-dump-pp-record` as `scope changes(<opens>,<closes>)@<lo>..<hi>` or
+`scope unknown`.
+
 **Guards and `#pragma once`.** `is_guard()` marks the opener whose macro
 is kiln's controlling macro for the file (the multiple-include
 optimization, clang's controlling macro): a top-level `#ifndef X` or

@@ -62,12 +62,15 @@ mod carried;
 mod carry;
 mod fates;
 mod lazy;
+mod scope_neutrality;
 mod shadow;
 mod stage3;
 mod written;
 pub use carried::{Carried, CarriedCheck};
 pub use carry::RecordCarry;
 pub use fates::{DeliveredBefore, Fate, FateCheck};
+pub use scope_neutrality::ScopeNeutrality;
+pub(crate) use scope_neutrality::scan_skipped_arm;
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
 pub(crate) use stage3::SavedScopes;
@@ -671,6 +674,18 @@ impl Conditional {
     /// untrimmed (comments included; empty for a bare `#else`).
     pub fn condition(&self) -> Span {
         Span::new(self.cond, self.end)
+    }
+
+    /// True if this row controls a skipped conditional arm (`NotTaken`,
+    /// `NotEvaluated`, or a non-`#endif` `Dead` directive with an opener;
+    /// WP-5217).
+    pub fn is_skipped_arm(&self) -> bool {
+        self.kind() != CondKind::Endif
+            && self.opener().is_some()
+            && matches!(
+                self.outcome(),
+                CondOutcome::NotTaken | CondOutcome::NotEvaluated | CondOutcome::Dead
+            )
     }
 }
 
@@ -1346,6 +1361,15 @@ pub struct PpRecord {
     pub(crate) predef_tail: Option<(FileId, u32)>,
     va_opt: Symbol,
     conds: Vec<Conditional>,
+    /// Non-neutral scope-neutrality entries for skipped conditional arms,
+    /// strictly sorted by `CondIx` (WP-5217). Preserved in both `Full` and
+    /// `Structure` scope and carried across PCH snapshots.
+    cond_scope_non_neutral: Vec<(u32, ScopeNeutrality)>,
+    /// Macro names defined by a skipped `#define` whose replacement list
+    /// contained scope-affecting tokens (unbalanced braces, `##`, or another
+    /// hazardous macro; WP-5217). Preserved in both `Full` and `Structure`
+    /// scope and carried across PCH snapshots.
+    skipped_scope_macros: Vec<Box<str>>,
     incs: Vec<Inclusion>,
     skipped_inclusions: Vec<SkippedInclusion>,
     skipped_macros: Vec<SkippedMacro>,
@@ -1550,6 +1574,8 @@ record_methods! {
             predef_tail: None,
             va_opt,
             conds: Vec::new(),
+            cond_scope_non_neutral: Vec::new(),
+            skipped_scope_macros: Vec::new(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
             skipped_macros: Vec::new(),
@@ -1648,6 +1674,41 @@ record_methods! {
         {
             x.next |= TOP_BIT;
         }
+    }
+
+    /// Records a skipped conditional arm's scope neutrality (WP-5217).
+    /// Neutral rows are omitted from the sparse table.
+    pub(crate) fn set_cond_scope_neutrality(&mut self, c: CondIx, neutrality: ScopeNeutrality) {
+        if neutrality == ScopeNeutrality::Neutral {
+            return;
+        }
+        if !self.conds.get(c.index()).is_some_and(Conditional::is_skipped_arm) {
+            return;
+        }
+        match self.cond_scope_non_neutral.last() {
+            Some(&(last, _)) if last < c.0 => self.cond_scope_non_neutral.push((c.0, neutrality)),
+            None => self.cond_scope_non_neutral.push((c.0, neutrality)),
+            Some(_) => match self.cond_scope_non_neutral.binary_search_by_key(&c.0, |&(i, _)| i) {
+                Ok(pos) => self.cond_scope_non_neutral[pos].1 = neutrality,
+                Err(pos) => self.cond_scope_non_neutral.insert(pos, (c.0, neutrality)),
+            },
+        }
+    }
+
+    /// Records a macro name whose skipped `#define` body had scope-affecting
+    /// tokens (WP-5217).
+    pub(crate) fn push_skipped_scope_macro(&mut self, name: Box<str>) {
+        if name.is_empty() || self.skipped_scope_macros.iter().any(|s| s.as_ref() == name.as_ref())
+        {
+            return;
+        }
+        self.skipped_scope_macros.push(name);
+    }
+
+    /// Macro names seen in earlier skipped `#define`s with scope-affecting
+    /// bodies (WP-5217).
+    pub(crate) fn skipped_scope_macros(&self) -> &[Box<str>] {
+        &self.skipped_scope_macros
     }
 
     /// An inclusion directive; returns its index (`NONE` once full).
@@ -2257,6 +2318,60 @@ record_methods! {
             .map(|(i, _)| CondIx(i as u32))
     }
 
+    /// Scope neutrality of a single skipped conditional arm (spec/pp.md
+    /// "Preprocessing record", WP-5217).
+    ///
+    /// Returns `Some(...)` for every skipped arm (`NotTaken`, `NotEvaluated`,
+    /// or a non-`#endif` `Dead` directive with an opener), and `None` for
+    /// live (`Taken`), `#endif`, or stray rows.
+    pub fn cond_scope_neutrality(&self, c: CondIx) -> Option<ScopeNeutrality> {
+        let x = self.conds.get(c.index())?;
+        if !x.is_skipped_arm() {
+            return None;
+        }
+        match self.cond_scope_non_neutral.binary_search_by_key(&c.0, |&(i, _)| i) {
+            Ok(pos) => Some(self.cond_scope_non_neutral[pos].1),
+            Err(_) => Some(ScopeNeutrality::Neutral),
+        }
+    }
+
+    /// Scope neutrality across every unread arm of the conditional chain
+    /// containing `c` (spec/pp.md "Preprocessing record", WP-5217).
+    ///
+    /// Returns [`ScopeNeutrality::Neutral`] when every unread arm of the chain
+    /// is proven neutral, or the first non-neutral arm's neutrality
+    /// ([`ScopeNeutrality::ChangesScope`] or [`ScopeNeutrality::Unknown`]).
+    /// Returns [`ScopeNeutrality::Unknown`] for a stray directive with no
+    /// opener or an unterminated chain.
+    pub fn chain_scope_neutrality(&self, c: CondIx) -> ScopeNeutrality {
+        let Some(opener) = self.conds.get(c.index()).and_then(Conditional::opener) else {
+            return ScopeNeutrality::Unknown;
+        };
+        self.first_non_neutral_arm(opener).map_or(ScopeNeutrality::Neutral, |(_, n)| n)
+    }
+
+    /// Like [`Self::chain_scope_neutrality`], also returning the [`CondIx`] of
+    /// the first non-neutral unread arm in the chain (`None` when every unread
+    /// arm is [`ScopeNeutrality::Neutral`] and the chain is terminated).
+    pub fn first_non_neutral_arm(&self, c: CondIx) -> Option<(CondIx, ScopeNeutrality)> {
+        let opener = self.conds.get(c.index())?.opener()?;
+        let mut cur = Some(opener);
+        while let Some(arm) = cur {
+            let row = &self.conds[arm.index()];
+            if row.is_skipped_arm() {
+                let n = self.cond_scope_neutrality(arm).unwrap_or(ScopeNeutrality::Unknown);
+                if n != ScopeNeutrality::Neutral {
+                    return Some((arm, n));
+                }
+            }
+            cur = row.next();
+        }
+        if self.conds[opener.index()].is_unterminated() {
+            return Some((opener, ScopeNeutrality::Unknown));
+        }
+        None
+    }
+
     /// The primary source file of this record, if one was entered.
     pub fn main_file(&self) -> Option<FileId> {
         self.main_file
@@ -2548,6 +2663,9 @@ record_methods! {
             + self.undefs.capacity() * size_of::<Undef>()
             + self.by_ptr.capacity() * (size_of::<(usize, DefIx)>() + 1)
             + self.conds.capacity() * size_of::<Conditional>()
+            + self.cond_scope_non_neutral.capacity() * size_of::<(u32, ScopeNeutrality)>()
+            + self.skipped_scope_macros.capacity() * size_of::<Box<str>>()
+            + self.skipped_scope_macros.iter().map(|s| s.len()).sum::<usize>()
             + self.incs.capacity() * size_of::<Inclusion>()
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
             + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()
@@ -3241,6 +3359,20 @@ impl<'r, 's> Dumper<'r, 's> {
             }
             if r.shadow.is_some() && r.influenced(c) {
                 out.push_str(" influenced");
+            }
+            if let Some(n) = r.cond_scope_neutrality(c) {
+                match n {
+                    ScopeNeutrality::Neutral => {}
+                    ScopeNeutrality::ChangesScope { opens, closes, at } => {
+                        let _ = write!(
+                            out,
+                            " scope changes({opens},{closes})@{}..{}",
+                            self.file_loc(at.lo),
+                            self.file_loc(at.hi),
+                        );
+                    }
+                    ScopeNeutrality::Unknown => out.push_str(" scope unknown"),
+                }
             }
             self.ctx(out, x.hash);
             out.push('\n');

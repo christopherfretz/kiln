@@ -759,6 +759,9 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) observed_builtin_uses: Vec<ObservedBuiltinMacroUse>,
     /// Reused buffer for token pasting.
     pub(crate) paste_buf: String,
+    /// Private interner used by the skipped-arm scope-neutrality scanner so
+    /// recording never mutates the main `interner` (WP-5217).
+    pub(crate) scope_scan_interner: Option<Interner>,
     /// A directive line is being read (the lexer yields `Eod`).
     pub(crate) in_directive: bool,
     /// The directive's `Eod`, once read: returned again for every
@@ -926,6 +929,7 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             observed_macro_uses: Vec::new(),
             observed_builtin_uses: Vec::new(),
             paste_buf: String::new(),
+            scope_scan_interner: None,
             in_directive: false,
             dir_eod: None,
             quiet_lex: false,

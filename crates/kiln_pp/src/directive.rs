@@ -17,8 +17,8 @@ use crate::preprocessor::{
     Cond, CondGuards, Frame, IncludeGuardAtom, Marker, ObservedDirectiveKind, Preprocessor,
 };
 use crate::record::{
-    CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
-    SkippedIncResolution, SkippedMacroKind,
+    CondIx, CondKind, CondOutcome, DefSource, IncKind, IncOutcome, ScopeNeutrality,
+    SkippedIncOperandKind, SkippedIncResolution, SkippedMacroKind,
 };
 use crate::tok::{PpFlags, PpTok};
 
@@ -1804,6 +1804,9 @@ impl Preprocessor<'_, '_> {
             };
             let (rec, scope) =
                 self.rec_cond(CondKind::Else, outcome, hash, name, c.rec, !c.was_skipping);
+            if !c.was_skipping {
+                self.scan_skipped_arm(c.rec, hash, rec);
+            }
             self.rec_top_cond(rec, scope);
         }
         Some(enter)
@@ -1842,6 +1845,7 @@ impl Preprocessor<'_, '_> {
         // started skipping (`HashTokenLoc`).
         let start = if self.dir_hash.is_valid() { self.dir_hash } else { if_span.lo };
         let old_q = std::mem::replace(&mut self.quiet_lex, true);
+        let mut ended_cleanly = false;
         loop {
             if !self.in_file() {
                 break;
@@ -1920,7 +1924,7 @@ impl Preprocessor<'_, '_> {
                         }
                         self.quiet_lex = false;
                         self.check_eod("endif", false);
-                        self.rec_cond(
+                        let (endif_rec, _) = self.rec_cond(
                             CondKind::Endif,
                             CondOutcome::Closes,
                             hash,
@@ -1928,6 +1932,7 @@ impl Preprocessor<'_, '_> {
                             prev,
                             false,
                         );
+                        self.scan_skipped_arm(prev, hash, endif_rec);
                         true
                     } else {
                         self.finish_directive();
@@ -1983,10 +1988,14 @@ impl Preprocessor<'_, '_> {
                 }
             };
             if done {
+                ended_cleanly = true;
                 break;
             }
         }
         self.quiet_lex = old_q;
+        if !ended_cleanly {
+            self.mark_unterminated_skipped();
+        }
         let end = self.cur_file_ref().map_or(start, |f| f.base.with_offset(f.lx.offset()));
         if self.rec_full() {
             // No token of a skipped group is output: its bytes are the
@@ -2195,9 +2204,112 @@ impl Preprocessor<'_, '_> {
             };
             let (rec, scope) =
                 self.rec_cond(cond_kind(d), outcome, hash, name, c.rec, !c.was_skipping);
+            if !c.was_skipping {
+                self.scan_skipped_arm(c.rec, hash, rec);
+            }
             self.rec_top_cond(rec, scope);
         }
         enter
+    }
+
+    /// Scans the completed top-level skipped conditional arm `arm_rec`
+    /// (ending at `next_hash`, with any nested `Dead` rows in
+    /// `(arm_rec + 1)..end_rec`) and records its [`ScopeNeutrality`] into
+    /// `self.record` (WP-5217).
+    fn scan_skipped_arm(&mut self, arm_rec: u32, next_hash: Loc, end_rec: u32) {
+        if arm_rec == u32::MAX || self.record.is_none() {
+            return;
+        }
+        let Some(f) = self.cur_file_ref() else {
+            return;
+        };
+        let (file, base, lex_opts) = (f.file, f.base, *f.lx.options());
+        let arm_ix = CondIx::from_index(arm_rec as usize);
+        let Some(r) = self.record.as_deref() else {
+            return;
+        };
+        let Some(arm_row) = r.conds().get(arm_ix.index()) else {
+            return;
+        };
+        if !arm_row.is_skipped_arm() {
+            return;
+        }
+        let arm_end = arm_row.end;
+        let Some((f1, lo)) = self.sm.offset_of(arm_end) else {
+            if let Some(r) = self.record.as_deref_mut() {
+                r.set_cond_scope_neutrality(arm_ix, ScopeNeutrality::Unknown);
+            }
+            return;
+        };
+        let Some((f2, hi)) = self.sm.offset_of(next_hash) else {
+            if let Some(r) = self.record.as_deref_mut() {
+                r.set_cond_scope_neutrality(arm_ix, ScopeNeutrality::Unknown);
+            }
+            return;
+        };
+        if f1 != file || f2 != file || lo > hi {
+            if let Some(r) = self.record.as_deref_mut() {
+                r.set_cond_scope_neutrality(arm_ix, ScopeNeutrality::Unknown);
+            }
+            return;
+        }
+        let dead_hi = if end_rec == u32::MAX {
+            r.conds().len()
+        } else {
+            (end_rec as usize).min(r.conds().len())
+        };
+        let dead_lo = (arm_ix.index() + 1).min(dead_hi);
+        let dead_rows: Vec<(CondIx, &crate::record::Conditional)> =
+            (dead_lo..dead_hi).map(|i| (CondIx::from_index(i), &r.conds()[i])).collect();
+        let scratch = self.scope_scan_interner.get_or_insert_with(Interner::new);
+        let scan = crate::record::scan_skipped_arm(
+            self.sm,
+            file,
+            base,
+            lo,
+            hi,
+            lex_opts,
+            arm_ix,
+            &dead_rows,
+            &self.macros,
+            self.interner,
+            scratch,
+            r.skipped_scope_macros(),
+        );
+        drop(dead_rows);
+        if let Some(r) = self.record.as_deref_mut() {
+            for (ix, n) in scan.arms {
+                r.set_cond_scope_neutrality(ix, n);
+            }
+            for name in scan.new_hazardous_macros {
+                r.push_skipped_scope_macro(name);
+            }
+        }
+    }
+
+    /// Marks the active outer skipped arm and any nested `Dead` skipped arms
+    /// recorded inside it as [`ScopeNeutrality::Unknown`] when EOF terminates
+    /// skipping before `#endif` (WP-5217).
+    fn mark_unterminated_skipped(&mut self) {
+        if self.record.is_none() {
+            return;
+        }
+        let outer_rec = self
+            .cur_file_ref()
+            .and_then(|f| f.conds.iter().rev().find(|c| !c.was_skipping).map(|c| c.rec));
+        let Some(outer_rec) = outer_rec.filter(|&r| r != u32::MAX) else {
+            return;
+        };
+        if let Some(r) = self.record.as_deref_mut() {
+            let start = outer_rec as usize;
+            let len = r.conds().len();
+            for i in start..len {
+                let ix = CondIx::from_index(i);
+                if r.conds()[i].is_skipped_arm() {
+                    r.set_cond_scope_neutrality(ix, ScopeNeutrality::Unknown);
+                }
+            }
+        }
     }
 
     /// [`Self::skipped_elif`] for the innermost open conditional `c`.
