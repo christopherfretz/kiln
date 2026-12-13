@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 315)
+u32 FORMAT_VERSION                      little-endian (now 318)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -480,6 +480,10 @@ Version 313 (WP-5075) adds `TemplState::body_miss`, the `constexpr` and `constev
 functions whose parsed or instantiated body read a part no written proof or
 key covers (a body extent, spec/ast.md §18.14.11): a key whose evaluation
 calls one after the prefix charges as one in the prefix's own evaluation did.
+
+Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
+string-literal operands in `PpRecord::fates` (validated on restore against
+the restored source manager and expansion count alongside `puncts`).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
