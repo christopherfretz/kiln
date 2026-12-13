@@ -248,21 +248,28 @@ fn full_lookup_set_matters_even_if_the_selected_overload_stays() {
         "namespace parent { inline namespace v1 { int f(int); } }\n",
         "namespace legacy { using namespace ::parent; int g() { return parent::f(0); } }\n",
         "namespace parent { inline namespace v2 { int f(long); } }\n",
-        "int h() { return parent::f(0); }\n",
+        "int h() { int (*fp)(int) = &parent::f; return fp(0) + parent::f(0); }\n",
     );
     parse(src, |fe, _, _| {
         let early = row(fe, src.find("f(0)").unwrap(), RefRole::Expr);
-        let late = row(fe, src.rfind("f(0)").unwrap(), RefRole::Expr);
+        let late_addr =
+            row(fe, src.find("&parent::f;").unwrap() + "&parent::".len(), RefRole::Expr);
+        let late_call = row(fe, src.rfind("f(0)").unwrap(), RefRole::Expr);
         let p = ns(fe.ast, &["parent"]);
         let v1 = NsRef::Real(ns(fe.ast, &["parent", "v1"]));
         let session =
             RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
         let keep = |id| respell_admissible(&session, id, 0, NsRef::Real(fe.ast.tu), false);
         assert_eq!(keep(early), Ok(vec![]));
-        assert_eq!(keep(late), Ok(vec![]));
+        assert_eq!(keep(late_addr), Ok(vec![]));
+        assert_eq!(keep(late_call), Ok(vec![]));
         assert!(respell_admissible(&session, early, 1, v1, true).is_ok());
-        assert!(respell_admissible(&session, late, 1, v1, true).is_err());
-        let as_parent = respell_admissible(&session, late, 1, NsRef::Real(p), true).unwrap();
+        // Non-callee overload set (`&parent::f`) still requires the full lookup set.
+        assert!(respell_admissible(&session, late_addr, 1, v1, true).is_err());
+        // Direct qualified call (`parent::f(0)`) certifies dropping the losing overload (WP-5202).
+        let as_v1 = respell_admissible(&session, late_call, 1, v1, true).unwrap();
+        assert_eq!(spell(fe.ast, &as_v1, true), "::parent::v1::");
+        let as_parent = respell_admissible(&session, late_addr, 1, NsRef::Real(p), true).unwrap();
         assert_eq!(spell(fe.ast, &as_parent, true), "::parent::");
     });
 }
@@ -3279,10 +3286,18 @@ fn operator_declarator_respelling_preserves_the_complete_lookup() {
         let path = respell_admissible(&unchanged, terminal, 1, detail, true).unwrap();
         assert_eq!(spell(ast, &path, true), "::legacy::detail::");
 
-        let cf = NsCounterfactual { remove: &[(detail, other)], ..NsCounterfactual::NONE };
-        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+        // Removing a distinct sibling overload keeps the matched declarator
+        // (`[dcl.meaning]/1`, WP-5202), whereas removing the matched
+        // declaration itself still refuses with `QualifierUnstable`.
+        let drop_sibling =
+            NsCounterfactual { remove: &[(detail, other)], ..NsCounterfactual::NONE };
+        let edited = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &drop_sibling);
+        assert_eq!(respell_admissible(&edited, terminal, 1, detail, true), Ok(path.clone()));
+        let drop_selected =
+            NsCounterfactual { remove: &[(detail, selected)], ..NsCounterfactual::NONE };
+        let missing = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &drop_selected);
         assert_eq!(
-            respell_admissible(&edited, terminal, 1, detail, true),
+            respell_admissible(&missing, terminal, 1, detail, true),
             Err(RequalReason::QualifierUnstable)
         );
         src.replacen("detail::operator+=", &format!("{}operator+=", spell(ast, &path, true)), 1)
@@ -3881,3 +3896,11 @@ mod wp5167;
 mod wp5199;
 #[path = "ns_requal/wp5200.rs"]
 mod wp5200;
+#[path = "ns_requal/wp5201.rs"]
+mod wp5201;
+#[path = "ns_requal/wp5202.rs"]
+mod wp5202;
+#[path = "ns_requal/wp5204.rs"]
+mod wp5204;
+#[path = "ns_requal/wp5230.rs"]
+mod wp5230;

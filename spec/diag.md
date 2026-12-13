@@ -1003,8 +1003,100 @@ header) and `column` (raw byte column). Nothing in a record refers to
 the source manager's location space, so a record outlives it (the
 `FileId` names a buffer of that source manager, for a client that kept
 its own map of them). `spans` and `fixits` are not carried. Used by
-evaluation sessions' refusals (spec/eval-session.md §2). Tests:
+evaluation sessions' refusals (spec/eval-session.md §2) and by
+`FrontEndReport::diagnostics` (spec/driver.md "Front-end library entry").
+`diag_record(sm, opts, d)` converts a single emitted `Diagnostic`. Tests:
 `crates/kiln_driver/tests/eval_session.rs` `a_refusal_is_data`.
+
+### 10.5 Typed physical locations (WP-5218)
+
+Presumed locations (`#line` file/line rewrites) are preserved verbatim in
+text and JSON wire output (§9–§10.1), in `DiagRecord::location`, and in
+`FrontEndReport::first_error.at` (byte-identical output). In addition,
+every emitted `Diagnostic` (including attached notes), every `DiagRecord`
+(including attached notes and derived macro-expansion notes), and
+`FrontEndReport::first_error` carries a typed `physical: Physical`
+computed by `kiln_diag::physical_loc(sm, loc)`:
+
+- `PhysicalLoc { file: FileId, path: String, offset: u32 }`: the actual
+  physical buffer id, its physical path (`SourceManager::file_name(file)`,
+  never rewritten by `#line`), and the 0-based byte offset in that buffer.
+- `MacroChain { spelling: Option<PhysicalLoc>, expansions: Vec<PhysicalLoc> }`:
+  macro expansion provenance for a diagnostic inside a macro expansion.
+  `spelling` is the physical spelling site of the token (`None` when the
+  token's characters were synthesized in a non-physical buffer such as
+  `<built-in>` for a `-D` macro or `<scratch space>` for `##`, `#`, or
+  `_Pragma`). `expansions` lists the physical expansion sites from
+  innermost to outermost (**outermost last**; `MacroChain::outermost()`
+  returns `expansions.last()`), with each site appearing at most once.
+  For a `MacroArg` whose own spelling is a macro expansion, any bare
+  forwarded parameter whose immediate target entry is already on the
+  enclosing chain (such as `TWICE(x)` forwarding `x` to `ID(x)`) is
+  peeled without duplicating any enclosing site, while any unvisited
+  intermediate or independent macro expansion (such as `NEG` in
+  `WNEG(x) = ID(NEG(x))`, `PAREN` in `WRAPP(x) = ID(PAREN(x))`,
+  `WRAP(M1)`, or `TWICE(NEG(x))`) is collected innermost-first up to
+  the join with the enclosing chain.
+- `Physical` variants (never guessing when a unique physical file site
+  does not exist):
+  - `Physical::Known { loc: PhysicalLoc, macro_chain: Option<MacroChain> }`:
+    for direct file locations and `#embed`, `macro_chain` is `None` and
+    `loc` is the physical position; for macro expansions, `loc` is the
+    primary physical caret site (clang's `getFileLoc` — where the argument
+    was written for a macro-argument token, or the outermost invocation
+    site otherwise, falling back to `expansions.last()` if `getFileLoc`
+    lands in a non-physical buffer) and `macro_chain` records the
+    spelling and expansion chain. Non-builtin buffers require
+    `SourceManager::file_matches_disk(file)`.
+  - `Physical::Builtin`: locations in compiler-synthesized virtual buffers
+    without a physical source file (`<built-in>`, `<command line>`
+    `-D`/`-U`, predefines, `<stdin>`, `<designator>`, `<dump>`, or a
+    `<scratch space>` buffer with no physical expansion site — including
+    macro-expansion notes pointing into `<command line>` or
+    `<scratch space>`). A `#line 1 "<built-in>"` directive inside a real
+    file never triggers `Builtin`, because classification inspects the
+    buffer's real origin and name.
+  - `Physical::NoLocation`: `Loc::INVALID`, unknown locations,
+    `BasicNote` entries, and PCH/BMI imported buffers whose on-disk
+    source is missing or no longer matches the recorded bytes
+    (`!SourceManager::file_matches_disk(file)`, including stale or
+    deleted BMI recorded copies and unavailable or fallback-copy lazy
+    buffers).
+  - `Physical::Ambiguous { candidates: Vec<PhysicalLoc> }`: multiple
+    distinct physical candidate files exist without a single physical
+    location (for example, a `<scratch space>`-spelled expansion whose
+    expansion endpoints resolve to distinct physical files).
+- **Special cases:**
+  - `#line` directives (changing line number and/or presumed filename, in
+    the main file or an `#include`d `.inc` file): two diagnostics with
+    identical presumed `file:line:col` carry distinct `PhysicalLoc`
+    offsets in the real file; `path` always names the physical buffer.
+  - `_Pragma` and `##` token pasting: direct or macro-wrapped `_Pragma`
+    and valid `##` pastes whose tokens are spelled in `<scratch space>`
+    resolve to `Physical::Known` at their physical invocation site with
+    `MacroChain { spelling: None, expansions }` (outermost last), while
+    their `<scratch space>` expansion note carries `Physical::Builtin`;
+    invalid `##` paste errors (`pp_paste_invalid_token`) carry
+    `spelling: Some(<## loc>)`.
+  - Template instantiations: the primary diagnostic carries the physical
+    location of its primary site (typically inside the template pattern)
+    and each attached instantiation-backtrace note (`in instantiation of
+    ...`) carries the physical location of its instantiation site.
+  - Deferred diagnostics (e.g. function-end runtime-behavior warnings and
+    held diagnostics) emit through `DiagEngine::emit` with their saved
+    spans and therefore carry their exact typed `Physical`.
+  - PCH-restored and BMI-loaded declarations: when the imported source
+    buffer matches the current on-disk file
+    (`SourceManager::file_matches_disk(file)`), attached notes and
+    diagnostics resolve to that file's real `FileId`, physical path, and
+    0-based byte offset; when the on-disk source is missing or differs
+    from the recorded bytes (stale/deleted PCH lazy buffer or stale/deleted
+    BMI capsule/image recorded copy), `Physical::NoLocation` is returned
+    while text and JSON output remain unchanged.
+- Tests: `crates/kiln_diag/tests/physical.rs`,
+  `crates/kiln_driver/tests/physical_diag_locs.rs`, and
+  `crates/kiln_driver/src/pch_snapshot.rs`
+  `pch_restored_decl_note_resolves_physical_location`.
 
 ## 11. Verify mode (`-verify`)
 
