@@ -1243,7 +1243,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     kind.is_function() || kind == DeclKind::FunctionTemplate
                 });
                 let matches = view.finish(edges.classify(candidates))?;
-                results.push(PositionedLookup { namespace: Some(root), found: matches.found });
+                results.push(PositionedLookup {
+                    namespace: Some(root),
+                    found: matches.found,
+                    new_namespaces: matches.new,
+                });
             }
         }
         Ok(results)
