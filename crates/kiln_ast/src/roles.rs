@@ -1280,6 +1280,7 @@ pub static COLD_MAPS: &[ColdMapRoles] = &[
     cold("ColdExprData", "fp_round", E, Role::Record("fp::FpRound")),
     cold("ColdExprData", "fp_env", E, v("environment-dependent FP scope flag")),
     cold("ColdExprData", "string_token_locs", E, Role::List(&L)),
+    cold("ColdExprData", "copy_origin", E, E),
     cold("Ast", "contract_sites", S, Role::Record("stmt::ContractSite")),
     cold("ColdDeclData", "lexical_ctx", D, D),
     cold("ColdDeclData", "begin_loc", D, L),

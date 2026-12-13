@@ -285,7 +285,7 @@ struct TypoSpec {
 /// Deferred inputs for lazily populating `Sema::friend_cmp_constraints` when
 /// redeclaration matching of an instantiated friend function template actually
 /// encounters a prior candidate with non-identical constraints (WP-4386).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct PendingFriendCmp {
     pub(crate) old_depth: u16,
     pub(crate) old_params: Vec<DeclId>,

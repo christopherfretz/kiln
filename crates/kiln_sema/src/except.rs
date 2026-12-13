@@ -1158,6 +1158,8 @@ impl Sema<'_, '_> {
             .or_else(|| self.ast.decls.get(f).ctx())
             .unwrap_or(self.ast.tu);
         let access = self.kind_of(f).is_function().then(|| self.friend_template_access_ctx(f));
+        let friend_copy = !spec_is_f
+            && self.ast.decls.get(pattern).misc().friend() != kiln_ast::decl::FriendKind::None;
         let r = self.in_inst_context(ctx, |s| {
             if let Some(a) = access {
                 s.access_ctx = Some(a);
@@ -1165,6 +1167,7 @@ impl Sema<'_, '_> {
             let this = s.act_on_start_this_scope(method, quals);
             let mut sub = Substituter::new(s, &args);
             sub.entity = Some(spec);
+            sub.record_copy_origins = friend_copy;
             sub.map_contexts(&pairs);
             sub.seed_enclosing_from(pattern, f);
             sub.map_params(&pp, &fp);
@@ -1185,28 +1188,7 @@ impl Sema<'_, '_> {
                     sub.map_template_params(from, to);
                 }
             }
-            let r = match what {
-                ExcSource::Noexcept(expr, _) => {
-                    // Clang substitutes the expression in the instantiated
-                    // function's declaration context. Keep the definition's
-                    // lookup scopes, but number its lambdas in `f`.
-                    // Substitution keeps each requirement's lexical body
-                    // for closures formed while checking it.
-                    let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
-                    let e = sub.constant_operand(expr);
-                    sub.sema.ctx = saved_ctx;
-                    let at = sub.sema.ast.exprs.get(expr).loc();
-                    let start = sub.sema.begin_loc(expr);
-                    e.ok().map(|e| sub.sema.act_on_noexcept_spec(e, at, start))
-                }
-                ExcSource::Dynamic(l, _) => {
-                    let tys = sub.sema.ast.types.type_list_types(l).to_vec();
-                    let at = sub.sema.dyn_exc_rparen_of(l, pattern).unwrap_or(pattern_loc);
-                    sub.expand_types(&tys, at).ok().map(|tys| {
-                        sub.sema.finish_substituted_dynamic_exc(l, &tys, pattern, pattern_loc)
-                    })
-                }
-            };
+            let r = Self::subst_deferred_exc_source(&mut sub, f, pattern, pattern_loc, what);
             s.act_on_end_this_scope(this);
             r
         });
@@ -1215,6 +1197,49 @@ impl Sema<'_, '_> {
         }
         self.pop_inst_frame();
         r
+    }
+
+    /// Rebuilds the deferred `noexcept(expr)` or dynamic exception
+    /// specification `what` through `sub`.
+    fn subst_deferred_exc_source(
+        sub: &mut crate::templ::subst::Substituter<'_, '_, '_>,
+        f: DeclId,
+        pattern: DeclId,
+        pattern_loc: Loc,
+        what: ExcSource,
+    ) -> Option<ExcSpec> {
+        match what {
+            ExcSource::Noexcept(expr, _) => {
+                // Clang substitutes the expression in the instantiated
+                // function's declaration context. Keep the definition's
+                // lookup scopes, but number its lambdas in `f`.
+                // Substitution keeps each requirement's lexical body
+                // for closures formed while checking it.
+                let before = sub.record_copy_origins.then(|| sub.sema.ast.exprs.len());
+                let saved_ctx = std::mem::replace(&mut sub.sema.ctx, f);
+                let e = sub.constant_operand(expr);
+                sub.sema.ctx = saved_ctx;
+                let at = sub.sema.ast.exprs.get(expr).loc();
+                let start = sub.sema.begin_loc(expr);
+                e.ok().map(|e| {
+                    let spec = sub.sema.act_on_noexcept_spec(e, at, start);
+                    if let Some(before) = before
+                        && let ExcSpec::NoexceptExpr { expr: c, .. } = spec
+                        && c != expr
+                    {
+                        sub.record_expr_copy_origin(c, expr, before);
+                    }
+                    spec
+                })
+            }
+            ExcSource::Dynamic(l, _) => {
+                let tys = sub.sema.ast.types.type_list_types(l).to_vec();
+                let at = sub.sema.dyn_exc_rparen_of(l, pattern).unwrap_or(pattern_loc);
+                sub.expand_types(&tys, at).ok().map(|tys| {
+                    sub.sema.finish_substituted_dynamic_exc(l, &tys, pattern, pattern_loc)
+                })
+            }
+        }
     }
 
     /// clang's `ResolveExceptionSpec` diagnostic for a function whose

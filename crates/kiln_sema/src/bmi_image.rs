@@ -258,7 +258,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `pattern_friend_class_firsts`: `(expr_idx, [(decl_rec, loc), ...])` rows in
 /// ascending `expr_idx` order carrying `InstState::deferred_default_uses` for
 /// carried default arguments and default member initializers.
-pub(crate) const IMAGE_VERSION: u32 = 208;
+/// Version 209 (WP-5216) adds the `copy_origins` section after
+/// `deferred_default_uses`: `((copy_sec, copy_idx), (orig_sec, orig_idx))` rows
+/// in strictly ascending `(copy_sec, copy_idx)` order carrying
+/// `ColdExprData::copy_origin` across `bodies.exprs` (`sec == 0`) and
+/// `texprs[sec - 1].exprs` (`sec > 0`).
+pub(crate) const IMAGE_VERSION: u32 = 209;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -1009,6 +1014,11 @@ struct Image {
     /// (`InstState::deferred_default_uses`) for carried expressions in
     /// `bodies.exprs`.
     deferred_default_uses: Vec<DeferredDefaultUseRow>,
+    /// WP-5216: `((copy_sec, copy_idx), (orig_sec, orig_idx))` strictly
+    /// ascending by `(copy_sec, copy_idx)`: `ColdExprData::copy_origin`
+    /// provenance for carried expressions in `bodies.exprs` (`sec == 0`) and
+    /// `texprs[sec - 1].exprs` (`sec > 0`).
+    copy_origins: Vec<CopyOriginRow>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
     refs: refs::Refs,
@@ -1954,6 +1964,7 @@ fn encode(img: &Image) -> Vec<u8> {
         w.u32(rec);
     }
     encode_deferred_default_uses(&mut w, &img.deferred_default_uses);
+    encode_copy_origins(&mut w, &img.copy_origins);
     refs::encode_refs(&mut w, &img.refs);
     w.0
 }
@@ -2047,6 +2058,34 @@ fn decode_deferred_default_uses(r: &mut Rd<'_>) -> Res<Vec<DeferredDefaultUseRow
     }
     if !out.windows(2).all(|w| w[0].0 < w[1].0) {
         return bad("deferred default uses rows not ascending");
+    }
+    Ok(out)
+}
+
+type CopyOriginRow = ((u32, u32), (u32, u32));
+
+fn encode_copy_origins(w: &mut Wr, rows: &[CopyOriginRow]) {
+    w.len(rows.len());
+    for &((cs, ci), (os, oi)) in rows {
+        w.u32(cs);
+        w.u32(ci);
+        w.u32(os);
+        w.u32(oi);
+    }
+}
+
+fn decode_copy_origins(r: &mut Rd<'_>) -> Res<Vec<CopyOriginRow>> {
+    let n = r.count(16)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let cs = r.u32()?;
+        let ci = r.u32()?;
+        let os = r.u32()?;
+        let oi = r.u32()?;
+        out.push(((cs, ci), (os, oi)));
+    }
+    if !out.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("copy origin rows not ascending");
     }
     Ok(out)
 }
@@ -2901,6 +2940,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.pattern_friend_firsts = decode_pattern_friend_links(&mut r)?;
     img.pattern_friend_class_firsts = decode_pattern_friend_class_firsts(&mut r)?;
     img.deferred_default_uses = decode_deferred_default_uses(&mut r)?;
+    img.copy_origins = decode_copy_origins(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
         return bad("trailing bytes");
@@ -3248,6 +3288,24 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
             if !body::dc_ok(img, 0, decl, body::Dc::Value) {
                 return bad("bad deferred default use declaration");
             }
+        }
+    }
+    let copy_loc_ok = |(sec, idx): (u32, u32)| -> bool {
+        if sec == 0 {
+            (idx as usize) < img.bodies.exprs.len()
+        } else {
+            img.texprs.get((sec - 1) as usize).is_some_and(|b| (idx as usize) < b.exprs.len())
+        }
+    };
+    if !img.copy_origins.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("copy origin rows not ascending");
+    }
+    for &(copy_loc, orig_loc) in &img.copy_origins {
+        if !copy_loc_ok(copy_loc) || !copy_loc_ok(orig_loc) || copy_loc == orig_loc {
+            return bad("bad copy origin expression");
+        }
+        if img.copy_origins.binary_search_by_key(&orig_loc, |&(c, _)| c).is_ok() {
+            return bad("transitive copy origin");
         }
     }
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
@@ -5804,8 +5862,51 @@ impl Writer<'_, '_, '_> {
         self.eval_rejected_section();
         self.dependent_member_specs_section()?;
         self.pattern_friend_links_section()?;
+        self.copy_origins_section()?;
         // Last: only locations the sections above carry.
         self.splits_section();
+        Ok(())
+    }
+
+    /// Collects `(copy_loc, orig_loc)` pairs carrying
+    /// `ColdExprData::copy_origin` across `img.bodies` (`sec == 0`) and
+    /// `img.texprs` (`sec == i + 1`; WP-5216).
+    fn copy_origins_section(&mut self) -> W<()> {
+        if self.s.ast.exprs.cold.copy_origin.is_empty() {
+            return Ok(());
+        }
+        let mut orig_loc_of: FxHashMap<kiln_ast::ExprId, (u32, u32)> = FxHashMap::default();
+        for (&e, &idx) in self.bs.body_expr_map() {
+            orig_loc_of.insert(e, (0, idx));
+        }
+        for (sec_i, pairs) in self.bs.texpr_exprs.iter().enumerate() {
+            let sec = sec_i as u32 + 1;
+            for &(e, idx) in pairs {
+                orig_loc_of.entry(e).or_insert((sec, idx));
+            }
+        }
+        let mut out: Vec<CopyOriginRow> = Vec::new();
+        for (&e, &idx) in self.bs.body_expr_map() {
+            if let Some(orig) = self.s.ast.exprs.copy_origin(e) {
+                let Some(&orig_loc) = orig_loc_of.get(&orig) else {
+                    return Err("a copied expression without its origin");
+                };
+                out.push(((0, idx), orig_loc));
+            }
+        }
+        for (sec_i, pairs) in self.bs.texpr_exprs.iter().enumerate() {
+            let sec = sec_i as u32 + 1;
+            for &(e, idx) in pairs {
+                if let Some(orig) = self.s.ast.exprs.copy_origin(e) {
+                    let Some(&orig_loc) = orig_loc_of.get(&orig) else {
+                        return Err("a copied expression without its origin");
+                    };
+                    out.push(((sec, idx), orig_loc));
+                }
+            }
+        }
+        out.sort_unstable_by_key(|&(copy_loc, _)| copy_loc);
+        self.img.copy_origins = out;
         Ok(())
     }
 
@@ -6005,6 +6106,7 @@ impl Writer<'_, '_, '_> {
         self.img.decls.truncate(m.decls);
         self.img.types.truncate(m.types);
         self.img.texprs.truncate(m.texprs);
+        self.bs.texpr_exprs.truncate(m.texprs);
         self.bs.roots.truncate(m.roots);
         self.overrides.truncate(m.overrides);
         self.keys.truncate(m.keys);
@@ -7710,6 +7812,19 @@ impl Sema<'_, '_> {
         let cx = refs::RefsCtx { ids: &ids, params: &params_all, built: &built, main, files };
         let tl_to = self.ast.written_refs.token_less_mark();
         self.image_refs(img, &mut tys, &cx);
+        // Restore `ColdExprData::copy_origin` for carried body and type
+        // expressions once all declaration types, written types, template
+        // arguments, and written-ref nodes have materialized `img.texprs`
+        // (WP-5216).
+        for &(copy_loc, orig_loc) in &img.copy_origins {
+            let resolve = |s: &Self, (sec, idx): (u32, u32)| -> Option<kiln_ast::ExprId> {
+                if sec == 0 { Some(built.expr(idx)) } else { s.image_texpr_expr(sec - 1, idx) }
+            };
+            if let (Some(copy_e), Some(orig_e)) = (resolve(self, copy_loc), resolve(self, orig_loc))
+            {
+                self.ast.exprs.record_copy_origin(copy_e, orig_e);
+            }
+        }
         // A section initializer instantiated while the records were read
         // (a member of placeholder type) came before them: a row of it
         // one of the unit's rows shadows is one replay never records
@@ -8399,6 +8514,7 @@ mod tests {
             pattern_friend_firsts: Vec::new(),
             pattern_friend_class_firsts: Vec::new(),
             deferred_default_uses: Vec::new(),
+            copy_origins: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
             patinits: patinit::PatInits::default(),
@@ -9327,6 +9443,41 @@ mod tests {
         ] {
             let mut bad_img = img.clone();
             bad_img.deferred_default_uses = rows.clone();
+            assert!(decode(&encode(&bad_img)).is_err(), "{rows:?}");
+        }
+    }
+
+    /// WP-5216: `copy_origins` carries strictly ascending `(copy_sec, copy_idx)`
+    /// rows pointing to valid non-self, non-transitive origins across `bodies`
+    /// (`sec == 0`) and `texprs` (`sec > 0`).
+    #[test]
+    fn copy_origins_round_trip_and_validation() {
+        let img = class_template_sample();
+        let ne = img.bodies.exprs.len() as u32;
+        assert!(ne >= 3, "class_template_sample needs at least 3 body expressions");
+        let mut ok_img = img.clone();
+        ok_img.copy_origins = vec![((0, 1), (0, 0)), ((0, 2), (0, 0))];
+        assert_eq!(decode(&encode(&ok_img)), Ok(ok_img));
+        let nt = img.texprs.len() as u32;
+        for rows in [
+            // Self-edge.
+            vec![((0, 0), (0, 0))],
+            // Out-of-bounds copy in bodies.
+            vec![((0, ne), (0, 0))],
+            // Out-of-bounds origin in bodies.
+            vec![((0, 1), (0, ne))],
+            // Out-of-bounds texpr section.
+            vec![((nt + 1, 0), (0, 0))],
+            vec![((0, 1), (nt + 1, 0))],
+            // Non-ascending order.
+            vec![((0, 2), (0, 0)), ((0, 1), (0, 0))],
+            // Duplicate copy key.
+            vec![((0, 1), (0, 0)), ((0, 1), (0, 0))],
+            // Transitive chain (2 -> 1 -> 0).
+            vec![((0, 1), (0, 0)), ((0, 2), (0, 1))],
+        ] {
+            let mut bad_img = img.clone();
+            bad_img.copy_origins = rows.clone();
             assert!(decode(&encode(&bad_img)).is_err(), "{rows:?}");
         }
     }

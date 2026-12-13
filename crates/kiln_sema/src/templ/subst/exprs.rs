@@ -127,8 +127,14 @@ impl Substituter<'_, '_, '_> {
             ExprKind::ParenExpr => {
                 let o = self.constraint_expr(self.sema.ast.exprs.operand(e))?;
                 let end = self.sema.ast.exprs.end_loc(e).unwrap_or(n.loc());
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let r = self.sema.act_on_paren(o, n.loc(), end);
                 self.inherit_written_extent(e, r);
+                if let Some(before) = before
+                    && r != e
+                {
+                    self.record_expr_copy_origin(r, e, before);
+                }
                 Ok(r)
             }
             ExprKind::BinaryOperator
@@ -138,14 +144,69 @@ impl Substituter<'_, '_, '_> {
                 let [l, r] = self.sema.ast.exprs.operands(e);
                 let l = self.constraint_expr(l)?;
                 let r = self.constraint_expr(r)?;
+                let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
                 let x = self.sema.act_on_constraint_binary(op, l, r, n.loc());
                 self.inherit_written_extent(e, x);
                 if self.sema.is_err_expr(x) {
                     return Err(SubstFail);
                 }
+                if let Some(before) = before
+                    && x != e
+                {
+                    self.record_expr_copy_origin(x, e, before);
+                }
                 Ok(x)
             }
             _ => self.expr(e),
+        }
+    }
+
+    /// Stamps `root` (rebuilt from pattern expression `orig` after arena
+    /// length `before`) and any newly synthesized child wrappers in
+    /// `root`'s subtree (`id > before` with no `copy_origin` yet) with their
+    /// root original in the pattern friend (WP-5216).
+    ///
+    /// Single-operand implicit wrappers (such as `ImplicitCastExpr` or
+    /// `ConstantExpr` synthesized when an operand becomes non-dependent)
+    /// inherit the inner operand's `copy_origin` when one exists, falling back
+    /// to `orig` otherwise so `copy_origin` always points to the pattern
+    /// friend's own written expression.
+    pub(crate) fn record_expr_copy_origin(&mut self, root: ExprId, orig: ExprId, before: usize) {
+        self.sema.ast.exprs.record_copy_origin(root, orig);
+        let mut stack = Vec::new();
+        self.sema.ast.exprs.children_into(root, &self.sema.ast.lists, &mut stack);
+        while let Some(k) = stack.pop() {
+            if k.index() as usize <= before {
+                continue;
+            }
+            if self.sema.ast.exprs.copy_origin(k).is_some() {
+                continue;
+            }
+            let target = self.wrapper_inner_origin(k).unwrap_or(orig);
+            self.sema.ast.exprs.record_copy_origin(k, target);
+            self.sema.ast.exprs.children_into(k, &self.sema.ast.lists, &mut stack);
+        }
+    }
+
+    /// If `e` is a chain of single-operand implicit wrappers around an
+    /// expression that already carries a `copy_origin`, returns that inner
+    /// origin.
+    fn wrapper_inner_origin(&self, mut e: ExprId) -> Option<ExprId> {
+        let ex = &self.sema.ast.exprs;
+        loop {
+            match ex.get(e).kind() {
+                ExprKind::ImplicitCastExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr
+                | ExprKind::ExprWithCleanups => {
+                    e = ex.operand(e);
+                    if let Some(o) = ex.copy_origin(e) {
+                        return Some(o);
+                    }
+                }
+                _ => return None,
+            }
         }
     }
 
@@ -234,16 +295,22 @@ impl Substituter<'_, '_, '_> {
             }
             // A temporary the pattern's declaration extended is copied
             // for the instantiated one (WP-3271).
-            let e = match self.extending_init {
+            let before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
+            let e2 = match self.extending_init {
                 0 => e,
                 _ => self.sema.unshare_temporaries(e).unwrap_or(e),
             };
-            self.sema.mark_shared_expr_referenced(e);
-            self.sema.note_shared_consteval_only(e);
-            self.sema.note_shared_throws(e);
-            self.sema.reissue_designator_warnings(e);
-            self.sema.note_shared_temporaries(e);
-            return Ok(e);
+            if let Some(before) = before
+                && e2 != e
+            {
+                self.record_expr_copy_origin(e2, e, before);
+            }
+            self.sema.mark_shared_expr_referenced(e2);
+            self.sema.note_shared_consteval_only(e2);
+            self.sema.note_shared_throws(e2);
+            self.sema.reissue_designator_warnings(e2);
+            self.sema.note_shared_temporaries(e2);
+            return Ok(e2);
         }
         self.check_stack(|s| s.sema.ast.exprs.get(e).loc())?;
         self.sema.subst_expr_depth += 1;
@@ -271,6 +338,7 @@ impl Substituter<'_, '_, '_> {
         };
         let saved_expr_nns = if written.is_some() { self.subst_expr_nns.take() } else { None };
         let saved_callee_noted = self.callee_noted.take();
+        let copy_before = self.record_copy_origins.then(|| self.sema.ast.exprs.len());
         let r = if self.written_locs && self.writes_template_args(e) {
             // Its template arguments are written after its name, inside
             // it (spec/sema-templates.md §5.8).
@@ -289,6 +357,11 @@ impl Substituter<'_, '_, '_> {
         };
         let oper_ops = self.oper_operands.take().filter(|(p, _, _)| *p == e);
         if let Ok(r) = r {
+            if let Some(before) = copy_before
+                && r != e
+            {
+                self.record_expr_copy_origin(r, e, before);
+            }
             self.inherit_written_extent(e, r);
             if r != e
                 && self.sema.ast.written_refs.subst_keys_on()

@@ -20,12 +20,28 @@ use crate::types::{
     TypeView,
 };
 
+/// One reachable expression node classified for reach accounting
+/// (spec/ast.md §5.1, §23.4.2; WP-5216).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReachableExpr {
+    /// The reachable expression id.
+    pub expr: ExprId,
+    /// True when `expr` is a copy created during friend instantiation
+    /// (equivalently `self.copy_origin.is_some()`).
+    pub is_copy: bool,
+    /// When `is_copy` is true, the root original expression in the pattern
+    /// friend; `None` for a written original.
+    pub copy_origin: Option<ExprId>,
+}
+
 struct Reach<'a> {
     ast: &'a Ast,
+    follow_cross_decl: bool,
     exprs: Vec<bool>,
     stmts: Vec<bool>,
     types: Vec<bool>,
     consts: Vec<bool>,
+    decls: Vec<bool>,
     expr_stack: Vec<ExprId>,
     stmt_stack: Vec<StmtId>,
     type_stack: Vec<TypeId>,
@@ -34,13 +50,15 @@ struct Reach<'a> {
 }
 
 impl<'a> Reach<'a> {
-    fn new(ast: &'a Ast) -> Self {
+    fn new(ast: &'a Ast, follow_cross_decl: bool) -> Self {
         Reach {
             ast,
+            follow_cross_decl,
             exprs: vec![false; ast.exprs.len() + 1],
             stmts: vec![false; ast.stmts.len() + 1],
             types: vec![false; ast.types.len() + 1],
             consts: vec![false; ast.consts.len() + 1],
+            decls: if follow_cross_decl { Vec::new() } else { vec![false; ast.decls.len() + 1] },
             expr_stack: Vec::new(),
             stmt_stack: Vec::new(),
             type_stack: Vec::new(),
@@ -121,14 +139,17 @@ impl<'a> Reach<'a> {
             ArgView::Type(t) => self.mark_qual(t),
             ArgView::Expr { expr, profile } => {
                 self.mark_expr(expr);
-                if let Some(p) = profile
+                if self.follow_cross_decl
+                    && let Some(p) = profile
                     && let Some(e) = self.ast.types.profile_expr(p)
                 {
                     self.mark_expr(e);
                 }
             }
             ArgView::Profile(p) => {
-                if let Some(e) = self.ast.types.profile_expr(p) {
+                if self.follow_cross_decl
+                    && let Some(e) = self.ast.types.profile_expr(p)
+                {
                     self.mark_expr(e);
                 }
             }
@@ -277,14 +298,17 @@ impl<'a> Reach<'a> {
         match self.ast.types.exc_spec(p) {
             ExcSpec::NoexceptExpr { expr, value } => {
                 self.mark_expr(expr);
-                if let NoexceptValue::Dependent(prof) = value
+                if self.follow_cross_decl
+                    && let NoexceptValue::Dependent(prof) = value
                     && let Some(e) = self.ast.types.profile_expr(prof)
                 {
                     self.mark_expr(e);
                 }
             }
             ExcSpec::DependentNoexcept(prof) => {
-                if let Some(e) = self.ast.types.profile_expr(prof) {
+                if self.follow_cross_decl
+                    && let Some(e) = self.ast.types.profile_expr(prof)
+                {
                     self.mark_expr(e);
                 }
             }
@@ -325,207 +349,246 @@ impl<'a> Reach<'a> {
             }
         }
         for d in ast.decls.ids() {
-            let n = ast.decls.get(d);
-            if let Some(t) = n.ty() {
-                self.mark_qual(t);
+            self.seed_decl(d, false);
+        }
+    }
+
+    #[allow(clippy::too_many_lines, reason = "visits every declaration slot and side map")]
+    fn seed_decl(&mut self, d: DeclId, recurse_owned: bool) {
+        if recurse_owned {
+            let idx = d.index() as usize;
+            let Some(slot) = self.decls.get_mut(idx) else { return };
+            if *slot {
+                return;
             }
-            if let Some(&t) = ast.decls.cold.written_decl_type.get(d) {
-                self.mark_qual(t);
+            *slot = true;
+        }
+        let ast = self.ast;
+        let n = ast.decls.get(d);
+        if let Some(t) = n.ty() {
+            self.mark_qual(t);
+        }
+        if let Some(&t) = ast.decls.cold.written_decl_type.get(d) {
+            self.mark_qual(t);
+        }
+        if let Some(&t) = ast.decls.cold.conversion_spec_target.get(d) {
+            self.mark_qual(t);
+        }
+        if let Some(&q) = ast.decls.cold.decl_qualifier.get(d) {
+            self.mark_nns(q);
+        }
+        if let Some(&e) = ast.decls.cold.delete_message.get(d) {
+            self.mark_expr(e);
+        }
+        if let Some(&e) = ast.decls.cold.explicit_expr.get(d) {
+            self.mark_expr(e);
+        }
+        if let Some(&e) = ast.decls.cold.dtor_delete_this.get(d) {
+            self.mark_expr(e);
+        }
+        if let Some(&e) = ast.decls.cold.alignment.get(d) {
+            self.mark_expr(e);
+        }
+        if let Some(&e) = ast.decls.cold.binding_expr.get(d) {
+            self.mark_expr(e);
+        }
+        if let Some(&e) = ast.decls.cold.compound_literal.get(d) {
+            self.mark_expr(e);
+        }
+        if let Some(&cs) = ast.decls.cold.contracts.get(d) {
+            for s in ast.lists.iter::<StmtId>(cs) {
+                self.mark_stmt(s);
             }
-            if let Some(&t) = ast.decls.cold.conversion_spec_target.get(d) {
-                self.mark_qual(t);
-            }
-            if let Some(&q) = ast.decls.cold.decl_qualifier.get(d) {
-                self.mark_nns(q);
-            }
-            if let Some(&e) = ast.decls.cold.delete_message.get(d) {
-                self.mark_expr(e);
-            }
-            if let Some(&e) = ast.decls.cold.explicit_expr.get(d) {
-                self.mark_expr(e);
-            }
-            if let Some(&e) = ast.decls.cold.dtor_delete_this.get(d) {
-                self.mark_expr(e);
-            }
-            if let Some(&e) = ast.decls.cold.alignment.get(d) {
-                self.mark_expr(e);
-            }
-            if let Some(&e) = ast.decls.cold.binding_expr.get(d) {
-                self.mark_expr(e);
-            }
-            if let Some(&e) = ast.decls.cold.compound_literal.get(d) {
-                self.mark_expr(e);
-            }
-            if let Some(&cs) = ast.decls.cold.contracts.get(d) {
-                for s in ast.lists.iter::<StmtId>(cs) {
-                    self.mark_stmt(s);
-                }
-            }
-            for ci in ast.ctor_inits(d) {
-                self.mark_expr(ci.init);
-                if matches!(ci.kind, CtorInitKind::Base | CtorInitKind::VirtualBase)
-                    && let Some(t) = TypeId::from_raw(ci.target)
-                {
-                    self.mark_type(t);
-                }
-            }
-            if let Some(f) = ast.decls.function(d)
-                && let Some(b) = f.body
+        }
+        for ci in ast.ctor_inits(d) {
+            self.mark_expr(ci.init);
+            if matches!(ci.kind, CtorInitKind::Base | CtorInitKind::VirtualBase)
+                && let Some(t) = TypeId::from_raw(ci.target)
             {
+                self.mark_type(t);
+            }
+        }
+        if let Some(f) = ast.decls.function(d) {
+            if let Some(b) = f.body {
                 self.mark_stmt(b);
             }
-            if let Some(v) = ast.decls.var(d) {
-                if let Some(e) = v.init {
-                    self.mark_expr(e);
-                }
-                if let VarEvalState::Value(c) = v.eval.state() {
-                    self.mark_const(c);
+            if recurse_owned {
+                for p in ast.lists.iter::<DeclId>(f.params) {
+                    self.seed_decl(p, true);
                 }
             }
-            if let Some(p) = ast.decls.param(d) {
-                if let Some(e) = p.default_arg {
-                    self.mark_expr(e);
-                }
-                if let Some(t) = p.original_ty {
-                    self.mark_qual(t);
-                }
-            }
-            if let Some(f) = ast.decls.field(d) {
-                if let Some(e) = f.bit_width {
-                    self.mark_expr(e);
-                }
-                if let Some(e) = f.init {
-                    self.mark_expr(e);
-                }
-            }
-            if let Some(e) = ast.decls.enumerator(d) {
-                if let Some(init) = e.init {
-                    self.mark_expr(init);
-                }
-                if let Some(c) = e.value {
-                    self.mark_const(c);
-                }
-            }
-            if let Some(en) = ast.decls.enumeration(d)
-                && let Some(t) = en.int_type
-            {
-                self.mark_qual(t);
-            }
-            if let Some(lt) = ast.decls.lifetime_extended(d)
-                && let Some(c) = lt.value
-            {
-                self.mark_const(c);
-            }
-            if let Some(sa) = ast.decls.static_assert(d) {
-                self.mark_expr(sa.cond);
-                if let Some(m) = sa.message {
-                    self.mark_expr(m);
-                }
-            }
-            if let Some(e) = ast.file_scope_asm_string(d) {
+        }
+        if let Some(v) = ast.decls.var(d) {
+            if let Some(e) = v.init {
                 self.mark_expr(e);
             }
-            if n.kind() == crate::decl::DeclKind::Friend {
-                if let FriendTarget::Type { ty, .. } = ast.decls.friend_target(d) {
-                    self.mark_qual(ty);
+            if let VarEvalState::Value(c) = v.eval.state() {
+                self.mark_const(c);
+            }
+        }
+        if let Some(p) = ast.decls.param(d) {
+            if let Some(e) = p.default_arg {
+                self.mark_expr(e);
+            }
+            if let Some(t) = p.original_ty {
+                self.mark_qual(t);
+            }
+        }
+        if let Some(f) = ast.decls.field(d) {
+            if let Some(e) = f.bit_width {
+                self.mark_expr(e);
+            }
+            if let Some(e) = f.init {
+                self.mark_expr(e);
+            }
+        }
+        if let Some(e) = ast.decls.enumerator(d) {
+            if let Some(init) = e.init {
+                self.mark_expr(init);
+            }
+            if let Some(c) = e.value {
+                self.mark_const(c);
+            }
+        }
+        if let Some(en) = ast.decls.enumeration(d)
+            && let Some(t) = en.int_type
+        {
+            self.mark_qual(t);
+        }
+        if let Some(lt) = ast.decls.lifetime_extended(d)
+            && let Some(c) = lt.value
+        {
+            self.mark_const(c);
+        }
+        if let Some(sa) = ast.decls.static_assert(d) {
+            self.mark_expr(sa.cond);
+            if let Some(m) = sa.message {
+                self.mark_expr(m);
+            }
+        }
+        if let Some(e) = ast.file_scope_asm_string(d) {
+            self.mark_expr(e);
+        }
+        if n.kind() == crate::decl::DeclKind::Friend {
+            match ast.decls.friend_target(d) {
+                FriendTarget::Type { ty, .. } => self.mark_qual(ty),
+                FriendTarget::Decl(target)
+                    if recurse_owned
+                        && ast.decls.get(target).misc().friend()
+                            != crate::decl::FriendKind::None
+                        && ast.decls.lexical_ctx(target) == n.ctx() =>
+                {
+                    self.seed_decl(target, true);
                 }
-                if let Some(row) = ast.decls.friend_form_row(d) {
-                    if let Some(q) = row.qualifier {
-                        self.mark_nns(q);
-                    }
-                    if let Some(args) = row.args {
-                        self.mark_args(args);
-                    }
-                    if let Some(req) = row.requires {
-                        self.mark_expr(req);
-                    }
-                    for h in ast.lists.iter::<TemplateParamListId>(row.heads) {
-                        self.mark_template_param_list(h, 0);
-                    }
+                FriendTarget::Decl(_) => {}
+            }
+            if let Some(row) = ast.decls.friend_form_row(d) {
+                if let Some(q) = row.qualifier {
+                    self.mark_nns(q);
+                }
+                if let Some(args) = row.args {
+                    self.mark_args(args);
+                }
+                if let Some(req) = row.requires {
+                    self.mark_expr(req);
+                }
+                for h in ast.lists.iter::<TemplateParamListId>(row.heads) {
+                    self.mark_template_param_list(h, 0);
                 }
             }
-            if ast.decls.record(d).is_some() {
-                let first = ast.first(d);
-                for (i, b) in ast.decls.bases(d, &ast.lists).enumerate() {
-                    self.mark_qual(b.ty);
-                    for a in ast.lists.iter::<AnnId>(ast.annots.of_base(first, i as u32)) {
-                        self.mark_annot(a);
-                    }
+        }
+        if ast.decls.record(d).is_some() {
+            let first = ast.first(d);
+            for (i, b) in ast.decls.bases(d, &ast.lists).enumerate() {
+                self.mark_qual(b.ty);
+                for a in ast.lists.iter::<AnnId>(ast.annots.of_base(first, i as u32)) {
+                    self.mark_annot(a);
                 }
             }
-            if let Some(info) = ast.template_info(d) {
-                if let Some(c) = info.constraint {
-                    self.mark_expr(c);
+        }
+        if let Some(info) = ast.template_info(d) {
+            if let Some(c) = info.constraint {
+                self.mark_expr(c);
+            }
+            if recurse_owned {
+                self.mark_template_param_list(info.params, 0);
+                if let Some(pat) = info.pattern {
+                    self.seed_decl(pat, true);
                 }
+            } else {
                 let pl = ast.templates.param_list(info.params);
                 if let Some(r) = pl.requires {
                     self.mark_expr(r);
                 }
             }
-            if let Some(parm) = ast.template_parm(d) {
-                if let Some(c) = parm.constraint {
-                    self.mark_expr(c);
-                }
-                if let Some(p) = parm.params {
-                    self.mark_template_param_list(p, 0);
-                }
+        }
+        if let Some(parm) = ast.template_parm(d) {
+            if let Some(c) = parm.constraint {
+                self.mark_expr(c);
             }
-            if let Some((_, spec)) = ast.spec_info(d) {
-                self.mark_args(spec.args);
+            if let Some(p) = parm.params {
+                self.mark_template_param_list(p, 0);
             }
-            if let Some(args) = ast.templates.args_as_written(d) {
+        }
+        if let Some((_, spec)) = ast.spec_info(d) {
+            self.mark_args(spec.args);
+        }
+        if let Some(args) = ast.templates.args_as_written(d) {
+            self.mark_args(args);
+        }
+        if let Some(extra) = ast.templates.spec_written_args_extra(d) {
+            for &(_, args) in extra {
                 self.mark_args(args);
             }
-            if let Some(extra) = ast.templates.spec_written_args_extra(d) {
-                for &(_, args) in extra {
-                    self.mark_args(args);
-                }
+        }
+        for (_, nns) in ast.explicit_inst_qualifiers(d) {
+            if let Some(q) = nns {
+                self.mark_nns(q);
             }
-            for (_, nns) in ast.explicit_inst_qualifiers(d) {
-                if let Some(q) = nns {
-                    self.mark_nns(q);
-                }
-            }
-            for (_, ty) in ast.explicit_inst_written_types(d) {
-                self.mark_qual(ty);
-            }
-            if let Some((_, ps)) = ast.partial_spec_info(d) {
-                self.mark_args(ps.args);
+        }
+        for (_, ty) in ast.explicit_inst_written_types(d) {
+            self.mark_qual(ty);
+        }
+        if let Some((_, ps)) = ast.partial_spec_info(d) {
+            self.mark_args(ps.args);
+            if recurse_owned {
+                self.mark_template_param_list(ps.params, 0);
+            } else {
                 let pl = ast.templates.param_list(ps.params);
                 if let Some(r) = pl.requires {
                     self.mark_expr(r);
                 }
             }
-            if let Some(&r) = ast.templates.trailing_requires.get(d) {
-                self.mark_expr(r);
-            }
-            if let Some(&def) = ast.templates.defaults.get(d) {
-                self.mark_arg(def);
-            }
-            if let Some(pmis) = ast.templates.pattern_mem_inits.get(d) {
-                for pmi in &pmis.inits {
-                    if let PatternMemInitId::Type { ty, .. } = pmi.id {
-                        self.mark_qual(ty);
-                    }
-                    match &pmi.init {
-                        PatternMemInitArgs::Paren { args, .. } => {
-                            for &e in args {
-                                self.mark_expr(e);
-                            }
+        }
+        if let Some(&r) = ast.templates.trailing_requires.get(d) {
+            self.mark_expr(r);
+        }
+        if let Some(&def) = ast.templates.defaults.get(d) {
+            self.mark_arg(def);
+        }
+        if let Some(pmis) = ast.templates.pattern_mem_inits.get(d) {
+            for pmi in &pmis.inits {
+                if let PatternMemInitId::Type { ty, .. } = pmi.id {
+                    self.mark_qual(ty);
+                }
+                match &pmi.init {
+                    PatternMemInitArgs::Paren { args, .. } => {
+                        for &e in args {
+                            self.mark_expr(e);
                         }
-                        PatternMemInitArgs::List(e) => self.mark_expr(*e),
                     }
+                    PatternMemInitArgs::List(e) => self.mark_expr(*e),
                 }
             }
-            if let Some(c) = ast.templates.param_object_value(d) {
-                self.mark_const(c);
-            }
-            for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
-                self.mark_attr(a);
-            }
-            for a in ast.lists.iter::<AnnId>(ast.annots.of_decl(d)) {
-                self.mark_annot(a);
-            }
+        }
+        if let Some(c) = ast.templates.param_object_value(d) {
+            self.mark_const(c);
+        }
+        for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
+            self.mark_attr(a);
+        }
+        for a in ast.lists.iter::<AnnId>(ast.annots.of_decl(d)) {
+            self.mark_annot(a);
         }
     }
 
@@ -599,6 +662,11 @@ impl<'a> Reach<'a> {
             }
             ExprKind::RequiresExpr => {
                 if let Some(rd) = ast.requires_of(e) {
+                    for p in ast.lists.iter::<DeclId>(rd.params) {
+                        if let Some(t) = ast.decls.get(p).ty() {
+                            self.mark_qual(t);
+                        }
+                    }
                     for &req in ast.templates.requirements(rd) {
                         match req {
                             Requirement::Simple(x) | Requirement::Nested(x) => self.mark_expr(x),
@@ -614,7 +682,9 @@ impl<'a> Reach<'a> {
                 }
             }
             ExprKind::CXXDefaultArgExpr => {
-                if let Some(x) = ast.default_arg_expr(e) {
+                if self.follow_cross_decl
+                    && let Some(x) = ast.default_arg_expr(e)
+                {
                     self.mark_expr(x);
                 }
                 if let Some(x) = ast.exprs.default_arg_rewritten(e) {
@@ -626,7 +696,9 @@ impl<'a> Reach<'a> {
                 }
             }
             ExprKind::CXXDefaultInitExpr => {
-                if let Some(x) = ast.default_init_expr(e) {
+                if self.follow_cross_decl
+                    && let Some(x) = ast.default_init_expr(e)
+                {
                     self.mark_expr(x);
                 }
                 if let Some(x) = ast.exprs.default_arg_rewritten(e) {
@@ -804,6 +876,11 @@ impl<'a> Reach<'a> {
         if let Some(&(t, _)) = ast.templates.pseudo_dtor_first.get(e) {
             self.mark_qual(t);
         }
+        if self.follow_cross_decl
+            && let Some(orig) = ast.copy_origin(e)
+        {
+            self.mark_expr(orig);
+        }
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per statement kind")]
@@ -971,19 +1048,23 @@ impl<'a> Reach<'a> {
         if let Some(&proto) = types.exc_protos.get(&t) {
             self.mark_func_proto(&proto);
         }
-        if let Some(&args) = types.arg_origins.get(&t) {
-            self.mark_args(args);
-        }
-        if let Some(&e) = types.expr_origins.get(&t) {
-            self.mark_expr(e);
-        }
-        if let Some(&args) = types.alias_converted.get(&t) {
-            self.mark_args(args);
+        if self.follow_cross_decl {
+            if let Some(&args) = types.arg_origins.get(&t) {
+                self.mark_args(args);
+            }
+            if let Some(&e) = types.expr_origins.get(&t) {
+                self.mark_expr(e);
+            }
+            if let Some(&args) = types.alias_converted.get(&t) {
+                self.mark_args(args);
+            }
         }
         let mark_operand = |r: &mut Self, o: ExprOperand| match o {
             ExprOperand::Expr(e) => r.mark_expr(e),
             ExprOperand::Profile(p) => {
-                if let Some(e) = r.ast.types.profile_expr(p) {
+                if r.follow_cross_decl
+                    && let Some(e) = r.ast.types.profile_expr(p)
+                {
                     r.mark_expr(e);
                 }
             }
@@ -998,10 +1079,13 @@ impl<'a> Reach<'a> {
             | TypeView::Atomic(x)
             | TypeView::ExtQual { base: x, .. }
             | TypeView::PackExpansion { pattern: x, .. }
-            | TypeView::Typedef { underlying: x, .. }
-            | TypeView::Using { underlying: x, .. }
             | TypeView::InjectedClassName { injected: x, .. }
             | TypeView::SubstTemplateTypeParm { replacement: x, .. } => self.mark_qual(x),
+            TypeView::Typedef { underlying: x, .. } | TypeView::Using { underlying: x, .. } => {
+                if self.follow_cross_decl {
+                    self.mark_qual(x);
+                }
+            }
             TypeView::BitInt { width_expr, .. } => {
                 if let Some(e) = width_expr {
                     self.mark_expr(e);
@@ -1049,7 +1133,9 @@ impl<'a> Reach<'a> {
             }
             TypeView::TemplateSpecialization { args, underlying, .. } => {
                 self.mark_args(args);
-                if let Some(u) = underlying {
+                if self.follow_cross_decl
+                    && let Some(u) = underlying
+                {
                     self.mark_qual(u);
                 }
             }
@@ -1057,16 +1143,22 @@ impl<'a> Reach<'a> {
             TypeView::PackIndexing { pattern, index, selected } => {
                 self.mark_qual(pattern);
                 mark_operand(self, index);
-                if let Some(r) = selected {
+                if self.follow_cross_decl
+                    && let Some(r) = selected
+                {
                     self.mark_qual(r);
                 }
             }
             TypeView::Decltype { expr, underlying } => {
                 self.mark_expr(expr);
-                self.mark_qual(underlying);
+                if self.follow_cross_decl {
+                    self.mark_qual(underlying);
+                }
             }
             TypeView::DependentDecltype(p) => {
-                if let Some(e) = types.profile_expr(p) {
+                if self.follow_cross_decl
+                    && let Some(e) = types.profile_expr(p)
+                {
                     self.mark_expr(e);
                 }
             }
@@ -1075,12 +1167,16 @@ impl<'a> Reach<'a> {
                     TypeOfOperand::Expr(e) => self.mark_expr(e),
                     TypeOfOperand::Type(ty) => self.mark_qual(ty),
                     TypeOfOperand::Profile(p) => {
-                        if let Some(e) = types.profile_expr(p) {
+                        if self.follow_cross_decl
+                            && let Some(e) = types.profile_expr(p)
+                        {
                             self.mark_expr(e);
                         }
                     }
                 }
-                if let Some(u) = underlying {
+                if self.follow_cross_decl
+                    && let Some(u) = underlying
+                {
                     self.mark_qual(u);
                 }
             }
@@ -1178,10 +1274,46 @@ impl Ast {
     /// statements, reachable types (including profiles, `noexcept(e)`, and
     /// template arguments), constant values, and cold/side maps.
     pub fn reachable_exprs(&self) -> Vec<bool> {
-        let mut r = Reach::new(self);
+        let mut r = Reach::new(self, true);
         r.seed_roots();
         r.drain();
         r.exprs
+    }
+
+    /// Every reachable [`ExprId`] in `self.exprs` (`1..=self.exprs.len()`),
+    /// in ascending id order, annotated with [`ReachableExpr::is_copy`] and
+    /// [`ReachableExpr::copy_origin`] (spec/ast.md §5.1, §23.4.2; WP-5216).
+    pub fn reachable_expr_entries(&self) -> Vec<ReachableExpr> {
+        let seen = self.reachable_exprs();
+        (1..=self.exprs.len())
+            .filter(|&i| seen[i])
+            .map(|i| {
+                let expr = ExprId::new(i as u32);
+                let copy_origin = self.copy_origin(expr);
+                ReachableExpr { expr, is_copy: copy_origin.is_some(), copy_origin }
+            })
+            .collect()
+    }
+
+    /// Every [`ExprId`] reachable directly from declaration `decl` (including,
+    /// for a `Friend`, its target declaration or type, own template-heads,
+    /// pattern, parameters, types, constraints, and attributes; without
+    /// crossing into another declaration's canonical profile, typedef
+    /// underlying type, default argument, or `copy_origin`), in ascending id
+    /// order, annotated with [`ReachableExpr::is_copy`] and
+    /// [`ReachableExpr::copy_origin`] (spec/ast.md §5.1, §23.4.2; WP-5216).
+    pub fn decl_reachable_exprs(&self, decl: DeclId) -> Vec<ReachableExpr> {
+        let mut r = Reach::new(self, false);
+        r.seed_decl(decl, true);
+        r.drain();
+        (1..=self.exprs.len())
+            .filter(|&i| r.exprs[i])
+            .map(|i| {
+                let expr = ExprId::new(i as u32);
+                let copy_origin = self.copy_origin(expr);
+                ReachableExpr { expr, is_copy: copy_origin.is_some(), copy_origin }
+            })
+            .collect()
     }
 
     /// Every [`ExprId`] in `self.exprs` (`1..=self.exprs.len()`) not reached

@@ -2190,6 +2190,40 @@ pub enum PatternNode {
     MemInit(DeclId, Loc),
 }
 
+impl PatternNode {
+    /// The expression id carried by this pattern node, if any
+    /// (`Expr`, `Oper`, `ExprType`, or `ExprRow`; WP-5216).
+    #[inline]
+    pub const fn expr(self) -> Option<ExprId> {
+        match self {
+            Self::Expr(e) | Self::Oper(e, _) | Self::ExprType(e) | Self::ExprRow(e) => Some(e),
+            Self::Type(..)
+            | Self::Decl(_)
+            | Self::Template(..)
+            | Self::DeclType(_)
+            | Self::Base(..)
+            | Self::MemInit(..) => None,
+        }
+    }
+}
+
+/// One `(node, entry)` row from [`WrittenRefs::pattern_nodes`] annotated with
+/// copy-origin accounting for expressions copied during friend instantiation
+/// (spec/ast.md §18.9.4, §23.4.2; WP-5216).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PatternNodeEntry {
+    /// The pattern node.
+    pub node: PatternNode,
+    /// The written-reference entry linked to `node`.
+    pub entry: WrittenRefId,
+    /// True when `node` carries an expression copied during friend
+    /// instantiation (equivalently `self.copy_origin.is_some()`).
+    pub is_copy: bool,
+    /// When `is_copy` is true, the root original expression in the pattern
+    /// friend; `None` otherwise.
+    pub copy_origin: Option<ExprId>,
+}
+
 /// The id of a per-specialization entry (index + 1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
 pub struct SpecRefId(NonZeroU32);
@@ -5105,6 +5139,34 @@ impl WrittenRefs {
                 self.subst.expr_type_nodes.iter().map(|(&e, &id)| (PatternNode::ExprType(e), id)),
             )
             .chain(self.subst.expr_row_nodes.iter().map(|(&e, &id)| (PatternNode::ExprRow(e), id)))
+    }
+
+    /// If `node` holds an expression copied during friend instantiation,
+    /// returns the root original [`ExprId`] in the pattern friend
+    /// ([`crate::Ast::copy_origin`]; spec/ast.md §18.9.4, §23.4.2; WP-5216).
+    #[inline]
+    pub fn pattern_node_copy_origin(&self, ast: &crate::Ast, node: PatternNode) -> Option<ExprId> {
+        node.expr().and_then(|e| ast.copy_origin(e))
+    }
+
+    /// True when `node` holds an expression copied during friend instantiation
+    /// (spec/ast.md §18.9.4, §23.4.2; WP-5216).
+    #[inline]
+    pub fn pattern_node_is_copy(&self, ast: &crate::Ast, node: PatternNode) -> bool {
+        self.pattern_node_copy_origin(ast, node).is_some()
+    }
+
+    /// Every pattern node and its entry annotated with
+    /// [`PatternNodeEntry::is_copy`] and [`PatternNodeEntry::copy_origin`]
+    /// (spec/ast.md §18.9.4, §23.4.2; WP-5216).
+    pub fn pattern_node_entries<'a>(
+        &'a self,
+        ast: &'a crate::Ast,
+    ) -> impl Iterator<Item = PatternNodeEntry> + 'a {
+        self.pattern_nodes().map(move |(node, entry)| {
+            let copy_origin = node.expr().and_then(|e| ast.copy_origin(e));
+            PatternNodeEntry { node, entry, is_copy: copy_origin.is_some(), copy_origin }
+        })
     }
 
     /// Remembers that ordinary lookup of dependent entry `id` at its

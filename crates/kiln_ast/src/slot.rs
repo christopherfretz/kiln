@@ -149,6 +149,7 @@ const COLD_MAP_NAMES: &[&str] = &[
     "contracts",
     "conv_written_type",
     "conversion_spec_target",
+    "copy_origin",
     "ctor_inits",
     "ctor_shadow_nominated",
     "decl_attrs",
