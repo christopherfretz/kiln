@@ -4315,9 +4315,23 @@ and C++20 module visibility:
   in scope, so only its template parameters and its own class-name are checked
   for that class (outer enclosing classes whose `{` precedes the location are
   still searched with their bases).
-- **(b) Injected-class-names (`[class.pre]/2`):** A base's (or enclosing
-  class's) injected-class-name is found by `[class.member.lookup]`. When class
-  member lookup finds solely an unambiguous, concrete (non-template,
+- **(b) Injected-class-names (`[class.pre]/2`) and class-scope boundaries
+  (`[basic.lookup.unqual]`, `[class.mfct]`, `[class.static.data]`):** A base's
+  (or enclosing class's) injected-class-name is found by
+  `[class.member.lookup]`. Positive injected-class-name resolution applies
+  **only** when the queried location `at` is proven to lie inside that class's
+  scope: either physically inside the class's `{ ... }` body (`extent.body.lo <
+  at < extent.body.hi` in file-backed translation-unit order), or (on the
+  semantic context chain) strictly after the qualified declarator-id of an
+  out-of-line member or nested tag of that class (`e.name.hi < at < e.full.hi`,
+  bounded by `e.own.hi` when present, with file-backed extents). Positions
+  outside class scope — such as decl-specifiers, return types, static-member
+  types, or template-heads appearing before an out-of-line member's
+  declarator-id (`Base User::f()`, `Base User::s{}`, `template<class T = Base>
+  void User::g()`, `User User::make()`) — fail closed with
+  `NsViewError::Unanswerable(class)` rather than resolving via the class's
+  injected-class-name. When `at` is proven inside class scope and class member
+  lookup finds solely an unambiguous, concrete (non-template,
   non-specialization, non-dependent) injected-class-name that is accessible
   from the naming class along at least one base path (step 0 may have any
   access; every subsequent step must be effectively `public` or `protected`,

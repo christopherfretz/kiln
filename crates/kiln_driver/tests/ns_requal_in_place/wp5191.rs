@@ -63,6 +63,21 @@ fn syms(fe: &FrontEnd<'_, '_>, names: &[&str]) -> Vec<Symbol> {
     names.iter().map(|n| fe.ast.symbols().intern(n)).collect()
 }
 
+fn find_ool_decl(fe: &FrontEnd<'_, '_>, kind: DeclKind, name: &str) -> DeclId {
+    let sym = fe.ast.symbols().intern(name);
+    let dname = DeclName::ident(sym);
+    fe.ast
+        .decls
+        .ids()
+        .find(|&d| {
+            let r = fe.ast.decls.get(d);
+            r.kind() == kind
+                && r.name() == dname
+                && fe.ast.decl_extents.rows_of(d).any(|e| e.qual.is_valid())
+        })
+        .unwrap_or_else(|| panic!("missing out-of-line {kind:?} {name}"))
+}
+
 fn find_decl(fe: &FrontEnd<'_, '_>, kind: DeclKind, name: &str) -> DeclId {
     let sym = fe.ast.symbols().intern(name);
     let dname = DeclName::ident(sym);
@@ -1176,5 +1191,427 @@ fn virtual_diamond_and_repeated_non_virtual_bases() {
         clang(&sources, compat, DIAMOND_EDITED_OK, None);
         clang(&sources, compat, DIAMOND_SHADOW_BAD, Some("error"));
         clang(&sources, compat, REPEATED_AMBIG_BAD, Some("ambiguous"));
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Out-of-line decl-specifiers and template-heads before declarator-id are
+// OUTSIDE class scope and must fail closed instead of resolving via
+// injected-class-name ([basic.lookup.unqual], [class.mfct],
+// [class.static.data]).
+// ---------------------------------------------------------------------------
+
+const OOL_CF_MAIN: &str = "\
+struct Base { int b = 0; };
+namespace other { struct Base { int o = 0; }; }
+namespace legacy {
+struct User : ::Base { Base f() const; };
+Base User::f() const { return {}; }
+}
+int main() { return legacy::User{}.f().b; }
+";
+
+const OOL_CF_EDITED_BAD: &str = "\
+struct Base { int b = 0; };
+namespace legacy {
+struct Base { int o = 0; };
+struct User : ::Base { Base f() const; };
+Base User::f() const { return {}; }
+}
+int main() { return legacy::User{}.f().b; }
+";
+
+#[test]
+fn out_of_line_return_type_counterfactual_refuses_injected() {
+    let sources = Sources::new("", OOL_CF_MAIN);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let main_base = fe.sm.loc(fe.main_file.unwrap(), 0);
+            let legacy_ns = fe.ast.primary_context(find_decl(fe, DeclKind::Namespace, "legacy"));
+            let other_ns = fe.ast.primary_context(find_decl(fe, DeclKind::Namespace, "other"));
+            let base_name = DeclName::ident(fe.ast.symbols().intern("Base"));
+            let other_base = fe
+                .ast
+                .lookup_ns_qualified(other_ns, base_name, LookupKind::Ordinary)
+                .single()
+                .unwrap();
+            let user = find_decl(fe, DeclKind::CXXRecord, "User");
+            let ool_f = find_ool_decl(fe, DeclKind::CXXMethod, "f");
+            let at_ret = loc_in(main_base, OOL_CF_MAIN, "Base User::f() const", 0);
+
+            let add = [(NsRef::Real(legacy_ns), other_base)];
+            let remove = [(NsRef::Real(other_ns), other_base)];
+            let cf = NsCounterfactual { add: &add, remove: &remove, ..Default::default() };
+            let cf_lookup = NamespaceLookupAt::new(fe.ast, fe.sm, &cf).unwrap();
+            let plain = NamespaceLookupAt::new(fe.ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+
+            for (label, lk) in [("counterfactual", &cf_lookup), ("plain", &plain)] {
+                assert_eq!(
+                    lk.lookup(at_ret, ool_f, &[], false, base_name, LookupKind::Ordinary),
+                    Err(NsViewError::Unanswerable(user)),
+                    "{compat}, {label}: leading `Base` before `User::f` is outside class scope"
+                );
+            }
+        });
+        clang(&sources, compat, OOL_CF_EDITED_BAD, Some("return type"));
+    }
+}
+
+const OOL_SPLIT_HEADER: &str = "#pragma once\n\
+namespace legacy {\n\
+struct Base { int b = 0; };\n\
+struct User : Base {\n\
+  static Base s;\n\
+  Base f() const;\n\
+  void g(Base);\n\
+  auto h() -> Base;\n\
+};\n\
+Base User::s = Base{};\n\
+Base User::f() const { return {}; }\n\
+void User::g(Base) {}\n\
+auto User::h() -> Base { return {}; }\n\
+}\n";
+
+const OOL_SPLIT_EDITED_OK: &str = "\
+namespace acme {
+struct Base { int b = 0; };
+}
+namespace legacy {
+struct User : acme::Base {
+  static Base s;
+  Base f() const;
+  void g(Base);
+  auto h() -> Base;
+};
+acme::Base User::s = Base{};
+acme::Base User::f() const { return {}; }
+void User::g(Base) {}
+auto User::h() -> Base { return {}; }
+}
+int main() {
+  legacy::User u;
+  u.g(legacy::User::s);
+  return u.f().b + u.h().b;
+}
+";
+
+const OOL_SPLIT_UNQUAL_RET_BAD: &str = "\
+namespace acme { struct Base { int b = 0; }; }
+namespace legacy {
+struct User : acme::Base { Base f() const; };
+Base User::f() const { return {}; }
+}
+int main() { return 0; }
+";
+
+const OOL_SPLIT_UNQUAL_STATIC_BAD: &str = "\
+namespace acme { struct Base { int b = 0; }; }
+namespace legacy {
+struct User : acme::Base { static Base s; };
+Base User::s = Base{};
+}
+int main() { return 0; }
+";
+
+#[test]
+fn out_of_line_split_before_vs_after_declarator_id() {
+    let sources = Sources::new(OOL_SPLIT_HEADER, EMPTY_MAIN);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let hdr = header_base(fe, "lookup.h", "legacy");
+            let plain = NamespaceLookupAt::new(fe.ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+            let split =
+                split_lookup_at(fe, hdr, OOL_SPLIT_HEADER, "lookup.h", "struct User : Base");
+            let base_name = DeclName::ident(fe.ast.symbols().intern("Base"));
+            let base = fe.ast.first(find_decl(fe, DeclKind::CXXRecord, "Base"));
+            let user = find_decl(fe, DeclKind::CXXRecord, "User");
+            let ool_s = find_ool_decl(fe, DeclKind::Var, "s");
+            let ool_f = find_ool_decl(fe, DeclKind::CXXMethod, "f");
+            let ool_g = find_ool_decl(fe, DeclKind::CXXMethod, "g");
+            let ool_h = find_ool_decl(fe, DeclKind::CXXMethod, "h");
+
+            let at_ret = loc_in(hdr, OOL_SPLIT_HEADER, "Base User::f() const", 0);
+            let at_static_ty = loc_in(hdr, OOL_SPLIT_HEADER, "Base User::s = Base{};", 0);
+            let at_static_init = loc_in(hdr, OOL_SPLIT_HEADER, "= Base{};", 2);
+            let at_param = loc_in(hdr, OOL_SPLIT_HEADER, "void User::g(Base)", 13);
+            let at_trailing = loc_in(hdr, OOL_SPLIT_HEADER, "auto User::h() -> Base", 18);
+
+            for (view_label, lk) in [("plain", &plain), ("split", &split)] {
+                for (label, at, encl) in [
+                    ("out-of-line return type", at_ret, ool_f),
+                    ("out-of-line static member type", at_static_ty, ool_s),
+                ] {
+                    assert_eq!(
+                        lk.lookup(at, encl, &[], false, base_name, LookupKind::Ordinary),
+                        Err(NsViewError::Unanswerable(user)),
+                        "{compat}, {view_label}, {label} must refuse"
+                    );
+                }
+                for (label, at, encl) in [
+                    ("out-of-line parameter", at_param, ool_g),
+                    ("out-of-line trailing return", at_trailing, ool_h),
+                    ("out-of-line static initializer", at_static_init, ool_s),
+                ] {
+                    let res = lk
+                        .lookup(at, encl, &[], false, base_name, LookupKind::Ordinary)
+                        .unwrap_or_else(|e| panic!("{compat}, {view_label}, {label}: {e:?}"))
+                        .expect("found");
+                    assert_eq!(
+                        res.found.single().map(|d| fe.ast.first(d)),
+                        Some(base),
+                        "{compat}, {view_label}, {label} must resolve to injected Base"
+                    );
+                }
+            }
+        });
+        clang(&sources, compat, OOL_SPLIT_EDITED_OK, None);
+        clang(&sources, compat, OOL_SPLIT_UNQUAL_RET_BAD, Some("error"));
+        clang(&sources, compat, OOL_SPLIT_UNQUAL_STATIC_BAD, Some("error"));
+    }
+}
+
+const OOL_TMPL_AND_NESTED_HEADER: &str = "#pragma once\n\
+namespace legacy {\n\
+struct Base { int b = 0; };\n\
+struct User : Base {\n\
+  template<class T> void tmpl();\n\
+  template<Base* P> void nttp();\n\
+};\n\
+template<class T = Base> void User::tmpl() {}\n\
+template<Base* P> void User::nttp() {}\n\
+template<class T> struct TUser : Base {\n\
+  Base f() const;\n\
+};\n\
+template<class T> Base TUser<T>::f() const { return {}; }\n\
+struct Outer : Base {\n\
+  struct Inner { Base f() const; };\n\
+};\n\
+Base Outer::Inner::f() const { return {}; }\n\
+}\n";
+
+#[test]
+fn out_of_line_template_head_and_nested_class_before_declarator_id() {
+    let sources = Sources::new(OOL_TMPL_AND_NESTED_HEADER, EMPTY_MAIN);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let hdr = header_base(fe, "lookup.h", "legacy");
+            let plain = NamespaceLookupAt::new(fe.ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+            let base_name = DeclName::ident(fe.ast.symbols().intern("Base"));
+            let base = fe.ast.first(find_decl(fe, DeclKind::CXXRecord, "Base"));
+            let user = find_decl(fe, DeclKind::CXXRecord, "User");
+            let outer = find_decl(fe, DeclKind::CXXRecord, "Outer");
+            let tuser = find_decl(fe, DeclKind::CXXRecord, "TUser");
+
+            let ool_tmpl = find_ool_decl(fe, DeclKind::CXXMethod, "tmpl");
+            let ool_nttp = find_ool_decl(fe, DeclKind::CXXMethod, "nttp");
+            let at_tmpl = loc_in(hdr, OOL_TMPL_AND_NESTED_HEADER, "class T = Base>", 10);
+            let at_nttp =
+                loc_in(hdr, OOL_TMPL_AND_NESTED_HEADER, "template<Base* P> void User::nttp()", 9);
+            assert_eq!(
+                plain.lookup(at_tmpl, ool_tmpl, &[], false, base_name, LookupKind::Ordinary),
+                Err(NsViewError::Unanswerable(user)),
+                "{compat}: default template argument before `User::tmpl` must refuse"
+            );
+            assert_eq!(
+                plain.lookup(at_nttp, ool_nttp, &[], false, base_name, LookupKind::Ordinary),
+                Err(NsViewError::Unanswerable(user)),
+                "{compat}: non-type template parameter before `User::nttp` must refuse"
+            );
+
+            let f_name = DeclName::ident(fe.ast.symbols().intern("f"));
+            let ool_tf = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let r = fe.ast.decls.get(d);
+                    r.kind() == DeclKind::CXXMethod
+                        && r.name() == f_name
+                        && r.ctx().map(|c| fe.ast.first(c)) == Some(fe.ast.first(tuser))
+                        && fe.ast.decl_extents.rows_of(d).any(|e| e.qual.is_valid())
+                })
+                .unwrap();
+            let at_tf =
+                loc_in(hdr, OOL_TMPL_AND_NESTED_HEADER, "template<class T> Base TUser<T>::f()", 18);
+            assert_eq!(
+                plain.lookup(at_tf, ool_tf, &[], false, base_name, LookupKind::Ordinary),
+                Err(NsViewError::Unanswerable(tuser)),
+                "{compat}: leading `Base` before `TUser<T>::f` must refuse"
+            );
+
+            let inner = find_decl(fe, DeclKind::CXXRecord, "Inner");
+            let ool_inner_f = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let r = fe.ast.decls.get(d);
+                    r.kind() == DeclKind::CXXMethod
+                        && r.name() == f_name
+                        && r.ctx().map(|c| fe.ast.first(c)) == Some(fe.ast.first(inner))
+                        && fe.ast.decl_extents.rows_of(d).any(|e| e.qual.is_valid())
+                })
+                .unwrap();
+            let at_inner_ret =
+                loc_in(hdr, OOL_TMPL_AND_NESTED_HEADER, "Base Outer::Inner::f() const", 0);
+            let at_inner_body = loc_in(
+                hdr,
+                OOL_TMPL_AND_NESTED_HEADER,
+                "Base Outer::Inner::f() const { return {}; }",
+                31,
+            );
+            assert_eq!(
+                plain.lookup(
+                    at_inner_ret,
+                    ool_inner_f,
+                    &[],
+                    false,
+                    base_name,
+                    LookupKind::Ordinary
+                ),
+                Err(NsViewError::Unanswerable(outer)),
+                "{compat}: leading `Base` before `Outer::Inner::f` is outside `Outer` scope"
+            );
+            let body_res = plain
+                .lookup(at_inner_body, ool_inner_f, &[], false, base_name, LookupKind::Ordinary)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                body_res.found.single().map(|d| fe.ast.first(d)),
+                Some(base),
+                "{compat}: body of `Outer::Inner::f` is inside `Outer` scope"
+            );
+        });
+    }
+}
+
+const OOL_OWN_NAME_MAIN: &str = "\
+namespace legacy {
+namespace inner {
+struct User {
+  int v = 0;
+  User make() const;
+};
+User User::make() const { User r; return r; }
+}
+struct Outer {
+  struct Nested {
+    int v = 0;
+    Nested make() const;
+  };
+};
+Outer::Nested Outer::Nested::make() const { Nested r; return r; }
+}
+int main() {
+  return legacy::inner::User{}.make().v + legacy::Outer::Nested{}.make().v;
+}
+";
+
+const OOL_OWN_NAME_BAD: &str = "\
+namespace legacy {
+struct Outer {
+  struct Nested {
+    int v = 0;
+    Nested make() const;
+  };
+};
+Nested Outer::Nested::make() const { Nested r; return r; }
+}
+int main() { return 0; }
+";
+
+#[test]
+fn out_of_line_own_class_name_before_declarator_id_refuses() {
+    let sources = Sources::new("", OOL_OWN_NAME_MAIN);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let main_base = fe.sm.loc(fe.main_file.unwrap(), 0);
+            let plain = NamespaceLookupAt::new(fe.ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+
+            let user = find_decl(fe, DeclKind::CXXRecord, "User");
+            let user_name = DeclName::ident(fe.ast.symbols().intern("User"));
+            let make_name = DeclName::ident(fe.ast.symbols().intern("make"));
+            let ool_user_make = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let r = fe.ast.decls.get(d);
+                    r.kind() == DeclKind::CXXMethod
+                        && r.name() == make_name
+                        && r.ctx().map(|c| fe.ast.first(c)) == Some(fe.ast.first(user))
+                        && fe.ast.decl_extents.rows_of(d).any(|e| e.qual.is_valid())
+                })
+                .unwrap();
+            let at_user_ret = loc_in(main_base, OOL_OWN_NAME_MAIN, "User User::make() const", 0);
+            let at_user_body = loc_in(main_base, OOL_OWN_NAME_MAIN, "User r; return r;", 0);
+            assert_eq!(
+                plain.lookup(
+                    at_user_ret,
+                    ool_user_make,
+                    &[],
+                    false,
+                    user_name,
+                    LookupKind::Ordinary
+                ),
+                Err(NsViewError::Unanswerable(user)),
+                "{compat}: leading `User` before `User::make` must not resolve via class scope"
+            );
+            let user_body_res = plain
+                .lookup(at_user_body, ool_user_make, &[], false, user_name, LookupKind::Ordinary)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                user_body_res.found.single().map(|d| fe.ast.first(d)),
+                Some(fe.ast.first(user))
+            );
+
+            let nested = find_decl(fe, DeclKind::CXXRecord, "Nested");
+            let nested_name = DeclName::ident(fe.ast.symbols().intern("Nested"));
+            let ool_nested_make = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let r = fe.ast.decls.get(d);
+                    r.kind() == DeclKind::CXXMethod
+                        && r.name() == make_name
+                        && r.ctx().map(|c| fe.ast.first(c)) == Some(fe.ast.first(nested))
+                        && fe.ast.decl_extents.rows_of(d).any(|e| e.qual.is_valid())
+                })
+                .unwrap();
+            let at_nested_ret =
+                loc_in(main_base, OOL_OWN_NAME_MAIN, "Outer::Nested Outer::Nested::make()", 0);
+            let at_nested_body = loc_in(main_base, OOL_OWN_NAME_MAIN, "Nested r; return r;", 0);
+            assert_eq!(
+                plain.lookup(
+                    at_nested_ret,
+                    ool_nested_make,
+                    &[],
+                    false,
+                    nested_name,
+                    LookupKind::Ordinary,
+                ),
+                Err(NsViewError::Unanswerable(nested)),
+                "{compat}: leading return type before `Outer::Nested::make` is outside class scope"
+            );
+            let nested_body_res = plain
+                .lookup(
+                    at_nested_body,
+                    ool_nested_make,
+                    &[],
+                    false,
+                    nested_name,
+                    LookupKind::Ordinary,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                nested_body_res.found.single().map(|d| fe.ast.first(d)),
+                Some(fe.ast.first(nested))
+            );
+        });
+        clang(&sources, compat, OOL_OWN_NAME_MAIN, None);
+        clang(&sources, compat, OOL_OWN_NAME_BAD, Some("unknown type name"));
     }
 }

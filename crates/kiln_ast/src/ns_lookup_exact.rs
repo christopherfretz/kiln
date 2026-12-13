@@ -2014,12 +2014,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut injected: Option<(DeclId, DeclId)> = None;
         for lexical in [true, false] {
             let mut visited = HashSet::new();
+            let mut chain = Vec::new();
             let mut cur = enclosing;
             for _ in 0..CHAIN_BOUND {
                 if !visited.insert(cur) {
                     break;
                 }
-                match self.local_scope_check(cur, at, name, kind) {
+                match self.local_scope_check(cur, at, name, kind, &chain, !lexical) {
                     ScopeCheck::Clear => {}
                     ScopeCheck::Blocked => return Err(NsViewError::Unanswerable(cur)),
                     ScopeCheck::Injected(inj) => {
@@ -2033,6 +2034,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                         break;
                     }
                 }
+                chain.push(cur);
                 if matches!(
                     ast.decls.get(cur).kind(),
                     DeclKind::Namespace | DeclKind::TranslationUnit
@@ -2057,6 +2059,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         at: Loc,
         name: DeclName,
         kind: LookupKind,
+        chain: &[DeclId],
+        is_semantic: bool,
     ) -> ScopeCheck {
         let view = &self.view;
         let ast = view.ast;
@@ -2131,6 +2135,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             if res.all_injected
                 && res.decls.len() == 1
                 && let Some(&inj) = res.decls.first()
+                && in_class_scope_at(ast, exact.sm, def, at, chain, is_semantic)
                 && ast.described_template(inj).is_none()
                 && ast.spec_info(inj).is_none()
                 && !ast.decls.get(inj).has(DeclFlags::DEPENDENT_CTX)
@@ -3142,6 +3147,82 @@ fn before_class_body(ast: &Ast, sm: &SourceManager, class: DeclId, at: Loc) -> b
     }
     let body_lo = sm.expansion_loc(extent.body.lo);
     body_lo.is_file() && is_before_in_tu(sm, at, body_lo)
+}
+
+/// True when `at` is proven to lie inside `def`'s class scope
+/// (`[basic.scope.class]`, `[basic.lookup.unqual]`, `[class.mfct]`,
+/// `[class.static.data]`): either physically inside `def`'s `{ ... }` body, or
+/// (on the semantic context chain) strictly after the qualified declarator-id
+/// of an out-of-line member or nested tag of `def` (and still within that
+/// declaration's extent). Fails closed when extents are missing or macro-based.
+fn in_class_scope_at(
+    ast: &Ast,
+    sm: &SourceManager,
+    def: DeclId,
+    at: Loc,
+    chain: &[DeclId],
+    is_semantic: bool,
+) -> bool {
+    if !at.is_file() {
+        return false;
+    }
+    if in_class_body(ast, sm, def, at) {
+        return true;
+    }
+    is_semantic && chain.iter().any(|&member| after_ool_member_declarator_id(ast, sm, member, at))
+}
+
+fn in_class_body(ast: &Ast, sm: &SourceManager, def: DeclId, at: Loc) -> bool {
+    let Some(extent) = ast.decl_extent(def) else {
+        return false;
+    };
+    extent.body.is_valid()
+        && extent.body.lo.is_file()
+        && extent.body.hi.is_file()
+        && is_before_in_tu(sm, extent.body.lo, at)
+        && is_before_in_tu(sm, at, extent.body.hi)
+}
+
+fn after_ool_member_declarator_id(ast: &Ast, sm: &SourceManager, member: DeclId, at: Loc) -> bool {
+    if is_friend_decl(ast, member) {
+        return false;
+    }
+    let kind = ast.decls.get(member).kind();
+    if !(kind.is_function()
+        || matches!(
+            kind,
+            DeclKind::FunctionTemplate
+                | DeclKind::Var
+                | DeclKind::VarTemplate
+                | DeclKind::VarTemplateSpecialization
+                | DeclKind::VarTemplatePartialSpecialization
+                | DeclKind::CXXRecord
+                | DeclKind::ClassTemplate
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::Enum
+        ))
+    {
+        return false;
+    }
+    ast.decl_extents.rows_of(member).any(|e| {
+        if !e.qual.is_valid()
+            || !e.name.is_valid()
+            || !e.full.is_valid()
+            || !e.name.hi.is_file()
+            || !e.full.hi.is_file()
+        {
+            return false;
+        }
+        if !is_before_in_tu(sm, e.name.hi, at) || !is_before_in_tu(sm, at, e.full.hi) {
+            return false;
+        }
+        if e.own.is_valid() && e.own.hi.is_file() {
+            at == e.own.hi || is_before_in_tu(sm, at, e.own.hi)
+        } else {
+            true
+        }
+    })
 }
 
 /// True when an injected-class-name reached from `naming` along `path` is
