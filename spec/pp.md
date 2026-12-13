@@ -1497,15 +1497,23 @@ cached conditional index, and `PpRecord::entered_inclusions_in(sm, span)`
 returns entered inclusions whose directive expansion location lies in
 `span`.
 
-When a skipped arm `#define`s a macro with a scope-affecting replacement
-list, or `#undef`s / redefines any macro, or a live conditional arm
-`#define`s a scope-affecting macro or `#undef`s / replaces a previously
-scope-affecting macro (outside an include guard), subsequent live macro
-expansions (empty or non-empty) or unexpanded mentions of such macros are
-recorded as `ScopeMacroHazard { use_loc, chain, arm }`
+When any macro expanded live (empty or non-empty)—or any unexpanded live
+identifier matching an object-like skipped scope-affecting `#define`—has a
+scope-changing expansion (unbalanced braces, unclosed `namespace` or
+`extern "..."` head, `##`, or transitive reference to a scope-hazardous macro,
+in either its live definition or any skipped `#define` of that name, or
+overwriting/undefining a previously scope-hazardous definition) and **any**
+`#define`, `#undef`, or `#pragma pop_macro` of that name anywhere earlier in
+the translation unit (live or skipped, in any file or PCH/`-include` prefix)
+occurred inside a non-guard conditional anywhere on the active include stack,
+the preprocessor records `ScopeMacroHazard { use_loc, chain, arm }`
 (`PpRecord::scope_macro_hazards()`, `PpRecord::first_scope_macro_hazard_in(span)`).
-`PpRecord::prefix_main_files()` preserves prior main files replaced by
-`Preprocessor::enter_next_main_file`.
+A macro defined only unconditionally—at file scope or strictly inside a
+confirmed include guard (`is_guard()`) with no enclosing non-guard conditional
+on the include stack—does not emit a hazard; any tentative hazard recorded
+inside a candidate include guard before EOF is pruned when `set_guard` confirms
+the guard. `PpRecord::prefix_main_files()` preserves prior main files replaced
+by `Preprocessor::enter_next_main_file`.
 
 Non-neutral rows (`cond_scope_non_neutral`), conditional scope-macro
 alterations (`cond_scope_macros`), live scope-macro hazards

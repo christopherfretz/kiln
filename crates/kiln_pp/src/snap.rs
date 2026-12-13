@@ -95,7 +95,7 @@ macro_rules! pp_fields {
                 dir_end, rec_dir_start, fp_eval_pragma, name_gate, rec_cur, rec_builtin,
                 rec_pragma, rec_scratch_depth, rec_inc, rec_inc_exp0, rec_import_at, rec_hu,
                 pending_dir_obs, pending_dir_digest_override],
-            scratch: [pool, arg_pool, paste_buf, scope_scan_interner, macro_exp_count,
+            scratch: [pool, arg_pool, paste_buf, scope_tracker, macro_exp_count,
                 timestamp_expansions, observed_directives, observed_macro_events,
                 observed_macro_uses, observed_builtin_uses, directive_sites, macro_history],
             rebuilt: [syms, dirs, date_time, time_zone, module_lines],
@@ -210,6 +210,7 @@ impl Preprocessor<'_, '_> {
                 r.set_guard(f.mi.the_cond);
             }
         }
+        self.flush_cond_scope_macros();
         Ok(())
     }
 
@@ -413,7 +414,7 @@ impl Preprocessor<'_, '_> {
             observed_macro_uses: _,
             observed_builtin_uses: _,
             paste_buf: _,
-            scope_scan_interner: _,
+            scope_tracker: _,
             in_directive: _,
             dir_eod: _,
             quiet_lex: _,

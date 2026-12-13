@@ -1749,3 +1749,209 @@ void tail_decl();
         );
     }
 }
+
+/// Unified conditional scope-macro rule:
+/// - a guarded header base definition overridden under a later `#ifdef` must
+///   refuse in both configurations;
+/// - nested `#ifdef A` / `#ifdef B` overrides must refuse in both `-DB` and
+///   `-UB`;
+/// - redefinition in a header (guarded or unguarded) included inside `#ifdef`
+///   must walk the whole include stack and refuse in both configurations;
+/// - unclosed `namespace` head macros defined conditionally must refuse;
+/// - unconditional definitions and purely include-guarded definitions without
+///   any enclosing non-guard conditional must still certify.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn scope_macro_overrides_and_include_stack_conditionals() {
+    let dir = scratch::scratch("wp5217-scope-override");
+    let run_both = |src: &str, extra: &[&str], label: &str, target: &str| {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(&dir, compat, extra, src, scope, |u| {
+                    let got = u.at(before(src, target));
+                    assert!(
+                        matches!(got, Err(R::ConditionalArmChangesScope { .. })),
+                        "{label} {extra:?} {compat} {scope:?}: expected ConditionalArmChangesScope, got {got:?}"
+                    );
+                });
+            }
+        }
+    };
+
+    // 1. Guarded header `cfgg.h` defines `BEGIN_V` / `END_V`; a later
+    //    `#ifdef ALT` overrides them. Must refuse under both `-UALT` and `-DALT`.
+    let cfgg_h = "\
+#ifndef CFGG_H
+#define CFGG_H
+#define BEGIN_V namespace v1 {
+#define END_V }
+#endif
+";
+    std::fs::write(dir.join("cfgg.h"), cfgg_h).unwrap();
+    let guarded_plus_override = "\
+#include \"cfgg.h\"
+#ifdef ALT
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V namespace v1 { namespace v2 {
+#define END_V }}
+#endif
+namespace legacy {
+void keep1();
+BEGIN_V
+void other();
+END_V
+}
+";
+    run_both(guarded_plus_override, &[], "guarded_override -UALT", "void other();");
+    run_both(guarded_plus_override, &["-DALT"], "guarded_override -DALT", "void other();");
+
+    // 2. Nested `#ifdef A` defines `BEGIN_V`, inner `#ifdef B` overrides it.
+    //    Must refuse under both `-DA -DB` and `-DA -UB`.
+    let nested_override = "\
+#ifdef A
+#define BEGIN_V namespace a {
+#define END_V }
+#ifdef B
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V namespace b {
+#define END_V }
+#endif
+namespace legacy {
+void keep1();
+BEGIN_V
+void other();
+END_V
+}
+#endif
+";
+    run_both(nested_override, &["-DA", "-DB"], "nested_override -DA -DB", "void other();");
+    run_both(nested_override, &["-DA", "-UB"], "nested_override -DA -UB", "void other();");
+
+    // 3. Included redefinition header inside `#ifdef ALT` — both unguarded and
+    //    wrapped in its own `#ifndef` include guard.
+    let alt_redef_unguarded = "\
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V namespace v2 {
+#define END_V }
+";
+    let alt_redef_guarded = "\
+#ifndef ALT_REDEF_H
+#define ALT_REDEF_H
+#undef BEGIN_V
+#undef END_V
+#define BEGIN_V namespace v2 {
+#define END_V }
+#endif
+";
+    std::fs::write(dir.join("alt_redef_unguarded.h"), alt_redef_unguarded).unwrap();
+    std::fs::write(dir.join("alt_redef_guarded.h"), alt_redef_guarded).unwrap();
+    for (label, hdr) in [
+        ("inc_stack_unguarded", "alt_redef_unguarded.h"),
+        ("inc_stack_guarded", "alt_redef_guarded.h"),
+    ] {
+        let src = format!(
+            "\
+#define BEGIN_V namespace v1 {{
+#define END_V }}
+#ifdef ALT
+#include \"{hdr}\"
+#endif
+namespace legacy {{
+void keep1();
+BEGIN_V
+void other();
+END_V
+}}
+"
+        );
+        run_both(&src, &["-DALT"], label, "void other();");
+        run_both(&src, &[], label, "void other();");
+    }
+
+    // 4. Conditional `namespace` head macro without braces in the replacement
+    //    list (`NS_HEAD { ... }`).
+    let ns_head_src = "\
+#ifdef ALT
+#define NS_HEAD namespace shifted
+#else
+#define NS_HEAD namespace other
+#endif
+NS_HEAD {
+void target();
+}
+";
+    run_both(ns_head_src, &[], "ns_head -UALT", "void target();");
+    run_both(ns_head_src, &["-DALT"], "ns_head -DALT", "void target();");
+
+    // 5. Positives: unconditional and purely include-guarded definitions MUST
+    //    certify (including expanding the macro inside the guarded header).
+    let uncond_src = "\
+#define BEGIN_V namespace v1 {
+#define END_V }
+namespace legacy {
+BEGIN_V
+void target();
+END_V
+}
+";
+    let guarded_only_src = "\
+#include \"cfgg.h\"
+namespace legacy {
+BEGIN_V
+void target();
+END_V
+}
+";
+    let cfgg_self_use = "\
+#ifndef CFGG_SELF_H
+#define CFGG_SELF_H
+#define BEGIN_S namespace s1 {
+#define END_S }
+BEGIN_S
+void in_hdr();
+END_S
+#endif
+";
+    std::fs::write(dir.join("cfgg_self.h"), cfgg_self_use).unwrap();
+    let guarded_self_use_main = "\
+#include \"cfgg_self.h\"
+namespace legacy {
+BEGIN_S
+void target();
+END_S
+}
+";
+    let neutral_decls_src = "\
+namespace legacy {
+#ifdef ALT
+void alt_decl();
+#else
+void base_decl();
+#endif
+void target();
+}
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(&dir, compat, &[], uncond_src, scope, |u| {
+                let p = u.at(before(uncond_src, "void target();")).unwrap();
+                assert_eq!(u.name(Some(p.opening)), Some("v1"));
+            });
+            with_front_end(&dir, compat, &[], guarded_only_src, scope, |u| {
+                let p = u.at(before(guarded_only_src, "void target();")).unwrap();
+                assert_eq!(u.name(Some(p.opening)), Some("v1"));
+            });
+            with_front_end(&dir, compat, &[], guarded_self_use_main, scope, |u| {
+                let p = u.at(before(guarded_self_use_main, "void target();")).unwrap();
+                assert_eq!(u.name(Some(p.opening)), Some("s1"));
+            });
+            with_front_end(&dir, compat, &[], neutral_decls_src, scope, |u| {
+                let p = u.at(before(neutral_decls_src, "void target();")).unwrap();
+                assert_eq!(u.name(Some(p.opening)), Some("legacy"));
+            });
+        }
+    }
+}

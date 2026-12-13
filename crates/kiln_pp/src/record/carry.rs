@@ -120,7 +120,7 @@ record_methods! {
         for (i, image) in self.images.iter().enumerate() {
             self.image_by_file.extend(image.files.iter().map(|&file| (file, i)));
         }
-        self.rebuild_scope_macro_index();
+        self.reset_scope_indexes();
     }
 
     /// The named causes match `RESTORED` (WP-5043), and the carried fate
@@ -428,6 +428,7 @@ impl Preprocessor<'_, '_> {
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
         self.record = Some(Box::new(rec));
+        self.rehydrate_cond_scope_macros();
         Ok(RecordCarry::Restored)
     }
 }

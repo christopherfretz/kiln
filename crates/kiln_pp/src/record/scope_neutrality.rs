@@ -14,7 +14,118 @@ use kiln_source::fx::FxHashMap;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use super::{CondIx, Conditional};
-use crate::macros::{MacroDef, MacroTable};
+use crate::macros::{MacroDef, MacroTable, SymMap};
+
+/// Fast read-only lookup for prior `SkippedScopeDef` entries (WP-5217).
+#[derive(Clone, Copy)]
+pub(crate) struct SkippedScopeLookup<'a> {
+    pub(crate) sym_bits: &'a [u64],
+    pub(crate) names: &'a FxHashMap<Box<str>, bool>,
+}
+
+impl SkippedScopeLookup<'_> {
+    #[inline]
+    pub(crate) fn has_sym(self, sym: Symbol) -> bool {
+        let idx = sym.index() as usize;
+        self.sym_bits.get(idx / 64).is_some_and(|&w| (w >> (idx % 64)) & 1 != 0)
+    }
+
+    #[inline]
+    pub(crate) fn has_uninterned(self, name: &str) -> bool {
+        !self.names.is_empty() && self.names.contains_key(name)
+    }
+}
+
+/// Fast single-pass body scan used by `do_define` to maintain the tiny set of
+/// live scope-hazardous macros (`live_hazardous_bits` / `live_hazardous_names`)
+/// without recursion or hash lookups (WP-5217). Also marks every referenced
+/// non-parameter identifier in `macro_body_ref_bits` for transitive propagation
+/// when a referenced macro later becomes hazardous.
+pub(crate) fn quick_def_is_scope_hazardous(
+    def: &MacroDef,
+    main_interner: &Interner,
+    live_hazardous_bits: &[u64],
+    skipped_scope_def_bits: &[u64],
+    macro_body_ref_bits: &mut Vec<u64>,
+) -> bool {
+    if def.builtin.is_some() || def.body.is_empty() {
+        return false;
+    }
+    let mut brace_depth = 0i32;
+    let mut min_depth = 0i32;
+    let mut hazardous = false;
+    let mut pending_scope_kw = false;
+    let mut after_extern = false;
+    let mut after_using = false;
+    for pt in &def.body {
+        match pt.kind() {
+            TokKind::Punct(Punct::LBrace) => {
+                brace_depth = brace_depth.saturating_add(1);
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::Punct(Punct::RBrace) => {
+                brace_depth = brace_depth.saturating_sub(1);
+                min_depth = min_depth.min(brace_depth);
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::Punct(Punct::Semi) => {
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::Punct(Punct::HashHash) => {
+                hazardous = true;
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
+                if after_extern {
+                    pending_scope_kw = true;
+                }
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::Identifier(id) if !def.params.contains(&id) => {
+                set_sym_bit(macro_body_ref_bits, id);
+                let idx = id.index() as usize;
+                let word = idx / 64;
+                let bit = 1u64 << (idx % 64);
+                if live_hazardous_bits.get(word).is_some_and(|&w| (w & bit) != 0)
+                    || skipped_scope_def_bits.get(word).is_some_and(|&w| (w & bit) != 0)
+                {
+                    hazardous = true;
+                }
+                let s = main_interner.as_str(id);
+                let b0 = s.as_bytes().first().copied().unwrap_or(0);
+                if b0 == b'n' && s == "namespace" && !after_using {
+                    pending_scope_kw = true;
+                }
+                after_extern = b0 == b'e' && s == "extern";
+                after_using = b0 == b'u' && s == "using";
+            }
+            _ => {
+                after_extern = false;
+                after_using = false;
+            }
+        }
+    }
+    hazardous || pending_scope_kw || brace_depth != 0 || min_depth < 0
+}
+
+/// Sets `sym`'s bit in `bits` (grows on demand).
+#[inline]
+pub(crate) fn set_sym_bit(bits: &mut Vec<u64>, sym: Symbol) {
+    let idx = sym.index() as usize;
+    let word = idx / 64;
+    if word >= bits.len() {
+        bits.resize(word + 1, 0);
+    }
+    bits[word] |= 1u64 << (idx % 64);
+}
 
 /// Whether an unread (skipped) conditional arm, or every unread arm of a
 /// conditional chain, leaves the enclosing namespace and linkage-specification
@@ -108,24 +219,24 @@ pub(crate) struct ScanResult {
 }
 
 #[derive(Default)]
-struct BranchState {
+pub(super) struct BranchState {
     depth: i32,
     min_depth: i32,
     first_close: Option<Span>,
     open_stack: Vec<Span>,
-    pending_scope_kw: Option<Span>,
-    unknown: bool,
+    pub(super) pending_scope_kw: Option<Span>,
+    pub(super) unknown: bool,
     nested_non_neutral: Option<ScopeNeutrality>,
 }
 
 impl BranchState {
-    fn on_lbrace(&mut self, span: Span) {
+    pub(super) fn on_lbrace(&mut self, span: Span) {
         let at = self.pending_scope_kw.take().unwrap_or(span);
         self.depth = self.depth.saturating_add(1);
         self.open_stack.push(at);
     }
 
-    fn on_rbrace(&mut self, span: Span) {
+    pub(super) fn on_rbrace(&mut self, span: Span) {
         self.pending_scope_kw = None;
         self.depth = self.depth.saturating_sub(1);
         if self.open_stack.pop().is_none() {
@@ -170,7 +281,7 @@ impl BranchState {
         }
     }
 
-    fn finalize(&self) -> ScopeNeutrality {
+    pub(super) fn finalize(&self) -> ScopeNeutrality {
         if self.unknown {
             return ScopeNeutrality::Unknown;
         }
@@ -203,10 +314,10 @@ impl BranchState {
     }
 }
 
-struct NestedCond {
-    current_arm: Option<CondIx>,
-    has_else: bool,
-    arms: Vec<ScopeNeutrality>,
+pub(super) struct NestedCond {
+    pub(super) current_arm: Option<CondIx>,
+    pub(super) has_else: bool,
+    pub(super) arms: Vec<ScopeNeutrality>,
 }
 
 /// Scans a completed top-level skipped conditional arm (`arm_ix`, opener
@@ -228,7 +339,10 @@ pub(crate) fn scan_skipped_arm(
     macros: &MacroTable,
     main_interner: &Interner,
     scratch: &Interner,
-    prior_skipped_scope_defs: &FxHashMap<Box<str>, (CondIx, CondIx, bool)>,
+    scratch_to_main: &mut Vec<u32>,
+    skipped: SkippedScopeLookup<'_>,
+    live_cache: &mut SymMap<bool>,
+    cached_dep_bits: &mut Vec<u64>,
 ) -> ScanResult {
     if lo >= hi {
         return ScanResult {
@@ -241,11 +355,12 @@ pub(crate) fn scan_skipped_arm(
     let mut lexer = Lexer::new_in_range(sm, scratch, file, lo..hi, base, lex_opts);
     lexer.set_start_of_line(true);
 
+    let main_len = u32::try_from(main_interner.len()).unwrap_or(u32::MAX);
     let mut branch_stack = vec![BranchState::default()];
     let mut cond_stack: Vec<NestedCond> = Vec::new();
     let mut arm_results: Vec<(CondIx, ScopeNeutrality)> = Vec::new();
     let mut dead_cursor = 0usize;
-    let mut macro_cache: FxHashMap<Symbol, bool> = FxHashMap::default();
+    let mut local_cache: SymMap<bool> = SymMap::default();
     let mut visiting: Vec<Symbol> = Vec::new();
     let mut local_hazardous: Vec<Box<str>> = Vec::new();
     let mut new_macros: Vec<CondScopeMacro> = Vec::new();
@@ -377,23 +492,30 @@ pub(crate) fn scan_skipped_arm(
                     consume_to_eod(&mut lexer, dir_tok.kind);
                 }
                 Some("define") => {
+                    let (cache, deps): (&mut SymMap<bool>, Option<&mut Vec<u64>>) =
+                        if local_hazardous.is_empty() {
+                            (live_cache, Some(&mut *cached_dep_bits))
+                        } else {
+                            (&mut local_cache, None)
+                        };
                     if let Some((macro_name, hazardous, function_like)) = scan_skipped_define(
                         &mut lexer,
                         scratch,
                         macros,
                         main_interner,
-                        prior_skipped_scope_defs,
+                        main_len,
+                        scratch_to_main,
+                        skipped,
                         &local_hazardous,
-                        &mut macro_cache,
+                        cache,
+                        deps,
                         &mut visiting,
                     ) {
                         let boxed: Box<str> = macro_name.into_boxed_str();
                         let kind = if hazardous {
-                            if !prior_skipped_scope_defs.contains_key(boxed.as_ref())
-                                && !contains_name(&local_hazardous, &boxed)
-                            {
+                            if !contains_name(&local_hazardous, &boxed) {
                                 local_hazardous.push(boxed.clone());
-                                macro_cache.clear();
+                                local_cache.clear();
                             }
                             CondScopeMacroKind::SkippedScopeDef
                         } else {
@@ -459,34 +581,47 @@ pub(crate) fn scan_skipped_arm(
                 prev_punct = None;
 
                 // Check whether this identifier is a scope-hazardous macro.
-                if prior_skipped_scope_defs.contains_key(name)
-                    || contains_name(&local_hazardous, name)
-                {
-                    branch.unknown = true;
-                } else if let Some(sym) = main_interner.get(name)
-                    && let Some(def) = macros.get(sym)
-                    && macro_is_scope_hazardous(
-                        sym,
-                        macros,
-                        main_interner,
-                        prior_skipped_scope_defs,
-                        &local_hazardous,
-                        &mut macro_cache,
-                        &mut visiting,
-                        0,
-                    )
-                {
-                    if def.function_like {
-                        let next = lexer.next();
-                        let invokes = next.kind == TokKind::Punct(Punct::LParen)
-                            || (next.kind == TokKind::Punct(Punct::Hash)
-                                && next.flags.contains(TokFlags::START_OF_LINE));
-                        if invokes {
-                            branch.unknown = true;
-                        }
-                        peeked = Some(next);
-                    } else {
+                if !branch.unknown {
+                    let main_sym =
+                        resolve_main_sym(id, name, main_interner, main_len, scratch_to_main);
+                    if skipped.has_uninterned(name)
+                        || main_sym.is_some_and(|s| skipped.has_sym(s))
+                        || contains_name(&local_hazardous, name)
+                    {
                         branch.unknown = true;
+                    } else if let Some(sym) = main_sym
+                        && let Some(def) = macros.get(sym)
+                    {
+                        let (cache, deps): (&mut SymMap<bool>, Option<&mut Vec<u64>>) =
+                            if local_hazardous.is_empty() {
+                                (live_cache, Some(&mut *cached_dep_bits))
+                            } else {
+                                (&mut local_cache, None)
+                            };
+                        if macro_is_scope_hazardous(
+                            sym,
+                            macros,
+                            main_interner,
+                            skipped,
+                            &local_hazardous,
+                            cache,
+                            deps,
+                            &mut visiting,
+                            0,
+                        ) {
+                            if def.function_like {
+                                let next = lexer.next();
+                                let invokes = next.kind == TokKind::Punct(Punct::LParen)
+                                    || (next.kind == TokKind::Punct(Punct::Hash)
+                                        && next.flags.contains(TokFlags::START_OF_LINE));
+                                if invokes {
+                                    branch.unknown = true;
+                                }
+                                peeked = Some(next);
+                            } else {
+                                branch.unknown = true;
+                            }
+                        }
                     }
                 }
             }
@@ -527,29 +662,32 @@ pub(crate) fn scan_skipped_arm(
 }
 
 /// Whether `def` itself can change enclosing namespace/linkage/brace scope
-/// when expanded live (unbalanced braces, `##`, or referencing a hazardous
-/// macro; WP-5217).
+/// when expanded live (unbalanced braces, unclosed `namespace` / `extern "..."`
+/// head, `##`, or referencing a hazardous macro; WP-5217).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn macro_def_is_scope_hazardous(
     def: &MacroDef,
     macros: &MacroTable,
     main_interner: &Interner,
-    prior_skipped_scope_defs: &FxHashMap<Box<str>, (CondIx, CondIx, bool)>,
-    cache: &mut FxHashMap<Symbol, bool>,
+    skipped: SkippedScopeLookup<'_>,
+    cache: &mut SymMap<bool>,
+    cached_dep_bits: Option<&mut Vec<u64>>,
     visiting: &mut Vec<Symbol>,
 ) -> bool {
     macro_def_is_scope_hazardous_inner(
         def,
         macros,
         main_interner,
-        prior_skipped_scope_defs,
+        skipped,
         &[],
         cache,
+        cached_dep_bits,
         visiting,
         0,
     )
 }
 
-fn fold_nested_cond(parent: &mut BranchState, nested: &NestedCond) {
+pub(super) fn fold_nested_cond(parent: &mut BranchState, nested: &NestedCond) {
     if nested.arms.is_empty() {
         return;
     }
@@ -595,18 +733,58 @@ fn consume_to_eod(lexer: &mut Lexer<'_>, last: TokKind) {
     }
 }
 
+/// Resolves a `scratch` symbol against `main_interner`, caching hits
+/// permanently and misses against `main_len` to avoid repeated mutex locks on
+/// `main_interner.map` inside skipped arms (WP-5217).
+const SCRATCH_MISS_BIT: u32 = 1 << 31;
+
+#[inline]
+fn resolve_main_sym(
+    scratch_sym: Symbol,
+    name: &str,
+    main_interner: &Interner,
+    main_len: u32,
+    scratch_to_main: &mut Vec<u32>,
+) -> Option<Symbol> {
+    let idx = scratch_sym.index() as usize;
+    if idx >= scratch_to_main.len() {
+        scratch_to_main.resize(idx + 1, u32::MAX);
+    }
+    let entry = scratch_to_main[idx];
+    if entry < SCRATCH_MISS_BIT {
+        return Some(Symbol::from_index(entry));
+    }
+    if main_len < SCRATCH_MISS_BIT && entry == (SCRATCH_MISS_BIT | main_len) {
+        return None;
+    }
+    if let Some(sym) = main_interner.get(name) {
+        if sym.index() < SCRATCH_MISS_BIT {
+            scratch_to_main[idx] = sym.index();
+        }
+        Some(sym)
+    } else {
+        if main_len < SCRATCH_MISS_BIT {
+            scratch_to_main[idx] = SCRATCH_MISS_BIT | main_len;
+        }
+        None
+    }
+}
+
 /// Scans a `#define` directive inside a skipped arm and returns
 /// `Some((name, is_scope_hazardous, function_like))` when the macro name is a
 /// valid identifier.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn scan_skipped_define(
     lexer: &mut Lexer<'_>,
     scratch: &Interner,
     macros: &MacroTable,
     main_interner: &Interner,
-    prior_skipped_scope_defs: &FxHashMap<Box<str>, (CondIx, CondIx, bool)>,
+    main_len: u32,
+    scratch_to_main: &mut Vec<u32>,
+    skipped: SkippedScopeLookup<'_>,
     local_hazardous: &[Box<str>],
-    cache: &mut FxHashMap<Symbol, bool>,
+    cache: &mut SymMap<bool>,
+    mut cached_dep_bits: Option<&mut Vec<u64>>,
     visiting: &mut Vec<Symbol>,
 ) -> Option<(String, bool, bool)> {
     let name_tok = lexer.next();
@@ -637,41 +815,88 @@ fn scan_skipped_define(
     let mut brace_depth = 0i32;
     let mut min_depth = 0i32;
     let mut hazardous = false;
+    let mut pending_scope_kw = false;
+    let mut after_extern = false;
+    let mut after_using = false;
     loop {
         match tok.kind {
             TokKind::Eod | TokKind::Eof => break,
-            TokKind::Punct(Punct::LBrace) => brace_depth = brace_depth.saturating_add(1),
+            TokKind::Punct(Punct::LBrace) => {
+                brace_depth = brace_depth.saturating_add(1);
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
+            }
             TokKind::Punct(Punct::RBrace) => {
                 brace_depth = brace_depth.saturating_sub(1);
                 min_depth = min_depth.min(brace_depth);
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
             }
-            TokKind::Punct(Punct::HashHash) => hazardous = true,
+            TokKind::Punct(Punct::Semi) => {
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::Punct(Punct::HashHash) => {
+                hazardous = true;
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
+                if after_extern {
+                    pending_scope_kw = true;
+                }
+                after_extern = false;
+                after_using = false;
+            }
             TokKind::Identifier(id) if !params.contains(&id) => {
                 let s = scratch.as_str(id);
-                if prior_skipped_scope_defs.contains_key(s) || contains_name(local_hazardous, s) {
-                    hazardous = true;
-                } else if let Some(sym) = main_interner.get(s)
-                    && macros.get(sym).is_some()
-                    && macro_is_scope_hazardous(
-                        sym,
-                        macros,
-                        main_interner,
-                        prior_skipped_scope_defs,
-                        local_hazardous,
-                        cache,
-                        visiting,
-                        0,
-                    )
-                {
-                    hazardous = true;
+                if s == "namespace" && !after_using {
+                    pending_scope_kw = true;
+                }
+                after_extern = s == "extern";
+                after_using = s == "using";
+                if !hazardous {
+                    let main_sym =
+                        resolve_main_sym(id, s, main_interner, main_len, scratch_to_main);
+                    if skipped.has_uninterned(s)
+                        || main_sym.is_some_and(|m| skipped.has_sym(m))
+                        || contains_name(local_hazardous, s)
+                    {
+                        hazardous = true;
+                    } else if let Some(sym) = main_sym
+                        && macros.get(sym).is_some()
+                        && macro_is_scope_hazardous(
+                            sym,
+                            macros,
+                            main_interner,
+                            skipped,
+                            local_hazardous,
+                            cache,
+                            cached_dep_bits.as_deref_mut(),
+                            visiting,
+                            0,
+                        )
+                    {
+                        hazardous = true;
+                    }
                 }
             }
-            _ => {}
+            _ => {
+                after_extern = false;
+                after_using = false;
+            }
         }
         tok = lexer.next();
     }
 
-    Some((macro_name, hazardous || brace_depth != 0 || min_depth < 0, function_like))
+    Some((
+        macro_name,
+        hazardous || pending_scope_kw || brace_depth != 0 || min_depth < 0,
+        function_like,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -679,9 +904,10 @@ fn macro_is_scope_hazardous(
     sym: Symbol,
     macros: &MacroTable,
     main_interner: &Interner,
-    prior_skipped_scope_defs: &FxHashMap<Box<str>, (CondIx, CondIx, bool)>,
+    skipped: SkippedScopeLookup<'_>,
     local_hazardous: &[Box<str>],
-    cache: &mut FxHashMap<Symbol, bool>,
+    cache: &mut SymMap<bool>,
+    cached_dep_bits: Option<&mut Vec<u64>>,
     visiting: &mut Vec<Symbol>,
     depth: u8,
 ) -> bool {
@@ -698,9 +924,10 @@ fn macro_is_scope_hazardous(
         def,
         macros,
         main_interner,
-        prior_skipped_scope_defs,
+        skipped,
         local_hazardous,
         cache,
+        cached_dep_bits,
         visiting,
         depth,
     );
@@ -717,9 +944,10 @@ fn macro_def_is_scope_hazardous_inner(
     def: &MacroDef,
     macros: &MacroTable,
     main_interner: &Interner,
-    prior_skipped_scope_defs: &FxHashMap<Box<str>, (CondIx, CondIx, bool)>,
+    skipped: SkippedScopeLookup<'_>,
     local_hazardous: &[Box<str>],
-    cache: &mut FxHashMap<Symbol, bool>,
+    cache: &mut SymMap<bool>,
+    mut cached_dep_bits: Option<&mut Vec<u64>>,
     visiting: &mut Vec<Symbol>,
     depth: u8,
 ) -> bool {
@@ -733,20 +961,53 @@ fn macro_def_is_scope_hazardous_inner(
     let mut brace_depth = 0i32;
     let mut min_depth = 0i32;
     let mut hazardous = false;
+    let mut pending_scope_kw = false;
+    let mut after_extern = false;
+    let mut after_using = false;
     for pt in &def.body {
         match pt.kind() {
-            TokKind::Punct(Punct::LBrace) => brace_depth = brace_depth.saturating_add(1),
+            TokKind::Punct(Punct::LBrace) => {
+                brace_depth = brace_depth.saturating_add(1);
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
+            }
             TokKind::Punct(Punct::RBrace) => {
                 brace_depth = brace_depth.saturating_sub(1);
                 min_depth = min_depth.min(brace_depth);
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
+            }
+            TokKind::Punct(Punct::Semi) => {
+                pending_scope_kw = false;
+                after_extern = false;
+                after_using = false;
             }
             TokKind::Punct(Punct::HashHash) => {
                 hazardous = true;
                 break;
             }
+            TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
+                if after_extern {
+                    pending_scope_kw = true;
+                }
+                after_extern = false;
+                after_using = false;
+            }
             TokKind::Identifier(id) if !def.params.contains(&id) => {
+                if let Some(deps) = cached_dep_bits.as_deref_mut() {
+                    set_sym_bit(deps, id);
+                }
                 let s = main_interner.as_str(id);
-                if prior_skipped_scope_defs.contains_key(s) || contains_name(local_hazardous, s) {
+                if s == "namespace" && !after_using {
+                    pending_scope_kw = true;
+                }
+                after_extern = s == "extern";
+                after_using = s == "using";
+                if skipped.has_sym(id)
+                    || (!local_hazardous.is_empty() && contains_name(local_hazardous, s))
+                {
                     hazardous = true;
                     break;
                 }
@@ -758,9 +1019,10 @@ fn macro_def_is_scope_hazardous_inner(
                         id,
                         macros,
                         main_interner,
-                        prior_skipped_scope_defs,
+                        skipped,
                         local_hazardous,
                         cache,
+                        cached_dep_bits.as_deref_mut(),
                         visiting,
                         depth + 1,
                     )
@@ -769,11 +1031,14 @@ fn macro_def_is_scope_hazardous_inner(
                     break;
                 }
             }
-            _ => {}
+            _ => {
+                after_extern = false;
+                after_using = false;
+            }
         }
     }
     visiting.pop();
-    hazardous || brace_depth != 0 || min_depth < 0
+    hazardous || pending_scope_kw || brace_depth != 0 || min_depth < 0
 }
 
 fn drain_lex_error(lexer: &mut Lexer<'_>) -> bool {

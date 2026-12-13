@@ -150,27 +150,26 @@ pub(crate) fn placement_admissible_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    check_scope_neutrality_in_span(sm, pp, index, base, None, at, true)?;
+    check_scope_neutrality_in_span(sm, pp, index, base, at, true)?;
     Ok((Placement { opening, prev, next }, base))
 }
 
 /// Checks that every conditional chain and live scope-macro hazard reaching
-/// `at` within `[floor.unwrap_or(base), at)` (including transitively entered
-/// user `#include`s in that window, and—when `check_includers` is true—the
-/// includer chain up to the translation-unit root plus any PCH or `-include`
-/// prefixes) preserves the enclosing namespace and linkage-specification scope
-/// (spec/ast.md §4.3.1 step 7, WP-5217).
+/// `at` within `[base, at)` (including transitively entered user `#include`s
+/// in that window, and—when `check_includers` is true—the includer chain up
+/// to the translation-unit root plus any PCH or `-include` prefixes) preserves
+/// the enclosing namespace and linkage-specification scope (spec/ast.md
+/// §4.3.1 step 7, WP-5217).
 pub(crate) fn check_scope_neutrality_in_span(
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
     base: Loc,
-    floor: Option<Loc>,
     at: Loc,
     check_includers: bool,
 ) -> Result<(), PlacementReason> {
     let mut visited = kiln_source::fx::FxHashSet::default();
-    check_file_span(sm, pp, index, base, floor, at, &mut visited)?;
+    check_file_span(sm, pp, index, base, at, &mut visited)?;
     if !check_includers {
         return Ok(());
     }
@@ -188,7 +187,7 @@ pub(crate) fn check_scope_neutrality_in_span(
         if is_builtin {
             break;
         }
-        check_file_span(sm, pp, index, parent_base, None, hash, &mut visited)?;
+        check_file_span(sm, pp, index, parent_base, hash, &mut visited)?;
         cur_base = parent_base;
     }
     // Check prior main files replaced by `enter_next_main_file` (snapshot
@@ -200,7 +199,7 @@ pub(crate) fn check_scope_neutrality_in_span(
         if pbase == cur_base || sm.is_in_system_header(pbase) {
             continue;
         }
-        check_file_span(sm, pp, index, pbase, None, pbase.with_offset(len), &mut visited)?;
+        check_file_span(sm, pp, index, pbase, pbase.with_offset(len), &mut visited)?;
     }
     for inc in pp.incs() {
         if inc.kind != IncKind::CommandLine {
@@ -217,7 +216,7 @@ pub(crate) fn check_scope_neutrality_in_span(
             continue;
         }
         let Some(len) = sm.file_len(cmd_file) else { continue };
-        check_file_span(sm, pp, index, cmd_base, None, cmd_base.with_offset(len), &mut visited)?;
+        check_file_span(sm, pp, index, cmd_base, cmd_base.with_offset(len), &mut visited)?;
     }
     Ok(())
 }
@@ -227,22 +226,15 @@ fn check_file_span(
     pp: &PpRecord,
     index: &PlacementIndex,
     base: Loc,
-    floor: Option<Loc>,
     at: Loc,
-    visited: &mut kiln_source::fx::FxHashSet<(Loc, Loc, Loc)>,
+    visited: &mut kiln_source::fx::FxHashSet<(Loc, Loc)>,
 ) -> Result<(), PlacementReason> {
-    let lo = floor.unwrap_or(base).max(base);
-    if at <= lo || !visited.insert((base, lo, at)) {
+    if at <= base || !visited.insert((base, at)) {
         return Ok(());
     }
     let enclosing_openers: Vec<CondIx> =
         condition_stack(sm, pp, base, at).filter_map(|c| pp.cond(c).opener()).collect();
     for chain in pp.cond_openers_in(Span::new(base, at)) {
-        if let Some(fl) = floor
-            && chain_end_loc(pp, chain).is_some_and(|end| end <= fl)
-        {
-            continue;
-        }
         if let Some((arm, _)) = pp.first_non_neutral_arm(chain) {
             return Err(PlacementReason::ConditionalArmChangesScope { chain, arm });
         }
@@ -264,11 +256,11 @@ fn check_file_span(
         }
     }
     // Check live expansions / mentions of macros altered in conditional arms.
-    if let Some(h) = pp.first_scope_macro_hazard_in(Span::new(lo, at)) {
+    if let Some(h) = pp.first_scope_macro_hazard_in(Span::new(base, at)) {
         return Err(PlacementReason::ConditionalArmChangesScope { chain: h.chain, arm: h.arm });
     }
-    // Transitively check entered inclusions inside `[lo, at)`.
-    for (inc_loc, child_file, child_base) in pp.entered_inclusions_in(sm, Span::new(lo, at)) {
+    // Transitively check entered inclusions inside `[base, at)`.
+    for (inc_loc, child_file, child_base) in pp.entered_inclusions_in(sm, Span::new(base, at)) {
         // Standard/system headers included at translation-unit scope are
         // skipped here (their conditional scope-macro definitions still fire
         // if expanded in user code, and live scope leaks are already refused
@@ -277,20 +269,9 @@ fn check_file_span(
             continue;
         }
         let Some(len) = sm.file_len(child_file) else { continue };
-        check_file_span(sm, pp, index, child_base, None, child_base.with_offset(len), visited)?;
+        check_file_span(sm, pp, index, child_base, child_base.with_offset(len), visited)?;
     }
     Ok(())
-}
-
-fn chain_end_loc(pp: &PpRecord, chain: CondIx) -> Option<Loc> {
-    let mut cur = Some(chain);
-    let mut last = chain;
-    while let Some(c) = cur {
-        last = c;
-        cur = pp.cond(c).next();
-    }
-    let row = pp.cond(last);
-    (row.kind() == kiln_pp::CondKind::Endif).then_some(row.end)
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
