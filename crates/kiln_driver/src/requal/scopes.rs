@@ -340,13 +340,7 @@ pub(super) fn scope_set(
             Ok(ScopeSet::one(enclosing))
         };
     }
-    let nominated = || {
-        let target = frame.nominated.ok_or(R::NoEvidence)?;
-        if function_parameter_shadow(ast, frame.declarator, unrooted_leaders) {
-            return Err(R::QualifierUnstable);
-        }
-        Ok(if scope_reaches(ast, enclosing, target) { enclosing } else { target })
-    };
+    let nominated = || nominated_scope(session, frame, enclosing, unrooted_leaders);
     match frame.lookup_rule(ast, sm, at) {
         ScopeRule::Lexical => Ok(ScopeSet::one(lexical()?)),
         ScopeRule::Nominated => Ok(ScopeSet::one(nominated()?)),
@@ -356,6 +350,26 @@ pub(super) fn scope_set(
             Ok(ScopeSet { first, second: (second != first).then_some(second) })
         }
     }
+}
+
+fn nominated_scope(
+    session: &RequalSession<'_, '_>,
+    frame: Frame,
+    enclosing: DeclId,
+    unrooted_leaders: &[Option<Symbol>],
+) -> Result<DeclId, RequalReason> {
+    let ast = session.ast;
+    let target = frame.nominated.ok_or(RequalReason::NoEvidence)?;
+    if function_parameter_shadow(ast, frame.declarator, unrooted_leaders) {
+        return Err(RequalReason::QualifierUnstable);
+    }
+    Ok(if scope_reaches(ast, enclosing, target) {
+        enclosing
+    } else if session.opening_split && scope_reaches(ast, frame.declarator, target) {
+        frame.declarator
+    } else {
+        target
+    })
 }
 
 fn scope_reaches(ast: &Ast, mut context: DeclId, target: DeclId) -> bool {
