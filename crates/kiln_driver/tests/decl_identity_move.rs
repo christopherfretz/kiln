@@ -1,5 +1,6 @@
 //! Selective namespace correspondence ([basic.scope.scope], [namespace.def],
-//! [namespace.udecl], [temp.over.link], [temp.spec], [temp.friend]).
+//! [namespace.udecl], [temp.over.link], [dcl.spec.auto.general], [temp.spec],
+//! [temp.friend]).
 
 #![forbid(unsafe_code)]
 
@@ -11,6 +12,7 @@ use std::process::Command;
 
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -213,6 +215,51 @@ fn declared_return_placeholders_survive_definition_and_instantiation() {
             parse(&after, &named("x").replace(" x,", " a,").replace("(x)", "(a)"), compat, key);
         assert_eq!(first, renamed);
         assert_ne!(first, parse(&before, &named("y"), compat, key));
+    }
+}
+
+#[test]
+fn non_type_template_parameter_heads_keep_placeholder_identity() {
+    let dir = scratch("identity-nttp-placeholders");
+    let original = dir.join("original.cpp");
+    let redeclared = dir.join("redeclared.cpp");
+    let concepts = "template<class T> concept C = true; template<class T> concept D = true;";
+    let reversed = "template<class T> concept D = true; template<class T> concept C = true;";
+    let heads = [
+        // [temp.param] ignores top-level cv-qualification of the parameter type.
+        ("auto", "const auto", "int h();", "h"),
+        ("decltype(auto)", "decltype(auto)", "int h();", "h"),
+        ("C auto", "C auto", "int h();", "h"),
+        ("D auto", "D auto", "int h();", "h"),
+        ("auto...", "auto...", "int h();", "h"),
+        ("int", "int", "int h();", "h"),
+        ("auto", "auto", "struct K;", "K"),
+    ];
+    for compat in [19, 22] {
+        let mut distinct = Vec::new();
+        for (head, other_head, declaration, name) in heads {
+            let read = |fe: &FrontEnd<'_, '_>, count| {
+                let ast = fe.ast;
+                let decl = lookup(ast, lookup(ast, ast.tu, "legacy"), name);
+                let key = plain(fe, decl);
+                let redecls: Vec<_> = ast.redecls_of(decl).collect();
+                assert_eq!(redecls.len(), count, "{head} {name}");
+                for d in redecls {
+                    assert_eq!(plain(fe, d), key, "{head} {name}");
+                }
+                key
+            };
+            let first = format!("template<{head} N> {declaration}");
+            let renamed = format!("template<{other_head} Other> {declaration}");
+            let source = format!("{concepts}\nnamespace legacy {{ {first} }}");
+            let other = format!("{reversed}\nnamespace legacy {{ {renamed} }}");
+            let both = format!("{reversed}\nnamespace legacy {{ {renamed} {first} }}");
+            let key = parse(&original, &source, compat, |fe| read(fe, 1));
+            assert_eq!(key, parse(&redeclared, &other, compat, |fe| read(fe, 1)), "{head} {name}");
+            assert_eq!(key, parse(&redeclared, &both, compat, |fe| read(fe, 2)), "{head} {name}");
+            assert!(!distinct.contains(&key), "{head} {name}");
+            distinct.push(key);
+        }
     }
 }
 
@@ -757,6 +804,36 @@ legacy::C<int> instance;
                 DeclIdentityMove::new(ast, fe.sm, RENAME, &[spec], &[]).err(),
                 Some(DeclIdentityMoveError::SpecializationWithoutTemplate(ast.first(spec))),
             );
+        });
+    }
+}
+
+#[test]
+fn selecting_a_specialization_refuses_when_its_template_placement_is_too_deep() {
+    let dir = scratch("identity-split-specialization-depth");
+    let path = dir.join("test.cpp");
+    let names: Vec<_> = (0..46).map(|i| format!("n{i}")).collect();
+    let mut source = String::from("namespace legacy {\n");
+    for name in &names {
+        writeln!(source, "namespace {name} {{").unwrap();
+    }
+    source.push_str("template<class T> struct D {};\ntemplate<> struct D<int> {};\n");
+    source.push_str(&"}\n".repeat(names.len() + 1));
+    writeln!(source, "::legacy::{}::D<int> inst;", names.join("::")).unwrap();
+
+    for compat in [19, 22] {
+        parse(&path, &source, compat, |fe| {
+            let ast = fe.ast;
+            let inst = lookup(ast, ast.tu, "inst");
+            let spec = ast.types.as_record(ast.decls.get(inst).ty().unwrap()).unwrap();
+            let (_, info) = ast.spec_info(spec).unwrap();
+            assert_eq!(info.kind, SpecKind::ExplicitSpecialization);
+            // The primary's placement walk takes 49 steps, beyond MAX_DEPTH.
+            assert_eq!(
+                DeclIdentityMove::new(ast, fe.sm, RENAME, &[spec], &[]).err(),
+                Some(DeclIdentityMoveError::Unkeyable(ast.first(spec))),
+            );
+            DeclIdentityMove::new(ast, fe.sm, RENAME, &[info.template, spec], &[]).unwrap();
         });
     }
 }
