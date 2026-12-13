@@ -3435,19 +3435,27 @@ impl Sema<'_, '_> {
         self.append_coverage_spans(holder, &add);
     }
 
-    /// Records the body of templated function definition `f`, from `wmark`
+    /// Records the body of function definition `f`, from `wmark`
     /// (mem-initializers included) to the table's end, as a `Body` span
-    /// (spec/ast.md §18.18; keys on only).
+    /// (spec/ast.md §18.18; keys on only) when `f` is templated or its body
+    /// recorded a dependent entry (e.g. a C++26 expansion statement).
     pub fn note_body_region(&mut self, f: DeclId, wmark: u32) {
-        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+        use kiln_ast::written_refs::{REF_DEPENDENT, RegionPart, RegionSpan};
 
-        if !self.ast.written_refs.subst_keys_on()
-            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
-            || self.ast.decls.function(f).is_none()
-        {
+        if !self.ast.written_refs.subst_keys_on() || self.ast.decls.function(f).is_none() {
             return;
         }
         let hi = self.ast.written_refs.len() as u32;
+        if !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            && !self
+                .ast
+                .written_refs
+                .slice(wmark as usize..hi as usize)
+                .iter()
+                .any(|e| e.flags & REF_DEPENDENT != 0)
+        {
+            return;
+        }
         self.append_coverage_spans(
             f,
             &[RegionSpan { lo: wmark, hi, part: RegionPart::Body, index: 0 }],

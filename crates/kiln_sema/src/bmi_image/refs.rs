@@ -8050,4 +8050,39 @@ mod tests {
             .unwrap();
         assert_eq!(consumer_pre.ast.written_refs.subst_key(pcaller).unaccounted(), Some(0));
     }
+
+    #[test]
+    fn quiet_selection_gaps_survive_bmi_import() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("quiet_gap.cppm", "\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+
+        let mut producer = sema();
+        producer.ast.written_refs.add_suspended_instantiations(2);
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        writer.refs_section().unwrap();
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok());
+
+        let mut consumer = sema();
+        consumer.ast.written_refs.add_suspended_instantiations(1);
+        consumer.load_module_image("quiet_gap.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        assert_eq!(consumer.ast.written_refs.suspended_instantiations(), 3);
+    }
 }

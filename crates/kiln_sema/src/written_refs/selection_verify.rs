@@ -87,9 +87,19 @@ impl Sema<'_, '_> {
             let Some(replay) = self.selection_replay(run, part) else { continue };
             let copy = |part: PatternPart| {
                 let entries = refs.slice(part.span.lo as usize..part.span.hi as usize);
+                let mut root = refs.pattern_part_root(ast, ix, &part)?;
+                if part.span.part == kiln_ast::written_refs::RegionPart::ReturnType {
+                    let fn_decl = ast
+                        .template_info(part.decl)
+                        .and_then(|info| info.pattern)
+                        .unwrap_or(part.decl);
+                    if let Some(&ret) = self.templ.conv_written_ret.get(&fn_decl) {
+                        root = PatternRoot::Type(ret);
+                    }
+                }
                 Some(CopyPart {
                     part,
-                    root: refs.pattern_part_root(ast, ix, &part)?,
+                    root,
                     first: entries.first()?.range.lo,
                     last: entries.last()?.range.hi,
                 })

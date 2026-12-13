@@ -18974,10 +18974,10 @@ known), then `coverage-census  <class>  <count>` lines.
 the unit adds three checks, each fault a `drv_verify_written_refs`:
 
 1. *Partition.* No two spans of one declaration overlap without nesting,
-   and every function of a class template or function template with a
-   trailing requires-clause, a dependent `noexcept` or a contract, and every
-   templated variable and enumeration whose written part has a dependent
-   entry, has the span of that part.
+   and every covered `DEPENDENT` entry whose owner has more than one
+   written declaration lies in an innermost span covering its owner (or a
+   shared decl-specifier-seq span covering its owner, which fails closed as
+   `UnclassifiedPosition`).
 2. *Twin sweep.* For each closed group with a recorded resolution, replay
    its reached part and the unread twins for the same specialization or
    key arguments in a private semantic state. Local satisfaction replay

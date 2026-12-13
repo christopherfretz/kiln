@@ -280,10 +280,10 @@ impl SelectionCoverageIndex {
         // innermost span. An enclosing region can have exactly the same
         // entries as a single part within it.
         let priority = |p: &PatternPart| match p.span.part {
-            _ if is_template_parm(ast, p.decl) => 0,
-            RegionPart::Members => 1,
-            RegionPart::Body => 2,
-            RegionPart::ConstexprBody => 3,
+            RegionPart::Members => 0,
+            RegionPart::Body => 1,
+            RegionPart::ConstexprBody => 2,
+            _ if is_template_parm(ast, p.decl) => 3,
             _ => 4,
         };
         spans.sort_by_key(|p| {
@@ -298,7 +298,7 @@ impl SelectionCoverageIndex {
                 let highest = priority(&same_extent[same_extent.len() - 1]);
                 let mut entities = same_extent
                     .iter()
-                    .filter(|p| highest != 0 && priority(p) == highest)
+                    .filter(|p| highest == 4 && priority(p) == highest)
                     .map(|p| entity_of(ast, p.decl));
                 if let Some(first) = entities.next()
                     && entities.any(|d| d != first)
@@ -1157,7 +1157,11 @@ impl WrittenRefs {
         match ast.decls.get(t).kind() {
             DeclKind::FunctionTemplate
                 if pd.misc().friend() != FriendKind::None
-                    && pd.has(DeclFlags::DEPENDENT_CTX)
+                    && ast
+                        .decls
+                        .lexical_ctx(pattern)
+                        .or_else(|| ast.decls.lexical_ctx(t))
+                        .is_some_and(|c| ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX))
                     && ast.decls.function(pattern).is_some_and(|f| f.body.is_none()) =>
             {
                 Some(Uncovered::FriendTemplateDecl)
@@ -1208,8 +1212,20 @@ impl WrittenRefs {
             if !Self::redeclared(ast, owner) || self.uncovered_kind(ast, ix, id, None).is_some() {
                 continue;
             }
-            let part = self.pattern_part_of(ix, id);
-            if part.is_none_or(|p| !Self::part_covers_owner(ast, p, owner)) {
+            let classified =
+                match ix.innermost.get(id.index()).and_then(|&n| (n as usize).checked_sub(1)) {
+                    Some(n) if ix.shared[n] => {
+                        let s = ix.spans[n].span;
+                        ix.spans.iter().any(|&p| {
+                            p.span.lo == s.lo
+                                && p.span.hi == s.hi
+                                && Self::part_covers_owner(ast, p, owner)
+                        })
+                    }
+                    Some(n) => Self::part_covers_owner(ast, ix.spans[n], owner),
+                    None => false,
+                };
+            if !classified {
                 faults.push((entry.range.lo, "dependent site of a redeclared entity lacks a part"));
             }
         }

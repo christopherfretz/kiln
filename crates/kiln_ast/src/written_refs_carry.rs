@@ -1897,14 +1897,35 @@ mod tests {
 
     #[test]
     fn quiet_selection_gaps_survive_snapshot_restore() {
+        use crate::written_refs::{CoverageGap, SelectionCoverage};
+
         let mut ast = new_ast();
         ast.written_refs.set_on(true);
         ast.written_refs.set_keys_on(true);
+        let entry = ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(Loc::from_raw(5), Loc::from_raw(6)),
+                entity: None,
+                found: None,
+                enclosing: Some(ast.tu),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .unwrap();
         ast.written_refs.add_suspended_instantiations(3);
         let bytes = put(&ast);
         let mut restored = new_ast();
         restored.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).unwrap();
         assert_eq!(restored.written_refs.suspended_instantiations(), 3);
+        let sm = kiln_source::SourceManager::new();
+        let ix = restored.written_refs.selection_coverage_index(&restored, &sm);
+        let gap = SelectionCoverage::Incomplete(CoverageGap::SuspendedInstantiation);
+        assert_eq!(restored.written_refs.selection_coverage(&restored, &ix, entry), gap);
+        assert_eq!(restored.written_refs.holder_coverage(&restored, &ix, restored.tu), gap);
     }
 
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in

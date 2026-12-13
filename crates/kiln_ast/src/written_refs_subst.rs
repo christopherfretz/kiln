@@ -4545,7 +4545,7 @@ mod tests {
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(18), None);
+        assert_eq!(RegionPart::from_u8(19), None);
         for part in [
             RegionPart::DeclType,
             RegionPart::EnumBase,

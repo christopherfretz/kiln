@@ -160,11 +160,33 @@ const PARTS: &[(&str, &str, &str, &str)] = &[
         "ParamType[0]",
     ),
     (
+        "member_return",
+        "template<class T> struct X { typename T::returned f(); };\n\
+         template<class T> typename T::returned X<T>::f() { return {}; }\n",
+        "returned",
+        "ReturnType[0]",
+    ),
+    (
         "declared_type",
         "template<class T> extern typename T::valuetype v;\n\
          template<class T> typename T::valuetype v{};\n",
         "valuetype",
         "DeclType[0]",
+    ),
+    (
+        "static_data_member",
+        "template<class T> struct X { static typename T::valuetype v; };\n\
+         template<class T> typename T::valuetype X<T>::v{};\n",
+        "valuetype",
+        "DeclType[0]",
+    ),
+    (
+        "friend_redecl_plain_class",
+        "template<class T> auto f(T) -> typename T::returned;\n\
+         struct S { template<class T> friend auto f(T) -> typename T::returned; };\n\
+         template<class T> auto f(T) -> typename T::returned { return {}; }\n",
+        "returned",
+        "ReturnType[0]",
     ),
     (
         "enum_base",
@@ -217,6 +239,9 @@ fn written_parts_pair_by_their_individual_roots() {
                 assert_eq!(actual, expected, "{compat} {case} {site}\n{dump}");
                 if case == "class_head" {
                     assert!(rows.parse::<usize>().unwrap() >= 2, "{compat} {case} {site}\n{dump}");
+                }
+                if case == "declared_only" {
+                    assert!(rows.parse::<usize>().unwrap() >= 1, "{compat} {case} {site}\n{dump}");
                 }
             }
         }
@@ -693,5 +718,68 @@ fn quiet_friend_comparison_does_not_hide_later_alias_rows() {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let dump = String::from_utf8(output.stdout).unwrap();
         assert!(dump.contains("key=alias:Alias@1:25<Item> rows=1 unaccounted=0"), "{dump}");
+    }
+}
+
+#[test]
+fn holder_coverage_tracks_closed_and_open_groups() {
+    use kiln_ast::written_refs::{CoverageGap, OpenWhy, REF_DEPENDENT, SelectionCoverage};
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let dir = scratch("selection-coverage-holder");
+    let closed_path = dir.join("closed.cpp");
+    std::fs::write(&closed_path, TWINS).unwrap();
+    let open_src = "long pick(long);\n\
+         template<class T> auto sel(T t) -> decltype(pick(t));\n\
+         int pick(int);\n\
+         template<class T> auto sel(T t) -> decltype(pick(t)) { return pick(t); }\n";
+    let open_path = dir.join("open.cpp");
+    std::fs::write(&open_path, open_src).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let mut options = FrontEndOptions::default();
+        options.written_refs = true;
+        options.written_ref_keys = true;
+
+        let args =
+            ["-std=c++20", "-fsyntax-only", compat, "-DINSTANTIATE", closed_path.to_str().unwrap()]
+                .map(str::to_owned);
+        let out = run_front_end("kiln++", &args, options.clone(), |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let ix = refs.selection_coverage_index(ast, fe.sm);
+            let owner = refs
+                .iter()
+                .find_map(|(_, row)| (row.flags & REF_DEPENDENT != 0).then_some(row.enclosing?))
+                .expect("dependent site in TWINS");
+            assert_eq!(refs.holder_coverage(ast, &ix, owner), SelectionCoverage::Complete);
+        })
+        .unwrap();
+        assert!(out.value.is_some(), "{out:?}");
+
+        let args =
+            ["-std=c++20", "-fsyntax-only", compat, open_path.to_str().unwrap()].map(str::to_owned);
+        let out = run_front_end("kiln++", &args, options, |fe| {
+            let ast = fe.ast;
+            let refs = &ast.written_refs;
+            let ix = refs.selection_coverage_index(ast, fe.sm);
+            let owner = refs
+                .iter()
+                .find_map(|(_, row)| (row.flags & REF_DEPENDENT != 0).then_some(row.enclosing?))
+                .expect("dependent site in open.cpp");
+            assert!(
+                matches!(
+                    refs.holder_coverage(ast, &ix, owner),
+                    SelectionCoverage::Incomplete(CoverageGap::OpenGroup {
+                        why: OpenWhy::Found { .. },
+                        ..
+                    })
+                ),
+                "{:?}",
+                refs.holder_coverage(ast, &ix, owner)
+            );
+        })
+        .unwrap();
+        assert!(out.value.is_some(), "{out:?}");
     }
 }
