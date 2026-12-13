@@ -2527,6 +2527,11 @@ impl SourceManager {
         at.is_file() && at.to_raw() < self.restored_file_end
     }
 
+    /// Whether the source manager has a restored precompiled prefix.
+    pub fn has_snapshot_prefix(&self) -> bool {
+        self.restored_file_end != 0
+    }
+
     /// Records a macro invocation which produced no location entry.
     #[doc(hidden)]
     pub fn record_empty_macro(&self, span: Span) {
