@@ -1107,3 +1107,223 @@ fn split_redeclaration_of_operator_refuses() {
         );
     }
 }
+
+/// C++20 relational rewrites through `operator<=>` (`[over.match.oper]/3.4`):
+/// (a) `a < b` selecting a namespace `operator<=>` through a `using`-directive
+///     certifies as-written with a paired directive and refuses without one;
+/// (b) a reversed synthesized candidate (heterogeneous `a < b` where only
+///     `operator<=>(B, A)` exists, rewritten to `0 < (b <=> a)`) certifies
+///     with a paired directive and refuses without one;
+/// (c) gaining a competing `operator<` in the post-edit lookup set refuses
+///     with `QualifierUnstable`.
+/// Each edited program is checked with `clang++-19` and `clang++-22`.
+#[test]
+#[allow(clippy::too_many_lines, reason = "checks lookup, requal, and clang 19/22 parity")]
+fn cxx20_spaceship_relational_rewrites() {
+    let direct_src = concat!(
+        "#include <compare>\n",
+        "namespace types { struct T { int v; }; }\n",
+        "namespace legacy {\n",
+        "  inline std::strong_ordering operator<=>(types::T a, types::T b) { return a.v <=> b.v; }\n",
+        "}\n",
+        "namespace legacy { int anchor; }\n",
+        "namespace app {\n",
+        "  using namespace legacy;\n",
+        "  bool lt(types::T a, types::T b) { return a < b; }\n",
+        "}\n",
+    );
+
+    let reversed_src = concat!(
+        "#include <compare>\n",
+        "namespace types { struct A { int v; }; struct B { int v; }; }\n",
+        "namespace legacy {\n",
+        "  inline std::strong_ordering operator<=>(types::B b, types::A a) { return b.v <=> a.v; }\n",
+        "}\n",
+        "namespace legacy { int anchor; }\n",
+        "namespace app {\n",
+        "  using namespace legacy;\n",
+        "  bool lt(types::A a, types::B b) { return a < b; }\n",
+        "}\n",
+    );
+
+    let competing_src = concat!(
+        "#include <compare>\n",
+        "namespace types { struct T { int v; }; }\n",
+        "namespace legacy {\n",
+        "  namespace ops {\n",
+        "    inline std::strong_ordering operator<=>(types::T a, types::T b) { return a.v <=> b.v; }\n",
+        "  }\n",
+        "  inline bool operator<(types::T, types::T) { return false; }\n",
+        "}\n",
+        "namespace app {\n",
+        "  using namespace legacy::ops;\n",
+        "  bool lt(types::T a, types::T b) { return a < b; }\n",
+        "}\n",
+    );
+
+    for compat in [19u8, 22u8] {
+        // (a) Direct `a < b` rewritten to `(a <=> b) < 0`.
+        let scratch1 = Scratch::new();
+        let path1 = scratch1.write("spaceship_direct.cpp", direct_src);
+        parse_at_compat(&path1, direct_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let acme = ast.symbols().intern("acme");
+            let opening = legacy_openings(fe)[0];
+            let lt_row = row(fe, direct_src.find("a < b").unwrap() + 2, RefRole::Operator);
+
+            let paired = AddedUsingDirective {
+                at: loc_of(fe, direct_src, "  bool lt("),
+                written: &[acme],
+                rooted: true,
+                target: &[acme],
+                at_boundary: None,
+            };
+            let with_dir =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[opening], acme, &[paired])
+                    .unwrap();
+            assert_eq!(respell_admissible_projected(&with_dir, lt_row, 0, false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&with_dir, lt_row, 0, NsRef::Real(ast.tu), false),
+                Ok(vec![])
+            );
+
+            let without_dir =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[opening], acme, &[])
+                    .unwrap();
+            assert_eq!(
+                respell_admissible_projected(&without_dir, lt_row, 0, false),
+                Err(R::QualifierUnstable)
+            );
+        });
+
+        let direct_ok = direct_src
+            .replacen("namespace legacy {", "namespace acme {", 1)
+            .replace("  bool lt(", "  using namespace ::acme;\n  bool lt(");
+        clang_check(
+            compat,
+            &format!(
+                "{direct_ok}\nint main() {{ return app::lt({{1}}, {{2}}) && !app::lt({{2}}, {{1}}) ? 0 : 1; }}\n"
+            ),
+            Some(0),
+        );
+        let direct_bad = direct_src.replacen("namespace legacy {", "namespace acme {", 1);
+        clang_check(
+            compat,
+            &format!("{direct_bad}\nint main() {{ return app::lt({{1}}, {{2}}) ? 0 : 1; }}\n"),
+            None,
+        );
+
+        // (b) Reversed synthesized `a < b` rewritten to `0 < (b <=> a)`.
+        let scratch2 = Scratch::new();
+        let path2 = scratch2.write("spaceship_rev.cpp", reversed_src);
+        parse_at_compat(&path2, reversed_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let acme = ast.symbols().intern("acme");
+            let opening = legacy_openings(fe)[0];
+            let lt_row = row(fe, reversed_src.find("a < b").unwrap() + 2, RefRole::Operator);
+
+            let paired = AddedUsingDirective {
+                at: loc_of(fe, reversed_src, "  bool lt("),
+                written: &[acme],
+                rooted: true,
+                target: &[acme],
+                at_boundary: None,
+            };
+            let with_dir =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[opening], acme, &[paired])
+                    .unwrap();
+            assert_eq!(respell_admissible_projected(&with_dir, lt_row, 0, false), Ok(vec![]));
+            assert_eq!(
+                respell_admissible(&with_dir, lt_row, 0, NsRef::Real(ast.tu), false),
+                Ok(vec![])
+            );
+
+            let without_dir =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[opening], acme, &[])
+                    .unwrap();
+            assert_eq!(
+                respell_admissible_projected(&without_dir, lt_row, 0, false),
+                Err(R::QualifierUnstable)
+            );
+        });
+
+        let rev_ok = reversed_src
+            .replacen("namespace legacy {", "namespace acme {", 1)
+            .replace("  bool lt(", "  using namespace ::acme;\n  bool lt(");
+        clang_check(
+            compat,
+            &format!(
+                "{rev_ok}\nint main() {{ return app::lt({{1}}, {{2}}) && !app::lt({{2}}, {{1}}) ? 0 : 1; }}\n"
+            ),
+            Some(0),
+        );
+        let rev_bad = reversed_src.replacen("namespace legacy {", "namespace acme {", 1);
+        clang_check(
+            compat,
+            &format!("{rev_bad}\nint main() {{ return app::lt({{1}}, {{2}}) ? 0 : 1; }}\n"),
+            None,
+        );
+
+        // (c) Newly visible competing `operator<` beats rewritten `operator<=>`.
+        let scratch3 = Scratch::new();
+        let path3 = scratch3.write("spaceship_compete.cpp", competing_src);
+        parse_at_compat(&path3, competing_src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let acme = ast.symbols().intern("acme");
+            let ops = ast.symbols().intern("ops");
+            let opening = legacy_openings(fe)[0];
+            let acme_ops = [acme, ops];
+            let acme_root = [acme];
+            let at_lt = loc_of(fe, competing_src, "  bool lt(");
+            let added = [
+                AddedUsingDirective {
+                    at: at_lt,
+                    written: &acme_ops,
+                    rooted: true,
+                    target: &acme_ops,
+                    at_boundary: None,
+                },
+                AddedUsingDirective {
+                    at: at_lt,
+                    written: &acme_root,
+                    rooted: true,
+                    target: &acme_root,
+                    at_boundary: None,
+                },
+            ];
+            let session =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[opening], acme, &added)
+                    .unwrap();
+            let lt_row = row(fe, competing_src.find("a < b").unwrap() + 2, RefRole::Operator);
+            assert_eq!(
+                respell_admissible_projected(&session, lt_row, 0, false),
+                Err(R::QualifierUnstable)
+            );
+            assert_eq!(
+                respell_admissible(&session, lt_row, 0, NsRef::Real(ast.tu), false),
+                Err(R::QualifierUnstable)
+            );
+        });
+
+        let competing_edited =
+            competing_src.replace("namespace legacy {", "namespace acme {").replace(
+                "  using namespace legacy::ops;",
+                "  using namespace ::acme::ops;\n  using namespace ::acme;",
+            );
+        clang_check(
+            compat,
+            &format!("{competing_src}\nint main() {{ return app::lt({{1}}, {{2}}) ? 0 : 1; }}\n"),
+            Some(0),
+        );
+        clang_check(
+            compat,
+            &format!(
+                "{competing_edited}\nint main() {{ return !app::lt({{1}}, {{2}}) ? 0 : 1; }}\n"
+            ),
+            Some(0),
+        );
+    }
+}
