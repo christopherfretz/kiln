@@ -226,6 +226,7 @@ sema_imaginary_constant = Extension [GnuImaginaryConstant] (0) "imaginary consta
 sema_imaginary_not_supported = Error (0) "imaginary types are not supported";
 sema_immediate_address = Error (2) "cannot take address of {0:immediate|consteval} function '{1}' outside of an immediate invocation";
 sema_immediate_call_non_constant = Error (2) "call to {0:immediate|consteval} function '{1}' is not a constant expression";
+sema_immediate_fn_used_before_defined = Error (1) "immediate function '{0}' used before it is defined";
 sema_impcast_bool_to_null_pointer = Warning [BoolConversion] (1) "initialization of pointer of type {0} to null from a constant boolean expression";
 sema_impcast_integer_float_precision = WarningOff [ImplicitIntFloatConversion] (2) "implicit conversion from {0} to {1} may lose precision";
 sema_impcast_integer_float_precision_constant = Warning [ImplicitConstIntFloatConversion] (4) "implicit conversion from {2} to {3} changes value from {0} to {1}";

@@ -451,7 +451,32 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// arena's cold maps `ColdDeclData::pattern_friend_key` and
 /// `pattern_friend_keyed`, the side relation between a friend that declared
 /// an entity first and the declaration it keys.
-pub(crate) const FORMAT_VERSION: u32 = 322;
+/// Version 323 (WP-5141) writes the odr-use records of `Ast::odr_uses`
+/// (spec/ast.md §29.6.11), the links from an instantiation to its pattern
+/// included, and the `odr-use records` identity component.
+/// Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
+/// string-literal operands in the snapshot-carried fate logs.
+/// Version 325 (WP-5182) packs local and ambient conditional provenance into
+/// `Stage3::cond_prov` (`Vec<CondProv>`, 1 byte per conditional row) and adds
+/// the transient `#[snap(skip)]` `Stage3::scope_state` for
+/// `PpRecord::cond_local_provenance` / `cond_ambient_provenance`.
+/// Version 326 (WP-5183) adds `SkippedInclusion::guarded_by_has_include` to
+/// `PpRecord` for locally proven positive `__has_include` /
+/// `__has_include_next` guards on skipped `#include` / `#include_next`
+/// directives (spec/pp.md "Preprocessing record").
+/// Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) for
+/// selected-constructor rows at direct-init/mem-init/default-init places.
+/// Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
+/// diagnostic id, which changes only the schema hash.
+/// Version 329 (WP-5197) widens `TypeContext::alias_converted` values from
+/// `ArgListId` to `AliasConvertedArgs { args, written }` and records full
+/// canonical converted argument tuples for dependent alias template
+/// specialization sites as well as non-dependent ones (validated on restore).
+/// Version 330 (WP-5196) adds `Lookup::skipped_probe` in the head's
+/// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
+/// (`stat`-only) even in producer-searched directories and on the same
+/// search list.
+pub(crate) const FORMAT_VERSION: u32 = 330;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -509,6 +534,7 @@ fn excluded(args: &Args) -> Args {
         dump_fn_names: d.dump_fn_names,
         odr_uses: d.odr_uses,
         dump_odr_uses: d.dump_odr_uses,
+        odr_uses_off: d.odr_uses_off,
         dump_decl_extents: d.dump_decl_extents,
         dump_expr_extents: d.dump_expr_extents,
         dump_stmt_extents: d.dump_stmt_extents,
@@ -711,6 +737,12 @@ const MEMBER_ALIAS_KEY_POLICY: &str = "4";
 const BLOCK_DIRECTIVE_LOOKUP: &str = "block using-directive lookup";
 const BLOCK_DIRECTIVE_LOOKUP_POLICY: &str = "1";
 
+/// Whether the producer recorded odr-use records (spec/ast.md §29.6.11):
+/// their version, or "off". A consumer that records refuses a snapshot
+/// without them; one that does not accepts either.
+const ODR_USE_RECORDS: &str = "odr-use records";
+const ODR_USE_RECORDS_VERSION: &str = "1";
+
 /// The producer recorded written destructor type names and `dtor_written_type`
 /// when written references are enabled (WP-4668).
 const DESTRUCTOR_WRITTEN_TYPES: &str = "destructor written types";
@@ -745,6 +777,10 @@ fn identity_and_list(
     add(ATTRIBUTE_PARAMETER_INDICES, ATTRIBUTE_PARAMETER_INDEX_POLICY.to_owned());
     add(DEPENDENT_LOOKUP, DEPENDENT_LOOKUP_POLICY.to_owned());
     add(REJECTED_SUBSTITUTIONS, REJECTED_SUBSTITUTION_POLICY.to_owned());
+    add(
+        ODR_USE_RECORDS,
+        if args.records_odr_uses() { ODR_USE_RECORDS_VERSION } else { "off" }.to_owned(),
+    );
     add("kiln build", format!("kiln {} {}", bmi::KILN_VERSION, bmi::kiln_sha()));
     // The job's working directory (spec/driver.md "Working directory").
     add(WORKING_DIRECTORY, args.work_dir.current().unwrap_or_default().display().to_string());
@@ -1230,11 +1266,14 @@ pub(crate) fn find(
     // prefix when every lookup the prefix performed finds what it found.
     // WP-2620: with the same list, the lookups of absolute names are
     // still repeated (their misses are not the search list's).
+    // WP-5196: skipped-group probes are also re-checked (`stat`-only) even
+    // on the same list and in producer-searched directories, because unopened
+    // skipped targets are not in `rec.files` and misses may now resolve.
     let known: std::collections::HashSet<&str> =
         rec.files.iter().map(|f| f.spelled.as_str()).collect();
     let mut fs = kiln_pp::RealFs::in_dir(args.work_dir.clone());
     let repeated = if same_list {
-        lookups.check_absolute(&mut fs, &|p| known.contains(p))
+        lookups.check_same_list(&list, &args.embed_dirs, &mut fs, &|p| known.contains(p))
     } else {
         lookups.check(
             &list,
@@ -1256,8 +1295,10 @@ pub(crate) fn find(
             ms(checked.saturating_sub(hashed)),
             ms(validated.saturating_sub(checked)),
             rec.files.len(),
-            if same_list {
+            if same_list && !lookups.has_skipped_probes() {
                 "not repeated (the same search list)".to_owned()
+            } else if same_list {
+                format!("skipped probes repeated {:.2} ms", ms(looked.saturating_sub(validated)))
             } else {
                 format!("repeated {:.2} ms", ms(looked.saturating_sub(validated)))
             },
@@ -1378,6 +1419,9 @@ fn snapshot_head(
     if let Some(why) = cxx_policy_difference(&id, std) {
         return Err((Refusal::configuration(why), false));
     }
+    if args.records_odr_uses() && component(&id, ODR_USE_RECORDS) != Some(ODR_USE_RECORDS_VERSION) {
+        return Err((Refusal::configuration("odr-use records differ"), false));
+    }
     let lookups: kiln_pp::LookupLog = r.get().map_err(decode)?;
     // WP-1396: a damaged log is a section that cannot be read (`-v`
     // only, as a decoding error), not a configuration refusal.
@@ -1387,7 +1431,12 @@ fn snapshot_head(
     // the working directory only when the prefix names a file relatively
     // (spec/pch.md "Lookup-tolerant search path").
     let anywhere = lookups.absolute() && rec.files.iter().all(|f| f.spelled.starts_with('/'));
-    let skip: &[&str] = if anywhere { &[SEARCH_PATH, WORKING_DIRECTORY] } else { &[SEARCH_PATH] };
+    // The odr-use records were compared above, one way only.
+    let skip: &[&str] = if anywhere {
+        &[SEARCH_PATH, WORKING_DIRECTORY, ODR_USE_RECORDS]
+    } else {
+        &[SEARCH_PATH, ODR_USE_RECORDS]
+    };
     let (theirs, ours) = (without(&id, skip), without(&mine, skip));
     let owned = |v: Vec<&(String, String)>| v.into_iter().cloned().collect::<Vec<_>>();
     if let Some(why) = first_difference(&owned(theirs), &owned(ours)) {

@@ -732,6 +732,9 @@ impl Sema<'_, '_> {
         let key = self.written_row_keys_still_dependent(w, Some(node)).key;
         let next = PatternNode::Expr(carried);
         self.ast.written_refs.note_pattern_node(next, w);
+        if let Some(head) = self.ast.written_refs.pattern_head(node) {
+            self.ast.written_refs.note_pattern_head(next, head);
+        }
         self.note_keyed_still_dependent(w, key, node, next);
         let nns = self.written_expr_qualifier(rebuilt).or(fallback_nns);
         self.note_written_spec_still_dependent_nns(w, key, nns);

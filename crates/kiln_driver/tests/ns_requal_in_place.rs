@@ -307,5 +307,15 @@ mod wp4800;
 mod wp4984;
 #[path = "ns_requal_in_place/wp5136.rs"]
 mod wp5136;
+#[path = "ns_requal_in_place/wp5169.rs"]
+mod wp5169;
+#[path = "ns_requal_in_place/wp5172.rs"]
+mod wp5172;
+#[path = "ns_requal_in_place/wp5177.rs"]
+mod wp5177;
 #[path = "ns_requal_in_place/wp5188.rs"]
 mod wp5188;
+#[path = "ns_requal_in_place/wp5191.rs"]
+mod wp5191;
+#[path = "ns_requal_in_place/wp5198.rs"]
+mod wp5198;

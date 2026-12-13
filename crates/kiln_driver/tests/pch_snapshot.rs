@@ -3789,4 +3789,115 @@ template <class... Ts> void bad_pack_inst(auto x) {\n\
         );
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// WP-5190: PCH snapshot round-trip preserves `inline`, `inline_implied`,
+    /// and `constexpr` on instantiated out-of-class static data member
+    /// definitions — both pre-instantiated in the PCH and instantiated in the
+    /// consumer after restore.
+    #[test]
+    fn pch_snapshot_preserves_out_of_line_static_member_inline_constexpr() {
+        let d = scratch("wp5190-out-of-line-static-member");
+        let kilnpp = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
+        std::fs::write(
+            d.join("h.h"),
+            "template <class T> struct OD { static const int x_od; };\n\
+             template <class T> inline const int OD<T>::x_od = 1;\n\
+             template <class T> struct TC { static const int x_tc; };\n\
+             template <class T> constexpr int TC<T>::x_tc = sizeof(T);\n\
+             struct Pair { int a; int b; };\n\
+             template <class T> struct SP { static const Pair x_sp; };\n\
+             template <class T> constexpr Pair SP<T>::x_sp = {sizeof(T), 2};\n\
+             inline int in_pch() { return OD<short>::x_od + TC<short>::x_tc; }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("consumer.cpp"),
+            "template const Pair SP<int>::x_sp;\n\
+             static_assert(TC<long>::x_tc == sizeof(long));\n\
+             static_assert(SP<int>::x_sp.a == sizeof(int) && SP<int>::x_sp.b == 2);\n\
+             int from_consumer() { return in_pch() + OD<int>::x_od + TC<long>::x_tc; }\n",
+        )
+        .unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let pch = format!("h_{}.pch", &compat[compat.len() - 2..]);
+            let build = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    compat,
+                    "-fkiln-pch-snapshot",
+                    "-v",
+                    "-x",
+                    "c++-header",
+                    "h.h",
+                    "-o",
+                    &pch,
+                ])
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let build_err = String::from_utf8_lossy(&build.stderr);
+            assert!(build.status.success(), "{compat} PCH build failed:\n{build_err}");
+            assert!(
+                build_err.contains("': snapshot written"),
+                "{compat} expected snapshot:\n{build_err}"
+            );
+
+            let use_pch = Command::new(&kilnpp)
+                .args([
+                    "-std=c++20",
+                    compat,
+                    "-fkiln-pch-snapshot",
+                    "-v",
+                    "-include-pch",
+                    &pch,
+                    "-fsyntax-only",
+                    "-fdump-ast=all-files",
+                    "consumer.cpp",
+                ])
+                .current_dir(&d)
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let use_err = String::from_utf8_lossy(&use_pch.stderr);
+            let dump = String::from_utf8_lossy(&use_pch.stdout);
+            assert!(use_pch.status.success(), "{compat} PCH consumer failed:\n{use_err}");
+            assert!(
+                use_err.contains("': snapshot matches; restoring it"),
+                "{compat} expected snapshot restore:\n{use_err}"
+            );
+            // Both pre-instantiated (in PCH) and consumer-instantiated
+            // out-of-class definitions carry `inline` / `inline constexpr`.
+            let od_defs: Vec<&str> = dump
+                .lines()
+                .filter(|l| l.contains("VarDecl ") && l.ends_with(" x_od 'const int' inline cinit"))
+                .collect();
+            assert!(
+                od_defs.len() >= 3,
+                "{compat}: expected pattern + OD<short> + OD<int> inline defs, got:\n{od_defs:#?}"
+            );
+            let tc_defs: Vec<&str> = dump
+                .lines()
+                .filter(|l| {
+                    l.contains("VarDecl ") && l.contains(" x_tc 'const int' inline constexpr cinit")
+                })
+                .collect();
+            assert!(
+                tc_defs.len() >= 3,
+                "{compat}: expected pattern + TC<short> + TC<long> inline constexpr defs, got:\n{tc_defs:#?}"
+            );
+            let sp_defs: Vec<&str> = dump
+                .lines()
+                .filter(|l| {
+                    l.contains("VarDecl ")
+                        && l.contains(" x_sp 'const Pair' inline constexpr cinit")
+                })
+                .collect();
+            assert!(
+                sp_defs.len() >= 2,
+                "{compat}: expected pattern + SP<int> inline constexpr defs, got:\n{sp_defs:#?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }

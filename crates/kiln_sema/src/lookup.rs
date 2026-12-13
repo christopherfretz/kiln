@@ -7,18 +7,18 @@
 //! Qualified lookup searches one context's table.
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
+use kiln_ast::lookup::ClassLookupOptions;
 /// Lookup-table entry flags (owned by spec/sema-overload.md §2.3): a hidden
 /// friend's entry is `ADL_ONLY`, invisible to ordinary and qualified
 /// lookup ([namespace.memdef]/3) but seen by redeclaration lookup and ADL.
-pub use kiln_ast::lookup::{LookupFlags, LookupKind, is_tag_kind, is_type_kind};
+pub use kiln_ast::lookup::{LookupFlags, LookupKind, MemberAmbiguity, is_tag_kind, is_type_kind};
 use kiln_ast::names::DeclName;
 use kiln_ast::written_refs::{RefUdirPath, RouteSetId};
 use kiln_ast::{DeclId, QualType};
-use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 
 use crate::Sema;
-use crate::conv::bases::{BasePath, subobject_key};
 use crate::scope::{Ns, ScopeKind};
 
 /// Named namespace declarations and aliases by spelling. A name with
@@ -275,68 +275,6 @@ enum WalkPurpose {
     NamespaceRoutes,
 }
 
-/// Why a class member lookup is ambiguous ([class.member.lookup]/6).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum MemberAmbiguity {
-    /// Different declaration sets were found in different base classes
-    /// (clang `AmbiguousBaseSubobjectTypes`): every declaration found.
-    Types(Vec<DeclId>),
-    /// The same non-static member was found in distinct base class
-    /// subobjects (clang `AmbiguousBaseSubobjects`): the member and the
-    /// paths from the naming class to each subobject.
-    Subobjects {
-        /// The member found.
-        decl: DeclId,
-        /// The paths to the subobjects it was found in.
-        paths: Vec<BasePath>,
-    },
-}
-
-/// One declaration set found by the class member search, the path from
-/// the searched class to the class it was found in, and the virtual
-/// bases on that path.
-type Leaf = (Found, BasePath, Vec<DeclId>);
-
-/// The state of one class member search ([`Sema::class_leaves`]).
-#[derive(Default)]
-struct LeafWalk {
-    /// The classes whose search found nothing, with the depth a depth
-    /// limit cut their search at (0: not cut, never searched again).
-    barren: FxHashMap<DeclId, usize>,
-    /// The classes searched as a virtual base, with the depth a depth
-    /// limit cut their search at (0: not cut). A virtual base is one
-    /// subobject however many paths reach it ([class.mi]/4), so its
-    /// lookup set is computed once and merged once
-    /// ([class.member.lookup]/5): a class reached again through another
-    /// `virtual` base-specifier is not searched again (WP-3404).
-    virtuals: FxHashMap<DeclId, usize>,
-    /// The depth limit cut the search below the class being searched.
-    cut: bool,
-    /// Classes searched (their own members looked up), for the
-    /// complexity bound's test ([`Sema::class_member_search_visits`]).
-    visits: usize,
-    /// The classes whose own scope did not declare the name, so that the
-    /// search went on into their base-specifiers: the lookup reads each
-    /// one's base-specifier choice (spec/ast.md §18.14.11,
-    /// [`Sema::note_base_choice_reads`]).
-    through: Vec<DeclId>,
-    /// A [`LookupKind::All`] search that also finds injected-class-names
-    /// ([`Sema::lookup_using_target_walk`]).
-    injected_all: bool,
-}
-
-/// One result of the recursive class member search: the declarations
-/// found in some class, and the paths from the searched class to it.
-struct ClassHit {
-    found: Found,
-    paths: Vec<BasePath>,
-    /// One representative declaration per distinct base class leaf
-    /// (clang's `AmbiguousBaseSubobjectTypes` emits one note per base).
-    ambig_decls: Vec<DeclId>,
-    /// Different declaration sets met: the lookup is ambiguous.
-    mixed: bool,
-}
-
 impl Found {
     /// The single result.
     pub fn single(&self) -> Option<DeclId> {
@@ -526,7 +464,7 @@ impl Sema<'_, '_> {
     /// members include its injected-class-name, so class member lookup
     /// ([class.member.lookup]) finds a base's (`using M::B;` in a class
     /// derived from `M`, itself derived from `B`). A declaration-matching
-    /// [`LookupKind::All`] lookup does not ([`Sema::class_leaves`]).
+    /// [`LookupKind::All`] lookup does not ([`kiln_ast::Ast::lookup_in_class_core`]).
     pub(crate) fn lookup_using_target(&self, ctx: DeclId, name: DeclName) -> Found {
         self.lookup_using_target_walk(ctx, name, false).0
     }
@@ -1697,6 +1635,7 @@ impl Sema<'_, '_> {
     /// The class member search of `name` in `c`: a qualified name, a
     /// member access, a class-specific operator, or the class-scope step
     /// of an unqualified lookup (which goes on to the enclosing scopes).
+    /// Delegates to [`kiln_ast::Ast::lookup_in_class_core`].
     fn lookup_in_class_with(
         &self,
         c: DeclId,
@@ -1705,235 +1644,21 @@ impl Sema<'_, '_> {
         skip_dependent_bases: bool,
         injected_all: bool,
     ) -> Found {
-        let def = self.ast.definition(c).unwrap_or(c);
-        let mut st = LeafWalk { injected_all, ..LeafWalk::default() };
-        let hit = self.class_hit(def, name, kind, skip_dependent_bases, &mut st);
+        let res = self.ast.lookup_in_class_core(
+            c,
+            name,
+            kind,
+            ClassLookupOptions { is_c: self.is_c(), injected_all, require_complete_bases: false },
+            &mut |raw| self.module_visible_redecl(raw),
+            &mut |b| skip_dependent_bases && self.is_dependent_base(b),
+        );
         // The search read the base-specifier choice of every class it went
         // through (spec/ast.md §18.14.11, rule L), whatever it found and
         // whatever its form: an unqualified name's class-scope step that
         // finds nothing read it too (a choice that brought the name in
         // would hide the outer declaration).
-        self.note_base_choice_reads(&st.through);
-        let Some(hit) = hit else {
-            return Found { naming: Some(def), ..Found::default() };
-        };
-        let mut found = hit.found;
-        found.naming = Some(def);
-        if hit.mixed {
-            found.ambiguity = Some(MemberAmbiguity::Types(hit.ambig_decls));
-            return found;
-        }
-        let mut keys: Vec<(Option<DeclId>, Vec<u32>)> = Vec::new();
-        for p in &hit.paths {
-            let k = subobject_key(self, p);
-            if !keys.contains(&k) {
-                keys.push(k);
-            }
-        }
-        if keys.len() > 1
-            && !found.decls.iter().all(|&d| self.is_static_member_kind(d))
-            && let Some(&decl) = found
-                .decls
-                .iter()
-                .find(|&&d| {
-                    self.kind_of(d) == DeclKind::FunctionTemplate || !self.is_static_member_kind(d)
-                })
-                .or_else(|| found.decls.first())
-        {
-            found.ambiguity = Some(MemberAmbiguity::Subobjects { decl, paths: hit.paths });
-        }
-        found
-    }
-
-    /// clang's `HasOnlyStaticMembers` test for one declaration: a static
-    /// data member, a static member function, a static member variable or
-    /// function template, a nested type or type template, or an enumerator
-    /// ([class.member.lookup]/6).
-    fn is_static_member_kind(&self, d: DeclId) -> bool {
-        let d = self.ast.strip_shadow(d);
-        match self.kind_of(d) {
-            DeclKind::Var
-            | DeclKind::VarTemplate
-            | DeclKind::EnumConstant
-            | DeclKind::ClassTemplate
-            | DeclKind::TypeAliasTemplate => true,
-            k if is_type_kind(k) => true,
-            DeclKind::CXXMethod => self
-                .ast
-                .decls
-                .function(d)
-                .is_some_and(|f| f.spec.storage() == kiln_ast::decl::FnStorage::Static),
-            DeclKind::FunctionTemplate => self
-                .ast
-                .template_info(d)
-                .and_then(|t| t.pattern)
-                .is_some_and(|p| self.is_static_member_kind(p)),
-            _ => false,
-        }
-    }
-
-    /// The search of `def` and its bases: the class's own members, else
-    /// the merged results of its direct bases, with virtual base members
-    /// a found class dominates removed ([class.member.lookup]/6).
-    fn class_hit(
-        &self,
-        def: DeclId,
-        name: DeclName,
-        kind: LookupKind,
-        skip_dependent_bases: bool,
-        st: &mut LeafWalk,
-    ) -> Option<ClassHit> {
-        let mut leaves = self.class_leaves(def, name, kind, 0, skip_dependent_bases, st);
-        self.remove_dominated(&mut leaves);
-        let mut it = leaves.into_iter();
-        let (found, path, _) = it.next()?;
-        let ambig_decls: Vec<DeclId> = found.decls.first().copied().into_iter().collect();
-        let mut acc = ClassHit { found, paths: vec![path], ambig_decls, mixed: false };
-        // [class.member.lookup]/3: a type declaration stands for the type
-        // it designates (clang `HasSameDeclarations`), so typedefs of one
-        // type found in different bases name the same member.
-        let keys = |f: &Found| -> Vec<Result<QualType, DeclId>> {
-            let mut v = Vec::new();
-            for &d in &f.decls {
-                let k = self.designated_type(self.ast.strip_shadow(d)).ok_or(self.ast.first(d));
-                if !v.contains(&k) {
-                    v.push(k);
-                }
-            }
-            v
-        };
-        let same = |a: &Found, b: &Found| {
-            let (x, y) = (keys(a), keys(b));
-            x.len() == y.len() && x.iter().all(|k| y.contains(k))
-        };
-        for (sub, path, _) in it {
-            if let Some(&d) = sub.decls.first() {
-                let f = self.ast.first(d);
-                if !acc.ambig_decls.iter().any(|&o| self.ast.first(o) == f) {
-                    acc.ambig_decls.push(d);
-                }
-            }
-            if acc.mixed || !same(&acc.found, &sub) {
-                acc.mixed = true;
-                for (j, &d) in sub.decls.iter().enumerate() {
-                    let f = self.ast.first(d);
-                    if !acc.found.decls.iter().any(|&o| self.ast.first(o) == f) {
-                        acc.found.decls.push(d);
-                        acc.found.found.push(sub.found[j]);
-                    }
-                }
-            }
-            acc.paths.push(path);
-        }
-        Some(acc)
-    }
-
-    /// Every declaration set the search of `def` finds, with the path
-    /// from `def` to the class it is found in (in base-specifier order).
-    /// `st.barren` holds the classes whose search found nothing: a class
-    /// reached again through another path (a virtual lattice) is not
-    /// searched again, so a name declared nowhere costs one walk per class,
-    /// not one per path (WP-400). A class whose search the depth limit
-    /// cut is recorded with the depth it was searched at, and searched
-    /// again only from a shallower one (WP-414: without that, a lattice
-    /// deeper than the limit was searched once per path again).
-    /// `st.virtuals` does the same for the classes a name IS found in or
-    /// below: a virtual base is searched through its first path only, as
-    /// clang's `lookupInBases` visits each virtual base once (WP-3404:
-    /// without that, a lattice of virtual bases whose root declares the
-    /// name was searched once per path, 2^N times). The paths it drops
-    /// designate the same subobject as the one kept, so the subobjects,
-    /// the dominance and the ambiguity are unchanged, and an ambiguity
-    /// lists one path per subobject, as clang does.
-    fn class_leaves(
-        &self,
-        def: DeclId,
-        name: DeclName,
-        kind: LookupKind,
-        depth: usize,
-        skip_dependent_bases: bool,
-        st: &mut LeafWalk,
-    ) -> Vec<Leaf> {
-        if depth > 256 {
-            st.cut = true;
-            return Vec::new();
-        }
-        if st.barren.get(&def).is_some_and(|&d| d <= depth) {
-            return Vec::new();
-        }
-        st.visits += 1;
-        let mut own = self.filter(self.ast.lookup_local(def, name).iter_ordinary(), kind);
-        if own.is_empty()
-            && self.ast.decls.get(def).name() == name
-            && (!matches!(kind, LookupKind::All | LookupKind::Namespace)
-                || kind == LookupKind::All && st.injected_all)
-            // C has no injected-class-name: inside `struct S { ... }` an
-            // ordinary `S` is a typedef or object of an enclosing scope
-            // (C17 6.2.3p1), only `struct S` the tag.
-            && (!self.is_c() || kind == LookupKind::Tag)
-        {
-            // The injected-class-name ([class.pre]/2).
-            own.decls.push(def);
-            own.found.push(def);
-        }
-        if !own.is_empty() {
-            let empty = BasePath {
-                specs: Vec::new(),
-                classes: Vec::new(),
-                written: Vec::new(),
-                last_virtual: None,
-                first_virtual: None,
-            };
-            return vec![(own, empty, Vec::new())];
-        }
-        let Some(rec) = self.ast.decls.record(def) else { return Vec::new() };
-        let idx: Vec<u32> = self.ast.lists.get(rec.bases).to_vec();
-        if !idx.is_empty() {
-            st.through.push(def);
-        }
-        let specs: Vec<kiln_ast::decl::BaseSpec> =
-            self.ast.decls.bases(def, &self.ast.lists).copied().collect();
-        let cut_above = std::mem::replace(&mut st.cut, false);
-        let mut out = Vec::new();
-        for (&i, spec) in idx.iter().zip(specs) {
-            let Some(b) = self.ast.types.as_record(spec.ty) else { continue };
-            if skip_dependent_bases && self.is_dependent_base(b) {
-                continue;
-            }
-            let Some(bdef) = self.ast.definition(b) else { continue };
-            if spec.is_virtual && st.virtuals.get(&bdef).is_some_and(|&d| d <= depth + 1) {
-                // This virtual base subobject was searched already.
-                continue;
-            }
-            let cut_before = std::mem::replace(&mut st.cut, false);
-            let leaves = self.class_leaves(bdef, name, kind, depth + 1, skip_dependent_bases, st);
-            if spec.is_virtual {
-                // Searched for good unless the limit cut it.
-                st.virtuals.insert(bdef, if st.cut { depth + 1 } else { 0 });
-            }
-            st.cut |= cut_before;
-            for (f, mut p, mut vs) in leaves {
-                p.specs.insert(0, i);
-                p.classes.insert(0, b);
-                p.written.insert(0, spec.ty);
-                if spec.is_virtual {
-                    p.first_virtual = Some(b);
-                    p.last_virtual = p.last_virtual.or(Some(b));
-                    vs.push(b);
-                }
-                out.push((f, p, vs));
-                if out.len() > 4096 {
-                    st.cut |= cut_above;
-                    return out;
-                }
-            }
-        }
-        if out.is_empty() {
-            // Barren at any depth unless the limit cut it.
-            st.barren.insert(def, if st.cut { depth } else { 0 });
-        }
-        st.cut |= cut_above;
-        out
+        self.note_base_choice_reads(&res.through);
+        Found { decls: res.decls, found: res.found, naming: res.naming, ambiguity: res.ambiguity }
     }
 
     /// The number of classes the class member search of `name` in `c`
@@ -1942,49 +1667,27 @@ impl Sema<'_, '_> {
     /// subobject on the way to the classes the name is found in
     /// (spec/sema.md, "Class member lookup cost"; WP-3404).
     pub fn class_member_search_visits(&self, c: DeclId, name: DeclName, kind: LookupKind) -> usize {
-        let def = self.ast.definition(c).unwrap_or(c);
-        let mut st = LeafWalk::default();
-        let _ = self.class_leaves(def, name, kind, 0, false, &mut st);
-        st.visits
-    }
-
-    /// [class.member.lookup]/6 dominance (clang `lookupInBases`): a
-    /// result found through a virtual base `V` is hidden when another
-    /// result is found in a class that has `V` as a virtual base.
-    fn remove_dominated(&self, leaves: &mut Vec<Leaf>) {
-        if leaves.len() < 2 || leaves.iter().all(|l| l.2.is_empty()) {
-            return;
-        }
-        let ends: Vec<DeclId> = leaves.iter().filter_map(|l| l.1.classes.last().copied()).collect();
-        let keep: Vec<bool> = leaves
-            .iter()
-            .map(|l| !l.2.iter().any(|&v| ends.iter().any(|&h| self.has_virtual_base(h, v))))
-            .collect();
-        let mut k = keep.into_iter();
-        leaves.retain(|_| k.next().unwrap_or(true));
+        self.ast
+            .lookup_in_class_core(
+                c,
+                name,
+                kind,
+                ClassLookupOptions {
+                    is_c: self.is_c(),
+                    injected_all: false,
+                    require_complete_bases: false,
+                },
+                &mut |raw| self.module_visible_redecl(raw),
+                &mut |_| false,
+            )
+            .visits
     }
 
     /// True if `class` has `v` as a (direct or indirect) virtual base
     /// (clang `isVirtuallyDerivedFrom`).
     /// Each class is walked once (WP-400).
     pub(crate) fn has_virtual_base(&self, class: DeclId, v: DeclId) -> bool {
-        let v = self.ast.first(v);
-        let mut work = vec![class];
-        let mut walked: FxHashSet<DeclId> = FxHashSet::default();
-        while let Some(c) = work.pop() {
-            let Some(def) = self.ast.definition(c) else { continue };
-            if !walked.insert(def) || walked.len() > 4096 {
-                continue;
-            }
-            for s in self.ast.decls.bases(def, &self.ast.lists) {
-                let Some(b) = self.ast.types.as_record(s.ty) else { continue };
-                if s.is_virtual && self.ast.first(b) == v {
-                    return true;
-                }
-                work.push(b);
-            }
-        }
-        false
+        self.ast.has_virtual_base(class, v)
     }
 
     /// Reports an ambiguous class member lookup ([class.member.lookup]/6)

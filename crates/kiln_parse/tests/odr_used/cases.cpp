@@ -1,6 +1,5 @@
 // The comments check the named entity: + USED, - no USED,
 // r REFERENCED only, n neither bit, d Clang 19's discarded-default difference,
-// m Kiln's early marking of a default member initializer's callee,
 // o Clang marks an unused out-of-class defaulted member used,
 // c Clang marks a defaulted comparison used even in a template pattern,
 // s Kiln marks a static data member initializer's callee used in a pattern.
@@ -390,7 +389,7 @@ template<> struct tuple_element<0, TupleSizeProbe> { using type = int; };
 }
 void unpack_size(TupleSizeProbe arg) { auto [unpacked] = arg; }
 
-int unused_member_initializer();       // m unused_member_initializer
+int unused_member_initializer();       // r unused_member_initializer
 struct UnusedMemberInitializer { int member = unused_member_initializer(); };
 int used_member_initializer();          // + used_member_initializer
 struct UsedMemberInitializer { int member = used_member_initializer(); };
@@ -443,4 +442,36 @@ struct Task {
     };
 };
 Task coroutine_main() { co_yield 1; co_return; }
+}
+
+// A non-dependent default template argument and noexcept-specifier are
+// odr-used by the specialization that needs them, also when it is needed
+// from an unevaluated operand.
+constexpr int default_targ_call() { return 1; }     // + default_targ_call
+int default_targ_address();                          // + default_targ_address
+constexpr int default_targ_class() { return 3; }    // + default_targ_class
+constexpr int default_targ_sizeof() { return 4; }   // + default_targ_sizeof
+template<int N = default_targ_call()> int default_targ_fn() { return N; }
+template<int (*P)() = &default_targ_address> int default_targ_ptr() { return 0; }
+template<int N = default_targ_class()> struct DefaultTargClass { int v = N; };
+template<int N = default_targ_sizeof()> struct DefaultTargSizeof { int v[N]; };
+constexpr bool noexcept_spec_cond() { return true; } // + noexcept_spec_cond
+template<class T> void noexcept_spec_fn() noexcept(noexcept_spec_cond()) {}
+// A dependent operand, resolved when the specification is instantiated: by
+// a call, and by a noexcept query in an evaluated context. Nothing needs
+// the specification of noexcept_unneeded_fn<int>.
+constexpr bool noexcept_dep_cond(int) { return true; } // + noexcept_dep_cond
+template<class T> void noexcept_dep_fn() noexcept(noexcept_dep_cond(T())) {}
+constexpr bool noexcept_query_cond(int) { return true; } // + noexcept_query_cond
+template<class T> void noexcept_query_fn() noexcept(noexcept_query_cond(T())) {}
+bool use_noexcept_query() { return noexcept(noexcept_query_fn<int>()); }
+constexpr bool noexcept_unneeded_cond(int) { return true; } // - noexcept_unneeded_cond
+template<class T> void noexcept_unneeded_fn() noexcept(noexcept_unneeded_cond(T())) {}
+extern template void noexcept_unneeded_fn<int>();
+void use_default_targs() {
+    (void)default_targ_fn(); (void)default_targ_ptr();
+    DefaultTargClass<> c; (void)c;
+    (void)sizeof(DefaultTargSizeof<>);
+    noexcept_spec_fn<int>();
+    noexcept_dep_fn<int>();
 }
