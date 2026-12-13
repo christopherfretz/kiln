@@ -1,0 +1,40 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@11:32
+11:54-11:55  type  'T' -> T@11:17 in=IC::value@11:56
+11:64-11:65  expr  'V' -> V@11:22 in=IC::value@11:56
+13:30-13:31  type  'T' -> T@13:17 in=PS@13:27
+13:27-13:29  spec-target  'PS' -> PS@12:41 in=PS@13:27
+14:31-14:32  type  'T' -> T@14:17 in=CT@14:49
+14:28-14:30  nns  'PS' -> PS@12:41 in=CT@14:49
+14:35-14:40  expr  'value' -> (dependent) q=14:28 in=CT@14:49 dep-lookup=type-member
+14:57-14:58  type  'T' -> T@14:17 in=(anonymous)@14:58
+14:90-14:91  expr  'V' -> V@14:24 in=CT::value@14:82
+15:31-15:32  type  'T' -> T@15:17 in=CA@15:48
+15:28-15:30  nns  'PS' -> PS@12:41 in=CA@15:48
+15:35-15:40  expr  'value' -> (dependent) q=15:28 in=CA@15:48 dep-lookup=type-member
+15:35-15:40  expr  'value' -> PS<int>::value@13:62 spec=<deduction guide for CA><int, 1>@15:42
+15:56-15:57  type  'T' -> T@15:17 in=CA@15:48
+15:59-15:60  expr  'V' -> V@15:24 in=CA@15:48
+15:53-15:55  template  'CT' -> CT@14:49 in=CA@15:48
+16:47-16:49  template  'CA' -> CA@15:48 in=A@16:26
+16:50-16:51  type  'T' -> T@16:17 in=A@16:26
+16:57-16:62  expr  'value' -> (dependent) q=specifier:16:38 in=A@16:26 dep-lookup=type-member
+16:57-16:62  expr  'value' -> CT<int, 1>::value@14:82 spec=A@16:26 routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+16:57-16:62  expr  'value' -> CT<int, 1>::value@14:82 key=alias:A@16:26<int> routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+16:63-16:64  operator  '+' -> (dependent) in=A@16:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+16:63-16:64  operator  '+' -> (builtin) spec=A@16:26 how=builtin routes=none
+16:63-16:64  operator  '+' -> (builtin) key=alias:A@16:26<int> how=builtin routes=none
+16:30-16:32  template  'IC' -> IC@11:32 in=A@16:26
+17:15-17:16  nns  'A' -> A@16:26 in=static_assert@17:1
+17:23-17:28  expr  'value' -> IC<int, 1>::value@11:56 q=17:15 in=static_assert@17:1
+keys  key=alias:A@16:26<int> rows=2 unaccounted=0 cert=1
+keys  key=alias:A@16:26<int> place=written:nns@17:15
+keys  key=alias:A@16:26<int> made=spec:16:57-16:62 expr 'value' -> CT<int, 1>::value@14:82 spec=A@16:26 routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+keys  key=alias:A@16:26<int> made=spec:16:63-16:64 operator '+' -> (builtin) spec=A@16:26 how=builtin routes=none
+keys  key=alias:A@16:26<int> root[0]=IC<int, decltype(CT<int, 1>(int()))::value + 0>
+keys  key=alias:CA@15:48<int, 1> rows=0 unaccounted=0 cert=1
+keys  key=alias:CA@15:48<int, 1> place=subst:alias:A@16:26<int>
+keys  key=alias:CA@15:48<int, 1> root[0]=CT<int, 1>
+keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:PS@13:27<int, void> place=subst:alias:A@16:26<int>
+keys  key=partial:PS@13:27<int, void> root[0]=int
+keys  key=partial:PS@13:27<int, void> root[1]=void

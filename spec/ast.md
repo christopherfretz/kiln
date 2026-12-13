@@ -15842,9 +15842,16 @@ special-member, type-trait, and partial-specialization match attempts:
   `Key(scope)` (innermost recording key scope, disambiguated by stack index and
   monotonic `serial`), `Entity { entity, synth_class }` (innermost entity
   instantiation or synthesized special-member/inheriting-constructor home), or
-  `Unit` (top-level parsing/checking). In addition to synthesized member bodies,
-  lazy declaration of an implicit special member (`declare_implicit`,
-  `SynthKind::Declaring`) and an inheriting constructor's deletion check
+  `Unit` (top-level parsing/checking). A function template's default template
+  argument, substituted by a deduction, has that deduction's recording
+  `Deduction` scope as its home; a deduction without one (an implicit
+  deduction guide's, which records no key) is transparent, and the default's
+  home is the home the deduction runs in, so CTAD inside an alias template
+  places a partial specialization that a guide's default selects at the alias
+  key (WP-5110; the deduction's frames open no home boundary, I5; tests
+  `ctad-alias-default-partial`, `ctad-class-default-partial`). In addition to
+  synthesized member bodies, lazy declaration of an implicit special member
+  (`declare_implicit`, `SynthKind::Declaring`) and an inheriting constructor's deletion check
   (`find_inheriting_ctor`, `SynthKind::Inheriting`) push a `SynthContext` so
   selection attempts during lazy declaration stay owned by the class being
   declared rather than leaking to the triggering caller or enclosing template
@@ -21215,8 +21222,8 @@ variable `d` is odr-used by this translation unit ([basic.def.odr]/4-11).
 It is for a tooling client that unions the answer per entity across the
 units it compiles. `Used` and `Unknown` both count as used. The contract
 is that `NotUsed` is sound: no answer is `NotUsed` for an entity that the
-unit odr-uses, but for the one known under-approximation §29.6.7 names.
-`Used` may over-approximate, and §29.6.7 lists every case where it does. The query reads records that sema makes at its one
+unit odr-uses. `Used` may over-approximate, and §29.6.7 lists every case
+where it does. The query reads records that sema makes at its one
 mark-used site (spec/sema.md §5.2 "Odr-use records (WP-5133)"). Recording
 is off by default. `ParseOptions::odr_uses`, `-fkiln-odr-uses`,
 `-fkiln-dump-odr-uses`, `KILN_VERIFY_ODR_USES=1` and
@@ -21401,13 +21408,14 @@ odr kinds: any of them makes the entity used.
   `Implicit`. When the named function is a specialization of a member
   template of the current instantiation (`cleanup(sf<int>)`,
   `cleanup(P::sf<int>)`, `cleanup(P<T>::template sf<int>)`), the copied
-  attribute keeps that specialization and the instantiation declares no
-  specialization of its own member template: the use rolls up to the
-  instantiation's member template, with kind `ViaSpecialization` (when
-  that specialization already exists, it answers `NotUsed`: §29.6.7). In the
-  other kept positions (an array bound, a template argument) the
-  instantiation resolves such a name again and records the specialization
-  of its own member template.
+  attribute is resolved again to the specialization of the
+  instantiation's member template with the same arguments: the one that
+  already exists (an explicit specialization, one an unevaluated
+  `&P<int>::sf<int>` declared) or a new one. That specialization is
+  recorded `Implicit`, and rolls up to its templates. In the other kept
+  positions (an array bound, a template argument) the instantiation
+  likewise resolves such a name again and records the specialization of
+  its own member template.
 - **Roll-up.** A record with an odr kind is also made, with kind
   `ViaSpecialization`, on every templated entity of the entity's chain
   (`odr_uses::pattern_chain`). The derived clauses roll up the same way.
@@ -21532,16 +21540,7 @@ odr-use. Every one is safe for the consumer.
 | the roll-up along the edge of an entity with linkage: a template's block-scope `extern` or function declaration is `ViaSpecialization` when anything uses the namespace-scope entity | an edge does not say which use came through that declaration |
 | `Reflection` on a variable, when the constant the operation produced is not used | the record is made when the operation runs |
 
-There is one known under-approximation: `NotUsed` where the standard has
-an odr-use. A `cleanup` attribute in a member of a class template can
-name a specialization of a member template of the current instantiation
-(`cleanup(sf<int>)`, §29.6.5). When the instantiation's specialization
-already exists (an explicit specialization `template<> template<> void
-P<int>::sf<int>(int *)`, or one an unevaluated `&P<int>::sf<int>`
-declared), that specialization answers `NotUsed`; only the
-instantiation's member template is recorded (`ViaSpecialization`). The
-copied attribute is not resolved again to the instantiation's
-specialization; re-resolving it removes this case.
+There is no known under-approximation.
 
 No other under-approximation is known. The verifier (§29.6.10) bounds
 where one could hide: V1 checks every position a definition of this unit keeps,
