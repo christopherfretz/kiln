@@ -12,8 +12,8 @@ use super::member::clang;
 use super::*;
 
 fn file_loc(fe: &FrontEnd<'_, '_>, opening: DeclId, offset: usize) -> Loc {
-    let (file, _) = fe.sm.offset_of(fe.ast.decls.get(opening).loc()).unwrap();
-    fe.sm.loc(file, u32::try_from(offset).unwrap())
+    let anchor = fe.ast.decls.get(opening).loc();
+    fe.sm.loc_in_range_of(anchor, u32::try_from(offset).unwrap()).unwrap()
 }
 
 fn written_row(fe: &FrontEnd<'_, '_>, at: Loc, role: RefRole) -> WrittenRefId {
