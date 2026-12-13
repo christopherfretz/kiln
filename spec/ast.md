@@ -4411,31 +4411,33 @@ uses tag lookup ([dcl.type.elab]).
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for both retained and moved declarations (WP-5177).
-When `respell_admissible` is called on a namespace `RefRole::Nns` prefix row of
-a qualified name under a split session (`with_retained_openings` /
-`with_split_segments`), it also verifies the first non-namespace member
-component (or terminal) in that qualified name (`[basic.lookup.qual]`,
-`[namespace.memdef]/2`) so a retained namespace prefix cannot certify a spelling
-whose qualified member moved to the renamed side (WP-4653). `PositionedLookup`
-retains projected `NsRef::New` namespaces found by the terminal lookup
-(`new_namespaces`), and `LookupKind::Nested` found-set comparison carries
-canonical `NsRef` identities (`NsRef::Real` and `NsRef::New`) without collapsing
-distinct real and projected namespaces before deduplication (WP-5180). A
-`RefRole::Nns` row naming a namespace or namespace alias whose post-edit lookup
-unambiguously resolves to a single projected `NsRef::New` namespace (including
-through a namespace alias or an inline namespace set) certifies when that
-projected namespace is the split projection of the original namespace
-(`NamespaceLookupAt::split_original_namespace`), and refuses with
-`QualifierUnstable` whenever another declaration, namespace, inline sibling,
-`using`-directive candidate, or unrelated `NsRef::New` shadows or collides with
-it. On a namespace or namespace-alias `RefRole::Nns` row, `respell_admissible`
-also accepts `replaced` equal to one more than its named qualifier component
-count (with a non-empty `target` path) to replace the component's own name with
-`target`'s path — certifying top-level and nested qualifier components whose own
-name changes under a split or `rename_ns` projection — and
-`respell_admissible_projected` resolves `target` directly via
-`NamespaceLookupAt::projected_namespace_target` (refusing with
-`QualifierUnstable` when the namespace itself is split across `Real` and `New`). Unrooted and rooted
+When `respell_admissible` or `requal_admissible` is called on a namespace
+`RefRole::Nns` prefix row of a qualified name, it certifies only if its member
+step (and therefore its terminal) certifies from that site
+(`[basic.lookup.qual]`, `[namespace.memdef]/2`), in both split sessions
+(`with_retained_openings` / `with_split_segments`, where WP-5202 prefix
+delegation forwards directly to the first non-namespace member step
+`written_member_after_ns`) and non-split counterfactual sessions (including
+`rename_ns` merges into an existing namespace, WP-4653, WP-5180, WP-5202).
+`PositionedLookup` retains projected `NsRef::New` namespaces found by the
+terminal lookup (`new_namespaces`), and `LookupKind::Nested` found-set
+comparison carries canonical `NsRef` identities (`NsRef::Real` and `NsRef::New`)
+without collapsing distinct real and projected namespaces before deduplication
+(WP-5180). Resolving a `RefRole::Nns` row to a single matching `NsRef::New`
+namespace (including through a namespace alias or an inline namespace set, via
+`NamespaceLookupAt::split_original_namespace`) is a necessary precondition—not
+alone sufficient—and refuses with `QualifierUnstable` whenever another
+declaration, namespace, inline sibling, `using`-directive candidate, unrelated
+`NsRef::New`, or colliding member in the destination namespace shadows or
+collides with it. On a namespace or namespace-alias `RefRole::Nns` row that does
+not delegate via WP-5202 (such as a non-split non-selected-route prefix or a
+prefix of a `UsingDirective` or `NamespaceAlias`), `respell_admissible` also
+accepts `replaced` equal to one more than its named qualifier component count
+(with a non-empty `target` path) to replace the component's own name with
+`target`'s path, and `respell_admissible_projected` resolves `target` directly
+via `NamespaceLookupAt::projected_namespace_target` (refusing with
+`QualifierUnstable` when the namespace itself is split across `Real` and `New`),
+before verifying the qualified member step. Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
 namespace must enclose the declarator's projected owner (`Real` or `New`), and
 an earlier owning declaration must precede the site in that owner (or its inline

@@ -140,7 +140,9 @@ pub(super) fn check_qualified_candidates(
         .lookup(call, enclosing, &[], false, name, LookupKind::Ordinary)
         .ok()
         .flatten()
-        .and_then(|before| positioned_found_set(ast, original_lookup, LookupKind::Ordinary, &before));
+        .and_then(|before| {
+            positioned_found_set(ast, original_lookup, LookupKind::Ordinary, &before)
+        });
     let NsLookupResult::Found(entries) = &after.found else {
         return Err(R::QualifierUnstable);
     };

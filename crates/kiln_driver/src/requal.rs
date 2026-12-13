@@ -954,6 +954,12 @@ fn whole_target(
     if row.index() >= refs.len() {
         return Ok(None);
     }
+    if let Some(member_step) = session.namespace_nns_member_step(row)
+        && (session.opening_split
+            || is_qualified_selected_route_ref(session, member_step, refs.get(member_step)))
+    {
+        return Ok(None);
+    }
     let entry = refs.get(row);
     if entry.role != RefRole::Nns {
         return Ok(None);
@@ -1057,20 +1063,7 @@ fn check_spelling(
                 )))
     {
         if !declarative {
-            let row = session.ast.written_refs.get(id);
-            let written = written_name(session, id, row)?;
-            check_namespace_token(session.ast, &written, false)?;
-            let member_role = session.ast.written_refs.get(member_step).role;
-            if matches!(
-                member_role,
-                RefRole::UsingDecl
-                    | RefRole::UsingDirective
-                    | RefRole::NamespaceAlias
-                    | RefRole::SpecTarget
-                    | RefRole::Redecl
-            ) {
-                return Err(RequalReason::DeclarativeRow);
-            }
+            check_non_declarative_nns_delegation(session, id, member_step)?;
         }
         return check_spelling(session, member_step, replaced, target, rooted, true);
     }
@@ -1083,16 +1076,53 @@ fn check_spelling(
         return Ok(path);
     }
     let path = check_row_spelling(session, id, replaced, target, rooted, declarative)?;
+    check_nns_member_and_terminal(session, id, replaced, target, rooted, declarative, &path)?;
+    check_using_and_mangled_suffix(session, id, replaced, rooted, &path)?;
+    Ok(path)
+}
+
+fn check_non_declarative_nns_delegation(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    member_step: WrittenRefId,
+) -> Result<(), RequalReason> {
+    let row = session.ast.written_refs.get(id);
+    let written = written_name(session, id, row)?;
+    check_namespace_token(session.ast, &written, false)?;
+    let member_role = session.ast.written_refs.get(member_step).role;
+    if matches!(
+        member_role,
+        RefRole::UsingDecl
+            | RefRole::UsingDirective
+            | RefRole::NamespaceAlias
+            | RefRole::SpecTarget
+            | RefRole::Redecl
+    ) {
+        return Err(RequalReason::DeclarativeRow);
+    }
+    Ok(())
+}
+
+fn check_nns_member_and_terminal(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+    declarative: bool,
+    path: &[Symbol],
+) -> Result<(), RequalReason> {
     let refs = &session.ast.written_refs;
     let row = refs.get(id);
+    if row.role != RefRole::Nns {
+        return Ok(());
+    }
     let terminal = session.written_terminal(id);
     let head = refs.get(terminal);
     let declarator = matches!(head.role, RefRole::SpecTarget | RefRole::Redecl)
         || (head.role == RefRole::Elaborated
             && member_declarator_class(session, terminal, head)?.is_some());
-    if row.role == RefRole::Nns
-        && (declarator || is_friend_function_template(session.ast, terminal))
-    {
+    if declarator || is_friend_function_template(session.ast, terminal) {
         // A qualifier's own lookup does not certify a changed declarator.
         // Keep checking GCC portability and signature stability for friend and identity queries.
         let complete = check_row_spelling(session, terminal, replaced, target, rooted, true);
@@ -1104,35 +1134,45 @@ fn check_spelling(
         {
             complete?;
         }
-    } else if session.opening_split && row.role == RefRole::Nns {
-        // Under an in-place opening split (WP-4653), a namespace qualifier
-        // prefix can still resolve on the retained side even when the member
-        // it qualifies moved to the renamed side. Verify the first
-        // non-namespace member step (or terminal) in the qualified chain.
-        let member_step = session.written_member_after_ns(id);
-        if member_step != id {
-            if !(declarative
-                && split::renamed_directive_spelling(
-                    session,
-                    member_step,
-                    replaced,
-                    target,
-                    rooted,
-                )?
-                .is_some())
-            {
-                check_row_spelling(session, member_step, replaced, target, rooted, true)?;
-            }
-        } else if let Some(entity) = row.entity {
-            let entity = session.ast.strip_shadow(entity);
-            if session.ast.decls.get(entity).kind() == DeclKind::Namespace {
-                session
-                    .edited_lookup()?
-                    .projected_namespace_target(entity)
-                    .map_err(lookup_refusal)?;
-            }
+        return Ok(());
+    }
+    // A namespace `RefRole::Nns` prefix row certifies only if the member step
+    // it qualifies certifies from that site (both in split sessions and in
+    // non-split rename/merge sessions).
+    let member_step = session.written_member_after_ns(id);
+    if member_step != id {
+        if session.opening_split
+            && declarative
+            && split::renamed_directive_spelling(session, member_step, replaced, target, rooted)?
+                .is_some()
+        {
+            return Ok(());
+        }
+        if refs.tilde(member_step).is_none() {
+            check_row_spelling(session, member_step, replaced, target, rooted, true)?;
+        }
+    } else if session.opening_split
+        && let Some(entity) = row.entity
+    {
+        let entity = session.ast.strip_shadow(entity);
+        if session.ast.decls.get(entity).kind() == DeclKind::Namespace {
+            session.edited_lookup()?.projected_namespace_target(entity).map_err(lookup_refusal)?;
         }
     }
+    Ok(())
+}
+
+fn check_using_and_mangled_suffix(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    replaced: u8,
+    rooted: bool,
+    path: &[Symbol],
+) -> Result<(), RequalReason> {
+    let refs = &session.ast.written_refs;
+    let row = refs.get(id);
+    let terminal = session.written_terminal(id);
+    let head = refs.get(terminal);
     if head.role == RefRole::UsingDecl
         && !head.enclosing.is_some_and(|d| session.ast.decls.get(d).kind() == DeclKind::UsingEnum)
         && !rooted
@@ -1163,7 +1203,7 @@ fn check_spelling(
             return Err(RequalReason::DependentName);
         }
     }
-    Ok(path)
+    Ok(())
 }
 
 /// The using-declarator's qualification comes from its linked components,
@@ -4350,14 +4390,19 @@ fn found_set_matches(
     if after_set == expected {
         return true;
     }
-    matches!(
-        (kind, expected, after_set),
+    match (kind, expected, after_set) {
         (
             LookupKind::Nested,
             [FoundKey::Namespace(NsRef::Real(orig))],
             [FoundKey::Namespace(after_ns)],
-        ) if namespace_matches_original(lookup, *orig, *after_ns)
-    )
+        ) => namespace_matches_original(lookup, *orig, *after_ns),
+        (LookupKind::Namespace, [FoundKey::Decl(orig, found)], [FoundKey::Namespace(after_ns)])
+            if orig == found =>
+        {
+            lookup.projected_namespace_target(*orig) == Ok(*after_ns)
+        }
+        _ => false,
+    }
 }
 
 fn namespace_matches_original(
