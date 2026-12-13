@@ -731,3 +731,211 @@ fn search_dir_origins_carried_into_list_and_lookup_log() {
     bad.list_origins.pop();
     assert!(bad.validate().expect_err("length mismatch").contains("search-list origins"));
 }
+
+/// WP-5181: `HeaderSearch::probe_skipped` records skipped-group `HeaderName`
+/// probes (quoted, angled, `#include_next`, `#import`, `#embed`, absolute) in
+/// `LookupLog` without opening target files, so `LookupLog` changes if and
+/// only if a probe's resolution changes.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5181_probe_skipped_records_in_lookup_log_without_opening() {
+    use kiln_pp::{LookupForm, SkippedIncResolution};
+    use kiln_source::FileOrigin;
+
+    let run = |mut fs: MemoryFs,
+               resolve_skipped: bool|
+     -> (LookupLog, u32, Vec<(String, bool, FileOrigin)>) {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let specs = [
+            SearchDirSpec::new("/q", DirGroup::Quoted),
+            SearchDirSpec::new("/d1", DirGroup::Angled),
+            SearchDirSpec::new("/d2", DirGroup::Angled),
+            SearchDirSpec::new("/d3", DirGroup::Angled),
+        ];
+        let sl = SearchList::build(&specs, true, &mut fs);
+        let main = fs.open(&sm, "/p/main.cpp").expect("main file");
+        let opens_after_main = fs.queries().0;
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let mut opts = PpOptions::new(Std::Cxx26);
+        opts.pp_record = true;
+        opts.pp_record_resolve_skipped = resolve_skipped;
+        let mut hs = HeaderSearch::new(fs, sl).with_embed_dirs(vec!["/emb".to_owned()]);
+        hs.record_lookups();
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.set_include_resolver(Box::new(hs));
+        pp.enter_main_file(main);
+        let mut out = String::new();
+        print_preprocessed(
+            &mut pp,
+            PrintOptions { line_markers: false, line_directives: false, ucn_as_utf8: false },
+            &mut out,
+        );
+        assert_eq!(engine.error_count(), 0);
+        let skipped_states: Vec<(String, bool, FileOrigin)> = pp
+            .record()
+            .unwrap()
+            .skipped_inclusions()
+            .iter()
+            .filter_map(|s| {
+                let SkippedIncResolution::Found(fid) = s.resolution else { return None };
+                Some((sm.file_name(fid).to_owned(), sm.is_loaded(fid), sm.file_origin(fid)))
+            })
+            .collect();
+        let log = pp.take_lookup_log().expect("lookup log");
+        assert_eq!(log.validate(), Ok(()));
+        // Count loaded files beyond main + live-included `/d1/chain.h` (total 2).
+        let loaded_count = sm.file_ids().filter(|&f| sm.is_loaded(f)).count() as u32;
+        assert!(opens_after_main >= 1);
+        (log, loaded_count, skipped_states)
+    };
+
+    let base_fs = || {
+        MemoryFs::new()
+            .with_file(
+                "/p/main.cpp",
+                "\
+#include \"chain.h\"
+#if 0
+#include \"quoted.h\"
+#include <angled.h>
+#import \"imp.h\"
+#include \"/abs/only.h\"
+#embed <res.bin>
+#endif
+int ok = 1;
+",
+            )
+            .with_file("/d1/chain.h", "#if 0\n#include_next \"chain.h\"\n#endif\nint c = 1;\n")
+            .with_dir("/q")
+            .with_dir("/d1")
+            .with_dir("/d2")
+            .with_dir("/d3")
+            .with_dir("/abs")
+            .with_dir("/emb")
+    };
+
+    let check_all = |log: &LookupLog, fs: &mut MemoryFs| -> Result<(), String> {
+        let specs = [
+            SearchDirSpec::new("/q", DirGroup::Quoted),
+            SearchDirSpec::new("/d1", DirGroup::Angled),
+            SearchDirSpec::new("/d2", DirGroup::Angled),
+            SearchDirSpec::new("/d3", DirGroup::Angled),
+        ];
+        let sl = SearchList::build(&specs, true, fs);
+        log.check(&sl, &["/emb".to_owned()], fs, &|_| false, Trust::Nothing)
+    };
+
+    // 1. Opt-in OFF records only the live `#include "chain.h"`.
+    let (log_off, loaded_off, skipped_off) = run(base_fs(), false);
+    assert!(skipped_off.is_empty());
+    assert_eq!(log_off.lookups.len(), 1);
+    assert_eq!(log_off.lookups[0].name, "chain.h");
+    assert_eq!(log_off.lookups[0].form, LookupForm::Include);
+
+    // 2. Opt-in ON with all skipped targets missing records each probe as Missing
+    //    with the full search-dir chain in `tried()`, without opening any extra file.
+    let (log_miss, loaded_miss, skipped_miss) = run(base_fs(), true);
+    assert_eq!(loaded_miss, loaded_off);
+    assert!(skipped_miss.is_empty());
+    assert_eq!(log_miss.first_difference(&log_miss), None);
+    assert_eq!(check_all(&log_miss, &mut base_fs()), Ok(()));
+
+    let chain_next = log_miss
+        .lookups
+        .iter()
+        .find(|l| l.name == "chain.h" && l.form == LookupForm::Next)
+        .expect("skipped #include_next logged");
+    assert_eq!(chain_next.found, Found::Missing);
+    assert_eq!(log_miss.tried(chain_next), ["/d2", "/d3"]);
+
+    let quoted = log_miss
+        .lookups
+        .iter()
+        .find(|l| l.name == "quoted.h" && !l.angled)
+        .expect("skipped quoted include logged");
+    assert_eq!(quoted.found, Found::Missing);
+    assert_eq!(log_miss.tried(quoted), ["/p", "/q", "/d1", "/d2", "/d3"]);
+
+    let angled = log_miss
+        .lookups
+        .iter()
+        .find(|l| l.name == "angled.h" && l.angled)
+        .expect("skipped angled include logged");
+    assert_eq!(angled.found, Found::Missing);
+    // Angled lookup skips `/p` and `-iquote` `/q`.
+    assert_eq!(log_miss.tried(angled), ["/d1", "/d2", "/d3"]);
+
+    // 3. Creating an unrelated file in `/d1` or `/q` does NOT change `LookupLog`.
+    let (log_unrelated, _, _) = run(
+        base_fs().with_file("/d1/unrelated.h", "int u;\n").with_file("/q/angled.h", "int q;\n"),
+        true,
+    );
+    assert_eq!(log_miss, log_unrelated);
+    assert_eq!(log_miss.first_difference(&log_unrelated), None);
+    assert_eq!(
+        check_all(
+            &log_miss,
+            &mut base_fs()
+                .with_file("/d1/unrelated.h", "int u;\n")
+                .with_file("/q/angled.h", "int q;\n"),
+        ),
+        Ok(())
+    );
+
+    // 4. Creating skipped targets in `/d3` (quoted, angled, next, absolute, embed)
+    //    changes `LookupLog` while keeping every unopened target `Identified` and NOT loaded.
+    let populated_fs = || {
+        base_fs()
+            .with_file("/d3/quoted.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/d3/angled.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/d3/chain.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/abs/only.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/emb/res.bin", "BYTES")
+    };
+    let (log_d3, loaded_d3, skipped_d3) = run(populated_fs(), true);
+    assert_eq!(loaded_d3, loaded_off, "unopened skipped targets must not be loaded");
+    assert_eq!(skipped_d3.len(), 5);
+    for (name, is_loaded, origin) in &skipped_d3 {
+        assert!(!is_loaded, "{name} must not be loaded");
+        assert_eq!(*origin, FileOrigin::Identified, "{name} must be Identified");
+    }
+    assert_ne!(log_miss, log_d3);
+    assert!(log_miss.first_difference(&log_d3).is_some());
+    assert!(check_all(&log_miss, &mut populated_fs()).is_err());
+    assert_eq!(check_all(&log_d3, &mut populated_fs()), Ok(()));
+
+    // 5. Higher-precedence dir `/d2` adding `chain.h` shadows `/d3/chain.h` -> changes `LookupLog`.
+    let shadowed_fs = || populated_fs().with_file("/d2/chain.h", "#error SHADOW\n");
+    let (log_d2, loaded_d2, _) = run(shadowed_fs(), true);
+    assert_eq!(loaded_d2, loaded_off);
+    assert_ne!(log_d3, log_d2);
+    let diff = log_d3.first_difference(&log_d2).expect("shadowing must change LookupLog");
+    assert!(diff.contains("chain.h"), "{diff}");
+    let err = check_all(&log_d3, &mut shadowed_fs()).expect_err("check must detect shadow");
+    assert!(err.contains("/d2/chain.h"), "{err}");
+
+    // 6. Lower-precedence dir `/d3` adding a shadowed target behind `/d2/chain.h`
+    //    does NOT change `LookupLog` when `/d2/chain.h` already wins.
+    let without_d3_chain = || {
+        base_fs()
+            .with_file("/d3/quoted.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/d3/angled.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/d2/chain.h", "#error SHADOW\n")
+            .with_file("/abs/only.h", "#error MUST_NOT_OPEN\n")
+            .with_file("/emb/res.bin", "BYTES")
+    };
+    let (log_d2_only, _, _) = run(without_d3_chain(), true);
+    assert_eq!(log_d2, log_d2_only);
+    assert_eq!(check_all(&log_d2_only, &mut shadowed_fs()), Ok(()));
+
+    // 7. Removing `/abs/only.h` is caught by `check_absolute` as well as `LookupLog` diff.
+    let mut no_abs = base_fs()
+        .with_file("/d3/quoted.h", "#error MUST_NOT_OPEN\n")
+        .with_file("/d3/angled.h", "#error MUST_NOT_OPEN\n")
+        .with_file("/d3/chain.h", "#error MUST_NOT_OPEN\n")
+        .with_file("/emb/res.bin", "BYTES");
+    let abs_err = log_d3.check_absolute(&mut no_abs, &|_| false).expect_err("missing abs");
+    assert!(abs_err.contains("/abs/only.h"), "{abs_err}");
+}
