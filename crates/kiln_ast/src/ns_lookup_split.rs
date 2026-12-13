@@ -8,11 +8,11 @@ use crate::decl_extents::NamespaceDef;
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
 use crate::ids::AttrId;
-use crate::lookup::{LookupFlags, LookupKind};
+use crate::lookup::{LookupFlags, LookupKind, is_tag_kind};
 use crate::names::DeclName;
 use crate::ns_lookup::{NsCounterfactual, NsRef, NsViewError, semantic_namespace};
 use crate::templates::SpecKind;
-use crate::written_refs::WrittenRefId;
+use crate::written_refs::{ElaboratedOutcome, WrittenRefId};
 use crate::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
@@ -1857,51 +1857,87 @@ impl OpeningSplit {
                 }
                 continue;
             }
-            let mut visible = None;
-            let mut other_side = false;
-            for raw in ast.redecls_of(entry) {
-                let decl = ast.decls.get(raw);
-                if decl.has(DeclFlags::INVALID) || !view.ordinary_in(raw, original) {
+            self.collect_direct_entry(lookup, holder, original, entry, name, limit, entries);
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "per-entry direct lookup helper in a split")]
+    fn collect_direct_entry(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        holder: NsRef,
+        original: DeclId,
+        entry: DeclId,
+        name: DeclName,
+        limit: LookupLimit,
+        entries: &mut ExactCandidates,
+    ) {
+        let view = &lookup.view;
+        let ast = view.ast;
+        let Some(exact) = &view.exact else { return };
+        let mut visible = None;
+        let mut uncertain_elab = None;
+        let mut other_side = false;
+        let tag_table = is_tag_kind(ast.decls.get(ast.strip_shadow(entry)).kind())
+            .then(|| view.layout_evidence())
+            .flatten();
+        for raw in ast.redecls_of(entry) {
+            let decl = ast.decls.get(raw);
+            if decl.has(DeclFlags::INVALID) || !view.ordinary_in(raw, original) {
+                continue;
+            }
+            let written = ast.shadow_using(raw).unwrap_or(raw);
+            let scope = match self.decl_scope(ast, exact.sm, written) {
+                Ok(scope) => scope,
+                Err(err) => {
+                    view.refuse(err);
                     continue;
                 }
-                let written = ast.shadow_using(raw).unwrap_or(raw);
-                let scope = match self.decl_scope(ast, exact.sm, written) {
-                    Ok(scope) => scope,
-                    Err(err) => {
-                        view.refuse(err);
-                        continue;
-                    }
-                };
-                // Declaration-id edits are checked against their earlier
-                // owning declarations. A qualified definition does not
-                // create a declaration in its lexical namespace.
-                if self.original(scope) != original {
-                    continue;
-                }
-                if scope != holder {
-                    other_side = true;
-                    continue;
-                }
-                if visible.is_none()
-                    && ast.module_visible_redecl(raw, lookup.module_visibility()) == Some(raw)
-                    && view.before_limit(raw, limit)
+            };
+            // Declaration-id edits are checked against their earlier
+            // owning declarations. A qualified definition does not
+            // create a declaration in its lexical namespace.
+            if self.original(scope) != original {
+                continue;
+            }
+            if scope != holder {
+                other_side = true;
+                continue;
+            }
+            if visible.is_none()
+                && ast.module_visible_redecl(raw, lookup.module_visibility()) == Some(raw)
+                && view.before_limit(raw, limit)
+            {
+                let elab_declared = tag_table.is_some_and(|table| {
+                    table.by_name.get(&name).into_iter().flatten().any(|&index| {
+                        matches!(
+                            table.uses[index as usize].outcome,
+                            ElaboratedOutcome::Declared(declared) if declared == raw
+                        )
+                    })
+                });
+                if elab_declared && (matches!(holder, NsRef::New(_)) || !self.directives.is_empty())
                 {
+                    uncertain_elab.get_or_insert(raw);
+                } else {
                     visible = Some(raw);
                 }
             }
-            if let Some(raw) = visible {
-                if other_side
-                    && (!ast.all_redecls_c_language_linkage(raw)
-                        || ast.c_language_linkage_entity_has_default_arg(raw))
-                {
-                    view.refuse(NsViewError::SplitRedeclaration(raw));
-                } else if ast.shadow_using(raw).is_some() {
-                    // Use its own source point and identity, but a using
-                    // shadow's target set may change when its owner splits.
-                    view.refuse(NsViewError::Unanswerable(raw));
-                } else {
-                    entries.raw.push(raw);
-                }
+        }
+        if let Some(raw) = visible.or(uncertain_elab) {
+            if other_side
+                && (!ast.all_redecls_c_language_linkage(raw)
+                    || ast.c_language_linkage_entity_has_default_arg(raw))
+            {
+                view.refuse(NsViewError::SplitRedeclaration(raw));
+            } else if visible.is_none() {
+                view.refuse(NsViewError::Unanswerable(raw));
+            } else if ast.shadow_using(raw).is_some() {
+                // Use its own source point and identity, but a using
+                // shadow's target set may change when its owner splits.
+                view.refuse(NsViewError::Unanswerable(raw));
+            } else {
+                entries.raw.push(raw);
             }
         }
     }
@@ -2275,8 +2311,36 @@ fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)
         .decl_extent(d)
         .or_else(|| ast.described_template(d).and_then(|t| ast.decl_extent(t)))
         .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(|p| ast.decl_extent(p)))
-        .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))?;
+        .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))
+        .or_else(|| indirect_field_extent(ast, d))?;
     extent_file_span(sm, ext.full)
+}
+
+/// The declaration extent covering an `IndirectField` (`[class.union.anon]/1`):
+/// the anonymous-union object at the head of its chain, or the outermost
+/// enclosing anonymous record when only the record carries an extent.
+fn indirect_field_extent(ast: &Ast, d: DeclId) -> Option<&crate::decl_extents::DeclExtent> {
+    if ast.decls.get(d).kind() != DeclKind::IndirectField {
+        return None;
+    }
+    let mut chain = ast.lists.iter::<DeclId>(ast.indirect_field_chain(d));
+    let first = chain.next()?;
+    if let Some(ext) = ast.decl_extent(first) {
+        return Some(ext);
+    }
+    let leaf = chain.last().unwrap_or(first);
+    let mut cur = ast.decls.get(leaf).ctx()?;
+    let mut outer_anon = None;
+    for _ in 0..CHAIN_BOUND {
+        if ast.is_anonymous_record(cur) {
+            outer_anon = Some(cur);
+            let Some(next) = ast.decls.get(cur).ctx() else { break };
+            cur = next;
+        } else {
+            break;
+        }
+    }
+    outer_anon.and_then(|rec| ast.decl_extent(rec))
 }
 
 fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
@@ -2587,6 +2651,7 @@ impl NamespaceLookupAt<'_, '_> {
             | DeclKind::Friend
             | DeclKind::FriendTemplate
             | DeclKind::Field
+            | DeclKind::IndirectField
             | DeclKind::ParmVar
             | DeclKind::ImplicitParam
             | DeclKind::TemplateTypeParm
@@ -2905,4 +2970,139 @@ fn opening_has_abi_tag(ast: &Ast, op: DeclId, tag: Symbol) -> bool {
             && node.b == 0
             && Symbol::from_index(node.a) == tag
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_source::symbol::Interner;
+
+    use super::*;
+    use crate::QualType;
+    use crate::builder::{AstBuilder, DeclHead};
+    use crate::decl::VarSpec;
+    use crate::decl_extents::{DeclEnd, DeclExtent, NamespaceHead};
+    use crate::types::{TargetTypes, TypeContext};
+
+    fn record_namespace_opening(
+        ast: &mut Ast,
+        sm: &SourceManager,
+        file: kiln_source::FileId,
+        decl: DeclId,
+        head: (usize, usize, usize),
+        braces: (usize, usize),
+    ) {
+        let loc_off = |off: usize| sm.loc(file, u32::try_from(off).unwrap());
+        let (kw, name, len) = head;
+        let (lbrace, rbrace) = braces;
+        ast.decl_extents.set(
+            decl,
+            DeclExtent {
+                full: Span::new(loc_off(kw), loc_off(rbrace + 1)),
+                name: Span::new(loc_off(name), loc_off(name + len)),
+                body: Span::new(loc_off(lbrace), loc_off(rbrace + 1)),
+                end: DeclEnd::Brace,
+                ..DeclExtent::default()
+            },
+        );
+        ast.decl_extents.set_namespace_head(
+            decl,
+            NamespaceHead {
+                namespace_kw: loc_off(kw),
+                inline_kw: Loc::INVALID,
+                rbrace: loc_off(rbrace),
+                flags: 0,
+            },
+        );
+    }
+
+    /// `[namespace.def]`: a site-bounded split projection omits openings
+    /// strictly after its bound and therefore cannot certify whole-unit
+    /// emptiness of a prospective moved nested namespace.
+    #[test]
+    fn bounded_split_refuses_nominee_emptiness() {
+        let src = concat!(
+            "namespace legacy {}\n",
+            "namespace legacy { namespace yaml {} }\n",
+            "namespace legacy { namespace yaml { int later; } }\n",
+        );
+        let path =
+            std::env::temp_dir().join(format!("kiln-bounded-nominee-{}.cpp", std::process::id()));
+        std::fs::write(&path, src).expect("write bounded test source");
+        let sm = SourceManager::new();
+        let file = sm.load_file(&path).expect("load bounded test source");
+        let _ = std::fs::remove_file(&path);
+        let loc_off = |off: usize| sm.loc(file, u32::try_from(off).unwrap());
+
+        let interner = Arc::new(Interner::new());
+        let mut ast = Ast::new(Arc::clone(&interner), TypeContext::new(TargetTypes::default()));
+        ast.decl_extents.set_on(true);
+        let tu = ast.tu;
+        let (legacy_sym, yaml_sym, later_sym, mason_sym) = (
+            interner.intern("legacy"),
+            interner.intern("yaml"),
+            interner.intern("later"),
+            interner.intern("mason"),
+        );
+
+        let line2_start = src.find('\n').unwrap() + 1;
+        let line2_end = line2_start + src[line2_start..].find('\n').unwrap();
+        let line3_start = line2_end + 1;
+        let line3_end = line3_start + src[line3_start..].find('\n').unwrap();
+
+        let (legacy1, legacy2, yaml2, legacy3, yaml3, later) = {
+            let mut b = AstBuilder::new(&mut ast);
+            let mut ns = |ctx, sym, off, prev| {
+                b.namespace(DeclHead::new(ctx, DeclName::ident(sym), loc_off(off)), false, prev)
+            };
+            let legacy1 = ns(tu, legacy_sym, 10, None);
+            let legacy2 = ns(tu, legacy_sym, line2_start + 10, Some(legacy1));
+            let yaml2 = ns(legacy2, yaml_sym, line2_start + 29, None);
+            let legacy3 = ns(tu, legacy_sym, line3_start + 10, Some(legacy2));
+            let yaml3 = ns(legacy3, yaml_sym, line3_start + 29, Some(yaml2));
+            let later = b.var(
+                DeclHead::new(yaml3, DeclName::ident(later_sym), loc_off(line3_start + 40)),
+                QualType::INT,
+                VarSpec::new(),
+                None,
+            );
+            (legacy1, legacy2, yaml2, legacy3, yaml3, later)
+        };
+
+        for (decl, head, braces) in [
+            (legacy1, (0, 10, 6), (17, 18)),
+            (legacy2, (line2_start, line2_start + 10, 6), (line2_start + 17, line2_end - 1)),
+            (yaml2, (line2_start + 19, line2_start + 29, 4), (line2_start + 34, line2_start + 35)),
+            (legacy3, (line3_start, line3_start + 10, 6), (line3_start + 17, line3_end - 1)),
+            (yaml3, (line3_start + 19, line3_start + 29, 4), (line3_start + 34, line3_end - 3)),
+        ] {
+            record_namespace_opening(&mut ast, &sm, file, decl, head, braces);
+        }
+
+        let segments = [
+            SplitSegment { opening: legacy1, start: None, end: None, side: SplitSide::Moved },
+            SplitSegment { opening: legacy3, start: None, end: None, side: SplitSide::Moved },
+        ];
+
+        let unbounded =
+            NamespaceLookupAt::with_split_segments(&ast, &sm, &segments, mason_sym, &[])
+                .expect("unbounded split");
+        assert_eq!(
+            unbounded.split_nominee_emptiness(yaml2),
+            Ok(SplitNomineeEmptiness::Declaration(later)),
+        );
+
+        let bound = loc_off(line2_end);
+        let split =
+            OpeningSplit::with_segments_through(&ast, &sm, &segments, mason_sym, Some(bound))
+                .expect("bounded split");
+        assert!(split.is_bounded());
+        assert!(split.moved_namespace(yaml2).is_none());
+
+        let mut bounded =
+            NamespaceLookupAt::new(&ast, &sm, &NsCounterfactual::NONE).expect("exact lookup");
+        bounded.split = Some(Box::new(split));
+        assert_eq!(bounded.split_nominee_emptiness(yaml2), Err(NsViewError::Unanswerable(yaml2)));
+    }
 }

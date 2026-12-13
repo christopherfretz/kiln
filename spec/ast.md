@@ -4426,7 +4426,26 @@ A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
 spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
-uses tag lookup ([dcl.type.elab]).
+uses tag lookup ([dcl.type.elab]), including qualified and block-scope
+elaborated-type-specifiers (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`)
+preceded by a class-key or `enum` keyword at the same macro position (WP-5192).
+
+Under a split projection, `NamespaceLookupAt::tag_at` classifies an
+elaborated-type-specifier whose target tag has ordinary declarations in a
+projected (`NsRef::New`) namespace as free of tag-existence hazards when at
+least one non-friend declaration is an ordinary tag declaration or definition
+(`enum E { ... };`, `enum E : int;`, `struct S;`, `struct S {};`), rather than
+failing closed on `NsRef::New` (WP-5192). When every non-friend declaration of
+the found tag is a moved declaring elaborated-type-specifier (`void f(struct
+S *);`), `tag_at` refuses with `FindsMovedTag`; direct split lookup also refuses
+to rely on a declaring elaborated-type-specifier in a moved namespace or in the
+presence of added using-directives unless an ordinary declaration of the tag
+precedes the lookup site. Standalone forward tag declarations (`enum E : int;`,
+`struct S;`) refuse adding a nested-name-specifier with `DeclaratorId`
+(`[dcl.enum]/3`, `[dcl.type.elab]/1`), and an unqualified `friend struct S;`
+requires direct ownership in the enclosing namespace so a split with an added
+using-directive cannot silently introduce a distinct friend tag
+(`[basic.lookup.elab]/2`).
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for both retained and moved declarations (WP-5177).
@@ -4563,6 +4582,10 @@ specialization ownership checks skip these synthesized declarations. Each
 written explicit-instantiation directive is placed and checked independently.
 Both the straddle scan and declaration placement use `split_decl_file_spans`
 to check every written extent row against the same boundaries (WP-5177).
+Implicit `IndirectField` declarations injected for anonymous-union members
+(`[class.union.anon]/1`, WP-5228) resolve their span from the anonymous-union
+object at the head of their access chain (or the outermost enclosing anonymous
+record when only the record carries an extent).
 
 A text-owning member whose extent is unavailable, cannot be ordered against the
 boundaries, or is owned by another module unit is unplaced (WP-5162). The
@@ -5013,6 +5036,16 @@ Ownership projection fails closed:
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
+- Named `Field` members of a namespace-scope or translation-unit-scope
+  anonymous union (including nested anonymous records, unnamed namespaces, and
+  inline namespaces; `[class.union.anon]/1`, WP-5228) delegate to their
+  injected namespace-scope `IndirectField`, returning the projected enclosing
+  namespace (while class-scope and block-scope fields, including class-scope
+  and block-scope anonymous unions, continue to return `NotNamespaceMember`).
+  Found-set comparison in requalification normalizes `IndirectField` entries to
+  their leaf `Field` so projected lookup results agree with recorded
+  written-reference routes while keeping distinct anonymous-union members and
+  regular declarations distinct.
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic
