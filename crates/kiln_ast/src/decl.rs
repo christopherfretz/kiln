@@ -2328,6 +2328,23 @@ impl Default for DeclArena {
     }
 }
 
+/// Snapshot of [`DeclArena`] expression-owning extents for scratch expression
+/// rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DeclExprMark {
+    nodes_len: usize,
+    ctor_inits_len: usize,
+    friend_forms_len: usize,
+    delete_message_len: usize,
+    explicit_expr_len: usize,
+    dtor_delete_this_len: usize,
+    alignment_len: usize,
+    binding_expr_len: usize,
+    compound_literal_len: usize,
+    contracts_len: usize,
+    decl_gen: u64,
+}
+
 /// A kind-specific payload, passed to [`DeclArena::push`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub enum Payload {
@@ -2432,6 +2449,56 @@ macro_rules! payload_getter {
 }
 
 impl DeclArena {
+    /// Snapshots declaration expression-owning extents for scratch expression
+    /// rollback (WP-5207).
+    pub(crate) fn expr_mark(&self) -> DeclExprMark {
+        DeclExprMark {
+            nodes_len: self.nodes.len(),
+            ctor_inits_len: self.ctor_inits.len(),
+            friend_forms_len: self.friend_forms.len(),
+            delete_message_len: self.cold.delete_message.len(),
+            explicit_expr_len: self.cold.explicit_expr.len(),
+            dtor_delete_this_len: self.cold.dtor_delete_this.len(),
+            alignment_len: self.cold.alignment.len(),
+            binding_expr_len: self.cold.binding_expr.len(),
+            compound_literal_len: self.cold.compound_literal.len(),
+            contracts_len: self.cold.contracts.len(),
+            decl_gen: self.decl_gen,
+        }
+    }
+
+    /// True if no existing declaration had an expression attached since `mark`
+    /// and every newly created declaration is an expression-free
+    /// `RequiresExprBody` or `ParmVar` (neither of which bumps `decl_gen`).
+    pub(crate) fn new_decls_expr_free(&self, mark: &DeclExprMark) -> bool {
+        if self.decl_gen != mark.decl_gen
+            || self.ctor_inits.len() != mark.ctor_inits_len
+            || self.friend_forms.len() != mark.friend_forms_len
+            || self.cold.delete_message.len() != mark.delete_message_len
+            || self.cold.explicit_expr.len() != mark.explicit_expr_len
+            || self.cold.dtor_delete_this.len() != mark.dtor_delete_this_len
+            || self.cold.alignment.len() != mark.alignment_len
+            || self.cold.binding_expr.len() != mark.binding_expr_len
+            || self.cold.compound_literal.len() != mark.compound_literal_len
+            || self.cold.contracts.len() != mark.contracts_len
+        {
+            return false;
+        }
+        for idx in mark.nodes_len..self.nodes.len() {
+            let d = DeclId::new(idx as u32);
+            match self.nodes[idx].kind {
+                DeclKind::RequiresExprBody => {}
+                DeclKind::ParmVar => {
+                    if self.param(d).is_some_and(|p| p.default_arg.is_some()) {
+                        return false;
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
     /// An arena holding only the dummies.
     pub fn new() -> Self {
         Self::default()
@@ -3607,14 +3674,23 @@ impl DeclArena {
 
     /// Sets a field's default member initializer (write-once).
     pub fn set_field_init(&mut self, f: DeclId, init: ExprId) -> Result<(), AlreadySet> {
-        set_once(&mut self.field_mut(f).init, init, "FieldData.init", RawId::raw)
+        let r = set_once(&mut self.field_mut(f).init, init, "FieldData.init", RawId::raw);
+        if r.is_ok() {
+            self.bump_decl_gen();
+        }
+        r
     }
 
     /// Sets a bit-field's width expression (write-once; a module's
     /// declaration image builds it after the field, spec/modules.md
     /// §11.11 "Classes").
     pub fn set_field_bit_width(&mut self, f: DeclId, width: ExprId) -> Result<(), AlreadySet> {
-        set_once(&mut self.field_mut(f).bit_width, width, "FieldData.bit_width", RawId::raw)
+        let r =
+            set_once(&mut self.field_mut(f).bit_width, width, "FieldData.bit_width", RawId::raw);
+        if r.is_ok() {
+            self.bump_decl_gen();
+        }
+        r
     }
 
     /// Replaces the condition and message of a `static_assert` (a
@@ -3623,6 +3699,7 @@ impl DeclArena {
     /// spec/modules.md §11.11, WP-1307).
     pub fn set_static_assert_exprs(&mut self, d: DeclId, cond: ExprId, message: Option<ExprId>) {
         *self.static_assert_mut(d) = StaticAssertData { cond, message };
+        self.bump_decl_gen();
     }
 
     /// Replaces the template string of a file-scope `asm` declaration
@@ -3635,6 +3712,7 @@ impl DeclArena {
         let n = &mut self.nodes[d.index() as usize];
         assert!(n.kind == DeclKind::FileScopeAsm, "not a file-scope asm declaration");
         n.data = string.raw();
+        self.bump_decl_gen();
     }
 
     /// `{` of an enumeration definition.
@@ -3687,6 +3765,7 @@ impl DeclArena {
     /// `ECD->setInitExpr` in `ActOnEnumBody`).
     pub fn replace_enumerator_init(&mut self, e: DeclId, init: ExprId) {
         self.enumerator_mut(e).init = Some(init);
+        self.bump_decl_gen();
     }
 
     /// Sets a parameter's default argument (write-once).

@@ -5218,7 +5218,19 @@ struct ExprNode {        // 20 bytes
      `SubstNonTypeTemplateParmExpr`, `OpaqueValueExpr`, `CXXConstructExpr`,
      `BinaryOperator`, and their subtrees), built to check satisfaction or
      well-formedness (`__is_constructible`, `__is_invocable`, etc.) and
-     discarded while keeping the boolean result.
+     discarded while keeping the boolean result. Since WP-5207, constraint
+     redeclaration matching extends read-only shifted/remapped profiling with
+     enclosing type-argument remapping (`ProfileRemap::type_args`),
+     liveness-filtered friend parameter remapping, and nested template template
+     parameter `member_constraints` tracking, while atomic constraint
+     satisfaction and any remaining substitution-based constraint comparisons
+     roll back scratch expression rows via `Ast::rollback_exprs` (evicting
+     corresponding `Oven` thunk/literal caches via `Oven::forget_expr_range`)
+     whenever no persistent AST owner (declaration, statement, type, constant,
+     attribute, annotation, reflection, lambda, template table, or opt-in
+     `written_refs` root) retains an expression id above the rollback mark.
+     When `written_refs` substitution keys are active, `Ast::reachable_exprs`
+     also walks `WrittenRefs::subst_root` slots.
   3. **Evaluation-only conversions and checks** (non-type template argument
      conversions whose evaluated `ConstValue` is kept in `TemplateArg::Value`,
      P2741 `static_assert` message `.size()`/`.data()` check expressions,
@@ -5247,6 +5259,8 @@ struct ExprNode {        // 20 bytes
   `expansion_counting_leaves_no_orphan_literals`,
   `expansion_counting_probes_are_constant_and_recorded`,
   `expansion_non_integer_diff_types`,
+  `constrained_friend_and_member_templates_have_zero_constraint_orphans`,
+  `constraint_expr_rollback_preserves_oven_eval_and_overload_selection`,
   `conformance_corpus_orphan_sweep`).
 
 ### 5.2 Value categories ([basic.lval])

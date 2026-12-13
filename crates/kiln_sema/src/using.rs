@@ -1264,6 +1264,7 @@ impl Sema<'_, '_> {
     /// `requires C<T>` of the partial specialization `A<T*>` matched by
     /// `A<int*>`. False when neither keeps its pattern's constraints.
     fn correspond_substituted(&mut self, own: DeclId, target: DeclId) -> bool {
+        let rb = self.expr_rollback_mark();
         let mut cmp = kiln_source::fx::FxHashMap::default();
         for d in [own, target] {
             if let Some((pt, outer)) = self.kept_constraints(d) {
@@ -1272,6 +1273,7 @@ impl Sema<'_, '_> {
             }
         }
         if cmp.is_empty() {
+            self.try_rollback_exprs(&rb);
             return false;
         }
         for (&k, &v) in &self.friend_cmp_constraints {
@@ -1280,6 +1282,7 @@ impl Sema<'_, '_> {
         let saved = std::mem::replace(&mut self.friend_cmp_constraints, cmp);
         let ok = self.signatures_correspond(target, own, true);
         self.friend_cmp_constraints = saved;
+        self.try_rollback_exprs(&rb);
         ok
     }
 

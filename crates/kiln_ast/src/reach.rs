@@ -313,6 +313,17 @@ impl<'a> Reach<'a> {
             self.mark_const(site.function);
             self.mark_const(site.comment);
         }
+        for (id, _) in ast.written_refs.subst_keys() {
+            for slot in ast.written_refs.subst_root(id) {
+                if let Some(e) = slot.as_expr() {
+                    self.mark_expr(e);
+                } else if let Some(q) = slot.as_type() {
+                    self.mark_qual(q);
+                } else if let Some(a) = slot.as_args() {
+                    self.mark_args(a);
+                }
+            }
+        }
         for d in ast.decls.ids() {
             let n = ast.decls.get(d);
             if let Some(t) = n.ty() {

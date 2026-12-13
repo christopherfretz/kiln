@@ -179,6 +179,64 @@ pub(crate) struct ImmState {
     pattern_const_eval_calls: FxHashSet<ExprId>,
 }
 
+/// Snapshot of [`ImmState`] expression-holding extents for scratch expression
+/// rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImmExprMark {
+    candidates: usize,
+    refs: usize,
+    shared_refs: usize,
+    default_uses: usize,
+    prefolded: usize,
+    after_var: usize,
+    early: usize,
+    early_values: usize,
+    point_dependent: usize,
+    early_defaults: usize,
+    default_use_locs: usize,
+    nested_use_locs: usize,
+    host_failed: usize,
+    pattern_const_eval_calls: usize,
+}
+
+impl ImmState {
+    pub(crate) fn expr_mark(&self) -> ImmExprMark {
+        ImmExprMark {
+            candidates: self.pending.candidates.len(),
+            refs: self.pending.refs.len(),
+            shared_refs: self.pending.shared_refs.len(),
+            default_uses: self.pending.default_uses.len(),
+            prefolded: self.pending.prefolded.len(),
+            after_var: self.after_var.len(),
+            early: self.early.len(),
+            early_values: self.early_values.len(),
+            point_dependent: self.point_dependent.len(),
+            early_defaults: self.early_defaults.len(),
+            default_use_locs: self.default_use_locs.len(),
+            nested_use_locs: self.nested_use_locs.len(),
+            host_failed: self.host_failed.len(),
+            pattern_const_eval_calls: self.pattern_const_eval_calls.len(),
+        }
+    }
+
+    pub(crate) fn unchanged_since(&self, mark: &ImmExprMark) -> bool {
+        self.pending.candidates.len() == mark.candidates
+            && self.pending.refs.len() == mark.refs
+            && self.pending.shared_refs.len() == mark.shared_refs
+            && self.pending.default_uses.len() == mark.default_uses
+            && self.pending.prefolded.len() == mark.prefolded
+            && self.after_var.len() == mark.after_var
+            && self.early.len() == mark.early
+            && self.early_values.len() == mark.early_values
+            && self.point_dependent.len() == mark.point_dependent
+            && self.early_defaults.len() == mark.early_defaults
+            && self.default_use_locs.len() == mark.default_use_locs
+            && self.nested_use_locs.len() == mark.nested_use_locs
+            && self.host_failed.len() == mark.host_failed
+            && self.pattern_const_eval_calls.len() == mark.pattern_const_eval_calls
+    }
+}
+
 /// The results of the immediate invocations of a default argument or
 /// default member initializer at a use ([`ImmState::early_defaults`]).
 type DefaultResults = Vec<(ExprId, Result<ConstValueId, EvalFailure>)>;

@@ -343,6 +343,33 @@ impl ConstStore {
         }
     }
 
+    /// True if any constant interned since `mark` references an [`ExprId`]
+    /// with index `>` `expr_limit` (WP-5207).
+    pub(crate) fn has_expr_after(&self, mark: &ConstMark, expr_limit: u32) -> bool {
+        let hit = |e: crate::ids::ExprId| e.index() > expr_limit;
+        for i in mark.nodes..self.pools.nodes.len() {
+            let id = ConstValueId::new(i as u32 + 1);
+            if let ConstValue::Scalar(Scalar::Pointer { base, .. }) = self.get(id) {
+                let bad = match base {
+                    PtrBase::StringLit { origin, .. } | PtrBase::Label { origin, .. } => {
+                        hit(origin)
+                    }
+                    PtrBase::LabelDiff { plus, minus, .. } => hit(plus) || hit(minus),
+                    PtrBase::Const(_)
+                    | PtrBase::TypeInfo(_)
+                    | PtrBase::Decl(_)
+                    | PtrBase::Function(_)
+                    | PtrBase::Temporary(_)
+                    | PtrBase::Absolute => false,
+                };
+                if bad {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     /// Drops every value interned since `mark` was taken, with its intern
     /// table entry: the store is as it was at the mark (an evaluation
     /// session's result is frozen, read and dropped this way,

@@ -35,7 +35,9 @@ impl Substituter<'_, '_, '_> {
         let d = r?;
         if let Some(x) = self.sema.template_of(d) {
             self.locals.insert(pattern, DeclOrPack::Decl(d));
-            if !self.sema.associated_constraints(t).is_empty() {
+            if !self.sema.associated_constraints(t).is_empty()
+                || self.sema.param_list_has_constraints(info.params, 0)
+            {
                 self.sema.inst.concepts.member_constraints.insert(x, (t, self.args.clone()));
             }
             self.out_of_line_member_partials(t);
@@ -538,7 +540,8 @@ impl Substituter<'_, '_, '_> {
             // checked with this specialization's levels outside its own,
             // as a member template's (clang `getTemplateInstantiationArgs`
             // through the friend's lexical context; WP-231).
-            if !self.sema.associated_constraints(t).is_empty()
+            if (!self.sema.associated_constraints(t).is_empty()
+                || self.sema.param_list_has_constraints(info.params, 0))
                 && !self.sema.inst.concepts.member_constraints.contains_key(&x)
             {
                 self.sema.inst.concepts.member_constraints.insert(x, (t, self.args.clone()));

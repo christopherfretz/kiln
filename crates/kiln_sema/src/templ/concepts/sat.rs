@@ -982,6 +982,46 @@ impl Sema<'_, '_> {
         u64::from(self.diags.error_count()) + u64::from(trapped)
     }
 
+    /// When atomic constraint `e` is a direct reference to a pattern static
+    /// member whose instantiated counterpart still has a deferred initializer
+    /// (`static constexpr bool ok = sizeof(T) > 0;`), instantiates that
+    /// initializer before taking the scratch rollback mark so the live
+    /// initializer stays attached to the variable while the scratch
+    /// `DeclRefExpr`/`ImplicitCastExpr` rolls back cleanly (WP-5207).
+    fn instantiate_deferred_atom_var(&mut self, entity: DeclId, e: ExprId, loc: Loc) {
+        let x = self.ignore_paren_imp_casts(e);
+        if self.ast.exprs.get(x).kind() != ExprKind::DeclRefExpr {
+            return;
+        }
+        let d = self.ast.exprs.decl(x);
+        if self.kind_of(d) != kiln_ast::decl::DeclKind::Var {
+            return;
+        }
+        let first_d = self.ast.first(d);
+        if self.inst.deferred_inits.contains(&first_d) {
+            self.instantiate_static_member_init(first_d, loc);
+            return;
+        }
+        let pairs = self.constraint_context_pairs(entity);
+        for &(_, inst_cls) in &pairs {
+            let first_inst = self.ast.first(inst_cls);
+            let mapped = self
+                .ast
+                .templates
+                .find_member(inst_cls, d)
+                .or_else(|| self.ast.templates.find_member(first_inst, d))
+                .or_else(|| self.ast.templates.find_member(inst_cls, first_d))
+                .or_else(|| self.ast.templates.find_member(first_inst, first_d));
+            if let Some(m) = mapped {
+                let fm = self.ast.first(m);
+                if self.inst.deferred_inits.contains(&fm) {
+                    self.instantiate_static_member_init(fm, loc);
+                    return;
+                }
+            }
+        }
+    }
+
     fn sat_atom_uncached(
         &mut self,
         entity: DeclId,
@@ -996,6 +1036,29 @@ impl Sema<'_, '_> {
             return false;
         }
         let loc = self.begin_loc(e);
+        if root.is_none() && !self.ast.written_refs.is_on() {
+            self.instantiate_deferred_atom_var(entity, e, loc);
+            let rb = self.expr_rollback_mark();
+            let saved_odr = std::mem::take(&mut self.pending_odr);
+            let saved_caps = std::mem::take(&mut self.potential_caps);
+            let ok = self.sat_atom_uncached_in(entity, e, levels, loc, recs, None);
+            self.pending_odr = saved_odr;
+            self.potential_caps = saved_caps;
+            self.try_rollback_exprs(&rb);
+            return ok;
+        }
+        self.sat_atom_uncached_in(entity, e, levels, loc, recs, root)
+    }
+
+    fn sat_atom_uncached_in(
+        &mut self,
+        entity: DeclId,
+        e: ExprId,
+        levels: &MultiLevelArgs,
+        loc: Loc,
+        recs: &mut Vec<SatRecord>,
+        root: Option<&mut RootSlot>,
+    ) -> bool {
         // Atomic constraints are manifestly constant-evaluated ([expr.const]/22,
         // [temp.constr.atomic]/3; clang `CheckConstraintSatisfaction`'s
         // `ConstantEvaluated` context): substitute in constant-evaluated context

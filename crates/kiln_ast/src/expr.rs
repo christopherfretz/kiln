@@ -1673,6 +1673,71 @@ pub struct ColdExprData {
     pub string_token_locs: ColdMap<ExprId, ListId>,
 }
 
+impl ColdExprData {
+    /// Removes all cold side-map entries keyed by `e` (for scratch expression
+    /// rollback; WP-5207). Exhaustive over every field so newly added maps
+    /// cannot be missed.
+    pub(crate) fn remove_expr(&mut self, e: ExprId) {
+        let Self {
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        } = self;
+        macro_rules! rm {
+            ($($m:ident),+ $(,)?) => {
+                $(if !$m.is_empty() { let _ = $m.remove(e); })+
+            };
+        }
+        rm!(
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        );
+    }
+}
+
 /// Iterator over the source-order string-literal token locations of a
 /// `StringLiteral` expression ([`ExprArena::string_token_locs`],
 /// [`crate::Ast::string_token_locs`]; clang's
@@ -2003,10 +2068,58 @@ fn push_side<T>(v: &mut Vec<T>, x: T) -> u32 {
 /// `CXXReflectExpr`'s `aux` tag for a dependent qualified-name operand.
 const REFLECT_DEPENDENT_NAME: u8 = crate::reflect::Reflectee::DEPENDENT_NAME_TAG;
 
+/// Snapshot of [`ExprArena`] extents for scratch expression rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub struct ExprArenaMark {
+    pub(crate) nodes: usize,
+    cond_arms: usize,
+    declref_extras: usize,
+    compound_assigns: usize,
+    init_lists: usize,
+    news: usize,
+    pub(crate) lambdas: usize,
+}
+
 impl ExprArena {
     /// An arena holding only the dummies.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Snapshots the arena's current extents for [`Self::rollback_to`].
+    pub fn mark(&self) -> ExprArenaMark {
+        ExprArenaMark {
+            nodes: self.nodes.len(),
+            cond_arms: self.cond_arms.len(),
+            declref_extras: self.declref_extras.len(),
+            compound_assigns: self.compound_assigns.len(),
+            init_lists: self.init_lists.len(),
+            news: self.news.len(),
+            lambdas: self.lambdas.len(),
+        }
+    }
+
+    /// Truncates expressions and side records allocated since `mark` and drops
+    /// their cold-map entries. Returns `Some((first_raw, last_raw))` (inclusive
+    /// 1-based `ExprId` indices) when at least one expression was rolled back.
+    pub(crate) fn rollback_to(&mut self, mark: ExprArenaMark) -> Option<(u32, u32)> {
+        let cur = self.nodes.len();
+        if cur <= mark.nodes {
+            return None;
+        }
+        debug_assert_eq!(self.lambdas.len(), mark.lambdas);
+        self.nodes.truncate(mark.nodes);
+        self.cond_arms.truncate(mark.cond_arms);
+        self.declref_extras.truncate(mark.declref_extras);
+        self.compound_assigns.truncate(mark.compound_assigns);
+        self.init_lists.truncate(mark.init_lists);
+        self.news.truncate(mark.news);
+        let first = mark.nodes as u32;
+        let last = (cur - 1) as u32;
+        for raw in first..=last {
+            self.cold.remove_expr(ExprId::new(raw));
+        }
+        Some((first, last))
     }
 
     /// The number of expressions.

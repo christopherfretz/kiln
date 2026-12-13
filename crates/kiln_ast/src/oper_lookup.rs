@@ -102,6 +102,14 @@ impl OperLookups {
         Self::default()
     }
 
+    /// Removes the operator-lookup entry for rolled-back expression `e`
+    /// (WP-5207).
+    pub(crate) fn remove_expr(&mut self, e: ExprId) {
+        if !self.by_expr.is_empty() {
+            let _ = self.by_expr.remove(e);
+        }
+    }
+
     /// The interned set equal to `cands` (in order), added if new.
     pub fn intern(&mut self, cands: &[OperCandidate]) -> OperSetId {
         self.catch_up();

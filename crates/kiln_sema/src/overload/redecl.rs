@@ -429,6 +429,15 @@ impl Sema<'_, '_> {
         {
             return false;
         }
+        // Two enclosing-dependent friend templates instantiated inside the
+        // same specialization both carry unsubstituted pattern constraints at
+        // the pattern's depth, already compared directly above (WP-5207).
+        if self.instantiating_friend_template
+            && self.friend_template_apart
+            && self.ast.templates.member_like_friend.get(x).copied() == Some(self.ctx)
+        {
+            return false;
+        }
         self.try_member_constraints_cmp(x, old_head, new, old_req)
     }
 
@@ -483,7 +492,7 @@ impl Sema<'_, '_> {
             .map(|p| self.collect_enclosing_decl_remap(&p.pairs, &roots))
             .unwrap_or_default();
         let parm_types = self.pending_friend_parm_remap(new, target_depth);
-        let remap = ProfileRemap { decls: &decl_map, parms: &parm_types };
+        let remap = ProfileRemap { decls: &decl_map, parms: &parm_types, type_args: &[] };
         if (shift.is_active() || !remap.is_empty())
             && old_head.zip(new.head).is_none_or(|(a, b)| {
                 self.heads_equivalent_constraints_shifted_remapped(a, b, shift, remap)
@@ -509,16 +518,11 @@ impl Sema<'_, '_> {
         new: NewFn,
         old_req: Option<ExprId>,
     ) -> Option<bool> {
-        let (pt, _) = self.inst.concepts.member_constraints.get(&x)?;
+        let (pt, outer) = self.inst.concepts.member_constraints.get(&x)?;
         let pt = *pt;
         let pt_head = self.ast.template_info(pt)?.params;
         let pt_pat = self.pattern_of(pt).unwrap_or(pt);
         let pt_trailing = self.ast.templates.trailing_requires.get(pt_pat).copied();
-        let pt_enclosing =
-            self.ast.decls.lexical_ctx(pt_pat).or_else(|| self.ast.decls.lexical_ctx(pt));
-        if self.constraints_name_enclosing(pt_head, pt_trailing, pt_enclosing) {
-            return None;
-        }
         let pt_depth = self.ast.templates.param_list(pt_head).depth;
         let new_depth = self.pending_friend_cmp.as_ref().map_or_else(
             || new.head.map_or(0, |h| self.ast.templates.param_list(h).depth),
@@ -536,19 +540,31 @@ impl Sema<'_, '_> {
             .unwrap_or_default();
         let old_decl_map = self.collect_enclosing_decl_remap(&pairs, &old_roots);
         let old_unmapped = self.exprs_have_unmapped_enclosing_ref(&old_roots, &old_decl_map);
+        let old_has_tparam = self.constraints_name_enclosing_tparam(pt_head, pt_trailing);
         if self.pending_friend_cmp.is_none() && pt_depth >= new_depth {
+            let old_type_args = if old_has_tparam {
+                self.collect_enclosing_type_arg_remap(outer, pt_depth)
+            } else {
+                Vec::new()
+            };
             let shift = DepthShift::new(new_depth, pt_depth);
-            let remap = ProfileRemap { decls: &old_decl_map, parms: &[] };
+            let remap =
+                ProfileRemap { decls: &old_decl_map, parms: &[], type_args: &old_type_args };
             if new.head.zip(old_head).is_none_or(|(a, b)| {
                 self.heads_equivalent_constraints_shifted_remapped(a, b, shift, remap)
             }) && self.opt_exprs_equivalent_shifted_remapped(new.requires, old_req, shift, remap)
             {
                 return Some(true);
             }
-            if !old_unmapped {
+            if !old_unmapped && !old_has_tparam {
                 return Some(false);
             }
-        } else if !old_unmapped && old_decl_map.is_empty() && new_depth >= pt_depth {
+        } else if !old_unmapped
+            && !old_has_tparam
+            && new_depth >= pt_depth
+            && (old_decl_map.is_empty()
+                || self.pending_friend_cmp.as_ref().is_some_and(|p| p.pairs == pairs))
+        {
             let shift = DepthShift::new(pt_depth, new_depth);
             let roots = self.collect_pending_friend_constraints();
             let new_decl_map = self
@@ -557,7 +573,12 @@ impl Sema<'_, '_> {
                 .map(|p| self.collect_enclosing_decl_remap(&p.pairs, &roots))
                 .unwrap_or_default();
             let parm_types = self.pending_friend_parm_remap(new, pt_depth);
-            let remap = ProfileRemap { decls: &new_decl_map, parms: &parm_types };
+            let same_enclosing = !old_decl_map.is_empty();
+            let remap = ProfileRemap {
+                decls: if same_enclosing { &[] } else { &new_decl_map },
+                parms: &parm_types,
+                type_args: &[],
+            };
             if old_head.zip(new.head).is_none_or(|(a, b)| {
                 self.heads_equivalent_constraints_shifted_remapped(a, b, shift, remap)
             }) && self.opt_exprs_equivalent_shifted_remapped(old_req, new.requires, shift, remap)
@@ -591,8 +612,10 @@ impl Sema<'_, '_> {
         // substituted. So does a deferred friend member template instantiated
         // with its class (`template <C U> friend int A<T>::f(U);` in W<T>
         // naming A<int>::f, [temp.friend]/1, WP-1145).
+        let rb = self.expr_rollback_mark();
         let mut cmp = self.member_cmp_constraints(x);
         if cmp.is_empty() {
+            self.try_rollback_exprs(&rb);
             return false;
         }
         for (&k, &v) in &self.friend_cmp_constraints {
@@ -616,6 +639,7 @@ impl Sema<'_, '_> {
             }
         };
         self.friend_cmp_constraints = saved;
+        self.try_rollback_exprs(&rb);
         ok
     }
 

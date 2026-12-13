@@ -73,6 +73,7 @@ use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 pub use failure::{EvalFailure, FailKind, Note, Overflow};
+pub use reclaim::OvenExprMark;
 
 /// Behaviour a checked non-silent manifest evaluation at `-fclang-compat=22`
 /// rejects that a silent fold relied on to produce its value (spec/oven.md

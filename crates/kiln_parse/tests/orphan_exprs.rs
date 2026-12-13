@@ -927,3 +927,338 @@ fn constrained_friend_overloads_and_enclosing_member_have_zero_orphans() {
         }
     }
 }
+
+/// WP-5207: `(label, source, expected_callsite_orphans)` for constrained friend
+/// templates (identical, distinct, and called), namespace + friend trailing
+/// requires-clauses, and constrained member templates (explicit specializations
+/// and out-of-line definitions including enclosing static members, `requires
+/// C<T>`, and constrained template template parameter heads). Every case must
+/// compile cleanly at C++20 and C++26 under compat 19 and 22 with zero
+/// constraint orphans.
+const CONSTRAINED_REDECL_AND_SAT_ORPHAN_CASES: &[(&str, &str, usize)] = &[
+    // (a1) Two friend templates with enclosing static constexpr member.
+    (
+        "a1_identical_enclosing_static_member",
+        "namespace n {
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && sizeof(U) > 0) friend int f(U);
+             template <class U> requires (ok && sizeof(U) > 0) friend int f(U);
+           };
+           S<int> s1;
+         }",
+        0,
+    ),
+    (
+        "a1_distinct_enclosing_static_member",
+        "namespace n {
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && sizeof(U) > 0) friend int f(U);
+             template <class U> requires (ok && sizeof(U) > 1) friend int f(U);
+           };
+           S<int> s1;
+         }",
+        0,
+    ),
+    (
+        "a1_distinct_enclosing_static_member_defs",
+        "namespace n {
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && sizeof(U) > 0) friend int f(U) { return 0; }
+             template <class U> requires (ok && sizeof(U) > 1) friend int f(U) { return 1; }
+           };
+           S<int> s1;
+         }",
+        0,
+    ),
+    (
+        "a1_enclosing_static_member_called",
+        "namespace n {
+           template <class T> struct S {
+             static constexpr bool ok = true;
+             template <class U> requires (ok && sizeof(U) > 0) friend int f(U, S) { return 0; }
+           };
+           int use() { S<int> s1; return f(1, s1); }
+         }",
+        1,
+    ),
+    (
+        "a1_dep_static_member_called",
+        "namespace n {
+           template <class T> struct S {
+             static constexpr bool ok = sizeof(T) > 0;
+             template <class U> requires (ok && sizeof(U) > 0) friend int f(U, S) { return 0; }
+           };
+           int use() { S<int> s1; return f(1, s1); }
+         }",
+        1,
+    ),
+    // (a2) Two friend templates with trailing requires-clause naming parameter.
+    (
+        "a2_identical_trailing_requires_with_enclosing_param",
+        "namespace n {
+           template <class T> struct S {
+             template <class U> friend int f(U u, S) requires requires { u + u; };
+             template <class U> friend int f(U u, S) requires requires { u + u; };
+           };
+           S<int> s1;
+         }",
+        0,
+    ),
+    (
+        "a2_distinct_trailing_requires_with_enclosing_param",
+        "namespace n {
+           template <class T> struct S {
+             template <class U> friend int f(U u, S) requires requires { u + u; };
+             template <class U> friend int f(U u, S) requires requires { u - u; };
+           };
+           S<int> s1;
+         }",
+        0,
+    ),
+    (
+        "a2_trailing_requires_called",
+        "namespace n {
+           template <class T> struct S {
+             template <class U> friend int f(U u, S) requires requires { u + u; } { return 0; }
+           };
+           int use() { S<int> s1; return f(1, s1); }
+         }",
+        1,
+    ),
+    // (a3) Concept constraint friends + later namespace redeclaration and call.
+    (
+        "a3_identical_concept_friends_and_later_redecl",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <class T> struct S {
+             template <C U> friend int f(U);
+             template <C U> friend int f(U);
+           };
+           S<int> s1; S<char> s2;
+           template <C U> int f(U);
+         }",
+        0,
+    ),
+    (
+        "a3_concept_friends_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         namespace n {
+           template <class T> struct S {
+             template <C U> friend int f(U);
+             template <C U> friend int f(U);
+           };
+           S<int> s1; S<char> s2;
+           template <C U> int f(U) { return 0; }
+           int use() { return f(1); }
+         }",
+        1,
+    ),
+    // (b) Namespace template with trailing requires naming param + matching friend.
+    (
+        "b_namespace_and_friend_trailing_requires_own_param",
+        "namespace n {
+           template <class U> int f(U u) requires requires { u + u; };
+           template <class T> struct S {
+             template <class U> friend int f(U u) requires requires { u + u; };
+           };
+           S<int> s1; S<char> s2;
+         }",
+        0,
+    ),
+    (
+        "b_namespace_and_friend_trailing_requires_enclosing_param",
+        "namespace n {
+           template <class T> struct S;
+           template <class U> int f(U u, S<int>) requires requires { u + u; };
+           template <class T> struct S {
+             template <class U> friend int f(U u, S) requires requires { u + u; };
+           };
+           S<int> s1; S<char> s2;
+         }",
+        0,
+    ),
+    (
+        "b_namespace_and_friend_trailing_requires_enclosing_param_diff",
+        "namespace n {
+           template <class T> struct S;
+           template <class U> int f(U u, S<int>) requires requires { u - u; };
+           template <class T> struct S {
+             template <class U> friend int f(U u, S) requires requires { u + u; };
+           };
+           S<int> s1; S<char> s2;
+         }",
+        0,
+    ),
+    (
+        "b_namespace_and_friend_trailing_requires_T_param",
+        "namespace n {
+           template <class U> int f(int x, U u) requires requires { x + u; };
+           template <class T> struct S {
+             template <class U> friend int f(T x, U u) requires requires { x + u; } { return 0; }
+           };
+           S<int> s1; S<char> s2;
+         }",
+        0,
+    ),
+    // (c1) Explicit specialization of constrained member template + calls.
+    (
+        "c1_explicit_spec_constrained_member_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         template <class T> struct A { template <C U> int f(U); template <class U> int f(U); };
+         template <> template <C U> int A<int>::f(U) { return 1; }
+         template <> template <class U> int A<int>::f(U) { return 2; }
+         int use() { A<int> a; return a.f(1) + a.f('c'); }",
+        2,
+    ),
+    // (c2) Out-of-line constrained member templates of class templates.
+    (
+        "c2_ool_member_ok_and_concept_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         template <class T> struct A {
+           static constexpr bool ok = true;
+           template <class U> int f(U) requires (ok && C<U>);
+         };
+         template <class T> template <class U> int A<T>::f(U) requires (ok && C<U>) { return 1; }
+         int use() { A<int> a; return a.f(1); }",
+        1,
+    ),
+    (
+        "c2_ool_member_dep_ok_and_concept_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         template <class T> struct A {
+           static constexpr bool ok = sizeof(T) > 0;
+           template <class U> int f(U) requires (ok && C<U>);
+         };
+         template <class T> template <class U> int A<T>::f(U) requires (ok && C<U>) { return 1; }
+         int use() { A<int> a; return a.f(1); }",
+        1,
+    ),
+    (
+        "c2_spec_member_ok_and_concept_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         template <class T> struct A {
+           static constexpr bool ok = true;
+           template <class U> int f(U) requires (ok && C<U>);
+         };
+         template <> template <class U> int A<int>::f(U) requires (A<int>::ok && C<U>) { return 1; }
+         int use() { A<int> a; return a.f(1); }",
+        1,
+    ),
+    (
+        "c2_ool_and_spec_member_requires_CT_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         template <class T> struct A {
+           template <class U> int f(U) requires C<T>;
+         };
+         template <class T> template <class U> int A<T>::f(U) requires C<T> { return 1; }
+         template <> template <class U> int A<int>::f(U) requires C<int> { return 2; }
+         int use() { A<int> a; return a.f(1); }",
+        1,
+    ),
+    (
+        "c2_ool_member_constrained_ttp_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         template <class X> struct Box {};
+         template <class T> struct A {
+           template <template <class W> requires C<W> class TT> int f();
+         };
+         template <class T> template <template <class W> requires C<W> class TT> int A<T>::f() { return 1; }
+         int use() { A<int> a; return a.f<Box>(); }",
+        1,
+    ),
+    (
+        "c2_spec_member_constrained_ttp_called",
+        "template <class X> concept C = sizeof(X) > 1;
+         template <class X> struct Box {};
+         template <class T> struct A {
+           template <template <class W> requires C<W> class TT> int f();
+         };
+         template <> template <template <class W> requires C<W> class TT> int A<int>::f() { return 2; }
+         int use() { A<int> a; return a.f<Box>(); }",
+        1,
+    ),
+];
+
+#[test]
+fn constrained_friend_and_member_templates_have_zero_constraint_orphans() {
+    for std in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for &(label, src, expected_callsite) in CONSTRAINED_REDECL_AND_SAT_ORPHAN_CASES {
+                let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+                let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+                assert!(
+                    !has_error,
+                    "{std:?} compat {compat} {label}: unexpected errors: {diags:?}"
+                );
+                let orphans = ast.unreachable_exprs();
+                let mut callsite = 0usize;
+                let mut constraint_orphans = Vec::new();
+                for &e in &orphans {
+                    let k = ast.exprs.get(e).kind();
+                    if matches!(k, ExprKind::UnresolvedLookupExpr | ExprKind::MemberExpr) {
+                        callsite += 1;
+                    } else {
+                        constraint_orphans.push((e.raw(), k));
+                    }
+                }
+                assert!(
+                    constraint_orphans.is_empty(),
+                    "{std:?} compat {compat} {label}: found {} constraint orphan(s) out of {}: {constraint_orphans:?}",
+                    constraint_orphans.len(),
+                    ast.exprs.len()
+                );
+                assert_eq!(
+                    callsite, expected_callsite,
+                    "{std:?} compat {compat} {label}: unexpected call-site orphan count (got {callsite}, expected {expected_callsite})"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5207: rolling back scratch constraint-satisfaction expressions must evict
+/// their cached Oven thunks so subsequent `constexpr` expressions that reuse
+/// the same `ExprId`s evaluate to their own values (and overload resolution
+/// selects the constrained vs unconstrained specialization accurately).
+#[test]
+fn constraint_expr_rollback_preserves_oven_eval_and_overload_selection() {
+    let src = "template <class X> concept C = sizeof(X) > 1;
+               template <class T> struct A {
+                 template <C U> constexpr int f(U) const;
+                 template <class U> constexpr int f(U) const;
+               };
+               template <> template <C U> constexpr int A<int>::f(U) const { return 1; }
+               template <> template <class U> constexpr int A<int>::f(U) const { return 2; }
+               constexpr int g(int x) { return x + 2; }
+               constexpr A<int> a{};
+               static_assert(a.f(1) == 1);
+               static_assert(a.f('c') == 2);
+               static_assert(!(sizeof(char) > 1));
+               static_assert(g(1) == 3);
+               static_assert(a.f(1) + a.f('c') + g(4) == 9);";
+    for std in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+            let (ast, _sm, diags, has_error) = parse_ast(src, &opts);
+            assert!(!has_error, "{std:?} compat {compat}: unexpected errors: {diags:?}");
+            let constraint_orphans: Vec<_> = ast
+                .unreachable_exprs()
+                .into_iter()
+                .filter(|&e| {
+                    !matches!(
+                        ast.exprs.get(e).kind(),
+                        ExprKind::UnresolvedLookupExpr | ExprKind::MemberExpr
+                    )
+                })
+                .map(|e| (e.raw(), ast.exprs.get(e).kind()))
+                .collect();
+            assert!(
+                constraint_orphans.is_empty(),
+                "{std:?} compat {compat}: found constraint orphans: {constraint_orphans:?}"
+            );
+        }
+    }
+}

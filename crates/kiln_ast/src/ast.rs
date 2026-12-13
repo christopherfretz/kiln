@@ -168,6 +168,9 @@ pub struct Ast {
     /// Transient generation counter bumped on every change to
     /// `eval_rejected.exprs` (never serialized; WP-3772).
     pub(crate) eval_rejected_gen: u64,
+    /// Transient generation counter bumped on in-place template constraint
+    /// attachment (never serialized; WP-5207).
+    pub(crate) template_expr_attach_gen: u64,
     /// Number of declarations restored from a PCH snapshot prefix (0 for a
     /// fresh source unit; never serialized; WP-4534).
     pub(crate) restored_decls: u32,
@@ -220,7 +223,96 @@ pub struct InstantiationMeter {
 /// answers: only a left-recursive chain is longer.
 pub const BEGIN_SHALLOW: usize = 16;
 
+/// Snapshot of [`Ast`] expression-owning extents for guarded rollback of
+/// scratch expressions created during constraint satisfaction or equivalence
+/// checks (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub struct ExprRollbackMark {
+    exprs: crate::expr::ExprArenaMark,
+    decls: crate::decl::DeclExprMark,
+    templates: crate::templates::TemplateExprMark,
+    types: crate::types::TypeExprMark,
+    consts: crate::consts::ConstMark,
+    stmts_len: usize,
+    attrs_len: usize,
+    annots_len: usize,
+    reflections_len: usize,
+    contract_sites_len: usize,
+    template_expr_attach_gen: u64,
+}
+
 impl Ast {
+    /// Snapshots AST extents for guarded scratch expression rollback
+    /// ([`Self::rollback_exprs`]; WP-5207).
+    pub fn expr_rollback_mark(&self) -> ExprRollbackMark {
+        ExprRollbackMark {
+            exprs: self.exprs.mark(),
+            decls: self.decls.expr_mark(),
+            templates: self.templates.expr_mark(),
+            types: self.types.expr_mark(),
+            consts: self.consts.mark(),
+            stmts_len: self.stmts.len(),
+            attrs_len: self.attrs.len(),
+            annots_len: self.annots.len(),
+            reflections_len: self.reflections.len(),
+            contract_sites_len: self.contract_sites.len(),
+            template_expr_attach_gen: self.template_expr_attach_gen,
+        }
+    }
+
+    /// True if rolling back expressions allocated since `mark` cannot dangle
+    /// any persistent declaration, statement, type, constant, attribute,
+    /// annotation, reflection, lambda, template table, or written-refs root
+    /// (WP-5207).
+    pub fn can_rollback_exprs(&self, mark: &ExprRollbackMark) -> bool {
+        if self.exprs.len() < mark.exprs.nodes {
+            // `mark.exprs.nodes == self.exprs.len() + 1` when nothing was added.
+            return false;
+        }
+        if self.written_refs.is_on() {
+            return false;
+        }
+        let expr_limit = (mark.exprs.nodes - 1) as u32;
+        if self.exprs.lambdas.len() != mark.exprs.lambdas
+            || self.stmts.len() != mark.stmts_len
+            || self.attrs.len() != mark.attrs_len
+            || self.annots.len() != mark.annots_len
+            || self.reflections.len() != mark.reflections_len
+            || self.contract_sites.len() != mark.contract_sites_len
+            || self.template_expr_attach_gen != mark.template_expr_attach_gen
+            || !self.decls.new_decls_expr_free(&mark.decls)
+            || !self.templates.non_expr_unchanged(&mark.templates)
+        {
+            return false;
+        }
+        !self.types.has_expr_after(&mark.types, expr_limit)
+            && !self.consts.has_expr_after(&mark.consts, expr_limit)
+    }
+
+    /// Rolls back scratch expressions allocated since `mark` when
+    /// [`Self::can_rollback_exprs`] holds, truncating `exprs`,
+    /// `templates.requires`/`requirements`, and removing rolled-back
+    /// expression keys from all cold/template/eval-rejected side maps. Returns
+    /// `Some((first_raw, last_raw))` (inclusive 1-based `ExprId` indices) on
+    /// rollback, else `None` (WP-5207).
+    pub fn rollback_exprs(&mut self, mark: ExprRollbackMark) -> Option<(u32, u32)> {
+        if !self.can_rollback_exprs(&mark) {
+            return None;
+        }
+        let range @ (first, last) = self.exprs.rollback_to(mark.exprs)?;
+        self.templates.rollback_requires(&mark.templates);
+        for raw in first..=last {
+            let e = ExprId::new(raw);
+            self.templates.remove_expr(e);
+            if let Some(rej) = self.eval_rejected.as_mut()
+                && rej.exprs.remove(&e).is_some()
+            {
+                self.eval_rejected_gen = self.eval_rejected_gen.wrapping_add(1);
+            }
+        }
+        Some(range)
+    }
+
     /// The location of the last token of `e` (clang's `getEndLoc`): the
     /// stored closing token (`)`, `}`) when there is one, else the end of
     /// the last operand for a node that ends with one (a binary or prefix
@@ -692,6 +784,7 @@ impl Ast {
             dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
             eval_rejected_gen: 0,
+            template_expr_attach_gen: 0,
             restored_decls: 0,
             symbols,
             inst: InstantiationMeter::default(),

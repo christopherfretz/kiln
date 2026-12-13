@@ -297,6 +297,35 @@ pub(crate) struct PendingFriendCmp {
     pub(crate) pairs: Vec<(DeclId, DeclId)>,
 }
 
+/// Snapshot of AST, Oven, and Sema expression-owning state for guarded
+/// rollback of scratch expressions ([`Sema::try_rollback_exprs`]; WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SemaExprRollbackMark {
+    ast: kiln_ast::ast::ExprRollbackMark,
+    oven: Option<kiln_oven::OvenExprMark>,
+    imm: consteval::ImmExprMark,
+    exc_disabled_pattern: usize,
+    consteval_only_pattern: usize,
+    default_leaves: usize,
+    volatile_assigns: usize,
+    pending_odr: usize,
+    potential_caps: usize,
+    braced_args: usize,
+    designator_rewarn: usize,
+    null_deref_rewarn: usize,
+    null_compare_rewarn: usize,
+    vararg_recheck: usize,
+    diagnose_if_recheck: usize,
+    null_deref_seen: usize,
+    std_non_addr_warned: usize,
+    written_lists: usize,
+    deferred_call_refs: usize,
+    typo_exprs: usize,
+    delayed_typos: usize,
+    spec_failures: usize,
+    copied_exc_marks: usize,
+}
+
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).
 ///
 /// `'a` is the borrow of the diagnostics engine and `'sm` the source
@@ -2762,6 +2791,103 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// Emits a diagnostic with no arguments at `loc`.
     pub fn error(&self, id: DiagId, loc: Loc) {
         self.emit(self.diag(id, loc));
+    }
+
+    /// Snapshots AST, Oven, and Sema expression-owning state for guarded
+    /// rollback of scratch expressions built during constraint satisfaction or
+    /// equivalence checks ([`Self::try_rollback_exprs`]; WP-5207).
+    pub(crate) fn expr_rollback_mark(&mut self) -> SemaExprRollbackMark {
+        SemaExprRollbackMark {
+            ast: self.ast.expr_rollback_mark(),
+            oven: self.oven.as_deref_mut().map(Oven::expr_mark),
+            imm: self.imm.expr_mark(),
+            exc_disabled_pattern: self.exc_disabled_pattern.len(),
+            consteval_only_pattern: self.consteval_only_pattern.len(),
+            default_leaves: self.default_leaves.len(),
+            volatile_assigns: self.volatile_assigns.len(),
+            pending_odr: self.pending_odr.len(),
+            potential_caps: self.potential_caps.len(),
+            braced_args: self.braced_args.len(),
+            designator_rewarn: self.designator_rewarn.len(),
+            null_deref_rewarn: self.null_deref_rewarn.len(),
+            null_compare_rewarn: self.null_compare_rewarn.len(),
+            vararg_recheck: self.vararg_recheck.len(),
+            diagnose_if_recheck: self.diagnose_if_recheck.len(),
+            null_deref_seen: self.null_deref_seen.len(),
+            std_non_addr_warned: self.std_non_addr_warned.len(),
+            written_lists: self.written_lists.len(),
+            deferred_call_refs: self.deferred_call_refs.len(),
+            typo_exprs: self.typo_exprs.len(),
+            delayed_typos: self.delayed_typos.len(),
+            spec_failures: self.spec_failures.len(),
+            copied_exc_marks: self.copied_exc_marks.len(),
+        }
+    }
+
+    /// Rolls back scratch expressions allocated since `mark` when no
+    /// persistent AST, Oven, or Sema table retains an expression id above
+    /// `mark` (WP-5207). Returns `true` if at least one expression was rolled
+    /// back.
+    pub(crate) fn try_rollback_exprs(&mut self, mark: &SemaExprRollbackMark) -> bool {
+        if !self.imm.unchanged_since(&mark.imm)
+            || self.exc_disabled_pattern.len() != mark.exc_disabled_pattern
+            || self.consteval_only_pattern.len() != mark.consteval_only_pattern
+            || self.default_leaves.len() != mark.default_leaves
+            || self.volatile_assigns.len() != mark.volatile_assigns
+            || self.pending_odr.len() != mark.pending_odr
+            || self.potential_caps.len() != mark.potential_caps
+            || self.braced_args.len() != mark.braced_args
+            || self.designator_rewarn.len() != mark.designator_rewarn
+            || self.null_deref_rewarn.len() != mark.null_deref_rewarn
+            || self.null_compare_rewarn.len() != mark.null_compare_rewarn
+            || self.vararg_recheck.len() != mark.vararg_recheck
+            || self.diagnose_if_recheck.len() != mark.diagnose_if_recheck
+            || self.null_deref_seen.len() != mark.null_deref_seen
+            || self.std_non_addr_warned.len() != mark.std_non_addr_warned
+            || self.written_lists.len() != mark.written_lists
+            || self.deferred_call_refs.len() != mark.deferred_call_refs
+            || self.typo_exprs.len() != mark.typo_exprs
+            || self.delayed_typos.len() != mark.delayed_typos
+            || self.spec_failures.len() != mark.spec_failures
+            || self.copied_exc_marks.len() != mark.copied_exc_marks
+            || self.deferring_template_id_use.is_some()
+            || self.extend_collector.is_some()
+            || self.vararg_copying.is_some()
+        {
+            return false;
+        }
+        let Some((first, last)) = self.ast.rollback_exprs(mark.ast) else {
+            return false;
+        };
+        if let Some(oven) = self.oven.as_deref_mut() {
+            oven.forget_expr_range(mark.oven, first, last);
+        }
+        self.begin_memo.set(expr::BeginMemo::default());
+        for raw in first..=last {
+            let e = ExprId::new(raw);
+            if !self.odr_implicit_refs.is_empty() {
+                self.odr_implicit_refs.remove(&e);
+            }
+            if !self.ref_odr_at_build.is_empty() {
+                self.ref_odr_at_build.remove(&e);
+            }
+            if !self.member_refs.is_empty() {
+                self.member_refs.remove(&e);
+            }
+            if !self.elided_ctors.is_empty() {
+                self.elided_ctors.remove(&e);
+            }
+            if !self.expr_errors.is_empty() {
+                self.expr_errors.remove(&e);
+            }
+            if !self.constant_outer_cleanups.is_empty() {
+                self.constant_outer_cleanups.remove(&e);
+            }
+            if !self.splice_objects.is_empty() {
+                self.splice_objects.remove(&e);
+            }
+        }
+        true
     }
 
     /// `q` as clang prints a type argument: `'T'`, or `'T' (aka 'int')`

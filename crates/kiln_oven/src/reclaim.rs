@@ -17,6 +17,17 @@ use kiln_ast::{DeclId, ExprId};
 
 use crate::Oven;
 
+/// Snapshot of [`Oven`] expression-keyed cache extents for scratch expression
+/// rollback ([`Oven::forget_expr_range`]; WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub struct OvenExprMark {
+    tables: Option<Tables>,
+    thunks_len: usize,
+    thunks_at_len: usize,
+    lit_exprs_len: usize,
+    volatile_exprs_len: usize,
+}
+
 /// The lengths of the tables a compilation appends to.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, kiln_snap::Snap)]
 pub(crate) struct Tables {
@@ -117,5 +128,57 @@ impl Oven {
         self.ctor_steps.remove(&t.idx);
         self.exc.forget_func(t.idx);
         self.thunks.remove(&t.key);
+    }
+
+    /// Snapshots expression-keyed cache extents before evaluating a scratch
+    /// constraint expression ([`Self::forget_expr_range`]; WP-5207).
+    pub fn expr_mark(&mut self) -> OvenExprMark {
+        OvenExprMark {
+            tables: self.trial_mark(),
+            thunks_len: self.thunks.len(),
+            thunks_at_len: self.thunks_at.len(),
+            lit_exprs_len: self.lit_exprs.len(),
+            volatile_exprs_len: self.volatile_exprs.len(),
+        }
+    }
+
+    /// Evicts any cached thunks, literal objects, or volatile markers keyed by
+    /// rolled-back expression ids in `first_raw..=last_raw` (and reclaims the
+    /// scratch thunk's bytecode when it was the sole unit compiled; WP-5207).
+    pub fn forget_expr_range(&mut self, mark: Option<OvenExprMark>, first_raw: u32, last_raw: u32) {
+        let in_range = |e: ExprId| e.index() >= first_raw && e.index() <= last_raw;
+        if self.last_thunk.is_some_and(|t| in_range(t.key.0)) {
+            if let Some(m) = mark {
+                self.reclaim_failed(m.tables);
+            }
+            if self.last_thunk.is_some_and(|t| in_range(t.key.0)) {
+                self.last_thunk = None;
+            }
+        }
+        if mark.map_or(!self.volatile_exprs.is_empty(), |m| {
+            self.volatile_exprs.len() != m.volatile_exprs_len
+        }) {
+            for raw in first_raw..=last_raw {
+                self.volatile_exprs.remove(&ExprId::new(raw));
+            }
+        }
+        if mark.map_or(!self.lit_exprs.is_empty(), |m| self.lit_exprs.len() != m.lit_exprs_len) {
+            for raw in first_raw..=last_raw {
+                self.lit_exprs.remove(&ExprId::new(raw));
+            }
+        }
+        if mark.map_or(!self.thunks.is_empty(), |m| self.thunks.len() != m.thunks_len) {
+            for raw in first_raw..=last_raw {
+                let e = ExprId::new(raw);
+                self.thunks.remove(&(e, None, false));
+                self.thunks.remove(&(e, None, true));
+            }
+            if mark.map_or(!self.thunks.is_empty(), |m| self.thunks.len() != m.thunks_len) {
+                self.thunks.retain(|&(e, _, _), _| !in_range(e));
+            }
+        }
+        if mark.map_or(!self.thunks_at.is_empty(), |m| self.thunks_at.len() != m.thunks_at_len) {
+            self.thunks_at.retain(|&(e, at, _), _| !in_range(e) && !in_range(at));
+        }
     }
 }

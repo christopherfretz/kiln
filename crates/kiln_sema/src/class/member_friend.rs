@@ -1193,7 +1193,10 @@ impl Sema<'_, '_> {
         if levels.substituted() != levels.depth() {
             return None;
         }
-        Some(self.member_friend_constraints_equivalent(mf, t, e, levels))
+        let rb = self.expr_rollback_mark();
+        let ok = self.member_friend_constraints_equivalent(mf, t, e, levels);
+        self.try_rollback_exprs(&rb);
+        Some(ok)
     }
 
     fn member_friend_constraints_equivalent(
