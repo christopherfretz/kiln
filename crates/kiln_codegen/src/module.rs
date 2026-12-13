@@ -621,6 +621,9 @@ impl<'a> Cg<'a> {
     /// when no kind 2 rows were computed).
     pub fn run_with_stats(mut self) -> (R<Module>, Vec<Diag>, Option<crate::MasonDefStats>) {
         let r = self.run_tu();
+        if self.opts.verify_odr_uses && r.is_ok() {
+            self.verify_odr_uses();
+        }
         // An expression in a symbol with no encoding: a requires-clause
         // (WP-818), a template argument, `decltype` operand or array
         // bound (WP-593). Only the kinds clang cannot mangle either reach
@@ -1471,7 +1474,7 @@ impl<'a> Cg<'a> {
                 }
                 // Any out-of-class redeclaration of a static data member
                 // is its definition ([class.static.data]/2).
-                DeclKind::Var if explicit_member && !self.var_is_inline(m) => {
+                DeclKind::Var if explicit_member && !ast.is_var_definition(m) => {
                     if let Some(def) =
                         ast.redecls_of(m).find(|&r| r != ast.first(m) && ast.is_var_definition(r))
                     {
@@ -1480,7 +1483,7 @@ impl<'a> Cg<'a> {
                 }
                 // An in-class static data member declaration is a
                 // definition only when inline ([class.static.data]/3,4).
-                DeclKind::Var if self.var_is_inline(m) => self.emit_global_var(m)?,
+                DeclKind::Var if ast.is_var_definition(m) => self.emit_global_var(m)?,
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => {
                     self.emit_class_members(m, explicit_member_root)?;
                 }

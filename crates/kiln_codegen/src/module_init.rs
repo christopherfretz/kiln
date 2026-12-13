@@ -124,7 +124,7 @@ impl Cg<'_> {
                         if u != 0
                             && !own[u]
                             && if in_class {
-                                (self.var_is_inline(d) && self.var_must_emit(d))
+                                (ast.is_var_definition(d) && self.var_must_emit(d))
                                     || self.instantiated_member_initializer(d)
                             } else {
                                 self.var_is_module_initializer(d)
@@ -154,7 +154,7 @@ impl Cg<'_> {
         let ast = self.ast;
         let first = ast.first(d);
         matches!(ast.templ_link(first).get(), Some((TemplLinkKind::MemberOfSpecialization, _)))
-            && !self.var_is_inline(first)
+            && !ast.is_var_definition(first)
             && !self.is_member_explicit_spec(first)
             && self.explicit_inst_kind(first) != Some(SpecKind::ExplicitInstantiationDeclaration)
             && ast.redecls_of(first).any(|r| {

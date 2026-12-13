@@ -1,0 +1,31 @@
+11:20-11:21  type  'T' -> T@11:17 in=IC@11:32
+11:54-11:55  type  'T' -> T@11:17 in=IC::value@11:56
+11:64-11:65  expr  'V' -> V@11:22 in=IC::value@11:56
+13:30-13:31  type  'T' -> T@13:17 in=PS@13:27
+13:27-13:29  spec-target  'PS' -> PS@12:41 in=PS@13:27
+14:31-14:32  type  'T' -> T@14:17 in=CT@14:49
+14:28-14:30  nns  'PS' -> PS@12:41 in=CT@14:49
+14:35-14:40  expr  'value' -> (dependent) q=14:28 in=CT@14:49 dep-lookup=type-member
+14:35-14:40  expr  'value' -> PS<int>::value@13:62 spec=<deduction guide for CT><int, 1>@14:54
+14:57-14:58  type  'T' -> T@14:17 in=(anonymous)@14:58
+14:90-14:91  expr  'V' -> V@14:24 in=CT::value@14:82
+15:47-15:49  template  'CT' -> CT@14:49 in=A@15:26
+15:50-15:51  type  'T' -> T@15:17 in=A@15:26
+15:57-15:62  expr  'value' -> (dependent) q=specifier:15:38 in=A@15:26 dep-lookup=type-member
+15:57-15:62  expr  'value' -> CT<int, 1>::value@14:82 spec=A@15:26 routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+15:57-15:62  expr  'value' -> CT<int, 1>::value@14:82 key=alias:A@15:26<int> routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+15:63-15:64  operator  '+' -> (dependent) in=A@15:26 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+15:63-15:64  operator  '+' -> (builtin) spec=A@15:26 how=builtin routes=none
+15:63-15:64  operator  '+' -> (builtin) key=alias:A@15:26<int> how=builtin routes=none
+15:30-15:32  template  'IC' -> IC@11:32 in=A@15:26
+16:15-16:16  nns  'A' -> A@15:26 in=static_assert@16:1
+16:23-16:28  expr  'value' -> IC<int, 1>::value@11:56 q=16:15 in=static_assert@16:1
+keys  key=alias:A@15:26<int> rows=2 unaccounted=0 cert=1
+keys  key=alias:A@15:26<int> place=written:nns@16:15
+keys  key=alias:A@15:26<int> made=spec:15:57-15:62 expr 'value' -> CT<int, 1>::value@14:82 spec=A@15:26 routes=member(CT<int, 1>@14:49->CT<int, 1>::value@14:82)
+keys  key=alias:A@15:26<int> made=spec:15:63-15:64 operator '+' -> (builtin) spec=A@15:26 how=builtin routes=none
+keys  key=alias:A@15:26<int> root[0]=IC<int, decltype(CT<int, 1>(int()))::value + 0>
+keys  key=partial:PS@13:27<int, void> rows=0 unaccounted=0 cert=1
+keys  key=partial:PS@13:27<int, void> place=subst:alias:A@15:26<int>
+keys  key=partial:PS@13:27<int, void> root[0]=int
+keys  key=partial:PS@13:27<int, void> root[1]=void

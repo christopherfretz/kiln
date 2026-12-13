@@ -438,6 +438,7 @@ impl Sema<'_, '_> {
             self.invalidate(f);
         }
         self.pop_synth(saved);
+        self.check_escalated_used_before_defined(f);
     }
 
     /// The body `{ stmts }` of the implicit definition of `f` (a special
@@ -863,6 +864,7 @@ impl Sema<'_, '_> {
             _ => (conv::strip_cv(self, fty), ValueCategory::PRValue),
         };
         let e = self.builder().default_init(field, ctor, ty, vk, loc);
+        self.note_odr_dmi_consumed(field);
         self.note_default_init_use(e, field, loc, ctor);
         Some(e)
     }
@@ -1879,6 +1881,8 @@ impl Sema<'_, '_> {
         let zero = self.builder().int_literal(size_t, 0, Radix::Decimal, loc);
         let _ = self.builder().set_var_init(v, zero);
         self.ast.decls.set_flags(v, DeclFlags::REFERENCED);
+        // The loop names its variable (clang `BuildDeclRefExpr`).
+        self.mark_used_as(v, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
         let init = self.builder().decl_stmt(&[v], loc);
         let iref = |s: &mut Self| {
             let r = s.builder().decl_ref(v, size_t, loc, None, NonOdrUse::None, ExprFlags::NONE);

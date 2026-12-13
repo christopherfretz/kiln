@@ -17,3 +17,18 @@ odr-use not-used - "al"
 odr-use not-used - "ne()"
 odr-use not-used - "im"
 odr-use not-used - "c10()"
+odr-use used via-specialization "nt()" witness 40:38
+odr-use used via-specialization "g()" witness 41:16 in "use_g()"
+odr-use not-used - "use_g()"
+odr-use used named "g<int>()" witness 41:16 in "use_g()"
+odr-use used named "nt<int>()" witness 40:38
+odr-use used named "pick(int)" witness 44:38
+odr-use not-used - "pick(long)"
+odr-use used via-specialization "h()" witness 45:16 in "use_h()"
+odr-use not-used - "use_h()"
+odr-use used named "h<int>()" witness 45:16 in "use_h()"
+odr-use used via-specialization "nq()" witness 47:38
+odr-use not-used - "k()"
+odr-use not-used - "use_k()"
+odr-use not-used - "k<int>()"
+odr-use used named "nq<int>()" witness 47:38

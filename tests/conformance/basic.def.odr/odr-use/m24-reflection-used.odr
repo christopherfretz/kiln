@@ -12,7 +12,7 @@ odr-use not-used - "n5()::r"
 odr-use not-used - "n6()"
 odr-use not-used - "n6()::r"
 odr-use used via-specialization "r5()" witness 18:10 in "u5"
-odr-use used via-specialization,pattern-unheld,pattern "r5()::r" witness 17:91 pattern 17:91
+odr-use not-used - "r5()::r"
 odr-use not-used - "u5"
 odr-use used named "r5<int>()" witness 18:10 in "u5"
-odr-use used pattern-unheld "r5<int>()::r" witness 17:91
+odr-use not-used - "r5<int>()::r"

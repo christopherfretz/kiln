@@ -377,10 +377,10 @@ fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
             )
             .unwrap();
             // `legacy` moves wholly to `mason`, and its directive keeps
-            // nominating it, so `vfs` finds the moved namespace and the
-            // stale targets refuse as unstable rather than for lack of evidence.
+            // nominating it, so `vfs::f` as written names `mason::vfs::f`
+            // (WP-5177) while the stale `old_view` target still refuses.
             assert_legacy_directive_respells_to_mason(fe, &both_whole, mason);
-            assert_eq!(respell_admissible(&both_whole, f, 0, tu, false), Err(R::QualifierUnstable));
+            assert_eq!(respell_admissible(&both_whole, f, 0, tu, false), Ok(vec![]));
             assert_eq!(
                 respell_admissible(&both_whole, f, 1, old_view, true),
                 Err(R::QualifierGlues)

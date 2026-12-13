@@ -23,7 +23,13 @@ pub mod constexpr_opts;
 pub mod coverage_flags;
 pub mod crash;
 pub mod debug_flags;
+mod definition_candidates;
 pub mod deps;
+pub use definition_candidates::{
+    DefinitionCandidate, DefinitionCandidates, DefinitionCandidatesError, OpenDefinitionLookup,
+    definition_candidate_row, definition_candidates, definition_candidates_after_move,
+};
+pub use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 pub mod entry;
 pub mod env;
 pub mod exact_path;
@@ -46,6 +52,8 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{Placement, PlacementReason, placement_admissible};
+mod using_decl;
+pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;
 pub mod pp_cmd;
 pub use designator::{
@@ -58,12 +66,13 @@ pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use requal::{
     AddedUsingDirective, Before, BoundarySide, InPlaceMemberDeclaratorEdit, Landing, LandingReason,
     LanguageLinkage, LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit,
-    MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, RenamedHeader, RequalReason,
-    RequalSession, SplitSegmentRefusal, SplitSide, UnchangedDeclarator, UnplacedMember,
-    placement_certificate, requal_admissible, respell_admissible, respell_admissible_projected,
+    MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, ProjectedNamespace,
+    RenamedHeader, RequalReason, RequalSession, SplitRedeclaration, SplitRedeclarations,
+    SplitSegmentRefusal, SplitSide, UnchangedDeclarator, UnplacedMember, placement_certificate,
+    requal_admissible, respell_admissible, respell_admissible_projected,
     respell_member_declarator_admissible, respell_member_declarator_in_place,
     respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
-    respell_out_of_line_in_place,
+    respell_out_of_line_in_place, respell_stringized_argument_admissible,
 };
 pub mod rsp;
 pub mod sanitize;

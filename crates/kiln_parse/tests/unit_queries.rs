@@ -4812,3 +4812,814 @@ fn enclosing_namespace_block_scope_local_and_extern() {
     assert_eq!(bu.ast.enclosing_namespace(bu.one(DeclKind::Var, "bx")), ba);
     assert_eq!(bu.ast.enclosing_namespace(bu.one(DeclKind::Var, "global_x")), bu.ast.tu);
 }
+
+// ---------------------------------------------------------------------------
+// §29.7 Is a variable an inline variable ([dcl.inline], [dcl.constexpr]/1;
+// WP-5175).
+
+/// Every form of §29.7: the repro reduced from real code (a base's
+/// `constexpr` member named only by a derived class's using-declaration),
+/// static data members of a class template (`constexpr`, `inline`, both,
+/// neither, an initializer that is ill-formed if instantiated, an
+/// out-of-class definition, one written `inline` out of class, one
+/// written `constexpr` out of class only, a `constexpr` explicit
+/// specialization of a member that is not `constexpr` in class, after and
+/// before the class specialization is instantiated), of its
+/// member class and of a partial
+/// specialization, member variable templates (of a class template and
+/// of a class, one `constexpr` on its out-of-class definition only;
+/// explicit specializations of one, `constexpr` where the template is not,
+/// in a class and in a class template specialization, and not `constexpr`
+/// where the template is), explicit specializations of
+/// a member, a class-scope explicit specialization of a member variable
+/// template, variable templates (a partial and an explicit
+/// specialization), a non-template class (one member `constexpr` on its
+/// out-of-class definition only) and namespace-scope variables.
+/// `@LAZY@` and `@ESPEC@` stand for the C++17-only forms
+/// ([`inline_source`]); the `t_*` variables name the template arguments.
+const INLINE_FORMS: &str = "char t_char;\n\
+long t_long;\n\
+int *t_intp;\n\
+long *t_longp;\n\
+namespace legacy {\n\
+template <class T> struct B { static constexpr bool P = false; };\n\
+template <class T> struct I : B<T> { using B<T>::P; };\n\
+struct H { I<int> v; };\n\
+int f(H *h) { return h ? 1 : 0; }\n\
+}\n\
+template <class T> struct A {\n\
+  static constexpr int c = 1;\n\
+  static inline int i = 2;\n\
+  static inline constexpr int ic = 3;\n\
+  static const int k = 4;\n\
+@LAZY@  static const int ool;\n\
+  struct N { static constexpr int n = 5; static inline int ni = 6; };\n\
+  template <class U> static constexpr int mv = sizeof(U);\n\
+  template <class U> static inline int mi = 7;\n\
+};\n\
+template <class T> const int A<T>::ool = 9;\n\
+template <class T, class U> struct P { static constexpr int p = 0; };\n\
+template <class T> struct P<T, int> { static constexpr int pp = 7; static inline int pi = 8; };\n\
+template <class T> struct E { static constexpr int e = 1; static const int q; static inline int r = 3; };\n\
+@ESPEC@template <> const int E<int>::q = 20;\n\
+template <> int E<int>::r = 30;\n\
+template <class T> constexpr int vt = sizeof(T);\n\
+template <class T> inline constexpr int vi = sizeof(T);\n\
+template <class T> inline int vn = 1;\n\
+template <class T> inline constexpr int vi<T *> = 2;\n\
+template <> constexpr int vi<char> = 3;\n\
+inline int ns_inline = 1;\n\
+constexpr int ns_constexpr = 2;\n\
+template <class T> struct CS { template <class U> static constexpr int cm = 1; template <> constexpr int cm<int> = 2; };\n\
+struct S { static constexpr int s = 1; static const int t = 2; template <class U> static constexpr int smv = 3; };\n\
+template <class T> struct OD { static const int x; };\n\
+template <class T> inline const int OD<T>::x = 1;\n\
+struct NC { static const int y; };\n\
+constexpr int NC::y = 2;\n\
+template <class T> struct TC { static const int x; };\n\
+template <class T> constexpr int TC<T>::x = 1;\n\
+struct M { template <class U> static const int m; };\n\
+template <class U> constexpr int M::m = 1;\n\
+template <class T> struct AM { template <class U> static const int m; };\n\
+template <class T> template <class U> constexpr int AM<T>::m = 1;\n\
+struct MR2 { template <class U> static constexpr int m = 1; template <class U> static const int m<U *>; };\n\
+template <class U> constexpr int MR2::m<U *> = 2;\n\
+template <class T> struct AR2 { template <class U> static constexpr int m = 1; template <class U> static const int m<U *>; };\n\
+template <class T> template <class U> constexpr int AR2<T>::m<U *> = 2;\n\
+using MR2Decl = decltype(MR2::m<long *>);\n\
+using AR2Decl = decltype(AR2<long>::m<long *>);\n\
+struct MR3 { template <class U> static const int m; template <class U> static constexpr int m<U *> = 2; };\n\
+template <class T> struct AR3 { template <class U> static const int m; template <class U> static constexpr int m<U *> = 2; };\n\
+struct MR4 { template <class U> static constexpr int m = 1; };\n\
+template <class U> constexpr int MR4::m<U *> = 2;\n\
+struct MR5 { template <class U> static const int m; };\n\
+template <class U> constexpr int MR5::m<U *> = 2;\n\
+template <class T> struct AR4 { template <class U> static constexpr int m = 1; };\n\
+template <class T> template <class U> constexpr int AR4<T>::m<U *> = 2;\n\
+using PartialDecls = decltype(MR3::m<long *> + AR3<long>::m<long *> + MR4::m<long *> + MR5::m<long *> + AR4<long>::m<long *>);\n\
+template <class T> struct TC2 { static const int x; };\n\
+TC2<char> early;\n\
+template <> constexpr int TC2<char>::x = 5;\n\
+template <class T> struct TC3 { static const int x; };\n\
+template <> constexpr int TC3<char>::x = 6;\n\
+struct XS { template <class U> static const int m; };\n\
+template <> constexpr int XS::m<int> = 5;\n\
+template <class T> struct XAS { template <class U> static const int m; };\n\
+template <> template <> constexpr int XAS<int>::m<char> = 5;\n\
+struct XS3 { template <class U> static constexpr int m = 1; };\n\
+template <> const int XS3::m<int> = 2;\n\
+A<int> a;\n\
+A<int>::N an;\n\
+P<char, int> pc;\n\
+E<int> ei;\n\
+CS<char> cs;\n\
+OD<int> od;\n\
+TC<int> tc;\n\
+using Decl = decltype(vt<long> + vi<long> + vn<long> + vi<int *> + A<int>::mv<long> + A<int>::mi<long> + S::smv<long> + M::m<long> + AM<int>::m<char>);\n";
+
+/// [`INLINE_FORMS`]'s initializers instantiated: every member and
+/// specialization read (`lazy` aside).
+const INLINE_USES: &str = "int use() {\n\
+  return legacy::I<int>::P + A<int>::c + A<int>::i + A<int>::ic + A<int>::k + A<int>::ool\n\
+    + A<int>::N::n + A<int>::N::ni + A<int>::mv<char> + A<int>::mi<char> + P<char, int>::pp\n\
+    + P<char, int>::pi + E<int>::e + E<int>::q + E<int>::r + vt<char> + vi<short> + vn<char>\n\
+    + vi<long *> + vi<char> + ns_inline + ns_constexpr + S::s + S::t + S::smv<char> + CS<long>::cm<int>\n\
+    + OD<int>::x + NC::y + TC<int>::x + M::m<int> + AM<int>::m<char> + TC2<char>::x + TC3<char>::x\n\
+    + XS::m<int> + XAS<int>::m<char> + XS3::m<int> + MR2::m<int *> + AR2<int>::m<int *>\n\
+    + MR3::m<int *> + AR3<int>::m<int *> + MR4::m<int *> + MR5::m<int *> + AR4<int>::m<int *>;\n\
+}\n";
+
+/// [`INLINE_FORMS`] in mode `std`, with [`INLINE_USES`] when `uses`. The
+/// C++17-only forms: a `constexpr` member whose initializer is ill-formed
+/// if instantiated (C++14 instantiates it with the class), and an explicit
+/// specialization of a `constexpr` member initialized in its class (a
+/// second initializer in C++14).
+fn inline_source(std: Std, uses: bool) -> String {
+    let cxx17 = std >= Std::Cxx17;
+    let lazy = if cxx17 { "  static constexpr int lazy = T::missing;\n" } else { "" };
+    let espec = if cxx17 { "template <> constexpr int E<int>::e = 10;\n" } else { "" };
+    let mut s = INLINE_FORMS.replace("@LAZY@", lazy).replace("@ESPEC@", espec);
+    if uses {
+        s.push_str(INLINE_USES);
+    }
+    s
+}
+
+/// The `Ast` of `src` under `std` and `-fclang-compat=<compat>`; warnings
+/// (C++17 extensions in C++14) are allowed, errors are not.
+fn parse_mode(src: &str, std: Std, compat: u32) -> Unit {
+    let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+    let i = Arc::new(Interner::new());
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let target = Target::for_arch(Arch::X86_64);
+    let ast = parse_file(&sm, &i, file, &engine, target, &opts);
+    let errors: Vec<String> =
+        sink.take().into_iter().filter(|d| d.level >= Level::Error).map(|d| d.message).collect();
+    assert!(errors.is_empty(), "{std:?} compat {compat}: unexpected errors: {errors:?}");
+    drop(engine);
+    Unit { ast, i }
+}
+
+/// Every (mode, compat, initializers instantiated) the §29.7 tests run.
+fn inline_configs() -> Vec<(Std, u32, bool)> {
+    let mut v = Vec::new();
+    for std in [Std::Cxx14, Std::Cxx17] {
+        for compat in [19, 22] {
+            for uses in [false, true] {
+                v.push((std, compat, uses));
+            }
+        }
+    }
+    v
+}
+
+/// One variable declaration of a §29.7 unit.
+struct InlineRow {
+    decl: DeclId,
+    label: String,
+    bits: bool,
+    query: bool,
+    init: bool,
+}
+
+impl Unit {
+    /// `n`'s label in a §29.7 row: its context's name, `::`, its own
+    /// name, the first template argument of a specialization (named by
+    /// the `t_*` variable of that type, `?` for another), and ` (redecl)`
+    /// for a declaration that is not the first.
+    fn inline_label(&self, v: DeclId) -> String {
+        let ctx = self.ast.decls.get(v).ctx().map(|c| self.name(c)).unwrap_or_default();
+        let mut s = format!("{ctx}::{}", self.name(v));
+        if let Some((_, info)) = self.ast.spec_info(self.ast.first(v)) {
+            let arg = self.ast.types.args(info.args).first().and_then(|a| match a.view() {
+                ArgView::Type(t) => {
+                    let t = self.ast.types.canonical(t);
+                    ["t_char", "t_long", "t_intp", "t_longp"]
+                        .into_iter()
+                        .find(|n| self.ast.types.canonical(self.var_type(n)) == t)
+                        .map(|n| n.trim_start_matches("t_").to_owned())
+                }
+                _ => None,
+            });
+            let _ = write!(s, "<{}>", arg.unwrap_or_else(|| "?".to_owned()));
+        }
+        if self.ast.first(v) != v {
+            s.push_str(" (redecl)");
+        }
+        s
+    }
+
+    /// Whether `d` sits in a template pattern: a class template's or a
+    /// partial specialization's (a class's or a variable's).
+    fn in_template_pattern(&self, d: DeclId) -> bool {
+        use kiln_ast::decl::TemplLinkKind;
+        let partial = |x: DeclId| {
+            matches!(self.ast.templ_link(x).get(), Some((TemplLinkKind::PartialSpecialization, _)))
+        };
+        if partial(d) {
+            return true;
+        }
+        let mut c = self.ast.decls.get(d).ctx();
+        while let Some(x) = c {
+            if self.ast.decls.get(x).kind() != DeclKind::CXXRecord {
+                return false;
+            }
+            if self.ast.described_template(x).is_some() || partial(x) {
+                return true;
+            }
+            c = self.ast.decls.get(x).ctx();
+        }
+        false
+    }
+
+    /// Whether `v` was instantiated rather than written: an implicit or
+    /// explicit instantiation of a class template's member or of a
+    /// variable template, a specialization instantiated from a class-scope
+    /// explicit specialization, or the pattern of a member variable
+    /// template of a class template specialization.
+    fn is_instantiated_decl(&self, v: DeclId) -> bool {
+        use kiln_ast::templates::SpecKind;
+        let first = self.ast.first(v);
+        let written = |k: SpecKind| k == SpecKind::ExplicitSpecialization;
+        if let Some((_, m)) = self.ast.member_spec_info(first) {
+            return !written(m.kind);
+        }
+        if self.ast.spec_info(first).is_some() {
+            return self.ast.instantiated_from(first).is_some_and(|p| p != first);
+        }
+        self.ast.described_template(first).and_then(|t| self.ast.instantiated_from(t)).is_some()
+    }
+
+    /// Every variable declaration of the unit.
+    fn inline_rows(&self) -> Vec<InlineRow> {
+        self.ast
+            .decls
+            .ids()
+            .filter(|&d| {
+                matches!(
+                    self.ast.decls.get(d).kind(),
+                    DeclKind::Var | DeclKind::VarTemplateSpecialization
+                )
+            })
+            .map(|d| {
+                let x = self.ast.decls.var(d).expect("a variable");
+                InlineRow {
+                    decl: d,
+                    label: self.inline_label(d),
+                    bits: x.spec.is_inline(),
+                    query: self.ast.is_inline_variable(d),
+                    init: x.init.is_some(),
+                }
+            })
+            .collect()
+    }
+}
+
+/// The declarations outside template patterns that are inline variables
+/// in mode `std` ([dcl.inline]/1, [dcl.constexpr]/1 from C++17): written
+/// `inline`, or `constexpr` static data members from C++17, in every
+/// form of [`INLINE_FORMS`]. Every other declaration of its rows is not;
+/// among them `NC::y`, `TC::x`, `M::m`, `AM::m` and their
+/// specializations, `TC2<char>::x` and `TC3<char>::x`, whose first
+/// declaration is not `constexpr` (CWG 2531).
+fn inline_expected(std: Std) -> Vec<&'static str> {
+    let mut v = vec![
+        // Written `inline` (a C++17 extension in C++14).
+        "A::i",
+        "A::ic",
+        "N::ni",
+        "P::pi",
+        "A::mi",
+        "A::mi<long>",
+        "A::mi<char>",
+        "::vi",
+        "::vn",
+        "::vi<long>",
+        "::vn<long>",
+        "::vi<intp>",
+        "::vi<longp>",
+        "::vi<?>",
+        "::vn<char>",
+        "::ns_inline",
+        // The instantiated out-of-class definition of a member written
+        // `inline` there; its in-class declaration is not inline.
+        "OD::x (redecl)",
+    ];
+    if std >= Std::Cxx17 {
+        v.extend([
+            "B::P",
+            "A::c",
+            "A::lazy",
+            "N::n",
+            "P::pp",
+            "A::mv",
+            "A::mv<long>",
+            "A::mv<char>",
+            "E::e (redecl)",
+            "S::s",
+            "S::smv",
+            "S::smv<long>",
+            "S::smv<char>",
+            "MR2::m",
+            "AR2::m",
+            "MR3::m<intp>",
+            "MR3::m<longp>",
+            "AR3::m<intp>",
+            "AR3::m<longp>",
+            "MR4::m",
+            "MR4::m<intp>",
+            "MR4::m<longp>",
+            "MR5::m<intp>",
+            "MR5::m<longp>",
+            "AR4::m",
+            "AR4::m<intp>",
+            "AR4::m<longp>",
+            "CS::cm",
+            "CS::cm<?>",
+            // Explicit specializations of a variable template, their own
+            // first declarations.
+            "XS::m<?>",
+            "XAS::m<char>",
+            "XS3::m",
+        ]);
+    }
+    v
+}
+
+/// spec/ast.md §29.7 (WP-5175): `Ast::is_inline_variable` for every form,
+/// at C++14 and C++17, `-fclang-compat=19` and `22`, with the members'
+/// and specializations' initializers instantiated (`INLINE_USES`) and
+/// without. Rows in template patterns are left to the consistency sweep.
+#[test]
+fn inline_variable_query_forms() {
+    for (std, compat, uses) in inline_configs() {
+        let u = parse_mode(&inline_source(std, uses), std, compat);
+        let expected = inline_expected(std);
+        let mut seen = Vec::new();
+        for r in u.inline_rows().into_iter().filter(|r| !u.in_template_pattern(r.decl)) {
+            let want = expected.contains(&r.label.as_str());
+            assert_eq!(
+                r.query, want,
+                "{std:?} compat {compat} uses {uses}: {} (bits {}, init {})",
+                r.label, r.bits, r.init
+            );
+            seen.push(r.label);
+        }
+        // Each form is reached, the repro's member as an instantiation.
+        let mut must = vec![
+            "B::P",
+            "A::c",
+            "A::i",
+            "A::ic",
+            "A::k",
+            "A::ool",
+            "N::n",
+            "N::ni",
+            "P::pp",
+            "P::pi",
+            "A::mv",
+            "A::mi",
+            "A::mv<long>",
+            "A::mi<long>",
+            "E::e",
+            "E::q",
+            "E::r",
+            "E::q (redecl)",
+            "E::r (redecl)",
+            "::vt<long>",
+            "::vi<long>",
+            "::vn<long>",
+            "::vi<intp>",
+            "::vi<char>",
+            "::ns_inline",
+            "::ns_constexpr",
+            "S::s",
+            "S::t",
+            "S::smv<long>",
+            "CS::cm",
+            "CS::cm<?>",
+            "OD::x",
+            "NC::y",
+            "NC::y (redecl)",
+            "TC::x",
+            "M::m",
+            "M::m (redecl)",
+            "M::m<long>",
+            "AM::m",
+            "AM::m<char>",
+            "MR2::m<longp>",
+            "AR2::m<longp>",
+            "MR3::m<longp>",
+            "AR3::m<longp>",
+            "MR4::m<longp>",
+            "MR5::m<longp>",
+            "AR4::m<longp>",
+            "TC2::x",
+            "TC2::x (redecl)",
+            "TC3::x",
+            "TC3::x (redecl)",
+            "XS::m",
+            "XS::m<?>",
+            "XAS::m",
+            "XAS::m<char>",
+            "XS3::m",
+            "XS3::m<?>",
+        ];
+        if std >= Std::Cxx17 {
+            must.extend(["A::lazy", "E::e (redecl)"]);
+        }
+        if uses {
+            must.extend([
+                "A::ool (redecl)",
+                "A::mv<char>",
+                "::vt<char>",
+                "::vi<?>",
+                "::vi<longp>",
+                "::vn<char>",
+                "OD::x (redecl)",
+                "TC::x (redecl)",
+                "M::m<?>",
+                "MR2::m<intp>",
+                "AR2::m<intp>",
+                "MR3::m<intp>",
+                "AR3::m<intp>",
+                "MR4::m<intp>",
+                "MR5::m<intp>",
+                "AR4::m<intp>",
+            ]);
+        }
+        for m in must {
+            assert!(seen.iter().any(|l| l == m), "{std:?} compat {compat} uses {uses}: no row {m}");
+        }
+    }
+}
+
+/// The instantiated declaration of `name` in `ctx` (the specialization's
+/// in-class member, the first declaration).
+fn inline_member(u: &Unit, ctx: &str, name: &str) -> DeclId {
+    let v: Vec<DeclId> = u
+        .vars(name)
+        .into_iter()
+        .filter(|&d| {
+            u.ast.first(d) == d
+                && !u.in_template_pattern(d)
+                && u.ast.decls.get(d).ctx().is_some_and(|c| u.name(c) == ctx)
+        })
+        .collect();
+    assert_eq!(v.len(), 1, "{ctx}::{name}: {v:?}");
+    v[0]
+}
+
+/// The repro reduced from real code: `B<int>::P`, named only by the
+/// derived class's using-declaration, is an inline variable from C++17
+/// while its initializer stays uninstantiated and its bits follow clang
+/// (no `inline` until then). Reading the value (the control) instantiates
+/// the initializer, and bits and query agree. An initializer that would be
+/// ill-formed (`T::missing`) is never instantiated by the query. C++14:
+/// not inline, the initializer instantiated with the class.
+#[test]
+fn inline_variable_repro_lazy_initializer() {
+    const REPRO: &str = "namespace legacy {\n\
+template <class T> struct B { static constexpr bool P = false; };\n\
+template <class T> struct I : B<T> { using B<T>::P; };\n\
+struct H { I<int> v; };\n\
+int f(H *h) { return h ? 1 : 0; }\n\
+}\n\
+int main() { return legacy::f(nullptr); }\n";
+    const LAZY: &str = "template <class T> struct L {\n\
+  static constexpr int lazy = T::missing;\n\
+  static inline int w = T::missing2;\n\
+};\n\
+L<int> l;\n";
+    let var = |u: &Unit, d: DeclId| *u.ast.decls.var(d).expect("a variable");
+    for compat in [19, 22] {
+        let u = parse_mode(&format!("{REPRO}{LAZY}"), Std::Cxx17, compat);
+        let p = inline_member(&u, "B", "P");
+        assert!(var(&u, p).spec.is_constexpr());
+        assert!(!var(&u, p).spec.is_inline(), "compat {compat}: the bits follow clang");
+        assert!(var(&u, p).init.is_none(), "compat {compat}: initializer not instantiated");
+        assert!(u.ast.is_inline_variable(p), "compat {compat}: [dcl.constexpr]/1");
+        for n in ["lazy", "w"] {
+            let d = inline_member(&u, "L", n);
+            assert!(!var(&u, d).spec.is_inline(), "compat {compat}: L<int>::{n} bits");
+            assert!(u.ast.is_inline_variable(d), "compat {compat}: L<int>::{n}");
+            assert!(var(&u, d).init.is_none(), "compat {compat}: L<int>::{n} stays lazy");
+        }
+        assert!(var(&u, p).init.is_none(), "compat {compat}: the query instantiated nothing");
+
+        // The control: reading the value instantiates the initializer,
+        // which brings `inline` (implied) with it.
+        let c = REPRO.replace("return h ? 1 : 0;", "return h && I<int>::P;");
+        let c = parse_mode(&c, Std::Cxx17, compat);
+        let p = inline_member(&c, "B", "P");
+        let x = var(&c, p);
+        assert!(x.init.is_some() && x.spec.is_inline() && x.spec.is_inline_implied());
+        assert!(c.ast.is_inline_variable(p), "compat {compat}: control");
+
+        // C++14: not inline; the initializer is instantiated with the
+        // class, as clang does.
+        let u = parse_mode(REPRO, Std::Cxx14, compat);
+        let p = inline_member(&u, "B", "P");
+        let x = var(&u, p);
+        assert!(x.init.is_some() && !x.spec.is_inline());
+        assert!(!u.ast.is_inline_variable(p), "compat {compat}: C++14");
+    }
+}
+
+/// The query agrees with `VarSpec::is_inline` on every variable declaration
+/// of every §29.7 unit (template patterns included) wherever the
+/// initializer was instantiated or the declaration was written rather than
+/// instantiated; it never says no where the bits say inline; and where they
+/// differ, the declaration is an instantiation without its initializer.
+///
+/// Two deliberate differences, pinned, where from C++17 the bits make a
+/// declaration inline, as clang 19 and 22 and GCC do, and the standard does
+/// not, since the entity's first declaration is not `constexpr`
+/// ([dcl.constexpr]/1, CWG 2531); the query follows the standard. First, a
+/// member `constexpr` on its out-of-class definition only (`NC::y`, `M::m`,
+/// the pattern and instantiated definitions of `TC`, the pattern definition
+/// of `AM`, and the partial specialization definitions of `MR2` and `AR2`)
+/// and the specializations of such a member variable template (`M::m<long>`,
+/// `AM<int>::m<char>`, even with the initializer not instantiated). Second,
+/// a `constexpr` explicit specialization of a member whose in-class
+/// declaration is not `constexpr` (`TC2<char>::x`, instantiated before it
+/// is specialized, and `TC3<char>::x`).
+///
+/// The instantiated out-of-class definition of `OD<int>::x` (written
+/// `inline` only on the out-of-class definition) now carries `inline` from
+/// its pattern definition (WP-5190), so bits and query agree there too.
+#[test]
+fn inline_variable_query_matches_bits() {
+    let mut differ = 0;
+    let mut cwg2531 = 0;
+    let mut partial_specialization = 0;
+    let mut explicit_spec = 0;
+    for (std, compat, uses) in inline_configs() {
+        let u = parse_mode(&inline_source(std, uses), std, compat);
+        for r in u.inline_rows() {
+            let at = format!("{std:?} compat {compat} uses {uses}: {}", r.label);
+            let pattern = u.in_template_pattern(r.decl);
+            if let Some((owner, arg)) = r.label.split_once("::m")
+                && matches!(owner, "MR2" | "AR2" | "MR3" | "AR3" | "MR4" | "MR5" | "AR4")
+                && matches!(arg, "<intp>" | "<longp>")
+            {
+                let (_, spec) = u.ast.spec_info(r.decl).expect("variable specialization");
+                assert!(u.ast.partial_spec_info(spec.from).is_some(), "{at}: selected partial");
+                let cxx17 = std >= Std::Cxx17;
+                let constexpr_first = !matches!(owner, "MR2" | "AR2");
+                assert_eq!(r.query, cxx17 && constexpr_first, "{at}: first declaration of partial");
+                if r.init || !constexpr_first {
+                    assert_eq!(r.bits, cxx17, "{at}: stored bits");
+                }
+                assert_eq!(r.init, arg == "<intp>", "{at}: initializer");
+                partial_specialization += usize::from(cxx17);
+                continue;
+            }
+            let later = matches!(
+                r.label.as_str(),
+                "NC::y (redecl)"
+                    | "TC::x (redecl)"
+                    | "M::m (redecl)"
+                    | "M::m<long>"
+                    | "M::m<?>"
+                    | "AM::m<char>"
+            ) || (r.label == "AM::m (redecl)" && pattern)
+                || (matches!(r.label.as_str(), "MR2::m (redecl)" | "AR2::m (redecl)")
+                    && u.ast.partial_spec_info(u.ast.first(r.decl)).is_some());
+            let explicit = matches!(r.label.as_str(), "TC2::x (redecl)" | "TC3::x (redecl)");
+            if later || explicit {
+                // `constexpr` only after a first declaration that is not:
+                // inline in clang's bits from C++17, not by the standard
+                // (CWG 2531).
+                let cxx17 = std >= Std::Cxx17;
+                assert!(!r.query && r.bits == cxx17, "{at}: CWG 2531 moved");
+                if cxx17 && explicit {
+                    explicit_spec += 1;
+                } else if cxx17 {
+                    cwg2531 += 1;
+                }
+                continue;
+            }
+            assert!(!r.bits || r.query, "{at}: inline bits, query false");
+            if r.init || !u.is_instantiated_decl(r.decl) {
+                assert_eq!(
+                    r.query,
+                    r.bits,
+                    "{at}: init {} instantiated {}",
+                    r.init,
+                    u.is_instantiated_decl(r.decl)
+                );
+            } else if r.query != r.bits {
+                differ += 1;
+            }
+        }
+    }
+    // The sweep reached the declarations the query exists for.
+    assert!(differ > 0);
+    // In every C++17 unit: the definitions of NC::y and M::m and the
+    // pattern definitions of TC and AM (16), instantiated TC<int>::x where
+    // read (2), partial definitions for MR2 and AR2 (8), M::m<long> and
+    // AM<int>::m<char> (8), and M::m<int> where read (2).
+    assert_eq!(cwg2531, 36);
+    // Seven selected partial specializations named in every C++17 unit, plus
+    // seven more with instantiated initializers in the units that read them.
+    assert_eq!(partial_specialization, 42);
+    // TC2<char>::x and TC3<char>::x in every C++17 unit.
+    assert_eq!(explicit_spec, 8);
+}
+
+/// Source covering out-of-class `inline` and `constexpr` static data member
+/// definitions (WP-5190).
+const OUT_OF_LINE_STATIC_MEMBER_SRC: &str = "template <class T> struct OD { static const int x_od; };\n\
+template <class T> inline const int OD<T>::x_od = 1;\n\
+template <class T> struct TC { static const int x_tc; };\n\
+template <class T> constexpr int TC<T>::x_tc = 1;\n\
+template <class T> struct TIC { static const int x_tic; };\n\
+template <class T> inline constexpr int TIC<T>::x_tic = 1;\n\
+template <class T> struct B { static constexpr int x_b = 1; };\n\
+template <class T> constexpr int B<T>::x_b;\n\
+template <class T> struct Outer {\n\
+  struct Inner { static const int x_in_inl; static const int x_in_ce; };\n\
+};\n\
+template <class T> inline const int Outer<T>::Inner::x_in_inl = 3;\n\
+template <class T> constexpr int Outer<T>::Inner::x_in_ce = 4;\n\
+template <class T> struct PS { static const int x_ps; static const int y_ps; };\n\
+template <class T> struct PS<T *> { static const int x_ps; static const int y_ps; };\n\
+template <class T> inline const int PS<T *>::x_ps = 5;\n\
+template <class T> constexpr int PS<T *>::y_ps = 6;\n\
+template <> const int OD<char>::x_od = 2;\n\
+template <> constexpr int TC<char>::x_tc = 2;\n\
+struct Pair { int a; int b; };\n\
+template <class T> struct SP { static const Pair x_sp; };\n\
+template <class T> constexpr Pair SP<T>::x_sp = {sizeof(T), 2};\n\
+template const Pair SP<int>::x_sp;\n\
+static_assert(TC<long>::x_tc == 1, \"\");\n\
+static_assert(TIC<int>::x_tic == 1, \"\");\n\
+static_assert(Outer<int>::Inner::x_in_ce == 4, \"\");\n\
+static_assert(PS<int *>::y_ps == 6, \"\");\n\
+static_assert(SP<int>::x_sp.a == sizeof(int) && SP<int>::x_sp.b == 2, \"\");\n\
+int use() {\n\
+  return OD<int>::x_od + TC<long>::x_tc + TIC<int>::x_tic + B<int>::x_b\n\
+    + Outer<int>::Inner::x_in_inl + Outer<int>::Inner::x_in_ce\n\
+    + PS<int *>::x_ps + PS<int *>::y_ps + OD<char>::x_od + TC<char>::x_tc;\n\
+}\n\
+const int *take_b() { return &B<int>::x_b; }\n";
+
+/// WP-5190: an instantiated out-of-class static data member definition
+/// carries `inline` (written vs `inline_implied`) and `constexpr` from its
+/// out-of-class pattern definition as well as its in-class declaration,
+/// matching clang 19 and 22 in AST dumps, specifier bits, constant
+/// evaluation, and diagnostics.
+#[test]
+fn static_member_out_of_line_inline_constexpr_bits() {
+    let find_out_of_line = |u: &Unit, name: &str, explicit_spec: bool| -> DeclId {
+        let mut found: Vec<DeclId> = u
+            .vars(name)
+            .into_iter()
+            .filter(|&d| {
+                !u.in_template_pattern(d)
+                    && u.ast.first(d) != d
+                    && !u.ast.is_in_class_static(d)
+                    && !u.ast.decls.get(d).misc().expl_inst_directive()
+                    && (u.ast.instantiated_from(d).is_none()) == explicit_spec
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{name} (explicit_spec={explicit_spec}): {found:?}");
+        found.pop().unwrap()
+    };
+
+    for std in [Std::Cxx14, Std::Cxx17] {
+        let cxx17 = std >= Std::Cxx17;
+        for compat in [19, 22] {
+            let u = parse_mode(OUT_OF_LINE_STATIC_MEMBER_SRC, std, compat);
+            let dump = kiln_ast::dump::dump_to_string(
+                &u.ast,
+                &kiln_ast::dump::DumpOptions {
+                    ids: true,
+                    ..kiln_ast::dump::DumpOptions::default()
+                },
+            );
+            let spec_of = |d: DeclId| {
+                let s = u.ast.decls.var(d).unwrap().spec;
+                (
+                    s.is_inline(),
+                    s.is_inline_implied(),
+                    s.is_constexpr(),
+                    u.ast.is_inline_variable(d),
+                )
+            };
+            let dump_line = |d: DeclId| -> &str {
+                let needle = format!("VarDecl #d{} ", d.index());
+                dump.lines()
+                    .find(|l| l.contains(&needle))
+                    .unwrap_or_else(|| panic!("{std:?} compat {compat}: missing `{needle}`"))
+            };
+
+            // (a)-(f) Instantiated & explicitly specialized out-of-line definitions.
+            for (name, explicit_spec, want) in [
+                ("x_od", false, (true, false, false, true)),
+                ("x_tc", false, (cxx17, cxx17, true, false)),
+                ("x_tic", false, (true, false, true, true)),
+                ("x_in_inl", false, (true, false, false, true)),
+                ("x_in_ce", false, (cxx17, cxx17, true, false)),
+                ("x_ps", false, (true, false, false, true)),
+                ("y_ps", false, (cxx17, cxx17, true, false)),
+                ("x_sp", false, (cxx17, cxx17, true, false)),
+                ("x_od", true, (false, false, false, false)),
+                ("x_tc", true, (cxx17, cxx17, true, false)),
+            ] {
+                let d = find_out_of_line(&u, name, explicit_spec);
+                assert_eq!(
+                    spec_of(d),
+                    want,
+                    "{std:?} compat {compat}: {name} (es={explicit_spec})"
+                );
+            }
+
+            // (g) C++14 redundant out-of-line definition of in-class `constexpr` member.
+            if !cxx17 {
+                let b = find_out_of_line(&u, "x_b", false);
+                assert_eq!(spec_of(b), (false, false, true, false));
+            }
+
+            // (h) In-class declarations stay non-inline; AST dump matches clang 19 & 22.
+            let od = find_out_of_line(&u, "x_od", false);
+            let tc = find_out_of_line(&u, "x_tc", false);
+            let tic = find_out_of_line(&u, "x_tic", false);
+            assert_eq!(spec_of(u.ast.first(od)), (false, false, false, false));
+            assert_eq!(spec_of(u.ast.first(tc)), (false, false, false, false));
+            let tc_want = if cxx17 {
+                " x_tc 'const int' inline constexpr cinit value=1"
+            } else {
+                " x_tc 'const int' constexpr cinit value=1"
+            };
+            for (d, suffix) in [
+                (od, " x_od 'const int' inline cinit"),
+                (u.ast.first(od), " x_od 'const int' static"),
+                (tc, tc_want),
+                (u.ast.first(tc), " x_tc 'const int' static"),
+                (tic, " x_tic 'const int' inline constexpr cinit value=1"),
+            ] {
+                assert!(
+                    dump_line(d).ends_with(suffix),
+                    "{std:?} compat {compat}: expected `{suffix}` in `{}`",
+                    dump_line(d)
+                );
+            }
+        }
+    }
+}
+
+/// WP-5190 (`[dcl.constexpr]/6`, `[dcl.constexpr]/10`, `[temp.inst]`):
+/// non-constant initializers (non-dependent and dependent) and non-literal
+/// types on out-of-class `constexpr` static data member definitions are
+/// diagnosed at instantiation time, matching clang 19 and 22 in C++14 and
+/// C++17.
+#[test]
+fn static_member_out_of_line_constexpr_non_constant_error() {
+    const NON_CONST: &str = "int rt();\n\
+template <class T> struct Bad { static const int x; };\n\
+template <class T> constexpr int Bad<T>::x = rt();\n\
+int g() { return Bad<int>::x; }\n";
+    const DEP_NON_CONST: &str = "template <class T> struct E { static const int x; };\n\
+template <class T> constexpr int E<T>::x = T::f();\n\
+struct A { static int f(); };\n\
+int use() { return E<A>::x; }\n";
+    const NON_LITERAL: &str = "template <class T> struct E3 { static const T n; };\n\
+template <class T> constexpr T E3<T>::n = T();\n\
+struct NL { NL(); };\n\
+const NL *p = &E3<NL>::n;\n";
+
+    let cases = [
+        ("non_const", NON_CONST, "constexpr variable", "constant expression"),
+        ("dep_non_const", DEP_NON_CONST, "constexpr variable", "constant expression"),
+        ("non_literal", NON_LITERAL, "constexpr variable", "non-literal type"),
+    ];
+    for std in [Std::Cxx14, Std::Cxx17] {
+        for compat in [19, 22] {
+            for (tag, src, needle1, needle2) in cases {
+                let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+                let i = Arc::new(Interner::new());
+                let sm = SourceManager::new();
+                let file = sm.add_virtual("bad.cpp", src.to_owned()).expect("location space");
+                let sink = MemorySink::new();
+                let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+                let target = Target::for_arch(Arch::X86_64);
+                let _ = parse_file(&sm, &i, file, &engine, target, &opts);
+                let errors: Vec<String> = sink
+                    .take()
+                    .into_iter()
+                    .filter(|d| d.level >= Level::Error)
+                    .map(|d| d.message)
+                    .collect();
+                assert!(
+                    errors.iter().any(|e| e.contains(needle1) && e.contains(needle2)),
+                    "{tag} {std:?} compat {compat}: expected `{needle1}` + `{needle2}`, got {errors:?}"
+                );
+            }
+        }
+    }
+}

@@ -309,5 +309,21 @@ mod wp4984;
 mod wp5136;
 #[path = "ns_requal_in_place/wp5162.rs"]
 mod wp5162;
+#[path = "ns_requal_in_place/wp5169.rs"]
+mod wp5169;
+#[path = "ns_requal_in_place/wp5172.rs"]
+mod wp5172;
+#[path = "ns_requal_in_place/wp5173.rs"]
+mod wp5173;
 #[path = "ns_requal_in_place/wp5176.rs"]
 mod wp5176;
+#[path = "ns_requal_in_place/wp5177.rs"]
+mod wp5177;
+#[path = "ns_requal_in_place/wp5191.rs"]
+mod wp5191;
+#[path = "ns_requal_in_place/wp5198.rs"]
+mod wp5198;
+#[path = "ns_requal_in_place/wp5205.rs"]
+mod wp5205;
+#[path = "ns_requal_in_place/wp5219.rs"]
+mod wp5219;

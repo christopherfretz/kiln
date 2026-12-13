@@ -1,10 +1,12 @@
 //! Namespace split projection ([namespace.def.general], [namespace.qual]).
 
-use kiln_ast::ns_lookup::NsRef;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::ns_lookup::{NsRef, split_decl_file_spans};
 use kiln_driver::{
-    OpeningWrapSegment, RequalSession, SplitSegmentRefusal, SplitSide, respell_admissible,
-    respell_admissible_projected,
+    OpeningWrapSegment, RequalSession, SplitRedeclaration, SplitRedeclarations,
+    SplitSegmentRefusal, SplitSide, respell_admissible, respell_admissible_projected,
 };
+use kiln_source::Span;
 use kiln_source::symbol::Symbol;
 
 use super::member::clang;
@@ -521,6 +523,247 @@ int main(){}
     }
 }
 
+/// The explicit-instantiation directive has a written site even when
+/// instantiating the initializer materializes a separate specialization
+/// declaration ([temp.explicit]).
+#[test]
+fn an_explicit_variable_instantiation_is_placed_by_its_directive() {
+    let src = "namespace legacy {
+template<class T> int var = 2;
+int keep = 1;
+template int var<int>;
+int moves = 5;
+}
+int use(){ return legacy::var<int> - 2; }
+";
+    let file_scope = src
+        .replace("template int var<int>;\n", "")
+        .replace("int use()", "template int legacy::var<int>;\nint use()");
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let inst = row_at(fe, src, "var<int>;", RefRole::SpecTarget);
+            let read = row_at(fe, src, "var<int> -", RefRole::Expr);
+            let retained = session(fe, src, &[(0, &cut_at("int moves"))]).unwrap();
+            assert!(retained.unplaced_members().is_empty());
+            assert_eq!(as_written(fe, &retained, inst), Ok(String::new()));
+            assert_eq!(rooted(fe, &retained, inst, 0), Err(R::GccPortability));
+            assert_eq!(rooted(fe, &retained, read, 1), Ok("legacy".to_owned()));
+
+            let moved = session(fe, src, &[(0, &cut_at("template int var<int>"))]).unwrap();
+            assert!(moved.unplaced_members().is_empty());
+            assert_eq!(rooted(fe, &moved, inst, 0), Err(R::QualifierUnstable));
+            let primary = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| fe.ast.decls.get(d).kind() == DeclKind::VarTemplate)
+                .unwrap();
+            let directive = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| fe.ast.decls.get(d).misc().expl_inst_directive())
+                .unwrap();
+            let (lo, hi) = split_decl_file_spans(fe.ast, fe.sm, directive)[0].unwrap();
+            assert_eq!(
+                moved.split_redeclarations(primary),
+                Ok(SplitRedeclarations::Opposite(vec![SplitRedeclaration {
+                    decl: directive,
+                    span: Span::new(lo, hi),
+                    side: Moved,
+                }]))
+            );
+        });
+        let file_sources = Sources::new("", &file_scope);
+        file_sources.check(compat, |fe| {
+            let inst = row_at(fe, &file_scope, "var<int>;", RefRole::SpecTarget);
+            let retained = session(fe, &file_scope, &[(0, &cut_at("int moves"))]).unwrap();
+            assert!(retained.unplaced_members().is_empty());
+            assert_eq!(rooted(fe, &retained, inst, 1), Ok("legacy".to_owned()));
+        });
+        clang(
+            &sources,
+            compat,
+            "namespace legacy { template<class T> int var = 2; int keep = 1;
+template int var<int>; }
+namespace acme { int moves = 5; }
+int main(){ return ::legacy::var<int> == 2 && acme::moves == 5 ? 0 : 1; }
+",
+            None,
+        );
+        clang(
+            &file_sources,
+            compat,
+            "namespace legacy { template<class T> int var = 2; int keep = 1; }
+namespace acme { int moves = 5; }
+template int ::legacy::var<int>;
+int main(){ return ::legacy::var<int> == 2 && acme::moves == 5 ? 0 : 1; }
+",
+            None,
+        );
+        clang(
+            &sources,
+            compat,
+            "namespace legacy { template<class T> int var = 2; int keep = 1; }
+namespace acme { template int ::legacy::var<int>; int moves = 5; }
+int main(){ return ::legacy::var<int> == 2 && acme::moves == 5 ? 0 : 1; }
+",
+            Some("not in a namespace enclosing 'legacy'"),
+        );
+    }
+}
+
+#[test]
+fn a_moved_variable_template_still_checks_each_instantiation_directive() {
+    let in_namespace = "namespace legacy {
+int keep = 1;
+template<class T> int var = 2;
+int tail = 3;
+template int var<int>;
+}
+int use() { return legacy::var<int> - 2; }
+";
+    let file_scope = in_namespace
+        .replace("template int var<int>;\n", "")
+        .replace("int use()", "template int legacy::var<int>;\nint use()");
+    let retargeted = "namespace legacy { int keep = 1; }
+namespace acme { template<class T> int var = 2; }
+namespace legacy { int tail = 3; }
+template int ::acme::var<int>;
+int main() { return ::acme::var<int> - 2; }
+";
+    for compat in ["19", "22"] {
+        for (src, directive_prefix, rooted_path) in
+            [(in_namespace, 0, Err(R::QualifierUnstable)), (&file_scope, 1, Ok("acme".to_owned()))]
+        {
+            let sources = Sources::new("", src);
+            sources.check(compat, |fe| {
+                let plan: Plan<'_> = &[(
+                    0,
+                    &[
+                        (None, Some("template<class T>"), Retained),
+                        (Some("template<class T>"), Some("int tail"), Moved),
+                        (Some("int tail"), None, Retained),
+                    ],
+                )];
+                let s = session(fe, src, plan).unwrap();
+                assert!(s.unplaced_members().is_empty(), "c{compat}: {src}");
+                let inst = row_at(fe, src, "var<int>;", RefRole::SpecTarget);
+                assert_eq!(as_written(fe, &s, inst), Err(R::QualifierUnstable), "c{compat}: {src}");
+                assert_eq!(rooted(fe, &s, inst, directive_prefix), rooted_path, "c{compat}: {src}");
+                let read = row_at(fe, src, "var<int> -", RefRole::Expr);
+                assert_eq!(rooted(fe, &s, read, 1), rooted_path, "c{compat}: {src}");
+            });
+        }
+        clang(&Sources::new("", &file_scope), compat, retargeted, None);
+    }
+}
+
+#[test]
+fn a_variable_template_with_multiple_instantiation_occurrences_uses_written_placement() {
+    let implicit_first = "namespace legacy {
+template<class T> int var = 2;
+int before = var<int>;
+template int var<int>;
+int moves = 5;
+}
+int use() { return legacy::var<int> - 2; }
+";
+    let extern_first =
+        implicit_first.replace("int before = var<int>;", "extern template int var<int>;");
+    let partial = "namespace legacy {
+template<class T> int var = 2;
+template<class T> int var<T*> = 3;
+template int var<int*>;
+int moves = 5;
+}
+int use() { return legacy::var<int*> - 3; }
+";
+    for compat in ["19", "22"] {
+        for (src, directive, read) in [
+            (implicit_first, "var<int>;\nint moves", "var<int> -"),
+            (&extern_first, "var<int>;\nint moves", "var<int> -"),
+            (partial, "var<int*>;", "var<int*> -"),
+        ] {
+            let sources = Sources::new("", src);
+            sources.check(compat, |fe| {
+                let inst = row_at(fe, src, directive, RefRole::SpecTarget);
+                let read = row_at(fe, src, read, RefRole::Expr);
+                let retained = session(fe, src, &[(0, &cut_at("int moves"))]).unwrap();
+                assert!(retained.unplaced_members().is_empty(), "c{compat}: {src}");
+                assert_eq!(
+                    rooted(fe, &retained, inst, 0),
+                    Err(R::GccPortability),
+                    "c{compat}: {src}"
+                );
+                assert_eq!(
+                    rooted(fe, &retained, read, 1),
+                    Ok("legacy".to_owned()),
+                    "c{compat}: {src}"
+                );
+
+                let definition = src.rfind("template int var").unwrap();
+                let moved = session(fe, src, &[(0, &cut_at(&src[definition..]))]).unwrap();
+                assert!(moved.unplaced_members().is_empty(), "c{compat}: {src}");
+                assert_eq!(
+                    rooted(fe, &moved, inst, 0),
+                    Err(R::QualifierUnstable),
+                    "c{compat}: {src}"
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn written_variable_template_member_and_specialization_owners_survive_a_cut() {
+    let member = "namespace legacy {
+struct S { template<class T> static int var; };
+template<class T> int S::var = 2;
+template int S::var<int>;
+int moves = 5;
+}
+int use() { return legacy::S::var<int> - 2; }
+";
+    let member_template = "namespace legacy {
+template<class T> struct S { template<class U> static int var; };
+template<class T> template<class U> int S<T>::var = 2;
+template int S<int>::var<int>;
+int moves = 5;
+}
+int use() { return legacy::S<int>::var<int> - 2; }
+";
+    let explicit_specialization = "namespace legacy {
+template<class T> int var = 2;
+template<> int var<int> = 3;
+int moves = 5;
+}
+int use() { return legacy::var<int> - 3; }
+";
+    for compat in ["19", "22"] {
+        for (src, needle, role) in [
+            (member, "S::var<int> -", RefRole::Nns),
+            (member_template, "S<int>::var<int> -", RefRole::Nns),
+            (explicit_specialization, "var<int> -", RefRole::Expr),
+        ] {
+            let sources = Sources::new("", src);
+            sources.check(compat, |fe| {
+                let retained = session(fe, src, &[(0, &cut_at("int moves"))]).unwrap();
+                assert!(retained.unplaced_members().is_empty(), "c{compat}: {src}");
+                let row = row_at(fe, src, needle, role);
+                assert_eq!(
+                    rooted(fe, &retained, row, 1),
+                    Ok("legacy".to_owned()),
+                    "c{compat}: {src}"
+                );
+            });
+        }
+    }
+}
+
+/// The projected ordinary and associated sets must preserve the best viable
+/// candidate ([basic.lookup.argdep]/1,3,4, [over.match.best]).
 #[test]
 fn an_argument_dependent_call_is_certified_by_its_candidates() {
     // The class and its namespace-scope function move with the caller.
@@ -779,8 +1022,10 @@ fn an_unplaced_member_only_refuses_queries_that_need_it() {
             &[kiln_driver::UnplacedMember { opening: openings[0], decl: unknown }]
         );
         assert_eq!(split.projected_owner(unknown), Err(R::NoEvidence));
+        assert_eq!(split.split_redeclarations(unknown), Err(R::NoEvidence));
         let owner = NsRef::Real(ast.first(openings[0]));
         assert_eq!(split.projected_owner(stays), Ok(owner));
+        assert_eq!(split.split_redeclarations(stays), Ok(SplitRedeclarations::Opposite(vec![])));
 
         let row = |needle: &str| {
             let offset = u32::try_from(src.find(needle).unwrap()).unwrap();
@@ -796,6 +1041,7 @@ fn an_unplaced_member_only_refuses_queries_that_need_it() {
             respell_admissible(&split, row("unknown() +"), 1, owner, false),
             Err(R::NoEvidence)
         );
+        assert_eq!(split.split_ref_redeclarations(row("unknown() +")), Err(R::NoEvidence));
         assert_eq!(
             respell_admissible(&split, row("stays; }"), 0, NsRef::Real(ast.tu), false),
             Err(R::NoEvidence)
@@ -812,6 +1058,8 @@ fn an_unplaced_member_only_refuses_queries_that_need_it() {
     }
 }
 
+/// Associated namespaces include the inline namespace set of an argument's
+/// namespace ([basic.lookup.argdep]/3,4, [over.match.best]).
 #[test]
 fn a_staying_adl_call_follows_moved_classes_and_inline_namespaces() {
     for (before, body, path) in [
