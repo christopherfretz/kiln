@@ -1018,7 +1018,7 @@ impl OpeningSplit {
         let saved_targets = proofs.targets.take();
         let saved_renamed = self.renamed.take();
         proofs.verifying_import.set(true);
-        let agrees = self.prove_type_import(lookup, holder, written, shadow).is_some()
+        let agrees = Self::prove_type_import(lookup, holder, written, shadow).is_some()
             && view.fail.borrow().is_none();
         proofs.verifying_import.set(false);
         proofs.targets.replace(saved_targets);
@@ -1031,7 +1031,6 @@ impl OpeningSplit {
     }
 
     fn prove_type_import(
-        &self,
         lookup: &NamespaceLookupAt<'_, '_>,
         holder: NsRef,
         written: DeclId,
