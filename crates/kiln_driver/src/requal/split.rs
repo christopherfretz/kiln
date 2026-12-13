@@ -84,6 +84,19 @@ pub struct RetainedNamespaceLookup {
     pub rooted_retained: Result<Vec<Symbol>, RequalReason>,
 }
 
+fn written_namespace_prefix(ast: &Ast, mut link: QualLink) -> Result<WrittenRefId, RequalReason> {
+    while let QualLink::Entry(prefix) = link {
+        let row = ast.written_refs.get(prefix);
+        if row.entity.is_some_and(|d| {
+            matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
+        }) {
+            return Ok(prefix);
+        }
+        link = row.qualifier.link();
+    }
+    Err(RequalReason::NotNamespaceMember)
+}
+
 pub(super) fn retained_namespace_lookup(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -96,25 +109,15 @@ pub(super) fn retained_namespace_lookup(
     }
     let terminal = session.written_terminal(id);
     let terminal_row = refs.get(terminal);
-    let alias_target = refs.get(id).role == RefRole::NamespaceAlias;
-    let unqualified_member = !alias_target
-        && refs.get(id).role != RefRole::Nns
-        && refs.get(id).qualifier.link() == QualLink::None;
-    let mut head = id;
-    if !alias_target && !unqualified_member && refs.get(id).role != RefRole::Nns {
-        let mut link = refs.get(id).qualifier.link();
-        loop {
-            let QualLink::Entry(prefix) = link else { return Err(R::NotNamespaceMember) };
-            let row = refs.get(prefix);
-            if row.entity.is_some_and(|d| {
-                matches!(ast.decls.get(d).kind(), DeclKind::Namespace | DeclKind::NamespaceAlias)
-            }) {
-                head = prefix;
-                break;
-            }
-            link = row.qualifier.link();
-        }
-    }
+    let input = refs.get(id);
+    let alias_target = input.role == RefRole::NamespaceAlias;
+    let namespace_name = alias_target || input.role == RefRole::Nns;
+    let unqualified_member = !namespace_name && input.qualifier.link() == QualLink::None;
+    let head = if namespace_name || unqualified_member {
+        id
+    } else {
+        written_namespace_prefix(ast, input.qualifier.link())?
+    };
     let row = refs.get(head);
     let original = written_name(session, head, row)?;
     let Some(entity) = row.entity else { return Err(R::NoEvidence) };
