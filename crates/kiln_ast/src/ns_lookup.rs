@@ -51,8 +51,9 @@ use crate::written_refs::{
 mod exact;
 pub use exact::{
     BoundarySide, DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, PositionedLookup,
-    ProjectedNamespace, RequalTag, SplitRedeclaration, SplitRedeclarations, SplitSegment,
-    SplitSide, SplitUsingDirective, is_split_instantiation_backing, split_decl_file_spans,
+    ProjectedNamespace, RequalTag, SplitNamespaceGuard, SplitRedeclaration, SplitRedeclarations,
+    SplitSegment, SplitSide, SplitUsingDirective, is_split_instantiation_backing,
+    split_decl_file_spans,
 };
 use exact::{ExactPositions, ExactSite, LookupLimit};
 
@@ -687,6 +688,8 @@ pub enum NsViewError {
     SplitRedeclaration(DeclId),
     /// An inserted using-directive cannot nominate its specified namespace.
     InvalidAddedDirective(Loc),
+    /// The empty namespace definition paired with a directive cannot be projected.
+    InvalidNamespaceGuard(Loc),
     /// Refused: kiln cannot answer exactly under the view, because of
     /// this declaration the lookup met. It is a using-directive, a
     /// using-declaration or a namespace alias whose written name the view
@@ -776,6 +779,9 @@ impl std::fmt::Display for NsViewError {
             }
             NsViewError::InvalidAddedDirective(at) => {
                 write!(f, "using-directive at {at:?} does not name its intended namespace")
+            }
+            NsViewError::InvalidNamespaceGuard(at) => {
+                write!(f, "empty namespace guard at {at:?} cannot open its intended namespace")
             }
             NsViewError::Unanswerable(d) => {
                 write!(f, "declaration {} makes the lookup unanswerable under the view", d.index())

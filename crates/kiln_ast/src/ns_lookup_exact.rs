@@ -28,8 +28,8 @@ use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 mod split;
 use split::OpeningSplit;
 pub use split::{
-    BoundarySide, SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide,
-    SplitUsingDirective, is_split_instantiation_backing, split_decl_file_spans,
+    BoundarySide, SplitNamespaceGuard, SplitRedeclaration, SplitRedeclarations, SplitSegment,
+    SplitSide, SplitUsingDirective, is_split_instantiation_backing, split_decl_file_spans,
 };
 
 /// A namespace's identity and structure in a checked lookup projection.
@@ -432,7 +432,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The caller certifies each opening and insertion boundary in file text.
     ///
     /// # Errors
-    /// The lexical partition or a directive's namespace binding is uncertain.
+    /// The lexical partition or a directive's insertion site is uncertain.
+    /// Read directive bindings with [`Self::added_directive_nomination`].
     pub fn with_opening_split(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -451,7 +452,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     /// The caller certifies every cut boundary and insertion boundary in file text.
     ///
     /// # Errors
-    /// The segment partition or a directive's namespace binding is uncertain.
+    /// The segment partition or a directive's insertion site is uncertain.
+    /// Read directive bindings with [`Self::added_directive_nomination`].
     pub fn with_split_segments(
         ast: &'a Ast,
         sm: &'a SourceManager,
@@ -459,8 +461,25 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
+        Self::with_split_segments_and_dangling(ast, sm, segments, new_root, directives, [])
+    }
+
+    /// Projects a split and resolves its additions after marking written
+    /// directives whose nominees have no certifiable respelling.
+    ///
+    /// # Errors
+    /// The segment partition or a directive's insertion site is uncertain.
+    pub fn with_split_segments_and_dangling(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+        dangling: impl IntoIterator<Item = DeclId>,
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
         lookup.split = Some(Box::new(OpeningSplit::with_segments(ast, sm, segments, new_root)?));
+        let mut lookup = lookup.with_dangling_directives(dangling);
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }

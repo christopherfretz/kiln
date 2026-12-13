@@ -102,6 +102,7 @@ fn whole_opening_splits_preserve_hiding_only_within_a_namespace() {
                         written: path,
                         rooted: true,
                         target: path,
+                        guard: false,
                         at_boundary: None,
                     };
                     let mut additions = vec![add(&new_path)];
@@ -162,6 +163,7 @@ fn segments_split_a_tag_from_the_function_in_the_same_opening() {
                     written: &[acme],
                     rooted: true,
                     target: &[acme],
+                    guard: false,
                     at_boundary: None,
                 };
                 let session = RequalSession::with_split_segments(

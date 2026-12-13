@@ -6,8 +6,9 @@ use kiln_ast::decl::{DeclFlags, DeclKind, NamespaceData};
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
-    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitSegment, SplitSide,
-    SplitUsingDirective, is_split_instantiation_backing, split_decl_file_spans,
+    BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitNamespaceGuard,
+    SplitSegment, SplitSide, SplitUsingDirective, is_split_instantiation_backing,
+    split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -166,10 +167,15 @@ pub(super) fn build_split_session<'a, 'c>(
             return Ok(session);
         }
         dangling.extend(found);
-        let lookup =
-            NamespaceLookupAt::with_split_segments(ast, sm, &lowered, new_root, &directives)
-                .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
-                .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
+        let lookup = NamespaceLookupAt::with_split_segments_and_dangling(
+            ast,
+            sm,
+            &lowered,
+            new_root,
+            &directives,
+            dangling.iter().copied(),
+        )
+        .map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
         session = RequalSession {
             opening_split: true,
             ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
@@ -591,6 +597,13 @@ fn validate_added_directives<'d>(
                 SplitSegmentRefusal::new(seg_idx, Some(placement.opening), Some(at), None, reason)
             })?;
         }
+        let guard = if !directive.guard {
+            SplitNamespaceGuard::None
+        } else if directive.target.iter().all(|&word| check_macro(session, word, at).is_ok()) {
+            SplitNamespaceGuard::Empty
+        } else {
+            SplitNamespaceGuard::Uncertified
+        };
         directive_meta.entry(at).or_insert((seg_idx, placement.opening));
         directives.push(SplitUsingDirective {
             at,
@@ -598,6 +611,7 @@ fn validate_added_directives<'d>(
             written: directive.written,
             rooted: directive.rooted,
             target: directive.target,
+            guard,
             at_boundary: directive.at_boundary,
         });
     }
