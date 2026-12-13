@@ -2,7 +2,7 @@
 //! directives (`spec/diag.md` §10.5, `spec/driver.md`).
 
 use kiln_snap::Snap;
-use kiln_source::{ExpansionKind, FileId, FileOrigin, Loc, SourceManager};
+use kiln_source::{ExpansionInfo, ExpansionKind, FileId, FileOrigin, Loc, SourceManager};
 
 use crate::layout;
 
@@ -112,47 +112,87 @@ fn classify_file_loc(sm: &SourceManager, loc: Loc) -> FileClass {
     let Some((file, offset)) = sm.offset_of(loc) else {
         return FileClass::Unavailable;
     };
-    match sm.file_origin(file) {
-        FileOrigin::Identified => return FileClass::Unavailable,
-        FileOrigin::Lazy => {
-            if sm.line_col(loc).is_none() {
-                return FileClass::Unavailable;
-            }
+    if sm.file_origin(file) == FileOrigin::Virtual {
+        let name = sm.file_name(file);
+        if name == layout::SCRATCH_BUFFER_NAME {
+            return FileClass::Scratch;
         }
-        FileOrigin::Disk | FileOrigin::Overlay => {}
-        FileOrigin::Virtual => {
-            let name = sm.file_name(file);
-            if name == layout::SCRATCH_BUFFER_NAME {
-                return FileClass::Scratch;
-            }
-            if is_builtin_virtual_name(name) {
-                return FileClass::Builtin;
-            }
+        if is_builtin_virtual_name(name) {
+            return FileClass::Builtin;
         }
+    }
+    if !sm.file_matches_disk(file) {
+        return FileClass::Unavailable;
     }
     FileClass::Physical(PhysicalLoc { file, path: sm.file_name(file).to_owned(), offset })
 }
 
+/// True when walking `loc`'s `.expansion.lo` chain reaches an entry already
+/// recorded in `visited` (e.g. a forwarded macro parameter whose target is an
+/// enclosing macro already on the outer chain).
+fn expansion_reaches_visited(sm: &SourceManager, mut loc: Loc, visited: &[Loc]) -> bool {
+    while loc.is_macro() {
+        let Some(e) = sm.expansion_info(loc) else { break };
+        if visited.contains(&e.base) {
+            return true;
+        }
+        loc = e.expansion.lo;
+    }
+    false
+}
+
 /// Collects physical expansion sites from innermost to outermost (outermost
-/// last). For a [`ExpansionKind::MacroArg`] whose own spelling is a macro
-/// expansion, the argument's inner expansions are collected before the
-/// enclosing macro's parameter and invocation sites.
-fn collect_expansions(sm: &SourceManager, mut cur: Loc, out: &mut Vec<PhysicalLoc>) {
+/// last), with each site appearing at most once.
+///
+/// For a [`ExpansionKind::MacroArg`] whose own spelling is a macro expansion
+/// disjoint from the enclosing expansion chain (for example `WRAP(M1)` or
+/// `OUTER(INNER(bad))`), the argument's inner expansions are collected before
+/// the enclosing macro's parameter and invocation sites. Forwarded parameters
+/// whose target is already on the enclosing chain (for example `TWICE(x)`
+/// forwarding `x` to `ID(x)`) are peeled without re-emitting any enclosing
+/// site.
+fn collect_expansions(
+    sm: &SourceManager,
+    loc: Loc,
+    visited: &mut Vec<Loc>,
+    out: &mut Vec<PhysicalLoc>,
+) {
+    let mut chain: Vec<(Loc, ExpansionInfo)> = Vec::new();
+    let mut cur = loc;
     while cur.is_macro() {
         let Some(e) = sm.expansion_info(cur) else { break };
+        if visited.contains(&e.base) {
+            break;
+        }
+        visited.push(e.base);
+        chain.push((cur, e));
+        cur = e.expansion.lo;
+    }
+
+    for &(arg_loc, e) in &chain {
         if e.kind == ExpansionKind::MacroArg {
-            let arg_spell = sm.immediate_spelling_loc(cur);
-            if arg_spell.is_macro() {
-                collect_expansions(sm, arg_spell, out);
+            let mut arg_spell = sm.immediate_spelling_loc(arg_loc);
+            while arg_spell.is_macro() {
+                let Some(ae) = sm.expansion_info(arg_spell) else { break };
+                if ae.kind == ExpansionKind::MacroArg
+                    && expansion_reaches_visited(sm, ae.expansion.lo, visited)
+                {
+                    visited.push(ae.base);
+                    arg_spell = sm.immediate_spelling_loc(arg_spell);
+                    continue;
+                }
+                collect_expansions(sm, arg_spell, visited, out);
+                break;
             }
         }
-        let next = e.expansion.lo;
-        if let FileClass::Physical(p) = classify_file_loc(sm, sm.spelling_loc(next))
-            && out.last() != Some(&p)
+    }
+
+    for (_, e) in chain {
+        if let FileClass::Physical(p) = classify_file_loc(sm, sm.spelling_loc(e.expansion.lo))
+            && !out.contains(&p)
         {
             out.push(p);
         }
-        cur = next;
     }
 }
 
@@ -203,7 +243,8 @@ pub fn physical_loc(sm: &SourceManager, loc: Loc) -> Physical {
     };
 
     let mut expansions = Vec::new();
-    collect_expansions(sm, loc, &mut expansions);
+    let mut visited = Vec::new();
+    collect_expansions(sm, loc, &mut visited, &mut expansions);
 
     let primary_class = classify_file_loc(sm, layout::file_loc(sm, loc));
     let primary = match &primary_class {

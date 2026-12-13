@@ -741,3 +741,265 @@ void caller_line() {
         );
     }
 }
+
+fn assert_unique_expansions(chain: &MacroChain, expected: &[(FileId, u32)], label: &str) {
+    let got: Vec<(FileId, u32)> = chain.expansions.iter().map(|e| (e.file, e.offset)).collect();
+    assert_eq!(got, expected, "{label}: expansion chain mismatch: {chain:#?}");
+    let mut deduped = got.clone();
+    deduped.sort_unstable();
+    deduped.dedup();
+    assert_eq!(deduped.len(), got.len(), "{label}: duplicate sites in chain: {chain:#?}");
+    assert_eq!(
+        chain.outermost().map(|e| (e.file, e.offset)),
+        expected.last().copied(),
+        "{label}: outermost mismatch"
+    );
+}
+
+/// Forwarded macro arguments (`TWICE->ID`, `THRICE->TWICE->ID`, inside `.inc`,
+/// and nested macro-call arguments `OUTER_ARG(INNER_ARG(...))`) produce exact,
+/// duplicate-free chains ordered innermost to outermost (outermost last).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies four forwarded-argument macro patterns across compat 19 and 22"
+)]
+fn forwarded_macro_args_twice_thrice_and_in_inc_outermost_last() {
+    for compat in [19u32, 22] {
+        let s = Scratch::new(&format!("fwd-macro-c{compat}"));
+        let inc_src = "int a4 = TWICE(bad_in_inc);\n";
+        let _ = s.write("gen/use_twice.inc", inc_src);
+        let main_src = "\
+#define ID(x) x
+#define TWICE(x) ID(x)
+#define THRICE(x) TWICE(x)
+#define INNER_ARG(a) a
+#define OUTER_ARG(b) b
+int a1 = TWICE(bad_twice);
+int a2 = THRICE(bad_thrice);
+int a3 = OUTER_ARG(INNER_ARG(bad_nested_arg));
+#include \"gen/use_twice.inc\"
+";
+        let main_path = s.write("fwd_main.cpp", main_src);
+        let main_s = main_path.to_str().unwrap();
+
+        let cl =
+            argv(&["-std=c++20", &format!("-fclang-compat={compat}"), "-fsyntax-only", main_s]);
+        let report = run_front_end("kiln++", &cl, opts_in(&s.0, None), |fe| {
+            let main_fid = fe.main_file.unwrap();
+            let inc_fid = fe
+                .sm
+                .file_ids()
+                .find(|&f| fe.sm.file_name(f).ends_with("use_twice.inc"))
+                .expect("use_twice.inc FileId");
+            (main_fid, inc_fid)
+        })
+        .unwrap();
+        let (main_fid, inc_fid) = report.value.unwrap();
+
+        let errs: Vec<_> = report.diagnostics.iter().filter(|d| d.level == Level::Error).collect();
+        assert_eq!(errs.len(), 4, "c{compat}: {errs:#?}");
+
+        let id_body = byte_offset(main_src, "x\n#define TWICE");
+        let twice_body = byte_offset(main_src, "ID(x)\n#define THRICE");
+        let thrice_body = byte_offset(main_src, "TWICE(x)\n#define INNER_ARG");
+        let inner_body = byte_offset(main_src, "a\n#define OUTER_ARG");
+        let outer_body = byte_offset(main_src, "b\nint a1");
+
+        // TWICE(bad_twice)
+        let Physical::Known { loc, macro_chain: Some(chain) } = &errs[0].physical else {
+            panic!("c{compat} TWICE: {:?}", errs[0].physical);
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(main_src, "bad_twice")));
+        assert_eq!(chain.spelling.as_ref().unwrap().offset, byte_offset(main_src, "bad_twice"));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, id_body),
+                (main_fid, twice_body),
+                (main_fid, byte_offset(main_src, "TWICE(bad_twice)")),
+            ],
+            &format!("c{compat} TWICE"),
+        );
+
+        // THRICE(bad_thrice)
+        let Physical::Known { loc, macro_chain: Some(chain) } = &errs[1].physical else {
+            panic!("c{compat} THRICE: {:?}", errs[1].physical);
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(main_src, "bad_thrice")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, id_body),
+                (main_fid, twice_body),
+                (main_fid, thrice_body),
+                (main_fid, byte_offset(main_src, "THRICE(bad_thrice)")),
+            ],
+            &format!("c{compat} THRICE"),
+        );
+
+        // OUTER_ARG(INNER_ARG(bad_nested_arg))
+        let Physical::Known { loc, macro_chain: Some(chain) } = &errs[2].physical else {
+            panic!("c{compat} OUTER_ARG: {:?}", errs[2].physical);
+        };
+        assert_eq!((loc.file, loc.offset), (main_fid, byte_offset(main_src, "bad_nested_arg")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, inner_body),
+                (main_fid, byte_offset(main_src, "INNER_ARG(bad_nested_arg)")),
+                (main_fid, outer_body),
+                (main_fid, byte_offset(main_src, "OUTER_ARG(INNER_ARG")),
+            ],
+            &format!("c{compat} OUTER_ARG"),
+        );
+
+        // TWICE(bad_in_inc) inside included `.inc`
+        let Physical::Known { loc, macro_chain: Some(chain) } = &errs[3].physical else {
+            panic!("c{compat} TWICE-inc: {:?}", errs[3].physical);
+        };
+        assert_eq!((loc.file, loc.offset), (inc_fid, byte_offset(inc_src, "bad_in_inc")));
+        assert_unique_expansions(
+            chain,
+            &[
+                (main_fid, id_body),
+                (main_fid, twice_body),
+                (inc_fid, byte_offset(inc_src, "TWICE(bad_in_inc)")),
+            ],
+            &format!("c{compat} TWICE-inc"),
+        );
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies fresh, edited-longer, edited-same-len, and deleted BMI sources at compat 19 and 22"
+)]
+fn run_bmi_staleness_case(use_image: bool) {
+    let kind = if use_image { "img" } else { "cap" };
+    for compat in [19u32, 22] {
+        let s = Scratch::new(&format!("bmi-stale-{kind}-c{compat}"));
+        let compat_flag = format!("-fclang-compat={compat}");
+        let mod_src = "\
+export module pm;
+export void takes_int(int x);
+";
+        let mod_path = s.write("pm.cppm", mod_src);
+        let pcm_name = format!("pm_{kind}.pcm");
+        let use_src = "\
+import pm;
+void caller() {
+    takes_int(\"bad\");
+}
+";
+        let _ = s.write("use.cpp", use_src);
+
+        let mut build_args = vec![
+            "-working-directory".to_owned(),
+            s.0.to_str().unwrap().to_owned(),
+            "-std=c++20".to_owned(),
+            compat_flag.clone(),
+        ];
+        if use_image {
+            build_args.push("-fkiln-bmi-image".to_owned());
+        }
+        build_args.extend(["--precompile".into(), "pm.cppm".into(), "-o".into(), pcm_name.clone()]);
+        let build_err = SharedBuffer::new();
+        let rc = run_as(
+            "kiln++",
+            &build_args,
+            Io {
+                stdout: Box::new(std::io::sink()),
+                stderr: SharedWriter::new(build_err.clone()),
+                stdin: Box::new(std::io::empty()),
+            },
+        );
+        assert_eq!(rc, 0, "c{compat} {kind} build failed:\n{}", build_err.contents());
+
+        let run_case = |label: &str| {
+            let err_buf = SharedBuffer::new();
+            let mut cl = vec!["-std=c++20".to_owned(), compat_flag.clone()];
+            if use_image {
+                cl.push("-fkiln-bmi-image".to_owned());
+            }
+            cl.extend([
+                format!("-fmodule-file=pm={pcm_name}"),
+                "-fsyntax-only".into(),
+                "use.cpp".into(),
+            ]);
+            let report = run_front_end(
+                "kiln++",
+                &cl,
+                opts_in(&s.0, Some(SharedWriter::new(err_buf.clone()))),
+                |fe| fe.sm.loaded_file(Path::new("pm.cppm")),
+            )
+            .unwrap();
+            let err = report
+                .diagnostics
+                .iter()
+                .find(|d| d.level == Level::Error)
+                .unwrap_or_else(|| panic!("c{compat} {kind} {label}: missing error"));
+            let note = err
+                .notes
+                .iter()
+                .find(|n| n.message.contains("candidate function not viable"))
+                .unwrap_or_else(|| {
+                    panic!("c{compat} {kind} {label}: missing note: {:#?}", err.notes)
+                })
+                .clone();
+            (report.value.flatten(), note, err_buf.contents())
+        };
+
+        // (a) Fresh module source on disk -> Known pointing to the disk file.
+        let (disk_fid, fresh_note, fresh_text) = run_case("fresh");
+        let fresh_loc = fresh_note.physical.loc().expect("fresh BMI note must be Known");
+        assert_eq!(Some(fresh_loc.file), disk_fid, "c{compat} {kind} fresh FileId");
+        assert_eq!(fresh_loc.path, "pm.cppm", "c{compat} {kind} fresh path");
+        assert_eq!(fresh_loc.offset, byte_offset(mod_src, "takes_int(int x)"), "c{compat} {kind}");
+        assert!(fresh_text.contains("candidate function not viable"), "{fresh_text}");
+
+        // (b) Edited module source (prepended 40-byte comment) -> NoLocation, text preserved.
+        std::fs::write(&mod_path, format!("// a longer comment line inserted here\n{mod_src}"))
+            .unwrap();
+        let (_, grown_note, grown_text) = run_case("edited-longer");
+        assert_eq!(grown_note.physical, Physical::NoLocation, "c{compat} {kind} edited-longer");
+        assert!(grown_text.contains("candidate function not viable"), "{grown_text}");
+
+        // (c) Edited module source (same byte length, different bytes) -> NoLocation, text preserved.
+        let same_len_src = "\
+export module pm;
+export void takes_int(int y);
+";
+        assert_eq!(same_len_src.len(), mod_src.len());
+        std::fs::write(&mod_path, same_len_src).unwrap();
+        let (_, same_len_note, same_len_text) = run_case("edited-same-len");
+        assert_eq!(
+            same_len_note.physical,
+            Physical::NoLocation,
+            "c{compat} {kind} edited-same-len"
+        );
+        assert!(same_len_text.contains("candidate function not viable"), "{same_len_text}");
+
+        // (d) Deleted module source -> NoLocation, text preserved.
+        std::fs::remove_file(&mod_path).unwrap();
+        let (_, deleted_note, deleted_text) = run_case("deleted");
+        assert_eq!(deleted_note.physical, Physical::NoLocation, "c{compat} {kind} deleted");
+        assert!(deleted_text.contains("candidate function not viable"), "{deleted_text}");
+    }
+}
+
+/// Stale (edited longer, edited same-length) or deleted module source behind a
+/// capsule BMI returns `Physical::NoLocation` while fresh source returns
+/// `Physical::Known` and text output stays intact.
+#[test]
+fn bmi_capsule_fresh_stale_and_deleted_module_source() {
+    run_bmi_staleness_case(false);
+}
+
+/// Stale (edited longer, edited same-length) or deleted module source behind a
+/// `-fkiln-bmi-image` BMI returns `Physical::NoLocation` while fresh source
+/// returns `Physical::Known` and text output stays intact.
+#[test]
+fn bmi_image_fresh_stale_and_deleted_module_source() {
+    run_bmi_staleness_case(true);
+}

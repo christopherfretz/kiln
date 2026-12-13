@@ -8,7 +8,7 @@ use kiln_diag::{
     SCRATCH_BUFFER_NAME, diag_records, physical_loc,
 };
 use kiln_source::hash::content_hash;
-use kiln_source::{ExpansionKind, LazyFile, Loc, SourceManager, Span};
+use kiln_source::{ExpansionKind, LazyFile, Loc, SourceManager, Span, WorkDir};
 
 #[test]
 fn line_directives_keep_distinct_physical_offsets_and_real_path() {
@@ -228,11 +228,14 @@ fn lazy_buffer_available_vs_unavailable() {
     std::fs::write(&ok_path, ok_text).unwrap();
 
     let stale_path = dir.join("stale.h");
+    let stale_copy_path = dir.join("stale_copy.h");
     let old_text = "int old_decl;\n";
     let new_text = "int new_decl;\n";
     std::fs::write(&stale_path, new_text).unwrap();
+    std::fs::write(&stale_copy_path, new_text).unwrap();
 
     let sm = SourceManager::new();
+    sm.set_work_dir(WorkDir::at(&dir).unwrap());
     let LazyFile::Added(f_ok) = sm.add_lazy_file(
         "ok.h",
         &ok_path,
@@ -251,6 +254,16 @@ fn lazy_buffer_available_vs_unavailable() {
     ) else {
         panic!("expected Added for stale.h");
     };
+    let LazyFile::Added(f_stale_copy) = sm.add_lazy_file(
+        "stale_copy.h",
+        &stale_copy_path,
+        old_text.len() as u32,
+        content_hash(old_text.as_bytes()),
+        Some(Box::new(move || Some(old_text.to_owned()))),
+    ) else {
+        panic!("expected Added for stale_copy.h");
+    };
+    let f_recorded = sm.add_recorded_copy("recorded.cppm", old_text.to_owned()).unwrap();
 
     assert_eq!(
         physical_loc(&sm, sm.loc(f_ok, 4)),
@@ -260,6 +273,40 @@ fn lazy_buffer_available_vs_unavailable() {
         }
     );
     assert_eq!(physical_loc(&sm, sm.loc(f_stale, 4)), Physical::NoLocation);
+    assert_eq!(physical_loc(&sm, sm.loc(f_stale_copy, 4)), Physical::NoLocation);
+    assert_eq!(physical_loc(&sm, sm.loc(f_recorded, 4)), Physical::NoLocation);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn forwarded_macro_arg_has_no_duplicate_outermost_site() {
+    let src = "\
+#define ID(x) x
+#define TWICE(x) ID(x)
+int a1 = TWICE(bad_twice);
+";
+    let (sm, f) = source("fwd.cpp", src);
+    let twice_use = sp(&sm, f, 3, 10, 16);
+    let twice_name = sp(&sm, f, 3, 10, 5);
+    let e_twice = mac(&sm, at(&sm, f, 2, 18), 5, twice_use, twice_name);
+    let e_arg_twice = arg(&sm, at(&sm, f, 3, 16), 9, sub(e_twice, 3, 4));
+    let e_id = mac(&sm, at(&sm, f, 1, 15), 1, sub(e_twice, 0, 5), sub(e_twice, 0, 2));
+    let e_arg_id = arg(&sm, e_arg_twice, 9, sub(e_id, 0, 1));
+
+    let p = physical_loc(&sm, e_arg_id);
+    let Physical::Known { loc, macro_chain: Some(chain) } = p else {
+        panic!("expected Known with MacroChain, got {p:?}");
+    };
+    assert_eq!(loc.offset, offset(&sm, f, 3, 16));
+    assert_eq!(chain.spelling.as_ref().unwrap().offset, offset(&sm, f, 3, 16));
+    let offs: Vec<u32> = chain.expansions.iter().map(|e| e.offset).collect();
+    assert_eq!(
+        offs,
+        vec![
+            offset(&sm, f, 1, 15), // x in #define ID(x) x
+            offset(&sm, f, 2, 18), // ID in #define TWICE(x) ID(x)
+            offset(&sm, f, 3, 10), // TWICE in int a1 = TWICE(bad_twice); (outermost last)
+        ]
+    );
 }

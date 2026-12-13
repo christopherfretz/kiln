@@ -1028,10 +1028,13 @@ computed by `kiln_diag::physical_loc(sm, loc)`:
   `<built-in>` for a `-D` macro or `<scratch space>` for `##`, `#`, or
   `_Pragma`). `expansions` lists the physical expansion sites from
   innermost to outermost (**outermost last**; `MacroChain::outermost()`
-  returns `expansions.last()`). For a `MacroArg` whose own spelling is a
-  macro expansion, the argument's inner expansions appear before the
-  enclosing macro's parameter and invocation sites so the outermost call
-  site remains last.
+  returns `expansions.last()`), with each site appearing at most once.
+  For a `MacroArg` whose own spelling is an independent macro expansion
+  not on the enclosing chain (such as `WRAP(M1)` or `OUTER(INNER(x))`),
+  the argument's inner expansions appear before the enclosing macro's
+  parameter and invocation sites; forwarded parameters whose target is
+  already on the enclosing chain (such as `TWICE(x)` forwarding `x` to
+  `ID(x)`) are peeled without duplicating any enclosing site.
 - `Physical` variants (never guessing when a unique physical file site
   does not exist):
   - `Physical::Known { loc: PhysicalLoc, macro_chain: Option<MacroChain> }`:
@@ -1041,7 +1044,8 @@ computed by `kiln_diag::physical_loc(sm, loc)`:
     was written for a macro-argument token, or the outermost invocation
     site otherwise, falling back to `expansions.last()` if `getFileLoc`
     lands in a non-physical buffer) and `macro_chain` records the
-    spelling and expansion chain.
+    spelling and expansion chain. Non-builtin buffers require
+    `SourceManager::file_matches_disk(file)`.
   - `Physical::Builtin`: locations in compiler-synthesized virtual buffers
     without a physical source file (`<built-in>`, `<command line>`
     `-D`/`-U`, predefines, `<stdin>`, `<designator>`, `<dump>`, or a
@@ -1051,8 +1055,11 @@ computed by `kiln_diag::physical_loc(sm, loc)`:
     file never triggers `Builtin`, because classification inspects the
     buffer's real origin and name.
   - `Physical::NoLocation`: `Loc::INVALID`, unknown locations,
-    `BasicNote` entries, and lazy PCH/BMI buffers whose source text is
-    unavailable (`LazyOutcome::Unavailable`).
+    `BasicNote` entries, and PCH/BMI imported buffers whose on-disk
+    source is missing or no longer matches the recorded bytes
+    (`!SourceManager::file_matches_disk(file)`, including stale or
+    deleted BMI recorded copies and unavailable or fallback-copy lazy
+    buffers).
   - `Physical::Ambiguous { candidates: Vec<PhysicalLoc> }`: multiple
     distinct physical candidate files exist without a single physical
     location (for example, a `<scratch space>`-spelled expansion whose
@@ -1077,11 +1084,13 @@ computed by `kiln_diag::physical_loc(sm, loc)`:
     held diagnostics) emit through `DiagEngine::emit` with their saved
     spans and therefore carry their exact typed `Physical`.
   - PCH-restored and BMI-loaded declarations: when the imported source
-    buffer is available on disk or from a recorded copy, attached notes
-    and diagnostics resolve to the imported file's real `FileId`,
-    physical path, and 0-based byte offset; when a lazy buffer is
-    unavailable (`LazyOutcome::Unavailable`), `Physical::NoLocation` is
-    returned.
+    buffer matches the current on-disk file
+    (`SourceManager::file_matches_disk(file)`), attached notes and
+    diagnostics resolve to that file's real `FileId`, physical path, and
+    0-based byte offset; when the on-disk source is missing or differs
+    from the recorded bytes (stale/deleted PCH lazy buffer or stale/deleted
+    BMI capsule/image recorded copy), `Physical::NoLocation` is returned
+    while text and JSON output remain unchanged.
 - Tests: `crates/kiln_diag/tests/physical.rs`,
   `crates/kiln_driver/tests/physical_diag_locs.rs`, and
   `crates/kiln_driver/src/pch_snapshot.rs`
