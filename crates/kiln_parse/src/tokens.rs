@@ -200,6 +200,46 @@ impl Event {
                 | Event::UnitEnd { .. }
         )
     }
+
+    /// Identifiers in pragma payloads that can enter name lookup without
+    /// appearing in the ordinary token stream.
+    fn append_pragma_identifiers(&self, out: &mut Vec<(Symbol, Loc)>) {
+        let mut append = |tokens: &[Token]| {
+            out.extend(tokens.iter().filter_map(|t| match t.kind {
+                TokKind::Identifier(symbol) => Some((symbol, t.span.lo)),
+                _ => None,
+            }));
+        };
+        match self {
+            Event::PragmaAttribute(p) => append(&p.tokens),
+            Event::LoopHints { hints, .. } => {
+                for hint in hints {
+                    append(hint.value.as_deref().unwrap_or_default());
+                }
+            }
+            Event::PragmaUnused { idents, .. } => out.extend_from_slice(idents),
+            Event::PragmaWeak { name, loc, target } => {
+                out.push((*name, *loc));
+                out.extend(*target);
+            }
+            Event::RedefineExtname { old, new } => out.extend([*old, *new]),
+            // Fixed options, a numeric pack alignment, and string payloads
+            // do not enter name lookup.
+            Event::PragmaPack { .. }
+            | Event::PragmaOptionsAlign { .. }
+            | Event::PragmaMsStruct { .. }
+            | Event::Visibility { .. }
+            | Event::EndPchPrefix
+            | Event::PragmaClangSection(_)
+            | Event::PragmaClangOptimize { .. }
+            | Event::PragmaCommentLib(_)
+            | Event::PragmaUnusedDiag { .. }
+            | Event::ModuleDirective(_)
+            | Event::UnitBegin { .. }
+            | Event::UnitEnd { .. }
+            | Event::FpPragma { .. } => {}
+        }
+    }
 }
 
 /// A floating-point pragma ([`Event::FpPragma`]).
@@ -351,6 +391,7 @@ pub struct TokenSource<'a, 'sm> {
     /// The delivered tokens' rows ([`crate::ParseOptions::token_table`]);
     /// `None` when the option is off.
     rows: Option<Vec<TokenRow>>,
+    pragma_identifiers: Vec<(Symbol, Loc)>,
     /// In-place namespace token rewrites
     /// ([`crate::ParseOptions::ns_token_rewrites`]); `None` when off.
     ns_rewrites: Option<Box<CompiledRewrites>>,
@@ -394,6 +435,7 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
             alternatives,
             keep_all: false,
             rows: None,
+            pragma_identifiers: Vec::new(),
             ns_rewrites: None,
             pch_replay_end_offsets,
         }
@@ -453,6 +495,10 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
     /// The rows recorded so far ([`Self::record_tokens`]), taken.
     pub fn take_token_rows(&mut self) -> Option<Vec<TokenRow>> {
         self.rows.take()
+    }
+
+    pub(crate) fn take_pragma_identifiers(&mut self) -> Box<[(Symbol, Loc)]> {
+        std::mem::take(&mut self.pragma_identifiers).into_boxed_slice()
     }
 
     /// Keeps every token (the whole-file buffer the parser used before
@@ -777,6 +823,9 @@ impl<'a, 'sm> TokenSource<'a, 'sm> {
                     lex_opts: self.pp.lex_options(),
                 };
                 if let Some(e) = classify(&cx, span, start, eod, &tokens) {
+                    if self.rows.is_some() {
+                        e.append_pragma_identifiers(&mut self.pragma_identifiers);
+                    }
                     self.events.push_back((next, e));
                 }
             }

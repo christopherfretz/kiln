@@ -3086,7 +3086,9 @@ WP-3994.
 `FrontEnd` method check `using ::path::name;`, with `name` taken from `entity`.
 An empty `path` writes a global name. The query uses the namespace paste
 check above and its live source instance. Each token of the inserted
-spelling that could be a macro must be known undefined there. Exact
+spelling that could be a macro must be known undefined there. An
+identifier poisoned by a pragma before the paste gives
+`PoisonedSpelling`. Exact
 qualified lookup with `[namespace.udecl]/1` must find just the requested
 entity. The direct declarations in the destination, including later
 reopenings, must coexist with the introduction under
@@ -3110,13 +3112,18 @@ redeclaration matching, and gives `UnprovedLookup` at that token unless
 the query can establish it precedes the introduction. In a TU with template
 or dependent declarations, an earlier occurrence can resolve at a later
 point of instantiation. The proof then accepts only the target's own
-unqualified introducing token before the paste. Matching ordered-pragma
-operands also refuse. The proof excludes reflection, insertion into `std`,
-operator and literal names, and identifiers with implicit lookup or other
-special handling in the supported dialect, including `begin`, `end` and
-`get`. The certificate returns the paste placement, the found declaration
-and the earlier matching tokens checked, all using observer-local IDs and
-locations.
+unqualified introducing token before the paste. A matching operand of a
+lookup-bearing pragma gives `UnprovedLookup` even when the operand precedes
+the paste, because the parser can replay the pragma later. The proof
+excludes reflection, insertion into `std`, operator and literal names,
+reserved names starting with an underscore, and identifiers with implicit
+lookup or other special handling. These include the names used by
+range-for, structured bindings, list initialization, RTTI, coroutines,
+source-location builtins, comparison categories, and allocation and
+deallocation. These names refuse outside `std` too because a using-directive
+can make the introduced declaration visible to the implicit lookup. The
+certificate returns the paste placement, the found declaration and the
+earlier matching tokens checked, all using observer-local IDs and locations.
 
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 

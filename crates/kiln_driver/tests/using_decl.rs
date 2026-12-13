@@ -336,3 +336,98 @@ fn a_synthesized_range_lookup_is_outside_the_identifier_proof() {
         Oracle::Exit(1),
     );
 }
+
+#[test]
+fn an_implicit_std_lookup_can_reach_the_destination_through_a_directive() {
+    let code = "namespace moved {
+        template<class T> struct tuple_size { static constexpr int value = 1; };
+    }
+    namespace dest { /*paste*/ }
+    namespace std {
+        using namespace dest;
+        template<int I, class T> struct tuple_element { using type = int; };
+    }
+    struct Range { int x = 40; };
+    template<int I> int get(Range&&) { return 7; }
+    int main() { auto [i] = Range{}; return i != 40; }";
+    check_case(
+        code,
+        "tuple_size",
+        |_, result| assert_eq!(result, Err(R::UnsupportedTarget)),
+        Oracle::Exit(1),
+    );
+}
+
+#[test]
+fn expanded_pragma_operands_refuse_at_the_use() {
+    for (pragma, needle) in [
+        ("#pragma clang loop unroll_count(Count)", "Count)"),
+        (r#"_Pragma("clang loop unroll_count(Count)")"#, "_Pragma"),
+    ] {
+        let code = format!(
+            "namespace moved {{ constexpr int Count = 0; }}
+            constexpr int Count = 4;
+            namespace dest {{
+                /*paste*/
+                void f() {{
+                    {pragma}
+                    for (int i=0; i<4; ++i) {{}}
+                }}
+            }}
+            int main() {{ dest::f(); }}"
+        );
+        check_case(
+            &code,
+            "Count",
+            |fe, result| {
+                assert_eq!(location(fe, &result).1 as usize, code.rfind(needle).unwrap());
+            },
+            Oracle::Error("must be positive"),
+        );
+    }
+
+    let code = r#"namespace moved { constexpr int Count = 0; }
+    constexpr int Count = 4;
+    #define ARG Count
+    namespace dest {
+        /*paste*/
+        #pragma clang attribute push(__attribute__((annotate("tag", 4 / ARG))), apply_to = function)
+        void call() {}
+        #pragma clang attribute pop
+    }
+    int main() { dest::call(); }"#;
+    check_case(
+        code,
+        "Count",
+        |fe, result| {
+            assert_eq!(location(fe, &result).1 as usize, code.rfind("ARG").unwrap());
+        },
+        Oracle::Error("constant expression"),
+    );
+}
+
+#[test]
+fn the_inserted_spelling_must_precede_any_poisoning() {
+    for pragma in ["#pragma GCC poison N", r#"_Pragma("clang poison N")"#] {
+        let code = format!(
+            "namespace moved {{ int N = 7; }}
+            {pragma}
+            namespace dest {{ /*paste*/ }}
+            int main() {{}}"
+        );
+        check_case(
+            &code,
+            "N",
+            |fe, result| {
+                let Err(R::PoisonedSpelling(symbol, _)) = result else { panic!("{result:?}") };
+                assert_eq!(symbol, fe.interner.intern("N"));
+            },
+            Oracle::Error("poisoned identifier"),
+        );
+    }
+    let code = "namespace moved { int N = 7; }
+        namespace dest { /*paste*/ }
+        #pragma GCC poison N
+        int main() {}";
+    check_case(code, "N", |_, result| assert!(result.is_ok(), "{result:?}"), Oracle::Exit(0));
+}

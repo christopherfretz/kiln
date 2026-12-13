@@ -43,6 +43,8 @@ pub enum UsingDeclReason {
     MacroSpelling(Symbol),
     /// The macro state of a token of the proposed declaration is unknown.
     UnknownMacroState(Symbol),
+    /// A token of the proposed declaration is poisoned at the insertion.
+    PoisonedSpelling(Symbol, Loc),
     /// Exact lookup at the insertion point lacked evidence.
     TargetLookup(NsViewError),
     /// The qualified-id does not find exactly the requested entity at the paste.
@@ -105,6 +107,12 @@ pub fn using_decl_admissible(
     }
     for symbol in iter::once(fe.interner.intern("using")).chain(path.iter().copied()).chain([name])
     {
+        if let Some(loc) = fe.pp.poisoned_at(symbol) {
+            let expansion = fe.sm.expansion_loc(loc);
+            if fe.sm.offset_of(expansion).is_none() || tu_cmp(fe.sm, loc, at) != Ordering::Greater {
+                return Err(R::PoisonedSpelling(symbol, loc));
+            }
+        }
         match ast.macro_state_at(symbol, at) {
             Some(MacroState::Undefined) => {}
             Some(MacroState::Defined(_)) => return Err(R::MacroSpelling(symbol)),
@@ -176,12 +184,33 @@ fn import_name(fe: &FrontEnd<'_, '_>, entity: DeclId) -> Result<Symbol, UsingDec
     }
     let name = decl.name().as_ident().ok_or(R::UnsupportedTarget)?;
     let spelling = fe.interner.as_str(name);
-    // These names can participate in lookup without an identifier in the
-    // token tape (range-for, structured bindings, and entry-point rules).
-    if matches!(spelling, "begin" | "end" | "get" | "std" | "main") || spelling.starts_with('_') {
+    if implicit_lookup_name(spelling) || spelling.starts_with('_') {
         return Err(R::UnsupportedTarget);
     }
     Ok(name)
+}
+
+fn implicit_lookup_name(name: &str) -> bool {
+    // Implicit namespace lookup can reach an introduction from another
+    // namespace through a using-directive, including a directive in std.
+    // The remaining tokenless operations use typed operator/constructor
+    // names or look up members on a class. Reflection has its own guard.
+    matches!(
+        name,
+        // Range-for and structured bindings.
+        "begin" | "end" | "get" | "tuple_size" | "tuple_element"
+        // List initialization and RTTI.
+        | "initializer_list" | "type_info" | "bad_cast" | "bad_typeid"
+        // Coroutine lowering.
+        | "coroutine_traits" | "coroutine_handle" | "nothrow" | "nothrow_t"
+        // Built-in source location and comparison categories.
+        | "source_location" | "strong_ordering" | "weak_ordering" | "partial_ordering"
+        // Allocation and deallocation.
+        | "align_val_t" | "destroying_delete_t" | "type_identity"
+        | "bad_alloc" | "bad_array_new_length"
+        // Entry-point, standard namespace and library-builtin type lookup.
+        | "main" | "std" | "FILE"
+    )
 }
 
 fn in_std(ast: &Ast, mut scope: DeclId, std: Option<Symbol>) -> bool {
@@ -276,11 +305,8 @@ fn check_occurrences(
     use UsingDeclReason as R;
     let ast = fe.ast;
     let sym = name.as_ident().expect("an import has an identifier");
-    let spelling = fe.interner.as_str(sym);
-    if let Some(pragma) =
-        fe.ordered_pragmas.iter().find(|p| p.targets.iter().any(|s| s == spelling))
-    {
-        return Err(R::UnprovedLookup(pragma.loc));
+    if let Some(&(_, loc)) = tokens.pragma_identifiers().iter().find(|&&(s, _)| s == sym) {
+        return Err(R::UnprovedLookup(loc));
     }
     // Substitution can consult a namespace after the insertion even when
     // all tokens of the name precede it. Without a complete per-pattern
