@@ -2060,16 +2060,13 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
 
     fn is_transparent_namespace(&self, ns: NsRef) -> bool {
         let ast = self.view.ast;
+        if let Some(split) = &self.split {
+            let orig = split.original(ns);
+            return ast.is_anonymous_namespace(orig) || split.is_inline(ast, ns);
+        }
         match ns {
             NsRef::Real(d) => ast.is_anonymous_namespace(d) || ast.is_inline_namespace(d),
-            NsRef::New(i) => {
-                if let Some(split) = &self.split {
-                    let orig = split.original(ns);
-                    ast.is_anonymous_namespace(orig) || ast.is_inline_namespace(orig)
-                } else {
-                    self.view.cf.new_ns.get(i as usize).is_some_and(|n| n.inline)
-                }
-            }
+            NsRef::New(i) => self.view.cf.new_ns.get(i as usize).is_some_and(|n| n.inline),
         }
     }
 

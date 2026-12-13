@@ -67,9 +67,10 @@ pub use requal::{
     AddedUsingDirective, Before, BoundarySide, InPlaceMemberDeclaratorEdit, Landing, LandingReason,
     LanguageLinkage, LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit,
     MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, ProjectedNamespace,
-    RequalReason, RequalSession, SplitRedeclaration, SplitRedeclarations, SplitSegmentRefusal,
-    SplitSide, UnchangedDeclarator, UnplacedMember, placement_certificate, requal_admissible,
-    respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
+    RequalReason, RequalSession, SplitRedeclaration, SplitRedeclarations, SplitReopenChain,
+    SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, SplitSide, UnchangedDeclarator,
+    UnplacedMember, placement_certificate, requal_admissible, respell_admissible,
+    respell_admissible_projected, respell_member_declarator_admissible,
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
     respell_stringized_argument_admissible,
@@ -88,6 +89,11 @@ pub mod time_trace;
 pub mod toolchain;
 mod used_undefined;
 pub use used_undefined::used_but_undefined;
+mod using_declaration_routes;
+pub use using_declaration_routes::{
+    AdlUsingRoutes, UsingDeclarationBinding, UsingDeclarationRoutes, UsingDeclarationStep,
+    UsingRouteUnknown, spec_using_declaration_routes, using_declaration_routes,
+};
 mod using_directive_openings;
 pub use using_directive_openings::{
     NamespaceAliasDependency, NamespaceOpening, UsingDirectiveOpeningError,
