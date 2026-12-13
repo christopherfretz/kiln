@@ -10879,3 +10879,41 @@ static_assert(b2.y == 101);
         imp.stderr
     );
 }
+
+/// WP-4977: `InstState::deferred_default_uses` survives a kind-2 declaration
+/// image round-trip (with the source blanked) for both default member
+/// initializers and parameter default arguments, so generic lambdas and
+/// function template specializations only referenced inside exported defaults
+/// are instantiated and emitted when consumed by an importer.
+#[test]
+fn wp4977_declaration_image_deferred_default_uses() {
+    let src = "\
+export module img_def_uses;
+export template<class T> T add_ten(T x) { return x + 10; }
+export struct Box {
+  int from_lam = [](auto x) { return x + 1; }(7);
+  int from_tmpl = add_ten(5);
+  int call_darg(int a = [](auto y) { return y * 2; }(6),
+                int b = add_ten(3)) {
+    return a + b;
+  }
+};
+export int free_darg(int x = [](auto z) { return z + 4; }(9)) {
+  return x;
+}
+";
+    let run = "\
+import img_def_uses;
+extern \"C\" int printf(const char *, ...);
+int main() {
+  Box b{};
+  int sum = b.from_lam + b.from_tmpl + b.call_darg() + free_darg();
+  printf(\"%d\\n\", sum);
+  return 0;
+}
+";
+    let err = "import img_def_uses;\nstatic_assert(sizeof(Box) == 999);\n";
+    // 8 + 15 + (12 + 13) + 13 = 61
+    let (_dir, errs) = image_round_trip("wp4977-def-uses", "img_def_uses", src, run, err, "61\n");
+    assert!(errs.contains("static assertion failed"), "{errs}");
+}
