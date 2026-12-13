@@ -1061,6 +1061,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         &self.macros
     }
 
+    /// The operand of the first active poison pragma for this identifier.
+    pub fn poisoned_at(&self, name: Symbol) -> Option<Loc> {
+        self.poisoned.get(&name).map(|span| span.lo)
+    }
+
     /// The source manager.
     pub fn source_manager(&self) -> &'a SourceManager {
         self.sm
