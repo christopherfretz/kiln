@@ -128,6 +128,10 @@ pub(crate) enum Work {
     Type(QualType),
     /// Profile this optional canonicalized type under a depth shift.
     OptType(Option<QualType>),
+    /// Profile this canonicalized type already at `target` depth (no shift).
+    TargetType(QualType),
+    /// Restore `ProfileWalk::mode` after profiling a `TargetType` subtree.
+    RestoreMode(Option<DepthShift>),
     /// Profile this template argument list under a depth shift.
     Args(Option<ArgListId>),
     /// Profile this nested-name-specifier under a depth shift.
@@ -464,6 +468,13 @@ impl Ast {
                 Work::Opt(None) | Work::OptType(None) => w.out.push(NONE),
                 Work::Opt(Some(e)) | Work::Expr(e) => self.profile_node(e, &mut w),
                 Work::Type(q) | Work::OptType(Some(q)) => self.profile_type_shifted(q, &mut w),
+                Work::TargetType(q) => {
+                    let saved = w.mode;
+                    w.mode = Some(DepthShift::NONE);
+                    w.stack.push(Work::RestoreMode(saved));
+                    w.stack.push(Work::Type(q));
+                }
+                Work::RestoreMode(saved) => w.mode = saved,
                 Work::Args(l) => self.profile_args_shifted(l, &mut w),
                 Work::Nns(n) => self.profile_nns_shifted(n, &mut w),
                 Work::TemplateName(tn) => self.profile_tname_shifted(tn, &mut w),
@@ -996,14 +1007,15 @@ impl Ast {
                     | (u32::from(in_requires) << 17)
                     | (depth << 18);
                 w.out.extend([D_PARM, pos]);
-                let parm_ty = w
-                    .remap
-                    .parms
-                    .iter()
-                    .find(|&&(p, _)| p == d)
-                    .map(|&(_, ty)| ty)
-                    .or_else(|| node.ty());
-                self.emit_opt_type(parm_ty, w);
+                if let Some(&(_, ty)) = w.remap.parms.iter().find(|&&(p, _)| p == d) {
+                    if w.mode.is_some() {
+                        w.stack.push(Work::TargetType(ty));
+                    } else {
+                        w.out.push(self.canon_word(ty));
+                    }
+                } else {
+                    self.emit_opt_type(node.ty(), w);
+                }
             }
             DeclKind::ContractResultName => w.out.push(D_RESULT_NAME),
             _ => w.out.extend([D_DECL, self.map_decl(d, w).raw()]),

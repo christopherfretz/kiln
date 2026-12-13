@@ -432,19 +432,37 @@ impl Sema<'_, '_> {
         self.try_member_constraints_cmp(x, old_head, new, old_req)
     }
 
-    fn pending_friend_parm_remap(&self, new_ty: QualType) -> Vec<(DeclId, QualType)> {
+    fn pending_friend_parm_remap(&self, new: NewFn, target_depth: u16) -> Vec<(DeclId, QualType)> {
         let Some(pending) = &self.pending_friend_cmp else { return Vec::new() };
         if !self.ast.templates.trailing_requires.contains(pending.pattern) {
             return Vec::new();
         }
+        let new_head_depth = new.head.map_or(0, |h| self.ast.templates.param_list(h).depth);
+        if target_depth != new_head_depth {
+            return Vec::new();
+        }
         let Some(fd) = self.ast.decls.function(pending.pattern) else { return Vec::new() };
-        let Some(pn) = self.ast.types.proto(new_ty) else { return Vec::new() };
+        let Some(pn) = self.ast.types.proto(new.ty) else { return Vec::new() };
         let old_ps: Vec<DeclId> = self.ast.lists.iter::<DeclId>(fd.params).collect();
         let new_ps = self.ast.types.params(pn);
         if old_ps.len() != new_ps.len() {
             return Vec::new();
         }
-        old_ps.into_iter().zip(new_ps.iter().copied()).collect()
+        let max_depth = u32::from(pending.old_depth);
+        let mut out = Vec::new();
+        for (p, &sub_ty) in old_ps.into_iter().zip(new_ps) {
+            let Some(orig_ty) = self.ast.decls.get(p).ty() else { continue };
+            if !self.type_names_enclosing(orig_ty, max_depth, &[], 0) {
+                continue;
+            }
+            let mapped = if self.ast.types.is_reference(sub_ty) || self.ast.types.is_array(sub_ty) {
+                sub_ty
+            } else {
+                QualType::new(sub_ty.ty(), sub_ty.quals_bits() | orig_ty.quals_bits())
+            };
+            out.push((p, mapped));
+        }
+        out
     }
 
     fn try_pending_friend_cmp(
@@ -464,7 +482,7 @@ impl Sema<'_, '_> {
             .as_ref()
             .map(|p| self.collect_enclosing_decl_remap(&p.pairs, &roots))
             .unwrap_or_default();
-        let parm_types = self.pending_friend_parm_remap(new.ty);
+        let parm_types = self.pending_friend_parm_remap(new, target_depth);
         let remap = ProfileRemap { decls: &decl_map, parms: &parm_types };
         if (shift.is_active() || !remap.is_empty())
             && old_head.zip(new.head).is_none_or(|(a, b)| {
@@ -474,7 +492,7 @@ impl Sema<'_, '_> {
         {
             return true;
         }
-        if self.pending_friend_cmp_needs_subst(&decl_map, !parm_types.is_empty())
+        if self.pending_friend_cmp_needs_subst(&decl_map, &parm_types)
             && self.constraints_shape_compatible(old_head, old_req, new.head, new.requires)
         {
             self.ensure_friend_cmp_constraints();
@@ -538,7 +556,7 @@ impl Sema<'_, '_> {
                 .as_ref()
                 .map(|p| self.collect_enclosing_decl_remap(&p.pairs, &roots))
                 .unwrap_or_default();
-            let parm_types = self.pending_friend_parm_remap(new.ty);
+            let parm_types = self.pending_friend_parm_remap(new, pt_depth);
             let remap = ProfileRemap { decls: &new_decl_map, parms: &parm_types };
             if old_head.zip(new.head).is_none_or(|(a, b)| {
                 self.heads_equivalent_constraints_shifted_remapped(a, b, shift, remap)
@@ -546,7 +564,7 @@ impl Sema<'_, '_> {
             {
                 return Some(true);
             }
-            if !self.pending_friend_cmp_needs_subst(&new_decl_map, !parm_types.is_empty()) {
+            if !self.pending_friend_cmp_needs_subst(&new_decl_map, &parm_types) {
                 return Some(false);
             }
         }

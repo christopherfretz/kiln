@@ -886,6 +886,22 @@ const CONSTRAINED_FRIEND_ORPHAN_CASES: &[(&str, &str)] = &[
            S<double> s2;
          }",
     ),
+    (
+        "trailing_requires_naming_own_param_and_enclosing",
+        "namespace n {
+           template <class U> int f(U u) requires (sizeof(u) > 0);
+           template <class U> int g(U u) requires requires { u + u; };
+           template <class U> int h(int x, U y) requires (sizeof(y) > 0);
+           template <class T> struct S {
+             template <class U> friend int f(U u) requires (sizeof(u) > 0);
+             template <class U> friend int n::g(U u) requires requires { u + u; };
+             template <class U> friend int h(T x, U y) requires (sizeof(y) > 0);
+             template <class U> friend int hd(T x, U y) requires (sizeof(x) > 0) { return 0; }
+           };
+           S<int> s1;
+           S<char> s2;
+         }",
+    ),
 ];
 
 /// WP-5193: mixed constrained and unconstrained friend function templates in an

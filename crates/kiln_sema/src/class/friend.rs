@@ -553,7 +553,7 @@ impl Sema<'_, '_> {
     pub(crate) fn pending_friend_cmp_needs_subst(
         &self,
         decl_map: &[(DeclId, DeclId)],
-        has_parm_remap: bool,
+        parm_remap: &[(DeclId, QualType)],
     ) -> bool {
         let Some(pending) = &self.pending_friend_cmp else { return false };
         let max_depth = u32::from(pending.old_depth);
@@ -561,15 +561,16 @@ impl Sema<'_, '_> {
             return false;
         }
         let trailing = self.ast.templates.trailing_requires.get(pending.pattern).copied();
-        if !has_parm_remap
-            && trailing.is_some()
+        if trailing.is_some()
             && let Some(fd) = self.ast.decls.function(pending.pattern)
             && self.ast.lists.iter::<DeclId>(fd.params).any(|p| {
-                self.ast
-                    .decls
-                    .get(p)
-                    .ty()
-                    .is_some_and(|t| self.type_names_enclosing(t, max_depth, &[], 0))
+                !parm_remap.iter().any(|&(k, _)| k == p)
+                    && self
+                        .ast
+                        .decls
+                        .get(p)
+                        .ty()
+                        .is_some_and(|t| self.type_names_enclosing(t, max_depth, &[], 0))
             })
         {
             return true;
@@ -615,7 +616,13 @@ impl Sema<'_, '_> {
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per TypeView variant")]
-    fn type_names_enclosing(&self, q: QualType, max_depth: u32, enc: &[DeclId], lvl: u32) -> bool {
+    pub(crate) fn type_names_enclosing(
+        &self,
+        q: QualType,
+        max_depth: u32,
+        enc: &[DeclId],
+        lvl: u32,
+    ) -> bool {
         use kiln_ast::types::{ExprOperand, TypeOfOperand};
         if lvl > 256 {
             return false;
@@ -2328,7 +2335,7 @@ impl Sema<'_, '_> {
                             )
                         {
                             true
-                        } else if self.pending_friend_cmp_needs_subst(&decl_map, false)
+                        } else if self.pending_friend_cmp_needs_subst(&decl_map, &[])
                             && self.constraints_shape_compatible(Some(own), None, Some(head), None)
                         {
                             self.ensure_friend_cmp_constraints();

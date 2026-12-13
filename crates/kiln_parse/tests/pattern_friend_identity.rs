@@ -1893,3 +1893,184 @@ fn dependent_non_template_friend_spelling_parity() {
         }
     }
 }
+
+/// `[temp.friend]/1`, `[dcl.meaning]/1`, `[temp.over.link]/5` (WP-5193): a
+/// friend function template whose trailing `requires`-clause names its own
+/// function parameter (`requires (sizeof(u) > 0)` or `requires requires { u + u; }`)
+/// must redeclare the matching namespace template both on the pattern and in
+/// every specialization across `f`, `n::f`, and `::n::f` (0/1/2 instantiations,
+/// compat 19 & 22), with no ambiguous ADL call and zero orphaned expressions.
+#[test]
+fn trailing_requires_naming_own_param_friend_parity() {
+    let clauses = [
+        ("sizeof_u", "requires (sizeof(u) > 0)", false),
+        ("requires_u_plus_u", "requires requires { u + u; }", true),
+    ];
+    let spellings = [("unqual", "f"), ("n_qual", "n::f"), ("global_qual", "::n::f")];
+    let insts = [
+        ("inst0", "", 0usize, true),
+        ("inst1_decl", "S<int> s1;", 1, true),
+        ("inst2_decl", "S<int> s1; S<char> s2;", 2, true),
+        ("inst1_call", "S<int> s1; int use() { return f(s1); }", 1, false),
+        ("inst2_call", "S<int> s1; S<char> s2; int use() { return f(s1) + f(s2); }", 2, false),
+    ];
+    for compat in [19, 22] {
+        for (clause_label, clause, need_plus) in clauses {
+            let plus = if need_plus { "int operator+(const S&) const;" } else { "" };
+            for (inst_label, inst_tail, expected_inst, check_orphans) in insts {
+                for (spell_label, callee) in spellings {
+                    let src = format!(
+                        "namespace n {{\n\
+                           template <class U> int f(U u) {clause};\n\
+                           template <class T> struct S {{\n\
+                             {plus}\n\
+                             template <class U> friend int {callee}(U u) {clause};\n\
+                           }};\n\
+                           {inst_tail}\n\
+                         }}\n"
+                    );
+                    let u = unit(&src, compat);
+                    let ctx = format!("compat {compat} {clause_label} {inst_label} {spell_label}");
+                    if check_orphans {
+                        assert!(
+                            u.ast.unreachable_exprs().is_empty(),
+                            "{ctx}: orphans: {:?}",
+                            u.ast.unreachable_exprs()
+                        );
+                    }
+                    assert_eq!(keys(&u, "f").len(), 1, "{ctx}: {:?}", decls_named(&u, "f"));
+                    let ns_f = u
+                        .ast
+                        .decls
+                        .ids()
+                        .find(|&d| {
+                            u.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                                && u.ast.decls.get(d).misc().friend() == FriendKind::None
+                                && written(&u.ast, d)
+                                && name_of(&u.ast, d) == "f"
+                        })
+                        .unwrap_or_else(|| panic!("{ctx}: missing namespace f"));
+                    let (mut pat_seen, mut inst_seen) = (0, 0);
+                    for fd in
+                        u.ast.decls.ids().filter(|&d| u.ast.decls.get(d).kind() == DeclKind::Friend)
+                    {
+                        let FriendTarget::Decl(t) = u.ast.decls.friend_target(fd) else {
+                            panic!("{ctx}: expected FriendTarget::Decl");
+                        };
+                        assert_eq!(u.ast.first(t), ns_f, "{ctx}: first");
+                        assert_eq!(u.ast.entity_key(t), ns_f, "{ctx}: entity_key");
+                        assert_eq!(
+                            u.ast.friend_entity(fd),
+                            FriendEntity::Redeclares(ns_f),
+                            "{ctx}: friend_entity"
+                        );
+                        if written(&u.ast, fd) {
+                            assert!(u.ast.is_pattern_friend_link(t), "{ctx}: pattern link");
+                            pat_seen += 1;
+                        } else {
+                            inst_seen += 1;
+                        }
+                    }
+                    assert_eq!((pat_seen, inst_seen), (1, expected_inst), "{ctx}");
+                }
+            }
+        }
+    }
+}
+
+/// `[temp.friend]/1`, `[temp.over.link]/5` (WP-5193): trailing `requires`
+/// naming function parameters diagnoses redefinition when both namespace and
+/// friend define the template, matches renamed / `const`-qualified /
+/// multi-parameter / enclosing-dependent parameters, and rejects swapped
+/// parameter indices.
+#[test]
+fn trailing_requires_naming_own_param_redef_and_variants() {
+    for compat in [19, 22] {
+        // Unqualified friend redefinition diagnosed on S<int>; qualified friend
+        // definition also diagnosed as ill-formed.
+        let redef_src = "\
+namespace n {
+  template <class U> int f(U u) requires requires { u + u; } { return 1; }
+  template <class T> struct S {
+    template <class U> friend int f(U u) requires requires { u + u; } { return 0; }
+  };
+  S<int> s1;
+}
+";
+        let errs = errors(redef_src, compat);
+        assert!(
+            errs.iter().any(|e| e.contains("redefinition of 'f'")),
+            "compat {compat}: expected redefinition diagnostic, got {errs:?}"
+        );
+        for callee in ["n::f", "::n::f"] {
+            let qsrc = format!(
+                "namespace n {{\n\
+                   template <class U> int f(U u) requires requires {{ u + u; }} {{ return 1; }}\n\
+                   template <class T> struct S {{\n\
+                     template <class U> friend int {callee}(U u) requires requires {{ u + u; }} {{ return 0; }}\n\
+                   }};\n\
+                   S<int> s1;\n\
+                 }}\n"
+            );
+            assert!(!errors(&qsrc, compat).is_empty(), "compat {compat} {callee}: expected error");
+        }
+        // Renamed parameter, const-qualified parameter, multi-parameter, and
+        // enclosing-dependent parameter all match with zero orphans.
+        let positive = "\
+namespace n {
+  template <class U> int ren(U a) requires (sizeof(a) > 0);
+  template <class U> int cvp(const U u) requires (sizeof(u) > 0);
+  template <class U> int mul(U a, int b) requires (sizeof(a) > sizeof(b));
+  template <class U> int enc(int x, U y) requires (sizeof(y) > 0);
+  template <class T> struct S {
+    template <class U> friend int ren(U b) requires (sizeof(b) > 0);
+    template <class U> friend int n::ren(U c) requires (sizeof(c) > 0);
+    template <class U> friend int ::n::cvp(const U w) requires (sizeof(w) > 0);
+    template <class U> friend int n::mul(U x, int y) requires (sizeof(x) > sizeof(y));
+    template <class U> friend int enc(T x, U y) requires (sizeof(y) > 0);
+  };
+  S<int> s1;
+  S<char> s2;
+}
+";
+        let u = unit(positive, compat);
+        assert!(u.ast.unreachable_exprs().is_empty(), "compat {compat}: positive orphans");
+        for sym in ["ren", "cvp", "mul"] {
+            assert_eq!(keys(&u, sym).len(), 1, "compat {compat} {sym}: {:?}", decls_named(&u, sym));
+        }
+        let ns_enc = u
+            .ast
+            .decls
+            .ids()
+            .find(|&d| {
+                u.ast.decls.get(d).kind() == DeclKind::FunctionTemplate
+                    && u.ast.decls.get(d).misc().friend() == FriendKind::None
+                    && written(&u.ast, d)
+                    && name_of(&u.ast, d) == "enc"
+            })
+            .expect("ns enc");
+        let inst_enc_redecl = u.ast.decls.ids().any(|d| {
+            u.ast.decls.get(d).kind() == DeclKind::Friend
+                && !written(&u.ast, d)
+                && u.ast.friend_entity(d) == FriendEntity::Redeclares(ns_enc)
+        });
+        assert!(inst_enc_redecl, "compat {compat}: S<int>'s enc must redeclare n::enc");
+        // Negative twin: swapped parameter indices must NOT match `n::mul`.
+        let negative = "\
+namespace n {
+  template <class U> int mul(U a, int b) requires (sizeof(a) > sizeof(b));
+  template <class T> struct S {
+    template <class U> friend int mul(U x, int y) requires (sizeof(y) > sizeof(x));
+  };
+  S<int> s1;
+}
+";
+        let un = unit(negative, compat);
+        assert!(un.ast.unreachable_exprs().is_empty(), "compat {compat}: negative orphans");
+        assert_eq!(
+            keys(&un, "mul").len(),
+            2,
+            "compat {compat}: swapped indices must stay distinct"
+        );
+    }
+}
