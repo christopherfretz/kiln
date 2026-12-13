@@ -5316,9 +5316,10 @@ L<int> l;\n";
 /// does not, since the entity's first declaration is not `constexpr`
 /// ([dcl.constexpr]/1, CWG 2531); the query follows the standard. First, a
 /// member `constexpr` on its out-of-class definition only (`NC::y`, `M::m`,
-/// the pattern definitions of `TC` and `AM`) and the specializations of
-/// such a member variable template (`M::m<long>`, `AM<int>::m<char>`, even
-/// with the initializer not instantiated). `TC<int>`'s instantiated
+/// the pattern definitions of `TC` and `AM`, and the partial specialization
+/// definitions of `MR2` and `AR2`) and the specializations of such a member
+/// variable template (`M::m<long>`, `AM<int>::m<char>`, even with the
+/// initializer not instantiated). `TC<int>`'s instantiated
 /// definition takes the in-class declaration's bits (not inline), so it
 /// agrees. Second, a `constexpr` explicit specialization of a member whose
 /// in-class declaration is not `constexpr` (`TC2<char>::x`, instantiated
@@ -5351,7 +5352,9 @@ fn inline_variable_query_matches_bits() {
                 r.label.as_str(),
                 "NC::y (redecl)" | "M::m (redecl)" | "M::m<long>" | "M::m<?>" | "AM::m<char>"
             ) || (matches!(r.label.as_str(), "TC::x (redecl)" | "AM::m (redecl)")
-                && pattern);
+                && pattern)
+                || (matches!(r.label.as_str(), "MR2::m (redecl)" | "AR2::m (redecl)")
+                    && u.ast.partial_spec_info(u.ast.first(r.decl)).is_some());
             let explicit = matches!(r.label.as_str(), "TC2::x (redecl)" | "TC3::x (redecl)");
             if later || explicit {
                 // `constexpr` only after a first declaration that is not:
@@ -5388,9 +5391,10 @@ fn inline_variable_query_matches_bits() {
     assert!(differ > 0);
     assert_eq!(out_of_class, 4);
     // In every C++17 unit: the definitions of NC::y and M::m and the
-    // pattern definitions of TC and AM (16), M::m<long> and AM<int>::m<char>
-    // (8), M::m<int> where read (2).
-    assert_eq!(cwg2531, 26);
+    // pattern definitions of TC and AM (16), partial definitions for MR2
+    // and AR2 (8), M::m<long> and AM<int>::m<char> (8), and M::m<int> where
+    // read (2).
+    assert_eq!(cwg2531, 34);
     // Two selected partial specializations named in every C++17 unit, plus
     // two more with instantiated initializers in the units that read them.
     assert_eq!(partial_specialization, 12);
