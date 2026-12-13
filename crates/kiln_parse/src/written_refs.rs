@@ -330,7 +330,7 @@ impl Parser<'_, '_> {
             && r.flags.contains(kiln_ast::friend_form::FriendFormFlags::DEPENDENT)
             && qualified
         {
-            (r.entity, true)
+            (r.entity.map(|e| ast.entity_key(e)), true)
         } else {
             match ast.decls.friend_target(decl) {
                 FriendTarget::Decl(t) => return Ok(t),

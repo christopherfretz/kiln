@@ -254,12 +254,16 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template of their namespace (`Sema::pattern_friend_class_firsts`), in an
 /// importing unit too.
 /// Version 207 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) in `refs`.
-/// Version 208 (WP-5197) adds the `alias_converted` section after
-/// `pattern_friend_class_firsts`: `(ty, written, args)` ascending by type
-/// index `ty`, carrying the sparse `TypeContext::alias_converted` entries
+/// Version 208 (WP-4977) adds the `deferred_default_uses` section after
+/// `pattern_friend_class_firsts`: `(expr_idx, [(decl_rec, loc), ...])` rows in
+/// ascending `expr_idx` order carrying `InstState::deferred_default_uses` for
+/// carried default arguments and default member initializers.
+/// Version 209 (WP-5197) adds the `alias_converted` section after
+/// `deferred_default_uses`: `(ty, written, args)` ascending by type index `ty`,
+/// carrying the sparse `TypeContext::alias_converted` entries
 /// (`AliasConvertedArgs`) for carried substituted alias template
 /// specialization types (both non-dependent and dependent).
-pub(crate) const IMAGE_VERSION: u32 = 208;
+pub(crate) const IMAGE_VERSION: u32 = 209;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -1014,6 +1018,11 @@ struct Image {
     /// spec/ast.md §4.4): a later class template of their namespace, in
     /// this unit or an importing one, is keyed by them.
     pattern_friend_class_firsts: Vec<u32>,
+    /// WP-4977: `(expr_idx, [(decl_rec, loc), ...])` ascending by `expr_idx`:
+    /// deferred default-argument and default-member-initializer uses
+    /// (`InstState::deferred_default_uses`) for carried expressions in
+    /// `bodies.exprs`.
+    deferred_default_uses: Vec<DeferredDefaultUseRow>,
     /// WP-5197: canonical converted arguments of carried substituted alias
     /// template specializations (`TypeContext::alias_converted`), ascending
     /// by `ty` (an index into `types`).
@@ -1962,6 +1971,7 @@ fn encode(img: &Image) -> Vec<u8> {
     for &rec in &img.pattern_friend_class_firsts {
         w.u32(rec);
     }
+    encode_deferred_default_uses(&mut w, &img.deferred_default_uses);
     encode_alias_converted(&mut w, &img.alias_converted);
     refs::encode_refs(&mut w, &img.refs);
     w.0
@@ -2019,6 +2029,43 @@ fn decode_pattern_friend_class_firsts(r: &mut Rd<'_>) -> Res<Vec<u32>> {
     }
     if !out.windows(2).all(|w| w[0] < w[1]) {
         return bad("pattern friend class templates not ascending");
+    }
+    Ok(out)
+}
+
+type DeferredDefaultUseRow = (u32, Vec<(u32, u32)>);
+
+fn encode_deferred_default_uses(w: &mut Wr, rows: &[DeferredDefaultUseRow]) {
+    w.len(rows.len());
+    for (expr, uses) in rows {
+        w.u32(*expr);
+        w.len(uses.len());
+        for &(decl, loc) in uses {
+            w.u32(decl);
+            w.u32(loc);
+        }
+    }
+}
+
+fn decode_deferred_default_uses(r: &mut Rd<'_>) -> Res<Vec<DeferredDefaultUseRow>> {
+    let n = r.count(8)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let expr = r.u32()?;
+        let m = r.count(8)?;
+        if m == 0 {
+            return bad("empty deferred default uses row");
+        }
+        let mut uses = Vec::with_capacity(m);
+        for _ in 0..m {
+            let decl = r.u32()?;
+            let loc = r.u32()?;
+            uses.push((decl, loc));
+        }
+        out.push((expr, uses));
+    }
+    if !out.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("deferred default uses rows not ascending");
     }
     Ok(out)
 }
@@ -2098,7 +2145,6 @@ fn validate_alias_converted(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     }
     Ok(())
 }
-
 fn decode_eval_rejected_decls(r: &mut Rd<'_>) -> Res<Vec<(u32, u8)>> {
     let n = r.count(5)?;
     let mut out = Vec::with_capacity(n);
@@ -2948,6 +2994,7 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.pattern_friend_links = decode_pattern_friend_links(&mut r)?;
     img.pattern_friend_firsts = decode_pattern_friend_links(&mut r)?;
     img.pattern_friend_class_firsts = decode_pattern_friend_class_firsts(&mut r)?;
+    img.deferred_default_uses = decode_deferred_default_uses(&mut r)?;
     img.alias_converted = decode_alias_converted(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
@@ -3286,6 +3333,16 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
         });
         if !ok {
             return bad("bad pattern friend class template");
+        }
+    }
+    for (expr, uses) in &img.deferred_default_uses {
+        if (*expr as usize) >= img.bodies.exprs.len() || uses.is_empty() {
+            return bad("bad deferred default uses expression");
+        }
+        for &(decl, _) in uses {
+            if !body::dc_ok(img, 0, decl, body::Dc::Value) {
+                return bad("bad deferred default use declaration");
+            }
         }
     }
     validate_alias_converted(img, &|q| qref_ok(q, nt))?;
@@ -5824,6 +5881,10 @@ impl Writer<'_, '_, '_> {
             }
         }
         self.walk_roots()?;
+        self.deferred_default_uses_section()?;
+        if !self.bs.roots.is_empty() {
+            self.walk_roots()?;
+        }
         self.lambda_contexts()?;
         // WP-4263 Stage 3: after `walk_roots` so local unnamed classes and
         // their `typedef` / `using` aliases inside function and template
@@ -5847,6 +5908,38 @@ impl Writer<'_, '_, '_> {
         self.alias_converted_section();
         // Last: only locations the sections above carry.
         self.splits_section();
+        Ok(())
+    }
+
+    /// Collects deferred default-argument and default-member-initializer uses
+    /// (`InstState::deferred_default_uses`, WP-4977) for expressions carried
+    /// in `img.bodies`.
+    fn deferred_default_uses_section(&mut self) -> W<()> {
+        let mut entries: Vec<(u32, Vec<(DeclId, Loc)>)> = self
+            .s
+            .inst
+            .deferred_default_uses
+            .iter()
+            .filter_map(|(&e, uses)| {
+                (!uses.is_empty())
+                    .then(|| self.expr_word(e).ok().map(|ix| (ix, uses.clone())))
+                    .flatten()
+            })
+            .collect();
+        entries.sort_unstable_by_key(|&(ix, _)| ix);
+        let mut out = Vec::with_capacity(entries.len());
+        for (ix, uses) in entries {
+            let mut enc = Vec::with_capacity(uses.len());
+            for (d, loc) in uses {
+                let w = self.dref(d, body::Dc::Value)?;
+                if w & body::PARAM != 0 || w == LEX_TU {
+                    return Err("a deferred default use naming a non-record declaration");
+                }
+                enc.push((w, self.loc(loc)?));
+            }
+            out.push((ix, enc));
+        }
+        self.img.deferred_default_uses = out;
         Ok(())
     }
 
@@ -6849,6 +6942,9 @@ impl Sema<'_, '_> {
             defcmp::defaulted_cmp_locs(&img, &mut offs);
             latedef::late_head_locs(&img, &mut offs);
             lambdas::lambda_locs(&img, &mut offs);
+            for (_, uses) in &img.deferred_default_uses {
+                offs.extend(uses.iter().map(|&(_, loc)| loc));
+            }
             if img.kw == NONE || img.name_loc == NONE || !offs.into_iter().all(off_ok) {
                 return bad("an offset past the end of the module's source");
             }
@@ -7735,6 +7831,12 @@ impl Sema<'_, '_> {
             }
         }
         self.image_texprs.pending_defaults.clear();
+        for (expr_idx, uses) in &img.deferred_default_uses {
+            let e = built.expr(*expr_idx);
+            let resolved: Vec<(DeclId, Loc)> =
+                uses.iter().map(|&(rec, loc)| (ids[rec as usize], lo(self, loc))).collect();
+            self.inst.deferred_default_uses.entry(e).or_default().extend(resolved);
+        }
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
         self.image_conv_written(img, &mut tys, &ids);
@@ -8486,6 +8588,7 @@ mod tests {
             pattern_friend_links: Vec::new(),
             pattern_friend_firsts: Vec::new(),
             pattern_friend_class_firsts: Vec::new(),
+            deferred_default_uses: Vec::new(),
             alias_converted: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
@@ -9381,6 +9484,40 @@ mod tests {
         for rows in [vec![n], vec![function], vec![record], vec![record, record]] {
             let mut bad_img = img.clone();
             bad_img.pattern_friend_class_firsts = rows.clone();
+            assert!(decode(&encode(&bad_img)).is_err(), "{rows:?}");
+        }
+    }
+
+    /// WP-4977: `deferred_default_uses` carries ascending expression indices
+    /// with non-empty value-declaration use lists.
+    #[test]
+    fn deferred_default_uses_round_trip_and_validation() {
+        let img = class_template_sample();
+        let function = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Function { .. }))
+            .expect("a function record") as u32;
+        let record = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Record { .. }))
+            .expect("a class record") as u32;
+        let mut ok_img = img.clone();
+        ok_img.deferred_default_uses = vec![(0, vec![(function, 10)])];
+        assert_eq!(decode(&encode(&ok_img)), Ok(ok_img));
+        let ne = img.bodies.exprs.len() as u32;
+        let nd = img.decls.len() as u32;
+        for rows in [
+            vec![(0, vec![])],
+            vec![(ne, vec![(function, 10)])],
+            vec![(0, vec![(nd, 10)])],
+            vec![(0, vec![(record, 10)])],
+            vec![(1, vec![(function, 10)]), (0, vec![(function, 10)])],
+            vec![(0, vec![(function, 10)]), (0, vec![(function, 10)])],
+        ] {
+            let mut bad_img = img.clone();
+            bad_img.deferred_default_uses = rows.clone();
             assert!(decode(&encode(&bad_img)).is_err(), "{rows:?}");
         }
     }

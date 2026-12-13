@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 328)
+u32 FORMAT_VERSION                      little-endian (now 329)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -504,6 +504,9 @@ Version 327 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag `36`) in
 `WrittenRefsSection::token_less` for on-demand selected-constructor rows at
 direct-initialization, mem-initializer, default/value-initialization, and
 same-class copy-initialization places (spec/ast.md §18.14.12, §18.15.2).
+
+Version 328 (WP-4977) adds the `sema_immediate_fn_used_before_defined`
+diagnostic id, which changes only the schema hash.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

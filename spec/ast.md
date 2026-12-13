@@ -4541,17 +4541,32 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     redeclaration links its `prev` back to it; a friend of a templated
     class's pattern is no declaration of the namespace's chain and only keys
     the entity: see below).
-  - **Friends of a templated class's pattern** (WP-5134; a class template,
-    its partial specializations, a member class template, or a class nested
-    in one): an unqualified friend function, function template or class
-    template that redeclares an entity declared before it is linked to that
-    entity *off its chain* (`Ast::link_pattern_friend`). `Ast::first(d)` is
-    the entity's first declaration and `Ast::prev(d)` the entity's latest
-    declaration when the friend was declared, so a client keying entities by
-    `Ast::entity_key` (below) sees one entity
+  - **Friends of a templated class's pattern** (WP-5134, WP-5193; a class
+    template, its partial specializations, a member class template, or a class
+    nested in one): an unqualified friend function, function template or class
+    template that redeclares an entity declared before it — and a qualified
+    friend function template (`template <class U> friend int n::f(U);`,
+    `::n::f(U)`, `A::g(U)`) whose qualifier is non-dependent, whose signature,
+    template head, and constraints do not depend on the enclosing template's
+    parameters, and that uniquely matches a previously declared function
+    template in its qualifier's target scope (including inline namespaces and
+    hidden friends, rejecting sibling inline-namespace ambiguity and
+    using-declaration targets; `[temp.friend]/1`, `[dcl.meaning]/1`) — is
+    linked to that entity *off its chain* (`Ast::link_pattern_friend`).
+    `Ast::first(d)` is the entity's first declaration and `Ast::prev(d)` the
+    entity's latest declaration when the friend was declared, so a client
+    keying entities by `Ast::entity_key` (below) sees one entity across
+    unqualified, `n::`-qualified, and `::n::`-qualified spellings
     (`template <class T> class Expected { template <class U> friend class Expected; };`
-    has one key), and the friend's name gets the `elaborated` row of §18.4
-    like any redeclaration's. The entity's group is unchanged: its latest
+    has one key), `Ast::friend_entity` answers `Redeclares` of that key, and
+    the friend's name gets the `elaborated` row of §18.4 like any
+    redeclaration's. Qualified friends with a dependent qualifier
+    (`T::f()`, `N<T>::f()`), an enclosing-parameter-dependent signature, head,
+    or constraint, sibling inline-namespace ambiguity, or an undeclared
+    qualified name (ill-formed: no target is invented) stay unlinked
+    (`NamedPerSpecialization`). Matching compares template heads, types, and
+    constraints read-only with depth shifting (WP-5193), allocating no scratch
+    AST expressions. The entity's group is unchanged: its latest
     declaration and its definition stay the namespace-scope ones,
     `Ast::redecls_of` never visits `d`, and `d` keeps `FriendKind::Undeclared`.
     The friend redeclares the entity only in the specializations that
@@ -4668,9 +4683,11 @@ result; otherwise a file of N redeclarations of one entity is O(N²)
     parameters, so that it names an entity only in each specialization,
     whose instantiated friend answers `Redeclares` ([temp.friend]/1): a
     qualified friend with a dependent qualifier (`friend void W<T>::f();`,
-    no candidate), a dependent function template specialization
-    (`friend void h<>(T);`, the template its lookup found) or a special
-    member of a dependent class (`friend Z<T>::Z();`, `friend M::M(T);`,
+    no candidate), a dependent non-template friend function (`friend int g(T);`,
+    `friend int n::g(T);`, `friend int ::n::g(T);`, matching across unqualified
+    and qualified spellings; WP-5193), a dependent function template
+    specialization (`friend void h<>(T);`, the template its lookup found) or a
+    special member of a dependent class (`friend Z<T>::Z();`, `friend M::M(T);`,
     the class template pattern's member); `Type` only for a friend that
     names a type and declares nothing (`friend T;`, `friend class ns::C;`).
     A PCH snapshot carries the links with the arena (and sema's table of
@@ -16768,9 +16785,9 @@ reconstructs the all-written tuple for omitted substituted alias sites and
 returns `None` for non-alias types and unsubstitutable pack-expansion alias
 specializations (`underlying: None`). `Parser::template_kw_name` preserves the
 entry when wrapping `nns::template A<...>`. Carried across PCH snapshots
-(`TypeContext::alias_converted`, validated on restore; `FORMAT_VERSION = 328`)
+(`TypeContext::alias_converted`, validated on restore; `FORMAT_VERSION = 329`)
 and module declaration images (`alias_converted` section, `IMAGE_VERSION =
-208`).
+209`).
 
 **Checks.** `KILN_VERIFY_WRITTEN_REFS=1` reports a record whose arguments
 are not its key's canonical arguments, with more written positions than
