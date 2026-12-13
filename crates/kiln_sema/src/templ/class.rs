@@ -3013,13 +3013,16 @@ impl Sema<'_, '_> {
         let ty = self.static_member_def_type(v, pdef, spec, &args, &pairs);
         let vspec = self.ast.decls.var(v).map(|x| x.spec).unwrap_or_default();
         let pspec = self.ast.decls.var(pdef).map(|x| x.spec).unwrap_or_default();
+        // Carry `inline` (written vs implied) and `constexpr` from both the
+        // in-class declaration and the out-of-class pattern definition
+        // ([dcl.inline]/2, [dcl.constexpr]/1; WP-5190).
+        let inline = vspec.is_inline() || pspec.is_inline();
+        let inline_written = pspec.is_inline() && !pspec.is_inline_implied();
         let spec_bits = pspec
             .with_storage(kiln_ast::decl::VarStorage::None)
-            .with_inline(vspec.is_inline())
-            .with_inline_implied(
-                vspec.is_inline() && (!pspec.is_inline() || pspec.is_inline_implied()),
-            )
-            .with_constexpr(vspec.is_constexpr());
+            .with_inline(inline)
+            .with_inline_implied(inline && !inline_written)
+            .with_constexpr(vspec.is_constexpr() || pspec.is_constexpr());
         // A member of a member class of the specialization
         // (`template<class T> int Out<T>::In::c = …;`) belongs to that
         // class, as its in-class declaration does: a closure in its

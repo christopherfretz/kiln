@@ -100,11 +100,9 @@ impl Ast {
     /// Wherever the initializer was instantiated, or the declaration is
     /// not an instantiation, it equals `VarSpec::is_inline`, except on a
     /// declaration made `constexpr` after a first declaration that is not
-    /// (above: a definition, a member variable template's specialization,
-    /// an explicit specialization), and on the instantiated out-of-class
-    /// definition of a
-    /// member written `inline` only there, which the bits miss and clang
-    /// marks (spec/ast.md §29.7, WP-5175).
+    /// (above: a definition, including an instantiated out-of-class
+    /// definition, a member variable template's specialization, or an
+    /// explicit specialization; spec/ast.md §29.7, WP-5175, WP-5190).
     pub fn is_inline_variable(&self, v: DeclId) -> bool {
         let mut d = v;
         // A chain of instantiations is as deep as the nesting of

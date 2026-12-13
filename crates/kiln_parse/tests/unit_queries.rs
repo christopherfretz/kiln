@@ -5335,31 +5335,25 @@ L<int> l;\n";
 /// instantiated; it never says no where the bits say inline; and where they
 /// differ, the declaration is an instantiation without its initializer.
 ///
-/// One known exception, pinned: the instantiated out-of-class definition
-/// of a member written `inline` only there (`OD<int>::x`). clang 19 and 22
-/// give it `inline` (it is instantiated from that definition); kiln's
-/// bits take the in-class declaration's (`static`, not inline) and miss
-/// it, while the query answers as clang and the standard do. Code
-/// generation is not affected (the specialization is `linkonce_odr` either
-/// way). When the bits are fixed, the exception goes.
-///
-/// And two deliberate differences, pinned, where from C++17 the bits make
-/// a declaration inline, as clang 19 and 22 and GCC do, and the standard
-/// does not, since the entity's first declaration is not `constexpr`
+/// Two deliberate differences, pinned, where from C++17 the bits make a
+/// declaration inline, as clang 19 and 22 and GCC do, and the standard does
+/// not, since the entity's first declaration is not `constexpr`
 /// ([dcl.constexpr]/1, CWG 2531); the query follows the standard. First, a
 /// member `constexpr` on its out-of-class definition only (`NC::y`, `M::m`,
-/// the pattern definitions of `TC` and `AM`, and the partial specialization
-/// definitions of `MR2` and `AR2`) and the specializations of such a member
-/// variable template (`M::m<long>`, `AM<int>::m<char>`, even with the
-/// initializer not instantiated). `TC<int>`'s instantiated
-/// definition takes the in-class declaration's bits (not inline), so it
-/// agrees. Second, a `constexpr` explicit specialization of a member whose
-/// in-class declaration is not `constexpr` (`TC2<char>::x`, instantiated
-/// before it is specialized, and `TC3<char>::x`).
+/// the pattern and instantiated definitions of `TC`, the pattern definition
+/// of `AM`, and the partial specialization definitions of `MR2` and `AR2`)
+/// and the specializations of such a member variable template (`M::m<long>`,
+/// `AM<int>::m<char>`, even with the initializer not instantiated). Second,
+/// a `constexpr` explicit specialization of a member whose in-class
+/// declaration is not `constexpr` (`TC2<char>::x`, instantiated before it
+/// is specialized, and `TC3<char>::x`).
+///
+/// The instantiated out-of-class definition of `OD<int>::x` (written
+/// `inline` only on the out-of-class definition) now carries `inline` from
+/// its pattern definition (WP-5190), so bits and query agree there too.
 #[test]
 fn inline_variable_query_matches_bits() {
     let mut differ = 0;
-    let mut out_of_class = 0;
     let mut cwg2531 = 0;
     let mut partial_specialization = 0;
     let mut explicit_spec = 0;
@@ -5386,9 +5380,13 @@ fn inline_variable_query_matches_bits() {
             }
             let later = matches!(
                 r.label.as_str(),
-                "NC::y (redecl)" | "M::m (redecl)" | "M::m<long>" | "M::m<?>" | "AM::m<char>"
-            ) || (matches!(r.label.as_str(), "TC::x (redecl)" | "AM::m (redecl)")
-                && pattern)
+                "NC::y (redecl)"
+                    | "TC::x (redecl)"
+                    | "M::m (redecl)"
+                    | "M::m<long>"
+                    | "M::m<?>"
+                    | "AM::m<char>"
+            ) || (r.label == "AM::m (redecl)" && pattern)
                 || (matches!(r.label.as_str(), "MR2::m (redecl)" | "AR2::m (redecl)")
                     && u.ast.partial_spec_info(u.ast.first(r.decl)).is_some());
             let explicit = matches!(r.label.as_str(), "TC2::x (redecl)" | "TC3::x (redecl)");
@@ -5406,10 +5404,7 @@ fn inline_variable_query_matches_bits() {
                 continue;
             }
             assert!(!r.bits || r.query, "{at}: inline bits, query false");
-            if r.label == "OD::x (redecl)" && !u.in_template_pattern(r.decl) {
-                assert!(r.init && r.query && !r.bits, "{at}: the known exception moved");
-                out_of_class += 1;
-            } else if r.init || !u.is_instantiated_decl(r.decl) {
+            if r.init || !u.is_instantiated_decl(r.decl) {
                 assert_eq!(
                     r.query,
                     r.bits,
@@ -5422,18 +5417,191 @@ fn inline_variable_query_matches_bits() {
             }
         }
     }
-    // The sweep reached the declarations the query exists for, and the
-    // exception in each unit that reads `OD<int>::x`.
+    // The sweep reached the declarations the query exists for.
     assert!(differ > 0);
-    assert_eq!(out_of_class, 4);
     // In every C++17 unit: the definitions of NC::y and M::m and the
-    // pattern definitions of TC and AM (16), partial definitions for MR2
-    // and AR2 (8), M::m<long> and AM<int>::m<char> (8), and M::m<int> where
-    // read (2).
-    assert_eq!(cwg2531, 34);
+    // pattern definitions of TC and AM (16), instantiated TC<int>::x where
+    // read (2), partial definitions for MR2 and AR2 (8), M::m<long> and
+    // AM<int>::m<char> (8), and M::m<int> where read (2).
+    assert_eq!(cwg2531, 36);
     // Seven selected partial specializations named in every C++17 unit, plus
     // seven more with instantiated initializers in the units that read them.
     assert_eq!(partial_specialization, 42);
     // TC2<char>::x and TC3<char>::x in every C++17 unit.
     assert_eq!(explicit_spec, 8);
+}
+
+/// Source covering out-of-class `inline` and `constexpr` static data member
+/// definitions (WP-5190).
+const OUT_OF_LINE_STATIC_MEMBER_SRC: &str = "template <class T> struct OD { static const int x_od; };\n\
+template <class T> inline const int OD<T>::x_od = 1;\n\
+template <class T> struct TC { static const int x_tc; };\n\
+template <class T> constexpr int TC<T>::x_tc = 1;\n\
+template <class T> struct TIC { static const int x_tic; };\n\
+template <class T> inline constexpr int TIC<T>::x_tic = 1;\n\
+template <class T> struct B { static constexpr int x_b = 1; };\n\
+template <class T> constexpr int B<T>::x_b;\n\
+template <class T> struct Outer {\n\
+  struct Inner { static const int x_in_inl; static const int x_in_ce; };\n\
+};\n\
+template <class T> inline const int Outer<T>::Inner::x_in_inl = 3;\n\
+template <class T> constexpr int Outer<T>::Inner::x_in_ce = 4;\n\
+template <class T> struct PS { static const int x_ps; static const int y_ps; };\n\
+template <class T> struct PS<T *> { static const int x_ps; static const int y_ps; };\n\
+template <class T> inline const int PS<T *>::x_ps = 5;\n\
+template <class T> constexpr int PS<T *>::y_ps = 6;\n\
+template <> const int OD<char>::x_od = 2;\n\
+template <> constexpr int TC<char>::x_tc = 2;\n\
+struct Pair { int a; int b; };\n\
+template <class T> struct SP { static const Pair x_sp; };\n\
+template <class T> constexpr Pair SP<T>::x_sp = {sizeof(T), 2};\n\
+template const Pair SP<int>::x_sp;\n\
+static_assert(TC<long>::x_tc == 1, \"\");\n\
+static_assert(TIC<int>::x_tic == 1, \"\");\n\
+static_assert(Outer<int>::Inner::x_in_ce == 4, \"\");\n\
+static_assert(PS<int *>::y_ps == 6, \"\");\n\
+static_assert(SP<int>::x_sp.a == sizeof(int) && SP<int>::x_sp.b == 2, \"\");\n\
+int use() {\n\
+  return OD<int>::x_od + TC<long>::x_tc + TIC<int>::x_tic + B<int>::x_b\n\
+    + Outer<int>::Inner::x_in_inl + Outer<int>::Inner::x_in_ce\n\
+    + PS<int *>::x_ps + PS<int *>::y_ps + OD<char>::x_od + TC<char>::x_tc;\n\
+}\n\
+const int *take_b() { return &B<int>::x_b; }\n";
+
+/// WP-5190: an instantiated out-of-class static data member definition
+/// carries `inline` (written vs `inline_implied`) and `constexpr` from its
+/// out-of-class pattern definition as well as its in-class declaration,
+/// matching clang 19 and 22 in AST dumps, specifier bits, constant
+/// evaluation, and diagnostics.
+#[test]
+fn static_member_out_of_line_inline_constexpr_bits() {
+    let find_out_of_line = |u: &Unit, name: &str, explicit_spec: bool| -> DeclId {
+        let mut found: Vec<DeclId> = u
+            .vars(name)
+            .into_iter()
+            .filter(|&d| {
+                !u.in_template_pattern(d)
+                    && u.ast.first(d) != d
+                    && !u.ast.is_in_class_static(d)
+                    && !u.ast.decls.get(d).misc().expl_inst_directive()
+                    && (u.ast.instantiated_from(d).is_none()) == explicit_spec
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{name} (explicit_spec={explicit_spec}): {found:?}");
+        found.pop().unwrap()
+    };
+
+    for std in [Std::Cxx14, Std::Cxx17] {
+        let cxx17 = std >= Std::Cxx17;
+        for compat in [19, 22] {
+            let u = parse_mode(OUT_OF_LINE_STATIC_MEMBER_SRC, std, compat);
+            let dump = kiln_ast::dump::dump_to_string(
+                &u.ast,
+                &kiln_ast::dump::DumpOptions {
+                    ids: true,
+                    ..kiln_ast::dump::DumpOptions::default()
+                },
+            );
+            let spec_of = |d: DeclId| {
+                let s = u.ast.decls.var(d).unwrap().spec;
+                (
+                    s.is_inline(),
+                    s.is_inline_implied(),
+                    s.is_constexpr(),
+                    u.ast.is_inline_variable(d),
+                )
+            };
+            let dump_line = |d: DeclId| -> &str {
+                let needle = format!("VarDecl #d{} ", d.index());
+                dump.lines()
+                    .find(|l| l.contains(&needle))
+                    .unwrap_or_else(|| panic!("{std:?} compat {compat}: missing `{needle}`"))
+            };
+
+            // (a)-(f) Instantiated & explicitly specialized out-of-line definitions.
+            for (name, explicit_spec, want) in [
+                ("x_od", false, (true, false, false, true)),
+                ("x_tc", false, (cxx17, cxx17, true, false)),
+                ("x_tic", false, (true, false, true, true)),
+                ("x_in_inl", false, (true, false, false, true)),
+                ("x_in_ce", false, (cxx17, cxx17, true, false)),
+                ("x_ps", false, (true, false, false, true)),
+                ("y_ps", false, (cxx17, cxx17, true, false)),
+                ("x_sp", false, (cxx17, cxx17, true, false)),
+                ("x_od", true, (false, false, false, false)),
+                ("x_tc", true, (cxx17, cxx17, true, false)),
+            ] {
+                let d = find_out_of_line(&u, name, explicit_spec);
+                assert_eq!(
+                    spec_of(d),
+                    want,
+                    "{std:?} compat {compat}: {name} (es={explicit_spec})"
+                );
+            }
+
+            // (g) C++14 redundant out-of-line definition of in-class `constexpr` member.
+            if !cxx17 {
+                let b = find_out_of_line(&u, "x_b", false);
+                assert_eq!(spec_of(b), (false, false, true, false));
+            }
+
+            // (h) In-class declarations stay non-inline; AST dump matches clang 19 & 22.
+            let od = find_out_of_line(&u, "x_od", false);
+            let tc = find_out_of_line(&u, "x_tc", false);
+            let tic = find_out_of_line(&u, "x_tic", false);
+            assert_eq!(spec_of(u.ast.first(od)), (false, false, false, false));
+            assert_eq!(spec_of(u.ast.first(tc)), (false, false, false, false));
+            let tc_want = if cxx17 {
+                " x_tc 'const int' inline constexpr cinit value=1"
+            } else {
+                " x_tc 'const int' constexpr cinit value=1"
+            };
+            for (d, suffix) in [
+                (od, " x_od 'const int' inline cinit"),
+                (u.ast.first(od), " x_od 'const int' static"),
+                (tc, tc_want),
+                (u.ast.first(tc), " x_tc 'const int' static"),
+                (tic, " x_tic 'const int' inline constexpr cinit value=1"),
+            ] {
+                assert!(
+                    dump_line(d).ends_with(suffix),
+                    "{std:?} compat {compat}: expected `{suffix}` in `{}`",
+                    dump_line(d)
+                );
+            }
+        }
+    }
+}
+
+/// WP-5190: a non-constant initializer on an out-of-class `constexpr` static
+/// data member definition is diagnosed when instantiated.
+#[test]
+fn static_member_out_of_line_constexpr_non_constant_error() {
+    const BAD: &str = "int rt();\n\
+template <class T> struct Bad { static const int x; };\n\
+template <class T> constexpr int Bad<T>::x = rt();\n\
+int g() { return Bad<int>::x; }\n";
+    for compat in [19, 22] {
+        let opts =
+            ParseOptions { std: Std::Cxx17, clang_compat: compat, ..ParseOptions::default() };
+        let i = Arc::new(Interner::new());
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("bad.cpp", BAD.to_owned()).expect("location space");
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let target = Target::for_arch(Arch::X86_64);
+        let _ = parse_file(&sm, &i, file, &engine, target, &opts);
+        let errors: Vec<String> = sink
+            .take()
+            .into_iter()
+            .filter(|d| d.level >= Level::Error)
+            .map(|d| d.message)
+            .collect();
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.contains("constexpr variable") && e.contains("constant expression")),
+            "compat {compat}: expected constexpr non-constant error, got {errors:?}"
+        );
+    }
 }

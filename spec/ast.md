@@ -701,7 +701,7 @@ then a C++17 `constexpr` or `inline` member of a class template
 specialization has neither. `Ast::is_inline_variable` (§29.7) answers as
 the standard does ([dcl.inline]/1, [dcl.constexpr]/1) for such a
 declaration too, reading its pattern; elsewhere it equals the bit, but for
-the three differences §29.7 names.
+the two differences §29.7 names.
 
 **Block-scope local index (`Ast::local_index`, WP-4833).** `Ast::local_index(d: DeclId) -> Option<u32>` returns the 0-based index of a block-scope variable among its enclosing function's or lambda call operator's local objects, in declaration (locus) order, giving downstream consumers a stable, name-free identity for function-local variables without re-numbering locals themselves.
 - **Storage and cost.** Stored inline as `VarData::local_index: u32` (with `VarData::NO_LOCAL_INDEX = u32::MAX` for none), adding 4 bytes to `VarData` (24 -> 28 bytes, O(1) lookup, zero heap allocation or unused-path cost). Carried verbatim in PCH snapshots (`FORMAT_VERSION` 276) and on `Payload::Var` in module declaration images (`IMAGE_VERSION` 183; validated as `NONE` for non-local variables).
@@ -21967,22 +21967,21 @@ final, and the query says what they say). PCH snapshots and module
 declaration images carry every input (the bits, the template links and
 tables), so the query needs no format change. Wherever the initializer was
 instantiated, or the declaration was written rather than instantiated, the
-query equals `VarSpec::is_inline`, with three differences. The first two
-are the deliberate ones above, inline in the bits from C++17 and not by
-the query: a declaration made `constexpr` after a first declaration that
-is not (a definition, a member variable template's pattern definition and
-its specializations), and a `constexpr` explicit specialization of a
-member not `constexpr` in its class. The third is a known gap in the
-bits: the
-instantiated out-of-class definition of a member written `inline` only
-there (`template <class T> struct S { static const int x; }; template
-<class T> inline const int S<T>::x = 1;`). clang 19 and 22 give that
-definition `inline`, since it is instantiated from the inline pattern
-definition; kiln's bits take the in-class declaration's (not inline) and
-miss it, while the query answers as clang and the standard do. Code
-generation is not affected (the specialization is `linkonce_odr` either
-way). The in-class declaration of such a member is not inline, by its
-bits and by the query, as in clang: the answer is the definition's.
+query equals `VarSpec::is_inline`, with two deliberate differences, inline
+in the bits from C++17 and not by the query: a declaration made `constexpr`
+after a first declaration that is not (a definition, including the
+instantiated out-of-class definition of a class template's static data
+member, a member variable template's pattern definition and its
+specializations), and a `constexpr` explicit specialization of a member not
+`constexpr` in its class. An instantiated out-of-class definition of a
+static data member carries `inline` (with `inline_implied` when not
+written on the pattern definition) and `constexpr` from both its in-class
+declaration and its out-of-class pattern definition (WP-5190): for a member
+written `inline` only on its out-of-class definition (`template <class T>
+struct OD { static const int x; }; template <class T> inline const int
+OD<T>::x = 1;`), the instantiated definition is `inline` (not implied) in
+both the bits and the query, matching clang 19 and 22, while its in-class
+declaration stays non-inline in both.
 
 Tests: `crates/kiln_parse/tests/unit_queries.rs`
 `inline_variable_query_forms` (every form at C++14 and C++17,
@@ -21992,8 +21991,15 @@ member named only by a derived class's using-declaration, reduced from
 real code, and an initializer ill-formed if instantiated: inline, the
 initializer not instantiated; the control that reads the value; C++14),
 `inline_variable_query_matches_bits` (the sweep of every variable
-declaration of those units against the bits, the three differences
-above pinned with exact row counts);
-`crates/kiln_driver/tests/inline_variable_carry.rs` (the member read in a
-module importer, module file kinds 1 and 2, the latter replayed and from a
-declaration image).
+declaration of those units against the bits, the two differences
+above pinned with exact row counts),
+`static_member_out_of_line_inline_constexpr_bits` and
+`static_member_out_of_line_constexpr_non_constant_error` (WP-5190: `inline`,
+`inline_implied`, `constexpr`, AST dump, constexpr evaluation and
+diagnostics for instantiated out-of-class static data member definitions);
+`crates/kiln_driver/tests/inline_variable_carry.rs` (the member and
+instantiated out-of-class definitions read in a module importer, module
+file kinds 1 and 2, the latter replayed and from a declaration image);
+`crates/kiln_driver/tests/pch_snapshot.rs`
+`pch_snapshot_preserves_out_of_line_static_member_inline_constexpr`;
+`tests/codegen/static_member_out_of_line_inline_constexpr.cpp`.
