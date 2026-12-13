@@ -6,7 +6,9 @@
 mod scratch;
 
 use std::path::Path;
+use std::process::Command;
 
+use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
 use kiln_ast::written_refs::{RefLookup, WrittenRefId};
 use kiln_ast::{Ast, DeclId};
@@ -378,6 +380,88 @@ namespace acme { int f(legacy::Shared) { return 13; } }
                 );
             });
         }
+    }
+}
+
+#[test]
+fn module_invisible_destination_declarations_still_occupy_their_identities() {
+    let dir = scratch("identity-split-module-collision");
+    // The hidden functions are attached to the global module through
+    // the linkage specification, even though their declarations are
+    // visible only inside the named module.
+    std::fs::write(
+        dir.join("m.cppm"),
+        r#"
+export module hidden_entity;
+extern "C++" {
+  namespace acme {
+    constexpr int conflict(int) { return 13; }
+    constexpr int distinct(long) { return 29; }
+  }
+}
+export inline int from_import() { return acme::conflict(0) + acme::distinct(0); }
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "import hidden_entity;\n\
+         namespace legacy { int conflict(int); int distinct(int); }\n\
+         int use() { return legacy::conflict(0) + from_import(); }\n",
+    )
+    .unwrap();
+    for compat in [19, 22] {
+        let compat_flag = format!("-fclang-compat={compat}");
+        let bmi = Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["--driver-mode=g++", "-std=c++20", &compat_flag])
+            .args(["-v", "-fkiln-bmi-image", "--precompile", "m.cppm", "-o", "m.pcm"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&bmi.stderr);
+        assert!(bmi.status.success(), "{stderr}");
+        assert!(stderr.contains("with a declaration image of "), "{stderr}");
+
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(dir.clone());
+        opts.pp_record = true;
+        let args = [
+            "-std=c++20".to_owned(),
+            compat_flag,
+            "-fkiln-bmi-image".to_owned(),
+            "-fmodule-file=hidden_entity=m.pcm".to_owned(),
+            "-fsyntax-only".to_owned(),
+            "use.cpp".to_owned(),
+        ];
+        let report = run_front_end("kiln++", &args, opts, |fe| {
+            assert!(!fe.pp.record().unwrap().images().is_empty());
+            let ast = fe.ast;
+            let source = lookup(ast, ast.tu, "legacy");
+            let destination = lookup(ast, ast.tu, "acme");
+            let incoming = lookup(ast, source, "conflict");
+            let existing = lookup(ast, destination, "conflict");
+            assert_ne!(ast.modules.owner(existing).unit, 0);
+            assert!(matches!(
+                ast.lookup_ns_qualified_name(destination, "conflict", LookupKind::All),
+                NsLookupResult::NotFound
+            ));
+            assert_eq!(
+                decl_identity_key(ast, fe.sm, incoming, Some(RENAME)).unwrap(),
+                plain(fe, existing)
+            );
+            assert_eq!(
+                DeclIdentityMove::new(ast, fe.sm, RENAME, &[incoming], &[]).unwrap_err(),
+                DeclIdentityMoveError::DestinationCollision { incoming, existing }
+            );
+
+            let incoming = lookup(ast, source, "distinct");
+            let existing = lookup(ast, destination, "distinct");
+            let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &[incoming], &[]).unwrap();
+            assert_ne!(plan.declaration_key(incoming).unwrap(), plain(fe, existing));
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.first_error);
+        assert!(report.value.is_some());
     }
 }
 

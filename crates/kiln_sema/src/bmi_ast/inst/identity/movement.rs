@@ -3,7 +3,7 @@
 use std::fmt;
 
 use kiln_ast::decl::{DeclKind, PayloadClass};
-use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
+use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
 use kiln_source::fx::FxHashSet;
@@ -300,18 +300,15 @@ impl<'a> DeclIdentityMove<'a> {
                 return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
             }
         };
-        // Hidden friends need to agree as entities even when ordinary
-        // qualified lookup cannot see them.
-        let hidden = ast
-            .lookup_local(scope, node.name())
-            .iter_with_flags()
-            .filter(|(_, flags)| flags.contains(LookupFlags::ADL_ONLY))
-            .map(|(d, _)| d);
-        let candidates = candidates.into_iter().map(|entry| entry.decl).chain(hidden);
+        // Hidden friends and module-invisible declarations in the direct
+        // scope can occupy an identity even when qualified lookup omits them.
+        let local = ast.lookup_local(scope, node.name());
+        let candidates = candidates.into_iter().map(|entry| entry.decl).chain(local.iter());
+        let mut seen = FxHashSet::default();
         let mut incoming_shape = None;
         for candidate in candidates {
             let existing = canonical_selection(ast, ast.strip_shadow(candidate));
-            if existing == incoming {
+            if existing == incoming || !seen.insert(existing) {
                 continue;
             }
             let kind = ast.decls.get(existing).kind();

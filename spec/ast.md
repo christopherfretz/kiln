@@ -11812,9 +11812,10 @@ The prefix substitution applies at the selected entity's namespace
 ownership edge. Entities independently encoded in types, signatures,
 template arguments and constraints use their own selection. A moved
 function taking a retained class by value still names the retained class
-in its key ([temp.over.link]). Selecting the source namespace itself
-without exceptions gives the same keys as the namespace-wide rule where
-that rule is defined.
+in its key ([temp.over.link]). A successfully prepared plan that selects
+the source namespace without exceptions gives the same `declaration_key`
+as `decl_identity_key` under the namespace-wide rule wherever that rule
+produces a key. `entity_key` follows the introductions described below.
 
 `entity_key(d)` follows using-shadows, a using-declaration with one target,
 and namespace aliases to their targets. A typedef or type alias denoting
@@ -11828,6 +11829,8 @@ the target key for `decl_key` and the introduction key for `found_key`.
 
 Plan construction checks the pre-edit destination paths and names,
 including candidates found through inline namespaces and using-directives.
+It also checks directly recorded declarations hidden from qualified lookup,
+including hidden friends and declarations invisible under module lookup.
 Overload correspondence uses the selectively encoded signature, including
 the actual parameter types, template head and return type where overload
 identity uses them, and associated constraints ([basic.scope.scope],
