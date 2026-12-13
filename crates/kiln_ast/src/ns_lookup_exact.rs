@@ -2509,9 +2509,8 @@ impl View<'_, '_> {
             self.refuse(NsViewError::Unanswerable(self.real_above(ns)));
             return false;
         };
-        let site_at = exact.sm.expansion_loc(site.at);
-        if paste != site_at {
-            return is_before_in_tu(exact.sm, paste, site_at);
+        if paste != site.at {
+            return is_before_in_tu(exact.sm, paste, site.at);
         }
         if site.moved.is_none_or(|owner| {
             self.place_of(owner).is_some_and(|dest| self.encloses_in_view(ns, dest))
@@ -2585,9 +2584,8 @@ impl View<'_, '_> {
             && let Some(LookupLimit::Site(site)) = limit
             && let Some(paste) = exact.placement(d)
         {
-            let site_at = exact.sm.expansion_loc(site.at);
-            if paste != site_at {
-                return is_before_in_tu(exact.sm, paste, site_at);
+            if paste != site.at {
+                return is_before_in_tu(exact.sm, paste, site.at);
             }
             match site.moved {
                 // A paste at the first byte of a kept token puts the

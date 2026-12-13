@@ -161,7 +161,6 @@ impl OpeningPlan {
     }
 
     fn segment_at(&self, sm: &SourceManager, at: Loc) -> ResolvedSegment {
-        let at = sm.expansion_loc(at);
         let mut idx = 0;
         for (i, seg) in self.segments.iter().enumerate().skip(1) {
             if let Some(b) = seg.start
@@ -1791,7 +1790,7 @@ fn loc_le(sm: &SourceManager, a: Loc, b: Loc) -> bool {
 fn reopen_before_limit(sm: &SourceManager, ast: &Ast, at: Loc, limit: LookupLimit) -> bool {
     match limit {
         LookupLimit::Decl(d) => {
-            let loc = sm.expansion_loc(ast.decls.get(d).loc());
+            let loc = ast.decls.get(d).loc();
             loc.is_valid() && loc_le(sm, at, loc)
         }
         LookupLimit::BeforeDeclIndex(_) => false,

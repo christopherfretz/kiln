@@ -1,5 +1,6 @@
 //! Client-added using-directives and split boundaries at a macro invocation's
-//! file location order strictly before tokens expanded from that invocation.
+//! file location order strictly before tokens expanded from that invocation
+//! ([namespace.udir]/2, [cpp.replace], [cpp.rescan]).
 
 use std::collections::HashSet;
 
