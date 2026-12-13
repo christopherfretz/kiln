@@ -3659,17 +3659,29 @@ unit's language standard (WP-5200):
   `QualifierGlues`.
 - **Adding a leading `::` after a punctuator** refuses with `QualifierGlues`
   after `>`, `>>`, `:]` (C++26 splice-specifier), `::`, `#`/`%:`, `##`/`%:%:`,
-  `)` unless the parser recorded that file-spelled `)` as the close of a
-  C-style cast's type-id and the name begins its operand ([expr.cast]; other
-  closing parentheses, including those in `decltype` specifiers and named and
-  functional casts, keep `QualifierGlues`), and `]` (including digraph `:>`)
-  unless the preceding file tokens prove a macro-free C++11 attribute-specifier
-  (`[[...]]`, primary brackets only, balanced, not preceded by `...`) or array
-  `delete[]` (other `]`/`:>`, including C++26 pack-index-specifiers
-  `Ts...[0]::` and `Ts...[arr[0]]::`, keep `QualifierGlues`). Without
-  separating whitespace, `:`, `[:`, `%` (when digraphs are enabled, since `%::`
-  lexes as `%:` + `:`), and `<` before C++11 (when digraphs are enabled, since
-  `<::` lexes as `<:` + `:`) also refuse with `QualifierGlues`.
+  `)` unless the parser recorded that file-spelled `)` as closing a non-gluing
+  construct (WP-5204) — specifically: an `if`/`if constexpr`, `switch`,
+  `while`, `for`, or range-based `for` header ([stmt.select], [stmt.iter]), a
+  placement-`new` argument list ([expr.new]), a C-style cast's type-id
+  ([expr.cast]), a `requires`-clause ([temp.pre]), an
+  `alignas(...)`/`_Alignas(...)` specifier ([dcl.align]), or the outer close of
+  a GNU `__attribute__((...))` specifier. At a file-spelled edit site, admission
+  also requires that no macro invocation owns `)` or intervenes between `)` and
+  the name (`macro_position` unchanged); all other closing parentheses —
+  including `decltype(...)`, `decltype(auto)`, GNU
+  `typeof(...)`/`__typeof__(...)`, builtin type-transform traits,
+  macro-produced `)`, file-site macro-intervening `)`, replacement-list `)`,
+  `sizeof(...)`, and named or functional casts — keep `QualifierGlues`. At a
+  delivered macro landing, a file-spelled recorded `)` that is the delivered
+  predecessor is admitted (see the landing rule below). `]` (including
+  digraph `:>`) unless the preceding file tokens prove a macro-free C++11
+  attribute-specifier (`[[...]]`, primary brackets only, balanced, not preceded
+  by `...`) or array `delete[]` (other `]`/`:>`, including C++26
+  pack-index-specifiers `Ts...[0]::` and `Ts...[arr[0]]::`, keep
+  `QualifierGlues`). Without separating whitespace, `:`, `[:`, `%` (when
+  digraphs are enabled, since `%::` lexes as `%:` + `:`), and `<` before C++11
+  (when digraphs are enabled, since `<::` lexes as `<:` + `:`) also refuse with
+  `QualifierGlues`.
 - **Adding a leading `::` after an identifier or keyword** admits only C++
   alternative operator tokens (`and`, `or`, `not`, `bitand`, `bitor`, `xor`,
   `compl`, `and_eq`, `or_eq`, `xor_eq`, `not_eq`; [lex.digraph]/2) and keywords
@@ -3709,7 +3721,8 @@ unit's language standard (WP-5200):
   boundary; missing macro history gives `NoEvidence`. An object-like macro
   spelled as a non-keyword identifier (`#define KW friend`) is refused as a
   non-keyword identifier, and a function-like macro invocation ends in `)` and
-  is refused unless it is a file-spelled C-style cast close.
+  is refused because its `)` belongs to the invocation rather than a
+  file-spelled parsed non-gluing close.
 The trivia check includes the whole terminal name when lookup is for a
 prefix row.
 The query requires exact-site evidence and can give `NoEvidence`. It
@@ -3776,7 +3789,11 @@ token, or, first in a body, the token before the outermost invocation.
 After `::`, `.`, `->`, `~` (`compl`) or `template`, `QualifierGlues` is always
 given, so an argument declarator-id after a body `::` is refused there.
 When the root changes, the adding table applies, without the lexical
-cases. For example, an identifier before an inserted `::` glues.
+cases: for `)`, the file-site no-intervening-invocation condition does not
+apply because the macro invocation itself delivers the landing, so a
+file-spelled recorded non-gluing `)` that is the delivered predecessor is
+admitted while a replacement-list or non-recorded `)` refuses with
+`QualifierGlues`. For example, an identifier before an inserted `::` glues.
 `QualifierIsMacro` uses the landing's expansion location, where rescan
 ran.
 
