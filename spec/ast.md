@@ -3798,7 +3798,41 @@ lookup. When comparing a namespace qualifier, a namespace and an alias
 that names it denote the same scope. The terminal must find the same
 unambiguous set of declarations as the original spelling, including
 overload candidates, as tested before overload resolution. A change
-gives `QualifierUnstable`. For a qualified redeclaration, specialization,
+gives `QualifierUnstable`. For an unqualified non-member function or
+function-template expression (`RefRole::Expr`) on the non-ADL path
+(`how` is neither `Adl` nor `Both` and the recorded associated set is
+absent or empty, `[basic.lookup.argdep]`) whose complete recorded routes
+(§18.16.4) are all `RouteKind::Ordinary` in namespace or
+translation-unit scope, those routes list only the selected overload
+rather than its losing siblings; the query therefore reconstructs the
+complete pre-edit unqualified lookup set `before` at the written site
+under the unedited view via `NamespaceLookupAt::lookup`
+(`[basic.lookup.unqual]`), requires every recorded route key `selected`
+of the selected overload to be present in `before`, and compares the
+edited lookup set `after` (`[namespace.qual]` or
+`[basic.lookup.unqual]`) by canonical entity key (`(first declaration,
+using-shadow or first declaration)` — identifying redeclarations across
+openings and PCH boundaries while preserving `UsingShadow` identity)
+(WP-5199). When the reference is directly the callee
+(postfix-expression) of a non-UDL `CallExpr` (peeling only `ParenExpr`
+and `ImplicitCastExpr(FunctionToPointerDecay)`), removing non-selected
+losing candidates cannot change the best viable function
+(`[over.match.best]`), so any subset satisfying
+`selected ⊆ after ⊆ before` certifies (including a split overload set
+that keeps the selected overload); gaining any candidate outside
+`before` (a better-matching or ambiguous overload, a gained template or
+default-argument overload, or an extra overload via `using`-declaration)
+or losing any key in `selected` refuses with `QualifierUnstable`. For
+any non-callee use of an overload-set name (function or template
+argument, initializer, `&f`, etc.), removing an overload can change
+template argument deduction of an enclosing call
+(`[temp.deduct.call]/6`, `[over.over]`), so exact full-set equality
+`after == before` is required. When pre-edit unqualified lookup is
+unanswerable (for example, due to a block-scope `using`-directive,
+`[namespace.udir]`), a direct call callee falls back to the recorded
+selected-overload keys so any extra post-edit candidate fails closed
+with `QualifierUnstable`, while a non-callee use fails closed with
+`NoEvidence`. For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it
@@ -16759,6 +16793,35 @@ image keys from its run start on (its own index if none). An imported key
 that maps to a key the importer already has keeps the importer's record,
 compared as a later run: it is flagged `order_dependent` when the image's
 record spells differently or is flagged itself.
+
+**Dependent alias specialization converted arguments (WP-5197).** A
+substituted alias template specialization type
+(`TypeView::TemplateSpecialization { alias: true, underlying: Some(_), .. }`,
+both non-dependent and dependent — including inside a pattern and inside a
+`KeySpelling.root` after re-substitution) records its full canonical converted
+argument list and first-default index in `TypeContext::alias_converted` as
+`AliasConvertedArgs { args, written }` (`TypeContext::alias_converted_info`,
+`TypeContext::alias_converted`). `written` is the index of the first defaulted
+slot (clamped to `len` when no default was taken), so an empty or trailing
+parameter pack (`TemplateArg::Pack`) lies inside `0..written` when no default
+was taken (and after `written` when preceded by a default); callers testing
+whether slot `i` was defaulted should use `AliasConvertedArgs::is_defaulted(i,
+arg)` (which is true iff `i >= written` and `arg` is not a `Pack`).
+Written non-type arguments that are not value-dependent are converted to their
+canonical `Value`s, dependent written non-type arguments keep their canonical
+expression profiles, and defaulted parameters are materialized in parameter
+order so that for every defaulted slot `i`, prefix `args[..i]` is the exact
+canonical argument list of the corresponding `SubstKind::DefaultArg` key
+identity (`template`, `args[..i]`, parameter declaration). The map stays
+sparse (omitted when `canonical_args(written)` already equals the converted
+list and all positions were written); `TypeContext::alias_converted_info`
+reconstructs the all-written tuple for omitted substituted alias sites and
+returns `None` for non-alias types and unsubstitutable pack-expansion alias
+specializations (`underlying: None`). `Parser::template_kw_name` preserves the
+entry when wrapping `nns::template A<...>`. Carried across PCH snapshots
+(`TypeContext::alias_converted`, validated on restore; `FORMAT_VERSION = 329`)
+and module declaration images (`alias_converted` section, `IMAGE_VERSION =
+209`).
 
 **Checks.** `KILN_VERIFY_WRITTEN_REFS=1` reports a record whose arguments
 are not its key's canonical arguments, with more written positions than

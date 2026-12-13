@@ -9,6 +9,7 @@ use std::fmt;
 pub use kiln_ast::decl::LinkageLang;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
+use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::expr_extent::WrittenExtents;
 pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
@@ -24,7 +25,7 @@ use kiln_ast::written_refs::{
     QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
     RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
 };
-use kiln_ast::{Ast, DeclId};
+use kiln_ast::{Ast, DeclId, ExprId};
 use kiln_lex::{LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::macro_history::MacroState;
@@ -90,6 +91,7 @@ pub struct RequalSession<'a, 'c> {
     sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
     cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
+    direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
     #[cfg(test)]
@@ -133,6 +135,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
             cast_operand_boundaries: OnceCell::new(),
+            direct_call_callee_locs: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
             #[cfg(test)]
@@ -1024,11 +1027,14 @@ fn check_namespace_spelling_impl(
     let name = original.name;
     let original_lookup = session.original_lookup()?;
     let expected = if adl_call {
-        adl_call::selection_keys(session, original_lookup, id)?
+        OriginalFound {
+            candidates: adl_call::selection_keys(session, original_lookup, id)?,
+            selected: None,
+        }
     } else {
-        original_found_set(session, id, row, &original, (scopes.first, kind))?
+        original_found_set_with_selection(session, id, row, &original, (scopes.first, kind))?
     };
-    if expected.is_empty() {
+    if expected.candidates.is_empty() {
         return Err(R::QualifierUnstable);
     }
     let ownership = if needs_ownership {
@@ -1049,7 +1055,7 @@ fn check_namespace_spelling_impl(
                 &original,
                 enclosing,
                 kind,
-                &expected,
+                &expected.candidates,
             )?;
         }
         if i != 0 && rooted {
@@ -1072,7 +1078,7 @@ fn check_namespace_spelling_impl(
                 lookup,
                 (id, original.start),
                 &after,
-                &expected,
+                &expected.candidates,
             )?;
             continue;
         }
@@ -1107,9 +1113,11 @@ fn check_in_expansion(
     landing::check_expansion_order(session, original.written, &components, original.name)
 }
 
-/// Checks that `after` matches `expected` (or differs for a namespace function
-/// declarator only by added functions/templates that cannot match, WP-4726),
-/// then checks declarative ownership when required.
+/// Checks that `after` matches `expected` (or satisfies
+/// `selected ⊆ after ⊆ expected` for an unqualified direct call callee,
+/// WP-5199, or differs for a namespace function declarator only by added
+/// functions/templates that cannot match, WP-4726), then checks declarative
+/// ownership when required.
 fn check_after_lookup_and_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -1122,7 +1130,7 @@ fn check_after_lookup_and_ownership(
     ),
     (start, enclosing, qualifier): (Loc, DeclId, &[Symbol]),
     after: &PositionedLookup,
-    expected: &[(DeclId, DeclId)],
+    expected: &OriginalFound,
     ownership: Option<(DeclId, DeclarativeSpelling)>,
 ) -> Result<(), RequalReason> {
     check_after_found_set(
@@ -1147,20 +1155,35 @@ fn check_after_lookup_and_ownership(
     Ok(())
 }
 
-/// Checks that `after` matches `expected`, or differs for a namespace function
-/// declarator only by added functions (or added function templates, for a
-/// non-template declarator) that cannot match the declarator (WP-4726).
+/// Checks that `after` matches `expected`, or satisfies
+/// `selected ⊆ after ⊆ expected` when the reference is the direct callee
+/// (postfix-expression) of a `CallExpr` (`[over.match.best]`, WP-5199), or
+/// differs for a namespace function declarator only by added functions (or
+/// added function templates, for a non-template declarator) that cannot match
+/// the declarator (WP-4726). Non-callee uses of an overload set (arguments,
+/// initializers, `&f`, template arguments) always require `after == expected`
+/// because dropping an overload can change template argument deduction
+/// (`[temp.deduct.call]/6`).
 fn check_after_found_set(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
     (kind, member, needs_ownership): (LookupKind, Option<DeclId>, bool),
     (id, row): (WrittenRefId, &WrittenRef),
     after: &PositionedLookup,
-    expected: &[(DeclId, DeclId)],
+    expected: &OriginalFound,
 ) -> Result<(), RequalReason> {
+    let candidates = expected.candidates.as_slice();
     let after_set = found_set(ast, lookup, kind, &after.found);
-    if after_set.as_deref() == Some(expected) {
+    if after_set.as_deref() == Some(candidates) {
         return Ok(());
+    }
+    if let (Some(after_set), Some(selected)) = (after_set.as_deref(), expected.selected.as_deref())
+    {
+        let keeps_selected = selected.iter().all(|key| after_set.contains(key));
+        let no_new_candidates = after_set.iter().all(|key| candidates.contains(key));
+        return (keeps_selected && no_new_candidates)
+            .then_some(())
+            .ok_or(RequalReason::QualifierUnstable);
     }
     if !needs_ownership
         || member.is_some()
@@ -1175,7 +1198,7 @@ fn check_after_found_set(
     let Some(declared) = ast.written_refs.declared(id) else {
         return Err(RequalReason::QualifierUnstable);
     };
-    if !expected.iter().all(|item| after_set.contains(item)) {
+    if !candidates.iter().all(|item| after_set.contains(item)) {
         return Err(RequalReason::QualifierUnstable);
     }
     let NsLookupResult::Found(entries) = &after.found else {
@@ -1183,7 +1206,7 @@ fn check_after_found_set(
     };
     let ok = entries.iter().all(|e| {
         found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
-            expected.contains(&key)
+            candidates.contains(&key)
                 || lookup.added_cannot_match_fn_declarator(
                     e.decl,
                     e.found,
@@ -1942,20 +1965,37 @@ fn tag_hazard(
     }))
 }
 
+struct OriginalFound {
+    candidates: Vec<(DeclId, DeclId)>,
+    selected: Option<Vec<(DeclId, DeclId)>>,
+}
+
 fn original_found_set(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     row: &WrittenRef,
     original: &WrittenName,
-    (enclosing, kind): (DeclId, LookupKind),
+    scope_and_kind: (DeclId, LookupKind),
 ) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+    original_found_set_with_selection(session, id, row, original, scope_and_kind)
+        .map(|found| found.candidates)
+}
+
+fn original_found_set_with_selection(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    original: &WrittenName,
+    (enclosing, kind): (DeclId, LookupKind),
+) -> Result<OriginalFound, RequalReason> {
     use RequalReason as R;
 
     let ast = session.ast;
     let refs = &ast.written_refs;
     let lookup = session.original_lookup()?;
     if closed_qualified_call(ast, id, row) {
-        return closed_call_found_set(session, id, original, (enclosing, kind));
+        let candidates = closed_call_found_set(session, id, original, (enclosing, kind))?;
+        return Ok(OriginalFound { candidates, selected: None });
     }
     let entity = row.entity.ok_or(match row.role {
         RefRole::Elaborated => R::FriendDeclares,
@@ -1968,17 +2008,42 @@ fn original_found_set(
                 return Err(R::NoEvidence);
             }
             let mut recorded = Vec::new();
+            let mut all_namespace_ordinary = true;
             for route in refs.routes(id) {
                 if !matches!(route.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. }) {
                     return Err(R::HiddenEntity);
                 }
+                all_namespace_ordinary &= matches!(
+                    route.kind,
+                    RouteKind::Ordinary { scope, .. }
+                        if matches!(
+                            ast.decls.get(scope).kind(),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        )
+                );
                 let decl = ast.strip_shadow(route.found);
                 recorded
                     .push(found_key(ast, lookup, kind, decl, route.found).ok_or(R::NoEvidence)?);
             }
             recorded.sort_unstable();
             recorded.dedup();
-            Ok(recorded)
+            if !recorded.is_empty()
+                && all_namespace_ordinary
+                && row.role == RefRole::Expr
+                && !original.rooted
+                && original.qualifier.is_empty()
+                && is_function_name(ast.decls.get(ast.strip_shadow(entity)).kind())
+            {
+                return unqualified_function_found_set(
+                    session,
+                    lookup,
+                    row,
+                    original,
+                    (enclosing, kind),
+                    recorded,
+                );
+            }
+            Ok(OriginalFound { candidates: recorded, selected: None })
         }
         RouteState::Incomplete if original.name.kind() == DeclNameKind::Identifier => {
             Err(R::NoEvidence)
@@ -2001,9 +2066,119 @@ fn original_found_set(
             if !original_set.iter().any(|&(decl, _)| decl == entity || Some(decl) == template) {
                 return Err(R::NotNamespaceMember);
             }
-            Ok(original_set)
+            Ok(OriginalFound { candidates: original_set, selected: None })
         }
     }
+}
+
+/// WP-5199: for an unqualified non-member function or function-template
+/// expression, `refs.routes(id)` records only the routes to the selected
+/// overload (§18.16.4), not the losing candidates in the same overload set.
+/// Reconstruct the complete pre-edit unqualified lookup set `before` under the
+/// unedited view (`[basic.lookup.unqual]`):
+/// - When the reference is directly the callee (postfix-expression) of a
+///   non-UDL `CallExpr`, record `selected` so `check_after_found_set` can
+///   certify any subset `selected ⊆ after ⊆ before` (`[over.match.best]`).
+///   If pre-edit lookup is unanswerable (for example, due to a block-scope
+///   `using`-directive, `[namespace.udir]`), keep `candidates = recorded` and
+///   `selected = None` so only the single selected overload certifies.
+/// - For any non-callee use of an overload-set name (function or template
+///   argument, initializer, `&f`, etc.), `selected` stays `None` so full-set
+///   equality `after == before` is required (`[temp.deduct.call]/6`,
+///   `[over.over]`); if pre-edit lookup is unanswerable, fail closed with
+///   `NoEvidence` rather than assuming `before == recorded`.
+fn unqualified_function_found_set(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+    (enclosing, kind): (DeclId, LookupKind),
+    recorded: Vec<(DeclId, DeclId)>,
+) -> Result<OriginalFound, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let direct_callee = is_direct_call_callee(session, row.range.lo);
+    let Ok(before) = lookup.lookup(original.start, enclosing, &[], false, original.name, kind)
+    else {
+        return if direct_callee {
+            Ok(OriginalFound { candidates: recorded, selected: None })
+        } else {
+            Err(R::NoEvidence)
+        };
+    };
+    let before = before.ok_or(R::QualifierUnstable)?;
+    let original_set = found_set(ast, lookup, kind, &before.found).ok_or(R::QualifierUnstable)?;
+    if !recorded.iter().all(|key| original_set.contains(key)) {
+        return Err(R::QualifierUnstable);
+    }
+    let selected = direct_callee.then_some(recorded);
+    Ok(OriginalFound { candidates: original_set, selected })
+}
+
+/// Whether every `DeclRefExpr` at `loc` in the unit is directly the callee
+/// (postfix-expression) of a non-UDL `CallExpr`, peeling only `ParenExpr` and
+/// `ImplicitCastExpr(FunctionToPointerDecay)`.
+fn is_direct_call_callee(session: &RequalSession<'_, '_>, loc: Loc) -> bool {
+    session
+        .direct_call_callee_locs
+        .get_or_init(|| direct_call_callee_locs(session.ast))
+        .binary_search(&loc)
+        .is_ok()
+}
+
+fn direct_call_callee_locs(ast: &Ast) -> Box<[Loc]> {
+    let exprs = &ast.exprs;
+    let count = exprs.len();
+    let mut is_callee = vec![false; count + 1];
+    for idx in 1..=count {
+        let Ok(raw) = u32::try_from(idx) else { break };
+        let call = ExprId::new(raw);
+        let node = exprs.get(call);
+        if node.kind() != ExprKind::CallExpr || ast.is_udl_call(call) {
+            continue;
+        }
+        let mut cur = exprs.callee(call);
+        for _ in 0..64 {
+            match exprs.get(cur).kind() {
+                ExprKind::ParenExpr => cur = exprs.operand(cur),
+                ExprKind::ImplicitCastExpr
+                    if exprs.cast_kind(cur) == CastKind::FunctionToPointerDecay =>
+                {
+                    cur = exprs.operand(cur);
+                }
+                ExprKind::DeclRefExpr => {
+                    if let Some(slot) = is_callee.get_mut(cur.index() as usize) {
+                        *slot = true;
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+    let mut callee_locs = Vec::new();
+    let mut non_callee_locs = HashSet::new();
+    for (idx, &callee) in is_callee.iter().enumerate().skip(1) {
+        let Ok(raw) = u32::try_from(idx) else { break };
+        let e = ExprId::new(raw);
+        let node = exprs.get(e);
+        if node.kind() != ExprKind::DeclRefExpr {
+            continue;
+        }
+        let loc = node.loc();
+        if !loc.is_valid() {
+            continue;
+        }
+        if callee {
+            callee_locs.push(loc);
+        } else {
+            non_callee_locs.insert(loc);
+        }
+    }
+    callee_locs.retain(|loc| !non_callee_locs.contains(loc));
+    callee_locs.sort_unstable();
+    callee_locs.dedup();
+    callee_locs.into_boxed_slice()
 }
 
 /// WP-5132: the found set of a [`closed_qualified_call`] (spec/ast.md

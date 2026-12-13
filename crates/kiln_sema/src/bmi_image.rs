@@ -254,7 +254,16 @@ use locs::{FileRec, LocTable, SlocRec};
 /// template of their namespace (`Sema::pattern_friend_class_firsts`), in an
 /// importing unit too.
 /// Version 207 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) in `refs`.
-pub(crate) const IMAGE_VERSION: u32 = 207;
+/// Version 208 (WP-4977) adds the `deferred_default_uses` section after
+/// `pattern_friend_class_firsts`: `(expr_idx, [(decl_rec, loc), ...])` rows in
+/// ascending `expr_idx` order carrying `InstState::deferred_default_uses` for
+/// carried default arguments and default member initializers.
+/// Version 209 (WP-5197) adds the `alias_converted` section after
+/// `deferred_default_uses`: `(ty, written, args)` ascending by type index `ty`,
+/// carrying the sparse `TypeContext::alias_converted` entries
+/// (`AliasConvertedArgs`) for carried substituted alias template
+/// specialization types (both non-dependent and dependent).
+pub(crate) const IMAGE_VERSION: u32 = 209;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -933,6 +942,15 @@ struct DeclRec {
     payload: Payload,
 }
 
+/// WP-5197: canonical converted arguments and leading written count for a
+/// carried alias template specialization type (`TypeContext::alias_converted`).
+#[derive(Clone, PartialEq, Eq, Debug)]
+struct AliasConvRec {
+    ty: u32,
+    written: u16,
+    args: Vec<ArgRec>,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 struct Image {
     main: String,
@@ -1000,6 +1018,15 @@ struct Image {
     /// spec/ast.md §4.4): a later class template of their namespace, in
     /// this unit or an importing one, is keyed by them.
     pattern_friend_class_firsts: Vec<u32>,
+    /// WP-4977: `(expr_idx, [(decl_rec, loc), ...])` ascending by `expr_idx`:
+    /// deferred default-argument and default-member-initializer uses
+    /// (`InstState::deferred_default_uses`) for carried expressions in
+    /// `bodies.exprs`.
+    deferred_default_uses: Vec<DeferredDefaultUseRow>,
+    /// WP-5197: canonical converted arguments of carried substituted alias
+    /// template specializations (`TypeContext::alias_converted`), ascending
+    /// by `ty` (an index into `types`).
+    alias_converted: Vec<AliasConvRec>,
     /// WP-1934: the written-reference table (spec/ast.md §18.10.2), the
     /// last section.
     refs: refs::Refs,
@@ -1944,6 +1971,8 @@ fn encode(img: &Image) -> Vec<u8> {
     for &rec in &img.pattern_friend_class_firsts {
         w.u32(rec);
     }
+    encode_deferred_default_uses(&mut w, &img.deferred_default_uses);
+    encode_alias_converted(&mut w, &img.alias_converted);
     refs::encode_refs(&mut w, &img.refs);
     w.0
 }
@@ -2004,6 +2033,118 @@ fn decode_pattern_friend_class_firsts(r: &mut Rd<'_>) -> Res<Vec<u32>> {
     Ok(out)
 }
 
+type DeferredDefaultUseRow = (u32, Vec<(u32, u32)>);
+
+fn encode_deferred_default_uses(w: &mut Wr, rows: &[DeferredDefaultUseRow]) {
+    w.len(rows.len());
+    for (expr, uses) in rows {
+        w.u32(*expr);
+        w.len(uses.len());
+        for &(decl, loc) in uses {
+            w.u32(decl);
+            w.u32(loc);
+        }
+    }
+}
+
+fn decode_deferred_default_uses(r: &mut Rd<'_>) -> Res<Vec<DeferredDefaultUseRow>> {
+    let n = r.count(8)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let expr = r.u32()?;
+        let m = r.count(8)?;
+        if m == 0 {
+            return bad("empty deferred default uses row");
+        }
+        let mut uses = Vec::with_capacity(m);
+        for _ in 0..m {
+            let decl = r.u32()?;
+            let loc = r.u32()?;
+            uses.push((decl, loc));
+        }
+        out.push((expr, uses));
+    }
+    if !out.windows(2).all(|w| w[0].0 < w[1].0) {
+        return bad("deferred default uses rows not ascending");
+    }
+    Ok(out)
+}
+
+fn encode_alias_converted(w: &mut Wr, rows: &[AliasConvRec]) {
+    w.len(rows.len());
+    for row in rows {
+        w.u32(row.ty);
+        w.u16(row.written);
+        w.args(&row.args);
+    }
+}
+
+fn decode_alias_converted(r: &mut Rd<'_>) -> Res<Vec<AliasConvRec>> {
+    let n = r.count(10)?;
+    let mut out = Vec::with_capacity(n);
+    for _ in 0..n {
+        let ty = r.u32()?;
+        let written = r.u16()?;
+        let args = r.args()?;
+        out.push(AliasConvRec { ty, written, args });
+    }
+    if !out.windows(2).all(|w| w[0].ty < w[1].ty) {
+        return bad("alias converted rows not ascending");
+    }
+    Ok(out)
+}
+
+fn is_alias_tst(img: &Image, ty: u32) -> bool {
+    let tst_is_alias = |t: &TyRec| match t {
+        TyRec::Tst { template, under: Some(_), .. } => matches!(
+            img.decls.get(*template as usize).map(|d| &d.payload),
+            Some(Payload::Template { kind: 2, .. })
+        ),
+        _ => false,
+    };
+    match img.types.get(ty as usize) {
+        Some(TyRec::Dep(deptypes::DepTy::QualTst { tst, .. })) => tst
+            .ty
+            .checked_sub(BUILTINS + 1)
+            .and_then(|i| img.types.get(i as usize))
+            .is_some_and(tst_is_alias),
+        Some(t) => tst_is_alias(t),
+        None => false,
+    }
+}
+
+fn validate_alias_converted(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<()> {
+    for row in &img.alias_converted {
+        if !is_alias_tst(img, row.ty) {
+            return bad("bad alias converted type");
+        }
+        let mut k = 0;
+        let mut count = 0usize;
+        while k < row.args.len() {
+            match row.args[k] {
+                ArgRec::Pack(n) => {
+                    let Some(elems) = row.args[k + 1..].get(..n as usize) else {
+                        return bad("bad alias converted pack");
+                    };
+                    if !elems.iter().all(|a| written::written_arg_rec_ok(img, a, qref_ok)) {
+                        return bad("bad alias converted pack element");
+                    }
+                    k += 1 + n as usize;
+                    count += 1;
+                }
+                ref a if written::written_arg_rec_ok(img, a, qref_ok) => {
+                    k += 1;
+                    count += 1;
+                }
+                _ => return bad("bad alias converted argument"),
+            }
+        }
+        if usize::from(row.written) > count {
+            return bad("bad alias converted written count");
+        }
+    }
+    Ok(())
+}
 fn decode_eval_rejected_decls(r: &mut Rd<'_>) -> Res<Vec<(u32, u8)>> {
     let n = r.count(5)?;
     let mut out = Vec::with_capacity(n);
@@ -2853,6 +2994,8 @@ fn decode_with(bytes: &[u8], want_refs: bool) -> Res<Image> {
     img.pattern_friend_links = decode_pattern_friend_links(&mut r)?;
     img.pattern_friend_firsts = decode_pattern_friend_links(&mut r)?;
     img.pattern_friend_class_firsts = decode_pattern_friend_class_firsts(&mut r)?;
+    img.deferred_default_uses = decode_deferred_default_uses(&mut r)?;
+    img.alias_converted = decode_alias_converted(&mut r)?;
     img.refs = refs::decode_refs(&mut r, want_refs)?;
     if !r.0.is_empty() {
         return bad("trailing bytes");
@@ -3192,6 +3335,17 @@ fn validate(img: &Image, lookup: &[(u32, u32, u32)]) -> Res<()> {
             return bad("bad pattern friend class template");
         }
     }
+    for (expr, uses) in &img.deferred_default_uses {
+        if (*expr as usize) >= img.bodies.exprs.len() || uses.is_empty() {
+            return bad("bad deferred default uses expression");
+        }
+        for &(decl, _) in uses {
+            if !body::dc_ok(img, 0, decl, body::Dc::Value) {
+                return bad("bad deferred default use declaration");
+            }
+        }
+    }
+    validate_alias_converted(img, &|q| qref_ok(q, nt))?;
     refs::validate_refs(img, &|q| qref_ok(q, nt))?;
     localexterns::validate_local_externs(img)?;
     explinst::validate_explicit_insts(img, &|q| qref_at(q, nd))?;
@@ -4188,6 +4342,11 @@ struct Writer<'s, 'a, 'b> {
     /// patterns whose initializers go to the bodies, with their records
     /// ([`specinit`]).
     pending_static_inits: Vec<(DeclId, u32)>,
+    /// WP-5197: first `Image::texprs` section encoded for each `ExprId` /
+    /// canonical `ProfileId`, so `alias_converted` reuses already-encoded
+    /// expression sections instead of duplicating expressions on import.
+    texpr_memo: FxHashMap<kiln_ast::ids::ExprId, u32>,
+    profile_texprs: FxHashMap<kiln_ast::ids::ProfileId, u32>,
 }
 
 /// A reserved identifier ([lex.name]/3): `__x` or `_X`.
@@ -5722,6 +5881,10 @@ impl Writer<'_, '_, '_> {
             }
         }
         self.walk_roots()?;
+        self.deferred_default_uses_section()?;
+        if !self.bs.roots.is_empty() {
+            self.walk_roots()?;
+        }
         self.lambda_contexts()?;
         // WP-4263 Stage 3: after `walk_roots` so local unnamed classes and
         // their `typedef` / `using` aliases inside function and template
@@ -5742,9 +5905,82 @@ impl Writer<'_, '_, '_> {
         self.eval_rejected_section();
         self.dependent_member_specs_section()?;
         self.pattern_friend_links_section()?;
+        self.alias_converted_section();
         // Last: only locations the sections above carry.
         self.splits_section();
         Ok(())
+    }
+
+    /// Collects deferred default-argument and default-member-initializer uses
+    /// (`InstState::deferred_default_uses`, WP-4977) for expressions carried
+    /// in `img.bodies`.
+    fn deferred_default_uses_section(&mut self) -> W<()> {
+        let mut entries: Vec<(u32, Vec<(DeclId, Loc)>)> = self
+            .s
+            .inst
+            .deferred_default_uses
+            .iter()
+            .filter_map(|(&e, uses)| {
+                (!uses.is_empty())
+                    .then(|| self.expr_word(e).ok().map(|ix| (ix, uses.clone())))
+                    .flatten()
+            })
+            .collect();
+        entries.sort_unstable_by_key(|&(ix, _)| ix);
+        let mut out = Vec::with_capacity(entries.len());
+        for (ix, uses) in entries {
+            let mut enc = Vec::with_capacity(uses.len());
+            for (d, loc) in uses {
+                let w = self.dref(d, body::Dc::Value)?;
+                if w & body::PARAM != 0 || w == LEX_TU {
+                    return Err("a deferred default use naming a non-record declaration");
+                }
+                enc.push((w, self.loc(loc)?));
+            }
+            out.push((ix, enc));
+        }
+        self.img.deferred_default_uses = out;
+        Ok(())
+    }
+
+    /// Collects the sparse `TypeContext::alias_converted` entries of carried
+    /// substituted alias template specializations (WP-5197). An entry whose
+    /// converted argument list cannot be encoded is dropped alone without
+    /// refusing the image.
+    fn alias_converted_section(&mut self) {
+        let mut seen: FxHashSet<u32> = FxHashSet::default();
+        let mut out: Vec<AliasConvRec> = Vec::new();
+        loop {
+            let mut batch: Vec<(u32, kiln_ast::types::AliasConvertedArgs)> = self
+                .tmemo
+                .iter()
+                .filter_map(|(&ty, &idx)| {
+                    let ty_idx = idx.checked_sub(BUILTINS + 1)?;
+                    if seen.contains(&ty_idx) {
+                        return None;
+                    }
+                    let info = self.s.ast.types.alias_converted_entry(ty)?;
+                    Some((ty_idx, info))
+                })
+                .collect();
+            if batch.is_empty() {
+                break;
+            }
+            batch.sort_unstable_by_key(|&(ty_idx, _)| ty_idx);
+            for (ty_idx, info) in batch {
+                seen.insert(ty_idx);
+                if !is_alias_tst(&self.img, ty_idx) {
+                    continue;
+                }
+                let m = self.marks();
+                match self.spelling_arg_recs(info.args, false) {
+                    Ok(args) => out.push(AliasConvRec { ty: ty_idx, written: info.written, args }),
+                    Err(_) => self.rollback(m),
+                }
+            }
+        }
+        out.sort_unstable_by_key(|r| r.ty);
+        self.img.alias_converted = out;
     }
 
     /// Collects pre-evaluated variable reliance flags (`Ast::eval_rejected.decls`)
@@ -5932,6 +6168,8 @@ impl Writer<'_, '_, '_> {
         self.img.attrs.insts.retain(|r| r.decl < k);
         self.img.defcmps.truncate(n);
         self.pending_static_inits.retain(|&(_, r)| r < n);
+        self.texpr_memo.retain(|_, v| *v < m.texprs as u32);
+        self.profile_texprs.retain(|_, v| *v < m.texprs as u32);
         self.lam_rollback();
     }
 
@@ -6482,6 +6720,8 @@ impl<'s, 'a, 'b> Writer<'s, 'a, 'b> {
             proto_params: FxHashMap::default(),
             key_word_fails: FxHashSet::default(),
             pending_static_inits: Vec::new(),
+            texpr_memo: FxHashMap::default(),
+            profile_texprs: FxHashMap::default(),
         })
     }
 }
@@ -6702,6 +6942,9 @@ impl Sema<'_, '_> {
             defcmp::defaulted_cmp_locs(&img, &mut offs);
             latedef::late_head_locs(&img, &mut offs);
             lambdas::lambda_locs(&img, &mut offs);
+            for (_, uses) in &img.deferred_default_uses {
+                offs.extend(uses.iter().map(|&(_, loc)| loc));
+            }
             if img.kw == NONE || img.name_loc == NONE || !offs.into_iter().all(off_ok) {
                 return bad("an offset past the end of the module's source");
             }
@@ -7588,6 +7831,12 @@ impl Sema<'_, '_> {
             }
         }
         self.image_texprs.pending_defaults.clear();
+        for (expr_idx, uses) in &img.deferred_default_uses {
+            let e = built.expr(*expr_idx);
+            let resolved: Vec<(DeclId, Loc)> =
+                uses.iter().map(|&(rec, loc)| (ids[rec as usize], lo(self, loc))).collect();
+            self.inst.deferred_default_uses.entry(e).or_default().extend(resolved);
+        }
         self.image_fp_inits(img, &ids);
         self.image_written_decls(img, &mut tys, &ids);
         self.image_conv_written(img, &mut tys, &ids);
@@ -7595,6 +7844,7 @@ impl Sema<'_, '_> {
         self.image_explicit_inst_qualifiers(img, &mut tys, &ids, main);
         self.image_spec_written_args(img, &mut tys, &ids, main);
         self.image_explicit_inst_types(img, &mut tys, &ids, main);
+        self.image_alias_converted(img, &mut tys, &ids);
         // The unit's written references (entries, pattern nodes,
         // designators, token-less rows) come before the passes below that
         // make its specializations again (default arguments, initializers,
@@ -7739,6 +7989,49 @@ impl Sema<'_, '_> {
         let computed = computed
             .map(|(a, b)| (self.image_ty(img, tys, ids, a), self.image_ty(img, tys, ids, b)));
         let _ = self.builder().complete_enum_definition(e, computed);
+    }
+
+    /// Restores the sparse `TypeContext::alias_converted` entries carried by
+    /// `img` (WP-5197). An entry whose converted arguments fail to rebuild is
+    /// skipped alone.
+    fn image_alias_converted(&mut self, img: &Image, tys: &mut Vec<QualType>, ids: &[DeclId]) {
+        let error = TemplateArg::ty(QualType::ERROR);
+        for row in &img.alias_converted {
+            let spec_q = self.image_ty(img, tys, ids, QRef { ty: BUILTINS + 1 + row.ty, quals: 0 });
+            let TypeView::TemplateSpecialization {
+                args: spec_written,
+                underlying: Some(_),
+                alias: true,
+                ..
+            } = self.ast.types.view(spec_q.ty())
+            else {
+                continue;
+            };
+            for a in &row.args {
+                if let ArgRec::Expr(i, _) = *a {
+                    let _ = self.image_texpr_build(img, tys, ids, i);
+                }
+            }
+            let Some(args) = self.image_args_with_packs(img, tys, ids, &row.args, false) else {
+                continue;
+            };
+            let has_error = |l: kiln_ast::ArgListId| self.ast.types.args(l).contains(&error);
+            if has_error(args)
+                || self.ast.types.args(args).iter().any(|a| match a.view() {
+                    kiln_ast::types::ArgView::Pack(l) => has_error(l),
+                    _ => false,
+                })
+            {
+                continue;
+            }
+            let canon = self.ast.types.canonical_args(args);
+            self.ast.types.note_alias_converted(
+                spec_q.ty(),
+                spec_written,
+                canon,
+                usize::from(row.written),
+            );
+        }
     }
 
     /// The type `q` names, building image types in order up to it (each
@@ -8295,6 +8588,8 @@ mod tests {
             pattern_friend_links: Vec::new(),
             pattern_friend_firsts: Vec::new(),
             pattern_friend_class_firsts: Vec::new(),
+            deferred_default_uses: Vec::new(),
+            alias_converted: Vec::new(),
             refs: refs::Refs::default(),
             explinsts: explinst::ExplInsts::default(),
             patinits: patinit::PatInits::default(),
@@ -9190,6 +9485,168 @@ mod tests {
             let mut bad_img = img.clone();
             bad_img.pattern_friend_class_firsts = rows.clone();
             assert!(decode(&encode(&bad_img)).is_err(), "{rows:?}");
+        }
+    }
+
+    /// WP-4977: `deferred_default_uses` carries ascending expression indices
+    /// with non-empty value-declaration use lists.
+    #[test]
+    fn deferred_default_uses_round_trip_and_validation() {
+        let img = class_template_sample();
+        let function = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Function { .. }))
+            .expect("a function record") as u32;
+        let record = img
+            .decls
+            .iter()
+            .position(|d| matches!(d.payload, Payload::Record { .. }))
+            .expect("a class record") as u32;
+        let mut ok_img = img.clone();
+        ok_img.deferred_default_uses = vec![(0, vec![(function, 10)])];
+        assert_eq!(decode(&encode(&ok_img)), Ok(ok_img));
+        let ne = img.bodies.exprs.len() as u32;
+        let nd = img.decls.len() as u32;
+        for rows in [
+            vec![(0, vec![])],
+            vec![(ne, vec![(function, 10)])],
+            vec![(0, vec![(nd, 10)])],
+            vec![(0, vec![(record, 10)])],
+            vec![(1, vec![(function, 10)]), (0, vec![(function, 10)])],
+            vec![(0, vec![(function, 10)]), (0, vec![(function, 10)])],
+        ] {
+            let mut bad_img = img.clone();
+            bad_img.deferred_default_uses = rows.clone();
+            assert!(decode(&encode(&bad_img)).is_err(), "{rows:?}");
+        }
+    }
+
+    /// WP-5197: `alias_converted` names substituted alias template
+    /// specialization types in ascending order with valid arguments and
+    /// `written <= logical_arg_count`.
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "builds sample alias image and validation matrix")]
+    fn rejects_bad_alias_converted_rows() {
+        let q = |ty| QRef { ty, quals: 0 };
+        let head = |flags, name, ctx, access, loc, payload| DeclRec {
+            flags,
+            owner: 3,
+            access,
+            name,
+            ctx,
+            lexical: NONE,
+            loc,
+            prev: NONE,
+            payload,
+        };
+        let mut img = class_template_sample();
+        let int = BuiltinType::Int as u32;
+        let name = img.names.len() as u32;
+        img.names.push("A".into());
+        let pname = img.pnames.len() as u32;
+        img.pnames.push("T".into());
+        let p_rec = img.decls.len() as u32;
+        let pat_rec = p_rec + 1;
+        let tmpl_rec = p_rec + 2;
+        let t_ttp = BUILTINS + 1 + img.types.len() as u32;
+        img.types.push(TyRec::Ttp(p_rec));
+        let alias_ty_idx = img.types.len() as u32;
+        img.types.push(TyRec::Tst {
+            template: tmpl_rec,
+            args: vec![ArgRec::Type(q(int))],
+            under: Some(q(int)),
+        });
+        img.decls.extend([
+            head(
+                DEP,
+                pname,
+                1,
+                0,
+                500,
+                Payload::Ttp {
+                    depth: 0,
+                    index: 0,
+                    typename_kw: false,
+                    pack: false,
+                    begin: 500,
+                    default: None,
+                },
+            ),
+            head(DEP, name, 1, 0, 510, Payload::Typedef { alias: true, underlying: q(t_ttp) }),
+            head(
+                0,
+                name,
+                1,
+                0,
+                510,
+                Payload::Template {
+                    kind: 2,
+                    pattern: pat_rec,
+                    tloc: 495,
+                    using: 505,
+                    langle: 498,
+                    rangle: 502,
+                    depth: 0,
+                    params: vec![p_rec],
+                },
+            ),
+        ]);
+        // Valid row with a pack + type round-trips cleanly.
+        let mut ok_img = img.clone();
+        ok_img.alias_converted = vec![AliasConvRec {
+            ty: alias_ty_idx,
+            written: 1,
+            args: vec![ArgRec::Type(q(int)), ArgRec::Pack(1), ArgRec::Type(q(int))],
+        }];
+        assert_eq!(decode(&encode(&ok_img)), Ok(ok_img));
+
+        let bad_cases: Vec<(&str, Vec<AliasConvRec>)> = vec![
+            (
+                "non-alias type index",
+                vec![AliasConvRec { ty: 0, written: 0, args: vec![ArgRec::Type(q(int))] }],
+            ),
+            (
+                "type index out of range",
+                vec![AliasConvRec {
+                    ty: img.types.len() as u32,
+                    written: 0,
+                    args: vec![ArgRec::Type(q(int))],
+                }],
+            ),
+            (
+                "written exceeds logical arg count (pack counts as one)",
+                vec![AliasConvRec {
+                    ty: alias_ty_idx,
+                    written: 3,
+                    args: vec![
+                        ArgRec::Type(q(int)),
+                        ArgRec::Pack(2),
+                        ArgRec::Type(q(int)),
+                        ArgRec::Type(q(int)),
+                    ],
+                }],
+            ),
+            (
+                "truncated pack",
+                vec![AliasConvRec {
+                    ty: alias_ty_idx,
+                    written: 0,
+                    args: vec![ArgRec::Pack(2), ArgRec::Type(q(int))],
+                }],
+            ),
+            (
+                "duplicate / non-ascending type index",
+                vec![
+                    AliasConvRec { ty: alias_ty_idx, written: 1, args: vec![ArgRec::Type(q(int))] },
+                    AliasConvRec { ty: alias_ty_idx, written: 1, args: vec![ArgRec::Type(q(int))] },
+                ],
+            ),
+        ];
+        for (why, rows) in bad_cases {
+            let mut bad_img = img.clone();
+            bad_img.alias_converted = rows;
+            assert!(decode(&encode(&bad_img)).is_err(), "{why}");
         }
     }
 

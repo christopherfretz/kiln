@@ -440,6 +440,7 @@ impl Writer<'_, '_, '_> {
         let b = self.texpr_section(e)?;
         let i = u32::try_from(self.img.texprs.len()).map_err(|_| "too many expressions")?;
         self.img.texprs.push(b);
+        self.texpr_memo.entry(e).or_insert(i);
         Ok(i)
     }
 
