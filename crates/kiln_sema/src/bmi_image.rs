@@ -263,7 +263,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// carrying the sparse `TypeContext::alias_converted` entries
 /// (`AliasConvertedArgs`) for carried substituted alias template
 /// specialization types (both non-dependent and dependent).
-pub(crate) const IMAGE_VERSION: u32 = 209;
+/// Version 210 (WP-5123) carries the AST/token head location on
+/// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
+/// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
+pub(crate) const IMAGE_VERSION: u32 = 210;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

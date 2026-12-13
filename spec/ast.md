@@ -16068,7 +16068,17 @@ special-member, type-trait, and partial-specialization match attempts:
     `PatternNode` entries (`pattern_heads`) and dependent NNS component token
     locations (`Templates::nns_component_locs`) across PCH and BMI so
     replayed `Spec` / `SpecEntry` performers carry the exact pattern head
-    `Loc` without reading from any row.
+    `Loc` without reading from any row. For dependent operator entries
+    (`PatternNode::Oper(e, slot)`), `push_written_dependent_oper` records the
+    written operator token's start location in `pattern_heads` at parse time
+    (including dependent calls, subscripts, `->`, unary/binary operators, and
+    each slot of a unary or binary fold-expression), still-dependent rebuilds
+    (`OperSel::Dependent`) carry that head onto the rebuilt expression (so a
+    rebuilt dependent `CallExpr` whose AST location is `begin_loc(callee)`
+    still heads its per-specialization rows at `(`), per-specialization
+    operator attempt attachment pairs each slot's rows with that slot's own
+    head, and BMI declaration images carry `head` on `NodeRec::Oper`
+    (`IMAGE_VERSION` 210, WP-5123).
 - **Routing rules (R1–R5):**
   - *R1 (direct note):* attempts noted in `Exempt(r)` mark `PLACE_INCOMPLETE(r)`;
     attempts in `Key(s)` go to the innermost collector in `s` or `s.attempt_keys`;
@@ -16092,6 +16102,10 @@ special-member, type-trait, and partial-specialization match attempts:
     module images. `PatternNode::ExprType` holds type-naming constructs only
     (casts, `new`, `sizeof`/`alignof`, `typeid`); operand, operator, callee,
     and member rows live in `PatternNode::ExprRow` (read by `expr_row_place`).
+    Still-dependent expression rebuilds inside templates carry both
+    `PatternNode::ExprRow` and `PatternNode::ExprType` (entry and head) onto
+    the rebuilt expression so nested templates and generic lambdas preserve
+    their pattern places across multi-stage substitution (WP-5123).
   - *R5 (boundary stamps):* collectors, declared places, and `expr_attempts`
     hand-overs are stamped with `(frames, synth, const_eval, scopes, spec_key,
     rebuild)` so they never cross a home boundary, and any `expr_attempts`
