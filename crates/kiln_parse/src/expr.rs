@@ -1034,10 +1034,14 @@ impl Parser<'_, '_> {
                 self.s.with_selection_place(ty_place, |s| s.act_on_compound_literal(ty, &l, open));
             return self.parse_postfix_suffix(e);
         }
+        let rparen_ok = self.prev_file_rparen();
         if self.at(Punct::LParen) {
             self.cast_paren_list = Some(self.loc());
         }
         let e = self.parse_cast_expr()?;
+        if let Some(loc) = rparen_ok {
+            self.record_non_gluing_rparen(loc);
+        }
         let r = self.s.with_selection_place(ty_place, |s| {
             s.act_on_cast(CastStyle::CStyle, ty, e, open, rparen)
         });

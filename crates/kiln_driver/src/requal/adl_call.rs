@@ -16,23 +16,39 @@
 //! selects `F` again, with the same conversions and the same deduction
 //! for every template candidate.
 //!
-//! `Q ⊆ C` is proved per entry of `Q`, from what the unit recorded: the
-//! entry is `F` (the selected function's recorded routes), or it is a
-//! function or function template that a namespace in the call's
-//! associated set declares (or names in a using-declaration) before the
-//! call. Argument-dependent lookup in an associated namespace is the
-//! qualified lookup in it without its using-directives
-//! ([basic.lookup.argdep]/4), so it found that entry. Anything else in
-//! `Q` (a candidate reached through a using-directive of the qualifying
-//! namespace, a function of a non-associated namespace, a non-function)
-//! cannot be proved to be in `C` and refuses: it could be better than `F`.
-//! A hidden friend `F` ([namespace.memdef]/3) is invisible to qualified
-//! lookup and refuses with `HiddenEntity`.
+//! `Q ⊆ C` is proved per entry of `Q`, from what the unit recorded and
+//! from replaying ordinary unqualified lookup at the call site under the
+//! unedited view (`[basic.lookup.unqual]`): the entry is `F` (the selected
+//! function's recorded routes), or it is a function or function template
+//! that either:
+//! - appears with the same canonical found key `(first declaration,
+//!   using-shadow or first declaration)` in the pre-edit ordinary
+//!   unqualified lookup set `U` (so ordinary lookup already put it in `C`,
+//!   even when its namespace is not in the arguments' associated set, as
+//!   in `read<T>(p, e)` where `read` is overloaded in a non-associated
+//!   namespace; preserving `UsingShadow` identity also guards against
+//!   default arguments added after a using-declaration,
+//!   `[dcl.fct.default]/9`), or
+//! - a namespace in the call's associated set declares (or names in a
+//!   using-declaration) before the call: argument-dependent lookup in an
+//!   associated namespace is the qualified lookup in it without its
+//!   using-directives (`[basic.lookup.argdep]/4`), so it found that entry.
+//!
+//! Anything else in `Q` (a candidate reached through a using-directive of
+//! the qualifying namespace that was not in `U` or the associated set, a
+//! function of a non-associated namespace outside `U`, a sibling inline
+//! namespace not reached by `U`, a non-function) cannot be proved to be in
+//! `C` and refuses: it could be better than `F`. When pre-edit ordinary
+//! unqualified lookup is unanswerable (for example, due to a block-scope
+//! `using`-directive, `[namespace.udir]`), `U` is treated as empty so any
+//! non-ADL extra candidate fails closed with `QualifierUnstable`. A hidden
+//! friend `F` (`[namespace.memdef]/3`) is invisible to qualified lookup
+//! and refuses with `HiddenEntity`.
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
-use kiln_ast::names::DeclNameKind;
+use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{NamespaceLookupAt, PositionedLookup};
 use kiln_ast::written_refs::{
     ROUTES_AMBIGUOUS, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
@@ -40,7 +56,10 @@ use kiln_ast::written_refs::{
 use kiln_ast::{Ast, DeclId};
 use kiln_source::Loc;
 
-use super::{RequalReason, RequalSession, WrittenName, found_key, is_function_name};
+use super::{
+    FoundKey, RequalReason, RequalSession, WrittenName, found_key, is_function_name,
+    positioned_found_set,
+};
 
 /// A non-dependent unqualified call, written outside a macro, whose
 /// lookup refused with `HiddenEntity` because argument-dependent lookup
@@ -68,7 +87,7 @@ pub(super) fn selection_keys(
     session: &RequalSession<'_, '_>,
     lookup: &NamespaceLookupAt<'_, '_>,
     id: WrittenRefId,
-) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+) -> Result<Vec<FoundKey>, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -99,34 +118,52 @@ pub(super) fn selection_keys(
 }
 
 /// Checks that the qualified lookup set `after` contains the selected
-/// function and only candidates the unqualified call also had (module
-/// comment).
+/// function and only candidates the unqualified call also had — from
+/// pre-edit ordinary unqualified lookup (`[basic.lookup.unqual]`) or from
+/// argument-dependent lookup in the recorded associated namespaces
+/// (`[basic.lookup.argdep]/4`, module comment).
 pub(super) fn check_qualified_candidates(
     session: &RequalSession<'_, '_>,
     lookup: &NamespaceLookupAt<'_, '_>,
-    (id, call): (WrittenRefId, Loc),
+    (id, call, enclosing, name): (WrittenRefId, Loc, DeclId, DeclName),
     after: &PositionedLookup,
-    selected: &[(DeclId, DeclId)],
+    selected: &[FoundKey],
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let associated = ast.written_refs.adl_set(id).ok_or(R::NoEvidence)?.namespaces();
+    if !after.new_namespaces.is_empty() {
+        return Err(R::QualifierUnstable);
+    }
+    let original_lookup = session.original_lookup()?;
+    let ordinary_before = original_lookup
+        .lookup(call, enclosing, &[], false, name, LookupKind::Ordinary)
+        .ok()
+        .flatten()
+        .and_then(|before| {
+            positioned_found_set(ast, original_lookup, LookupKind::Ordinary, &before)
+        });
     let NsLookupResult::Found(entries) = &after.found else {
         return Err(R::QualifierUnstable);
     };
     let mut keeps_selection = false;
     for entry in entries {
-        let (decl, _) = found_key(ast, lookup, LookupKind::Ordinary, entry.decl, entry.found)
+        let key = found_key(ast, lookup, LookupKind::Ordinary, entry.decl, entry.found)
             .ok_or(R::NoEvidence)?;
-        if selected.iter().any(|&(winner, _)| winner == decl) {
+        let FoundKey::Decl(decl, _) = key else {
+            return Err(R::QualifierUnstable);
+        };
+        if selected.iter().any(|winner| winner.entity_decl() == Some(decl)) {
             keeps_selection = true;
             continue;
         }
-        let candidate =
-            matches!(ast.decls.get(decl).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
-                && declaring_namespace(ast, entry.found).is_some_and(|ns| associated.contains(&ns))
-                && is_before_in_tu(session.sm, ast.decls.get(entry.found).loc(), call);
-        if !candidate {
+        let is_function =
+            matches!(ast.decls.get(decl).kind(), DeclKind::Function | DeclKind::FunctionTemplate);
+        let in_ordinary = ordinary_before.as_deref().is_some_and(|before| before.contains(&key));
+        let in_adl = declaring_namespace(ast, entry.found)
+            .is_some_and(|ns| associated.contains(&ns))
+            && is_before_in_tu(session.sm, ast.decls.get(entry.found).loc(), call);
+        if !(is_function && (in_ordinary || in_adl)) {
             return Err(R::QualifierUnstable);
         }
     }
