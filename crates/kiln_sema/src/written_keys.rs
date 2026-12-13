@@ -2795,13 +2795,6 @@ impl Sema<'_, '_> {
             .is_some_and(|s| s.mode == KeyMode::Record && id.0 >= self.key_scopes.silenced())
     }
 
-    /// Whether scope `scope` is a verifier-only shadow repeat (`shadow_failed`
-    /// or `shadow_dependent`) standing in for a production `KeyMode::Skip`
-    /// repeat.
-    pub(crate) fn key_scope_is_shadow_repeat(&self, scope: ScopeRef) -> bool {
-        self.key_scopes.recording(scope).is_some_and(|s| s.shadow_failed || s.shadow_dependent)
-    }
-
     /// Sets the root of scope `id` (§18.14.10): all its slots, once, by
     /// the site that opened it. Nothing for a scope that does not record.
     pub(crate) fn key_scope_set_root(&mut self, id: KeyScopeId, slots: &[RootSlot]) {
@@ -3246,11 +3239,7 @@ impl Sema<'_, '_> {
     /// the edge pending when the verdict is not final yet. The one
     /// exemption is the `BaseClause` key of the extent's own class (D2:
     /// that key holds the charge).
-    pub(crate) fn conserve_child_key(
-        &mut self,
-        key: Option<SubstKeyId>,
-        identity: SubstDelegation,
-    ) {
+    fn conserve_child_key(&mut self, key: Option<SubstKeyId>, identity: SubstDelegation) {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return;
         }
@@ -6099,12 +6088,9 @@ impl Sema<'_, '_> {
 
     pub(crate) fn begin_deduced_default_attempt(&mut self) -> bool {
         let Some(caller) = self.key_scope_mark() else { return false };
-        let scope = &self.key_scopes.scopes[caller.index as usize];
         if caller.misses != 0
             || caller.undelivered_misses != 0
-            || scope.shadow_failed
-            || scope.shadow_dependent
-            || !charges_constant_evaluation(scope.kind)
+            || !charges_constant_evaluation(self.key_scopes.scopes[caller.index as usize].kind)
         {
             return false;
         }
@@ -6286,10 +6272,7 @@ impl Sema<'_, '_> {
                 let id = KeyScopeId(f.key_scope - 1);
                 if let Some(scope) = self.key_scopes.scopes.get(id.0 as usize) {
                     if charges_constant_evaluation(scope.kind) {
-                        return if self.key_scope_records(id)
-                            && !scope.shadow_failed
-                            && !scope.shadow_dependent
-                        {
+                        return if self.key_scope_records(id) {
                             ExtentHolder::Key(id)
                         } else {
                             ExtentHolder::Repeat
@@ -15808,7 +15791,6 @@ impl Sema<'_, '_> {
             {
                 refs.mark_subst_diverged(existing);
             }
-            self.mark_uncovered_repeated_twins(s, existing);
             return (previous.outcome == SubstOutcome::Failed).then_some(existing);
         }
         if self.key_scopes.shadow_alias_replays != 0 || s.shadow_dependent {
@@ -15956,8 +15938,6 @@ impl Sema<'_, '_> {
         {
             if ok {
                 self.mark_uncovered_repeated_rows(s, existing, outcome, complete);
-            } else {
-                self.mark_uncovered_repeated_twins(s, existing);
             }
             return (None, false);
         }
@@ -18570,7 +18550,7 @@ impl Sema<'_, '_> {
             return false;
         }
         let s = &self.key_scopes.scopes[owner.0 as usize];
-        (s.mode == KeyMode::Skip || s.shadow_failed || s.shadow_dependent)
+        s.mode == KeyMode::Skip
             && self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra).is_some()
     }
 
@@ -19005,7 +18985,6 @@ impl Sema<'_, '_> {
         // ordinary row is restored from the conversion check.
         if self.key_scope_records(owner)
             && !s.shadow_failed
-            && !s.shadow_dependent
             && rows_cover_written_binding(&self.ast, &s.rows, entry, entity, found, builtin)
         {
             return true;

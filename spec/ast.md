@@ -15569,13 +15569,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   alias expansions and repeated dependent or failed keys do not commit new
   keys or increment parse-local census counters or `-fkiln-memory-report`
   `written_refs.subst.*` counters (`withheld_defaults`, `not_completed`,
-  `attempt_limit`), mirror production `Skip`-mode `unkeyed` marks and
-  `CommittedRepeat` misses on uncovered bindings, act as
-  `ExtentHolder::Repeat` while open, and still conserve their reused
-  committed key under Rule K when closing (matching cache-hit dependent
-  alias reuse), so plain `census` and `census --verify` produce
-  byte-identical census output and mode-independent memory-report counts
-  across all suites (WP-4815, WP-4829, WP-5212). Tracked baselines under
+  `attempt_limit`), mark uncovered ordinary `Twin` rows on shadow repeats
+  to match production `Skip`-mode coverage, and still conserve their reused
+  committed key under Rule K when closing outside nested cached-alias
+  replays, so plain `census` and `census --verify` produce byte-identical
+  census output and mode-independent memory-report counts across all suites
+  (WP-4815, WP-4829, WP-5212). Tracked baselines under
   `tests/written_refs_census/` are generated with
   `cargo xtask written-refs census --update` (identical with or without
   `--verify`).

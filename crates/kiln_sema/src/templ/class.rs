@@ -695,16 +695,10 @@ impl Sema<'_, '_> {
                     let maker = deleg.and_then(|d| self.ast.written_refs.subst_delegation_key(d));
                     self.replay_alias_written_memo_for(&facts, tmpl, Some(conv.canonical), maker)
                 });
-            if dependent_args
-                && (has_alias_key || need_alias_key && !withheld_complete)
-                && let Some(d) = deleg
+            if (has_alias_key || need_alias_key && !withheld_complete)
+                && let (Some(parent), Some(d)) = (parent, deleg)
             {
-                if let Some(parent) = parent {
-                    self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
-                }
-                if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
-                    self.conserve_child_key(Some(k), d);
-                }
+                self.key_scope_delegate_to(parent, d.kind, d.template, d.args, d.extra);
             }
             if !self.is_errored_written_substitution(deleg) {
                 self.note_completed_alias_substitution(deleg, dependent_args);
