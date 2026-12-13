@@ -1888,3 +1888,282 @@ fn wp5181_pch_snapshot_carries_probe_skipped_lookups() {
         );
     }
 }
+
+/// WP-5196: PCH snapshot restore re-checks skipped-group probes (`stat`-only,
+/// without trusting producer misses) on both the same search list and a
+/// different search list (at both compat 19 and compat 22):
+/// - (A) Same search list (`-I d1 -I d2`): creating `d2/opt_skipped.h` after
+///   PCH write refuses the snapshot and replays to match a fresh run.
+/// - (B) Different search list (`-I extra -I d1 -I d2`): creating
+///   `d2/opt_skipped.h` in producer-searched `d2` also refuses and replays to
+///   match a fresh run.
+/// - Creating an unrelated file (`d2/unrelated.h`) still restores cleanly.
+/// - Creating a file for a live `__has_include(<live_miss.h>)` miss in `d2`
+///   leaves live-lookup trust unchanged (still restores).
+/// - Shadowing (`d1/found_skipped.h`) or removing (`d2/found_skipped.h`) an
+///   unopened skipped hit refuses and replays on both search lists.
+/// - Creating a skipped `#embed <res_skipped.bin>` target in a producer
+///   `--embed-dir` (`e2`) refuses and replays on both search lists.
+/// - Unopened skipped targets are never opened (`#error` stays silent) and
+///   never appear in `-M` dependency output.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5196_pch_snapshot_rechecks_skipped_probes_in_producer_dirs() {
+    let skipped_lines = |out: &Out| -> Vec<String> {
+        out.stdout
+            .lines()
+            .filter(|l| l.starts_with("skipped-inc "))
+            .map(ToOwned::to_owned)
+            .collect()
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let d = scratch::scratch(&format!("wp5196-pch-{compat}"));
+        for sub in ["d1", "d2", "extra", "e1", "e2"] {
+            std::fs::create_dir_all(d.join(sub)).unwrap();
+        }
+        std::fs::write(d.join("d2/found_skipped.h"), "#error MUST_NOT_OPEN_FOUND\n").unwrap();
+        std::fs::write(
+            d.join("pre.h"),
+            "\
+#ifndef PRE_H
+#define PRE_H
+int pre_v = 1;
+#if __has_include(<live_miss.h>)
+#define HAS_LIVE 1
+#else
+#define HAS_LIVE 0
+#endif
+#if 0
+#include <opt_skipped.h>
+#include <found_skipped.h>
+#embed <res_skipped.bin>
+#endif
+#endif
+",
+        )
+        .unwrap();
+        std::fs::write(d.join("t.cpp"), "int main() { return pre_v + HAS_LIVE; }\n").unwrap();
+
+        let p = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "--embed-dir=e1",
+                "--embed-dir=e2",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-pch-snapshot=write",
+                "-v",
+                "-x",
+                "c++-header",
+                "pre.h",
+                "-o",
+                "pre.pch",
+            ],
+        );
+        assert!(p.stderr.contains("snapshot written"), "{compat}: {}", p.stderr);
+
+        let load = |extra: bool| -> Out {
+            let mut args = vec![compat, "-std=c++20"];
+            if extra {
+                args.extend(["-I", "extra"]);
+            }
+            args.extend([
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "--embed-dir=e1",
+                "--embed-dir=e2",
+                "-include-pch",
+                "pre.pch",
+                "-fkiln-pch-snapshot=load",
+                "-v",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "t.cpp",
+            ]);
+            ok(&d, &args)
+        };
+        let fresh = |extra: bool| -> Out {
+            let mut args = vec![compat, "-std=c++20"];
+            if extra {
+                args.extend(["-I", "extra"]);
+            }
+            args.extend([
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "--embed-dir=e1",
+                "--embed-dir=e2",
+                "-include",
+                "pre.h",
+                "-fkiln-pp-record-resolve-skipped",
+                "-fkiln-dump-pp-record",
+                "-fsyntax-only",
+                "t.cpp",
+            ]);
+            ok(&d, &args)
+        };
+
+        // 1. Baseline & unrelated file in `d2`: both search lists restore cleanly.
+        for extra in [false, true] {
+            let out = load(extra);
+            assert!(
+                out.stderr.contains("snapshot matches; restoring it"),
+                "{compat} extra={extra}: {}",
+                out.stderr
+            );
+            assert_eq!(skipped_lines(&out), skipped_lines(&fresh(extra)));
+        }
+        std::fs::write(d.join("d2/unrelated.h"), "int u;\n").unwrap();
+        for extra in [false, true] {
+            let out = load(extra);
+            assert!(
+                out.stderr.contains("snapshot matches; restoring it"),
+                "{compat} unrelated extra={extra}: {}",
+                out.stderr
+            );
+        }
+        std::fs::remove_file(d.join("d2/unrelated.h")).unwrap();
+
+        // 2. Live `__has_include(<live_miss.h>)` miss created in `d2`: live trust
+        //    stays unchanged (both search lists still restore).
+        std::fs::write(d.join("d2/live_miss.h"), "int live_m;\n").unwrap();
+        for extra in [false, true] {
+            let out = load(extra);
+            assert!(
+                out.stderr.contains("snapshot matches; restoring it"),
+                "{compat} live_miss extra={extra}: {}",
+                out.stderr
+            );
+        }
+        std::fs::remove_file(d.join("d2/live_miss.h")).unwrap();
+
+        // 3. Repro (A) & (B): create `d2/opt_skipped.h` in producer-searched `d2` ->
+        //    both same search list and `-I extra -I d1 -I d2` refuse and replay to
+        //    match a fresh run (`file opt_skipped.h`), without opening it!
+        std::fs::write(d.join("d2/opt_skipped.h"), "#error MUST_NOT_OPEN_OPT\n").unwrap();
+        for extra in [false, true] {
+            let out = load(extra);
+            let f = fresh(extra);
+            assert!(
+                !out.stderr.contains("snapshot matches; restoring it")
+                    && out.stderr.contains("d2/opt_skipped.h"),
+                "{compat} opt_skipped extra={extra}: {}",
+                out.stderr
+            );
+            assert!(
+                out.stdout.contains("include <opt_skipped.h> header-name")
+                    && out.stdout.contains(" file opt_skipped.h "),
+                "{compat} opt_skipped extra={extra}: {}",
+                out.stdout
+            );
+            assert_eq!(skipped_lines(&out), skipped_lines(&f));
+        }
+
+        // `-M` never lists any unopened skipped target.
+        let deps = ok(
+            &d,
+            &[
+                compat,
+                "-std=c++20",
+                "-I",
+                "d1",
+                "-I",
+                "d2",
+                "--embed-dir=e1",
+                "--embed-dir=e2",
+                "-M",
+                "-include",
+                "pre.h",
+                "-fkiln-pp-record-resolve-skipped",
+                "t.cpp",
+            ],
+        );
+        for unopened in ["opt_skipped.h", "found_skipped.h", "res_skipped.bin"] {
+            assert!(
+                !deps.stdout.contains(unopened),
+                "{compat}: {unopened} leaked into -M:\n{}",
+                deps.stdout
+            );
+        }
+        std::fs::remove_file(d.join("d2/opt_skipped.h")).unwrap();
+
+        // 4. Shadowing unopened skipped hit `d2/found_skipped.h` via `d1/found_skipped.h`:
+        //    both search lists refuse and replay.
+        std::fs::write(d.join("d1/found_skipped.h"), "#error MUST_NOT_OPEN_SHADOW\n").unwrap();
+        for extra in [false, true] {
+            let out = load(extra);
+            assert!(
+                !out.stderr.contains("snapshot matches; restoring it")
+                    && out.stderr.contains("d1/found_skipped.h"),
+                "{compat} shadow found_skipped extra={extra}: {}",
+                out.stderr
+            );
+            assert_eq!(skipped_lines(&out), skipped_lines(&fresh(extra)));
+        }
+        std::fs::remove_file(d.join("d1/found_skipped.h")).unwrap();
+
+        // 5. Removing unopened skipped hit `d2/found_skipped.h`:
+        //    both search lists refuse and replay as `not-found`.
+        std::fs::remove_file(d.join("d2/found_skipped.h")).unwrap();
+        for extra in [false, true] {
+            let out = load(extra);
+            let f = fresh(extra);
+            assert!(
+                !out.stderr.contains("snapshot matches; restoring it")
+                    && out.stderr.contains("d2/found_skipped.h"),
+                "{compat} remove found_skipped extra={extra}: {}",
+                out.stderr
+            );
+            assert!(
+                out.stdout.contains("include <found_skipped.h> header-name")
+                    && out.stdout.contains(" not-found "),
+                "{compat} remove found_skipped extra={extra}: {}",
+                out.stdout
+            );
+            assert_eq!(skipped_lines(&out), skipped_lines(&f));
+        }
+        std::fs::write(d.join("d2/found_skipped.h"), "#error MUST_NOT_OPEN_FOUND\n").unwrap();
+
+        // 6. Skipped `#embed <res_skipped.bin>` appearing in producer `--embed-dir=e2`:
+        //    both search lists refuse and replay to match a fresh run.
+        std::fs::write(d.join("e2/res_skipped.bin"), "BYTES").unwrap();
+        for extra in [false, true] {
+            let out = load(extra);
+            let f = fresh(extra);
+            assert!(
+                !out.stderr.contains("snapshot matches; restoring it")
+                    && out.stderr.contains("e2/res_skipped.bin"),
+                "{compat} embed extra={extra}: {}",
+                out.stderr
+            );
+            assert!(
+                out.stdout.contains("embed <res_skipped.bin> header-name")
+                    && out.stdout.contains(" file res_skipped.bin "),
+                "{compat} embed extra={extra}: {}",
+                out.stdout
+            );
+            assert_eq!(skipped_lines(&out), skipped_lines(&f));
+        }
+        std::fs::remove_file(d.join("e2/res_skipped.bin")).unwrap();
+
+        // 7. Back to original filesystem state: both search lists restore again.
+        for extra in [false, true] {
+            let out = load(extra);
+            assert!(
+                out.stderr.contains("snapshot matches; restoring it"),
+                "{compat} restored-again extra={extra}: {}",
+                out.stderr
+            );
+        }
+    }
+}

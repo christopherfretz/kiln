@@ -1,19 +1,20 @@
 //! Exact-site namespace qualifier edits (spec/ast.md §4.3.1).
 
-#[cfg(test)]
-use std::cell::Cell;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 pub use kiln_ast::decl::LinkageLang;
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::exact_map::is_before_in_tu;
+use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::expr_extent::WrittenExtents;
 pub use kiln_ast::linkage::{LanguageLinkage, LanguageLinkageRecord};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
-pub use kiln_ast::ns_lookup::{BoundarySide, ProjectedNamespace, SplitSide};
+pub use kiln_ast::ns_lookup::{
+    BoundarySide, ProjectedNamespace, SplitRedeclaration, SplitRedeclarations, SplitSide,
+};
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
     NsViewError, PositionedLookup, RequalTag,
@@ -21,11 +22,12 @@ use kiln_ast::ns_lookup::{
 use kiln_ast::ns_placement::PlacementIndex;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::written_refs::{
-    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
-    RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
+    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT,
+    ROUTES_AMBIGUOUS, RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
 };
-use kiln_ast::{Ast, DeclId};
-use kiln_lex::{LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
+use kiln_ast::{Ast, DeclId, ExprId};
+use kiln_lex::{Encoding, LexOptions, Lexer, Punct, Std, TokFlags, TokKind, Token};
+use kiln_parse::keywords::{CXX11_KEYWORDS, CXX20_KEYWORDS, Keywords, Kw, alternative_token};
 use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -68,6 +70,12 @@ pub use split::{OpeningWrapSegment, SplitSegmentRefusal};
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
 
+#[derive(Default)]
+struct BoundaryCache {
+    tokens: RefCell<HashMap<Loc, Vec<Token>>>,
+    keywords: OnceCell<Option<Box<Keywords>>>,
+}
+
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
 pub struct RequalSession<'a, 'c> {
@@ -76,6 +84,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    checking_ool_body: Cell<bool>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -88,8 +97,9 @@ pub struct RequalSession<'a, 'c> {
     mangled_signature_positions: OnceCell<SignaturePositions>,
     written_ref_coverage: OnceCell<WrittenRefCoverage>,
     sig_memo: RefCell<namespace_declarator::SigMemo>,
-    boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
+    boundary_cache: OnceCell<Box<BoundaryCache>>,
     cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
+    direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
     #[cfg(test)]
@@ -121,6 +131,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            checking_ool_body: Cell::new(false),
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -131,8 +142,9 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             mangled_signature_positions: OnceCell::new(),
             written_ref_coverage: OnceCell::new(),
             sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
-            boundary_tokens: RefCell::new(HashMap::new()),
+            boundary_cache: OnceCell::new(),
             cast_operand_boundaries: OnceCell::new(),
+            direct_call_callee_locs: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
             #[cfg(test)]
@@ -342,8 +354,19 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             Some(entity) => Some(self.projected_owner(entity)?),
             None => None,
         };
+        let fn_target = self
+            .opening_split
+            .then(|| refs.declared(row))
+            .flatten()
+            .and_then(|declared| declarative_function_target(self.ast, entry, declared));
         if refs.route_state(row) == RouteState::Complete {
             for route in refs.routes(row) {
+                if let Some(target) = fn_target {
+                    let found = canonical_function_target(self.ast, route.found);
+                    if found != target && is_namespace_function(self.ast, found) {
+                        continue;
+                    }
+                }
                 let route_owner = self.projected_owner(route.found)?;
                 if owner.is_some_and(|prev| prev != route_owner) {
                     return Err(R::QualifierUnstable);
@@ -369,6 +392,185 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             RefRole::SpecTarget | RefRole::Redecl => R::DeclaratorId,
             _ => R::NotNamespaceMember,
         })
+    }
+
+    /// Returns the split redeclarations on the opposite side of `decl` when
+    /// this session is an in-place namespace split (`with_retained_openings` or
+    /// `with_split_segments`) and `decl`'s entity has participating
+    /// declarations on both `Retained` and `Moved` sides (WP-5198).
+    ///
+    /// When `decl` itself lies outside the split namespace tree (for example,
+    /// an out-of-line qualified definition at translation-unit scope) or spans
+    /// both sides, returns all participating declarations across both sides.
+    /// Returns [`SplitRedeclarations::NotApplicable`] on a non-split session,
+    /// and an empty [`SplitRedeclarations::Opposite`] when the entity is not
+    /// split across sides.
+    ///
+    /// # Errors
+    /// Returns [`RequalReason::NoEvidence`] when `decl` is invalid or required
+    /// source-span evidence is unavailable in a split session.
+    pub fn split_redeclarations(&self, decl: DeclId) -> Result<SplitRedeclarations, RequalReason> {
+        if !self.opening_split {
+            return Ok(SplitRedeclarations::NotApplicable);
+        }
+        self.edited_lookup()?.split_redeclarations(decl).map_err(lookup_refusal)
+    }
+
+    /// Returns the split redeclarations blocking written reference `row` when
+    /// this session is an in-place namespace split (`with_retained_openings` or
+    /// `with_split_segments`) and an entity referenced or declared by `row` has
+    /// participating declarations on both `Retained` and `Moved` sides (WP-5198).
+    ///
+    /// When `row` lies inside a `Moved` opening/segment, returns the
+    /// `Retained` declaration(s); when `row` lies inside a `Retained`
+    /// opening/segment of the split namespace tree, returns the `Moved`
+    /// declaration(s); when `row` lies outside the split namespace tree (for
+    /// example, at translation-unit scope or in an unaffected namespace),
+    /// returns all participating declarations across both sides. Results are
+    /// ordered deterministically in translation-unit order and use the same
+    /// `split_decl_file_spans` placement rule as `decl_scope` and the cut
+    /// straddle scan.
+    ///
+    /// Returns [`SplitRedeclarations::NotApplicable`] on a non-split session,
+    /// and an empty [`SplitRedeclarations::Opposite`] when `row` is not refused
+    /// by a split redeclaration (including certified rows whose declarations
+    /// all move or all stay, non-namespace references, split overload sets of
+    /// distinct functions, or refusals for other reasons such as
+    /// `QualifierGlues` or `DependentName`).
+    ///
+    /// # Errors
+    /// Returns [`RequalReason::NoNameToken`] when `row` is out of range for
+    /// this unit's written-reference table, or [`RequalReason::NoEvidence`]
+    /// when required split-session span evidence is unavailable.
+    pub fn split_ref_redeclarations(
+        &self,
+        row: WrittenRefId,
+    ) -> Result<SplitRedeclarations, RequalReason> {
+        if !self.opening_split {
+            return Ok(SplitRedeclarations::NotApplicable);
+        }
+        let refs = &self.ast.written_refs;
+        if row.index() >= refs.len() {
+            return Err(RequalReason::NoNameToken);
+        }
+        let lookup = self.edited_lookup()?;
+        let target_row = if refs.get(row).role == RefRole::Nns {
+            self.written_member_after_ns(row)
+        } else {
+            row
+        };
+        let entry = refs.get(target_row);
+        if matches!(entry.role, RefRole::UsingDirective | RefRole::NamespaceAlias) {
+            return Ok(SplitRedeclarations::Opposite(Vec::new()));
+        }
+        let site_side = self.row_split_side(lookup, target_row, entry)?;
+        let candidates = self.split_ref_candidates(target_row, entry);
+        if candidates.is_empty() {
+            return Ok(SplitRedeclarations::Opposite(Vec::new()));
+        }
+        let mut seen = HashSet::new();
+        let mut results = Vec::new();
+        for candidate in candidates {
+            if !seen.insert(candidate) {
+                continue;
+            }
+            if let SplitRedeclarations::Opposite(decls) = lookup
+                .split_redeclarations_from_side(candidate, site_side)
+                .map_err(lookup_refusal)?
+            {
+                results.extend(decls);
+            }
+        }
+        results.sort_by(|a, b| {
+            kiln_ast::decl_order::tu_cmp(self.sm, a.span.lo, b.span.lo)
+                .then_with(|| kiln_ast::decl_order::tu_cmp(self.sm, a.span.hi, b.span.hi))
+                .then_with(|| a.decl.cmp(&b.decl))
+                .then_with(|| {
+                    let rank = |s| match s {
+                        SplitSide::Retained => 0u8,
+                        SplitSide::Moved => 1u8,
+                    };
+                    rank(a.side).cmp(&rank(b.side))
+                })
+        });
+        results.dedup();
+        Ok(SplitRedeclarations::Opposite(results))
+    }
+
+    fn row_split_side(
+        &self,
+        lookup: &NamespaceLookupAt<'a, 'c>,
+        target_row: WrittenRefId,
+        entry: &WrittenRef,
+    ) -> Result<Option<SplitSide>, RequalReason> {
+        let refs = &self.ast.written_refs;
+        if matches!(entry.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated)
+            && let Some(declared) = refs.declared(target_row)
+            && let Some(side) = lookup.split_decl_side(declared).map_err(lookup_refusal)?
+        {
+            return Ok(Some(side));
+        }
+        let at = self.sm.expansion_loc(entry.range.lo);
+        let enclosing =
+            lexical_opening(self, at).unwrap_or_else(|_| entry.enclosing.unwrap_or(self.ast.tu));
+        Ok(lookup.split_site_side(at, enclosing))
+    }
+
+    fn split_ref_candidates(&self, target_row: WrittenRefId, entry: &WrittenRef) -> Vec<DeclId> {
+        let refs = &self.ast.written_refs;
+        let mut candidates = Vec::new();
+        if closed_qualified_call(self.ast, target_row, entry) {
+            for element in refs.found_at_definition(target_row).map_or(&[][..], |set| set.decls) {
+                candidates.push(element.found);
+            }
+            return candidates;
+        }
+        if entry.flags & (REF_DEPENDENT | REF_UNRESOLVED | REF_INEXACT) != 0
+            || entry.extra_flags & REF_WOULD_BE_DEPENDENT != 0
+            || matches!(entry.how, RefLookup::Injected | RefLookup::Member)
+            || refs.route_flags(target_row) & ROUTES_AMBIGUOUS != 0
+        {
+            return candidates;
+        }
+        if let Some(entity) = entry.entity {
+            candidates.push(entity);
+        }
+        if refs.route_state(target_row) == RouteState::Complete {
+            for route in refs.routes(target_row) {
+                candidates.push(route.found);
+            }
+        }
+        if entry.role == RefRole::UsingDecl
+            && let Some(using_decl) = refs.declared(target_row)
+            && matches!(
+                self.ast.decls.get(using_decl).kind(),
+                DeclKind::Using | DeclKind::UsingEnum
+            )
+        {
+            candidates.push(using_decl);
+        }
+        if entry.role == RefRole::Elaborated
+            && let Some(declared) = refs.declared(target_row)
+            && self.ast.decls.get(declared).kind() == DeclKind::Friend
+            && let FriendTarget::Decl(target) = self.ast.decls.friend_target(declared)
+        {
+            candidates.push(target);
+        }
+        if matches!(entry.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated) {
+            if let Ok(Some(class_row)) = member_declarator_class(self, target_row, entry)
+                && let Some(class_entity) = refs.get(class_row).entity
+            {
+                candidates.push(class_entity);
+            }
+            if let Some(declared) = refs.declared(target_row) {
+                let mut ctx = self.ast.decls.get(declared).ctx();
+                while let Some(c) = ctx.filter(|&d| self.ast.decls.record(d).is_some()) {
+                    candidates.push(c);
+                    ctx = self.ast.decls.get(c).ctx();
+                }
+            }
+        }
+        candidates
     }
 
     /// Reads the verbatim language-linkage record (`[dcl.link]/1-7`) for
@@ -511,6 +713,17 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let index =
             self.written_ref_coverage.get_or_init(|| WrittenRefCoverage::build(self.ast, loc_src));
         index.rows_covering(self.ast, loc_src, decl, full)
+    }
+
+    fn boundary_cache(&self) -> &BoundaryCache {
+        self.boundary_cache.get_or_init(|| Box::new(BoundaryCache::default()))
+    }
+
+    fn keywords(&self) -> Option<&Keywords> {
+        self.boundary_cache()
+            .keywords
+            .get_or_init(|| session_keywords(self.ast).map(Box::new))
+            .as_deref()
     }
 }
 
@@ -890,14 +1103,16 @@ fn check_row_spelling(
             .then(|| session.ast.written_refs.declared(terminal))
             .flatten()
             .filter(|&d| is_member_declarator_kind(session.ast.decls.get(d).kind()));
-            return check_namespace_spelling_impl(
+            let path = check_namespace_spelling_impl(
                 session,
                 class,
                 replaced,
                 target,
                 rooted,
                 NamespaceSpelling::Member { member, boundary: true },
-            );
+            )?;
+            check_split_moving_ool_body(session, terminal, row)?;
+            return Ok(path);
         }
     }
     check_namespace_spelling(session, id, replaced, target, rooted, declarative)
@@ -1024,11 +1239,14 @@ fn check_namespace_spelling_impl(
     let name = original.name;
     let original_lookup = session.original_lookup()?;
     let expected = if adl_call {
-        adl_call::selection_keys(session, original_lookup, id)?
+        OriginalFound {
+            candidates: adl_call::selection_keys(session, original_lookup, id)?,
+            selected: None,
+        }
     } else {
-        original_found_set(session, id, row, &original, (scopes.first, kind))?
+        original_found_set_with_selection(session, id, row, &original, (scopes.first, kind))?
     };
-    if expected.is_empty() {
+    if expected.candidates.is_empty() {
         return Err(R::QualifierUnstable);
     }
     let ownership = if needs_ownership {
@@ -1049,7 +1267,7 @@ fn check_namespace_spelling_impl(
                 &original,
                 enclosing,
                 kind,
-                &expected,
+                &expected.candidates,
             )?;
         }
         if i != 0 && rooted {
@@ -1070,15 +1288,16 @@ fn check_namespace_spelling_impl(
             adl_call::check_qualified_candidates(
                 session,
                 lookup,
-                (id, original.start),
+                (id, original.start, enclosing, name),
                 &after,
-                &expected,
+                &expected.candidates,
             )?;
             continue;
         }
         check_after_lookup_and_ownership(
             session.ast,
             lookup,
+            session.opening_split,
             (id, row, kind, member, definition),
             (original.start, enclosing, &qualifier),
             &after,
@@ -1088,7 +1307,186 @@ fn check_namespace_spelling_impl(
     }
     lookup.check_added_conflicts().map_err(lookup_refusal)?;
     namespace_declarator::check_declarator_own_signature(session, lookup, member, id, row)?;
+    check_split_moving_ool_body(session, id, row)?;
     Ok(path)
+}
+
+/// In a split session (`opening_split`), when an out-of-line qualified
+/// declarator moves from its written namespace to a renamed projected owner
+/// (`NsRef::New(_)`), C++ `[basic.lookup.unqual]` looks up every unqualified
+/// name after its declarator-id (parameters, default arguments, trailing
+/// return, exception/requires clauses, initializers, member-initializers,
+/// body, and nested local/class scopes) starting from that projected owner.
+///
+/// Certify the declarator only when every such unqualified (or unrooted
+/// relative-qualified leader) reference resolves identically as-written from
+/// the projected owner; otherwise — or if extent/coverage evidence is missing
+/// or any interior reference is unanswerable — refuse so a moving declarator
+/// never silently rebinds an interior name (WP-5205).
+pub(super) fn check_split_moving_ool_body(
+    session: &RequalSession<'_, '_>,
+    terminal: WrittenRefId,
+    row: &WrittenRef,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if !session.opening_split
+        || !matches!(row.role, RefRole::Redecl | RefRole::SpecTarget | RefRole::Elaborated)
+        || row.qualifier.link() == QualLink::None
+    {
+        return Ok(());
+    }
+    let ast = session.ast;
+    let sm = session.sm;
+    let Some(declared) = ast.written_refs.declared(terminal) else {
+        return Ok(());
+    };
+    let scope_decl = if ast.decls.get(declared).kind() == DeclKind::Friend {
+        match ast.decls.friend_target(declared) {
+            FriendTarget::Decl(target) => target,
+            FriendTarget::Type { .. } => return Ok(()),
+        }
+    } else if row.role == RefRole::Elaborated {
+        return Ok(());
+    } else {
+        declared
+    };
+    let Some(extent) = split_ool_decl_extent(ast, sm, declared, row) else {
+        return Err(R::NoEvidence);
+    };
+    if !extent.qual.is_valid() {
+        return Ok(());
+    }
+    if !extent.full.is_valid() || !extent.name.is_valid() {
+        return Err(R::NoEvidence);
+    }
+    let name_hi = sm.expansion_loc(extent.name.hi);
+    if !name_hi.is_file() {
+        return Err(R::NoEvidence);
+    }
+    let lookup = session.edited_lookup()?;
+    let projected = lookup.edit_namespace(name_hi, scope_decl).map_err(lookup_refusal)?;
+    if !matches!(projected, NsRef::New(_)) {
+        return Ok(());
+    }
+    if session.checking_ool_body.replace(true) {
+        return Ok(());
+    }
+    let result = verify_split_ool_body_rows(session, (terminal, row, declared), extent, name_hi);
+    session.checking_ool_body.set(false);
+    result
+}
+
+fn split_ool_decl_extent(
+    ast: &Ast,
+    sm: &SourceManager,
+    declared: DeclId,
+    row: &WrittenRef,
+) -> Option<kiln_ast::decl_extents::DeclExtent> {
+    let find = |d: DeclId| {
+        ast.decl_extents
+            .rows_of(d)
+            .find(|e| e.name.lo == row.range.lo)
+            .or_else(|| {
+                ast.decl_extents.rows_of(d).find(|e| position::contains(sm, e.name, row.range.lo))
+            })
+            .copied()
+    };
+    let with_template = |d: DeclId| {
+        find(d)
+            .or_else(|| ast.described_template(d).and_then(find))
+            .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(find))
+    };
+    with_template(declared).or_else(|| {
+        (ast.decls.get(declared).kind() == DeclKind::Friend)
+            .then(|| match ast.decls.friend_target(declared) {
+                FriendTarget::Decl(target) => with_template(target),
+                FriendTarget::Type { .. } => None,
+            })
+            .flatten()
+    })
+}
+
+fn verify_split_ool_body_rows(
+    session: &RequalSession<'_, '_>,
+    (terminal, row, declared): (WrittenRefId, &WrittenRef, DeclId),
+    extent: kiln_ast::decl_extents::DeclExtent,
+    name_hi: Loc,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let sm = session.sm;
+    let refs = &ast.written_refs;
+    let Some(rows) = session.rows_covering(declared, extent.full) else {
+        return Err(R::NoEvidence);
+    };
+    let decl_name_lo = sm.expansion_loc(row.range.lo);
+    let tu = NsRef::Real(ast.tu);
+    for (exp_lo, row_id) in rows {
+        if row_id == terminal
+            || exp_lo == decl_name_lo
+            || is_before_in_tu(sm, exp_lo, name_hi)
+            || refs.declared(row_id) == Some(declared)
+        {
+            continue;
+        }
+        let interior = refs.get(row_id);
+        if interior.qualifier.link() != QualLink::None
+            || matches!(interior.role, RefRole::Member | RefRole::Designator | RefRole::Label)
+            || interior.how == RefLookup::Builtin
+            || interior.flags & REF_BUILTIN != 0
+            || is_local_or_class_scoped_ref(ast, interior)
+        {
+            continue;
+        }
+        respell_admissible(session, row_id, 0, tu, false).map_err(|_| R::QualifierUnstable)?;
+    }
+    Ok(())
+}
+
+fn is_local_or_class_scoped_ref(ast: &Ast, row: &WrittenRef) -> bool {
+    if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
+        return false;
+    }
+    if matches!(row.how, RefLookup::Member | RefLookup::Injected) {
+        return true;
+    }
+    let Some(raw_entity) = row.entity else {
+        return false;
+    };
+    let entity = ast.strip_shadow(raw_entity);
+    let kind = ast.decls.get(entity).kind();
+    if matches!(
+        kind,
+        DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm | DeclKind::TemplateTemplateParm
+    ) || is_local_var_or_param(ast, entity)
+    {
+        return true;
+    }
+    if ast.is_block_scope_extern(entity) {
+        return false;
+    }
+    let mut ctx = ast.decls.get(entity).ctx();
+    for _ in 0..64 {
+        let Some(c) = ctx else { break };
+        if ast.decls.record(c).is_some() {
+            if !ast.is_anonymous_record(c) {
+                return true;
+            }
+            ctx = ast.decls.get(c).ctx();
+            continue;
+        }
+        let c_kind = ast.decls.get(c).kind();
+        if c_kind.is_function()
+            || matches!(c_kind, DeclKind::RequiresExprBody | DeclKind::ConstevalBlock)
+        {
+            return true;
+        }
+        if matches!(c_kind, DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return false;
+        }
+        ctx = ast.decls.get(c).ctx();
+    }
+    false
 }
 
 /// KM-3: the lookup of a name received from a macro expansion runs at the
@@ -1107,12 +1505,17 @@ fn check_in_expansion(
     landing::check_expansion_order(session, original.written, &components, original.name)
 }
 
-/// Checks that `after` matches `expected` (or differs for a namespace function
-/// declarator only by added functions/templates that cannot match, WP-4726),
-/// then checks declarative ownership when required.
+/// Checks that `after` matches `expected` (or satisfies
+/// `selected ⊆ after ⊆ expected` for an unqualified direct call callee,
+/// WP-5199, or drops only distinct sibling namespace-scope functions for a
+/// declarative function reference in a split session, WP-5205, or differs for
+/// a namespace function declarator only by added functions/templates that
+/// cannot match, WP-4726), then checks declarative ownership when required.
+#[expect(clippy::too_many_arguments, reason = "exact post-edit lookup and ownership check")]
 fn check_after_lookup_and_ownership(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
+    opening_split: bool,
     (id, row, kind, member, definition): (
         WrittenRefId,
         &WrittenRef,
@@ -1122,13 +1525,13 @@ fn check_after_lookup_and_ownership(
     ),
     (start, enclosing, qualifier): (Loc, DeclId, &[Symbol]),
     after: &PositionedLookup,
-    expected: &[(DeclId, DeclId)],
+    expected: &OriginalFound,
     ownership: Option<(DeclId, DeclarativeSpelling)>,
 ) -> Result<(), RequalReason> {
     check_after_found_set(
         ast,
         lookup,
-        (kind, member, ownership.is_some()),
+        (kind, member, ownership.is_some(), opening_split),
         (id, row),
         after,
         expected,
@@ -1147,26 +1550,43 @@ fn check_after_lookup_and_ownership(
     Ok(())
 }
 
-/// Checks that `after` matches `expected`, or differs for a namespace function
-/// declarator only by added functions (or added function templates, for a
-/// non-template declarator) that cannot match the declarator (WP-4726).
+/// Checks that `after` matches `expected`, or satisfies
+/// `selected ⊆ after ⊆ expected` when the reference is the direct callee
+/// (postfix-expression) of a `CallExpr` (`[over.match.best]`, WP-5199), or
+/// in a split session (`opening_split`) for a namespace-scope function or
+/// function-template declarative reference (`RefRole::Redecl`,
+/// `RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`)
+/// retains the declarator's own directly-found target entity while dropping
+/// only distinct sibling namespace-scope functions/function templates and
+/// gaining no new candidates (WP-5205), or in a non-split counterfactual
+/// differs for a namespace function declarator (`RefRole::Redecl`) only by
+/// directly-added functions (or function templates, for a non-template
+/// declarator) that cannot match the declarator (WP-4726). Non-callee uses of
+/// an overload set (arguments, initializers, `&f`, template arguments) always
+/// require `after == expected` because dropping an overload can change
+/// template argument deduction (`[temp.deduct.call]/6`).
 fn check_after_found_set(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
-    (kind, member, needs_ownership): (LookupKind, Option<DeclId>, bool),
+    (kind, member, needs_ownership, opening_split): (LookupKind, Option<DeclId>, bool, bool),
     (id, row): (WrittenRefId, &WrittenRef),
     after: &PositionedLookup,
-    expected: &[(DeclId, DeclId)],
+    expected: &OriginalFound,
 ) -> Result<(), RequalReason> {
+    let candidates = expected.candidates.as_slice();
     let after_set = found_set(ast, lookup, kind, &after.found);
-    if after_set.as_deref() == Some(expected) {
+    if after_set.as_deref() == Some(candidates) {
         return Ok(());
     }
-    if !needs_ownership
-        || member.is_some()
-        || kind != LookupKind::Ordinary
-        || row.role != RefRole::Redecl
+    if let (Some(after_set), Some(selected)) = (after_set.as_deref(), expected.selected.as_deref())
     {
+        let keeps_selected = selected.iter().all(|key| after_set.contains(key));
+        let no_new_candidates = after_set.iter().all(|key| candidates.contains(key));
+        return (keeps_selected && no_new_candidates)
+            .then_some(())
+            .ok_or(RequalReason::QualifierUnstable);
+    }
+    if !needs_ownership || member.is_some() || kind != LookupKind::Ordinary {
         return Err(RequalReason::QualifierUnstable);
     }
     let Some(after_set) = after_set else {
@@ -1175,7 +1595,23 @@ fn check_after_found_set(
     let Some(declared) = ast.written_refs.declared(id) else {
         return Err(RequalReason::QualifierUnstable);
     };
-    if !expected.iter().all(|item| after_set.contains(item)) {
+    if opening_split {
+        let Some(target_entity) = declarative_function_target(ast, row, declared) else {
+            return Err(RequalReason::QualifierUnstable);
+        };
+        let target_key = (target_entity, target_entity);
+        if !candidates.contains(&target_key) || !after_set.contains(&target_key) {
+            return Err(RequalReason::QualifierUnstable);
+        }
+        let dropped_only_other_functions = candidates.iter().all(|key| {
+            after_set.contains(key) || (key.0 != target_entity && is_namespace_function(ast, key.0))
+        });
+        let no_new_candidates = after_set.iter().all(|key| candidates.contains(key));
+        return (dropped_only_other_functions && no_new_candidates)
+            .then_some(())
+            .ok_or(RequalReason::QualifierUnstable);
+    }
+    if row.role != RefRole::Redecl || !candidates.iter().all(|item| after_set.contains(item)) {
         return Err(RequalReason::QualifierUnstable);
     }
     let NsLookupResult::Found(entries) = &after.found else {
@@ -1183,7 +1619,7 @@ fn check_after_found_set(
     };
     let ok = entries.iter().all(|e| {
         found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
-            expected.contains(&key)
+            candidates.contains(&key)
                 || lookup.added_cannot_match_fn_declarator(
                     e.decl,
                     e.found,
@@ -1193,6 +1629,71 @@ fn check_after_found_set(
         })
     });
     ok.then_some(()).ok_or(RequalReason::QualifierUnstable)
+}
+
+fn is_namespace_function(ast: &Ast, decl: DeclId) -> bool {
+    matches!(ast.decls.get(decl).kind(), DeclKind::Function | DeclKind::FunctionTemplate)
+        && in_place::namespace_parent(ast, decl, false).is_some()
+}
+
+fn canonical_function_target(ast: &Ast, decl: DeclId) -> DeclId {
+    let decl = ast.strip_shadow(decl);
+    let decl = ast.described_template(decl).unwrap_or(decl);
+    let decl = ast.first(decl);
+    let decl = ast.described_template(decl).unwrap_or(decl);
+    let decl = ast.spec_info(decl).map_or(decl, |(_, info)| info.template);
+    ast.first(decl)
+}
+
+/// Returns the canonical function or primary function-template entity for a
+/// namespace-scope declarative reference (`RefRole::Redecl`,
+/// `RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`)
+/// whose declaration matching selects that single entity
+/// (`[dcl.meaning.general]/2`, `[namespace.memdef]/2`, `[temp.expl.spec]`,
+/// `[class.friend]`; WP-5205).
+///
+/// In a split session, removing a distinct sibling overload from the lookup
+/// set cannot alter declaration matching when the target entity remains
+/// directly found and no new candidate is gained.
+fn declarative_function_target(ast: &Ast, row: &WrittenRef, declared: DeclId) -> Option<DeclId> {
+    let row_entity = row.entity?;
+    match row.role {
+        RefRole::Redecl => {
+            let decl = ast.decls.get(declared);
+            if decl.kind() == DeclKind::Friend
+                || decl.misc().friend() != FriendKind::None
+                || ast.spec_info(declared).is_some()
+            {
+                return None;
+            }
+            let target = ast.first(ast.described_template(declared).unwrap_or(declared));
+            let row_target = canonical_function_target(ast, row_entity);
+            (row_target == target && is_namespace_function(ast, target)).then_some(target)
+        }
+        RefRole::SpecTarget => {
+            let decl_template = ast
+                .spec_info(declared)
+                .or_else(|| ast.spec_info(ast.first(declared)))
+                .map(|(_, info)| ast.first(info.template))?;
+            let row_target = canonical_function_target(ast, row_entity);
+            (row_target == decl_template
+                && ast.decls.get(decl_template).kind() == DeclKind::FunctionTemplate
+                && in_place::namespace_parent(ast, decl_template, false).is_some())
+            .then_some(decl_template)
+        }
+        RefRole::Elaborated => {
+            if ast.decls.get(declared).kind() != DeclKind::Friend {
+                return None;
+            }
+            let FriendTarget::Decl(friend_target) = ast.decls.friend_target(declared) else {
+                return None;
+            };
+            let target = canonical_function_target(ast, friend_target);
+            let row_target = canonical_function_target(ast, row_entity);
+            (row_target == target && is_namespace_function(ast, target)).then_some(target)
+        }
+        _ => None,
+    }
 }
 
 fn member_lookup_refusal(ast: &Ast, member: Option<DeclId>, reason: RequalReason) -> RequalReason {
@@ -1942,20 +2443,37 @@ fn tag_hazard(
     }))
 }
 
+struct OriginalFound {
+    candidates: Vec<(DeclId, DeclId)>,
+    selected: Option<Vec<(DeclId, DeclId)>>,
+}
+
 fn original_found_set(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     row: &WrittenRef,
     original: &WrittenName,
-    (enclosing, kind): (DeclId, LookupKind),
+    scope_and_kind: (DeclId, LookupKind),
 ) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+    original_found_set_with_selection(session, id, row, original, scope_and_kind)
+        .map(|found| found.candidates)
+}
+
+fn original_found_set_with_selection(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+    original: &WrittenName,
+    (enclosing, kind): (DeclId, LookupKind),
+) -> Result<OriginalFound, RequalReason> {
     use RequalReason as R;
 
     let ast = session.ast;
     let refs = &ast.written_refs;
     let lookup = session.original_lookup()?;
     if closed_qualified_call(ast, id, row) {
-        return closed_call_found_set(session, id, original, (enclosing, kind));
+        let candidates = closed_call_found_set(session, id, original, (enclosing, kind))?;
+        return Ok(OriginalFound { candidates, selected: None });
     }
     let entity = row.entity.ok_or(match row.role {
         RefRole::Elaborated => R::FriendDeclares,
@@ -1968,17 +2486,42 @@ fn original_found_set(
                 return Err(R::NoEvidence);
             }
             let mut recorded = Vec::new();
+            let mut all_namespace_ordinary = true;
             for route in refs.routes(id) {
                 if !matches!(route.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. }) {
                     return Err(R::HiddenEntity);
                 }
+                all_namespace_ordinary &= matches!(
+                    route.kind,
+                    RouteKind::Ordinary { scope, .. }
+                        if matches!(
+                            ast.decls.get(scope).kind(),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        )
+                );
                 let decl = ast.strip_shadow(route.found);
                 recorded
                     .push(found_key(ast, lookup, kind, decl, route.found).ok_or(R::NoEvidence)?);
             }
             recorded.sort_unstable();
             recorded.dedup();
-            Ok(recorded)
+            if !recorded.is_empty()
+                && all_namespace_ordinary
+                && row.role == RefRole::Expr
+                && !original.rooted
+                && original.qualifier.is_empty()
+                && is_function_name(ast.decls.get(ast.strip_shadow(entity)).kind())
+            {
+                return unqualified_function_found_set(
+                    session,
+                    lookup,
+                    row,
+                    original,
+                    (enclosing, kind),
+                    recorded,
+                );
+            }
+            Ok(OriginalFound { candidates: recorded, selected: None })
         }
         RouteState::Incomplete if original.name.kind() == DeclNameKind::Identifier => {
             Err(R::NoEvidence)
@@ -2001,9 +2544,119 @@ fn original_found_set(
             if !original_set.iter().any(|&(decl, _)| decl == entity || Some(decl) == template) {
                 return Err(R::NotNamespaceMember);
             }
-            Ok(original_set)
+            Ok(OriginalFound { candidates: original_set, selected: None })
         }
     }
+}
+
+/// WP-5199: for an unqualified non-member function or function-template
+/// expression, `refs.routes(id)` records only the routes to the selected
+/// overload (§18.16.4), not the losing candidates in the same overload set.
+/// Reconstruct the complete pre-edit unqualified lookup set `before` under the
+/// unedited view (`[basic.lookup.unqual]`):
+/// - When the reference is directly the callee (postfix-expression) of a
+///   non-UDL `CallExpr`, record `selected` so `check_after_found_set` can
+///   certify any subset `selected ⊆ after ⊆ before` (`[over.match.best]`).
+///   If pre-edit lookup is unanswerable (for example, due to a block-scope
+///   `using`-directive, `[namespace.udir]`), keep `candidates = recorded` and
+///   `selected = None` so only the single selected overload certifies.
+/// - For any non-callee use of an overload-set name (function or template
+///   argument, initializer, `&f`, etc.), `selected` stays `None` so full-set
+///   equality `after == before` is required (`[temp.deduct.call]/6`,
+///   `[over.over]`); if pre-edit lookup is unanswerable, fail closed with
+///   `NoEvidence` rather than assuming `before == recorded`.
+fn unqualified_function_found_set(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+    (enclosing, kind): (DeclId, LookupKind),
+    recorded: Vec<(DeclId, DeclId)>,
+) -> Result<OriginalFound, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let direct_callee = is_direct_call_callee(session, row.range.lo);
+    let Ok(before) = lookup.lookup(original.start, enclosing, &[], false, original.name, kind)
+    else {
+        return if direct_callee {
+            Ok(OriginalFound { candidates: recorded, selected: None })
+        } else {
+            Err(R::NoEvidence)
+        };
+    };
+    let before = before.ok_or(R::QualifierUnstable)?;
+    let original_set = found_set(ast, lookup, kind, &before.found).ok_or(R::QualifierUnstable)?;
+    if !recorded.iter().all(|key| original_set.contains(key)) {
+        return Err(R::QualifierUnstable);
+    }
+    let selected = direct_callee.then_some(recorded);
+    Ok(OriginalFound { candidates: original_set, selected })
+}
+
+/// Whether every `DeclRefExpr` at `loc` in the unit is directly the callee
+/// (postfix-expression) of a non-UDL `CallExpr`, peeling only `ParenExpr` and
+/// `ImplicitCastExpr(FunctionToPointerDecay)`.
+fn is_direct_call_callee(session: &RequalSession<'_, '_>, loc: Loc) -> bool {
+    session
+        .direct_call_callee_locs
+        .get_or_init(|| direct_call_callee_locs(session.ast))
+        .binary_search(&loc)
+        .is_ok()
+}
+
+fn direct_call_callee_locs(ast: &Ast) -> Box<[Loc]> {
+    let exprs = &ast.exprs;
+    let count = exprs.len();
+    let mut is_callee = vec![false; count + 1];
+    for idx in 1..=count {
+        let Ok(raw) = u32::try_from(idx) else { break };
+        let call = ExprId::new(raw);
+        let node = exprs.get(call);
+        if node.kind() != ExprKind::CallExpr || ast.is_udl_call(call) {
+            continue;
+        }
+        let mut cur = exprs.callee(call);
+        for _ in 0..64 {
+            match exprs.get(cur).kind() {
+                ExprKind::ParenExpr => cur = exprs.operand(cur),
+                ExprKind::ImplicitCastExpr
+                    if exprs.cast_kind(cur) == CastKind::FunctionToPointerDecay =>
+                {
+                    cur = exprs.operand(cur);
+                }
+                ExprKind::DeclRefExpr => {
+                    if let Some(slot) = is_callee.get_mut(cur.index() as usize) {
+                        *slot = true;
+                    }
+                    break;
+                }
+                _ => break,
+            }
+        }
+    }
+    let mut callee_locs = Vec::new();
+    let mut non_callee_locs = HashSet::new();
+    for (idx, &callee) in is_callee.iter().enumerate().skip(1) {
+        let Ok(raw) = u32::try_from(idx) else { break };
+        let e = ExprId::new(raw);
+        let node = exprs.get(e);
+        if node.kind() != ExprKind::DeclRefExpr {
+            continue;
+        }
+        let loc = node.loc();
+        if !loc.is_valid() {
+            continue;
+        }
+        if callee {
+            callee_locs.push(loc);
+        } else {
+            non_callee_locs.insert(loc);
+        }
+    }
+    callee_locs.retain(|loc| !non_callee_locs.contains(loc));
+    callee_locs.sort_unstable();
+    callee_locs.dedup();
+    callee_locs.into_boxed_slice()
 }
 
 /// WP-5132: the found set of a [`closed_qualified_call`] (spec/ast.md
@@ -2506,46 +3159,378 @@ fn check_root_boundary(
         return Ok(());
     }
     let prev = prev.ok_or(R::NoEvidence)?;
+    if adding
+        && prev.kind == TokKind::Punct(Punct::RParen)
+        && rparen_boundary_admissible(session, prev, start)?
+    {
+        return Ok(());
+    }
+    if adding
+        && prev.kind == TokKind::Punct(Punct::RSquare)
+        && rsquare_boundary_admissible(session, start, edit_at)?
+    {
+        return Ok(());
+    }
+    check_boundary_token(session, Some(prev), separated, adding, false, Some(edit_at))
+}
+
+/// Proves from the parse whether a file-spelled `)` closes a construct after
+/// which an added leading `::` cannot glue (`if`/`switch`/`while`/`for`/
+/// range-`for` headers, placement-`new` argument lists, C-style cast type-ids,
+/// `requires`-clauses, `alignas(...)`, and GNU `__attribute__((...))`), with
+/// no macro invocation owning `)` or intervening before `start` (WP-5204).
+fn rparen_boundary_admissible(
+    session: &RequalSession<'_, '_>,
+    prev: Token,
+    start: Loc,
+) -> Result<bool, RequalReason> {
+    if !prev.span.lo.is_file() {
+        return Ok(false);
+    }
+    let source = session.source_index()?;
+    if source.macro_position(prev.span.lo) != source.macro_position(start) {
+        return Ok(false);
+    }
+    if session.ast.non_gluing_rparens.contains(&prev.span.lo) {
+        return Ok(true);
+    }
+    Ok(session
+        .cast_operand_boundaries
+        .get_or_init(|| cast_operand_boundaries(session.ast))
+        .binary_search(&(prev.span.lo, start))
+        .is_ok())
+}
+
+/// Proves from the file's cached boundary token stream whether a preceding `]`
+/// (or digraph `:>`) closes a macro-free C++11 attribute-specifier (`[[...]]`)
+/// or array-delete expression (`delete[]`), the only constructs where an added
+/// leading `::` after `]`/`:>` cannot glue (unlike C++26
+/// `pack-index-specifier` `Ts...[0]::`, `Ts...<:0:>::`, or `Ts...[arr[0]]::`).
+fn rsquare_boundary_admissible(
+    session: &RequalSession<'_, '_>,
+    start: Loc,
+    edit_at: Loc,
+) -> Result<bool, RequalReason> {
+    use RequalReason as R;
+    let (_, offset) = session.sm.offset_of(start).ok_or(R::NoEvidence)?;
+    let base = Loc::from_raw(start.to_raw() - offset);
+    let source = session.source_index()?;
+    let start_macro = source.macro_position(start);
+    let cache = session.boundary_cache().tokens.borrow();
+    let Some(tokens) = cache.get(&base) else {
+        return Err(R::NoEvidence);
+    };
+    let pos = tokens.partition_point(|t| t.span.lo < start);
+    if pos == 0 || tokens.get(pos).is_none_or(|t| t.span.lo != start) {
+        return Err(R::NoEvidence);
+    }
+    let live_tok = |i: usize| -> Option<Token> {
+        let t = *tokens.get(i)?;
+        (t.kind != TokKind::Eod && is_live(session.sm, session.pp, base, t.span.lo)).then_some(t)
+    };
+    let Some(outer_r) = live_tok(pos - 1) else {
+        return Ok(false);
+    };
+    if outer_r.kind != TokKind::Punct(Punct::RSquare) {
+        return Ok(false);
+    }
+
+    // Case 1: `delete[]` (including `delete []` and `delete<::>`): `[` before
+    // `]`, preceded by the active keyword `delete` with no intervening macro
+    // invocation and `delete` not defined as a macro at either site.
+    if pos >= 3
+        && let Some(lsq) = live_tok(pos - 2)
+        && lsq.kind == TokKind::Punct(Punct::LSquare)
+        && let Some(del) = live_tok(pos - 3)
+        && !del.has(TokFlags::HAS_UCN)
+        && let TokKind::Identifier(word) = del.kind
+        && session.keywords().is_some_and(|kw| kw.get(word) == Some(Kw::Delete))
+        && source.macro_position(del.span.lo) == start_macro
+    {
+        for at in [del.span.lo, edit_at] {
+            match session.ast.macro_state_at(word, at) {
+                Some(MacroState::Undefined) => {}
+                Some(MacroState::Defined(_)) => return Ok(false),
+                None => return Err(R::NoEvidence),
+            }
+        }
+        return Ok(true);
+    }
+
+    // Case 2: C++11 attribute-specifier `[[ ... ]]` ([dcl.attr.grammar]).
+    Ok(attribute_rsquare_open(pos, &live_tok)
+        .is_some_and(|outer_l| source.macro_position(outer_l.span.lo) == start_macro))
+}
+
+/// If `tokens[pos - 1]` closes a balanced primary-bracket C++11
+/// attribute-specifier `[[ ... ]]` (not preceded by `...`, with all scanned
+/// tokens live and directive-free), returns its outer opening `[` token.
+fn attribute_rsquare_open(pos: usize, live_tok: &impl Fn(usize) -> Option<Token>) -> Option<Token> {
+    let outer_r = live_tok(pos - 1)?;
+    if outer_r.has(TokFlags::DIGRAPH) || pos < 4 {
+        return None;
+    }
+    let inner_r = live_tok(pos - 2)?;
+    if inner_r.kind != TokKind::Punct(Punct::RSquare) || inner_r.has(TokFlags::DIGRAPH) {
+        return None;
+    }
+    let mut depth: u32 = 2;
+    let mut i = pos - 2;
+    while i > 0 {
+        i -= 1;
+        let tok = live_tok(i)?;
+        match tok.kind {
+            TokKind::Punct(Punct::RSquare) => depth = depth.saturating_add(1),
+            TokKind::Punct(Punct::LSquare) => {
+                depth -= 1;
+                if depth == 1 {
+                    if tok.has(TokFlags::DIGRAPH) || i == 0 {
+                        return None;
+                    }
+                    let outer_l = live_tok(i - 1)?;
+                    if outer_l.kind != TokKind::Punct(Punct::LSquare)
+                        || outer_l.has(TokFlags::DIGRAPH)
+                    {
+                        return None;
+                    }
+                    if i >= 2
+                        && live_tok(i - 2)
+                            .is_some_and(|b| b.kind == TokKind::Punct(Punct::Ellipsis))
+                    {
+                        return None;
+                    }
+                    return Some(outer_l);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Checks whether adding or removing a leading `::` immediately after `prev`
+/// is free of lexical merging and grammatical gluing.
+///
+/// - `separated`: whitespace or a newline separates `prev` from the edit point.
+/// - `adding`: `true` when inserting `::`, `false` when removing `::`.
+/// - `landing`: `true` when `prev` is a delivered predecessor at a macro
+///   landing (`Before::Token`): tokens are already separated and a delivered
+///   keyword is no longer subject to macro expansion.
+/// - `edit_at`: for file-spelled sites, the real edit location (which may
+///   differ from `prev.span.lo` when a declaration moves); macro state of an
+///   admitted keyword or alternative token is verified at both `prev.span.lo`
+///   and `edit_at`.
+pub(super) fn check_boundary_token(
+    session: &RequalSession<'_, '_>,
+    prev: Option<Token>,
+    separated: bool,
+    adding: bool,
+    landing: bool,
+    edit_at: Option<Loc>,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if !adding && (separated || landing) {
+        return Ok(());
+    }
+    let Some(prev) = prev else { return Ok(()) };
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
     if !adding {
         return match prev.kind {
             TokKind::Identifier(_)
             | TokKind::PpNumber
             | TokKind::CharLit(_)
             | TokKind::StringLit(_)
-            | TokKind::RawStringLit(_) => Err(R::QualifierGlues),
-            TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-            _ => Ok(()),
+            | TokKind::RawStringLit(_)
+            | TokKind::Punct(Punct::Hash | Punct::HashHash) => Err(R::QualifierGlues),
+            TokKind::Punct(_) => Ok(()),
+            TokKind::Other(_)
+            | TokKind::Unknown
+            | TokKind::HeaderName
+            | TokKind::Comment
+            | TokKind::Eod
+            | TokKind::Eof => Err(R::NoEvidence),
         };
     }
     match prev.kind {
         TokKind::Punct(Punct::RParen)
-            if session
-                .cast_operand_boundaries
-                .get_or_init(|| cast_operand_boundaries(session.ast))
-                .binary_search(&(prev.span.lo, start))
-                .is_ok() =>
+            if landing
+                && prev.span.lo.is_file()
+                && session.ast.non_gluing_rparens.contains(&prev.span.lo) =>
         {
             Ok(())
         }
-        TokKind::Punct(Punct::Greater | Punct::GreaterGreater | Punct::RParen) => {
-            Err(R::QualifierGlues)
-        }
-        TokKind::Punct(Punct::Colon | Punct::ColonColon) if !separated => Err(R::QualifierGlues),
+        TokKind::Punct(punct) => check_root_punct(punct, opts, separated || landing),
         TokKind::Identifier(word) => {
-            if !is_root_keyword(word.as_str(session.ast.symbols())) {
-                return Err(R::QualifierGlues);
-            }
-            if [prev.span.lo, edit_at].into_iter().all(|at| {
-                matches!(session.ast.macro_state_at(word, at), Some(MacroState::Undefined))
-            }) {
+            check_root_identifier(session, prev, word, opts, landing, edit_at)
+        }
+        // Linkage-specification string literal (`extern "C" ::ns::T f();`):
+        // cannot merge with `::` or start a nested-name-specifier.
+        TokKind::StringLit(Encoding::Ordinary) => Ok(()),
+        TokKind::PpNumber
+        | TokKind::CharLit(_)
+        | TokKind::StringLit(_)
+        | TokKind::RawStringLit(_) => Err(R::QualifierGlues),
+        TokKind::Other(_)
+        | TokKind::Unknown
+        | TokKind::HeaderName
+        | TokKind::Comment
+        | TokKind::Eod
+        | TokKind::Eof => Err(R::NoEvidence),
+    }
+}
+
+/// Exhaustive punctuator classification for adding a leading `::` immediately
+/// after `punct` (no wildcard arm).
+fn check_root_punct(punct: Punct, opts: LexOptions, separated: bool) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    match punct {
+        // Punctuators that can end a `nested-name-specifier`
+        // (`simple-template-id`, `decltype-specifier`, C++26
+        // `pack-index-specifier` including digraph `:>`, C++26
+        // `splice-specifier`), or that cannot legally precede a leading `::`
+        // (`::`, `#`/`%:`, `##`/`%:%:`): always refuse.
+        Punct::Greater
+        | Punct::GreaterGreater
+        | Punct::RParen
+        | Punct::RSquare
+        | Punct::SpliceClose
+        | Punct::ColonColon
+        | Punct::Hash
+        | Punct::HashHash => Err(R::QualifierGlues),
+
+        // `:` + `::` lexes as `::` `:` when adjacent; `[:` + `::` produces
+        // `[:::` when adjacent.
+        Punct::Colon | Punct::SpliceOpen => {
+            if separated {
                 Ok(())
             } else {
-                Err(R::NoEvidence)
+                Err(R::QualifierGlues)
             }
         }
-        TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-        _ => Ok(()),
+
+        // `%` + `::` lexes as digraph `%:` (`#`) + `:` when adjacent and
+        // digraphs are enabled ([lex.digraph]).
+        Punct::Percent => {
+            if separated || !opts.digraphs {
+                Ok(())
+            } else {
+                Err(R::QualifierGlues)
+            }
+        }
+
+        // `<` + `::` lexes as digraph `<:` (`[`) + `:` before C++11 when
+        // adjacent and digraphs are enabled ([lex.pptoken]/3.2).
+        Punct::Less => {
+            if separated || !opts.digraphs || opts.std >= Std::Cxx11 {
+                Ok(())
+            } else {
+                Err(R::QualifierGlues)
+            }
+        }
+
+        Punct::LBrace
+        | Punct::RBrace
+        | Punct::LSquare
+        | Punct::LParen
+        | Punct::Semi
+        | Punct::Ellipsis
+        | Punct::Question
+        | Punct::Period
+        | Punct::PeriodStar
+        | Punct::Arrow
+        | Punct::ArrowStar
+        | Punct::Tilde
+        | Punct::Exclaim
+        | Punct::Plus
+        | Punct::Minus
+        | Punct::Star
+        | Punct::Slash
+        | Punct::Caret
+        | Punct::Amp
+        | Punct::Pipe
+        | Punct::Equal
+        | Punct::PlusEqual
+        | Punct::MinusEqual
+        | Punct::StarEqual
+        | Punct::SlashEqual
+        | Punct::PercentEqual
+        | Punct::CaretEqual
+        | Punct::AmpEqual
+        | Punct::PipeEqual
+        | Punct::EqualEqual
+        | Punct::ExclaimEqual
+        | Punct::LessEqual
+        | Punct::GreaterEqual
+        | Punct::Spaceship
+        | Punct::AmpAmp
+        | Punct::PipePipe
+        | Punct::LessLess
+        | Punct::LessLessEqual
+        | Punct::GreaterGreaterEqual
+        | Punct::PlusPlus
+        | Punct::MinusMinus
+        | Punct::Comma
+        | Punct::CaretCaret => Ok(()),
     }
+}
+
+fn check_root_identifier(
+    session: &RequalSession<'_, '_>,
+    prev: Token,
+    word: Symbol,
+    opts: LexOptions,
+    landing: bool,
+    edit_at: Option<Loc>,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if prev.has(TokFlags::HAS_UCN) {
+        return Err(R::QualifierGlues);
+    }
+    let symbols = session.ast.symbols();
+    // Alternative operator tokens ([lex.digraph]/2) are reserved operators in
+    // C++, never identifiers; in C mode they are ordinary identifiers.
+    if !(opts.c.is_none() && alternative_token(word.as_str(symbols)).is_some()) {
+        let keywords = session.keywords().ok_or(R::NoEvidence)?;
+        let kw = keywords.get(word).ok_or(R::QualifierGlues)?;
+        check_root_keyword(kw)?;
+    }
+    // For a file-spelled site, an active macro spelled like a keyword can
+    // expand to a namespace/class name or empty, changing the boundary.
+    if !landing && let Some(edit_at) = edit_at {
+        for at in [prev.span.lo, edit_at] {
+            match session.ast.macro_state_at(word, at) {
+                Some(MacroState::Undefined) => {}
+                Some(MacroState::Defined(_)) => return Err(R::QualifierGlues),
+                None => return Err(R::NoEvidence),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Builds the translation unit's language-mode keyword table, failing closed
+/// on keywords whose active state depends on flags outside [`LexOptions`]
+/// (`char8_t` under `-fno-char8_t`, `contract_assert` under `-fno-contracts`).
+fn session_keywords(ast: &Ast) -> Option<Keywords> {
+    let opts = ast.placement_lex_options?;
+    let symbols = ast.symbols();
+    let cxx11 = opts.std >= Std::Cxx11;
+    let compat = if opts.clang19 { 19 } else { 22 };
+    let mut kw = Keywords::with_std(symbols, opts.gnu, cxx11, false, compat);
+    kw.remove(symbols, "char8_t");
+    if opts.std < Std::Cxx20 {
+        for k in CXX20_KEYWORDS {
+            kw.remove(symbols, k);
+        }
+    }
+    if let Some(c) = opts.c {
+        kw.for_c(symbols, c, opts.gnu);
+    } else if !cxx11 {
+        for k in CXX11_KEYWORDS {
+            kw.remove(symbols, k);
+        }
+    }
+    Some(kw)
 }
 
 /// A leading `::` can start the operand of a C-style cast ([expr.cast]).
@@ -2567,40 +3552,182 @@ fn cast_operand_boundaries(ast: &Ast) -> Box<[(Loc, Loc)]> {
     boundaries.into_boxed_slice()
 }
 
-/// A keyword after which an added leading `::` starts a new name.
-fn is_root_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "return"
-            | "throw"
-            | "new"
-            | "delete"
-            | "using"
-            | "typename"
-            | "struct"
-            | "class"
-            | "union"
-            | "enum"
-            | "namespace"
-            | "int"
-            | "void"
-            | "char"
-            | "short"
-            | "long"
-            | "signed"
-            | "unsigned"
-            | "bool"
-            | "float"
-            | "double"
-            | "auto"
-            | "const"
-            | "volatile"
-            | "static"
-            | "extern"
-            | "inline"
-            | "typedef"
-            | "wchar_t"
-    )
+/// Exhaustive classification of every [`Kw`] (no wildcard arm): returns `Ok(())`
+/// only for keywords after which an added leading `::` starts a new qualified
+/// name without extending a `nested-name-specifier` or forming an ill-formed
+/// construct. Contextual keywords (`final`, `override`, `import`, `module`,
+/// `pre`, `post`, ...) and revertible/builtin traits are not in [`Kw`] and are
+/// refused before reaching this match.
+#[allow(clippy::too_many_lines, reason = "exhaustive match over every Kw variant")]
+fn check_root_keyword(kw: Kw) -> Result<(), RequalReason> {
+    match kw {
+        // Decl-specifiers, storage-class, function, cv-qualifiers, access
+        // specifiers, and declaration introducers that can precede a type,
+        // base-specifier, using-directive nominee, or declarator-id and cannot
+        // precede `::` as part of a nested-name-specifier.
+        Kw::Auto
+        | Kw::GnuAutoType
+        | Kw::Const
+        | Kw::Consteval
+        | Kw::Constexpr
+        | Kw::Constinit
+        | Kw::Explicit
+        | Kw::Export
+        | Kw::Extern
+        | Kw::Friend
+        | Kw::Inline
+        | Kw::Mutable
+        | Kw::Namespace
+        | Kw::Noreturn
+        | Kw::Private
+        | Kw::Protected
+        | Kw::Public
+        | Kw::Register
+        | Kw::Restrict
+        | Kw::Static
+        | Kw::ThreadLocal
+        | Kw::Typedef
+        | Kw::Using
+        | Kw::Virtual
+        | Kw::Volatile
+        | Kw::Extension
+        // Elaborated type specifiers and `typename`: a written reference
+        // immediately following these keywords opens a type or using-declarator
+        // name whose `nested-name-specifier` accepts a leading `::`
+        // ([dcl.type.elab], [temp.res.general], [namespace.udecl]).
+        | Kw::Class
+        | Kw::Enum
+        | Kw::Struct
+        | Kw::Typename
+        | Kw::Union
+        // Builtin simple-type-specifier keywords that can serve as a return or
+        // variable type before a qualified declarator-id (`int ::ns::f()`).
+        // `char8_t` is excluded (can be an identifier under `-fno-char8_t`).
+        | Kw::Bool
+        | Kw::Char
+        | Kw::Char16
+        | Kw::Char32
+        | Kw::Double
+        | Kw::Float
+        | Kw::Int
+        | Kw::Long
+        | Kw::Short
+        | Kw::Signed
+        | Kw::Unsigned
+        | Kw::Void
+        | Kw::WChar
+        // Statement, expression, constraint, and operator keywords that
+        // directly introduce a type-id, expression, or conversion-type-id
+        // accepting a leading `::`:
+        // - `operator`: `::` is not overloadable ([over.oper]), so
+        //   `operator ::ns::T()` and `operator::ns::T()` parse cleanly.
+        // - `new` / `delete`: `new ::ns::T` and `delete ::ns::p` parse cleanly
+        //   ([expr.new], [expr.delete]).
+        | Kw::Case
+        | Kw::CoAwait
+        | Kw::CoReturn
+        | Kw::CoYield
+        | Kw::Delete
+        | Kw::Do
+        | Kw::Else
+        | Kw::New
+        | Kw::Operator
+        | Kw::Requires
+        | Kw::Return
+        | Kw::Sizeof
+        | Kw::Throw
+        | Kw::GnuAlignof
+        | Kw::Real
+        | Kw::Imag => Ok(()),
+
+        // Keywords that can glue or are ill-formed before `::` (`template`
+        // disambiguator `x.template ::ns::f()`, `decltype` specifier), never
+        // legally precede a bare qualified name, or depend on flags outside
+        // `LexOptions`: fail closed.
+        Kw::Template
+        | Kw::Decltype
+        | Kw::Alignas
+        | Kw::Alignof
+        | Kw::DataSizeof
+        | Kw::Asm
+        | Kw::Atomic
+        | Kw::BitInt
+        | Kw::Break
+        | Kw::Catch
+        | Kw::Char8
+        | Kw::Concept
+        | Kw::ConstCast
+        | Kw::Continue
+        | Kw::ContractAssert
+        | Kw::Default
+        | Kw::DynamicCast
+        | Kw::False
+        | Kw::Float128
+        | Kw::Float16
+        | Kw::Float32
+        | Kw::Float64
+        | Kw::StdFloat128
+        | Kw::Float32x
+        | Kw::Float64x
+        | Kw::Bf16
+        | Kw::ExtInt
+        | Kw::Fp16
+        | Kw::For
+        | Kw::Goto
+        | Kw::If
+        | Kw::Int128
+        | Kw::Noexcept
+        | Kw::Nullptr
+        | Kw::Nonnull
+        | Kw::Nullable
+        | Kw::NullUnspecified
+        | Kw::NullableResult
+        | Kw::GnuNull
+        | Kw::ReinterpretCast
+        | Kw::StaticAssert
+        | Kw::StaticCast
+        | Kw::Switch
+        | Kw::This
+        | Kw::True
+        | Kw::Try
+        | Kw::Typeid
+        | Kw::Typeof
+        | Kw::TypeofUnqual
+        | Kw::While
+        | Kw::Attribute
+        | Kw::Declspec
+        | Kw::Label
+        | Kw::Complex
+        | Kw::Imaginary
+        | Kw::Decimal32
+        | Kw::Decimal64
+        | Kw::Decimal128
+        | Kw::BuiltinOffsetof
+        | Kw::BuiltinChooseExpr
+        | Kw::Generic
+        | Kw::BuiltinBitCast
+        | Kw::BuiltinVaArg
+        | Kw::BuiltinConvertVector
+        | Kw::BuiltinHasAttribute
+        | Kw::BuiltinFile
+        | Kw::BuiltinFileName
+        | Kw::BuiltinFunction
+        | Kw::Func
+        | Kw::FunctionName
+        | Kw::PrettyFunction
+        | Kw::BuiltinLine
+        | Kw::BuiltinColumn
+        | Kw::BuiltinSourceLocation
+        | Kw::ArmStreaming
+        | Kw::ArmStreamingCompatible
+        | Kw::ArmIn
+        | Kw::ArmOut
+        | Kw::ArmInout
+        | Kw::ArmPreserves
+        | Kw::ArmAgnostic
+        | Kw::ArmLocallyStreaming
+        | Kw::ArmNew => Err(RequalReason::QualifierGlues),
+    }
 }
 
 /// Finds the edit token and, when the file proves it, its preceding token.
@@ -2613,7 +3740,7 @@ fn written_token_neighbors(
     let base = Loc::from_raw(start.to_raw() - offset);
     let len = session.sm.file_len(file).ok_or(R::NoEvidence)?;
     let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
-    let mut cache = session.boundary_tokens.borrow_mut();
+    let mut cache = session.boundary_cache().tokens.borrow_mut();
     let tokens =
         cache.entry(base).or_insert_with(|| lex_boundary_tokens(session, file, base, len, opts));
     let pos = tokens.partition_point(|t| t.span.lo < start);
@@ -2849,5 +3976,92 @@ mod tests {
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+    }
+
+    #[test]
+    fn root_punct_and_keyword_tables_cover_digraphs_splices_and_standards() {
+        let cxx26 = LexOptions::new(Std::Cxx26);
+        let cxx98 = LexOptions::new(Std::Cxx98);
+        let mut no_dg = LexOptions::new(Std::Cxx98);
+        no_dg.digraphs = false;
+
+        // Always refused when adding `::` (even when separated):
+        for punct in [
+            Punct::Greater,
+            Punct::GreaterGreater,
+            Punct::RParen,
+            Punct::RSquare,
+            Punct::SpliceClose,
+            Punct::ColonColon,
+            Punct::Hash,
+            Punct::HashHash,
+        ] {
+            assert_eq!(
+                check_root_punct(punct, cxx26, true),
+                Err(RequalReason::QualifierGlues),
+                "{punct:?} separated"
+            );
+            assert_eq!(
+                check_root_punct(punct, cxx26, false),
+                Err(RequalReason::QualifierGlues),
+                "{punct:?} adjacent"
+            );
+        }
+
+        // Adjacent-only lexical glue cases:
+        assert_eq!(check_root_punct(Punct::Colon, cxx26, false), Err(RequalReason::QualifierGlues));
+        assert_eq!(check_root_punct(Punct::Colon, cxx26, true), Ok(()));
+        assert_eq!(
+            check_root_punct(Punct::SpliceOpen, cxx26, false),
+            Err(RequalReason::QualifierGlues)
+        );
+        assert_eq!(check_root_punct(Punct::SpliceOpen, cxx26, true), Ok(()));
+        assert_eq!(
+            check_root_punct(Punct::Percent, cxx26, false),
+            Err(RequalReason::QualifierGlues)
+        );
+        assert_eq!(check_root_punct(Punct::Percent, cxx26, true), Ok(()));
+        assert_eq!(check_root_punct(Punct::Percent, no_dg, false), Ok(()));
+        assert_eq!(check_root_punct(Punct::Less, cxx98, false), Err(RequalReason::QualifierGlues));
+        assert_eq!(check_root_punct(Punct::Less, cxx98, true), Ok(()));
+        assert_eq!(check_root_punct(Punct::Less, cxx26, false), Ok(()));
+        assert_eq!(check_root_punct(Punct::Less, no_dg, false), Ok(()));
+
+        // Key keyword classifications:
+        for ok in [
+            Kw::Friend,
+            Kw::Constexpr,
+            Kw::Consteval,
+            Kw::Constinit,
+            Kw::Public,
+            Kw::Protected,
+            Kw::Private,
+            Kw::Operator,
+            Kw::New,
+            Kw::Delete,
+            Kw::Typename,
+            Kw::Requires,
+            Kw::CoAwait,
+            Kw::CoReturn,
+            Kw::CoYield,
+        ] {
+            assert_eq!(check_root_keyword(ok), Ok(()), "{ok:?}");
+        }
+        for glued in [
+            Kw::Template,
+            Kw::Decltype,
+            Kw::Char8,
+            Kw::ContractAssert,
+            Kw::Concept,
+            Kw::Alignof,
+            Kw::Noexcept,
+            Kw::This,
+            Kw::True,
+            Kw::False,
+            Kw::Nullptr,
+            Kw::Goto,
+        ] {
+            assert_eq!(check_root_keyword(glued), Err(RequalReason::QualifierGlues), "{glued:?}");
+        }
     }
 }

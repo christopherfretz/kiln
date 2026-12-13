@@ -3019,14 +3019,17 @@ impl Sema<'_, '_> {
         }
         let (key, omit_parent_edge) = if s.shadow_failed {
             // A shadow repeat stands in for a production `Skip` repeat, whose
-            // binding and canonical-root probes (WP-4665) only run in `Skip`
-            // mode: apply the same coverage check to the shadow's recorded
-            // rows and root so the verifier leaves `WrittenRefs` unchanged.
+            // binding, canonical-root, and uncovered-twin checks only run in
+            // `Skip` mode: apply the same coverage checks to the shadow's
+            // recorded rows and root so the verifier leaves `WrittenRefs`
+            // identical to plain mode.
             if let Some(existing) =
                 self.ast.written_refs.subst_key_of(s.kind, s.template, s.args, s.extra)
-                && self.repeat_binding_or_root_differs(&s, existing)
             {
-                s.skip_binding_diverged = true;
+                if self.repeat_binding_or_root_differs(&s, existing) {
+                    s.skip_binding_diverged = true;
+                }
+                self.mark_uncovered_repeated_twins(&s, existing);
             }
             let existing = self.repeated_attempt_key(&s, close);
             if let Some(existing) = existing {
@@ -3136,8 +3139,12 @@ impl Sema<'_, '_> {
         if !shadow && (record || owner_key.is_some()) {
             self.late_close_scope(owner_key, &late);
         }
+        // A `shadow_failed` or `shadow_dependent` scope stands in for a
+        // production `KeyMode::Skip` repeat, which still conserves the reused
+        // committed key under Rule K for the enclosing extent; only nested
+        // scopes inside a verifier-only cached-alias replay skip conservation.
         if let Some(k) = owner_key
-            && !shadow
+            && self.key_scopes.shadow_alias_replays == 0
         {
             self.conserve_child_key(Some(k), identity);
         }
@@ -16304,6 +16311,14 @@ impl Sema<'_, '_> {
         }
         // Point-of-use ADL can select another binding for the same canonical
         // arguments. Match Skip-mode coverage against the first run's key.
+        self.mark_uncovered_repeated_twins(s, existing);
+    }
+
+    /// Marks ordinary `Twin` rows recorded during a verifier shadow repeat
+    /// (`shadow_failed` or `shadow_dependent`) whose bindings are not covered
+    /// by `existing`'s committed rows, matching production `KeyMode::Skip`
+    /// coverage.
+    fn mark_uncovered_repeated_twins(&mut self, s: &KeyScope, existing: SubstKeyId) {
         for &event in &s.events {
             if let ScopeEvent::Twin(id, kind) = event {
                 let row = *self.ast.written_refs.spec(id);
@@ -23843,6 +23858,76 @@ mod tests {
             assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].2, wrong_head);
             assert_eq!(s.ast.written_refs.misheaded_attempt_links()[0].3, row_loc);
         });
+    }
+
+    /// WP-4981 / WP-5123 (spec/ast.md §18.14.12 "Places of the other key
+    /// kinds"): a non-attempt key (`Satisfaction`) linked through a misheaded
+    /// performer is refused with the performer's `unswept:*` reason in every
+    /// mode (even when the verifier is off), never attached to the row and
+    /// never marked `Unplaced`.
+    #[test]
+    fn non_attempt_misheaded_link_refuses_as_unswept_in_every_mode() {
+        use kiln_ast::QualType;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{
+            PlaceIncomplete, RefLookup, RefQualifier, RefRole, SubstAccountCommit, SubstOutcome,
+            WrittenRef,
+        };
+        use kiln_source::Span;
+
+        for verify in [false, true] {
+            with_diagnostics(|s, _sink| {
+                s.set_verify_written_refs(verify);
+                let f =
+                    s.diags.sm().add_virtual("mishead_non_att.cpp", "a b c".to_owned()).unwrap();
+                let lo = |off| s.diags.sm().loc(f, off);
+                let row_loc = lo(0);
+                let wrong_head = lo(2);
+                let w0 = s
+                    .ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(row_loc, lo(1)),
+                        entity: Some(s.ast.tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        flags: 0,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("row");
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+                let k_sat = s
+                    .ast
+                    .written_refs
+                    .commit_subst_with_account(
+                        SubstKind::Satisfaction,
+                        SubstOutcome::Substituted,
+                        s.ast.tu,
+                        args,
+                        0,
+                        &[],
+                        &[],
+                        SubstAccountCommit { unaccounted: 0, ..SubstAccountCommit::default() },
+                    )
+                    .expect("commit");
+                let misheaded = crate::performer::Performer::written_expr(w0, wrong_head);
+                assert!(s.push_attempt_collector());
+                s.note_selection_attempt_key(k_sat);
+                let buf = s.pop_attempt_collector();
+                s.attach_selection_attempts(misheaded, buf);
+
+                assert!(s.ast.written_refs.misheaded_attempt_links().is_empty());
+                assert!(s.ast.written_refs.subst_attempt_places(k_sat).is_empty());
+                assert_eq!(
+                    s.ast.written_refs.subst_place_incomplete(k_sat),
+                    Some(PlaceIncomplete::UnsweptHook),
+                    "verify={verify}: misheaded non-attempt key must refuse with performer's unswept reason"
+                );
+            });
+        }
     }
 
     /// Mutation test for the head-sourcing invariant: sourcing `Performer.head`
