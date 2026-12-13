@@ -1,0 +1,626 @@
+diff --git a/crates/kiln_ast/src/ast.rs b/crates/kiln_ast/src/ast.rs
+index ac554a5db..e4d22c72b 100644
+--- a/crates/kiln_ast/src/ast.rs
++++ b/crates/kiln_ast/src/ast.rs
+@@ -3376,6 +3376,9 @@ impl Ast {
+     /// origin of `copy` (spec/ast.md §5.1, §23.4.2; WP-5216).
+     #[inline]
+     pub fn record_copy_origin(&mut self, copy: ExprId, origin: ExprId) {
++        if crate::expr::copy_proto::on() {
++            return;
++        }
+         self.exprs.record_copy_origin(copy, origin);
+     }
+ 
+diff --git a/crates/kiln_ast/src/expr.rs b/crates/kiln_ast/src/expr.rs
+index 5f43f45c9..c43437036 100644
+--- a/crates/kiln_ast/src/expr.rs
++++ b/crates/kiln_ast/src/expr.rs
+@@ -3317,7 +3317,9 @@ impl ExprArena {
+         if let Some(&x) = cold.string_token_locs.get(e) {
+             let _ = cold.string_token_locs.insert(id, x);
+         }
+-        if let Some(&x) = cold.copy_origin.get(e) {
++        if !copy_proto::on()
++            && let Some(&x) = cold.copy_origin.get(e)
++        {
+             let _ = cold.copy_origin.insert(id, x);
+         }
+     }
+@@ -3340,6 +3342,7 @@ impl ExprArena {
+         let root = self.copy_origin(origin).unwrap_or(origin);
+         if copy != root {
+             let _ = self.cold.copy_origin.insert(copy, root);
++            copy_proto::log(copy.raw());
+         }
+     }
+ 
+@@ -4774,3 +4777,106 @@ mod copy_origin_tests {
+         assert!(arena.check_restored().is_err());
+     }
+ }
++
++/// PROTOTYPE (WP-5216 design review, not for commit).
++pub mod copy_proto {
++    use std::sync::{Mutex, OnceLock};
++    static LOG: Mutex<Vec<u32>> = Mutex::new(Vec::new());
++    /// Counters and samples of the prototype pass.
++    #[derive(Default, Debug, Clone)]
++    pub struct Stats {
++        pub passes: u64,
++        pub skipped: u64,
++        pub reached_new: u64,
++        pub r1_root: u64,
++        pub r2_unique: u64,
++        pub r2_ambiguous: u64,
++        pub r3_wrapper: u64,
++        pub r4_parent: u64,
++        pub r5_anchor: u64,
++        pub r6_synth: u64,
++        pub rootless: u64,
++        pub in_hole: u64,
++        pub r1_foreign: u64,
++        pub cleared: u64,
++        pub pat_nodes: u64,
++        pub nanos: u64,
++        pub samples: Vec<String>,
++    }
++    pub static STATS: Mutex<Option<Stats>> = Mutex::new(None);
++    pub fn stats<R>(f: impl FnOnce(&mut Stats) -> R) -> R {
++        let mut g = STATS.lock().unwrap();
++        f(g.get_or_insert_with(Stats::default))
++    }
++    pub fn take_stats() -> Stats {
++        STATS.lock().unwrap().take().unwrap_or_default()
++    }
++    pub fn on() -> bool {
++        static ON: OnceLock<bool> = OnceLock::new();
++        *ON.get_or_init(|| std::env::var_os("KILN_COPY_PASS").is_some())
++    }
++    pub fn log(id: u32) {
++        if on() {
++            LOG.lock().unwrap().push(id);
++        }
++    }
++    pub fn mark() -> usize {
++        if on() { LOG.lock().unwrap().len() } else { 0 }
++    }
++    struct Phase {
++        depth: usize,
++        open: Option<u32>,
++        holes: Vec<(u32, u32)>,
++    }
++    static PHASES: Mutex<Vec<Phase>> = Mutex::new(Vec::new());
++    pub fn phase_begin(depth: usize) {
++        if on() {
++            PHASES.lock().unwrap().push(Phase { depth, open: None, holes: Vec::new() });
++        }
++    }
++    pub fn phase_end() -> Vec<(u32, u32)> {
++        if on() { PHASES.lock().unwrap().pop().map(|p| p.holes).unwrap_or_default() } else { Vec::new() }
++    }
++    pub fn frame_pushed(len_after: usize, exprs: usize) {
++        if on()
++            && let Some(p) = PHASES.lock().unwrap().last_mut()
++            && len_after == p.depth + 1
++        {
++            p.open = Some(exprs as u32);
++        }
++    }
++    pub fn frame_popped(len_after: usize, exprs: usize) {
++        if on()
++            && let Some(p) = PHASES.lock().unwrap().last_mut()
++            && len_after == p.depth
++            && let Some(s) = p.open.take()
++        {
++            p.holes.push((s, exprs as u32));
++        }
++    }
++    /// Deferred passes: (root decls, pattern decl, expression watermark).
++    pub static DEFERRED: Mutex<Vec<(Vec<u32>, u32, usize)>> = Mutex::new(Vec::new());
++    pub fn defer(roots: Vec<u32>, pat: u32, before: usize) {
++        if on() && !roots.is_empty() {
++            DEFERRED.lock().unwrap().push((roots, pat, before));
++        }
++    }
++    /// Creation ranges of statement substitutions: (lo, hi, pattern stmt).
++    pub static STMT_CTX: Mutex<Vec<(u32, u32, u32)>> = Mutex::new(Vec::new());
++    /// Copies with no pattern expression to point at.
++    pub static SYNTH: Mutex<Vec<u32>> = Mutex::new(Vec::new());
++    pub fn is_synth(id: u32) -> bool {
++        SYNTH.lock().unwrap().contains(&id)
++    }
++    pub fn reset() {
++        LOG.lock().unwrap().clear();
++        DEFERRED.lock().unwrap().clear();
++        STMT_CTX.lock().unwrap().clear();
++        SYNTH.lock().unwrap().clear();
++        PHASES.lock().unwrap().clear();
++    }
++    pub fn take_from(mark: usize) -> Vec<u32> {
++        let mut g = LOG.lock().unwrap();
++        if mark <= g.len() { g.split_off(mark) } else { Vec::new() }
++    }
++}
+diff --git a/crates/kiln_sema/src/class/ctorinit.rs b/crates/kiln_sema/src/class/ctorinit.rs
+index a679db935..bc7adad6a 100644
+--- a/crates/kiln_sema/src/class/ctorinit.rs
++++ b/crates/kiln_sema/src/class/ctorinit.rs
+@@ -1328,6 +1328,7 @@ impl Sema<'_, '_> {
+     /// the checks that need every definition, the delegation cycles of
+     /// constructors ([class.base.init]/6).
+     pub fn act_on_end_of_translation_unit(&mut self) {
++        self.friend_copy_finish();
+         self.with_tu_diagnostic_frame(|s| {
+             // [basic.link]/16.5: the uses of instantiations an exposure waits
+             // for, now that every instantiation is done (WP-1814).
+diff --git a/crates/kiln_sema/src/except.rs b/crates/kiln_sema/src/except.rs
+index e0a8a2750..a869b7bf6 100644
+--- a/crates/kiln_sema/src/except.rs
++++ b/crates/kiln_sema/src/except.rs
+@@ -1038,6 +1038,9 @@ impl Sema<'_, '_> {
+             return;
+         }
+         self.uninstantiated_exc.remove(&f);
++        let p_before = self.ast.exprs.len();
++        let p_mark = kiln_ast::expr::copy_proto::mark();
++        kiln_ast::expr::copy_proto::phase_begin(self.inst.stack.frames.len() + 1);
+         let pty = self.ast.decls.get(pattern).ty().unwrap_or(QualType::ERROR);
+         let Some(pp) = self.sugared_proto(pty) else { return };
+         let spec = match self.ast.types.exc_spec(&pp) {
+@@ -1081,6 +1084,13 @@ impl Sema<'_, '_> {
+             let t = self.with_exc_spec(ty, spec);
+             self.ast.decls.set_ty(d, t);
+         }
++        let p_holes = kiln_ast::expr::copy_proto::phase_end();
++        if kiln_ast::expr::copy_proto::on()
++            && self.ast.decls.get(pattern).misc().friend() != kiln_ast::decl::FriendKind::None
++        {
++            let _ = (p_mark, &p_holes);
++            kiln_ast::expr::copy_proto::defer(vec![kiln_ast::ids::RawId::raw(f)], kiln_ast::ids::RawId::raw(pattern), p_before);
++        }
+     }
+ 
+     /// `noexcept(expr)` of pattern `pattern` substituted for member `f`;
+diff --git a/crates/kiln_sema/src/templ/class.rs b/crates/kiln_sema/src/templ/class.rs
+index 500efcbcc..bfa3ef4bc 100644
+--- a/crates/kiln_sema/src/templ/class.rs
++++ b/crates/kiln_sema/src/templ/class.rs
+@@ -3522,6 +3522,9 @@ impl Substituter<'_, '_, '_> {
+     /// with body `body` ([temp.inst]/4-5): the parameters are mapped, a
+     /// constructor's ctor-initializer is substituted, then the body.
+     pub(crate) fn function_def(&mut self, f: DeclId, pdef: DeclId, body: kiln_ast::StmtId) {
++        let p_before = self.sema.ast.exprs.len();
++        let p_mark = kiln_ast::expr::copy_proto::mark();
++        kiln_ast::expr::copy_proto::phase_begin(self.sema.inst.stack.frames.len());
+         let sub = self;
+         // clang `InstantiateAttrs` from the definition (WP-1744).
+         sub.sema.clone_clang_sections(f, pdef);
+@@ -3625,6 +3628,11 @@ impl Substituter<'_, '_, '_> {
+             sub.sema.invalidate(f);
+         }
+         sub.sema.act_on_finish_function_def(f, b, rbrace);
++        let p_holes = kiln_ast::expr::copy_proto::phase_end();
++        if sub.record_copy_origins {
++            let _ = (p_mark, &p_holes);
++            kiln_ast::expr::copy_proto::defer(vec![kiln_ast::ids::RawId::raw(f)], kiln_ast::ids::RawId::raw(pdef), p_before);
++        }
+     }
+ 
+     /// The base-specifiers of pattern definition `def`, substituted
+diff --git a/crates/kiln_sema/src/templ/stack.rs b/crates/kiln_sema/src/templ/stack.rs
+index c66efcae0..2644fb2ff 100644
+--- a/crates/kiln_sema/src/templ/stack.rs
++++ b/crates/kiln_sema/src/templ/stack.rs
+@@ -633,6 +633,21 @@ impl Sema<'_, '_> {
+                 _ => None,
+             },
+         });
++        kiln_ast::expr::copy_proto::frame_pushed(self.inst.stack.frames.len(), self.ast.exprs.len());
++        if kiln_ast::expr::copy_proto::on()
++            && self.kind_of(entity).is_function()
++            && self.kind_of(template).is_function()
++            && self.ast.decls.get(template).misc().friend() != kiln_ast::decl::FriendKind::None
++            && !self.ast.decls.get(entity).ctx().is_some_and(|c| {
++                self.ast.decls.get(c).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
++            })
++        {
++            kiln_ast::expr::copy_proto::defer(
++                vec![kiln_ast::ids::RawId::raw(entity)],
++                kiln_ast::ids::RawId::raw(template),
++                self.ast.exprs.len(),
++            );
++        }
+         if is_explicit_read_owner_frame(kind) {
+             self.push_explicit_reader(entity);
+         }
+@@ -646,6 +661,7 @@ impl Sema<'_, '_> {
+         #[cfg(feature = "op-stats")]
+         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
+         let Some(f) = self.inst.stack.pop() else { return };
++        kiln_ast::expr::copy_proto::frame_popped(self.inst.stack.frames.len(), self.ast.exprs.len());
+         self.dm_frame_popped();
+         if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
+             // Not a read of the body being parsed: the evaluation that
+diff --git a/crates/kiln_sema/src/templ/subst/decls.rs b/crates/kiln_sema/src/templ/subst/decls.rs
+index e0e655b50..e115012a2 100644
+--- a/crates/kiln_sema/src/templ/subst/decls.rs
++++ b/crates/kiln_sema/src/templ/subst/decls.rs
+@@ -3010,8 +3010,34 @@ impl Substituter<'_, '_, '_> {
+     /// A friend declaration of the pattern ([temp.friend]).
+     pub(crate) fn friend_decl(&mut self, d: DeclId) -> SubstResult<Option<DeclId>> {
+         let saved_copy = std::mem::replace(&mut self.record_copy_origins, true);
++        let p_before = self.sema.ast.exprs.len();
++        let p_mark = kiln_ast::expr::copy_proto::mark();
++        kiln_ast::expr::copy_proto::phase_begin(self.sema.inst.stack.frames.len());
++        let p_decls = self.sema.decl_count();
++        let p_class = self.sema.current_class().map(|c| c.record);
+         let r = self.friend_decl_inner(d);
+         self.record_copy_origins = saved_copy;
++        let p_holes = kiln_ast::expr::copy_proto::phase_end();
++        if kiln_ast::expr::copy_proto::on() {
++            let mut roots: Vec<DeclId> = Vec::new();
++            if let Ok(Some(x)) = r {
++                roots.push(x);
++            }
++            for i in p_decls..self.sema.decl_count() {
++                let fd = DeclId::new(i);
++                if self.sema.kind_of(fd) == DeclKind::Friend
++                    && self.sema.ast.decls.get(fd).ctx() == p_class
++                    && !roots.contains(&fd)
++                {
++                    roots.push(fd);
++                }
++            }
++            if roots.is_empty() {
++                kiln_ast::expr::copy_proto::stats(|s| s.skipped += 1);
++            }
++            let _ = (p_mark, &p_holes);
++            kiln_ast::expr::copy_proto::defer(roots.iter().map(|&r| kiln_ast::ids::RawId::raw(r)).collect(), kiln_ast::ids::RawId::raw(d), p_before);
++        }
+         r
+     }
+ 
+diff --git a/crates/kiln_sema/src/templ/subst/exprs.rs b/crates/kiln_sema/src/templ/subst/exprs.rs
+index ce21fb882..1374531e9 100644
+--- a/crates/kiln_sema/src/templ/subst/exprs.rs
++++ b/crates/kiln_sema/src/templ/subst/exprs.rs
+@@ -563,6 +563,7 @@ impl Substituter<'_, '_, '_> {
+                 && e2 != e
+             {
+                 self.record_expr_copy_origin(e2, e, before);
++                self.proto_root(e2, e, before);
+             }
+             self.sema.mark_shared_expr_referenced(e2);
+             self.sema.note_shared_consteval_only(e2);
+@@ -620,6 +621,7 @@ impl Substituter<'_, '_, '_> {
+                 && r != e
+             {
+                 self.record_expr_copy_origin(r, e, before);
++                self.proto_root(r, e, before);
+             }
+             self.inherit_written_extent(e, r);
+             if r != e
+@@ -6637,3 +6639,297 @@ fn same_or_instantiated_from(ast: &kiln_ast::Ast, d_r: DeclId, d_p: DeclId) -> b
+     }
+     false
+ }
++
++// PROTOTYPE (WP-5216 design review, not for commit).
++impl Substituter<'_, '_, '_> {
++    fn proto_root(&mut self, r: ExprId, e: ExprId, before: usize) {
++        if kiln_ast::expr::copy_proto::on()
++            && r.index() as usize > before
++            && self.sema.ast.exprs.copy_origin(r).is_none()
++        {
++            self.sema.ast.exprs.record_copy_origin(r, e);
++            kiln_ast::expr::copy_proto::stats(|s| s.r1_root += 1);
++        }
++    }
++}
++
++fn proto_is_wrapper(k: ExprKind) -> bool {
++    matches!(
++        k,
++        ExprKind::ImplicitCastExpr
++            | ExprKind::ConstantExpr
++            | ExprKind::MaterializeTemporaryExpr
++            | ExprKind::CXXBindTemporaryExpr
++            | ExprKind::ExprWithCleanups
++    )
++}
++
++impl crate::Sema<'_, '_> {
++    /// End-of-phase pass: stamps every expression created after `before`
++    /// that is reachable from `inst_roots` and clears every entry this
++    /// phase logged on a node that is not.
++    pub(crate) fn friend_copy_pass(
++        &mut self,
++        inst_roots: &[DeclId],
++        pat_root: DeclId,
++        before: usize,
++        log_mark: usize,
++        holes: &[(u32, u32)],
++    ) -> Vec<ExprId> {
++        use kiln_ast::expr::copy_proto as cp;
++        use kiln_source::fx::{FxHashMap, FxHashSet};
++        if !cp::on() {
++            return Vec::new();
++        }
++        let t0 = std::time::Instant::now();
++        let _ = log_mark;
++        let logged: Vec<u32> = Vec::new();
++        let mut reached: Vec<ExprId> = Vec::new();
++        for &d in inst_roots {
++            reached.extend(
++                self.ast
++                    .decl_reachable_exprs(d)
++                    .into_iter()
++                    .map(|r| r.expr)
++                    .filter(|e| e.index() as usize > before),
++            );
++        }
++        reached.sort_unstable();
++        reached.dedup();
++        let reached_set: FxHashSet<ExprId> = reached.iter().copied().collect();
++        let mut cleared = 0u64;
++        for raw in logged {
++            let e = ExprId::new(raw);
++            if e.index() as usize > before && !reached_set.contains(&e) {
++                self.ast.clear_copy_origin(e);
++                cleared += 1;
++            }
++        }
++        // Pattern candidates by location (written nodes only).
++        let pat: Vec<ExprId> =
++            self.ast.decl_reachable_exprs(pat_root).into_iter().map(|r| r.expr).collect();
++        let pat_set: FxHashSet<ExprId> = pat.iter().copied().collect();
++        let mut by_loc: FxHashMap<Loc, Vec<ExprId>> = FxHashMap::default();
++        for &p in &pat {
++            let n = self.ast.exprs.get(p);
++            if n.loc().is_valid() && !proto_is_wrapper(n.kind()) {
++                by_loc.entry(n.loc()).or_default().push(p);
++            }
++        }
++        // Parent relation among the reached new nodes.
++        let mut parent: FxHashMap<ExprId, ExprId> = FxHashMap::default();
++        let mut kids = Vec::new();
++        for &p in &reached {
++            kids.clear();
++            self.ast.exprs.children_into(p, &self.ast.lists, &mut kids);
++            if self.ast.exprs.get(p).kind() == ExprKind::InitListExpr
++                && let Some(syn) = self.ast.exprs.syntactic_list(p)
++            {
++                kids.push(syn);
++            }
++            for &k in &kids {
++                if k != p && reached_set.contains(&k) {
++                    parent.entry(k).or_insert(p);
++                }
++            }
++        }
++        let mut st = cp::Stats::default();
++        let in_hole = |e: ExprId| holes.iter().any(|&(a, b)| e.raw() > a && e.raw() <= b);
++        // R1 roots must name a node of this pattern friend.
++        for &n in &reached {
++            if let Some(o) = self.ast.exprs.copy_origin(n)
++                && !pat_set.contains(&o)
++                && !pat.iter().any(|&p| self.ast.exprs.copy_origin(p) == Some(o))
++            {
++                st.r1_foreign += 1;
++                if st.samples.len() < 40 {
++                    st.samples.push(format!(
++                        "r1_foreign {:?} e{} -> {:?} e{}",
++                        self.ast.exprs.get(n).kind(),
++                        n.raw(),
++                        self.ast.exprs.get(o).kind(),
++                        o.raw()
++                    ));
++                }
++                self.ast.clear_copy_origin(n);
++            }
++        }
++        for &n in &reached {
++            if in_hole(n) {
++                st.in_hole += 1;
++                if st.samples.len() < 40 {
++                    st.samples.push(format!(
++                        "in_hole {:?} e{} (origin {:?})",
++                        self.ast.exprs.get(n).kind(),
++                        n.raw(),
++                        self.ast.exprs.copy_origin(n)
++                    ));
++                }
++                continue;
++            }
++            if self.ast.exprs.copy_origin(n).is_some() {
++                continue;
++            }
++            let o = self.proto_resolve(n, true, &reached_set, &pat_set, &by_loc, &parent, &mut st);
++            if o.is_none() {
++                cp::SYNTH.lock().unwrap().push(n.raw());
++                st.rootless += 1;
++                if st.samples.len() < 40 {
++                    st.samples.push(format!(
++                        "rootless {:?} e{}",
++                        self.ast.exprs.get(n).kind(),
++                        n.raw()
++                    ));
++                }
++            }
++        }
++        let dt = t0.elapsed().as_nanos() as u64;
++        cp::stats(|s| {
++            s.passes += 1;
++            s.reached_new += reached.len() as u64;
++            s.r2_unique += st.r2_unique;
++            s.r2_ambiguous += st.r2_ambiguous;
++            s.r3_wrapper += st.r3_wrapper;
++            s.r4_parent += st.r4_parent;
++            s.rootless += st.rootless;
++            s.in_hole += st.in_hole;
++            s.r1_foreign += st.r1_foreign;
++            s.cleared += cleared;
++            s.pat_nodes += pat.len() as u64;
++            s.nanos += dt;
++            for x in st.samples {
++                if s.samples.len() < 60 {
++                    s.samples.push(x);
++                }
++            }
++        });
++        reached
++    }
++
++    /// Settle: runs every deferred pass (one per instantiated friend, at
++    /// its lowest watermark), then drops every root entry on a node no
++    /// pass reached.
++    pub(crate) fn friend_copy_finish(&mut self) {
++        use kiln_ast::expr::copy_proto as cp;
++        if !cp::on() {
++            return;
++        }
++        let deferred = std::mem::take(&mut *cp::DEFERRED.lock().unwrap());
++        let mut by_root: std::collections::BTreeMap<u32, (u32, usize)> = Default::default();
++        for (roots, pat, before) in deferred {
++            for r in roots {
++                let e = by_root.entry(r).or_insert((pat, before));
++                if before < e.1 {
++                    *e = (pat, before);
++                }
++            }
++        }
++        let mut all: kiln_source::fx::FxHashSet<ExprId> = Default::default();
++        for (&r, &(pat, before)) in &by_root {
++            let got = self.friend_copy_pass(&[DeclId::new(r)], DeclId::new(pat), before, 0, &[]);
++            all.extend(got);
++        }
++        let logged = cp::take_from(0);
++        let mut cleared = 0;
++        for raw in logged {
++            let e = ExprId::new(raw);
++            if (e.index() as usize) < self.ast.exprs.len()
++                && !all.contains(&e)
++                && self.ast.exprs.copy_origin(e).is_some()
++            {
++                self.ast.clear_copy_origin(e);
++                cleared += 1;
++            }
++        }
++        cp::stats(|s| s.cleared += cleared);
++    }
++
++    #[allow(clippy::too_many_arguments)]
++    fn proto_resolve(
++        &mut self,
++        n: ExprId,
++        up: bool,
++        reached: &kiln_source::fx::FxHashSet<ExprId>,
++        pat_set: &kiln_source::fx::FxHashSet<ExprId>,
++        by_loc: &kiln_source::fx::FxHashMap<Loc, Vec<ExprId>>,
++        parent: &kiln_source::fx::FxHashMap<ExprId, ExprId>,
++        st: &mut kiln_ast::expr::copy_proto::Stats,
++    ) -> Option<ExprId> {
++        if let Some(o) = self.ast.exprs.copy_origin(n) {
++            return Some(o);
++        }
++        let node = *self.ast.exprs.get(n);
++        let kind = node.kind();
++        let names = |k: ExprKind| matches!(k, ExprKind::DeclRefExpr | ExprKind::MemberExpr);
++        // R2: the written pattern node at the same location.
++        if !proto_is_wrapper(kind)
++            && let Some(c) = by_loc.get(&node.loc())
++        {
++            let mut cands: Vec<ExprId> = c
++                .iter()
++                .copied()
++                .filter(|&p| {
++                    let pk = self.ast.exprs.get(p).kind();
++                    !(names(kind) && names(pk)) || {
++                        let (dr, dp) = (self.ast.exprs.decl(n), self.ast.exprs.decl(p));
++                        let (nr, np) = (self.ast.decls.get(dr), self.ast.decls.get(dp));
++                        (nr.kind() == np.kind() && nr.name() == np.name() && nr.loc() == np.loc())
++                            || same_or_instantiated_from(&self.ast, dr, dp)
++                    }
++                })
++                .collect();
++            if cands.iter().any(|&p| self.ast.exprs.get(p).kind() == kind) {
++                cands.retain(|&p| self.ast.exprs.get(p).kind() == kind);
++            }
++            if let Some(&p) = cands.first() {
++                if cands.len() == 1 {
++                    st.r2_unique += 1;
++                } else {
++                    st.r2_ambiguous += 1;
++                    if st.samples.len() < 40 {
++                        st.samples.push(format!(
++                            "ambiguous {:?} e{} loc={} cands={:?}",
++                            kind,
++                            n.raw(),
++                            node.loc().to_raw(),
++                            cands
++                                .iter()
++                                .map(|&p| format!("{:?}", self.ast.exprs.get(p).kind()))
++                                .collect::<Vec<_>>()
++                        ));
++                    }
++                }
++                self.ast.exprs.record_copy_origin(n, p);
++                return self.ast.exprs.copy_origin(n);
++            }
++        }
++        // R3: an implicit wrapper takes its operand's origin.
++        if proto_is_wrapper(kind) {
++            let k = self.ast.exprs.operand(n);
++            let o = if reached.contains(&k) {
++                self.proto_resolve(k, false, reached, pat_set, by_loc, parent, st)
++            } else if let Some(o) = self.ast.exprs.copy_origin(k) {
++                Some(o)
++            } else if pat_set.contains(&k) {
++                Some(k)
++            } else {
++                None
++            };
++            if let Some(o) = o {
++                st.r3_wrapper += 1;
++                self.ast.exprs.record_copy_origin(n, o);
++                return Some(o);
++            }
++        }
++        // R4: the enclosing reached node's origin.
++        if up && let Some(&p) = parent.get(&n) {
++            let o = self.proto_resolve(p, true, reached, pat_set, by_loc, parent, st);
++            if let Some(o) = o {
++                st.r4_parent += 1;
++                self.ast.exprs.record_copy_origin(n, o);
++                return Some(o);
++            }
++        }
++        None
++    }
++}
+diff --git a/crates/kiln_sema/src/templ/subst/stmts.rs b/crates/kiln_sema/src/templ/subst/stmts.rs
+index 1daa35213..0fe07c852 100644
+--- a/crates/kiln_sema/src/templ/subst/stmts.rs
++++ b/crates/kiln_sema/src/templ/subst/stmts.rs
+@@ -27,7 +27,19 @@ impl Substituter<'_, '_, '_> {
+         let (init_failures, errors) = (self.init_failures, self.sema.diags.error_count());
+         let body_errors = self.sema.inst.body_errors;
+         let mark = self.sema.failure_mark();
+-        match self.stmt_node(s) {
++        let p_lo = self.sema.ast.exprs.len();
++        let p_res = self.stmt_node(s);
++        if self.record_copy_origins && kiln_ast::expr::copy_proto::on() {
++            let hi = self.sema.ast.exprs.len();
++            if hi > p_lo {
++                kiln_ast::expr::copy_proto::STMT_CTX.lock().unwrap().push((
++                    p_lo as u32,
++                    hi as u32,
++                    kiln_ast::ids::RawId::raw(s),
++                ));
++            }
++        }
++        match p_res {
+             // A `return` whose operand does not convert to the return type
+             // (an error reported here, not in a nested instantiation) is
+             // `StmtError` in clang's `BuildReturnStmt`: the body is
