@@ -456,7 +456,7 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// included, and the `odr-use records` identity component.
 /// Version 324 (WP-4972) adds `FateLog::pragma_ops`, carrying `_Pragma`
 /// string-literal operands in the snapshot-carried fate logs.
-pub(crate) const FORMAT_VERSION: u32 = 324;
+pub(crate) const FORMAT_VERSION: u32 = 325;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

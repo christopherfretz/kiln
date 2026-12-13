@@ -1,7 +1,7 @@
 //! `TypeContext`: storage, queries and the interning core (spec/types.md
 //! §3, §4, §7, §13). The per-kind constructors are in `canon.rs`.
 
-use super::args::{ArgTable, ArgView};
+use super::args::{ArgTable, ArgView, TemplateArg};
 use super::func::{ExcSpec, FuncInfo, FuncProto, NoexceptValue, ParamAbi, TypeList};
 use super::intern::{InternTable, KeyedTable, fx_hash};
 use super::kinds::{
@@ -52,6 +52,34 @@ pub enum TypeOfOperand {
     Type(QualType),
     /// The canonical form of a dependent `typeof(expr)`.
     Profile(ProfileId),
+}
+
+/// The full canonical converted argument list of a substituted alias template
+/// specialization type (`TypeView::TemplateSpecialization { alias: true,
+/// underlying: Some(_), .. }`), in parameter order, with how many leading
+/// positions came from written template arguments (`written`): positions
+/// from `written` on that are not a `TemplateArg::Pack` were materialized
+/// from the parameters' default template arguments ([temp.arg.general]/9).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, kiln_snap::Snap)]
+pub struct AliasConvertedArgs {
+    /// The canonical converted argument list (one argument per template
+    /// parameter: non-type arguments converted when not value-dependent,
+    /// defaults materialized as `SubstKind::DefaultArg` key identity sees
+    /// them, trailing parameter pack as a `Pack`).
+    pub args: ArgListId,
+    /// Number of leading positions in `args` converted from written
+    /// template arguments (before the first default argument taken, clamped
+    /// to the length of `args`).
+    pub written: u16,
+}
+
+impl AliasConvertedArgs {
+    /// Whether slot `index` of `args` (with element `arg`) was materialized
+    /// from the parameter's default template argument rather than written
+    /// (or a trailing parameter pack, which cannot have a default).
+    pub fn is_defaulted(self, index: usize, arg: TemplateArg) -> bool {
+        index >= usize::from(self.written) && !matches!(arg.view(), ArgView::Pack(_))
+    }
 }
 
 /// A type node decoded into its operands (spec/types.md §15 R1). Obtained
@@ -297,13 +325,14 @@ pub struct TypeContext {
     /// wrote is kept too, as sugar only (spec/types.md §7.2 "Written
     /// bounds", WP-3015).
     pub(crate) inst_bounds: kiln_source::fx::FxHashSet<ExprId>,
-    /// For each non-dependent alias template specialization type whose
-    /// written arguments differ from its converted ones (a non-type
-    /// argument written as an expression, a defaulted argument, a pack):
-    /// the canonical converted list, the specialization's identity
-    /// ([temp.alias]/2, [temp.type]/1; [`TypeContext::alias_converted`]).
-    /// The type itself keeps the written list for printing.
-    pub(crate) alias_converted: kiln_source::fx::FxHashMap<TypeId, ArgListId>,
+    /// For each substituted alias template specialization type (non-dependent
+    /// or dependent) whose written arguments differ from its canonical
+    /// converted ones or that took any default argument: the full canonical
+    /// converted list and leading written count
+    /// ([temp.alias]/2, [temp.type]/1; [`TypeContext::alias_converted`],
+    /// [`TypeContext::alias_converted_info`]). The type itself keeps the
+    /// written list for printing.
+    pub(crate) alias_converted: kiln_source::fx::FxHashMap<TypeId, AliasConvertedArgs>,
     pub(crate) nns: KeyedTable,
     pub(crate) args: ArgTable,
     pub(crate) profiles: ProfileTable,
@@ -1606,21 +1635,71 @@ impl TypeContext {
 
     /// The canonical converted argument list of alias template
     /// specialization type `spec` (one argument per parameter, non-type
-    /// arguments as values, defaults filled in): its identity
-    /// ([temp.alias]/2, [temp.type]/1), so `A<1 + 2>` and `A<3>` reflect
-    /// the same specialization. Falls back to the canonical written list
-    /// when no converted list was recorded (a dependent specialization).
+    /// arguments converted when not value-dependent, defaults materialized,
+    /// trailing pack as a `Pack`): its identity ([temp.alias]/2,
+    /// [temp.type]/1), so `A<1 + 2>` and `A<3>` reflect the same
+    /// specialization, and a dependent site's prefix `..i` matches its
+    /// defaulted parameter `i`'s `DefaultArg` key arguments. Falls back to
+    /// the canonical written list when no converted list was recorded
+    /// (all arguments written and already canonical, or an unsubstitutable
+    /// pack-expansion alias).
     pub fn alias_converted(&self, spec: TypeId, written: ArgListId) -> ArgListId {
-        self.alias_converted.get(&spec).copied().unwrap_or_else(|| self.canonical_args(written))
+        self.alias_converted.get(&spec).map_or_else(|| self.canonical_args(written), |c| c.args)
     }
 
-    /// Records `converted` (canonical) as the identity of the alias
-    /// template specialization type `spec` written with arguments
-    /// `written` ([`TypeContext::alias_converted`]); nothing is stored
-    /// when the written list canonicalizes to it already.
-    pub fn note_alias_converted(&mut self, spec: TypeId, written: ArgListId, converted: ArgListId) {
-        if self.canonical_args(written) != converted {
-            self.alias_converted.insert(spec, converted);
+    /// The full canonical converted argument list and leading written count
+    /// of substituted alias template specialization type `spec`
+    /// ([`AliasConvertedArgs`]); `None` when `spec` is not a substituted
+    /// alias template specialization (`TypeView::TemplateSpecialization {
+    /// alias: true, underlying: Some(_), .. }`).
+    pub fn alias_converted_info(&self, spec: TypeId) -> Option<AliasConvertedArgs> {
+        let TypeView::TemplateSpecialization { args, underlying: Some(_), alias: true, .. } =
+            self.view(spec)
+        else {
+            return None;
+        };
+        Some(self.alias_converted.get(&spec).copied().unwrap_or_else(|| {
+            let args = self.canonical_args(args);
+            let written = u16::try_from(self.args(args).len()).unwrap_or(u16::MAX);
+            AliasConvertedArgs { args, written }
+        }))
+    }
+
+    /// The sparse stored [`AliasConvertedArgs`] entry for `spec`, if one was
+    /// recorded (absent when `canonical_args(written)` already equals the
+    /// converted list and all positions were written).
+    pub fn alias_converted_entry(&self, spec: TypeId) -> Option<AliasConvertedArgs> {
+        self.alias_converted.get(&spec).copied()
+    }
+
+    /// Records `converted` (canonical) and `written_count` (leading
+    /// positions converted from written arguments, before the first default
+    /// taken) for alias template specialization type `spec` written with
+    /// arguments `written` ([`TypeContext::alias_converted`],
+    /// [`TypeContext::alias_converted_info`]); nothing is stored when the
+    /// written list canonicalizes to `converted` already and all positions
+    /// were written.
+    pub fn note_alias_converted(
+        &mut self,
+        spec: TypeId,
+        written: ArgListId,
+        converted: ArgListId,
+        written_count: usize,
+    ) {
+        let len = self.args(converted).len();
+        let written_u16 = u16::try_from(written_count.min(len)).unwrap_or(u16::MAX);
+        if self.canonical_args(written) != converted || usize::from(written_u16) < len {
+            self.alias_converted
+                .insert(spec, AliasConvertedArgs { args: converted, written: written_u16 });
+        }
+    }
+
+    /// Copies any stored `alias_converted` entry from `from` to `to` (when
+    /// wrapping a specialization in a qualified `nns::template A<...>` name
+    /// without re-checking its arguments).
+    pub fn copy_alias_converted(&mut self, from: TypeId, to: TypeId) {
+        if let Some(&info) = self.alias_converted.get(&from) {
+            self.alias_converted.insert(to, info);
         }
     }
 

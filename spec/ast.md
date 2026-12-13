@@ -16599,6 +16599,31 @@ that maps to a key the importer already has keeps the importer's record,
 compared as a later run: it is flagged `order_dependent` when the image's
 record spells differently or is flagged itself.
 
+**Dependent alias specialization converted arguments (WP-5197).** A
+substituted alias template specialization type
+(`TypeView::TemplateSpecialization { alias: true, underlying: Some(_), .. }`,
+both non-dependent and dependent — including inside a pattern and inside a
+`KeySpelling.root` after re-substitution) records its full canonical converted
+argument list and leading written count in `TypeContext::alias_converted` as
+`AliasConvertedArgs { args, written }` (`TypeContext::alias_converted_info`,
+`TypeContext::alias_converted`; `AliasConvertedArgs::is_defaulted(i, arg)` is
+true for defaulted parameter slots `i >= written` that are not a `Pack`).
+Written non-type arguments that are not value-dependent are converted to their
+canonical `Value`s, dependent written non-type arguments keep their canonical
+expression profiles, and defaulted parameters are materialized in parameter
+order so that for every defaulted slot `i`, prefix `args[..i]` is the exact
+canonical argument list of the corresponding `SubstKind::DefaultArg` key
+identity (`template`, `args[..i]`, parameter declaration). The map stays
+sparse (omitted when `canonical_args(written)` already equals the converted
+list and all positions were written); `TypeContext::alias_converted_info`
+reconstructs the all-written tuple for omitted substituted alias sites and
+returns `None` for non-alias types and unsubstitutable pack-expansion alias
+specializations (`underlying: None`). `Parser::template_kw_name` preserves the
+entry when wrapping `nns::template A<...>`. Carried across PCH snapshots
+(`TypeContext::alias_converted`, validated on restore; `FORMAT_VERSION = 325`)
+and module declaration images (`alias_converted` section, `IMAGE_VERSION =
+207`).
+
 **Checks.** `KILN_VERIFY_WRITTEN_REFS=1` reports a record whose arguments
 are not its key's canonical arguments, with more written positions than
 arguments, with a root type for a key whose root is no single type, or

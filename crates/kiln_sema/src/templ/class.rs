@@ -632,6 +632,7 @@ impl Sema<'_, '_> {
         // The template-id's spelling (spec/ast.md §18.14.13): how many
         // converted arguments it wrote, and whether substitution formed it.
         let conv_spelling = self.templ.conv_done.filter(|c| c.template == tmpl);
+        let written_count = conv_spelling.map_or(usize::MAX, |c| c.written);
         // [temp.names]/9: a non-dependent alias template-id requires the
         // alias's associated constraints satisfied (clang's
         // `CheckTemplateIdType`; a SFINAE failure in an immediate context,
@@ -705,7 +706,7 @@ impl Sema<'_, '_> {
             if let Some(d) = deleg {
                 self.note_subst_key_use(d);
             }
-            return Ok(self.alias_spec_type(name, list, u, conv, dependent));
+            return Ok(self.alias_spec_type(name, list, u, conv, written_count));
         }
         let Some(u) = self.ast.decls.typedef(pattern).map(|t| t.underlying) else { return Err(()) };
         let depth = self.template_param_depth(tmpl);
@@ -966,7 +967,7 @@ impl Sema<'_, '_> {
                 self.written_memos.rhs.remove(&key);
             }
         }
-        Ok(self.alias_spec_type(name, list, u, conv, dependent))
+        Ok(self.alias_spec_type(name, list, u, conv, written_count))
     }
 
     /// Number of cached alias-template expansions in `alias_cache` (for tests).
@@ -1040,23 +1041,24 @@ impl Sema<'_, '_> {
         if held.has_error() { None } else { result.ok() }
     }
     /// The sugar type `name<written>` over aliased type `u`. It keeps the
-    /// arguments as written for printing; a non-dependent one records its
-    /// canonical converted arguments as its identity ([temp.alias]/2,
-    /// [temp.type]/1: `A<1 + 2>` and `A<3>` are the same specialization;
-    /// clang's `CheckTemplateArgumentList`), which `^^A<1 + 2>` reflects
-    /// (spec/sema-templates.md §4.10).
+    /// arguments as written for printing, and records its full canonical
+    /// converted argument list and leading written count as its identity
+    /// ([temp.alias]/2, [temp.type]/1: `A<1 + 2>` and `A<3>` are the same
+    /// specialization; clang's `CheckTemplateArgumentList`), for both
+    /// non-dependent sites (which `^^A<1 + 2>` reflects,
+    /// spec/sema-templates.md §4.10) and dependent sites (so a tooling
+    /// client can match defaulted parameters against `DefaultArg` keys,
+    /// spec/ast.md §18.14.13).
     fn alias_spec_type(
         &mut self,
         name: TemplateNameId,
         written: ArgListId,
         u: QualType,
         conv: ConvertedArgs,
-        dependent: bool,
+        written_count: usize,
     ) -> QualType {
         let t = self.ast.types.template_specialization(name, written, Some(u), true);
-        if !dependent {
-            self.ast.types.note_alias_converted(t.ty(), written, conv.canonical);
-        }
+        self.ast.types.note_alias_converted(t.ty(), written, conv.canonical, written_count);
         t
     }
 
