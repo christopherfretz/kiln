@@ -651,7 +651,6 @@ impl WrittenRefs {
         }
         let mut nodes = vec![false; self.len()];
         let mut type_or_template_node = vec![false; self.len()];
-        let mut nodes_by_entry: Vec<Option<PatternNode>> = vec![None; self.len()];
         for (node, id) in self.pattern_nodes() {
             if let Some(n) = nodes.get_mut(id.index()) {
                 *n = true;
@@ -660,9 +659,6 @@ impl WrittenRefs {
                 && let Some(t) = type_or_template_node.get_mut(id.index())
             {
                 *t = true;
-            }
-            if let Some(slot) = nodes_by_entry.get_mut(id.index()) {
-                *slot = Some(node);
             }
         }
         let image_entry = if self.image_entry_ranges().is_empty() {
@@ -689,8 +685,7 @@ impl WrittenRefs {
                 *slot = true;
             }
         }
-        let discarded_alias_arg =
-            alias::collect_discarded_alias_entries(self, ast, sm, &nodes_by_entry);
+        let discarded_alias_arg = alias::collect_discarded_alias_entries(self, ast, sm);
         let mut dep_names = vec![0u32; self.len()];
         let mut name_pool: Vec<Box<str>> = Vec::new();
         let mut name_ids: FxHashMap<String, u32> = FxHashMap::default();

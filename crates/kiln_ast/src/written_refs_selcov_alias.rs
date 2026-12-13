@@ -12,8 +12,8 @@
 //!    unsubstituted without a row or miss; with no row in the group they
 //!    must fail closed as `Uncovered::DiscardedAliasArg`.
 
-use kiln_source::SourceManager;
 use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{SourceManager, Span};
 
 use super::{PatternNode, PatternRoot, REF_DEPENDENT, WrittenRefs};
 use crate::Ast;
@@ -36,6 +36,8 @@ const WALK_BUDGET: usize = 8192;
 struct AliasParamUsage {
     /// Total number of template parameters in the alias template's head.
     num_params: u16,
+    /// Minimum number of explicit arguments required before any pack or default.
+    min_explicit_args: u16,
     /// Index of the trailing parameter pack, if any.
     pack_index: Option<u16>,
     /// Parameter indices at the alias template's own depth used by its RHS.
@@ -46,7 +48,13 @@ struct AliasParamUsage {
 
 impl AliasParamUsage {
     fn fail_closed() -> Self {
-        Self { num_params: 0, pack_index: None, used: FxHashSet::default(), unknown: true }
+        Self {
+            num_params: 0,
+            min_explicit_args: 0,
+            pack_index: None,
+            used: FxHashSet::default(),
+            unknown: true,
+        }
     }
 
     fn discards_any(&self) -> bool {
@@ -116,6 +124,7 @@ impl AliasUsageCache {
         if num_params == 0 {
             return AliasParamUsage {
                 num_params: 0,
+                min_explicit_args: 0,
                 pack_index: None,
                 used: FxHashSet::default(),
                 unknown: false,
@@ -128,6 +137,23 @@ impl AliasUsageCache {
         let pack_index = params.iter().enumerate().find_map(|(i, &p)| {
             ast.template_parm(p).filter(|pi| pi.pack).and_then(|_| u16::try_from(i).ok())
         });
+        let mut min_explicit_args = num_params;
+        for redecl in ast.redecls_of(alias_tmpl) {
+            let Some(ri) = ast.template_info(redecl) else { continue };
+            let rhead = ast.templates.param_list(ri.params);
+            let req = ast
+                .lists
+                .iter::<DeclId>(rhead.params)
+                .take_while(|&p| {
+                    !ast.template_parm(p).is_some_and(|pi| pi.pack)
+                        && ast.templates.defaults.get(p).is_none()
+                        && ast.templates.inherited_defaults.get(p).is_none()
+                })
+                .count();
+            if let Ok(req_u16) = u16::try_from(req) {
+                min_explicit_args = min_explicit_args.min(req_u16);
+            }
+        }
         let mut used = FxHashSet::default();
         let mut budget = WALK_BUDGET;
         let ok =
@@ -135,7 +161,7 @@ impl AliasUsageCache {
         if !ok {
             return AliasParamUsage::fail_closed();
         }
-        AliasParamUsage { num_params, pack_index, used, unknown: false }
+        AliasParamUsage { num_params, min_explicit_args, pack_index, used, unknown: false }
     }
 
     #[allow(clippy::too_many_lines, reason = "one arm per TypeView variant")]
@@ -1772,35 +1798,308 @@ impl DiscardedTargets {
         }
     }
 
-    fn matches_node(&self, node: PatternNode) -> bool {
+    /// Matches `node` against this target set. Returns `None` for node kinds
+    /// that cannot be classified against the set (callers fail closed).
+    fn matches_node(&self, ast: &Ast, node: PatternNode) -> Option<bool> {
         match node {
-            PatternNode::Type(q, _) => self.types.contains(&q.without_quals()),
-            PatternNode::Template(tn, _) => self.templates.contains(&tn),
+            PatternNode::Type(q, _) => Some(self.types.contains(&q.without_quals())),
+            PatternNode::Template(tn, _) => Some(self.templates.contains(&tn)),
             PatternNode::Expr(e)
             | PatternNode::Oper(e, _)
             | PatternNode::ExprType(e)
-            | PatternNode::ExprRow(e) => self.exprs.contains(&e),
-            _ => false,
+            | PatternNode::ExprRow(e) => Some(self.exprs.contains(&e)),
+            PatternNode::DeclType(d) => {
+                let ty = ast.decls.written_decl_type(d).or_else(|| ast.decls.get(d).ty())?;
+                Some(self.types.contains(&ty.without_quals()))
+            }
+            PatternNode::Decl(_) | PatternNode::Base(..) | PatternNode::MemInit(..) => None,
         }
     }
 }
 
+/// Discarded and retained argument targets observed across uses of one
+/// discarding alias template.
+#[derive(Default)]
+struct AliasArgTargets {
+    discarded: DiscardedTargets,
+    retained: DiscardedTargets,
+}
+
+/// Skips whitespace and C/C++ comments starting at `pos` in `bytes`. Returns
+/// `None` if an unterminated block comment is encountered.
+fn skip_ws_and_comments(bytes: &[u8], mut pos: usize) -> Option<usize> {
+    loop {
+        while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+            pos += 1;
+        }
+        if pos + 1 < bytes.len() && bytes[pos] == b'/' && bytes[pos + 1] == b'/' {
+            pos += 2;
+            while pos < bytes.len() && bytes[pos] != b'\n' {
+                pos += 1;
+            }
+            continue;
+        }
+        if pos + 1 < bytes.len() && bytes[pos] == b'/' && bytes[pos + 1] == b'*' {
+            pos += 2;
+            let mut closed = false;
+            while pos + 1 < bytes.len() {
+                if bytes[pos] == b'*' && bytes[pos + 1] == b'/' {
+                    pos += 2;
+                    closed = true;
+                    break;
+                }
+                pos += 1;
+            }
+            if !closed {
+                return None;
+            }
+            continue;
+        }
+        return Some(pos);
+    }
+}
+
+/// Returns true if the spelling buffer immediately after `span.hi` starts with
+/// punctuation that cannot begin a template argument list (e.g., an alias
+/// template passed as a template-template argument `Foo<First>`).
+fn definitely_not_template_id(sm: &SourceManager, span: Span) -> bool {
+    let Some((file, hi)) = sm.offset_of(sm.spelling_loc(span.hi)) else {
+        return false;
+    };
+    let bytes = sm.text(file).as_bytes();
+    let Some(pos) = skip_ws_and_comments(bytes, hi as usize) else {
+        return false;
+    };
+    matches!(bytes.get(pos), Some(b',' | b'>' | b')' | b']' | b'}' | b';' | b'=' | b':'))
+}
+
+/// Splits the written template-argument list `<arg0, arg1, ...>` immediately
+/// following a file-spelled alias template name into per-argument byte ranges
+/// and the closing `>` offset. Returns `None` on any syntax that cannot be
+/// scanned with certainty (macro tokens, raw strings, unbalanced delimiters).
+#[allow(clippy::too_many_lines, reason = "conservative lexer for C++ template argument lists")]
+fn scan_template_arg_ranges(sm: &SourceManager, span: Span) -> Option<(Vec<(u32, u32)>, u32)> {
+    if !span.lo.is_file() || !span.hi.is_file() {
+        return None;
+    }
+    let (file, lo) = sm.offset_of(span.lo)?;
+    let (hi_file, hi) = sm.offset_of(span.hi)?;
+    if hi_file != file || hi < lo {
+        return None;
+    }
+    let bytes = sm.text(file).as_bytes();
+    let mut pos = skip_ws_and_comments(bytes, hi as usize)?;
+    // Must start with `<`, not `<<`, `<=`, `<=>`, or `<:`.
+    if bytes.get(pos) != Some(&b'<') || matches!(bytes.get(pos + 1), Some(b'<' | b'=' | b':')) {
+        return None;
+    }
+    pos += 1;
+    let mut arg_start = pos;
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    let mut paren = 0u32;
+    let mut bracket = 0u32;
+    let mut brace = 0u32;
+    let mut angle = 0u32;
+
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'/' if bytes.get(pos + 1) == Some(&b'/') => {
+                pos += 2;
+                while pos < bytes.len() && bytes[pos] != b'\n' {
+                    pos += 1;
+                }
+            }
+            b'/' if bytes.get(pos + 1) == Some(&b'*') => {
+                pos += 2;
+                let mut closed = false;
+                while pos + 1 < bytes.len() {
+                    if bytes[pos] == b'*' && bytes[pos + 1] == b'/' {
+                        pos += 2;
+                        closed = true;
+                        break;
+                    }
+                    pos += 1;
+                }
+                if !closed {
+                    return None;
+                }
+            }
+            b'"' => {
+                // Bail out on raw string literals `R"..."` to fail closed.
+                if pos > 0 && bytes[pos - 1] == b'R' {
+                    return None;
+                }
+                pos += 1;
+                let mut closed = false;
+                while pos < bytes.len() {
+                    if bytes[pos] == b'\\' {
+                        pos += 2;
+                        continue;
+                    }
+                    if bytes[pos] == b'"' {
+                        pos += 1;
+                        closed = true;
+                        break;
+                    }
+                    pos += 1;
+                }
+                if !closed {
+                    return None;
+                }
+            }
+            b'\'' => {
+                // Digit separator inside numeric literal (e.g. `1'000`).
+                if pos > 0 && bytes[pos - 1].is_ascii_hexdigit() {
+                    pos += 1;
+                    continue;
+                }
+                pos += 1;
+                let mut closed = false;
+                while pos < bytes.len() {
+                    if bytes[pos] == b'\\' {
+                        pos += 2;
+                        continue;
+                    }
+                    if bytes[pos] == b'\'' {
+                        pos += 1;
+                        closed = true;
+                        break;
+                    }
+                    pos += 1;
+                }
+                if !closed {
+                    return None;
+                }
+            }
+            b'(' => {
+                paren += 1;
+                pos += 1;
+            }
+            b')' => {
+                paren = paren.checked_sub(1)?;
+                pos += 1;
+            }
+            b'[' => {
+                bracket += 1;
+                pos += 1;
+            }
+            b']' => {
+                bracket = bracket.checked_sub(1)?;
+                pos += 1;
+            }
+            b'{' => {
+                brace += 1;
+                pos += 1;
+            }
+            b'}' => {
+                brace = brace.checked_sub(1)?;
+                pos += 1;
+            }
+            b'-' if paren == 0
+                && bracket == 0
+                && brace == 0
+                && bytes.get(pos + 1) == Some(&b'>') =>
+            {
+                // Trailing return type `->` inside a function-type template argument.
+                pos += 2;
+            }
+            b',' if paren == 0 && bracket == 0 && brace == 0 && angle == 0 => {
+                ranges.push((u32::try_from(arg_start).ok()?, u32::try_from(pos).ok()?));
+                pos += 1;
+                arg_start = pos;
+            }
+            b'<' if paren == 0 && bracket == 0 && brace == 0 => {
+                if bytes.get(pos + 1) == Some(&b'<') {
+                    pos += 2;
+                } else if bytes.get(pos + 1) == Some(&b'=') {
+                    pos += if bytes.get(pos + 2) == Some(&b'>') { 3 } else { 2 };
+                } else {
+                    angle += 1;
+                    pos += 1;
+                }
+            }
+            b'>' if paren == 0 && bracket == 0 && brace == 0 => {
+                if angle == 0 {
+                    ranges.push((u32::try_from(arg_start).ok()?, u32::try_from(pos).ok()?));
+                    return Some((ranges, u32::try_from(pos).ok()?));
+                }
+                angle -= 1;
+                pos += 1;
+            }
+            b';' | b'#' if paren == 0 && bracket == 0 && brace == 0 => return None,
+            _ => pos += 1,
+        }
+    }
+    None
+}
+
+/// Returns true only when `entry_nodes` positively prove the entry belongs
+/// strictly to a retained (non-discarded) argument of the alias and not to any
+/// discarded argument. Unclassified or absent nodes fail closed (`false`).
+fn positively_retained_by_nodes(
+    ast: &Ast,
+    usage: &AliasParamUsage,
+    targets: Option<&AliasArgTargets>,
+    entry_nodes: Option<&[PatternNode]>,
+) -> bool {
+    if usage.discards_all() {
+        return false;
+    }
+    let (Some(targets), Some(nodes)) = (targets, entry_nodes) else {
+        return false;
+    };
+    if nodes.is_empty() {
+        return false;
+    }
+    nodes.iter().all(|&node| {
+        targets.discarded.matches_node(ast, node) == Some(false)
+            && targets.retained.matches_node(ast, node) == Some(true)
+    })
+}
+
 /// Marks every dependent entry in `refs` that sits inside a discarded
-/// argument of a `TypeAliasTemplate`.
+/// argument of a `TypeAliasTemplate` (failing closed whenever an entry inside
+/// a discarding alias's argument list cannot be positively proven strictly
+/// retained).
 #[allow(
     clippy::too_many_lines,
-    reason = "scans discarding alias specializations and matches their written entries"
+    reason = "scans discarding alias specializations and classifies their written entries"
 )]
 pub(super) fn collect_discarded_alias_entries(
     refs: &WrittenRefs,
     ast: &Ast,
     sm: &SourceManager,
-    nodes_by_entry: &[Option<PatternNode>],
 ) -> Vec<bool> {
+    let mut out = vec![false; refs.len()];
+    let entries = refs.slice(0..refs.len());
     let mut cache = AliasUsageCache::default();
-    let mut discarded_by_alias: FxHashMap<DeclId, DiscardedTargets> = FxHashMap::default();
-    let mut all_discarded_exprs: FxHashSet<ExprId> = FxHashSet::default();
 
+    let mut alias_entries: Vec<(usize, DeclId, AliasParamUsage)> = Vec::new();
+    for (j, entry) in entries.iter().enumerate() {
+        let Some(d) = entry.entity else { continue };
+        let alias_first = ast.first(d);
+        if ast.decls.get(alias_first).kind() != DeclKind::TypeAliasTemplate {
+            continue;
+        }
+        let usage = cache.usage(ast, alias_first);
+        if usage.discards_any() {
+            alias_entries.push((j, alias_first, usage));
+        }
+    }
+    if alias_entries.is_empty() {
+        return out;
+    }
+
+    let mut nodes_by_entry: FxHashMap<usize, Vec<PatternNode>> = FxHashMap::default();
+    for (node, id) in refs.pattern_nodes() {
+        let idx = id.index();
+        if entries.get(idx).is_some_and(|e| e.flags & REF_DEPENDENT != 0) {
+            nodes_by_entry.entry(idx).or_default().push(node);
+        }
+    }
+
+    let mut targets_by_alias: FxHashMap<DeclId, AliasArgTargets> = FxHashMap::default();
+    let mut all_discarded_exprs: FxHashSet<ExprId> = FxHashSet::default();
     let total_types = ast.types.len() as u32;
     for raw in FIRST_USER_TYPE..total_types {
         let tid = TypeId::new(raw);
@@ -1814,61 +2113,58 @@ pub(super) fn collect_discarded_alias_entries(
         if !usage.discards_any() {
             continue;
         }
-        let targets = discarded_by_alias.entry(alias_first).or_default();
+        let targets = targets_by_alias.entry(alias_first).or_default();
         for (i, &arg) in ast.types.args(args).iter().enumerate() {
-            if !usage.arg_is_discarded(i) {
+            let mut dep_budget = WALK_BUDGET;
+            if !arg_has_dependent(ast, arg, &mut dep_budget) {
                 continue;
             }
-            let mut dep_budget = WALK_BUDGET;
-            if arg_has_dependent(ast, arg, &mut dep_budget) {
-                let mut add_budget = WALK_BUDGET;
-                targets.add_arg(ast, arg, &mut add_budget);
+            let mut add_budget = WALK_BUDGET;
+            if usage.arg_is_discarded(i) {
+                targets.discarded.add_arg(ast, arg, &mut add_budget);
+            } else {
+                targets.retained.add_arg(ast, arg, &mut add_budget);
             }
         }
     }
-    for t in discarded_by_alias.values() {
-        all_discarded_exprs.extend(t.exprs.iter().copied());
+    for t in targets_by_alias.values() {
+        all_discarded_exprs.extend(t.discarded.exprs.iter().copied());
     }
 
-    let mut out = vec![false; refs.len()];
     // Expressions have unique `ExprId`s, so any dependent pattern node naming
     // a discarded expression is matched directly regardless of macro layout.
     if !all_discarded_exprs.is_empty() {
-        for (id, entry) in refs.iter() {
-            if entry.flags & REF_DEPENDENT == 0 {
-                continue;
-            }
-            if let Some(
-                PatternNode::Expr(e)
-                | PatternNode::Oper(e, _)
-                | PatternNode::ExprType(e)
-                | PatternNode::ExprRow(e),
-            ) = nodes_by_entry[id.index()]
-                && all_discarded_exprs.contains(&e)
-            {
-                out[id.index()] = true;
+        for (&idx, nodes) in &nodes_by_entry {
+            if nodes.iter().any(|node| {
+                matches!(
+                    *node,
+                    PatternNode::Expr(e)
+                        | PatternNode::Oper(e, _)
+                        | PatternNode::ExprType(e)
+                        | PatternNode::ExprRow(e)
+                        if all_discarded_exprs.contains(&e)
+                )
+            }) {
+                out[idx] = true;
             }
         }
     }
 
-    // For types/templates/NNS (which are interned), pair each discarding alias
-    // template `WrittenRef` entry `j` with the dependent entries parsed inside
-    // its template argument list (`i < j`, same expansion file, offset >= alias).
-    let entries = refs.slice(0..refs.len());
-    for (j, entry) in entries.iter().enumerate() {
-        let Some(d) = entry.entity else { continue };
-        let alias_first = ast.first(d);
-        if ast.decls.get(alias_first).kind() != DeclKind::TypeAliasTemplate {
-            continue;
-        }
-        let usage = cache.usage(ast, alias_first);
-        if !usage.discards_any() {
+    // Pair each discarding alias template `WrittenRef` entry `j` with the
+    // dependent entries parsed inside its template argument list (`i < j`,
+    // same expansion file, offset >= alias).
+    for (j, alias_first, usage) in alias_entries {
+        let entry = &entries[j];
+        if definitely_not_template_id(sm, entry.range) {
             continue;
         }
         let Some((alias_file, alias_lo)) = sm.offset_of(sm.expansion_loc(entry.range.lo)) else {
             continue;
         };
-        let targets = discarded_by_alias.get(&alias_first);
+        let alias_spell = sm.offset_of(sm.spelling_loc(entry.range.lo));
+        let scanned = scan_template_arg_ranges(sm, entry.range)
+            .filter(|(ranges, _)| ranges.len() >= usize::from(usage.min_explicit_args));
+        let targets = targets_by_alias.get(&alias_first);
         let mut i = j;
         while i > 0 {
             i -= 1;
@@ -1882,17 +2178,43 @@ pub(super) fn collect_discarded_alias_entries(
             if cur.flags & REF_DEPENDENT == 0 {
                 continue;
             }
-            let same_macro_site = off == alias_lo;
-            let matched = match (targets, nodes_by_entry[i]) {
-                (Some(t), Some(node)) if t.matches_node(node) => true,
-                // If the alias discards every parameter and the entry is
-                // strictly after the alias token in expansion order, it lies
-                // inside the alias's argument list even if its node was absent
-                // or represents a dependent qualifier component.
-                (Some(_), _) if usage.discards_all() && !same_macro_site => true,
-                _ => false,
-            };
-            if matched {
+            if off == alias_lo {
+                // Inside one macro expansion: skip tokens spelled before the
+                // alias name in the same buffer (they precede `Alias<...>`).
+                if let (Some((sf, so)), Some((af, ao))) =
+                    (sm.offset_of(sm.spelling_loc(cur.range.lo)), alias_spell)
+                    && sf == af
+                    && so < ao
+                {
+                    continue;
+                }
+                if !positively_retained_by_nodes(
+                    ast,
+                    &usage,
+                    targets,
+                    nodes_by_entry.get(&i).map(Vec::as_slice),
+                ) {
+                    out[i] = true;
+                }
+                continue;
+            }
+            if let Some((ref ranges, close_gt)) = scanned
+                && cur.range.lo.is_file()
+                && off < close_gt
+            {
+                let slot = ranges.iter().position(|&(lo, hi)| lo <= off && off < hi);
+                match slot {
+                    Some(k) if !usage.arg_is_discarded(k) => {}
+                    _ => out[i] = true,
+                }
+                continue;
+            }
+            if !positively_retained_by_nodes(
+                ast,
+                &usage,
+                targets,
+                nodes_by_entry.get(&i).map(Vec::as_slice),
+            ) {
                 out[i] = true;
             }
         }

@@ -1098,6 +1098,64 @@ fn discarded_alias_arguments_without_rows_refuse() {
 }
 
 #[test]
+fn partially_discarding_alias_declaration_nodes_refuse() {
+    let dir = scratch("selection-coverage-partial-discard-alias");
+    let source = "template<class A, class B> using First = A;\n\
+                  template<class> constexpr bool T1 = false;\n\
+                  template<class> struct Box {};\n\
+                  struct X { using a = int; using kept = int; };\n\
+                  template<class T> void h1(T) noexcept(T1<First<int, void(typename T::a)>>) {}\n\
+                  template<class T> void h2(T) noexcept(T1<First<int, int (*)(typename T::a)>>) {}\n\
+                  template<class T> void h3(T) noexcept(T1<First<int, Box<void(typename T::a)>>>) {}\n\
+                  template<class T> void h4(T) { static_assert(!T1<First<int, void(typename T::a)>>); }\n\
+                  template<class T> constexpr bool v5 = T1<First<int, void(typename T::a)>>;\n\
+                  template<class T> void h6(T) noexcept(T1<First<int, typename T::a*>>) {}\n\
+                  template<class T> void h7(T) noexcept(T1<First<typename T::kept, void(typename T::a)>>) {}\n\
+                  #define WRAP_FIRST(D) T1<First<int, D>>\n\
+                  template<class T> void h8(T) noexcept(WRAP_FIRST(void(typename T::a))) {}\n\
+                  void u() {\n\
+                      h1(X{}); h2(X{}); h3(X{}); h4(X{}); (void)v5<X>;\n\
+                      h6(X{}); h8(X{});\n\
+                  }\n";
+    std::fs::write(dir.join("first.cpp"), source).unwrap();
+    let discarded_sites: Vec<String> = positions(source, "T::a")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("{line}:{}", col.parse::<usize>().unwrap() + 3)
+        })
+        .collect();
+    assert_eq!(discarded_sites.len(), 8);
+    let kept_sites: Vec<String> = positions(source, "T::kept")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("{line}:{}", col.parse::<usize>().unwrap() + 3)
+        })
+        .collect();
+    assert_eq!(kept_sites.len(), 1);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "first.cpp"]);
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for site in &discarded_sites {
+            let lines = section(&dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
+            assert!(
+                line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+                "{compat} {site}: {line}\n{dump}"
+            );
+        }
+        for site in &kept_sites {
+            let lines = section(&dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
+            assert!(line.starts_with("complete "), "{compat} kept {site}: {line}\n{dump}");
+        }
+    }
+}
+
+#[test]
 fn complete_twin_group_rows_carry_complete_ordinary_and_adl_routes() {
     use kiln_ast::written_refs::{
         REF_DEPENDENT, RefRole, RouteKind, RouteState, SelectionCoverage,
