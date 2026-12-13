@@ -25,7 +25,8 @@ use kiln_ast::written_refs::{
     RefLookup, RefRole, RouteKind, RouteState, WrittenRef, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_lex::{LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
+use kiln_lex::{Encoding, LexOptions, Lexer, Punct, Std, TokFlags, TokKind, Token};
+use kiln_parse::keywords::{CXX11_KEYWORDS, CXX20_KEYWORDS, Keywords, Kw, alternative_token};
 use kiln_pp::{PpRecord, RecordFlags};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -90,6 +91,7 @@ pub struct RequalSession<'a, 'c> {
     sig_memo: RefCell<namespace_declarator::SigMemo>,
     boundary_tokens: RefCell<HashMap<Loc, Vec<Token>>>,
     cast_operand_boundaries: OnceCell<Box<[(Loc, Loc)]>>,
+    keywords: OnceCell<Option<Box<Keywords>>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
     #[cfg(test)]
@@ -133,6 +135,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             sig_memo: RefCell::new(namespace_declarator::SigMemo::default()),
             boundary_tokens: RefCell::new(HashMap::new()),
             cast_operand_boundaries: OnceCell::new(),
+            keywords: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
             #[cfg(test)]
@@ -511,6 +514,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let index =
             self.written_ref_coverage.get_or_init(|| WrittenRefCoverage::build(self.ast, loc_src));
         index.rows_covering(self.ast, loc_src, decl, full)
+    }
+
+    fn keywords(&self) -> Option<&Keywords> {
+        self.keywords.get_or_init(|| session_keywords(self.ast).map(Box::new)).as_deref()
     }
 }
 
@@ -2459,46 +2466,235 @@ fn check_root_boundary(
         return Ok(());
     }
     let prev = prev.ok_or(R::NoEvidence)?;
+    if adding
+        && prev.kind == TokKind::Punct(Punct::RParen)
+        && session
+            .cast_operand_boundaries
+            .get_or_init(|| cast_operand_boundaries(session.ast))
+            .binary_search(&(prev.span.lo, start))
+            .is_ok()
+    {
+        return Ok(());
+    }
+    check_boundary_token(session, Some(prev), separated, adding, false, Some(edit_at))
+}
+
+/// Checks whether adding or removing a leading `::` immediately after `prev`
+/// is free of lexical merging and grammatical gluing.
+///
+/// - `separated`: whitespace or a newline separates `prev` from the edit point.
+/// - `adding`: `true` when inserting `::`, `false` when removing `::`.
+/// - `landing`: `true` when `prev` is a delivered predecessor at a macro
+///   landing (`Before::Token`): tokens are already separated and a delivered
+///   keyword is no longer subject to macro expansion.
+/// - `edit_at`: for file-spelled sites, the real edit location (which may
+///   differ from `prev.span.lo` when a declaration moves); macro state of an
+///   admitted keyword or alternative token is verified at both `prev.span.lo`
+///   and `edit_at`.
+pub(super) fn check_boundary_token(
+    session: &RequalSession<'_, '_>,
+    prev: Option<Token>,
+    separated: bool,
+    adding: bool,
+    landing: bool,
+    edit_at: Option<Loc>,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if !adding && (separated || landing) {
+        return Ok(());
+    }
+    let Some(prev) = prev else { return Ok(()) };
+    let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
     if !adding {
         return match prev.kind {
             TokKind::Identifier(_)
             | TokKind::PpNumber
             | TokKind::CharLit(_)
             | TokKind::StringLit(_)
-            | TokKind::RawStringLit(_) => Err(R::QualifierGlues),
-            TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-            _ => Ok(()),
+            | TokKind::RawStringLit(_)
+            | TokKind::Punct(Punct::Hash | Punct::HashHash) => Err(R::QualifierGlues),
+            TokKind::Punct(_) => Ok(()),
+            TokKind::Other(_)
+            | TokKind::Unknown
+            | TokKind::HeaderName
+            | TokKind::Comment
+            | TokKind::Eod
+            | TokKind::Eof => Err(R::NoEvidence),
         };
     }
     match prev.kind {
-        TokKind::Punct(Punct::RParen)
-            if session
-                .cast_operand_boundaries
-                .get_or_init(|| cast_operand_boundaries(session.ast))
-                .binary_search(&(prev.span.lo, start))
-                .is_ok() =>
-        {
-            Ok(())
-        }
-        TokKind::Punct(Punct::Greater | Punct::GreaterGreater | Punct::RParen) => {
-            Err(R::QualifierGlues)
-        }
-        TokKind::Punct(Punct::Colon | Punct::ColonColon) if !separated => Err(R::QualifierGlues),
+        TokKind::Punct(punct) => check_root_punct(punct, opts, separated || landing),
         TokKind::Identifier(word) => {
-            if !is_root_keyword(word.as_str(session.ast.symbols())) {
-                return Err(R::QualifierGlues);
-            }
-            if [prev.span.lo, edit_at].into_iter().all(|at| {
-                matches!(session.ast.macro_state_at(word, at), Some(MacroState::Undefined))
-            }) {
+            check_root_identifier(session, prev, word, opts, landing, edit_at)
+        }
+        // Linkage-specification string literal (`extern "C" ::ns::T f();`):
+        // cannot merge with `::` or start a nested-name-specifier.
+        TokKind::StringLit(Encoding::Ordinary) => Ok(()),
+        TokKind::PpNumber
+        | TokKind::CharLit(_)
+        | TokKind::StringLit(_)
+        | TokKind::RawStringLit(_) => Err(R::QualifierGlues),
+        TokKind::Other(_)
+        | TokKind::Unknown
+        | TokKind::HeaderName
+        | TokKind::Comment
+        | TokKind::Eod
+        | TokKind::Eof => Err(R::NoEvidence),
+    }
+}
+
+/// Exhaustive punctuator classification for adding a leading `::` immediately
+/// after `punct` (no wildcard arm).
+fn check_root_punct(punct: Punct, opts: LexOptions, separated: bool) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    match punct {
+        // Punctuators that can end a `nested-name-specifier`
+        // (`simple-template-id`, `decltype-specifier`, C++26
+        // `pack-index-specifier` including digraph `:>`, C++26
+        // `splice-specifier`), or that cannot legally precede a leading `::`
+        // (`::`, `#`/`%:`, `##`/`%:%:`): always refuse.
+        Punct::Greater
+        | Punct::GreaterGreater
+        | Punct::RParen
+        | Punct::RSquare
+        | Punct::SpliceClose
+        | Punct::ColonColon
+        | Punct::Hash
+        | Punct::HashHash => Err(R::QualifierGlues),
+
+        // `:` + `::` lexes as `::` `:` when adjacent; `[:` + `::` produces
+        // `[:::` when adjacent.
+        Punct::Colon | Punct::SpliceOpen => {
+            if separated {
                 Ok(())
             } else {
-                Err(R::NoEvidence)
+                Err(R::QualifierGlues)
             }
         }
-        TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-        _ => Ok(()),
+
+        // `%` + `::` lexes as digraph `%:` (`#`) + `:` when adjacent and
+        // digraphs are enabled ([lex.digraph]).
+        Punct::Percent => {
+            if separated || !opts.digraphs {
+                Ok(())
+            } else {
+                Err(R::QualifierGlues)
+            }
+        }
+
+        // `<` + `::` lexes as digraph `<:` (`[`) + `:` before C++11 when
+        // adjacent and digraphs are enabled ([lex.pptoken]/3.2).
+        Punct::Less => {
+            if separated || !opts.digraphs || opts.std >= Std::Cxx11 {
+                Ok(())
+            } else {
+                Err(R::QualifierGlues)
+            }
+        }
+
+        Punct::LBrace
+        | Punct::RBrace
+        | Punct::LSquare
+        | Punct::LParen
+        | Punct::Semi
+        | Punct::Ellipsis
+        | Punct::Question
+        | Punct::Period
+        | Punct::PeriodStar
+        | Punct::Arrow
+        | Punct::ArrowStar
+        | Punct::Tilde
+        | Punct::Exclaim
+        | Punct::Plus
+        | Punct::Minus
+        | Punct::Star
+        | Punct::Slash
+        | Punct::Caret
+        | Punct::Amp
+        | Punct::Pipe
+        | Punct::Equal
+        | Punct::PlusEqual
+        | Punct::MinusEqual
+        | Punct::StarEqual
+        | Punct::SlashEqual
+        | Punct::PercentEqual
+        | Punct::CaretEqual
+        | Punct::AmpEqual
+        | Punct::PipeEqual
+        | Punct::EqualEqual
+        | Punct::ExclaimEqual
+        | Punct::LessEqual
+        | Punct::GreaterEqual
+        | Punct::Spaceship
+        | Punct::AmpAmp
+        | Punct::PipePipe
+        | Punct::LessLess
+        | Punct::LessLessEqual
+        | Punct::GreaterGreaterEqual
+        | Punct::PlusPlus
+        | Punct::MinusMinus
+        | Punct::Comma
+        | Punct::CaretCaret => Ok(()),
     }
+}
+
+fn check_root_identifier(
+    session: &RequalSession<'_, '_>,
+    prev: Token,
+    word: Symbol,
+    opts: LexOptions,
+    landing: bool,
+    edit_at: Option<Loc>,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    if prev.has(TokFlags::HAS_UCN) {
+        return Err(R::QualifierGlues);
+    }
+    let symbols = session.ast.symbols();
+    // Alternative operator tokens ([lex.digraph]/2) are reserved operators in
+    // C++, never identifiers; in C mode they are ordinary identifiers.
+    if !(opts.c.is_none() && alternative_token(word.as_str(symbols)).is_some()) {
+        let keywords = session.keywords().ok_or(R::NoEvidence)?;
+        let kw = keywords.get(word).ok_or(R::QualifierGlues)?;
+        check_root_keyword(kw)?;
+    }
+    // For a file-spelled site, an active macro spelled like a keyword can
+    // expand to a namespace/class name or empty, changing the boundary.
+    if !landing && let Some(edit_at) = edit_at {
+        for at in [prev.span.lo, edit_at] {
+            match session.ast.macro_state_at(word, at) {
+                Some(MacroState::Undefined) => {}
+                Some(MacroState::Defined(_)) => return Err(R::QualifierGlues),
+                None => return Err(R::NoEvidence),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Builds the translation unit's language-mode keyword table, failing closed
+/// on keywords whose active state depends on flags outside [`LexOptions`]
+/// (`char8_t` under `-fno-char8_t`, `contract_assert` under `-fno-contracts`).
+fn session_keywords(ast: &Ast) -> Option<Keywords> {
+    let opts = ast.placement_lex_options?;
+    let symbols = ast.symbols();
+    let cxx11 = opts.std >= Std::Cxx11;
+    let compat = if opts.clang19 { 19 } else { 22 };
+    let mut kw = Keywords::with_std(symbols, opts.gnu, cxx11, false, compat);
+    kw.remove(symbols, "char8_t");
+    if opts.std < Std::Cxx20 {
+        for k in CXX20_KEYWORDS {
+            kw.remove(symbols, k);
+        }
+    }
+    if let Some(c) = opts.c {
+        kw.for_c(symbols, c, opts.gnu);
+    } else if !cxx11 {
+        for k in CXX11_KEYWORDS {
+            kw.remove(symbols, k);
+        }
+    }
+    Some(kw)
 }
 
 /// A leading `::` can start the operand of a C-style cast ([expr.cast]).
@@ -2520,40 +2716,182 @@ fn cast_operand_boundaries(ast: &Ast) -> Box<[(Loc, Loc)]> {
     boundaries.into_boxed_slice()
 }
 
-/// A keyword after which an added leading `::` starts a new name.
-fn is_root_keyword(word: &str) -> bool {
-    matches!(
-        word,
-        "return"
-            | "throw"
-            | "new"
-            | "delete"
-            | "using"
-            | "typename"
-            | "struct"
-            | "class"
-            | "union"
-            | "enum"
-            | "namespace"
-            | "int"
-            | "void"
-            | "char"
-            | "short"
-            | "long"
-            | "signed"
-            | "unsigned"
-            | "bool"
-            | "float"
-            | "double"
-            | "auto"
-            | "const"
-            | "volatile"
-            | "static"
-            | "extern"
-            | "inline"
-            | "typedef"
-            | "wchar_t"
-    )
+/// Exhaustive classification of every [`Kw`] (no wildcard arm): returns `Ok(())`
+/// only for keywords after which an added leading `::` starts a new qualified
+/// name without extending a `nested-name-specifier` or forming an ill-formed
+/// construct. Contextual keywords (`final`, `override`, `import`, `module`,
+/// `pre`, `post`, ...) and revertible/builtin traits are not in [`Kw`] and are
+/// refused before reaching this match.
+#[allow(clippy::too_many_lines, reason = "exhaustive match over every Kw variant")]
+fn check_root_keyword(kw: Kw) -> Result<(), RequalReason> {
+    match kw {
+        // Decl-specifiers, storage-class, function, cv-qualifiers, access
+        // specifiers, and declaration introducers that can precede a type,
+        // base-specifier, using-directive nominee, or declarator-id and cannot
+        // precede `::` as part of a nested-name-specifier.
+        Kw::Auto
+        | Kw::GnuAutoType
+        | Kw::Const
+        | Kw::Consteval
+        | Kw::Constexpr
+        | Kw::Constinit
+        | Kw::Explicit
+        | Kw::Export
+        | Kw::Extern
+        | Kw::Friend
+        | Kw::Inline
+        | Kw::Mutable
+        | Kw::Namespace
+        | Kw::Noreturn
+        | Kw::Private
+        | Kw::Protected
+        | Kw::Public
+        | Kw::Register
+        | Kw::Restrict
+        | Kw::Static
+        | Kw::ThreadLocal
+        | Kw::Typedef
+        | Kw::Using
+        | Kw::Virtual
+        | Kw::Volatile
+        | Kw::Extension
+        // Elaborated type specifiers and `typename`: a written reference
+        // immediately following these keywords opens a type or using-declarator
+        // name whose `nested-name-specifier` accepts a leading `::`
+        // ([dcl.type.elab], [temp.res.general], [namespace.udecl]).
+        | Kw::Class
+        | Kw::Enum
+        | Kw::Struct
+        | Kw::Typename
+        | Kw::Union
+        // Builtin simple-type-specifier keywords that can serve as a return or
+        // variable type before a qualified declarator-id (`int ::ns::f()`).
+        // `char8_t` is excluded (can be an identifier under `-fno-char8_t`).
+        | Kw::Bool
+        | Kw::Char
+        | Kw::Char16
+        | Kw::Char32
+        | Kw::Double
+        | Kw::Float
+        | Kw::Int
+        | Kw::Long
+        | Kw::Short
+        | Kw::Signed
+        | Kw::Unsigned
+        | Kw::Void
+        | Kw::WChar
+        // Statement, expression, constraint, and operator keywords that
+        // directly introduce a type-id, expression, or conversion-type-id
+        // accepting a leading `::`:
+        // - `operator`: `::` is not overloadable ([over.oper]), so
+        //   `operator ::ns::T()` and `operator::ns::T()` parse cleanly.
+        // - `new` / `delete`: `new ::ns::T` and `delete ::ns::p` parse cleanly
+        //   ([expr.new], [expr.delete]).
+        | Kw::Case
+        | Kw::CoAwait
+        | Kw::CoReturn
+        | Kw::CoYield
+        | Kw::Delete
+        | Kw::Do
+        | Kw::Else
+        | Kw::New
+        | Kw::Operator
+        | Kw::Requires
+        | Kw::Return
+        | Kw::Sizeof
+        | Kw::Throw
+        | Kw::GnuAlignof
+        | Kw::Real
+        | Kw::Imag => Ok(()),
+
+        // Keywords that can glue or are ill-formed before `::` (`template`
+        // disambiguator `x.template ::ns::f()`, `decltype` specifier), never
+        // legally precede a bare qualified name, or depend on flags outside
+        // `LexOptions`: fail closed.
+        Kw::Template
+        | Kw::Decltype
+        | Kw::Alignas
+        | Kw::Alignof
+        | Kw::DataSizeof
+        | Kw::Asm
+        | Kw::Atomic
+        | Kw::BitInt
+        | Kw::Break
+        | Kw::Catch
+        | Kw::Char8
+        | Kw::Concept
+        | Kw::ConstCast
+        | Kw::Continue
+        | Kw::ContractAssert
+        | Kw::Default
+        | Kw::DynamicCast
+        | Kw::False
+        | Kw::Float128
+        | Kw::Float16
+        | Kw::Float32
+        | Kw::Float64
+        | Kw::StdFloat128
+        | Kw::Float32x
+        | Kw::Float64x
+        | Kw::Bf16
+        | Kw::ExtInt
+        | Kw::Fp16
+        | Kw::For
+        | Kw::Goto
+        | Kw::If
+        | Kw::Int128
+        | Kw::Noexcept
+        | Kw::Nullptr
+        | Kw::Nonnull
+        | Kw::Nullable
+        | Kw::NullUnspecified
+        | Kw::NullableResult
+        | Kw::GnuNull
+        | Kw::ReinterpretCast
+        | Kw::StaticAssert
+        | Kw::StaticCast
+        | Kw::Switch
+        | Kw::This
+        | Kw::True
+        | Kw::Try
+        | Kw::Typeid
+        | Kw::Typeof
+        | Kw::TypeofUnqual
+        | Kw::While
+        | Kw::Attribute
+        | Kw::Declspec
+        | Kw::Label
+        | Kw::Complex
+        | Kw::Imaginary
+        | Kw::Decimal32
+        | Kw::Decimal64
+        | Kw::Decimal128
+        | Kw::BuiltinOffsetof
+        | Kw::BuiltinChooseExpr
+        | Kw::Generic
+        | Kw::BuiltinBitCast
+        | Kw::BuiltinVaArg
+        | Kw::BuiltinConvertVector
+        | Kw::BuiltinHasAttribute
+        | Kw::BuiltinFile
+        | Kw::BuiltinFileName
+        | Kw::BuiltinFunction
+        | Kw::Func
+        | Kw::FunctionName
+        | Kw::PrettyFunction
+        | Kw::BuiltinLine
+        | Kw::BuiltinColumn
+        | Kw::BuiltinSourceLocation
+        | Kw::ArmStreaming
+        | Kw::ArmStreamingCompatible
+        | Kw::ArmIn
+        | Kw::ArmOut
+        | Kw::ArmInout
+        | Kw::ArmPreserves
+        | Kw::ArmAgnostic
+        | Kw::ArmLocallyStreaming
+        | Kw::ArmNew => Err(RequalReason::QualifierGlues),
+    }
 }
 
 /// Finds the edit token and, when the file proves it, its preceding token.
@@ -2802,5 +3140,92 @@ mod tests {
         .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(rep.errors, 0, "{:?}", rep.first_error);
+    }
+
+    #[test]
+    fn root_punct_and_keyword_tables_cover_digraphs_splices_and_standards() {
+        let cxx26 = LexOptions::new(Std::Cxx26);
+        let cxx98 = LexOptions::new(Std::Cxx98);
+        let mut no_dg = LexOptions::new(Std::Cxx98);
+        no_dg.digraphs = false;
+
+        // Always refused when adding `::` (even when separated):
+        for punct in [
+            Punct::Greater,
+            Punct::GreaterGreater,
+            Punct::RParen,
+            Punct::RSquare,
+            Punct::SpliceClose,
+            Punct::ColonColon,
+            Punct::Hash,
+            Punct::HashHash,
+        ] {
+            assert_eq!(
+                check_root_punct(punct, cxx26, true),
+                Err(RequalReason::QualifierGlues),
+                "{punct:?} separated"
+            );
+            assert_eq!(
+                check_root_punct(punct, cxx26, false),
+                Err(RequalReason::QualifierGlues),
+                "{punct:?} adjacent"
+            );
+        }
+
+        // Adjacent-only lexical glue cases:
+        assert_eq!(check_root_punct(Punct::Colon, cxx26, false), Err(RequalReason::QualifierGlues));
+        assert_eq!(check_root_punct(Punct::Colon, cxx26, true), Ok(()));
+        assert_eq!(
+            check_root_punct(Punct::SpliceOpen, cxx26, false),
+            Err(RequalReason::QualifierGlues)
+        );
+        assert_eq!(check_root_punct(Punct::SpliceOpen, cxx26, true), Ok(()));
+        assert_eq!(
+            check_root_punct(Punct::Percent, cxx26, false),
+            Err(RequalReason::QualifierGlues)
+        );
+        assert_eq!(check_root_punct(Punct::Percent, cxx26, true), Ok(()));
+        assert_eq!(check_root_punct(Punct::Percent, no_dg, false), Ok(()));
+        assert_eq!(check_root_punct(Punct::Less, cxx98, false), Err(RequalReason::QualifierGlues));
+        assert_eq!(check_root_punct(Punct::Less, cxx98, true), Ok(()));
+        assert_eq!(check_root_punct(Punct::Less, cxx26, false), Ok(()));
+        assert_eq!(check_root_punct(Punct::Less, no_dg, false), Ok(()));
+
+        // Key keyword classifications:
+        for ok in [
+            Kw::Friend,
+            Kw::Constexpr,
+            Kw::Consteval,
+            Kw::Constinit,
+            Kw::Public,
+            Kw::Protected,
+            Kw::Private,
+            Kw::Operator,
+            Kw::New,
+            Kw::Delete,
+            Kw::Typename,
+            Kw::Requires,
+            Kw::CoAwait,
+            Kw::CoReturn,
+            Kw::CoYield,
+        ] {
+            assert_eq!(check_root_keyword(ok), Ok(()), "{ok:?}");
+        }
+        for glued in [
+            Kw::Template,
+            Kw::Decltype,
+            Kw::Char8,
+            Kw::ContractAssert,
+            Kw::Concept,
+            Kw::Alignof,
+            Kw::Noexcept,
+            Kw::This,
+            Kw::True,
+            Kw::False,
+            Kw::Nullptr,
+            Kw::Goto,
+        ] {
+            assert_eq!(check_root_keyword(glued), Err(RequalReason::QualifierGlues), "{glued:?}");
+        }
     }
 }
