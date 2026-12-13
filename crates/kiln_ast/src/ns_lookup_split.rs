@@ -12,7 +12,7 @@ use crate::templates::SpecKind;
 use crate::written_refs::WrittenRefId;
 use crate::{Ast, DeclId};
 use kiln_source::symbol::Symbol;
-use kiln_source::{Loc, SourceManager};
+use kiln_source::{Loc, SourceManager, Span};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -426,6 +426,10 @@ impl OpeningSplit {
         self.destinations.get(index as usize)?.name
     }
 
+    pub(super) fn moved_namespace(&self, original: DeclId) -> Option<NsRef> {
+        self.by_original.get(&original).copied()
+    }
+
     pub(super) fn original(&self, ns: NsRef) -> DeclId {
         match ns {
             NsRef::Real(d) => d,
@@ -485,19 +489,14 @@ impl OpeningSplit {
         sm: &SourceManager,
         d: DeclId,
     ) -> Result<NsRef, NsViewError> {
-        let mut target = ast.shadow_using(d).unwrap_or(d);
-        if let Some((_, spec)) = ast.spec_info(target)
-            && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
-        {
-            target = spec.template;
-        }
+        let target = written_pattern(ast, ast.shadow_using(d).unwrap_or(d));
         let mut member = target;
         let mut parent = ast.decls.lexical_ctx(member).unwrap_or(ast.tu);
         while !matches!(
             ast.decls.get(parent).kind(),
             DeclKind::Namespace | DeclKind::TranslationUnit
         ) {
-            member = parent;
+            member = written_pattern(ast, parent);
             let Some(next) = ast.decls.lexical_ctx(member) else {
                 return Ok(NsRef::Real(ast.tu));
             };
@@ -510,11 +509,22 @@ impl OpeningSplit {
         if plan.segments.len() == 1 {
             return Ok(plan.segments[0].ns);
         }
-        let (lo, hi) = decl_file_span(ast, sm, member).ok_or(NsViewError::Unanswerable(d))?;
-        if plan.cuts().any(|b| loc_lt(sm, lo, b) && loc_lt(sm, b, hi)) {
+        let spans = split_decl_file_spans(ast, sm, member);
+        if spans.is_empty() {
             return Err(NsViewError::Unanswerable(d));
         }
-        Ok(plan.segment_at(sm, lo).ns)
+        let mut owner: Option<NsRef> = None;
+        for span in spans {
+            let (lo, hi) = span.ok_or(NsViewError::Unanswerable(d))?;
+            if loc_lt(sm, hi, lo) || plan.cuts().any(|b| loc_lt(sm, lo, b) && loc_lt(sm, b, hi)) {
+                return Err(NsViewError::Unanswerable(d));
+            }
+            let side = plan.segment_at(sm, lo).ns;
+            if owner.replace(side).is_some_and(|prev| prev != side) {
+                return Err(NsViewError::SplitRedeclaration(d));
+            }
+        }
+        owner.ok_or(NsViewError::Unanswerable(d))
     }
 
     pub(super) fn projected_namespace_owner(
@@ -655,7 +665,11 @@ impl OpeningSplit {
         expected: NsRef,
     ) -> Result<(), NsViewError> {
         for r in ast.redecls_of(spec) {
-            if ast.decls.get(r).has(DeclFlags::INVALID) {
+            if ast.decls.get(r).has(DeclFlags::INVALID)
+                || is_split_instantiation_backing(ast, r)
+                || (ast.decl_extent(r).is_none()
+                    && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
+            {
                 continue;
             }
             let r_home = semantic_namespace(ast, r);
@@ -692,6 +706,7 @@ impl OpeningSplit {
             }
             for r in ast.redecls_of(spec) {
                 if ast.decls.get(r).has(DeclFlags::INVALID)
+                    || is_split_instantiation_backing(ast, r)
                     || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
                 {
                     continue;
@@ -747,6 +762,10 @@ impl OpeningSplit {
         let semantic = ast.enclosing_namespace_by_ctx(d);
         let lexical = self.decl_scope(ast, sm, d)?;
         Ok(if self.original(lexical) == semantic { lexical } else { NsRef::Real(semantic) })
+    }
+
+    pub(super) fn is_inline(&self, ast: &Ast, ns: NsRef) -> bool {
+        self.inline.get(&ns).copied().unwrap_or_else(|| ast.is_inline_namespace(self.original(ns)))
     }
 
     pub(super) fn inline_set(&self, ast: &Ast, ns: NsRef) -> Vec<NsRef> {
@@ -1261,14 +1280,77 @@ fn verify_child_alignment(
     Ok(())
 }
 
+fn written_pattern(ast: &Ast, d: DeclId) -> DeclId {
+    if let Some((_, spec)) = ast.spec_info(d)
+        && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
+    {
+        return spec.template;
+    }
+    if ast.decl_extent(d).is_none()
+        && let Some((_, member)) = ast.member_spec_info(ast.first(d))
+        && member.kind != SpecKind::ExplicitSpecialization
+    {
+        return member.instantiated_from;
+    }
+    d
+}
+
+/// Whether `d` is an instantiated declaration that writes no source text of
+/// its own in a split opening: either an instantiated member of a class
+/// template specialization (such as a static data member definition
+/// instantiated from its pattern) or the backing specialization behind a
+/// separate written explicit-instantiation directive (`expl_inst_directive`),
+/// which owns the written source extent.
+#[must_use]
+pub fn is_split_instantiation_backing(ast: &Ast, d: DeclId) -> bool {
+    if ast.decl_extent(d).is_some() {
+        return false;
+    }
+    if ast
+        .member_spec_info(ast.first(d))
+        .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
+    {
+        return true;
+    }
+    !ast.decls.get(d).misc().expl_inst_directive()
+        && ast.spec_info(d).is_some_and(|(_, spec)| {
+            matches!(
+                spec.kind,
+                SpecKind::ExplicitInstantiationDeclaration
+                    | SpecKind::ExplicitInstantiationDefinition
+            )
+        })
+        && ast.redecls_of(d).any(|r| ast.decls.get(r).misc().expl_inst_directive())
+}
+
+/// Each file span used to place declaration `d` against the boundaries of a
+/// cut namespace opening. Shared by the straddle scan and `OpeningSplit::decl_scope`.
+/// A recorded extent whose endpoints are not file locations yields `None`; an
+/// empty vector means `d` has no recorded extent at all.
+#[must_use]
+pub fn split_decl_file_spans(ast: &Ast, sm: &SourceManager, d: DeclId) -> Vec<Option<(Loc, Loc)>> {
+    let mut rows: Vec<_> =
+        ast.decl_extents.rows_of(d).map(|e| extent_file_span(sm, e.full)).collect();
+    if rows.is_empty()
+        && let Some(span) = decl_file_span(ast, sm, d)
+    {
+        rows.push(Some(span));
+    }
+    rows
+}
+
 fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)> {
     let ext = ast
         .decl_extent(d)
         .or_else(|| ast.described_template(d).and_then(|t| ast.decl_extent(t)))
         .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(|p| ast.decl_extent(p)))
         .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))?;
-    let lo = if ext.full.lo.is_macro() { sm.expansion_span(ext.full.lo).lo } else { ext.full.lo };
-    let hi = if ext.full.hi.is_macro() { sm.expansion_span(ext.full.hi).hi } else { ext.full.hi };
+    extent_file_span(sm, ext.full)
+}
+
+fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
+    let lo = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
+    let hi = if span.hi.is_macro() { sm.expansion_span(span.hi).hi } else { span.hi };
     (lo.is_file() && hi.is_file() && sm.entry_bounds(lo).is_some() && sm.entry_bounds(hi).is_some())
         .then_some((lo, hi))
 }

@@ -1,17 +1,17 @@
-files=550
+files=559
 spec-misses=28
 spec-misses by frame:  instantiation 3  keyless-frame 2  committed-repeat 11  discarded-no-key 12
-withheld-run=925
+withheld-run=926
 inert-key-commits=23
 dependent-no-account-commits=0
 failed-run-no-remark=2
-place-incomplete:  unrecorded-selection 514  unswept:spec-replay 2
-written-rows-under-declared-performer=38
+place-incomplete:  unrecorded-selection 517  unswept:spec-replay 2
+written-rows-under-declared-performer=42
 extent-charges: a=348 b=181 c=254 d=379 e=64 f=14 g=3443 h=43 i=1300 j=78
-nested-place: construct=469 reason=65 cycle=0 dead=0
-operand-rows: made=3026 unkeyed=41 unattributed=0
+nested-place: construct=477 reason=65 cycle=0 dead=0
+operand-rows: made=3036 unkeyed=41 unattributed=0
 discarded-only: keys=478 roots=724 more=3 unplaced=3
-kind=alias keys=1962 complete=821 certified=791 no-account=0 rows=1568 unkeyed=11 failed=60 rejected=0 diverged=3
+kind=alias keys=1967 complete=826 certified=796 no-account=0 rows=1576 unkeyed=11 failed=60 rejected=0 diverged=3
   unaccounted by role:   none
   unaccounted by reason: silent 0  miss 1139  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
@@ -41,12 +41,12 @@ kind=nttp-type keys=91 complete=65 certified=64 no-account=0 rows=111 unkeyed=5 
   unaccounted by reason: silent 0  miss 25  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 1
   foreign: 0  expanded: 0
-kind=partial keys=887 complete=733 certified=590 no-account=0 rows=828 unkeyed=0 failed=360 rejected=0 diverged=0
+kind=partial keys=897 complete=743 certified=600 no-account=0 rows=828 unkeyed=0 failed=360 rejected=0 diverged=0
   unaccounted by role:   expr 16  member 1  nns 3  operator 14  template 2  type 13
   unaccounted by reason: silent 48  miss 153  delegation:alias 0  delegation:sat 0  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 1
   not-reached by reason: empty-expansion 27  short-circuit 0  after-failure 25
   foreign: 0  expanded: 0
-kind=sat keys=690 complete=427 certified=373 no-account=18 rows=649 unkeyed=1
+kind=sat keys=692 complete=429 certified=375 no-account=18 rows=651 unkeyed=1
   unaccounted by role:   expr 13  type 2
   unaccounted by reason: silent 15  miss 229  delegation:alias 2  delegation:sat 3  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 6

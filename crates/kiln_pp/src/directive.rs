@@ -257,16 +257,18 @@ impl<'a> Preprocessor<'a, '_> {
 
     /// While recording: the inclusion row of the directive being read ends
     /// where it finished, and receives the `Expanded` reads entered while its
-    /// operand (and any `#embed` parameters) was expanded.
-    fn rec_inc_end(&mut self) {
+    /// operand (and any `#embed` parameters) was expanded. Returns the local
+    /// provenance of those expansions relative to the active scope (WP-5182).
+    fn rec_inc_end(&mut self) -> crate::record::Provenance {
         let i = std::mem::replace(&mut self.rec_inc, u32::MAX);
         let exp0 = std::mem::replace(&mut self.rec_inc_exp0, u32::MAX);
         let end = self.dir_end;
         let interner = self.interner;
         if let Some(r) = self.record.as_deref_mut() {
             r.set_inc_end(i, end);
-            r.attach_inc_reads(i, exp0, interner);
+            return r.attach_inc_reads(i, exp0, interner);
         }
+        crate::record::Provenance::EMPTY
     }
 
     /// While recording: the file range of a header name at `span` (a
@@ -1453,9 +1455,19 @@ impl Preprocessor<'_, '_> {
         }
     }
 
+    fn pop_cond_scope(&mut self, scope: u32) {
+        if scope != 0
+            && let Some(r) = self.record.as_deref_mut()
+        {
+            r.pop_scope(scope);
+        }
+    }
+
     /// While recording: the row of the conditional directive just finished
     /// (its `#` at `hash`, its name `name`); `prev` is its conditional's
-    /// latest row (`u32::MAX` for an opener or a stray directive).
+    /// latest row (`u32::MAX` for an opener or a stray directive). Returns
+    /// `(row_ix, scope_id)` where `scope_id != 0` when `push_scope` is true
+    /// and the row carries non-empty local provenance (WP-5182).
     fn rec_cond(
         &mut self,
         kind: CondKind,
@@ -1463,9 +1475,10 @@ impl Preprocessor<'_, '_> {
         hash: Loc,
         name: &PpTok,
         prev: u32,
-    ) -> u32 {
+        push_scope: bool,
+    ) -> (u32, u32) {
         if self.record.is_none() {
-            return u32::MAX;
+            return (u32::MAX, 0);
         }
         let end = self.dir_end;
         // The innermost open conditional's latest row holds an opener.
@@ -1476,7 +1489,7 @@ impl Preprocessor<'_, '_> {
         };
         let base_prov = self.cur_base_prov();
         let interner = self.interner;
-        let c = match self.record.as_deref_mut() {
+        let (c, scope) = match self.record.as_deref_mut() {
             Some(r) => r.push_cond(
                 kind,
                 outcome,
@@ -1486,12 +1499,13 @@ impl Preprocessor<'_, '_> {
                 prev,
                 outer,
                 base_prov,
+                push_scope,
                 interner,
             ),
-            None => u32::MAX,
+            None => (u32::MAX, 0),
         };
         self.shadow_cond_row(c, kind, prev);
-        c
+        (c, scope)
     }
 
     /// Records the definedness test of an `#ifdef`-like directive.
@@ -1517,13 +1531,14 @@ impl Preprocessor<'_, '_> {
     }
 
     /// While recording: `rec` is now the innermost open conditional's
-    /// latest row.
-    fn rec_top_cond(&mut self, rec: u32) {
+    /// latest row, with active provenance scope `scope`.
+    fn rec_top_cond(&mut self, rec: u32, scope: u32) {
         if self.record.is_some()
             && let Some(f) = self.cur_file()
             && let Some(c) = f.conds.last_mut()
         {
             c.rec = rec;
+            c.scope = scope;
         }
     }
 
@@ -1553,7 +1568,8 @@ impl Preprocessor<'_, '_> {
         }
         let ndef = self.if_ndef.take();
         let outcome = if v { CondOutcome::Taken } else { CondOutcome::NotTaken };
-        let rec = self.rec_cond(CondKind::If, outcome, self.dir_hash, &name, u32::MAX);
+        let (rec, scope) =
+            self.rec_cond(CondKind::If, outcome, self.dir_hash, &name, u32::MAX, true);
         self.mi_enter(if v && !read_before { ndef } else { None }, rec);
         if v {
             self.push_cond(
@@ -1563,11 +1579,12 @@ impl Preprocessor<'_, '_> {
                     found_else: false,
                     was_skipping: false,
                     rec,
+                    scope,
                 },
                 guards,
             );
         } else {
-            self.skip_excluded(name.tok.span, false, false, rec, guards);
+            self.skip_excluded(name.tok.span, false, false, rec, scope, guards);
         }
     }
 
@@ -1584,9 +1601,10 @@ impl Preprocessor<'_, '_> {
                 ev.taken = false;
             }
             self.rec_tested(None);
-            let rec = self.rec_cond(kind, CondOutcome::NotTaken, self.dir_hash, &name, u32::MAX);
+            let (rec, scope) =
+                self.rec_cond(kind, CondOutcome::NotTaken, self.dir_hash, &name, u32::MAX, true);
             self.mi_enter(None, rec);
-            self.skip_excluded(name.tok.span, false, false, rec, None);
+            self.skip_excluded(name.tok.span, false, false, rec, scope, None);
             return;
         };
         self.rec_tested(Some((s, st.tok.span.lo)));
@@ -1605,10 +1623,10 @@ impl Preprocessor<'_, '_> {
             ev.taken = defined != ndef;
         }
         let outcome = if defined == ndef { CondOutcome::NotTaken } else { CondOutcome::Taken };
-        let rec = self.rec_cond(kind, outcome, self.dir_hash, &name, u32::MAX);
+        let (rec, scope) = self.rec_cond(kind, outcome, self.dir_hash, &name, u32::MAX, true);
         self.mi_enter((ndef && !defined && !read_before).then_some(s), rec);
         if defined == ndef {
-            self.skip_excluded(name.tok.span, false, false, rec, None);
+            self.skip_excluded(name.tok.span, false, false, rec, scope, None);
         } else {
             self.push_cond(
                 Cond {
@@ -1617,6 +1635,7 @@ impl Preprocessor<'_, '_> {
                     found_else: false,
                     was_skipping: false,
                     rec,
+                    scope,
                 },
                 None,
             );
@@ -1653,9 +1672,18 @@ impl Preprocessor<'_, '_> {
             ev.taken = false;
         }
         let popped = self.pop_cond();
+        if let Some((c, _)) = &popped {
+            self.pop_cond_scope(c.scope);
+        }
         let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
-        let rec =
-            self.rec_cond(cond_kind(d), CondOutcome::NotEvaluated, self.dir_hash, &name, prev);
+        let (rec, scope) = self.rec_cond(
+            cond_kind(d),
+            CondOutcome::NotEvaluated,
+            self.dir_hash,
+            &name,
+            prev,
+            popped.is_some(),
+        );
         let Some((c, prev_guards)) = popped else {
             if d == Dir::Elif {
                 self.emit(Diag::new(DiagId::pp_elif_without_if, name.tok.span));
@@ -1679,7 +1707,7 @@ impl Preprocessor<'_, '_> {
             CondGuards::from_parts(prior_false, cur_req, cur_false)
         };
         self.mi_exit(false);
-        self.skip_excluded(c.span, true, c.found_else, rec, next_guards);
+        self.skip_excluded(c.span, true, c.found_else, rec, scope, next_guards);
     }
 
     /// `#else` after an included group.
@@ -1692,8 +1720,18 @@ impl Preprocessor<'_, '_> {
             ev.taken = false;
         }
         let popped = self.pop_cond();
+        if let Some((c, _)) = &popped {
+            self.pop_cond_scope(c.scope);
+        }
         let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
-        let rec = self.rec_cond(CondKind::Else, CondOutcome::NotTaken, self.dir_hash, &name, prev);
+        let (rec, scope) = self.rec_cond(
+            CondKind::Else,
+            CondOutcome::NotTaken,
+            self.dir_hash,
+            &name,
+            prev,
+            popped.is_some(),
+        );
         let Some((c, prev_guards)) = popped else {
             self.emit(Diag::new(DiagId::pp_else_without_if, name.tok.span));
             return;
@@ -1707,15 +1745,18 @@ impl Preprocessor<'_, '_> {
             CondGuards::from_parts(fold_prior_false(prev_guards), Vec::new(), Vec::new())
         };
         self.mi_exit(false);
-        self.skip_excluded(c.span, true, true, rec, next_guards);
+        self.skip_excluded(c.span, true, true, rec, scope, next_guards);
     }
 
     /// `#endif`.
     fn do_endif(&mut self, name: PpTok) {
         self.check_eod("endif", false);
         let popped = self.pop_cond();
+        if let Some((c, _)) = &popped {
+            self.pop_cond_scope(c.scope);
+        }
         let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
-        self.rec_cond(CondKind::Endif, CondOutcome::Closes, self.dir_hash, &name, prev);
+        self.rec_cond(CondKind::Endif, CondOutcome::Closes, self.dir_hash, &name, prev, false);
         if popped.is_none() {
             self.emit(Diag::new(DiagId::pp_endif_without_if, name.tok.span));
         } else {
@@ -1727,6 +1768,7 @@ impl Preprocessor<'_, '_> {
     /// no open conditional).
     fn skipped_else(&mut self, name: &PpTok, hash: Loc) -> Option<bool> {
         let c = self.cur_file().and_then(|f| f.conds.last().copied())?;
+        self.pop_cond_scope(c.scope);
         if c.found_else {
             self.emit(Diag::new(DiagId::pp_else_after_else, name.tok.span));
         }
@@ -1735,6 +1777,7 @@ impl Preprocessor<'_, '_> {
             if let Some(c_mut) = f.conds.last_mut() {
                 c_mut.found_else = true;
                 c_mut.found_non_skip |= enter;
+                c_mut.scope = 0;
             }
             if let Some(slot) = f.cond_guards.last_mut() {
                 if c.found_else {
@@ -1759,8 +1802,9 @@ impl Preprocessor<'_, '_> {
             } else {
                 CondOutcome::NotTaken
             };
-            let rec = self.rec_cond(CondKind::Else, outcome, hash, name, c.rec);
-            self.rec_top_cond(rec);
+            let (rec, scope) =
+                self.rec_cond(CondKind::Else, outcome, hash, name, c.rec, !c.was_skipping);
+            self.rec_top_cond(rec, scope);
         }
         Some(enter)
     }
@@ -1777,7 +1821,7 @@ impl Preprocessor<'_, '_> {
     /// tracked; `#elif` conditions are evaluated only when they could
     /// select a group.
     /// `rec` is the preprocessing record's row of the directive that
-    /// starts skipping.
+    /// starts skipping, and `scope` is its active provenance scope ID.
     #[allow(clippy::too_many_lines)]
     pub(crate) fn skip_excluded(
         &mut self,
@@ -1785,11 +1829,12 @@ impl Preprocessor<'_, '_> {
         found_non_skip: bool,
         found_else: bool,
         rec: u32,
+        scope: u32,
         guards: Option<Box<CondGuards>>,
     ) {
         crate::profile::time!(t_skip_ns);
         self.push_cond(
-            Cond { span: if_span, found_non_skip, found_else, was_skipping: false, rec },
+            Cond { span: if_span, found_non_skip, found_else, was_skipping: false, rec, scope },
             guards,
         );
         self.shadow_skip();
@@ -1836,7 +1881,14 @@ impl Preprocessor<'_, '_> {
             let done = match d {
                 Dir::If | Dir::Ifdef | Dir::Ifndef => {
                     self.finish_directive();
-                    let rec = self.rec_cond(cond_kind(d), CondOutcome::Dead, hash, &name, u32::MAX);
+                    let (rec, scope) = self.rec_cond(
+                        cond_kind(d),
+                        CondOutcome::Dead,
+                        hash,
+                        &name,
+                        u32::MAX,
+                        false,
+                    );
                     let nested_guards = if d == Dir::If && self.record.is_some() {
                         let (t, f) = self.unevaluated_if_guards(name.tok.span.hi);
                         CondGuards::from_parts(Vec::new(), t, f)
@@ -1850,6 +1902,7 @@ impl Preprocessor<'_, '_> {
                             found_else: false,
                             was_skipping: true,
                             rec,
+                            scope,
                         },
                         nested_guards,
                     );
@@ -1857,6 +1910,9 @@ impl Preprocessor<'_, '_> {
                 }
                 Dir::Endif => {
                     let popped = self.pop_cond();
+                    if let Some((c, _)) = &popped {
+                        self.pop_cond_scope(c.scope);
+                    }
                     let prev = popped.as_ref().map_or(u32::MAX, |(c, _)| c.rec);
                     if popped.is_some_and(|(c, _)| !c.was_skipping) {
                         if let Some((_, _, active)) = &mut self.pending_dir_obs {
@@ -1864,11 +1920,18 @@ impl Preprocessor<'_, '_> {
                         }
                         self.quiet_lex = false;
                         self.check_eod("endif", false);
-                        self.rec_cond(CondKind::Endif, CondOutcome::Closes, hash, &name, prev);
+                        self.rec_cond(
+                            CondKind::Endif,
+                            CondOutcome::Closes,
+                            hash,
+                            &name,
+                            prev,
+                            false,
+                        );
                         true
                     } else {
                         self.finish_directive();
-                        self.rec_cond(CondKind::Endif, CondOutcome::Dead, hash, &name, prev);
+                        self.rec_cond(CondKind::Endif, CondOutcome::Dead, hash, &name, prev, false);
                         false
                     }
                 }
@@ -2087,6 +2150,14 @@ impl Preprocessor<'_, '_> {
             self.finish_directive();
             return false;
         };
+        // Pop the previous branch's scope BEFORE evaluating `#elif`'s condition
+        // so its reads see the enclosing scope, not the previous branch.
+        self.pop_cond_scope(c.scope);
+        if let Some(f) = self.cur_file()
+            && let Some(top) = f.conds.last_mut()
+        {
+            top.scope = 0;
+        }
         let enter = self.skipped_elif_eval(name, d, c);
         let eval_guards = self.if_guard_result.take();
         if self.record.is_some() {
@@ -2122,8 +2193,9 @@ impl Preprocessor<'_, '_> {
             } else {
                 CondOutcome::NotTaken
             };
-            let rec = self.rec_cond(cond_kind(d), outcome, hash, name, c.rec);
-            self.rec_top_cond(rec);
+            let (rec, scope) =
+                self.rec_cond(cond_kind(d), outcome, hash, name, c.rec, !c.was_skipping);
+            self.rec_top_cond(rec, scope);
         }
         enter
     }
@@ -2421,10 +2493,12 @@ impl Preprocessor<'_, '_> {
         self.check_eod(dir, true);
         // Finalize the inclusion row (end location + expanded-macro reads &
         // provenance, e.g. `#include HDR`) before `mark_import_once` and
-        // `enter_included_file` read its provenance (HIGH-B).
-        if self.rec_inc != u32::MAX {
-            self.rec_inc_end();
-        }
+        // `enter_included_file` read its provenance (HIGH-B, WP-5182).
+        let inc_local_prov = if self.rec_inc == u32::MAX {
+            crate::record::Provenance::EMPTY
+        } else {
+            self.rec_inc_end()
+        };
         let Some((fname, angled)) = self.include_name(&ft.tok, ft.tok.span) else { return };
         let req = IncludeRequest {
             kind,
@@ -2505,7 +2579,7 @@ impl Preprocessor<'_, '_> {
         if import {
             self.mark_import_once(r.file, ri, false);
         }
-        self.enter_included_file(&req, &r, system, extern_c, ri);
+        self.enter_included_file(&req, &r, system, extern_c, ri, inc_local_prov);
     }
 
     fn enter_included_file(
@@ -2515,9 +2589,10 @@ impl Preprocessor<'_, '_> {
         system: bool,
         extern_c: bool,
         ri: u32,
+        inc_local_prov: crate::record::Provenance,
     ) {
-        let forced_include =
-            self.in_predefines() || self.cur_file_ref().is_some_and(|f| f.forced_include);
+        let in_predefs = self.in_predefines();
+        let forced_include = in_predefs || self.cur_file_ref().is_some_and(|f| f.forced_include);
         let parent_base = self.cur_base_prov();
         let inc_prov = self
             .record
@@ -2530,6 +2605,19 @@ impl Preprocessor<'_, '_> {
             } else {
                 crate::record::Provenance::EMPTY
             };
+        let entry_local_prov = inc_local_prov
+            | if in_predefs {
+                crate::record::Provenance::CMDLINE
+            } else {
+                crate::record::Provenance::EMPTY
+            };
+        let scope = if self.rec_full()
+            && let Some(rec) = self.record.as_deref_mut()
+        {
+            rec.push_scope(entry_local_prov)
+        } else {
+            0
+        };
         self.include_depth += 1;
         let spelling = self.recorded_header_spelling(req, r.file);
         self.note_header_include_spelling(spelling.is_some());
@@ -2544,6 +2632,7 @@ impl Preprocessor<'_, '_> {
         if let Some(Frame::File(f)) = self.frames.last_mut() {
             f.forced_include = forced_include;
             f.base_prov = child_base;
+            f.scope = scope;
         }
         if ri != u32::MAX {
             self.rec_entered(ri, r.file, r.lookup_index);

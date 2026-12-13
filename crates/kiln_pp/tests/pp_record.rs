@@ -3925,12 +3925,15 @@ fn wp3865_skipped_inclusion_resolution_forms_and_opt_in() {
     }
 }
 
-/// WP-3865: non-perturbation invariants — resolving skipped inclusions MUST NOT:
+/// WP-3865 + WP-5181: non-perturbation invariants — resolving skipped
+/// inclusions MUST NOT:
 /// (1) emit callbacks / observer events (which feed `-M`/`-MD` and `consulted`),
 /// (2) mark `#pragma once` / `#import` / `entered`,
 /// (3) emit any diagnostic (missing file, bad path, `#include_next` in main),
-/// (4) perturb `LookupLog`, `HeaderSearch::characteristic`, macros, include
-///     guards, or parse/lex the skipped file's contents.
+/// (4) perturb `HeaderSearch::characteristic`, macros, include guards, or
+///     parse/lex/open the skipped file's contents; while WP-5181 records each
+///     probed skipped `HeaderName` lookup in `LookupLog` when lookup logging is
+///     enabled (without adding malformed operands or opening target files).
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp3865_skipped_inclusion_resolution_non_perturbation() {
@@ -4059,9 +4062,13 @@ fn wp3865_skipped_inclusion_resolution_non_perturbation() {
             assert_eq!(s[7].resolution, SkippedIncResolution::Unresolved);
             assert_eq!(s[8].resolution, SkippedIncResolution::Unresolved);
 
-            // Invariant 2 & 4: boom.h and sys_only.h were NEVER entered!
+            // Invariant 2 & 4: boom.h and sys_only.h were NEVER entered or loaded!
             assert!(!pp.was_entered(boom_fid));
             assert!(!pp.was_entered(sys_fid));
+            assert!(!sm.is_loaded(boom_fid));
+            assert!(!sm.is_loaded(sys_fid));
+            assert_eq!(sm.file_origin(boom_fid), kiln_source::FileOrigin::Identified);
+            assert_eq!(sm.file_origin(sys_fid), kiln_source::FileOrigin::Identified);
             // Live `#include "unguarded.h"` ran TWICE (not blocked by skipped `#import`)!
             let live_unguarded: Vec<_> =
                 rec.incs().iter().filter(|x| x.file == Some(unguarded_fid)).collect();
@@ -4096,12 +4103,41 @@ fn wp3865_skipped_inclusion_resolution_non_perturbation() {
     let (toks_off, cb_off, se_off, log_off) = run_case(false);
     let (toks_on, cb_on, se_on, log_on) = run_case(true);
 
-    // Identical token stream, identical callbacks, identical search observer events, identical LookupLog!
+    // Identical token stream, identical callbacks, identical search observer events!
     assert_eq!(toks_off, toks_on, "token stream perturbed!");
     assert_eq!(cb_off, cb_on, "PpCallbacks perturbed!");
     assert_eq!(se_off, se_on, "SearchObserver events perturbed!");
     assert!(se_on.is_empty(), "expected no SearchEvents, got {se_on:?}");
-    assert_eq!(log_off, log_on, "LookupLog perturbed!");
+
+    // WP-5181: opt-in OFF logs only the live includes; opt-in ON also records
+    // each probed skipped `HeaderName` directive (without malformed ones).
+    let off_names: Vec<&str> = log_off.lookups.iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(off_names, ["unguarded.h", "once_hdr.h"]);
+    let on_entries: Vec<(&str, kiln_pp::LookupForm, bool, &kiln_pp::Found)> =
+        log_on.lookups.iter().map(|l| (l.name.as_str(), l.form, l.angled, &l.found)).collect();
+    let sys_idx = log_on.dirs.iter().position(|d| d == "sys").expect("sys dir in log") as u32;
+    assert_eq!(
+        on_entries,
+        [
+            ("boom.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Includer),
+            ("unguarded.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Includer),
+            ("once_hdr.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Includer),
+            (
+                "sys_only.h",
+                kiln_pp::LookupForm::Include,
+                true,
+                &kiln_pp::Found::Dir { dir: sys_idx, characteristic: Characteristic::System },
+            ),
+            ("definitely_missing.h", kiln_pp::LookupForm::Include, false, &kiln_pp::Found::Missing),
+            (
+                "res.bin",
+                kiln_pp::LookupForm::Embed,
+                false,
+                &kiln_pp::Found::Embed { path: "./res.bin".to_owned() },
+            ),
+        ]
+    );
+    assert_eq!(log_on.validate(), Ok(()));
 
     // Also verify `HeaderSearch::characteristic` (`dir_info`) is untouched by `probe_skipped`!
     {
@@ -6676,6 +6712,601 @@ int taken_for_else_leak;
                     .collect();
                 assert_eq!(restored, orig, "snapshot round-trip compat={compat:?} scope={scope:?}");
             }
+        }
+    }
+}
+
+/// WP-5182: local vs ambient conditional provenance separation (Repro 1,
+/// mixed ambient/local bits, `#if 0` negative control, unbound+builtin witness,
+/// and `Structure` scope).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5182_repro1_local_vs_ambient_and_skipped_define_variants() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    type CondRow = (CondKind, CondOutcome, Provenance, Provenance, Provenance);
+
+    let run = |base: &str,
+               cmds: &[CmdMacro],
+               main_src: &str,
+               dep_src: &str,
+               scope: PpRecordScope|
+     -> (Vec<CondRow>, String) {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("main.cpp", main_src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines = build_predefines(base, &PredefConfig::new(true), cmds);
+        opts.pp_record = true;
+        opts.pp_record_scope = scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        let res = MemoryResolver::new()
+            .with_header("dep.h", dep_src)
+            .with_header("owned.h", "int owned_decl;\n");
+        pp.set_include_resolver(Box::new(res));
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        assert_eq!(engine.error_count(), 0);
+        let rec = pp.record().unwrap();
+        let dep_conds = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.kind() != CondKind::Endif
+                    && matches!(rec.inclusion_of(&sm, c.hash), IncContext::Inclusion(_))
+            })
+            .map(|(i, c)| {
+                let ix = CondIx::from_index(i);
+                (
+                    c.kind(),
+                    c.outcome(),
+                    rec.cond_local_provenance(ix),
+                    rec.cond_ambient_provenance(ix),
+                    rec.cond_provenance(ix),
+                )
+            })
+            .collect();
+        let dump = rec.dump(&sm, &interner, &[]);
+        (dep_conds, dump)
+    };
+
+    // Variant A (Repro 1 exact): `-DAMBIENT -DLOCAL`.
+    let dep_repro1 = "\
+#ifndef LOCAL
+#define ENABLE 1
+#endif
+#ifdef ENABLE
+#include \"owned.h\"
+#endif
+";
+    let (conds_a, dump_a) = run(
+        "",
+        &[CmdMacro::Define("AMBIENT=1".into()), CmdMacro::Define("LOCAL=1".into())],
+        "#ifdef AMBIENT\n#include \"dep.h\"\n#endif\n",
+        dep_repro1,
+        PpRecordScope::Full,
+    );
+    assert_eq!(
+        conds_a,
+        vec![
+            // #ifndef LOCAL: ambient=CMDLINE (AMBIENT), local=CMDLINE (LOCAL)
+            (
+                CondKind::Ifndef,
+                CondOutcome::NotTaken,
+                Provenance::CMDLINE,
+                Provenance::CMDLINE,
+                Provenance::CMDLINE,
+            ),
+            // #ifdef ENABLE: ambient=CMDLINE (AMBIENT), local=CMDLINE (via skipped #define under LOCAL)
+            (
+                CondKind::Ifdef,
+                CondOutcome::NotTaken,
+                Provenance::CMDLINE,
+                Provenance::CMDLINE,
+                Provenance::CMDLINE,
+            ),
+        ]
+    );
+    assert!(dump_a.contains("ifdef not-taken prov cmdline local-prov cmdline"), "{dump_a}");
+
+    // Variant B: ambient PREDEFINE (`_GNU_SOURCE`), local CMDLINE (`-DLOCAL`).
+    // `#ifdef ENABLE` MUST exclude ambient PREDEFINE from local provenance and
+    // attribute `ENABLE` solely to LOCAL (`CMDLINE`).
+    let (conds_b, dump_b) = run(
+        "#define _GNU_SOURCE 1\n",
+        &[CmdMacro::Define("LOCAL=1".into())],
+        "#ifdef _GNU_SOURCE\n#include \"dep.h\"\n#endif\n",
+        dep_repro1,
+        PpRecordScope::Full,
+    );
+    assert_eq!(
+        conds_b,
+        vec![
+            (
+                CondKind::Ifndef,
+                CondOutcome::NotTaken,
+                Provenance::CMDLINE,
+                Provenance::PREDEFINE,
+                Provenance::ALL,
+            ),
+            (
+                CondKind::Ifdef,
+                CondOutcome::NotTaken,
+                Provenance::CMDLINE,
+                Provenance::PREDEFINE,
+                Provenance::ALL,
+            ),
+        ]
+    );
+    assert!(
+        dump_b.contains("ifdef not-taken prov cmdline,predefine local-prov cmdline"),
+        "{dump_b}"
+    );
+
+    // Variant C (negative control): skipped `#define ENABLE 1` sits inside
+    // `#if 0` (local EMPTY) inside `dep.h` entered under `-DAMBIENT`.
+    // `#ifdef ENABLE` MUST have local EMPTY (ambient CMDLINE excluded!).
+    let dep_if0 = "\
+#if 0
+#define ENABLE 1
+#endif
+#ifdef ENABLE
+#include \"owned.h\"
+#endif
+";
+    let (conds_c, dump_c) = run(
+        "",
+        &[CmdMacro::Define("AMBIENT=1".into())],
+        "#ifdef AMBIENT\n#include \"dep.h\"\n#endif\n",
+        dep_if0,
+        PpRecordScope::Full,
+    );
+    assert_eq!(
+        conds_c,
+        vec![
+            (
+                CondKind::If,
+                CondOutcome::NotTaken,
+                Provenance::EMPTY,
+                Provenance::CMDLINE,
+                Provenance::CMDLINE,
+            ),
+            (
+                CondKind::Ifdef,
+                CondOutcome::NotTaken,
+                Provenance::EMPTY,
+                Provenance::CMDLINE,
+                Provenance::CMDLINE,
+            ),
+        ]
+    );
+    assert!(dump_c.contains("ifdef not-taken prov cmdline local-prov none"), "{dump_c}");
+
+    // Variant D (Repro 2 shape): unbound name + builtin under ambient PREDEFINE.
+    let dep_repro2 = "\
+#if defined(__MVS__) && __has_include(\"owned.h\")
+#include \"owned.h\"
+#endif
+";
+    let (conds_d, dump_d) = run(
+        "#define _GNU_SOURCE 1\n",
+        &[],
+        "#ifdef _GNU_SOURCE\n#include \"dep.h\"\n#endif\n",
+        dep_repro2,
+        PpRecordScope::Full,
+    );
+    assert_eq!(
+        conds_d,
+        vec![(
+            CondKind::If,
+            CondOutcome::NotTaken,
+            Provenance::EMPTY,
+            Provenance::PREDEFINE,
+            Provenance::PREDEFINE,
+        )]
+    );
+    assert!(dump_d.contains("if not-taken prov predefine local-prov none"), "{dump_d}");
+
+    // Variant E (`Structure` scope): both local and ambient return EMPTY.
+    let (conds_e, _) = run(
+        "#define _GNU_SOURCE 1\n",
+        &[CmdMacro::Define("LOCAL=1".into())],
+        "#ifdef _GNU_SOURCE\n#include \"dep.h\"\n#endif\n",
+        dep_repro1,
+        PpRecordScope::Structure,
+    );
+    assert_eq!(
+        conds_e,
+        vec![
+            (
+                CondKind::Ifndef,
+                CondOutcome::NotTaken,
+                Provenance::EMPTY,
+                Provenance::EMPTY,
+                Provenance::EMPTY,
+            ),
+            (
+                CondKind::Ifdef,
+                CondOutcome::NotTaken,
+                Provenance::EMPTY,
+                Provenance::EMPTY,
+                Provenance::EMPTY,
+            ),
+        ]
+    );
+}
+
+/// WP-5182: LCA/nesting rules for skipped `#define`, `Dead` nested groups, and
+/// live `#define` inside vs outside an enclosing conditional group.
+#[test]
+fn wp5182_lca_nesting_inside_vs_outside_enclosing_group() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n#define OUTER_PREDEF 1\n";
+    let main_src = "\
+#ifdef _GNU_SOURCE
+#include \"dep.h\"
+#endif
+#ifdef LIVE_IN_DEP
+#endif
+";
+    let dep_src = "\
+#define LIVE_IN_DEP 1
+#ifdef LIVE_IN_DEP
+#endif
+#ifdef OUTER_PREDEF
+  #ifndef LOCAL
+    #define ENABLE 1
+    #if 1
+      #define DEAD_DEF 1
+    #endif
+  #endif
+  #ifdef ENABLE
+  #endif
+#endif
+#ifdef ENABLE
+#endif
+#ifdef DEAD_DEF
+#endif
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("main.cpp", main_src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx20);
+    opts.predefines =
+        build_predefines(base, &PredefConfig::new(true), &[CmdMacro::Define("LOCAL=1".into())]);
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    let res = MemoryResolver::new().with_header("dep.h", dep_src);
+    pp.set_include_resolver(Box::new(res));
+    pp.enter_main_file(main);
+    while !pp.next().is_eof() {}
+    assert_eq!(engine.error_count(), 0);
+
+    let rec = pp.record().unwrap();
+    let all_conds: Vec<(bool, CondKind, CondOutcome, Provenance, Provenance)> = rec
+        .conds()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            c.kind() != CondKind::Endif
+                && !matches!(rec.inclusion_of(&sm, c.hash), IncContext::Builtin)
+        })
+        .map(|(i, c)| {
+            let ix = CondIx::from_index(i);
+            (
+                rec.inclusion_of(&sm, c.hash) == IncContext::Main,
+                c.kind(),
+                c.outcome(),
+                rec.cond_local_provenance(ix),
+                rec.cond_ambient_provenance(ix),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        all_conds,
+        vec![
+            // main: #ifdef _GNU_SOURCE
+            (true, CondKind::Ifdef, CondOutcome::Taken, Provenance::PREDEFINE, Provenance::EMPTY),
+            // dep.h: #ifdef LIVE_IN_DEP (unconditional in dep.h -> local EMPTY, ambient PREDEFINE)
+            (false, CondKind::Ifdef, CondOutcome::Taken, Provenance::EMPTY, Provenance::PREDEFINE),
+            // dep.h: #ifdef OUTER_PREDEF
+            (
+                false,
+                CondKind::Ifdef,
+                CondOutcome::Taken,
+                Provenance::PREDEFINE,
+                Provenance::PREDEFINE,
+            ),
+            // dep.h: #ifndef LOCAL (inside OUTER_PREDEF)
+            (
+                false,
+                CondKind::Ifndef,
+                CondOutcome::NotTaken,
+                Provenance::CMDLINE,
+                Provenance::PREDEFINE,
+            ),
+            // dep.h: #if 1 (Dead inside #ifndef LOCAL -> local EMPTY, ambient ALL)
+            (false, CondKind::If, CondOutcome::Dead, Provenance::EMPTY, Provenance::ALL),
+            // dep.h: #ifdef ENABLE INSIDE OUTER_PREDEF -> local CMDLINE only (OUTER_PREDEF still open!)
+            (
+                false,
+                CondKind::Ifdef,
+                CondOutcome::NotTaken,
+                Provenance::CMDLINE,
+                Provenance::PREDEFINE,
+            ),
+            // dep.h: #ifdef ENABLE OUTSIDE OUTER_PREDEF -> local ALL (BOTH OUTER_PREDEF and LOCAL closed!)
+            (false, CondKind::Ifdef, CondOutcome::NotTaken, Provenance::ALL, Provenance::PREDEFINE,),
+            // dep.h: #ifdef DEAD_DEF OUTSIDE OUTER_PREDEF -> local ALL (via #ifndef LOCAL inside OUTER_PREDEF)
+            (false, CondKind::Ifdef, CondOutcome::NotTaken, Provenance::ALL, Provenance::PREDEFINE,),
+            // main: #ifdef LIVE_IN_DEP (outside dep.h -> local PREDEFINE, ambient EMPTY)
+            (true, CondKind::Ifdef, CondOutcome::Taken, Provenance::PREDEFINE, Provenance::EMPTY),
+        ]
+    );
+}
+
+/// WP-5182: `#elif`/`#elifdef`/`#elifndef`/`#else` chains, all read forms
+/// (`defined(E)`, `E`, `#ifdef`, `#ifndef`, `#elifdef`, `#elifndef`),
+/// transitive macro chains (live + skipped), skipped/live `#undef`,
+/// `push_macro`/`pop_macro`, and `#include HDR` macro-expanded header name.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5182_chains_read_forms_transitive_undef_push_pop_and_macro_include() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+    let main_src = "\
+#ifdef _GNU_SOURCE
+#include \"dep.h\"
+#include HDR
+#ifdef FROM_SUB
+#endif
+#endif
+#ifdef FROM_SUB
+#endif
+";
+    let sub_src = "\
+#define FROM_SUB 1
+#ifdef FROM_SUB
+#endif
+";
+    let dep_src = "\
+#ifndef LOCAL
+#define ENABLE 1
+#endif
+// 1. All read forms of ENABLE (ambient PREDEFINE, local CMDLINE)
+#if defined(ENABLE)
+#elif ENABLE
+#elifdef ENABLE
+#elifndef ENABLE
+#else
+#endif
+// 2. Chain where opener is local EMPTY, elif adds CMDLINE, else inherits CMDLINE
+#if 0
+#elif !defined(LOCAL)
+#else
+#endif
+// 3. Taken opener with CMDLINE -> NotEvaluated elif + NotTaken else inherit CMDLINE
+#ifdef LOCAL
+#elif 1
+#else
+#endif
+// 4. Transitive live wrapper -> Left read of ENABLE
+#define WRAP ENABLE
+#if WRAP
+#endif
+// 5. Transitive skipped -> skipped chain (A -> B)
+#ifndef LOCAL
+#define CHAIN_A 1
+#endif
+#ifdef CHAIN_A
+#define CHAIN_B 1
+#endif
+#ifdef CHAIN_B
+#endif
+// 6. Skipped #undef of defined macro vs undefined macro
+#define LIVE_DEF 1
+#ifndef LOCAL
+#undef LIVE_DEF
+#undef NEVER_DEF
+#endif
+#ifdef LIVE_DEF
+#endif
+#ifdef NEVER_DEF
+#endif
+// 7. Live #undef inside ambient scope (local EMPTY inside dep.h)
+#define TEMP_M 1
+#undef TEMP_M
+#ifdef TEMP_M
+#endif
+// 8. push_macro / pop_macro preserving skipped LOCAL while excluding ambient PREDEFINE
+#pragma push_macro(\"ENABLE\")
+#define ENABLE 99
+#pragma pop_macro(\"ENABLE\")
+#ifdef ENABLE
+#endif
+";
+    let interner = Interner::new();
+    let sm = SourceManager::new();
+    let main = sm.add_virtual("main.cpp", main_src.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut opts = PpOptions::new(Std::Cxx23);
+    opts.predefines = build_predefines(
+        base,
+        &PredefConfig::new(true),
+        &[CmdMacro::Define("LOCAL=1".into()), CmdMacro::Define("HDR=\"sub.h\"".into())],
+    );
+    opts.pp_record = true;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+    let res = MemoryResolver::new().with_header("dep.h", dep_src).with_header("sub.h", sub_src);
+    pp.set_include_resolver(Box::new(res));
+    pp.enter_main_file(main);
+    while !pp.next().is_eof() {}
+    assert_eq!(engine.error_count(), 0);
+
+    let rec = pp.record().unwrap();
+    let rows: Vec<(CondKind, CondOutcome, Provenance, Provenance)> = rec
+        .conds()
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| {
+            c.kind() != CondKind::Endif
+                && !matches!(rec.inclusion_of(&sm, c.hash), IncContext::Builtin)
+        })
+        .map(|(i, c)| {
+            let ix = CondIx::from_index(i);
+            (c.kind(), c.outcome(), rec.cond_local_provenance(ix), rec.cond_ambient_provenance(ix))
+        })
+        .collect();
+
+    assert_eq!(
+        rows,
+        vec![
+            // main: #ifdef _GNU_SOURCE
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::PREDEFINE, Provenance::EMPTY),
+            // dep.h: #ifndef LOCAL
+            (CondKind::Ifndef, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // 1. All read forms of ENABLE:
+            (CondKind::If, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Elif, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Elifdef, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Elifndef, CondOutcome::Taken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Else, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // 2. #if 0 / #elif !defined(LOCAL) / #else:
+            (CondKind::If, CondOutcome::NotTaken, Provenance::EMPTY, Provenance::PREDEFINE),
+            (CondKind::Elif, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Else, CondOutcome::Taken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // 3. #ifdef LOCAL / #elif 1 (NotEvaluated) / #else:
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Elif, CondOutcome::NotEvaluated, Provenance::CMDLINE, Provenance::PREDEFINE,),
+            (CondKind::Else, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // 4. #if WRAP (live WRAP -> Left ENABLE):
+            (CondKind::If, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // 5. #ifndef LOCAL -> CHAIN_A -> CHAIN_B:
+            (CondKind::Ifndef, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // 6. Skipped #undef of LIVE_DEF (defined -> CMDLINE) vs NEVER_DEF (undefined -> EMPTY):
+            (CondKind::Ifndef, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::EMPTY, Provenance::PREDEFINE),
+            // 7. Live #undef TEMP_M inside dep.h -> local EMPTY inside dep.h:
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::EMPTY, Provenance::PREDEFINE),
+            // 8. push_macro/pop_macro ENABLE -> local CMDLINE (excludes ambient PREDEFINE):
+            (CondKind::Ifdef, CondOutcome::NotTaken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // sub.h (entered via #include HDR inside #ifdef _GNU_SOURCE): ambient ALL, local EMPTY!
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::EMPTY, Provenance::ALL),
+            // main (still inside #ifdef _GNU_SOURCE, after #include HDR): local CMDLINE, ambient PREDEFINE!
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::CMDLINE, Provenance::PREDEFINE),
+            // main (outside #ifdef _GNU_SOURCE): local ALL, ambient EMPTY!
+            (CondKind::Ifdef, CondOutcome::Taken, Provenance::ALL, Provenance::EMPTY),
+        ]
+    );
+}
+
+/// WP-5182: in-process snapshot carry preserves `cond_local_provenance` and
+/// `cond_ambient_provenance` across `snap_put_record` / `snap_restore_record`,
+/// and narrowing `Full -> Structure` clears them cleanly.
+#[test]
+fn wp5182_snapshot_carry_preserves_local_and_ambient_provenance() {
+    use kiln_pp::{CmdMacro, PredefConfig, Provenance, build_predefines};
+
+    let base = "#define _GNU_SOURCE 1\n";
+    let pre = "\
+#ifdef _GNU_SOURCE
+#include \"dep.h\"
+#endif
+#pragma push_macro(\"ENABLE\")
+#define ENABLE 2
+";
+    let dep = "\
+#ifndef LOCAL
+#define ENABLE 1
+#endif
+#ifdef ENABLE
+#endif
+";
+    let tail = "\
+#pragma pop_macro(\"ENABLE\")
+#ifdef ENABLE
+#endif
+";
+
+    for cons_scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+        let interner = Interner::new();
+        let sm = SourceManager::new();
+        let pre_f = sm.add_virtual("pre.h", pre.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.predefines =
+            build_predefines(base, &PredefConfig::new(true), &[CmdMacro::Define("LOCAL=1".into())]);
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        let res = MemoryResolver::new().with_header("dep.h", dep);
+        pp.set_include_resolver(Box::new(res));
+        pp.enter_main_file(pre_f);
+        while !pp.next().is_eof() {}
+        pp.end_main_file().unwrap();
+
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx20);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = cons_scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        r.finish().unwrap();
+
+        let main2 = sm2.add_virtual("tail.cpp", tail.to_owned()).unwrap();
+        pp2.enter_next_main_file(main2).unwrap();
+        while !pp2.next().is_eof() {}
+        assert_eq!(engine2.error_count(), 0);
+
+        let rec = pp2.record().unwrap();
+        let rows: Vec<(CondKind, Provenance, Provenance)> = rec
+            .conds()
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.kind() != CondKind::Endif
+                    && !matches!(rec.inclusion_of(&sm2, c.hash), IncContext::Builtin)
+            })
+            .map(|(i, c)| {
+                let ix = CondIx::from_index(i);
+                (c.kind(), rec.cond_local_provenance(ix), rec.cond_ambient_provenance(ix))
+            })
+            .collect();
+        if cons_scope.is_full() {
+            assert_eq!(
+                rows,
+                vec![
+                    // pre.h: #ifdef _GNU_SOURCE
+                    (CondKind::Ifdef, Provenance::PREDEFINE, Provenance::EMPTY),
+                    // dep.h: #ifndef LOCAL
+                    (CondKind::Ifndef, Provenance::CMDLINE, Provenance::PREDEFINE),
+                    // dep.h: #ifdef ENABLE (carried local=CMDLINE, ambient=PREDEFINE!)
+                    (CondKind::Ifdef, Provenance::CMDLINE, Provenance::PREDEFINE),
+                    // tail.cpp: #ifdef ENABLE after pop_macro (outside dep.h -> local=ALL, ambient=EMPTY!)
+                    (CondKind::Ifdef, Provenance::ALL, Provenance::EMPTY),
+                ]
+            );
+        } else {
+            assert!(rows.iter().all(|&(_, l, a)| l.is_empty() && a.is_empty()));
         }
     }
 }
