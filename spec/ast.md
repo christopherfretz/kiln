@@ -3145,7 +3145,21 @@ from the translation unit, with aliases resolved.
 
 For a qualified operator or literal-operator declarator-id, lookup uses
 the recorded typed name and compares the full candidate set. The edit
-retains every token of the operator-function-id. For a conversion
+retains every token of the operator-function-id. A namespace-qualified
+`using`-declarator (`RefRole::UsingDecl`, `[namespace.udecl]/1`) naming an
+operator-function-id (`[over.oper]`, including spaces, alternative tokens,
+digraphs, and global-scope operators) or a
+literal-operator-id (`[over.literal]`), written in file text or received
+from a macro replacement list or argument (KM-3), follows the same rule
+(WP-5230): only the nested-name-specifier is respelled, the terminal tokens
+are retained verbatim, lookup runs under the recorded typed `DeclName` with
+`LookupKind::All`, and admission requires exact equality of the complete
+overload set (`after == before`; a split, lost, or gained overload refuses
+with `QualifierUnstable`, and comments, line splices, macro invocations, or
+token pastes inside the terminal refuse with `TriviaInExtent`,
+`InsideMacroInvocation`, or `Landing(Pasted)`). Class-member operator and
+conversion-function `using`-declarators remain refused (`UnsupportedForm` /
+`NotNamespaceMember`). For a conversion
 redeclaration, the query can replace only the namespace components before
 the class. It proves that the retained class name still denotes the same
 class and keeps its member lookup and conversion-type-id. A conversion
