@@ -18,7 +18,7 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, Provenance,
-    RecordFlags, RestoredWhy, SkippedIncResolution, SkippedMacroKind, ptr,
+    RecordFlags, RestoredWhy, SkippedIncOperandKind, SkippedIncResolution, SkippedMacroKind, ptr,
 };
 use crate::Preprocessor;
 use crate::macros::MacroDef;
@@ -192,7 +192,10 @@ record_methods! {
                 SkippedIncResolution::Found(f) => file(f),
                 SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved => true,
             };
-            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) || !res_ok {
+            let guard_ok = !s.guarded_by_has_include
+                || (s.operand_kind == SkippedIncOperandKind::HeaderName
+                    && matches!(s.kind, IncKind::Include | IncKind::IncludeNext));
+            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) || !res_ok || !guard_ok {
                 return Err("a skipped inclusion row out of range");
             }
         }

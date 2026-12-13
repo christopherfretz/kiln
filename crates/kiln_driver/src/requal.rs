@@ -1356,6 +1356,59 @@ fn member_declarator_class(
     Ok(Some(class))
 }
 
+fn check_split_member_class_placement(
+    session: &RequalSession<'_, '_>,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    owner: DeclId,
+    at: Loc,
+    friend: bool,
+) -> Result<NsRef, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    if friend {
+        return Err(R::FriendMemberDeclarator);
+    }
+    let record = in_place::owning_class(session, owner, at)?;
+    let mut any_carried = false;
+    let mut any_retained = false;
+    for d in ast.redecls_of(record.declaration) {
+        if ast.decls.get(d).has(DeclFlags::INVALID) {
+            continue;
+        }
+        let lex_ns = ast.enclosing_namespace_by_ctx(ast.decls.lexical_ctx(d).unwrap_or(ast.tu));
+        if lex_ns != record.namespace {
+            continue;
+        }
+        if lookup.in_renamed_opening(d).map_err(lookup_refusal)? {
+            any_carried = true;
+        } else {
+            any_retained = true;
+        }
+    }
+    if any_carried && any_retained {
+        return Err(R::KeptClassRedeclaration);
+    }
+    let namespace = lookup
+        .projected_owner(record.declaration)
+        .map_err(lookup_refusal)?
+        .ok_or(R::QualifierUnstable)?;
+    for &d in &record.definitions {
+        let def_start = session.sm.expansion_loc(ast.decl_extent(d).ok_or(R::NoEvidence)?.full.lo);
+        let def_lex = lexical_opening(session, def_start)?;
+        let def_ns = lookup.edit_namespace(def_start, def_lex).map_err(lookup_refusal)?;
+        if !lookup.namespace_encloses(def_ns, namespace).map_err(lookup_refusal)? {
+            return Err(R::QualifierUnstable);
+        }
+    }
+    let lexical = lexical_opening(session, at)?;
+    let edited = lookup.edit_namespace(at, lexical).map_err(lookup_refusal)?;
+    lookup
+        .namespace_encloses(edited, namespace)
+        .map_err(lookup_refusal)?
+        .then_some(namespace)
+        .ok_or(R::QualifierUnstable)
+}
+
 fn check_member_class_placement(
     session: &RequalSession<'_, '_>,
     owner: DeclId,
@@ -1366,36 +1419,7 @@ fn check_member_class_placement(
     let ast = session.ast;
     let lookup = session.edited_lookup()?;
     if session.opening_split {
-        if friend {
-            return Err(R::FriendMemberDeclarator);
-        }
-        let record = in_place::owning_class(session, owner, at)?;
-        let mut all_carried = true;
-        let mut any_carried = false;
-        for d in ast.redecls_of(record.declaration) {
-            let carried = lookup.in_renamed_opening(d).map_err(lookup_refusal)?;
-            all_carried &= carried;
-            any_carried |= carried;
-        }
-        if all_carried {
-            return Err(R::QualifierUnstable);
-        }
-        if any_carried {
-            return Err(R::KeptClassRedeclaration);
-        }
-        for &d in &record.definitions {
-            if lookup.in_renamed_opening(d).map_err(lookup_refusal)? {
-                return Err(R::QualifierUnstable);
-            }
-        }
-        let namespace = NsRef::Real(record.namespace);
-        let lexical = lexical_opening(session, at)?;
-        let edited = lookup.edit_namespace(at, lexical).map_err(lookup_refusal)?;
-        return lookup
-            .namespace_encloses(edited, namespace)
-            .map_err(lookup_refusal)?
-            .then_some(namespace)
-            .ok_or(R::QualifierUnstable);
+        return check_split_member_class_placement(session, lookup, owner, at, friend);
     }
     let mut owner_ns = NsRef::Real(ast.enclosing_namespace_by_ctx(owner));
     let mut scope = Some(owner);
@@ -1664,15 +1688,10 @@ fn check_target_namespace(
             if found != Some(expected) {
                 return Err(R::QualifierUnstable);
             }
-        } else if let Some((&last, prefix)) = path.split_last() {
-            let resolved = lookup
-                .lookup(at, enclosing, prefix, rooted, DeclName::ident(last), LookupKind::Nested)
-                .map_err(|_| R::NoEvidence)?
-                .ok_or(R::QualifierUnstable)?;
-            let NsLookupResult::Found(entries) = resolved.found else {
-                return Err(R::QualifierUnstable);
-            };
-            if !entries.iter().all(|e| lookup.namespace(NsRef::Real(e.decl)) == Ok(expected)) {
+        } else {
+            let resolved =
+                lookup.lookup_namespace_at(at, enclosing, path, rooted).map_err(lookup_refusal)?;
+            if resolved != Some(expected) {
                 return Err(R::QualifierUnstable);
             }
         }
@@ -1705,10 +1724,10 @@ fn check_tag_definition_namespace(
     (at, enclosing): (Loc, DeclId),
     written: QualLink,
     proposed: Option<NsRef>,
-    kind: DeclKind,
+    (kind, entity): (DeclKind, DeclId),
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
-    let lexical = lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)?;
+    let lexical = lookup.edit_namespace(at, enclosing).map_err(lookup_refusal)?;
     if kind != DeclKind::Enum && proposed == Some(lexical) {
         return Err(R::GccPortability);
     }
@@ -1716,11 +1735,12 @@ fn check_tag_definition_namespace(
         QualLink::None => lexical,
         QualLink::Global => NsRef::Real(ast.tu),
         QualLink::Entry(q) => {
-            let entity = ast.written_refs.get(q).entity.ok_or(R::NoEvidence)?;
-            lookup.namespace(NsRef::Real(entity)).map_err(|_| R::NoEvidence)?
+            let ns_entity = ast.written_refs.get(q).entity.ok_or(R::NoEvidence)?;
+            lookup.namespace(NsRef::Real(ns_entity)).map_err(lookup_refusal)?
         }
         QualLink::Specifier => return Err(R::NoEvidence),
     };
+    let written = lookup.split_tag_definition_owner(written, entity).map_err(lookup_refusal)?;
     // Clang can attach the definition to the named namespace even when
     // the previous tag was found through that namespace's inline set.
     if proposed.unwrap_or(lexical) != written {
@@ -1822,7 +1842,14 @@ fn check_declarative_ownership(
         && let Some(tag @ (DeclKind::CXXRecord | DeclKind::ClassTemplate | DeclKind::Enum)) =
             definition
     {
-        check_tag_definition_namespace(ast, lookup, (at, enclosing), written, namespace, tag)?;
+        check_tag_definition_namespace(
+            ast,
+            lookup,
+            (at, enclosing),
+            written,
+            namespace,
+            (tag, entity),
+        )?;
     }
     let entity_kind = ast.decls.get(ast.first(ast.strip_shadow(entity))).kind();
     let ordinary_function_definition = matches!(
@@ -1836,7 +1863,7 @@ fn check_declarative_ownership(
     };
     match lookup
         .declarative_ownership_at(at, enclosing, namespace, entity, kind, spelling)
-        .map_err(|_| R::NoEvidence)?
+        .map_err(lookup_refusal)?
     {
         DeclarativeOwnership::Owned => {}
         DeclarativeOwnership::SemanticNamespaceOnly
@@ -1863,7 +1890,7 @@ fn check_declarative_ownership(
                 | DeclarativeSpelling::VariableTemplateRedeclaration
         ) && lookup
             .owns_at(at, enclosing, None, entity, kind, spelling)
-            .map_err(|_| R::NoEvidence)?
+            .map_err(lookup_refusal)?
             && (definition != Some(DeclKind::Enum)
                 || !uses_namespace_names(ast, lookup, at, enclosing, qualifier)?)
         {
@@ -1874,7 +1901,7 @@ fn check_declarative_ownership(
                 entity_kind,
                 spelling,
                 definition.is_some_and(is_tag_definition_kind),
-                lookup.edit_namespace(at, enclosing).map_err(|_| R::NoEvidence)? == namespace,
+                lookup.edit_namespace(at, enclosing).map_err(lookup_refusal)? == namespace,
             )
         {
             return Err(R::GccPortability);
@@ -2295,6 +2322,11 @@ fn lookup_kind(
         RefLookup::Member => return Err(R::NotNamespaceMember),
         _ => {}
     }
+    if row.role == RefRole::Expr
+        && row.entity.is_some_and(|entity| is_local_var_or_param(ast, entity))
+    {
+        return Err(R::NotNamespaceMember);
+    }
     let friend_kind = ast.written_refs.declared(id).and_then(|d| {
         let entity = row.entity?;
         (ast.decls.get(d).kind() == DeclKind::Friend).then(|| ast.decls.get(entity).kind())
@@ -2554,6 +2586,21 @@ fn written_macro(session: &RequalSession<'_, '_>, at: Loc) -> Option<Symbol> {
     let TokKind::Identifier(name) = token.kind else { return None };
     matches!(session.ast.macro_state_at(name, spelling), Some(MacroState::Defined(_)))
         .then_some(name)
+}
+
+fn is_local_var_or_param(ast: &Ast, decl: DeclId) -> bool {
+    let target = ast.strip_shadow(decl);
+    match ast.decls.get(target).kind() {
+        DeclKind::ParmVar | DeclKind::ImplicitParam => true,
+        DeclKind::Var | DeclKind::Binding if !ast.is_block_scope_extern(target) => {
+            ast.decls.get(target).ctx().is_some_and(|ctx| {
+                let kind = ast.decls.get(ctx).kind();
+                kind.is_function()
+                    || matches!(kind, DeclKind::RequiresExprBody | DeclKind::ConstevalBlock)
+            })
+        }
+        _ => false,
+    }
 }
 
 fn is_function_name(kind: DeclKind) -> bool {
