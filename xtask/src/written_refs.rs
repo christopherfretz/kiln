@@ -31,7 +31,9 @@ Subcommand `census`:
   --compiler <path>      kiln++ binary (default: builds kiln_driver)
   --profile <p>          debug (default), harness or release
   --verify               enable KILN_VERIFY_WRITTEN_REFS=1 during census runs
-  --update               write tracked baselines under tests/written_refs_census/
+                         (checks invariants; census output is identical to plain runs)
+  --update               write verifier-independent baselines under
+                         tests/written_refs_census/
   --check                fail if any unaccounted cell or spec-misses rise above
                          tests/written_refs_census/
   --timeout <secs>       per-compile timeout in seconds (default: 180)
@@ -1935,6 +1937,8 @@ fn run_one(
     cmd.arg(file);
     if verify {
         cmd.env("KILN_VERIFY_WRITTEN_REFS", "1");
+    } else {
+        cmd.env_remove("KILN_VERIFY_WRITTEN_REFS");
     }
     let out = process::run(&mut cmd, timeout)
         .map_err(|e| format!("failed to run {}: {e}", file.display()))?;

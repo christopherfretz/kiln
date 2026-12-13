@@ -15,6 +15,7 @@ use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
 use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token};
+use kiln_parse::keywords::alternative_token;
 use kiln_pp::{
     Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, MadeKind, NoWritten, Origin, Place,
     PpRecordScope, RecordFlags, StackKind, Written,
@@ -713,12 +714,12 @@ fn body_boundary(
         return Err(R::NoEvidence);
     }
     let separated = current.has(TokFlags::LEADING_SPACE) || current.has(TokFlags::START_OF_LINE);
-    boundary_table(session, Some(prev), separated, adding, false)
+    super::check_boundary_token(session, Some(prev), separated, adding, false, None)
 }
 
 /// The rules at one landing whose `before` is not `Site`: `QualifierGlues`
 /// on the received predecessor (only the parser's cases: the tokens are
-/// already separate), always refused after `::`, `.`, `->`, `~` or
+/// already separate), always refused after `::`, `.`, `->`, `~` (`compl`) or
 /// `template`; `QualifierIsMacro` where rescan ran.
 fn check_landing(
     session: &RequalSession<'_, '_>,
@@ -732,14 +733,19 @@ fn check_landing(
         let token = Token { kind, span: Span::new(prev, prev), flags: TokFlags::default() };
         let always = match kind {
             TokKind::Punct(Punct::ColonColon | Punct::Period | Punct::Arrow | Punct::Tilde) => true,
-            TokKind::Identifier(word) => word.as_str(session.ast.symbols()) == "template",
+            TokKind::Identifier(word) => {
+                let s = word.as_str(session.ast.symbols());
+                s == "template"
+                    || (session.ast.placement_lex_options.is_some_and(|o| o.c.is_none())
+                        && alternative_token(s) == Some(Punct::Tilde))
+            }
             _ => false,
         };
         if always {
             return Err(R::QualifierGlues);
         }
         if root_changes {
-            boundary_table(session, Some(token), true, adding, true)?;
+            super::check_boundary_token(session, Some(token), true, adding, true, None)?;
         }
     }
     let rescan = session.sm.expansion_loc(at);
@@ -751,49 +757,6 @@ fn check_landing(
         }
     }
     Ok(())
-}
-
-/// The `QualifierGlues` table of [`check_root_boundary`] on a known
-/// predecessor. `landing`: the predecessor was delivered from elsewhere,
-/// so only the parser's cases apply (no lexical joining, a delivered
-/// keyword is no macro).
-pub(super) fn boundary_table(
-    session: &RequalSession<'_, '_>,
-    prev: Option<Token>,
-    separated: bool,
-    adding: bool,
-    landing: bool,
-) -> Result<(), RequalReason> {
-    use RequalReason as R;
-    if !adding && (separated || landing) {
-        return Ok(());
-    }
-    let Some(prev) = prev else { return Ok(()) };
-    if !adding {
-        return match prev.kind {
-            TokKind::Identifier(_)
-            | TokKind::PpNumber
-            | TokKind::CharLit(_)
-            | TokKind::StringLit(_)
-            | TokKind::RawStringLit(_) => Err(R::QualifierGlues),
-            TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-            _ => Ok(()),
-        };
-    }
-    match prev.kind {
-        TokKind::Punct(Punct::Greater | Punct::GreaterGreater | Punct::RParen) => {
-            Err(R::QualifierGlues)
-        }
-        TokKind::Punct(Punct::Colon | Punct::ColonColon) if !separated && !landing => {
-            Err(R::QualifierGlues)
-        }
-        TokKind::Identifier(word) if super::is_root_keyword(word.as_str(session.ast.symbols())) => {
-            Ok(())
-        }
-        TokKind::Identifier(_) => Err(R::QualifierGlues),
-        TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-        _ => Ok(()),
-    }
 }
 
 /// The token spelled at `at`'s spelling location (scratch text for a made
