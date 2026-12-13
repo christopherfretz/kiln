@@ -20717,6 +20717,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn quiet_function_signature_counts_only_on_first_substitution() {
+        use crate::templ::args::ConvertedArgs;
+        use kiln_ast::QualType;
+        use kiln_ast::types::{ExcSpec, FuncInfo, TemplateArg};
+
+        for keys in [false, true] {
+            with_sema(|s| {
+                s.ast.written_refs.set_keys_on(keys);
+                let template = dummy_fn_template(s, 1);
+                let pattern = s.pattern_of(template).expect("function pattern");
+                let ty = s.ast.types.function(QualType::INT, &[], FuncInfo::new(), ExcSpec::None);
+                s.ast.decls.set_ty(pattern, ty);
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+                let args = ConvertedArgs { sugared: args, canonical: args };
+
+                let quiet = s.ast.written_refs.enter_quiet();
+                let spec = s
+                    .get_function_spec_signature(template, args, Loc::INVALID)
+                    .expect("function specialization");
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+                assert_eq!(s.get_function_spec_signature(template, args, Loc::INVALID), Ok(spec));
+                s.ast.written_refs.leave_quiet(quiet);
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+            });
+        }
+    }
+
     /// §18.14.3: the owning frame routes rows to its scope; a real
     /// instantiation frame inside it does not; closing unlinks the frame.
     /// Keys off, nothing opens.

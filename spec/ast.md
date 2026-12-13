@@ -18296,10 +18296,12 @@ specialization, member or part of its signature or definition inside a
 quiet window adds one to `suspended_instantiations`. Substituting default,
 explicit or deduced template arguments computes inputs. The frame that
 uses them to instantiate a specialization counts separately. A quiet
-alias expansion leaves no cache entry. A fill of the satisfaction or
-atomic-constraint cache in a quiet window adds one to the count, since
-a later hit could reuse its answer without written facts. Snapshots and
-module images carry the count and the consumer adds it.
+alias expansion leaves no cache entry. Creating a cached function
+specialization signature, completing its deferred explicit-specifier,
+or filling the satisfaction or atomic-constraint cache in a quiet
+window adds one to the count. A later hit could reuse each result
+without written facts. Snapshots and module images carry the count and
+the consumer adds it.
 
 **Token-less selections.** `holder_coverage(ast, ix, d)` answers for the
 token-less rows (§18.15) whose holder is a declaration or specialization of

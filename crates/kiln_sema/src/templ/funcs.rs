@@ -159,6 +159,9 @@ impl Sema<'_, '_> {
         if !kind.is_function() {
             return Err(());
         }
+        // The specialization memo will retain this signature. Deduction's
+        // surrounding argument frame is temporary (spec/ast.md §18.18).
+        self.ast.written_refs.note_quiet_fill();
         // A specialization escalates on its own (P2564): clang does not
         // carry an escalated pattern's `immediate` over.
         let fspec = self
@@ -350,6 +353,8 @@ impl Sema<'_, '_> {
         let tmpl = info.template;
         let Some(pattern) = self.pattern_of(self.inst_template(tmpl)) else { return Err(()) };
         let Some((_, margs)) = self.spec_args(spec) else { return Err(()) };
+        // A later deduction uses the completed explicit-specifier on `spec`.
+        self.ast.written_refs.note_quiet_fill();
         let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(self.spec_pairs_ctx(spec, tmpl));
         let trapped = self.sfinae_errors();
