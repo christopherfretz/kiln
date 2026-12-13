@@ -792,6 +792,10 @@ pub struct Inclusion {
     /// in the operand/`#embed` parameters); [`Provenance::EMPTY`] in
     /// [`PpRecordScope::Structure`] scope.
     pub provenance: Provenance,
+    /// Whether the resolved header itself came from a system search directory
+    /// (or relative to a system header), before inheriting the includer's
+    /// system characteristic (WP-5217).
+    pub resolved_system: bool,
     /// What became of it.
     pub outcome: IncOutcome,
     /// The first expansion entered while reading the name (`NONE`).
@@ -1697,6 +1701,7 @@ record_methods! {
             kind,
             source,
             provenance,
+            resolved_system: false,
             outcome: IncOutcome::Malformed,
             name_exp,
             parent,
@@ -1723,6 +1728,7 @@ record_methods! {
         outcome: IncOutcome,
         file: Option<FileId>,
         lookup: Option<u32>,
+        resolved_system: bool,
         interner: &Interner,
     ) {
         let extra_prov = if self.is_full() {
@@ -1741,6 +1747,7 @@ record_methods! {
         x.outcome = outcome;
         x.file = file;
         x.lookup = lookup;
+        x.resolved_system = resolved_system;
         x.provenance |= extra_prov;
         if let IncOutcome::Entered { base } = outcome {
             self.set_inc_base(i, base);
@@ -3746,7 +3753,7 @@ mod tests {
             } else {
                 (IncOutcome::Entered { base }, SpelledIn::File(base))
             };
-            rec.set_inc_outcome(index, outcome, Some(header), None, &interner);
+            rec.set_inc_outcome(index, outcome, Some(header), None, false, &interner);
             assert_eq!(rec.inclusion_of(&sm, base), IncContext::Inclusion(IncIx(index)));
             assert!(sm.file_loc_has_current_text(base));
             assert_eq!(rec.spelled_in(&sm, base), expected);

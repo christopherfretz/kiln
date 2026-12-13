@@ -781,7 +781,9 @@ fn validate_cut_boundary(
             | PlacementReason::InsideDirective
             | PlacementReason::InsideComment
             | PlacementReason::UnknownText
-            | PlacementReason::ConditionalArmChangesScope { .. },
+            | PlacementReason::ConditionalArmChangesScope { .. }
+            | PlacementReason::ConditionalEntry { .. }
+            | PlacementReason::SystemIncludesUserText,
         ) => return Err(refuse(None, R::UnsupportedForm)),
         Err(
             PlacementReason::NotInUnit

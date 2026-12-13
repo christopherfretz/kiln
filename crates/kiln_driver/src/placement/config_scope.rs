@@ -41,6 +41,8 @@ pub(crate) enum HazardCause {
     RuleB2,
     RuleB3,
     SkippedInclude,
+    ConditionalEntry,
+    SystemIncludesUserText,
     Other,
 }
 
@@ -288,6 +290,9 @@ struct NameTable {
     /// Names appearing in any `#define` replacement body or in running text of
     /// any user instance (cannot be confirmed include guards).
     used_in_body_or_running: FxHashSet<Symbol>,
+    /// Names targeted by any `#undef` (live or skipped, user or `-U`) or any
+    /// `pop_macro` (`#pragma` or `_Pragma`) in read text (Rule E condition 3).
+    undefed_or_popped: FxHashSet<Symbol>,
 }
 
 impl NameTable {
@@ -299,6 +304,7 @@ impl NameTable {
             defined_in_macro: DefinedInMacro::Absent,
             has_non_empty_def: FxHashSet::default(),
             used_in_body_or_running: FxHashSet::default(),
+            undefed_or_popped: FxHashSet::default(),
         }
     }
 
@@ -321,6 +327,12 @@ impl NameTable {
         let e = self.entries.entry(sym).or_default();
         e.cmdline = true;
         e.unstable_evidence = true;
+        self.undefed_or_popped.insert(sym);
+    }
+
+    fn mark_undef_or_pop(&mut self, sym: Symbol, witness: Option<CondWitness>) {
+        self.undefed_or_popped.insert(sym);
+        self.mark_unstable(sym, witness);
     }
 
     fn mark_tested(&mut self, sym: Symbol, witness: CondWitness) {
@@ -876,10 +888,18 @@ enum ScanEvent {
 struct RawInstance {
     base: Loc,
     row_mismatch: bool,
+    /// Top-level (`cond_stack` empty) candidate include guard `(opener, macro)`.
+    top_guard_candidate: Option<(CondIx, Symbol)>,
+    /// True iff a `#define` of `top_guard_candidate`'s macro appeared directly
+    /// inside that guard (not nested inside any inner conditional).
+    has_direct_guard_define: bool,
+    /// True iff `#pragma once` appeared outside every conditional in this file.
+    has_unconditional_pragma_once: bool,
     events: Vec<ScanEvent>,
 }
 
 /// Finalized query-time facts for one user file instance.
+#[allow(clippy::struct_excessive_bools)]
 struct InstanceScan {
     /// True if `pp.conds()` rows did not match re-lexed conditional directives.
     row_mismatch: bool,
@@ -907,6 +927,13 @@ struct InstanceScan {
     top_brace_min: i32,
     /// True if top-level live text had any `Hot` mention without a fixed brace delta.
     has_opaque_top_hot: bool,
+    /// Confirmed strict include guard `(opener, macro)`: top-level guard with a
+    /// direct `#define` (not inside any inner conditional), empty replacement
+    /// list, and zero uses in any body or running text (Rule E condition 2).
+    strict_guard: Option<(CondIx, Symbol)>,
+    /// True iff `#pragma once` appeared outside every conditional in this file
+    /// (Rule E condition 2).
+    has_unconditional_pragma_once: bool,
 }
 
 impl InstanceScan {
@@ -958,10 +985,28 @@ struct Pass1Deferred {
     /// Bare identifiers in a candidate guard's `#if` expression (joined to E
     /// only if the guard fails confirmation and the identifier has no def).
     guard_if_idents: Vec<(CondIx, Symbol, CondWitness)>,
-    /// Skipped `#include` header spellings (`None` for macro-form) across all
-    /// user instances (for detecting another `#include` of a conditionally
-    /// entered file).
-    skipped_include_names: Vec<Option<String>>,
+    /// Skipped non-`#embed` `#include`/`#include_next`/`#import` sites
+    /// `(parent_base, hash)` in user instances (for Rule E).
+    skipped_inc_sites: Vec<(Loc, Loc)>,
+}
+
+/// One `#include` / `#include_next` / `#import` directive site in the unit
+/// (live or skipped), used to build `S(f)` for Rule E (entry uniqueness).
+#[derive(Clone, Copy, Debug)]
+struct IncSite {
+    /// Instance base containing this directive (`Loc::INVALID` for `-include` /
+    /// `-imacros` from `<built-in>`).
+    parent_base: Loc,
+    /// Expansion location of `#` in `parent_base` (or entered base for
+    /// `-include`/`-imacros`).
+    hash: Loc,
+    /// Entered instance base if this site entered a live instance (used to
+    /// exclude `s0` itself from `S(f)`).
+    entered_base: Option<Loc>,
+    /// Resolved target file if known and fixed; `None` conservatively matches
+    /// every `FileId` (skipped `#include`, unstable macro-form `#include`, or
+    /// unresolved `#include`).
+    target_file: Option<FileId>,
 }
 
 /// Lazily built, cached configuration-scope index for a finished unit.
@@ -976,16 +1021,27 @@ pub(crate) struct ConfigScopeIndex {
     instances: FxHashMap<Loc, InstanceScan>,
     /// Instance bases skipped as TU-scope system headers (A2').
     tu_system_instances: FxHashSet<Loc>,
-    /// Confirmed include-guard opener rows (empty replacement list and unused
-    /// in any body or running text).
-    confirmed_guards: FxHashSet<CondIx>,
+    /// TU-scope system-header instances (and non-system descendants entered
+    /// under them) that transitively include a non-system file.
+    system_includes_user: FxHashSet<Loc>,
     /// Bases belonging to a prefix file (`-include`/`-imacros`/PCH prefix) or
     /// included from one.
     prefix_bases: FxHashSet<Loc>,
-    /// Number of non-embed `pp.incs()` entries resolving to each `FileId`.
-    inc_count_by_file: FxHashMap<FileId, u32>,
-    /// Header names of skipped `#include` directives (`None` for macro-form).
-    skipped_include_names: Vec<Option<String>>,
+    /// Ordered prefix root bases (PCH prefix main files then `-include` /
+    /// `-imacros` entered bases) for TU-order comparisons in Rule E.
+    prefix_order: Vec<Loc>,
+    /// All non-system `#include`/`#include_next`/`#import` directive sites
+    /// (live and skipped) for Rule E entry uniqueness.
+    inc_sites: Vec<IncSite>,
+    /// True iff any skipped `#include`/`#include_next`/`#import` occurred in
+    /// read user text (an unread skipped file could `#undef` a guard macro).
+    has_any_skipped_include: bool,
+    /// True iff an unparseable/bare `push_macro`/`pop_macro` marked all names
+    /// unstable (disqualifies macro-guarded headers under Rule E condition 3).
+    all_unstable: bool,
+    /// Macro names targeted by `#undef` or `pop_macro` anywhere in read text
+    /// (live or skipped; disqualifies that guard under Rule E condition 3).
+    undefed_or_popped: FxHashSet<Symbol>,
     /// Whether every entered instance of `FileId` ends at a declaration boundary.
     file_ends_at_boundary: FxHashMap<FileId, bool>,
 }
@@ -999,10 +1055,13 @@ impl ConfigScopeIndex {
                 defined_in_macro: DefinedInMacro::Absent,
                 instances: FxHashMap::default(),
                 tu_system_instances: FxHashSet::default(),
-                confirmed_guards: FxHashSet::default(),
+                system_includes_user: FxHashSet::default(),
                 prefix_bases: FxHashSet::default(),
-                inc_count_by_file: FxHashMap::default(),
-                skipped_include_names: Vec::new(),
+                prefix_order: Vec::new(),
+                inc_sites: Vec::new(),
+                has_any_skipped_include: false,
+                all_unstable: false,
+                undefed_or_popped: FxHashSet::default(),
                 file_ends_at_boundary: FxHashMap::default(),
             };
         };
@@ -1017,30 +1076,35 @@ impl ConfigScopeIndex {
             }
         }
 
-        // Map `#include` directive expansion `#` Loc -> index in `pp.incs()`,
-        // and count all non-embed inclusion references per `FileId`.
+        // Map `#include` directive expansion `#` Loc -> index in `pp.incs()`.
         let mut inc_by_hash: FxHashMap<Loc, usize> = FxHashMap::default();
-        let mut inc_count_by_file: FxHashMap<FileId, u32> = FxHashMap::default();
         for (i, inc) in pp.incs().iter().enumerate() {
             if inc.kind != IncKind::CommandLine && inc.kind != IncKind::HeaderImport {
                 inc_by_hash.entry(sm.expansion_loc(inc.hash)).or_insert(i);
             }
-            if inc.kind != IncKind::Embed
-                && let Some(f) = inc.file
-            {
-                *inc_count_by_file.entry(f).or_insert(0) += 1;
-            }
         }
 
-        // Track prefix main files and command-line `-include`/`-imacros` bases.
-        let prefix_set: FxHashSet<Loc> =
-            pp.prefix_main_files().iter().map(|&f| sm.loc(f, 0)).collect();
+        // Track prefix main files and command-line `-include`/`-imacros` bases
+        // in TU order.
+        let mut prefix_order: Vec<Loc> = Vec::new();
+        let prefix_set: FxHashSet<Loc> = pp
+            .prefix_main_files()
+            .iter()
+            .map(|&f| {
+                let b = sm.loc(f, 0);
+                prefix_order.push(b);
+                b
+            })
+            .collect();
         let mut cmdline_bases: FxHashSet<Loc> = FxHashSet::default();
         for inc in pp.incs() {
             if inc.kind == IncKind::CommandLine
                 && let IncOutcome::Entered { base } = inc.outcome
             {
                 cmdline_bases.insert(base);
+                if !prefix_order.contains(&base) {
+                    prefix_order.push(base);
+                }
             }
         }
 
@@ -1057,11 +1121,13 @@ impl ConfigScopeIndex {
             }
         }
 
-        // Collect all user and TU-scope system-header instances.
+        // Collect all user and TU-scope system-header instances, and detect
+        // any TU-scope system header that transitively includes a non-system file.
         let mut to_scan: Vec<ScanTarget> = Vec::new();
         let mut sys_files: Vec<(FileId, Loc)> = Vec::new();
         let mut seen_bases: FxHashSet<Loc> = FxHashSet::default();
         let mut tu_system_instances: FxHashSet<Loc> = FxHashSet::default();
+        let mut system_includes_user: FxHashSet<Loc> = FxHashSet::default();
         let mut seen_sys_files: FxHashSet<FileId> = FxHashSet::default();
         let mut prefix_bases: FxHashSet<Loc> = FxHashSet::default();
 
@@ -1099,10 +1165,47 @@ impl ConfigScopeIndex {
             if inc.kind == IncKind::Embed {
                 continue;
             }
+            // Check if this live inclusion sits inside a TU-scope system header
+            // (or inside an already-tainted descendant of one) and resolved to
+            // a non-system file: if so, mark the whole TU-system ancestor chain
+            // (and this entered base, if entered) as `system_includes_user`.
+            let parent_base_opt = inc.parent().and_then(|pi| match pp.inc(pi).outcome {
+                IncOutcome::Entered { base } => Some(base),
+                _ => None,
+            });
+            let under_tu_sys = parent_base_opt.is_some_and(|pb| {
+                tu_system_instances.contains(&pb) || system_includes_user.contains(&pb)
+            });
+            if under_tu_sys
+                && (!inc.resolved_system
+                    || parent_base_opt.is_some_and(|pb| system_includes_user.contains(&pb)))
+                && matches!(
+                    inc.outcome,
+                    IncOutcome::Entered { .. }
+                        | IncOutcome::SkippedGuard { .. }
+                        | IncOutcome::SkippedOnce
+                )
+            {
+                if let IncOutcome::Entered { base } = inc.outcome {
+                    system_includes_user.insert(base);
+                }
+                let mut p_opt = inc.parent();
+                while let Some(pi) = p_opt {
+                    let pinc = pp.inc(pi);
+                    if let IncOutcome::Entered { base: pbase } = pinc.outcome
+                        && (tu_system_instances.contains(&pbase)
+                            || system_includes_user.contains(&pbase))
+                    {
+                        system_includes_user.insert(pbase);
+                    }
+                    p_opt = pinc.parent();
+                }
+            }
+
             let (Some(file), IncOutcome::Entered { base }) = (inc.file, inc.outcome) else {
                 continue;
             };
-            if is_tu_system_header(sm, index, inc.kind, inc.hash, base) {
+            if is_tu_system_header(sm, index, inc.kind, inc.hash, base, inc.resolved_system) {
                 tu_system_instances.insert(base);
                 if seen_sys_files.insert(file) {
                     sys_files.push((file, base));
@@ -1198,6 +1301,62 @@ impl ConfigScopeIndex {
         // unstable*, BoundaryEffect, fixed_braces).
         table.finalize(&interner);
 
+        // Collect all live and skipped non-system include sites for Rule E.
+        let mut inc_sites: Vec<IncSite> = Vec::new();
+        let mut unstable_macro_inc_hashes: FxHashSet<Loc> = FxHashSet::default();
+        for raw in &raw_instances {
+            for ev in &raw.events {
+                if let ScanEvent::Include { hash, is_header_name: false, operand_idents, .. } = ev
+                    && operand_idents.iter().any(|&s| table.is_unstable(s))
+                {
+                    unstable_macro_inc_hashes.insert(*hash);
+                }
+            }
+        }
+        for inc in pp.incs() {
+            if inc.kind == IncKind::Embed {
+                continue;
+            }
+            let entered_base = match inc.outcome {
+                IncOutcome::Entered { base } => Some(base),
+                _ => None,
+            };
+            if inc.kind == IncKind::CommandLine {
+                if let Some(eb) = entered_base
+                    && tu_system_instances.contains(&eb)
+                {
+                    continue;
+                }
+                inc_sites.push(IncSite {
+                    parent_base: Loc::INVALID,
+                    hash: entered_base.unwrap_or(inc.hash),
+                    entered_base,
+                    target_file: inc.file,
+                });
+                continue;
+            }
+            let hash = sm.expansion_loc(inc.hash);
+            let parent_base = sm.entry_bounds(hash).map_or(Loc::INVALID, |(b, _)| b);
+            if tu_system_instances.contains(&parent_base) {
+                continue;
+            }
+            let target_file = if unstable_macro_inc_hashes.contains(&hash) {
+                None
+            } else {
+                match inc.outcome {
+                    IncOutcome::Entered { .. }
+                    | IncOutcome::SkippedGuard { .. }
+                    | IncOutcome::SkippedOnce => inc.file,
+                    _ => None,
+                }
+            };
+            inc_sites.push(IncSite { parent_base, hash, entered_base, target_file });
+        }
+        let has_any_skipped_include = !deferred.skipped_inc_sites.is_empty();
+        for &(parent_base, hash) in &deferred.skipped_inc_sites {
+            inc_sites.push(IncSite { parent_base, hash, entered_base: None, target_file: None });
+        }
+
         // Pass 2: finalize user instances in DESCENDING `base` order so every
         // entered child inclusion is already finalized when its parent runs.
         raw_instances.sort_unstable_by_key(|b| std::cmp::Reverse(b.base));
@@ -1216,6 +1375,7 @@ impl ConfigScopeIndex {
                 va_opt_sym,
                 &inc_by_hash,
                 &tu_system_instances,
+                &system_includes_user,
                 &instances,
                 raw,
             );
@@ -1249,31 +1409,15 @@ impl ConfigScopeIndex {
             defined_in_macro: table.defined_in_macro,
             instances,
             tu_system_instances,
-            confirmed_guards,
+            system_includes_user,
             prefix_bases,
-            inc_count_by_file,
-            skipped_include_names: deferred.skipped_include_names,
+            prefix_order,
+            inc_sites,
+            has_any_skipped_include,
+            all_unstable: table.all_unstable,
+            undefed_or_popped: table.undefed_or_popped,
             file_ends_at_boundary,
         }
-    }
-
-    fn has_another_include_of(&self, sm: &SourceManager, file: FileId) -> bool {
-        if self.inc_count_by_file.get(&file).copied().unwrap_or(0) > 1 {
-            return true;
-        }
-        if self.skipped_include_names.is_empty() {
-            return false;
-        }
-        let target_name = sm.file_name(file);
-        let target_base = target_name.rsplit(['/', '\\']).next().unwrap_or(target_name);
-        self.skipped_include_names.iter().any(|opt| match opt {
-            None => true,
-            Some(raw) => {
-                let inner = raw.trim_matches(|c| matches!(c, '"' | '<' | '>'));
-                let inner_base = inner.rsplit(['/', '\\']).next().unwrap_or(inner);
-                inner_base == target_base
-            }
-        })
     }
 }
 
@@ -1313,6 +1457,9 @@ pub(crate) fn check_config_scope_with_cause(
     if let DefinedInMacro::Present(witness) = cs.defined_in_macro {
         return Err((reason_for(witness), HazardCause::Other));
     }
+    if cs.system_includes_user.contains(&base) {
+        return Err((PlacementReason::SystemIncludesUserText, HazardCause::SystemIncludesUserText));
+    }
 
     // R1 + R2 + R3 for `[base, at)` in the queried instance.
     check_instance_before(cs, base, at)?;
@@ -1327,11 +1474,13 @@ pub(crate) fn check_config_scope_with_cause(
         return Ok(());
     }
 
+    // Rule E (entry uniqueness) for every file on `at`'s includer path.
+    check_rule_e_on_includer_path(sm, pp, index, cs, base)?;
+
     // Walk up the includer chain to the translation-unit root.
     let mut cur_base = base;
     while let Some(inc) = index.sources.entries.get(&cur_base) {
         let hash = sm.expansion_loc(inc.lo);
-        let cur_file = sm.offset_of(cur_base).map(|(f, _)| f);
         let Some((parent_base, _)) = sm.entry_bounds(hash).filter(|&(p, _)| p < cur_base) else {
             break;
         };
@@ -1339,30 +1488,13 @@ pub(crate) fn check_config_scope_with_cause(
             .offset_of(parent_base)
             .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>");
         if is_builtin {
-            // A file entered from a prefix (`-include`/`-imacros`) that has
-            // another `#include` in read text could enter at another site in C'.
-            if cs.prefix_bases.contains(&cur_base)
-                && let Some(f) = cur_file
-                && cs.has_another_include_of(sm, f)
-            {
-                return Err((PlacementReason::UnknownText, HazardCause::Other));
-            }
             break;
         }
-        // Refuse if a file on the includer path of `at` is entered inside an
-        // open non-guard conditional arm or from a prefix file, and read text
-        // has another `#include` of that file.
-        if let Some(f) = cur_file
-            && cs.has_another_include_of(sm, f)
-        {
-            let enclosing_ng =
-                condition_stack(sm, pp, parent_base, hash).into_iter().find_map(|c| {
-                    let opener = pp.cond(c).opener().unwrap_or(c);
-                    (!cs.confirmed_guards.contains(&opener)).then_some((opener, c))
-                });
-            if enclosing_ng.is_some() || cs.prefix_bases.contains(&parent_base) {
-                return Err((reason_for(enclosing_ng), HazardCause::Other));
-            }
+        if cs.system_includes_user.contains(&parent_base) {
+            return Err((
+                PlacementReason::SystemIncludesUserText,
+                HazardCause::SystemIncludesUserText,
+            ));
         }
         check_instance_before(cs, parent_base, hash)?;
         // R4 for the `#include` site on the includer path.
@@ -1378,7 +1510,16 @@ pub(crate) fn check_config_scope_with_cause(
     for &prefix_file in pp.prefix_main_files() {
         let Some(len) = sm.file_len(prefix_file) else { continue };
         let pbase = sm.loc(prefix_file, 0);
-        if pbase == cur_base || cs.tu_system_instances.contains(&pbase) {
+        if pbase == cur_base {
+            continue;
+        }
+        if cs.system_includes_user.contains(&pbase) {
+            return Err((
+                PlacementReason::SystemIncludesUserText,
+                HazardCause::SystemIncludesUserText,
+            ));
+        }
+        if cs.tu_system_instances.contains(&pbase) {
             continue;
         }
         check_prefix_instance(cs, pbase, pbase.with_offset(len))?;
@@ -1394,6 +1535,12 @@ pub(crate) fn check_config_scope_with_cause(
         if cmd_base == cur_base {
             break;
         }
+        if cs.system_includes_user.contains(&cmd_base) {
+            return Err((
+                PlacementReason::SystemIncludesUserText,
+                HazardCause::SystemIncludesUserText,
+            ));
+        }
         if cs.tu_system_instances.contains(&cmd_base) {
             continue;
         }
@@ -1401,6 +1548,204 @@ pub(crate) fn check_config_scope_with_cause(
         check_prefix_instance(cs, cmd_base, cmd_base.with_offset(len))?;
     }
 
+    Ok(())
+}
+
+/// Computes the root-to-leaf inclusion path `[(base_0, loc_0), ...]` for a
+/// directive site `(parent_base, loc)` so two sites can be compared in TU order.
+fn tu_path(
+    sm: &SourceManager,
+    index: &PlacementIndex,
+    parent_base: Loc,
+    loc: Loc,
+) -> Vec<(Loc, Loc)> {
+    if parent_base == Loc::INVALID {
+        return vec![(loc, loc)];
+    }
+    let mut path = vec![(parent_base, loc)];
+    let mut cur = parent_base;
+    while let Some(inc) = index.sources.entries.get(&cur) {
+        let hash = sm.expansion_loc(inc.lo);
+        let Some((pb, _)) = sm.entry_bounds(hash).filter(|&(p, _)| p < cur) else {
+            break;
+        };
+        let is_builtin = sm
+            .offset_of(pb)
+            .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>");
+        if is_builtin {
+            break;
+        }
+        path.push((pb, hash));
+        cur = pb;
+    }
+    path.reverse();
+    path
+}
+
+/// Returns true iff `site` comes strictly after `(s0_parent, s0_hash)` in TU order.
+fn tu_is_strictly_after(
+    cs: &ConfigScopeIndex,
+    sm: &SourceManager,
+    index: &PlacementIndex,
+    site: &IncSite,
+    s0_parent: Loc,
+    s0_hash: Loc,
+) -> bool {
+    let pa = tu_path(sm, index, site.parent_base, site.hash);
+    let pb = tu_path(sm, index, s0_parent, s0_hash);
+    let ra = pa[0].0;
+    let rb = pb[0].0;
+    if ra != rb {
+        let pos_a = cs.prefix_order.iter().position(|&b| b == ra);
+        let pos_b = cs.prefix_order.iter().position(|&b| b == rb);
+        return match (pos_a, pos_b) {
+            (Some(a), Some(b)) => a > b,
+            (None, Some(_)) => true,
+            (Some(_), None) | (None, None) => false,
+        };
+    }
+    for k in 0..pa.len().min(pb.len()) {
+        if pa[k].0 != pb[k].0 {
+            return false;
+        }
+        if pa[k].1 != pb[k].1 {
+            return pa[k].1 > pb[k].1;
+        }
+    }
+    false
+}
+
+/// Whether include site `(parent, hash)` is unconditional across its entire
+/// ancestor chain up to the main file (not in a prefix file, and outside every
+/// non-strict-guard conditional at every ancestor level).
+fn site_is_unconditional_in_tu(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    cs: &ConfigScopeIndex,
+    mut parent: Loc,
+    mut hash: Loc,
+) -> bool {
+    loop {
+        if cs.prefix_bases.contains(&parent) {
+            return false;
+        }
+        let parent_strict_guard = cs.instances.get(&parent).and_then(|ins| {
+            let (opener, gsym) = ins.strict_guard?;
+            (!cs.all_unstable
+                && !cs.undefed_or_popped.contains(&gsym)
+                && !cs.has_any_skipped_include)
+                .then_some(opener)
+        });
+        let ok = condition_stack(sm, pp, parent, hash).into_iter().all(|c| {
+            let opener = pp.cond(c).opener().unwrap_or(c);
+            parent_strict_guard == Some(opener)
+        });
+        if !ok {
+            return false;
+        }
+        let Some(inc) = index.sources.entries.get(&parent) else {
+            return true;
+        };
+        let next_hash = sm.expansion_loc(inc.lo);
+        let Some((next_parent, _)) = sm.entry_bounds(next_hash).filter(|&(p, _)| p < parent) else {
+            return true;
+        };
+        let is_builtin = sm
+            .offset_of(next_parent)
+            .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>");
+        if is_builtin {
+            return true;
+        }
+        parent = next_parent;
+        hash = next_hash;
+    }
+}
+
+/// Rule E (entry uniqueness): for each file `f` on `at`'s includer path entered
+/// at `s0`, if any other include directive (live or skipped) could enter `f`,
+/// certify only when (1) `s0` is unconditional, (2) `f` has unconditional
+/// `#pragma once` or a strict confirmed guard `G`, (3) no read text `#undef`s
+/// or `pop_macro`s `G` (nor has an unread skipped `#include` that could), and
+/// (4) every other potential entry site of `f` comes strictly after `s0` in TU
+/// order.
+fn check_rule_e_on_includer_path(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    cs: &ConfigScopeIndex,
+    base: Loc,
+) -> Result<(), (PlacementReason, HazardCause)> {
+    let mut cur_base = base;
+    while let Some(inc) = index.sources.entries.get(&cur_base) {
+        let s0_hash = sm.expansion_loc(inc.lo);
+        let s0_parent_opt = sm.entry_bounds(s0_hash).filter(|&(p, _)| p < cur_base).map(|(p, _)| p);
+        let s0_from_builtin = s0_parent_opt.is_none_or(|p| {
+            sm.offset_of(p)
+                .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>")
+        });
+
+        if let Some((cur_file, _)) = sm.offset_of(cur_base) {
+            let mut others = cs.inc_sites.iter().filter(|site| {
+                site.entered_base != Some(cur_base)
+                    && (site.target_file.is_none() || site.target_file == Some(cur_file))
+            });
+            if let Some(first_other) = others.next() {
+                // Condition 1: `s0` is unconditional across its entire ancestor
+                // chain (not from a prefix file, and outside every
+                // non-strict-guard conditional).
+                let Some(s0_parent) = s0_parent_opt.filter(|_| !s0_from_builtin) else {
+                    return Err((
+                        PlacementReason::ConditionalEntry { file: cur_file },
+                        HazardCause::ConditionalEntry,
+                    ));
+                };
+                if !site_is_unconditional_in_tu(sm, pp, index, cs, s0_parent, s0_hash) {
+                    return Err((
+                        PlacementReason::ConditionalEntry { file: cur_file },
+                        HazardCause::ConditionalEntry,
+                    ));
+                }
+
+                // Conditions 2 & 3: `f` has unconditional `#pragma once`, OR a
+                // strict confirmed guard `G` with no `#undef G` / `pop_macro`
+                // / unread skipped `#include`.
+                let cur_inst = cs.instances.get(&cur_base);
+                let ok_once = cur_inst.is_some_and(|ins| ins.has_unconditional_pragma_once);
+                let ok_guard =
+                    cur_inst.and_then(|ins| ins.strict_guard).is_some_and(|(_, gsym)| {
+                        !cs.all_unstable
+                            && !cs.undefed_or_popped.contains(&gsym)
+                            && !cs.has_any_skipped_include
+                    });
+                if !(ok_once || ok_guard) {
+                    return Err((
+                        PlacementReason::ConditionalEntry { file: cur_file },
+                        HazardCause::ConditionalEntry,
+                    ));
+                }
+
+                // Condition 4: every site in `S(f)` comes strictly after `s0`.
+                let all_after = std::iter::once(first_other)
+                    .chain(others)
+                    .all(|site| tu_is_strictly_after(cs, sm, index, site, s0_parent, s0_hash));
+                if !all_after {
+                    return Err((
+                        PlacementReason::ConditionalEntry { file: cur_file },
+                        HazardCause::ConditionalEntry,
+                    ));
+                }
+            }
+        }
+
+        if s0_from_builtin {
+            break;
+        }
+        let Some(next_base) = s0_parent_opt else {
+            break;
+        };
+        cur_base = next_base;
+    }
     Ok(())
 }
 
@@ -1424,6 +1769,9 @@ fn check_instance_before(
     base: Loc,
     at: Loc,
 ) -> Result<(), (PlacementReason, HazardCause)> {
+    if cs.system_includes_user.contains(&base) {
+        return Err((PlacementReason::SystemIncludesUserText, HazardCause::SystemIncludesUserText));
+    }
     if cs.tu_system_instances.contains(&base) {
         return Ok(());
     }
@@ -1431,7 +1779,12 @@ fn check_instance_before(
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     };
     if let Some(h) = inst.first_hazard_before(at) {
-        return Err((reason_for(h.witness), h.cause));
+        let reason = if h.cause == HazardCause::SystemIncludesUserText {
+            PlacementReason::SystemIncludesUserText
+        } else {
+            reason_for(h.witness)
+        };
+        return Err((reason, h.cause));
     }
     Ok(())
 }
@@ -1620,15 +1973,18 @@ fn opening_edge(sm: &SourceManager, at: Loc, end: bool) -> Loc {
 }
 
 /// Returns true iff an entered inclusion is a system header entered at TU scope
-/// (Assumption A2').
+/// (Assumption A2'). Requires `resolved_system` so a non-system file included
+/// from a system header (or a user file with `#pragma GCC system_header`) is
+/// never treated as platform text.
 fn is_tu_system_header(
     sm: &SourceManager,
     index: &PlacementIndex,
     kind: IncKind,
     inc_hash: Loc,
     base: Loc,
+    resolved_system: bool,
 ) -> bool {
-    if !sm.is_in_system_header(base) {
+    if !resolved_system || !sm.is_in_system_header(base) {
         return false;
     }
     if kind == IncKind::CommandLine {
@@ -1763,7 +2119,7 @@ fn lex_builtin_buffer(
                             if in_cmdline {
                                 table.mark_cmdline_undef(sym);
                             } else {
-                                table.mark_unstable(sym, None);
+                                table.mark_undef_or_pop(sym, None);
                             }
                         }
                         consume_to_eod(&mut lexer, target.kind);
@@ -1863,7 +2219,14 @@ fn lex_user_instance(
     deferred: &mut Pass1Deferred,
 ) -> RawInstance {
     let Some(len) = sm.file_len(file) else {
-        return RawInstance { base, row_mismatch: true, events: Vec::new() };
+        return RawInstance {
+            base,
+            row_mismatch: true,
+            top_guard_candidate: None,
+            has_direct_guard_define: false,
+            has_unconditional_pragma_once: false,
+            events: Vec::new(),
+        };
     };
     let mut lexer = Lexer::new_in_range(sm, interner, file, 0..len, base, opts);
     lexer.set_start_of_line(true);
@@ -1874,6 +2237,9 @@ fn lex_user_instance(
     let mut cond_cursor = 0usize;
     let mut row_mismatch = false;
     let mut cond_stack: Vec<Pass1CondFrame> = Vec::new();
+    let mut top_guard_candidate: Option<(CondIx, Symbol)> = None;
+    let mut has_direct_guard_define = false;
+    let mut has_unconditional_pragma_once = false;
 
     loop {
         let tok = lexer.next();
@@ -1906,6 +2272,9 @@ fn lex_user_instance(
                             let is_guard_cand = pp.cond(opener).is_guard();
                             if is_guard_cand && cix == opener && tested.len() == 1 {
                                 deferred.guard_candidates.push((opener, tested[0]));
+                                if cond_stack.is_empty() && top_guard_candidate.is_none() {
+                                    top_guard_candidate = Some((opener, tested[0]));
+                                }
                                 for sym in bare_if {
                                     deferred.guard_if_idents.push((opener, sym, (opener, cix)));
                                 }
@@ -1952,6 +2321,11 @@ fn lex_user_instance(
                                     ng,
                                 );
                                 if let Some(sym) = defined_name {
+                                    if cond_stack.len() == 1
+                                        && top_guard_candidate == Some((cond_stack[0].chain, sym))
+                                    {
+                                        has_direct_guard_define = true;
+                                    }
                                     if let Some(g) = cand_guard {
                                         deferred.defs_in_candidate_guard.push((sym, g));
                                     }
@@ -1965,7 +2339,7 @@ fn lex_user_instance(
                                     current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let target = lexer.next();
                                 if let TokKind::Identifier(sym) = target.kind {
-                                    table.mark_unstable(sym, ng);
+                                    table.mark_undef_or_pop(sym, ng);
                                 }
                                 consume_to_eod(&mut lexer, target.kind);
                                 events.push(ScanEvent::InertDir { hash });
@@ -1977,13 +2351,13 @@ fn lex_user_instance(
                                     "import" => IncDirKind::Import,
                                     _ => IncDirKind::Embed,
                                 };
-                                let (is_header_name, header_name, operand_idents) =
-                                    scan_include_operand(sm, &mut lexer);
+                                let (is_header_name, operand_idents) =
+                                    scan_include_operand(&mut lexer);
                                 let is_skipped = cond_stack
                                     .iter()
                                     .any(|f| pp.cond(f.cur_arm).outcome() != CondOutcome::Taken);
                                 if is_skipped && ik != IncDirKind::Embed {
-                                    deferred.skipped_include_names.push(header_name);
+                                    deferred.skipped_inc_sites.push((base, hash));
                                 }
                                 events.push(ScanEvent::Include {
                                     hash,
@@ -1995,9 +2369,12 @@ fn lex_user_instance(
                             "pragma" => {
                                 let ng =
                                     current_non_guard_witness(&cond_stack, enclosing_non_guard);
-                                let inert = scan_pragma_directive(
+                                let (inert, is_once) = scan_pragma_directive(
                                     sm, interner, &mut lexer, opts, table, ng,
                                 );
+                                if is_once && cond_stack.is_empty() {
+                                    has_unconditional_pragma_once = true;
+                                }
                                 if inert {
                                     events.push(ScanEvent::InertDir { hash });
                                 } else {
@@ -2071,7 +2448,14 @@ fn lex_user_instance(
         row_mismatch = true;
     }
 
-    RawInstance { base, row_mismatch, events }
+    RawInstance {
+        base,
+        row_mismatch,
+        top_guard_candidate,
+        has_direct_guard_define,
+        has_unconditional_pragma_once,
+        events,
+    }
 }
 
 /// Attaches a conditional witness to any macro targeted by a `push_macro` /
@@ -2311,20 +2695,16 @@ fn consume_to_eod(lexer: &mut Lexer<'_>, last: TokKind) {
     }
 }
 
-fn scan_include_operand(
-    sm: &SourceManager,
-    lexer: &mut Lexer<'_>,
-) -> (bool, Option<String>, Vec<Symbol>) {
+fn scan_include_operand(lexer: &mut Lexer<'_>) -> (bool, Vec<Symbol>) {
     lexer.set_mode(LexMode::HeaderName);
     let first = lexer.next();
     lexer.set_mode(LexMode::Normal);
     if matches!(first.kind, TokKind::Eod | TokKind::Eof) {
-        return (false, None, Vec::new());
+        return (false, Vec::new());
     }
     if first.kind == TokKind::HeaderName {
-        let header_name = sm.span_text(first.span).map(str::to_owned);
         consume_to_eod(lexer, first.kind);
-        return (true, header_name, Vec::new());
+        return (true, Vec::new());
     }
     let mut idents = Vec::new();
     let mut cur = first;
@@ -2337,7 +2717,7 @@ fn scan_include_operand(
         }
         cur = lexer.next();
     }
-    (false, None, idents)
+    (false, idents)
 }
 
 /// Lightweight token kind used for Rule B & Rule P analysis on a `#define` body.
@@ -2814,8 +3194,7 @@ fn parse_platform_define_into_table(
 }
 
 /// Scans a `#pragma` line (after `pragma`). Updates `NameTable` for
-/// `push_macro`/`pop_macro` and returns `true` iff the pragma is known to be
-/// scope-free (for R1 arm inertness).
+/// `push_macro`/`pop_macro` and returns `(is_inert, is_once)`.
 fn scan_pragma_directive(
     sm: &SourceManager,
     interner: &Interner,
@@ -2823,7 +3202,7 @@ fn scan_pragma_directive(
     opts: LexOptions,
     table: &mut NameTable,
     witness: Option<CondWitness>,
-) -> bool {
+) -> (bool, bool) {
     let mut toks: Vec<Token> = Vec::new();
     loop {
         let t = lexer.next();
@@ -2833,21 +3212,25 @@ fn scan_pragma_directive(
         toks.push(t);
     }
     let Some(first) = toks.first() else {
-        return true; // empty `#pragma`
+        return (true, false); // empty `#pragma`
     };
     let TokKind::Identifier(first_id) = first.kind else {
-        return false;
+        return (false, false);
     };
     let first_str = interner.as_str(first_id);
     if matches!(first_str, "push_macro" | "pop_macro") {
         let parsed = parse_pragma_macro_tokens(sm, &toks[1..], opts);
         if let Some(name) = parsed {
             let sym = interner.intern(&name);
-            table.mark_unstable(sym, witness);
+            if first_str == "pop_macro" {
+                table.mark_undef_or_pop(sym, witness);
+            } else {
+                table.mark_unstable(sym, witness);
+            }
         } else {
             table.mark_all_unstable(witness);
         }
-        return true;
+        return (true, false);
     }
 
     for &t in &toks[1..] {
@@ -2864,7 +3247,7 @@ fn scan_pragma_directive(
         TokKind::Identifier(id) => Some(interner.as_str(id)),
         _ => None,
     });
-    is_known_scope_free_pragma(first_str, second_str)
+    (is_known_scope_free_pragma(first_str, second_str), first_str == "once")
 }
 
 fn is_known_scope_free_pragma(first: &str, second: Option<&str>) -> bool {
@@ -2969,7 +3352,11 @@ fn inspect_string_for_pragma_macro(
     }
     if let Some(name) = parse_pragma_string_macro_name(&decoded) {
         let sym = interner.intern(&name);
-        table.mark_unstable(sym, witness);
+        if decoded.contains("pop_macro") {
+            table.mark_undef_or_pop(sym, witness);
+        } else {
+            table.mark_unstable(sym, witness);
+        }
         if let Some(targets) = out_targets
             && !targets.contains(&sym)
         {
@@ -3166,9 +3553,16 @@ fn analyze_instance(
     va_opt_sym: Symbol,
     inc_by_hash: &FxHashMap<Loc, usize>,
     tu_system_instances: &FxHashSet<Loc>,
+    system_includes_user: &FxHashSet<Loc>,
     done_children: &FxHashMap<Loc, InstanceScan>,
     raw: &RawInstance,
 ) -> InstanceScan {
+    let strict_guard = raw.top_guard_candidate.filter(|&(opener, gsym)| {
+        raw.has_direct_guard_define
+            && confirmed_guards.contains(&opener)
+            && !table.all_unstable
+            && table.entries.get(&gsym).is_some_and(|e| !e.unstable)
+    });
     if raw.row_mismatch {
         return InstanceScan {
             row_mismatch: true,
@@ -3184,6 +3578,8 @@ fn analyze_instance(
             top_brace_depth: 0,
             top_brace_min: 0,
             has_opaque_top_hot: false,
+            strict_guard: None,
+            has_unconditional_pragma_once: false,
         };
     }
 
@@ -3336,6 +3732,17 @@ fn analyze_instance(
                 match pp.incs()[inc_idx].outcome {
                     IncOutcome::Entered { base: child_base } => {
                         if tu_system_instances.contains(&child_base) {
+                            if system_includes_user.contains(&child_base) {
+                                hazards.push(Hazard {
+                                    at: hash,
+                                    witness: None,
+                                    cause: HazardCause::SystemIncludesUserText,
+                                });
+                                mark_innermost_non_guard_non_inert(
+                                    &mut cond_stack,
+                                    HazardCause::SystemIncludesUserText,
+                                );
+                            }
                             // A2': TU-scope system header is balanced and hazard-free.
                             at_boundary = true;
                         } else if let Some(child) = done_children.get(&child_base) {
@@ -3640,6 +4047,8 @@ fn analyze_instance(
         top_brace_depth,
         top_brace_min,
         has_opaque_top_hot,
+        strict_guard,
+        has_unconditional_pragma_once: raw.has_unconditional_pragma_once,
     }
 }
 
@@ -4255,6 +4664,8 @@ mod tests {
                 top_brace_depth: 0,
                 top_brace_min: 0,
                 has_opaque_top_hot: false,
+                strict_guard: None,
+                has_unconditional_pragma_once: false,
             },
         );
         let cs = ConfigScopeIndex {
@@ -4262,10 +4673,13 @@ mod tests {
             defined_in_macro: DefinedInMacro::Absent,
             instances,
             tu_system_instances: FxHashSet::default(),
-            confirmed_guards: FxHashSet::default(),
+            system_includes_user: FxHashSet::default(),
             prefix_bases: FxHashSet::default(),
-            inc_count_by_file: FxHashMap::default(),
-            skipped_include_names: Vec::new(),
+            prefix_order: Vec::new(),
+            inc_sites: Vec::new(),
+            has_any_skipped_include: false,
+            all_unstable: false,
+            undefed_or_popped: FxHashSet::default(),
             file_ends_at_boundary: FxHashMap::default(),
         };
         assert_eq!(

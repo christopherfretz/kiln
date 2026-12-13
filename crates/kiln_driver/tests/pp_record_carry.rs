@@ -2085,8 +2085,8 @@ namespace consumer {
         // identically, and verify `FrontEnd::placement_admissible` enforces:
         //  - `pre.h` (non-neutral prefix chain): refuses even before `main.cpp`'s conds.
         //  - `pre_macro.h` (macro-only prefix): certifies before `PCH_BEGIN`, refuses after.
-        //  - `pre_paste.h` (live `##`-pasted identifier in PCH prefix): carries `pasted_idents`
-        //    across snapshot restore and refuses after `CAT(BEGIN_, 1)`.
+        //  - `pre_paste.h` (user `##`-pasted macro in PCH prefix): carries `prefix_main_files`
+        //    across snapshot restore so query-time Rule P refuses `CAT(BEGIN_, 1)`.
         let pch_m = format!("pre-macro-{}.pch", if compat.ends_with("19") { "19" } else { "22" });
         let pm = ok(
             &d,

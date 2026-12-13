@@ -56,6 +56,16 @@ pub enum PlacementReason {
         /// The offending arm directive within `chain`.
         arm: CondIx,
     },
+    /// A file on the position's includer path has another potential `#include`
+    /// site and entry uniqueness cannot be guaranteed across configurations
+    /// (WP-5217, Rule E).
+    ConditionalEntry {
+        /// The file whose entry site is not proved unique.
+        file: FileId,
+    },
+    /// A translation-unit-scope system header entered before or containing the
+    /// position transitively includes a non-system file (WP-5217).
+    SystemIncludesUserText,
     /// The run has no usable preprocessing record.
     NoRecord,
 }

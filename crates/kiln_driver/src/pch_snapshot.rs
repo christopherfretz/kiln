@@ -477,7 +477,8 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// (`stat`-only) even in producer-searched directories and on the same
 /// search list.
 /// Version 331 (WP-5217) adds prior prefix main files (`prefix_main_files`)
-/// to `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
+/// and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
+/// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
 pub(crate) const FORMAT_VERSION: u32 = 331;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;

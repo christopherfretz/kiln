@@ -1461,10 +1461,13 @@ non-conditional directive in a skipped group is not recorded. When the file ends
 dead ones included, is flagged `UNTERMINATED` and its chain has no
 `#endif`.
 
-**Prefix main files (WP-5217).** When recording is enabled (in both `Full`
-and `Structure` scope), `PpRecord::prefix_main_files()` preserves prior main
-files replaced by `Preprocessor::enter_next_main_file`, preserved when
-narrowing `Full` to `Structure` and validated on snapshot restore.
+**Prefix main files and resolved system flag (WP-5217).** When recording is
+enabled (in both `Full` and `Structure` scope), `PpRecord::prefix_main_files()`
+preserves prior main files replaced by `Preprocessor::enter_next_main_file`
+(preserved when narrowing `Full` to `Structure` and validated on snapshot
+restore), and `Inclusion::resolved_system` records whether the resolved file
+itself came from a system search directory (or relative to a system header),
+before inheriting its includer's system characteristic.
 
 **Guards and `#pragma once`.** `is_guard()` marks the opener whose macro
 is kiln's controlling macro for the file (the multiple-include

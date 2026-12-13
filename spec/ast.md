@@ -3189,7 +3189,7 @@ The position must satisfy each step in order.
    fixed compiler dynamic builtins such as `__LINE__`, `__has_include`, or
    `_Pragma`) also fails closed (`UnknownText`).
 
-   Four rules are enforced across the queried instance (`base..at`),
+   Five rules are enforced across the queried instance (`base..at`),
    transitively entered non-TU-system inclusions, the includer chain up to
    the translation-unit root, and PCH / `-include` / `-imacros` prefixes:
    - **R1 (Arms):** Every arm (live or skipped) of every non-guard
@@ -3209,9 +3209,9 @@ The position must satisfy each step in order.
    - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
      must be hazard-free; any macro-form `#include` operand must contain
      only Fixed user identifiers; imported header units and BMI images fail
-     closed (`UnknownText`); and any file on the includer path of `at`
-     entered inside an open non-guard conditional arm or from a prefix file
-     refuses if read text has another `#include` of that file.
+     closed (`UnknownText`); and any TU-scope system header entered before
+     or containing `at` that transitively includes a non-system file
+     (`!Inclusion::resolved_system`) refuses with `SystemIncludesUserText`.
    - **R4 (Heads and paste point):** For every enclosing namespace opening
      `O` of `at`, for `at` itself, and for each `#include` site on the
      includer path, over the gap `G` from the previous lexical sibling's end
@@ -3227,6 +3227,23 @@ The position must satisfy each step in order.
      `G` (and any PCH / `-include` prefix), as well as the entered instance
      of any guard- or once-skipped `#include` in `G`, ends at a declaration
      boundary or is empty.
+   - **Rule E (Entry uniqueness):** For each file `f` on `at`'s includer
+     path entered at live site `s0`, let `S(f)` be every other `#include` /
+     `#include_next` / `#import` directive (live or skipped) that could enter
+     `f` in some `C'` (with skipped, unresolved, and unstable macro-form
+     directives conservatively belonging to `S(f)` for every `f`). If `S(f)`
+     is non-empty, certify only when all four conditions hold: (1) `s0` is
+     unconditional (not in a prefix file, and outside every conditional
+     except a confirmed strict guard of its enclosing file); (2) `f` has
+     either an unconditional `#pragma once` (outside every conditional) or a
+     strict confirmed include guard `G` (top-level controlling macro with a
+     direct `#define G` not inside any nested conditional, empty replacement
+     list, and absent from every body and running text); (3) for a
+     macro-guarded `f`, no read text (live or skipped) has `#undef G` or
+     `pop_macro` of `G` (or wildcard `push_macro`/`pop_macro`), and no
+     unread skipped `#include` could reach `#undef G`; and (4) every site in
+     `S(f)` comes strictly after `s0` in translation-unit order. Otherwise
+     refuse with `ConditionalEntry { file: f }`.
 
    **Soundness argument.** All user text `C'` reads before `at` is scanned
    (R1, R3); in `C'`, a user name has a definition from its read set or none

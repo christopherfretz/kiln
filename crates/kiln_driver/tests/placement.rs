@@ -4474,3 +4474,361 @@ void other();
 ";
     check_certifies("fact_f_file_end_breaks_lparen", fact_f_eof_src, &[], "void other();", None);
 }
+
+/// WP-5217: Rule E (entry uniqueness) refusals for unguarded, conditionally
+/// entered, conditionally guarded, conditionally `#pragma once`, `#undef`-ed
+/// guard, and pre-entry skipped `#include` headers, plus positives for
+/// unconditionally entered guarded and `#pragma once` headers included again
+/// later in the TU.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_rule_e_entry_uniqueness() {
+    let dir = scratch::scratch("wp5217-rule-e-entry-uniqueness");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let x_unguarded = "void a();\nvoid other();\n";
+    let x_guarded = "#ifndef X_GUARD_H\n#define X_GUARD_H\nvoid a();\nvoid other();\n#endif\n";
+    let y_reinc_x = "#include \"x_guarded.h\"\n";
+    let x_cond_once = "#ifndef ALT\n#pragma once\n#endif\nvoid a();\nvoid other();\n";
+    let x_cond_def = "#ifndef X_COND_H\n#ifndef ALT\n#define X_COND_H\n#endif\nvoid a();\nvoid other();\n#endif\n";
+    let pos_guarded =
+        "#ifndef POS_GUARD_H\n#define POS_GUARD_H\nvoid a();\nvoid other();\n#endif\n";
+    let pos_once = "#pragma once\nvoid a();\nvoid other();\n";
+    let pos_reinc = "#include \"pos_guarded.h\"\n";
+
+    std::fs::write(dir.join("x_unguarded.h"), x_unguarded).unwrap();
+    std::fs::write(dir.join("x_guarded.h"), x_guarded).unwrap();
+    std::fs::write(dir.join("y_reinc_x.h"), y_reinc_x).unwrap();
+    std::fs::write(dir.join("x_cond_once.h"), x_cond_once).unwrap();
+    std::fs::write(dir.join("x_cond_def.h"), x_cond_def).unwrap();
+    std::fs::write(dir.join("pos_guarded.h"), pos_guarded).unwrap();
+    std::fs::write(dir.join("pos_once.h"), pos_once).unwrap();
+    std::fs::write(dir.join("pos_reinc.h"), pos_reinc).unwrap();
+
+    let check_refuses_in_hdr = |label: &str,
+                                main_src: &str,
+                                hdr_name: &str,
+                                hdr_src: &str,
+                                flag_sets: &[&[&str]]| {
+        for &flags in flag_sets {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), main_src, flags);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(dir.as_ref(), compat, flags, main_src, scope, |u| {
+                        let p_top = u.at(after(main_src, "void top_keep();")).unwrap_or_else(|e| {
+                            panic!("{label} {flags:?} {compat} {scope:?} top_keep: {e:?}")
+                        });
+                        assert_eq!(u.name(Some(p_top.opening)), None);
+                        let hfile = u.file(hdr_name);
+                        let got = u.check(hfile, before(hdr_src, "void other();"));
+                        assert!(
+                            got.is_err(),
+                            "{label} {flags:?} {compat} {scope:?}: expected refusal in {hdr_name}, got {got:?}"
+                        );
+                    });
+                }
+            }
+        }
+    };
+
+    // 1. Unguarded header entered live, then skipped `#include` under `#ifdef ALT`.
+    let unguarded_skipped_src = "\
+void top_keep();
+#include \"x_unguarded.h\"
+#ifdef ALT
+namespace outer {
+#include \"x_unguarded.h\"
+}
+#endif
+";
+    check_refuses_in_hdr(
+        "unguarded_with_skipped_reinclude",
+        unguarded_skipped_src,
+        "x_unguarded.h",
+        x_unguarded,
+        &[&["-UALT"], &["-DALT"]],
+    );
+
+    // 2. Guarded header entered inside `#ifndef ALT`, plus skipped `#include "y_reinc_x.h"`
+    //    which includes the same header inside `namespace outer`.
+    let cond_entry_transitive_skipped_src = "\
+void top_keep();
+#ifndef ALT
+#include \"x_guarded.h\"
+#endif
+#ifdef ALT
+namespace outer {
+#include \"y_reinc_x.h\"
+}
+#endif
+";
+    check_refuses_in_hdr(
+        "cond_entry_with_transitive_skipped_reinclude",
+        cond_entry_transitive_skipped_src,
+        "x_guarded.h",
+        x_guarded,
+        &[&["-UALT"], &["-DALT"]],
+    );
+
+    // 3. Conditional `#pragma once` (`#ifndef ALT / #pragma once / #endif`) with second `#include`.
+    let cond_pragma_once_src = "\
+void top_keep();
+#include \"x_cond_once.h\"
+namespace outer {
+#include \"x_cond_once.h\"
+}
+";
+    check_refuses_in_hdr(
+        "conditional_pragma_once",
+        cond_pragma_once_src,
+        "x_cond_once.h",
+        x_cond_once,
+        &[&["-UALT"], &["-DALT"]],
+    );
+
+    // 4. Guard macro `#define` nested inside an inner conditional (`#ifndef ALT`).
+    let cond_guard_define_src = "\
+void top_keep();
+#include \"x_cond_def.h\"
+namespace outer {
+#include \"x_cond_def.h\"
+}
+";
+    check_refuses_in_hdr(
+        "conditional_guard_define",
+        cond_guard_define_src,
+        "x_cond_def.h",
+        x_cond_def,
+        &[&["-UALT"], &["-DALT"]],
+    );
+
+    // 5. `#ifdef ALT / #undef X_GUARD_H / #endif` between first and second `#include`.
+    let undef_guard_src = "\
+void top_keep();
+#include \"x_guarded.h\"
+#ifdef ALT
+#undef X_GUARD_H
+#endif
+namespace outer {
+#include \"x_guarded.h\"
+}
+";
+    check_refuses_in_hdr(
+        "undef_guard_between_includes",
+        undef_guard_src,
+        "x_guarded.h",
+        x_guarded,
+        &[&["-UALT"], &["-DALT"]],
+    );
+
+    // 6. Skipped `#include` of guarded header comes BEFORE the live entry `s0`.
+    let skipped_before_live_src = "\
+void top_keep();
+#ifdef ALT
+namespace outer {
+#include \"x_guarded.h\"
+}
+#endif
+#include \"x_guarded.h\"
+";
+    check_refuses_in_hdr(
+        "skipped_include_before_live_entry",
+        skipped_before_live_src,
+        "x_guarded.h",
+        x_guarded,
+        &[&["-UALT"], &["-DALT"]],
+    );
+
+    // 7. Indirect conditional wrapper: `x_guarded.h` is included unconditionally
+    // inside `wrap_x.h`, which is itself entered inside `#ifndef ALT`, with a
+    // later live `#include "x_guarded.h"` inside `namespace outer`.
+    std::fs::write(dir.join("wrap_x.h"), "#include \"x_guarded.h\"\n").unwrap();
+    let indirect_cond_entry_src = "\
+void top_keep();
+#ifndef ALT
+#include \"wrap_x.h\"
+#endif
+namespace outer {
+#include \"x_guarded.h\"
+}
+";
+    check_refuses_in_hdr(
+        "indirect_conditional_wrapper_reentry",
+        indirect_cond_entry_src,
+        "x_guarded.h",
+        x_guarded,
+        &[&["-UALT"], &["-DALT"]],
+    );
+
+    // Positives: unconditional guarded header and unconditional `#pragma once` header
+    // included again later in the TU still certify at member boundaries inside them.
+    let pos_guarded_main = "\
+#include \"pos_guarded.h\"
+void mid();
+#include \"pos_reinc.h\"
+#include \"pos_guarded.h\"
+";
+    let pos_once_main = "\
+#include \"pos_once.h\"
+void mid();
+#include \"pos_once.h\"
+";
+    for (label, main_src, hdr_name, hdr_src) in [
+        (
+            "positive_unconditional_guarded_reinclude",
+            pos_guarded_main,
+            "pos_guarded.h",
+            pos_guarded,
+        ),
+        ("positive_unconditional_once_reinclude", pos_once_main, "pos_once.h", pos_once),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), main_src, &[]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &[], main_src, scope, |u| {
+                    let hfile = u.file(hdr_name);
+                    let p = u.check(hfile, before(hdr_src, "void other();")).unwrap_or_else(|e| {
+                        panic!("{label} {compat} {scope:?}: expected Ok in {hdr_name}, got {e:?}")
+                    });
+                    assert_eq!(p.opening, u.ast.tu);
+                });
+            }
+        }
+    }
+}
+
+/// WP-5217: a translation-unit-scope system header (`-isystem`) that
+/// transitively includes a non-system (`-I`) header refuses with
+/// `SystemIncludesUserText`, while including the user headers directly refuses
+/// with `ConditionalArmChangesScope`.
+#[test]
+fn config_scope_tu_system_header_includes_user_text() {
+    let dir = scratch::scratch("wp5217-sys-includes-user");
+    let sys_dir = dir.join("sys");
+    let usr_dir = dir.join("usr");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    std::fs::create_dir_all(&usr_dir).unwrap();
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(sys_dir.join("wrap_open.h"), "#include \"user_open.h\"\n").unwrap();
+    std::fs::write(sys_dir.join("wrap_close.h"), "#include \"user_close.h\"\n").unwrap();
+    std::fs::write(usr_dir.join("user_open.h"), "#ifdef ALT\nnamespace shifted {\n#endif\n")
+        .unwrap();
+    std::fs::write(usr_dir.join("user_close.h"), "#ifdef ALT\n}\n#endif\n").unwrap();
+
+    let isys = format!("-isystem{}", sys_dir.display());
+    let iusr = format!("-I{}", usr_dir.display());
+
+    let wrapped_src = "\
+void keep1();
+#include <wrap_open.h>
+void a();
+void other();
+#include <wrap_close.h>
+";
+    for alt in ["-UALT", "-DALT"] {
+        let flags = [isys.as_str(), iusr.as_str(), alt];
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), wrapped_src, &flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &flags, wrapped_src, scope, |u| {
+                    let p_before = u.at(after(wrapped_src, "void keep1();")).unwrap_or_else(|e| {
+                        panic!("sys_includes_user {alt} {compat} {scope:?} before: {e:?}")
+                    });
+                    assert_eq!(p_before.opening, u.ast.tu);
+                    let got = u.at(before(wrapped_src, "void other();"));
+                    if alt == "-UALT" {
+                        assert_eq!(
+                            got,
+                            Err(R::SystemIncludesUserText),
+                            "sys_includes_user {alt} {compat} {scope:?} after"
+                        );
+                    } else {
+                        assert_eq!(
+                            got,
+                            Err(R::OpeningSpansFiles),
+                            "sys_includes_user {alt} {compat} {scope:?} after"
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    // Control: including the same user headers directly refuses with `ConditionalArmChangesScope`
+    // under `-UALT` (and `OpeningSpansFiles` under `-DALT`).
+    let direct_src = "\
+void keep1();
+#include \"user_open.h\"
+void a();
+void other();
+#include \"user_close.h\"
+";
+    for alt in ["-UALT", "-DALT"] {
+        let flags = [iusr.as_str(), alt];
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), direct_src, &flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &flags, direct_src, scope, |u| {
+                    let p_before = u.at(after(direct_src, "void keep1();")).unwrap_or_else(|e| {
+                        panic!("direct_control {alt} {compat} {scope:?} before: {e:?}")
+                    });
+                    assert_eq!(p_before.opening, u.ast.tu);
+                    let got = u.at(before(direct_src, "void other();"));
+                    if alt == "-UALT" {
+                        assert!(
+                            matches!(got, Err(R::ConditionalArmChangesScope { .. })),
+                            "direct_control {alt} {compat} {scope:?} expected ConditionalArmChangesScope, got {got:?}"
+                        );
+                    } else {
+                        assert_eq!(
+                            got,
+                            Err(R::OpeningSpansFiles),
+                            "direct_control {alt} {compat} {scope:?} after"
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    // Positive control: a TU-scope system header including another system header
+    // (no non-system file) still certifies.
+    std::fs::write(sys_dir.join("sys_inner.h"), "void sys_helper();\n").unwrap();
+    std::fs::write(sys_dir.join("sys_outer.h"), "#include <sys_inner.h>\n").unwrap();
+    let sys_only_src = "\
+#include <sys_outer.h>
+void a();
+void other();
+";
+    let sys_flags = [isys.as_str(), iusr.as_str()];
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), sys_only_src, &sys_flags);
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(dir.as_ref(), compat, &sys_flags, sys_only_src, scope, |u| {
+                let p = u.at(before(sys_only_src, "void other();")).unwrap_or_else(|e| {
+                    panic!("sys_only {compat} {scope:?}: expected Ok, got {e:?}")
+                });
+                assert_eq!(p.opening, u.ast.tu);
+            });
+        }
+    }
+}

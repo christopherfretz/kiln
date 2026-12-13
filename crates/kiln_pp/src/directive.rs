@@ -332,10 +332,11 @@ impl<'a> Preprocessor<'a, '_> {
         outcome: IncOutcome,
         file: Option<FileId>,
         lookup: Option<u32>,
+        resolved_system: bool,
     ) {
         let interner = self.interner;
         if let Some(r) = self.record.as_deref_mut() {
-            r.set_inc_outcome(i, outcome, file, lookup, interner);
+            r.set_inc_outcome(i, outcome, file, lookup, resolved_system, interner);
         }
     }
 
@@ -2520,7 +2521,7 @@ impl Preprocessor<'_, '_> {
             });
         }
         let Some((r, requested_path)) = res else {
-            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
+            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None, false);
             // `-MG`: a generated header; the dependency callbacks saw it.
             if !self.opts.suppress_include_not_found {
                 let d = Diag::new(DiagId::pp_file_not_found, ft.tok.span).arg(&req.name);
@@ -2540,7 +2541,13 @@ impl Preprocessor<'_, '_> {
         // clang `IncludeLimitReached`: after the depth limit was hit (an
         // include cycle), a file already entered is not entered again.
         if self.include_limit_reached && self.entered.contains(&r.file) {
-            self.rec_inc_outcome(ri, IncOutcome::AfterDepthLimit, Some(r.file), r.lookup_index);
+            self.rec_inc_outcome(
+                ri,
+                IncOutcome::AfterDepthLimit,
+                Some(r.file),
+                r.lookup_index,
+                r.system,
+            );
             self.shadow_depth_limit();
             return;
         }
@@ -2572,7 +2579,13 @@ impl Preprocessor<'_, '_> {
         if self.include_depth + 1 >= self.opts.max_include_depth {
             self.emit(Diag::new(DiagId::pp_include_nested_too_deeply, ft.tok.span));
             self.include_limit_reached = true;
-            self.rec_inc_outcome(ri, IncOutcome::DepthLimit, Some(r.file), r.lookup_index);
+            self.rec_inc_outcome(
+                ri,
+                IncOutcome::DepthLimit,
+                Some(r.file),
+                r.lookup_index,
+                r.system,
+            );
             self.shadow_depth_limit();
             return;
         }
@@ -2635,7 +2648,7 @@ impl Preprocessor<'_, '_> {
             f.scope = scope;
         }
         if ri != u32::MAX {
-            self.rec_entered(ri, r.file, r.lookup_index);
+            self.rec_entered(ri, r.file, r.lookup_index, r.system);
         }
     }
 
@@ -2687,12 +2700,18 @@ impl Preprocessor<'_, '_> {
             }
             None => IncOutcome::SkippedOnce,
         };
-        self.rec_inc_outcome(i, outcome, Some(r.file), r.lookup_index);
+        self.rec_inc_outcome(i, outcome, Some(r.file), r.lookup_index, r.system);
     }
 
     /// While recording: inclusion row `i` entered `file`, now the top
     /// frame, which becomes its instance.
-    pub(crate) fn rec_entered(&mut self, i: u32, file: FileId, lookup: Option<u32>) {
+    pub(crate) fn rec_entered(
+        &mut self,
+        i: u32,
+        file: FileId,
+        lookup: Option<u32>,
+        resolved_system: bool,
+    ) {
         let base = match self.frames.last_mut() {
             Some(Frame::File(f)) if f.file == file => {
                 f.rec_inc = i;
@@ -2700,7 +2719,7 @@ impl Preprocessor<'_, '_> {
             }
             _ => return,
         };
-        self.rec_inc_outcome(i, IncOutcome::Entered { base }, Some(file), lookup);
+        self.rec_inc_outcome(i, IncOutcome::Entered { base }, Some(file), lookup, resolved_system);
     }
 
     /// The module file's copy of header-unit import `i`'s header, just
@@ -3162,11 +3181,11 @@ impl Preprocessor<'_, '_> {
             need_file: self.record.is_some(),
         };
         let Some(data) = self.resolve_embed_req(&req) else {
-            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
+            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None, false);
             self.emit(Diag::new(DiagId::pp_file_not_found, ft.tok.span).arg(&req.name));
             return;
         };
-        self.rec_inc_outcome(ri, IncOutcome::Embedded, data.file, data.lookup);
+        self.rec_inc_outcome(ri, IncOutcome::Embedded, data.file, data.lookup, false);
         if let (Some(r), Some(p)) = (self.record.as_deref_mut(), data.path.as_deref()) {
             r.set_resource(ri, p);
         }
