@@ -253,7 +253,8 @@ use locs::{FileRec, LocTable, SlocRec};
 /// are still the first declaration of their entity, which key a later class
 /// template of their namespace (`Sema::pattern_friend_class_firsts`), in an
 /// importing unit too.
-pub(crate) const IMAGE_VERSION: u32 = 206;
+/// Version 207 (WP-5013) adds `TokenLessRole::SelectedCtor` (tag 36) in `refs`.
+pub(crate) const IMAGE_VERSION: u32 = 207;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

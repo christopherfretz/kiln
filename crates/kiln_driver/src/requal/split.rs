@@ -7,7 +7,7 @@ use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitSegment, SplitSide,
-    SplitUsingDirective,
+    SplitUsingDirective, is_split_instantiation_backing, split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -1054,7 +1054,7 @@ fn validate_no_straddle(
         if decl.kind() == DeclKind::UsingShadow
             || decl.kind() == DeclKind::Namespace
             || decl.has(DeclFlags::IMPLICIT)
-            || ast.split_instantiated_member(d)
+            || is_split_instantiation_backing(ast, d)
         {
             continue;
         }
@@ -1063,8 +1063,13 @@ fn validate_no_straddle(
         {
             continue;
         }
-        let mut placement_unknown = false;
-        for span in ast.split_member_spans(sm, d) {
+        if ast.modules.owner(d).unit != 0 {
+            unplaced.push(UnplacedMember { opening: op, decl: d });
+            continue;
+        }
+        let spans = split_decl_file_spans(ast, sm, d);
+        let mut placement_unknown = spans.is_empty();
+        for span in spans {
             let Some((lo, hi)) = span else {
                 placement_unknown = true;
                 continue;
@@ -1213,19 +1218,7 @@ fn segment_at_exit(sm: &SourceManager, segs: &[IndexedSegment], hi: Loc) -> Inde
 }
 
 fn decl_file_span(ast: &Ast, sm: &SourceManager, d: DeclId) -> Option<(Loc, Loc)> {
-    let ext = ast
-        .decl_extent(d)
-        .or_else(|| ast.described_template(d).and_then(|t| ast.decl_extent(t)))
-        .or_else(|| ast.template_info(d).and_then(|t| t.pattern).and_then(|p| ast.decl_extent(p)))
-        .or_else(|| ast.decls.binding_decomp(d).and_then(|v| ast.decl_extent(v)))?;
-    extent_file_span(sm, ext.full)
-}
-
-fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
-    let lo = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
-    let hi = if span.hi.is_macro() { sm.expansion_span(span.hi).hi } else { span.hi };
-    (lo.is_file() && hi.is_file() && sm.entry_bounds(lo).is_some() && sm.entry_bounds(hi).is_some())
-        .then_some((lo, hi))
+    split_decl_file_spans(ast, sm, d).into_iter().next().flatten()
 }
 
 fn loc_lt(sm: &SourceManager, a: Loc, b: Loc) -> bool {

@@ -1290,11 +1290,13 @@ pub enum TokenLessRole {
     ThrowInit = 34,
     /// Placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) deduction, completion, or object initialization (at the allocated type specifier).
     NewInit = 35,
+    /// Constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, or same-class copy-initialization site (at the construct's head; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs; WP-5013).
+    SelectedCtor = 36,
 }
 
 impl TokenLessRole {
     /// Every role, in discriminant order.
-    pub const ALL: [TokenLessRole; 36] = [
+    pub const ALL: [TokenLessRole; 37] = [
         TokenLessRole::RangeBegin,
         TokenLessRole::RangeEnd,
         TokenLessRole::RangeNe,
@@ -1331,6 +1333,7 @@ impl TokenLessRole {
         TokenLessRole::TypeQuery,
         TokenLessRole::ThrowInit,
         TokenLessRole::NewInit,
+        TokenLessRole::SelectedCtor,
     ];
 
     /// The role whose `as u8` is `b`.
@@ -1379,6 +1382,7 @@ impl TokenLessRole {
             TokenLessRole::TypeQuery => "type-query",
             TokenLessRole::ThrowInit => "throw-init",
             TokenLessRole::NewInit => "new-init",
+            TokenLessRole::SelectedCtor => "selected-ctor",
         }
     }
 

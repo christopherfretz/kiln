@@ -3591,6 +3591,20 @@ impl Sema<'_, '_> {
                         fn_default_of = Some(self.ast.first(f.template));
                     }
                 }
+                // The deduction that substitutes a function template's
+                // default ends its walk: without a recording `Deduction`
+                // scope of its own (checked above), the deduction is
+                // transparent and the default belongs to the home the
+                // deduction runs in. An implicit deduction guide's
+                // deduction records no key, and inside an alias or another
+                // key the default's selections are that key's, as the
+                // deduction's own frames open no home boundary (I5,
+                // WP-5110).
+                FrameKind::DeducedArgSubstitution
+                    if fn_default_of.is_some_and(|ft| self.ast.first(f.template) == ft) =>
+                {
+                    fn_default_of = None;
+                }
                 FrameKind::LambdaSubstitution
                 | FrameKind::BindingInit
                 | FrameKind::RequirementInstantiation
@@ -4156,7 +4170,7 @@ impl Sema<'_, '_> {
     /// selection tries (WP-4981: every other kind is placed too, but never
     /// makes a site create an on-demand row).
     #[inline]
-    fn is_attempt_key(&self, key: SubstKeyId) -> bool {
+    pub(crate) fn is_attempt_key(&self, key: SubstKeyId) -> bool {
         self.ast.written_refs.subst_key(key).kind.is_selection_attempt()
     }
 
@@ -4290,7 +4304,11 @@ impl Sema<'_, '_> {
         let row = self.ast.written_refs.token_less(tl);
         let conversion = matches!(
             row.role,
-            R::ConvertingCtor | R::ConversionFunction | R::BuiltinConversion | R::ConditionalArm
+            R::ConvertingCtor
+                | R::ConversionFunction
+                | R::BuiltinConversion
+                | R::ConditionalArm
+                | R::SelectedCtor
         );
         (conversion && row.spec.is_some() && self.in_template_substitution()).then_some(p)
     }
@@ -4702,6 +4720,33 @@ impl Sema<'_, '_> {
     #[inline]
     pub(crate) fn has_open_declared_performer(&self) -> bool {
         self.current_declared_performer().is_some()
+    }
+
+    /// True when the current home is a recording key scope or an exempt home
+    /// (`ConstEval` / `DeductionGuide`), where on-demand `SelectedCtor` rows
+    /// must not be emitted.
+    #[inline]
+    pub(crate) fn in_key_or_exempt_home(&self) -> bool {
+        matches!(self.selection_home(), SelectionHome::Key(_) | SelectionHome::Exempt(_))
+    }
+
+    /// If the current home has a live declared performer whose place does not
+    /// already record a selected function/builtin (such as a `Written` type,
+    /// template, mem-init, or base row, or a `SpecEntry` place), returns its
+    /// head location so a `TokenLessRole::SelectedCtor` row can be anchored at
+    /// that exact head (spec/ast.md §18.14.12, §18.15.2, WP-5013).
+    #[inline]
+    pub(crate) fn current_unrecorded_ctor_head(&self) -> Option<Loc> {
+        let performer = self.current_declared_performer()?;
+        if performer.kind() != SiteKind::TypeHead {
+            return None;
+        }
+        let place = performer.place()?;
+        if self.ast.written_refs.place_records_selection(place) {
+            return None;
+        }
+        let head = performer.head();
+        head.is_valid().then_some(head)
     }
 
     /// Records the carried `PatternNode::DeclType` entry and head location for

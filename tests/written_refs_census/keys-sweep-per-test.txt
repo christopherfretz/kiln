@@ -634,6 +634,8 @@ tests/conformance/written_refs/addr-deduced-return.cpp unrecorded-selection=11
 tests/conformance/written_refs/attempt-pass-region.cpp unrecorded-selection=1
 tests/conformance/written_refs/constraint-variable-template-initializer-forms-proof.cpp unrecorded-selection=2
 tests/conformance/written_refs/constraint-variable-template-initializer-forms.cpp unrecorded-selection=2
+tests/conformance/written_refs/ctad-class-default-partial.cpp unrecorded-selection=2
+tests/conformance/written_refs/ctad-partial-default-partial.cpp unrecorded-selection=1
 tests/conformance/written_refs/deduction-value-reads.cpp unrecorded-selection=2
 tests/conformance/written_refs/dependent-pack-converted-args.cpp unrecorded-selection=1
 tests/conformance/written_refs/discard-mark-ctad.cpp unrecorded-selection=2
@@ -694,6 +696,7 @@ tests/conformance/written_refs/pseudo-dtor-void-t-attempt.cpp unrecorded-selecti
 tests/conformance/written_refs/qualified-dependent-id-enclosing.cpp unrecorded-selection=1
 tests/conformance/written_refs/qualified-dependent-id-partial.cpp unrecorded-selection=2
 tests/conformance/written_refs/qualified-route-client.cpp unrecorded-selection=2
+tests/conformance/written_refs/selected-ctor-places.cpp unrecorded-selection=1
 tests/conformance/written_refs/spec-partial-missing-occurrence.cpp unrecorded-selection=2
 tests/conformance/written_refs/spec-target-header.cpp unrecorded-selection=1
 tests/conformance/written_refs/subst-account-d8-multi-reach.cpp unrecorded-selection=4
