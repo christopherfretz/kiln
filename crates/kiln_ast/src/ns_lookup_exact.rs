@@ -1142,11 +1142,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let entity = ast.strip_shadow(found);
         if let Some(split) = &self.split {
             let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            let mut saw_decl = false;
+            let mut all_moved_elaborated = true;
             for d in ast.redecls_of(entity) {
-                if matches!(split.decl_scope(ast, exact.sm, d)?, NsRef::New(_)) {
-                    return Err(NsViewError::Unanswerable(entity));
+                if ast.decls.get(d).has(DeclFlags::INVALID) {
+                    continue;
+                }
+                let scope = split.decl_scope(ast, exact.sm, d)?;
+                if is_friend_decl(ast, d) {
+                    continue;
+                }
+                saw_decl = true;
+                let moved_elab = table.by_name.get(&row.name).into_iter().flatten().any(|&index| {
+                    let decl_site = &table.uses[index as usize];
+                    matches!(
+                        decl_site.outcome,
+                        ElaboratedOutcome::Declared(declared) if declared == d
+                    ) && (matches!(scope, NsRef::New(_))
+                        || split.site_side(ast, exact.sm, decl_site.site, decl_site.context)
+                            == Some(SplitSide::Moved))
+                });
+                if !moved_elab {
+                    all_moved_elaborated = false;
                 }
             }
+            return Ok((saw_decl && all_moved_elaborated).then_some(RequalTag::FindsMovedTag));
         }
         let edits = view.tag_edits(table);
         let moved_elaborated_decl = |d: DeclId| {
