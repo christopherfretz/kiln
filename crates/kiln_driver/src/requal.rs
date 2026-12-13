@@ -1941,16 +1941,41 @@ fn original_found_set(
                 return Err(R::NoEvidence);
             }
             let mut recorded = Vec::new();
+            let mut all_namespace_ordinary = true;
             for route in refs.routes(id) {
                 if !matches!(route.kind, RouteKind::Ordinary { .. } | RouteKind::Qualified { .. }) {
                     return Err(R::HiddenEntity);
                 }
+                all_namespace_ordinary &= matches!(
+                    route.kind,
+                    RouteKind::Ordinary { scope, .. }
+                        if matches!(
+                            ast.decls.get(scope).kind(),
+                            DeclKind::Namespace | DeclKind::TranslationUnit
+                        )
+                );
                 let decl = ast.strip_shadow(route.found);
                 recorded
                     .push(found_key(ast, lookup, kind, decl, route.found).ok_or(R::NoEvidence)?);
             }
             recorded.sort_unstable();
             recorded.dedup();
+            if !recorded.is_empty()
+                && all_namespace_ordinary
+                && row.role == RefRole::Expr
+                && !original.rooted
+                && original.qualifier.is_empty()
+                && is_function_name(ast.decls.get(ast.strip_shadow(entity)).kind())
+            {
+                return unqualified_function_found_set(
+                    ast,
+                    lookup,
+                    row,
+                    original,
+                    (enclosing, kind),
+                    recorded,
+                );
+            }
             Ok(recorded)
         }
         RouteState::Incomplete if original.name.kind() == DeclNameKind::Identifier => {
@@ -1977,6 +2002,40 @@ fn original_found_set(
             Ok(original_set)
         }
     }
+}
+
+/// WP-5199: for an unqualified non-member function or function-template
+/// expression, `refs.routes(id)` records only the routes to the selected
+/// overload (§18.16.4), not the losing candidates in the same overload set.
+/// Reconstruct the complete pre-edit unqualified lookup set under the unedited
+/// view so the edited spelling is compared against the full pre-edit candidate
+/// set (still requiring every recorded route key of the selected overload to be
+/// present). When pre-edit lookup is unanswerable (for example, due to a
+/// block-scope `using`-directive), keep the recorded selected-overload keys so
+/// any additional post-edit candidate fails closed with `QualifierUnstable`.
+fn unqualified_function_found_set(
+    ast: &Ast,
+    lookup: &NamespaceLookupAt<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+    (enclosing, kind): (DeclId, LookupKind),
+    recorded: Vec<(DeclId, DeclId)>,
+) -> Result<Vec<(DeclId, DeclId)>, RequalReason> {
+    use RequalReason as R;
+    let before = if enclosing == row.enclosing.unwrap_or(ast.tu) {
+        lookup.lookup_unqualified_past_bases(original.start, enclosing, original.name, kind)
+    } else {
+        lookup.lookup(original.start, enclosing, &[], false, original.name, kind)
+    };
+    let Ok(before) = before else {
+        return Ok(recorded);
+    };
+    let before = before.ok_or(R::QualifierUnstable)?;
+    let original_set = found_set(ast, lookup, kind, &before.found).ok_or(R::QualifierUnstable)?;
+    if !recorded.iter().all(|key| original_set.contains(key)) {
+        return Err(R::QualifierUnstable);
+    }
+    Ok(original_set)
 }
 
 /// WP-5132: the found set of a [`closed_qualified_call`] (spec/ast.md

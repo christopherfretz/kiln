@@ -3774,7 +3774,30 @@ lookup. When comparing a namespace qualifier, a namespace and an alias
 that names it denote the same scope. The terminal must find the same
 unambiguous set of declarations as the original spelling, including
 overload candidates, as tested before overload resolution. A change
-gives `QualifierUnstable`. For a qualified redeclaration, specialization,
+gives `QualifierUnstable`. For an unqualified non-member function or
+function-template expression (`RefRole::Expr`) whose lookup did not run
+argument-dependent lookup and whose complete recorded routes (§18.16.4)
+all resolve in namespace or translation-unit scope, those routes list
+only the selected overload rather than its losing siblings; the query
+therefore reconstructs the complete pre-edit unqualified lookup set at
+the written site under the unedited view (`NamespaceLookupAt::lookup_unqualified_past_bases`
+in the recorded scope, since complete namespace ordinary routes already
+prove enclosing classes and their bases did not shadow the name, while
+still refusing any local/block-scope `using`-directive or local
+declaration of the name; and `NamespaceLookupAt::lookup` in alternate
+scopes), requires every recorded route key of the selected overload to
+be present in that set, and compares the edited found set against that
+complete pre-edit set by canonical entity key (`(first declaration,
+using-shadow or first declaration)` — identifying redeclarations across
+declarations and PCH boundaries while preserving `UsingShadow` identity)
+(WP-5199). Equal canonical sets certify; any gained or lost candidate
+(a better-matching or ambiguous overload, a gained template or
+default-argument overload, an extra overload via `using`-declaration,
+or a split overload set where one overload stays and another moves)
+refuses with `QualifierUnstable`. When pre-edit unqualified lookup is
+unanswerable (for example, due to a block-scope `using`-directive), the
+query falls back to the recorded selected-overload keys so any extra
+post-edit candidate fails closed with `QualifierUnstable`. For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it

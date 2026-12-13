@@ -1077,6 +1077,38 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
     }
 
+    /// Unqualified lookup in the unedited translation unit at a site whose
+    /// recorded ordinary lookup routes already prove that lookup passed through
+    /// enclosing class scopes (including any base classes) into namespace scope
+    /// (WP-5199). Still refuses if this view has counterfactual edits or an
+    /// opening split, or if any enclosing local/block/template-parameter scope
+    /// holds a `using`-directive or declaration of `name`, or an enclosing
+    /// class directly declares or captures `name`.
+    ///
+    /// # Errors
+    /// The view is edited, or the source position, lookup context, or local
+    /// scope evidence is unavailable.
+    pub fn lookup_unqualified_past_bases(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
+        if self.split.is_some() || !self.view.cf.is_empty() {
+            return Err(NsViewError::Unanswerable(enclosing));
+        }
+        let view = &self.view;
+        view.take_fail();
+        let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
+        self.prove_no_local_shadow_inner(enclosing, at, name, kind, true)?;
+        let limit = LookupLimit::Site(lookup_at);
+        let found = self.unqualified(scope, name, kind, limit);
+        view.moved_block_externs(name);
+        let found = view.finish(found)?;
+        Ok(found.new.is_empty().then_some(PositionedLookup { namespace: None, found: found.found }))
+    }
+
     /// Replays the first class qualifier of a written out-of-line member
     /// declarator while that class is being moved. The lookup checks
     /// partial redeclaration moves and destination conflicts while allowing
@@ -1986,6 +2018,17 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
         kind: LookupKind,
     ) -> Result<(), NsViewError> {
+        self.prove_no_local_shadow_inner(enclosing, at, name, kind, false)
+    }
+
+    fn prove_no_local_shadow_inner(
+        &self,
+        enclosing: DeclId,
+        at: Loc,
+        name: DeclName,
+        kind: LookupKind,
+        allow_class_bases: bool,
+    ) -> Result<(), NsViewError> {
         let view = &self.view;
         let ast = view.ast;
         // Walk both contexts: a friend has lexical class scope and namespace
@@ -1994,7 +2037,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         for lexical in [true, false] {
             let mut cur = enclosing;
             for _ in 0..CHAIN_BOUND {
-                if visited.insert(cur) && !self.local_scope_clear(cur, at, name, kind) {
+                if visited.insert(cur)
+                    && !self.local_scope_clear(cur, at, name, kind, allow_class_bases)
+                {
                     return Err(NsViewError::Unanswerable(cur));
                 }
                 if matches!(
@@ -2012,7 +2057,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         Ok(())
     }
 
-    fn local_scope_clear(&self, scope: DeclId, at: Loc, name: DeclName, kind: LookupKind) -> bool {
+    fn local_scope_clear(
+        &self,
+        scope: DeclId,
+        at: Loc,
+        name: DeclName,
+        kind: LookupKind,
+        allow_class_bases: bool,
+    ) -> bool {
         let view = &self.view;
         let ast = view.ast;
         let accept = |d| ast.accept_lookup(ast.strip_shadow(d), kind, ast.lang_c);
@@ -2039,7 +2091,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             });
             return !(decl.name() == name
                 || capture
-                || ast.decls.bases(class, &ast.lists).next().is_some()
+                || (!allow_class_bases && ast.decls.bases(class, &ast.lists).next().is_some())
                 || ast.lookup_local(class, name).iter_ordinary().any(accept));
         }
         if !decl.kind().is_function()
