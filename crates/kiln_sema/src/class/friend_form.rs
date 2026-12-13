@@ -2,13 +2,13 @@
 //! writes when it declares a friend, and the parts of its friend
 //! matching it reads back from them.
 
-use kiln_ast::decl::{DeclKind, FnStorage, FriendTarget};
+use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, FriendTarget};
 use kiln_ast::friend_form::{
     FriendDeclSpecBits, FriendDeclSpecLocs, FriendForm, FriendFormFlags, FriendFormKind,
 };
 use kiln_ast::ids::{ListId, TemplateParamListId};
 use kiln_ast::names::DeclName;
-use kiln_ast::types::{Nns, TypeFlags};
+use kiln_ast::types::{DepthShift, Nns, TypeFlags};
 use kiln_ast::{DeclId, NnsId, QualType};
 use kiln_source::Loc;
 use kiln_source::symbol::Symbol;
@@ -127,7 +127,7 @@ impl Sema<'_, '_> {
         // pattern) is fully instantiated unless still dependent.
         if !self.inst.stack.is_empty()
             && !row.flags.contains(FriendFormFlags::DEPENDENT)
-            && !self.ast.decls.get(fd).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX)
+            && !self.ast.decls.get(fd).has(DeclFlags::DEPENDENT_CTX)
         {
             return;
         }
@@ -277,7 +277,7 @@ impl Sema<'_, '_> {
                     && d.qualifier.is_some_and(|q| {
                         matches!(self.kind_of(q), DeclKind::Namespace | DeclKind::TranslationUnit)
                     });
-                let mut shifted_cache: Option<(u16, Option<NewFn>)> = None;
+                let source_depth = head.map_or(0, |h| self.ast.templates.param_list(h).depth);
                 let mut matched = Vec::new();
                 for &x in cands {
                     let (xp, old_head) = if template {
@@ -289,17 +289,12 @@ impl Sema<'_, '_> {
                     };
                     let target_depth =
                         old_head.map_or(0, |h| self.ast.templates.param_list(h).depth);
-                    let new_fn = match shifted_cache {
-                        Some((d, cached)) if d == target_depth => cached,
-                        _ => {
-                            let s = self.friend_fn_new_at_depth(f, base_new, target_depth);
-                            shifted_cache = Some((target_depth, s));
-                            s
-                        }
+                    let shift = if template {
+                        DepthShift::new(target_depth, source_depth)
+                    } else {
+                        DepthShift::NONE
                     };
-                    if let Some(new_fn) = new_fn
-                        && self.fn_corresponds(xp, old_head, new_fn)
-                    {
+                    if self.fn_corresponds_shifted(xp, old_head, base_new, shift) {
                         matched.push(x);
                         if ns_qual {
                             break;
@@ -360,83 +355,183 @@ impl Sema<'_, '_> {
         Some(self.friend_function_found(&raw))
     }
 
-    /// True if `list` carries any head requires-clause, parameter constraint,
-    /// dependent non-type parameter type, or nested template-template head
-    /// whose depth matters when comparing against a shallower candidate.
-    fn head_needs_depth_shift(&self, list: TemplateParamListId) -> bool {
-        let l = *self.ast.templates.param_list(list);
-        if l.requires.is_some() {
-            return true;
-        }
-        self.ast.lists.iter::<DeclId>(l.params).any(|p| {
-            let info = self.ast.template_parm(p);
-            info.is_some_and(|i| i.constraint.is_some())
-                || (self.kind_of(p) == DeclKind::NonTypeTemplateParm
-                    && self.ast.decls.get(p).ty().is_some_and(|t| self.ast.types.is_dependent(t)))
-                || info.and_then(|i| i.params).is_some_and(|sub| self.head_needs_depth_shift(sub))
-        })
-    }
-
-    /// Shifts a friend function template's `NewFn` from its lexical
-    /// depth inside a templated class down to `target_depth` so
-    /// [`Self::fn_corresponds`] compares signature, template head, and
-    /// constraints at matching depth. Returns `None` if the friend depends on
-    /// enclosing template parameters outside `target_depth`.
-    pub(crate) fn friend_fn_new_at_depth(
+    /// Matches a qualified pattern friend function template (`template<class U>
+    /// friend int n::f(U);`, `::n::f(U)`, `A::g(U)`) in a templated class
+    /// against an already-declared non-dependent function template
+    /// ([temp.friend]/1, [dcl.meaning]/1; WP-5193).
+    ///
+    /// Returns `Some(template_decl)` only when the qualifier is non-dependent
+    /// and names a namespace, translation unit, or non-dependent class, the
+    /// friend's constraints do not reference the enclosing template, and a
+    /// single target scope has a matching valid `FunctionTemplate` whose
+    /// signature, head, and constraints correspond after read-only depth
+    /// shifting (rejecting sibling inline-namespace ambiguity as
+    /// `match_qualified_ns_friend` does).
+    pub(crate) fn match_qualified_pattern_friend_template(
         &mut self,
         f: DeclId,
-        new: NewFn,
-        target_depth: u16,
-    ) -> Option<NewFn> {
-        let Some(head) = new.head else { return Some(new) };
-        let new_depth = self.ast.templates.param_list(head).depth;
-        if new_depth <= target_depth {
-            return Some(new);
-        }
-        if !self.ast.types.is_dependent(new.ty)
-            && !self.head_needs_depth_shift(head)
-            && new.requires.is_none()
+        record: DeclId,
+        d: &Declarator,
+        name: DeclName,
+        ty: QualType,
+        head: TemplateParamListId,
+    ) -> Option<DeclId> {
+        if d.qualifier_nns
+            .is_some_and(|n| self.ast.types.nns_flags(n).intersects(TypeFlags::DEPENDENT))
         {
-            return Some(new);
+            return None;
         }
-        let mut levels = crate::templ::args::MultiLevelArgs::default();
-        for _ in 0..target_depth {
-            levels.push(kiln_ast::ids::ArgListId::EMPTY, f, crate::templ::args::LevelMode::Retain);
+        let q = d.qualifier?;
+        if self.is_dependent_ctx(q) {
+            return None;
         }
-        for _ in target_depth..new_depth {
-            levels.push(
-                kiln_ast::ids::ArgListId::EMPTY,
-                f,
-                crate::templ::args::LevelMode::Substitute,
-            );
+        let qk = self.kind_of(q);
+        let is_ns = matches!(qk, DeclKind::Namespace | DeclKind::TranslationUnit);
+        if !is_ns && (qk != DeclKind::CXXRecord || self.in_dependent_class(q)) {
+            return None;
         }
-        levels.push(kiln_ast::ids::ArgListId::EMPTY, f, crate::templ::args::LevelMode::Retain);
-        let loc = self.ast.decls.get(f).loc();
-        let kind = crate::templ::stack::FrameKind::ConstraintSubstitution;
-        let refs_on = self.ast.written_refs.is_on();
-        self.ast.written_refs.set_on(false);
-        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
-        let mut shifted = None;
-        let _ = self.in_sfinae(kind, f, None, loc, |s| {
-            let trapped = s.sfinae_errors();
-            let mut sub = crate::templ::subst::Substituter::new(s, &levels);
-            let Ok(sty) = sub.ty(new.ty, loc) else { return };
-            let Ok(shead) = sub.friend_head(head, None) else { return };
-            let strailing = match new.requires {
-                Some(r) => match sub.constraint_expr(r) {
-                    Ok(sr) => Some(sr),
-                    Err(_) => return,
-                },
-                None => None,
-            };
-            drop(sub);
-            if s.sfinae_errors() == trapped {
-                shifted = Some(NewFn { ty: sty, head: Some(shead), requires: strailing, ..new });
+        if self.constraints_name_enclosing(head, d.trailing_requires, Some(record)) {
+            return None;
+        }
+        let source_depth = self.ast.templates.param_list(head).depth;
+        let is_static = self.kind_of(f) == DeclKind::CXXMethod
+            && self.ast.decls.function(f).is_some_and(|fi| fi.spec.storage() == FnStorage::Static);
+        let new_fn = NewFn {
+            ty,
+            is_static,
+            head: Some(head),
+            requires: d.trailing_requires,
+            enable_if: self.enable_if_list_of(f),
+            member_using: false,
+            pass_object_size: !self.ast.pass_object_size_params(f).is_empty(),
+            explicit_object: self.has_explicit_object(f),
+        };
+        if !is_ns {
+            let def = self.ast.definition(q).unwrap_or(q);
+            let raw = self.lookup_in_dn(def, name, crate::lookup::LookupKind::Ordinary).found;
+            let mut matched: Option<DeclId> = None;
+            for x in raw {
+                if self.kind_of(x) == DeclKind::UsingShadow
+                    || self.is_undeclared_pattern_friend_fn(x)
+                {
+                    continue;
+                }
+                if let Some(dt) =
+                    self.match_pattern_friend_template_cand(x, new_fn, ty, source_depth)
+                {
+                    let first = self.ast.first(dt);
+                    match matched {
+                        None => matched = Some(first),
+                        Some(prev) if prev == first => {}
+                        Some(_) => return None,
+                    }
+                }
             }
+            return matched;
+        }
+        self.match_qualified_ns_pattern_friend_template(q, name, new_fn, ty, source_depth)
+    }
+
+    fn match_pattern_friend_template_cand(
+        &mut self,
+        x: DeclId,
+        new_fn: NewFn,
+        ty: QualType,
+        source_depth: u16,
+    ) -> Option<DeclId> {
+        if self.kind_of(x) != DeclKind::FunctionTemplate {
+            return None;
+        }
+        let p = self.pattern_of(x).map(|p| self.ast.latest(p))?;
+        if self.ast.decls.get(p).has(DeclFlags::INVALID) {
+            return None;
+        }
+        let old_head = self.ast.template_info(x).map(|i| i.params)?;
+        let target_depth = self.ast.templates.param_list(old_head).depth;
+        let shift = DepthShift::new(target_depth, source_depth);
+        if !self.fn_corresponds_shifted(p, Some(old_head), new_fn, shift) {
+            return None;
+        }
+        let pty = self.ast.decls.get(p).ty()?;
+        if !self.same_ignoring_exc_spec_shifted(pty, ty, shift) {
+            return None;
+        }
+        self.ast.described_template(p)
+    }
+
+    fn match_qualified_ns_pattern_friend_template(
+        &mut self,
+        q: DeclId,
+        name: DeclName,
+        new_fn: NewFn,
+        ty: QualType,
+        source_depth: u16,
+    ) -> Option<DeclId> {
+        let raw = self.lookup_in_dn(q, name, crate::lookup::LookupKind::Ordinary).found;
+        let mut visible = Vec::new();
+        let mut seen_firsts = Vec::new();
+        let mut direct_matches = Vec::new();
+        for x in raw {
+            if self.kind_of(x) == DeclKind::UsingShadow {
+                continue;
+            }
+            visible.push(x);
+            if self.is_undeclared_pattern_friend_fn(x) {
+                continue;
+            }
+            if self.clang_compat < 22
+                && (self.missing_typename_fns.contains(&x)
+                    || self.pattern_of(x).is_some_and(|p| self.missing_typename_fns.contains(&p)))
+            {
+                continue;
+            }
+            if let Some(dt) = self.match_pattern_friend_template_cand(x, new_fn, ty, source_depth) {
+                let first = self.ast.first(dt);
+                if !seen_firsts.contains(&first) {
+                    seen_firsts.push(first);
+                    direct_matches.push(dt);
+                }
+            }
+        }
+        let hidden: Vec<DeclId> = self
+            .ast
+            .lookup_local(q, name)
+            .iter_with_inline()
+            .filter(|&(x, _)| {
+                self.kind_of(x) == DeclKind::FunctionTemplate
+                    && !self.is_dependent_friend_fn(x)
+                    && !visible.contains(&x)
+            })
+            .map(|(x, _)| x)
+            .collect();
+        let mut hidden_matches = Vec::new();
+        for x in hidden {
+            if let Some(dt) = self.match_pattern_friend_template_cand(x, new_fn, ty, source_depth) {
+                let first = self.ast.first(dt);
+                if !seen_firsts.contains(&first) {
+                    seen_firsts.push(first);
+                    hidden_matches.push(dt);
+                }
+            }
+        }
+        let mut scopes: Vec<Option<DeclId>> = Vec::new();
+        for &dt in direct_matches.iter().chain(&hidden_matches) {
+            let scope =
+                self.ast.decls.get(self.ast.first(dt)).ctx().map(|c| self.ast.primary_context(c));
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+        }
+        let ambiguous = scopes.iter().enumerate().any(|(i, a)| {
+            let Some(a) = *a else { return false };
+            scopes.iter().enumerate().any(|(j, b)| {
+                j != i && b.is_some_and(|b| !self.ns_encloses(a, b) && !self.ns_encloses(b, a))
+            })
         });
-        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
-        self.ast.written_refs.set_on(refs_on);
-        shifted
+        if ambiguous {
+            return None;
+        }
+        direct_matches.first().or_else(|| hidden_matches.first()).copied()
     }
 
     /// The `FriendDecl` whose row describes the friend function or

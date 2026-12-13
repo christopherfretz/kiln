@@ -42,7 +42,7 @@ use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::args::{ArgTable, ListEntry, TemplateArg};
-use super::context::{FIRST_USER_TYPE, TypeContext, TypeOptions};
+use super::context::{AliasConvertedArgs, FIRST_USER_TYPE, TypeContext, TypeOptions};
 use super::func::{ExcSpec, FuncProto, ParamAbi};
 use super::intern::{InternTable, KeyedEntry, KeyedTable, fx_hash};
 use super::kinds::TypeKind;
@@ -340,11 +340,19 @@ impl Snap for TypeContext {
         let arg_origins = crate::ast::timed(r, "TypeContext.arg_origins")?;
         let reflection_arg_keys = crate::ast::timed(r, "TypeContext.reflection_arg_keys")?;
         let expr_origins = crate::ast::timed(r, "TypeContext.expr_origins")?;
-        let alias_converted = crate::ast::timed(r, "TypeContext.alias_converted")?;
+        let alias_converted: FxHashMap<TypeId, AliasConvertedArgs> =
+            crate::ast::timed(r, "TypeContext.alias_converted")?;
         let pack_bounds = crate::ast::timed(r, "TypeContext.pack_bounds")?;
         let inst_bounds = crate::ast::timed(r, "TypeContext.inst_bounds")?;
         let nns = crate::ast::timed(r, "TypeContext.nns")?;
-        let args = crate::ast::timed(r, "TypeContext.args")?;
+        let args: ArgTable = crate::ast::timed(r, "TypeContext.args")?;
+        if alias_converted.iter().any(|(&spec, &info)| {
+            spec.index() as usize >= store.nodes.len()
+                || info.args.index() as usize >= args.lists.len()
+                || usize::from(info.written) > args.lists[info.args.index() as usize].len as usize
+        }) {
+            return Err(r.invalid::<Self>("alias_converted entry out of range"));
+        }
         let profiles = crate::ast::timed(r, "TypeContext.profiles")?;
         let target = crate::ast::timed(r, "TypeContext.target")?;
         let opts = crate::ast::timed(r, "TypeContext.opts")?;
@@ -400,7 +408,7 @@ impl Snap for TypeContext {
         .field::<FxHashMap<TypeId, ArgListId>>("arg_origins")
         .field::<FxHashMap<ConstValueId, ConstValueId>>("reflection_arg_keys")
         .field::<FxHashMap<TypeId, ExprId>>("expr_origins")
-        .field::<FxHashMap<TypeId, ArgListId>>("alias_converted")
+        .field::<FxHashMap<TypeId, AliasConvertedArgs>>("alias_converted")
         .field::<FxHashSet<ExprId>>("pack_bounds")
         .field::<FxHashSet<ExprId>>("inst_bounds")
         .field::<KeyedTable>("nns")
@@ -428,7 +436,7 @@ impl Snap for TypeContext {
             .field::<FxHashMap<TypeId, ArgListId>>("arg_origins")
             .field::<FxHashMap<ConstValueId, ConstValueId>>("reflection_arg_keys")
             .field::<FxHashMap<TypeId, ExprId>>("expr_origins")
-            .field::<FxHashMap<TypeId, ArgListId>>("alias_converted")
+            .field::<FxHashMap<TypeId, AliasConvertedArgs>>("alias_converted")
             .field::<FxHashSet<ExprId>>("pack_bounds")
             .field::<FxHashSet<ExprId>>("inst_bounds")
             .field::<KeyedTable>("nns")
@@ -452,6 +460,7 @@ impl Snap for TypeContext {
             FxHashMap::<TypeId, ArgListId>::schema(s);
             FxHashMap::<ConstValueId, ConstValueId>::schema(s);
             FxHashMap::<TypeId, ExprId>::schema(s);
+            FxHashMap::<TypeId, AliasConvertedArgs>::schema(s);
             ArgTable::schema(s);
             ProfileTable::schema(s);
             TargetTypes::schema(s);

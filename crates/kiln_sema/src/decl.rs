@@ -11526,8 +11526,8 @@ impl Sema<'_, '_> {
     }
 
     /// A namespace friend template may depend only on its own parameters.
-    /// Compare it to the namespace candidates after dropping the enclosing
-    /// class's levels, leaving the semantic redeclaration for instantiation.
+    /// Compare it to the namespace candidates with read-only depth shifting,
+    /// leaving the semantic redeclaration for instantiation (WP-5193).
     pub(crate) fn pattern_friend_template_candidate(
         &mut self,
         f: DeclId,
@@ -11541,26 +11541,61 @@ impl Sema<'_, '_> {
             return None;
         }
         let name = d.name();
-        if !self.ast.lookup_local(ns, name).iter_with_inline().any(|(t, via_inline)| {
-            !via_inline
-                && self.kind_of(t) == DeclKind::FunctionTemplate
-                && !self.is_dependent_friend_fn(t)
-        }) {
+        let cands: Vec<DeclId> = self
+            .ast
+            .lookup_local(ns, name)
+            .iter_with_inline()
+            .filter(|&(x, via_inline)| {
+                !via_inline
+                    && self.kind_of(x) == DeclKind::FunctionTemplate
+                    && !self.is_dependent_friend_fn(x)
+            })
+            .map(|(x, _)| x)
+            .collect();
+        if cands.is_empty() {
             return None;
         }
+        let head = self.ast.template_info(t)?.params;
+        let requires = self.ast.templates.trailing_requires.get(f).copied();
+        let lexical = self.ast.decls.lexical_ctx(f);
+        if self.constraints_name_enclosing(head, requires, lexical) {
+            return None;
+        }
+        let source_depth = self.ast.templates.param_list(head).depth;
+        let ty = d.ty()?;
         let new = NewFn {
-            ty: d.ty()?,
-            head: Some(self.ast.template_info(t)?.params),
-            requires: self.ast.templates.trailing_requires.get(f).copied(),
+            ty,
+            head: Some(head),
+            requires,
             enable_if: self.enable_if_list_of(f),
             is_static: false,
             member_using: false,
             pass_object_size: !self.ast.pass_object_size_params(f).is_empty(),
             explicit_object: self.has_explicit_object(f),
         };
-        let new = self.friend_fn_new_at_depth(f, new, 0)?;
-        let p = self.pattern_friend_prev(ns, name, new)?;
-        self.ast.described_template(p)
+        let mut invalid = None;
+        for &cand in cands.iter().rev() {
+            let Some(p) = self.pattern_of(cand).map(|p| self.ast.latest(p)) else { continue };
+            let Some(old_head) = self.ast.template_info(cand).map(|i| i.params) else { continue };
+            let target_depth = self.ast.templates.param_list(old_head).depth;
+            let shift = kiln_ast::types::DepthShift::new(target_depth, source_depth);
+            if self.fn_corresponds_shifted(p, Some(old_head), new, shift) {
+                if self.ast.decls.get(p).has(DeclFlags::INVALID) {
+                    invalid = invalid.or(Some((p, shift)));
+                    continue;
+                }
+                let pty = self.ast.decls.get(p).ty()?;
+                return self
+                    .same_ignoring_exc_spec_shifted(pty, ty, shift)
+                    .then(|| self.ast.described_template(p))
+                    .flatten();
+            }
+        }
+        let (p, shift) = invalid?;
+        let pty = self.ast.decls.get(p).ty()?;
+        self.same_ignoring_exc_spec_shifted(pty, ty, shift)
+            .then(|| self.ast.described_template(p))
+            .flatten()
     }
 
     /// Whether function (template) `f` is a friend declared in a
@@ -11727,7 +11762,7 @@ impl Sema<'_, '_> {
 
     /// True if namespace `outer` encloses `inner` (or is the same primary
     /// namespace).
-    fn ns_encloses(&self, outer: DeclId, inner: DeclId) -> bool {
+    pub(crate) fn ns_encloses(&self, outer: DeclId, inner: DeclId) -> bool {
         let outer = self.ast.primary_context(outer);
         let mut cur = Some(self.ast.primary_context(inner));
         for _ in 0..10_000 {
@@ -12146,6 +12181,7 @@ impl Sema<'_, '_> {
             .or_else(|| self.ast.decls.get(f).ctx())
             .unwrap_or(self.ast.tu);
         self.clear_local_expr_places_if_idle();
+        self.check_escalated_used_before_defined(f);
     }
 }
 

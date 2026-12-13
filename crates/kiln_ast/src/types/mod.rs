@@ -38,11 +38,12 @@ mod query_tests;
 mod snap;
 mod written_exprs;
 pub use intern::take_rebuild_time;
-pub use profile_expr::EquivScratch;
+pub use profile_expr::{DepthShift, EquivScratch, ProfileRemap};
 
 pub use args::{ArgKind, ArgView, TemplateArg};
 pub use context::{
-    ExprOperand, FIRST_USER_TYPE, TypeContext, TypeOfOperand, TypeOptions, TypeView,
+    AliasConvertedArgs, ExprOperand, FIRST_USER_TYPE, TypeContext, TypeOfOperand, TypeOptions,
+    TypeView,
 };
 pub use func::{ExcSpec, FuncInfo, FuncProto, NoexceptValue, ParamAbi, TypeList, sme};
 pub use kinds::{

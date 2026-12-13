@@ -1,10 +1,12 @@
 //! Namespace split projection ([namespace.def.general], [namespace.qual]).
 
-use kiln_ast::ns_lookup::NsRef;
+use kiln_ast::decl::DeclKind;
+use kiln_ast::ns_lookup::{NsRef, split_decl_file_spans};
 use kiln_driver::{
-    OpeningWrapSegment, RequalSession, SplitSegmentRefusal, SplitSide, respell_admissible,
-    respell_admissible_projected,
+    OpeningWrapSegment, RequalSession, SplitRedeclaration, SplitRedeclarations,
+    SplitSegmentRefusal, SplitSide, respell_admissible, respell_admissible_projected,
 };
+use kiln_source::Span;
 use kiln_source::symbol::Symbol;
 
 use super::member::clang;
@@ -551,6 +553,27 @@ int use(){ return legacy::var<int> - 2; }
             let moved = session(fe, src, &[(0, &cut_at("template int var<int>"))]).unwrap();
             assert!(moved.unplaced_members().is_empty());
             assert_eq!(rooted(fe, &moved, inst, 0), Err(R::QualifierUnstable));
+            let primary = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| fe.ast.decls.get(d).kind() == DeclKind::VarTemplate)
+                .unwrap();
+            let directive = fe
+                .ast
+                .decls
+                .ids()
+                .find(|&d| fe.ast.decls.get(d).misc().expl_inst_directive())
+                .unwrap();
+            let (lo, hi) = split_decl_file_spans(fe.ast, fe.sm, directive)[0].unwrap();
+            assert_eq!(
+                moved.split_redeclarations(primary),
+                Ok(SplitRedeclarations::Opposite(vec![SplitRedeclaration {
+                    decl: directive,
+                    span: Span::new(lo, hi),
+                    side: Moved,
+                }]))
+            );
         });
         let file_sources = Sources::new("", &file_scope);
         file_sources.check(compat, |fe| {
@@ -999,8 +1022,10 @@ fn an_unplaced_member_only_refuses_queries_that_need_it() {
             &[kiln_driver::UnplacedMember { opening: openings[0], decl: unknown }]
         );
         assert_eq!(split.projected_owner(unknown), Err(R::NoEvidence));
+        assert_eq!(split.split_redeclarations(unknown), Err(R::NoEvidence));
         let owner = NsRef::Real(ast.first(openings[0]));
         assert_eq!(split.projected_owner(stays), Ok(owner));
+        assert_eq!(split.split_redeclarations(stays), Ok(SplitRedeclarations::Opposite(vec![])));
 
         let row = |needle: &str| {
             let offset = u32::try_from(src.find(needle).unwrap()).unwrap();
@@ -1016,6 +1041,7 @@ fn an_unplaced_member_only_refuses_queries_that_need_it() {
             respell_admissible(&split, row("unknown() +"), 1, owner, false),
             Err(R::NoEvidence)
         );
+        assert_eq!(split.split_ref_redeclarations(row("unknown() +")), Err(R::NoEvidence));
         assert_eq!(
             respell_admissible(&split, row("stays; }"), 0, NsRef::Real(ast.tu), false),
             Err(R::NoEvidence)
