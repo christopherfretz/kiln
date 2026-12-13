@@ -5573,35 +5573,53 @@ fn static_member_out_of_line_inline_constexpr_bits() {
     }
 }
 
-/// WP-5190: a non-constant initializer on an out-of-class `constexpr` static
-/// data member definition is diagnosed when instantiated.
+/// WP-5190 (`[dcl.constexpr]/6`, `[dcl.constexpr]/10`, `[temp.inst]`):
+/// non-constant initializers (non-dependent and dependent) and non-literal
+/// types on out-of-class `constexpr` static data member definitions are
+/// diagnosed at instantiation time, matching clang 19 and 22 in C++14 and
+/// C++17.
 #[test]
 fn static_member_out_of_line_constexpr_non_constant_error() {
-    const BAD: &str = "int rt();\n\
+    const NON_CONST: &str = "int rt();\n\
 template <class T> struct Bad { static const int x; };\n\
 template <class T> constexpr int Bad<T>::x = rt();\n\
 int g() { return Bad<int>::x; }\n";
-    for compat in [19, 22] {
-        let opts =
-            ParseOptions { std: Std::Cxx17, clang_compat: compat, ..ParseOptions::default() };
-        let i = Arc::new(Interner::new());
-        let sm = SourceManager::new();
-        let file = sm.add_virtual("bad.cpp", BAD.to_owned()).expect("location space");
-        let sink = MemorySink::new();
-        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
-        let target = Target::for_arch(Arch::X86_64);
-        let _ = parse_file(&sm, &i, file, &engine, target, &opts);
-        let errors: Vec<String> = sink
-            .take()
-            .into_iter()
-            .filter(|d| d.level >= Level::Error)
-            .map(|d| d.message)
-            .collect();
-        assert!(
-            errors
-                .iter()
-                .any(|e| e.contains("constexpr variable") && e.contains("constant expression")),
-            "compat {compat}: expected constexpr non-constant error, got {errors:?}"
-        );
+    const DEP_NON_CONST: &str = "template <class T> struct E { static const int x; };\n\
+template <class T> constexpr int E<T>::x = T::f();\n\
+struct A { static int f(); };\n\
+int use() { return E<A>::x; }\n";
+    const NON_LITERAL: &str = "template <class T> struct E3 { static const T n; };\n\
+template <class T> constexpr T E3<T>::n = T();\n\
+struct NL { NL(); };\n\
+const NL *p = &E3<NL>::n;\n";
+
+    let cases = [
+        ("non_const", NON_CONST, "constexpr variable", "constant expression"),
+        ("dep_non_const", DEP_NON_CONST, "constexpr variable", "constant expression"),
+        ("non_literal", NON_LITERAL, "constexpr variable", "non-literal type"),
+    ];
+    for std in [Std::Cxx14, Std::Cxx17] {
+        for compat in [19, 22] {
+            for (tag, src, needle1, needle2) in cases {
+                let opts = ParseOptions { std, clang_compat: compat, ..ParseOptions::default() };
+                let i = Arc::new(Interner::new());
+                let sm = SourceManager::new();
+                let file = sm.add_virtual("bad.cpp", src.to_owned()).expect("location space");
+                let sink = MemorySink::new();
+                let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+                let target = Target::for_arch(Arch::X86_64);
+                let _ = parse_file(&sm, &i, file, &engine, target, &opts);
+                let errors: Vec<String> = sink
+                    .take()
+                    .into_iter()
+                    .filter(|d| d.level >= Level::Error)
+                    .map(|d| d.message)
+                    .collect();
+                assert!(
+                    errors.iter().any(|e| e.contains(needle1) && e.contains(needle2)),
+                    "{tag} {std:?} compat {compat}: expected `{needle1}` + `{needle2}`, got {errors:?}"
+                );
+            }
+        }
     }
 }

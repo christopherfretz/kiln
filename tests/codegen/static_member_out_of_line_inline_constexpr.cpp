@@ -24,6 +24,15 @@ template <class T> constexpr int Outer<T>::Inner::y = 4;
 template <> const int OD<char>::x = 2;
 template <> constexpr int TC<char>::x = 20;
 
+// Non-template class and explicit class template specialization with
+// out-of-class `alignas` + `constexpr` preserve their alignment.
+struct NCA { static const int y; };
+alignas(32) constexpr int NCA::y = 5;
+
+template <class T> struct ES { static const int x; };
+template <> struct ES<long> { static const int x; };
+alignas(16) constexpr int ES<long>::x = 11;
+
 // Explicit instantiation definitions emit weak_odr with pattern attributes.
 template struct OD<long>;
 template struct ODA<long>;
@@ -43,6 +52,8 @@ const int *addrs() {
     &Outer<int>::Inner::y,
     &OD<char>::x,
     &TC<char>::x,
+    &NCA::y,
+    &ES<long>::x,
     &OD<long>::x,
     &ODA<long>::x,
     &TC<long>::x,
