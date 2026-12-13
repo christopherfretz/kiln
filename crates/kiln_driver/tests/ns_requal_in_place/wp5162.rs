@@ -277,7 +277,20 @@ fn a_cut_reads_no_header_text() {
         for &(src, edited) in cases {
             let sources = Sources::new("", src);
             sources.check(compat, |fe| {
-                cut_all(fe, src, "int move_me").unwrap_or_else(|e| panic!("{src}: {:?}", e.reason));
+                let session = cut_all(fe, src, "int move_me")
+                    .unwrap_or_else(|e| panic!("{src}: {:?}", e.reason));
+                let offset = u32::try_from(src.find("int move_me").unwrap()).unwrap();
+                let at = fe.sm.loc(fe.main_file.unwrap(), offset);
+                let chain = session.split_reopen_chain(at).unwrap();
+                assert!(
+                    chain.groups.iter().all(|group| {
+                        group.opener_macro.is_none() && group.closer_macro.is_none()
+                    })
+                );
+                let rendered = chain.render(fe.ast.symbols());
+                let body = src.replacen("int move_me", &format!("{rendered}\nint move_me"), 1);
+                let (_, main_body) = edited.split_once("int main()").unwrap();
+                clang(&sources, compat, &format!("{body}\nint main(){main_body}"), None);
             });
             clang(&sources, compat, edited, None);
         }
@@ -291,10 +304,11 @@ fn a_cut_reads_no_header_text() {
     }
 }
 
-/// WP-5162: what a cut refuses does not depend on where the header is
-/// written.
+/// WP-5162: an ordinary macro-spelled header can be reopened from its
+/// declared namespace names. Inline or attributed macro headers also
+/// require the evidence used to preserve those properties (WP-5178).
 #[test]
-fn a_macro_opened_namespace_refuses_a_cut_as_file_text_does() {
+fn a_macro_opened_namespace_checks_properties_and_member_positions() {
     let cut: Plan<'_> = &[(0, &cut_at("int move_me"))];
     let cases: &[(&str, R)] = &[
         (
@@ -303,15 +317,10 @@ fn a_macro_opened_namespace_refuses_a_cut_as_file_text_does() {
             R::UnsupportedForm,
         ),
         (
-            "namespace legacy { inline namespace v1 {\nint keep;\nint move_me;\n} }\n",
-            R::UnsupportedForm,
-        ),
-        (
             "#define OPEN namespace [[deprecated]] legacy {\n#define CLOSE }\nOPEN\nint keep;\n\
              int move_me;\nCLOSE\n",
             R::UnsupportedForm,
         ),
-        ("namespace [[deprecated]] legacy {\nint keep;\nint move_me;\n}\n", R::UnsupportedForm),
         // One invocation delivers both braces: no cut is file text.
         (
             "#define IN(...) namespace legacy { __VA_ARGS__ }\nIN(int keep; int move_me;)\n",
@@ -1093,6 +1102,29 @@ fn a_staying_adl_call_follows_moved_classes_and_inline_namespaces() {
             );
             clang(&sources, compat, &edited, None);
         }
+    }
+}
+
+/// A namespace found by ordinary lookup prevents the hidden friend call
+/// from keeping its selection ([basic.lookup.argdep]/1).
+#[test]
+fn a_new_namespace_can_block_a_staying_adl_call() {
+    let src = "namespace legacy {
+    struct A { friend int acme(A) { return 7; } };
+    int moved;
+}
+int main() { return acme(legacy::A{}) == 7 ? 0 : 1; }
+";
+    let edited = src.replace("int moved;", "} namespace acme { int moved;");
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let split = session(fe, src, &[(0, &cut_at("int moved"))]).unwrap();
+            let call = row_at(fe, src, "acme(legacy::A", RefRole::Expr);
+            assert_eq!(as_written(fe, &split, call), Err(R::QualifierUnstable));
+        });
+        clang(&sources, compat, src, None);
+        clang(&sources, compat, &edited, Some("namespace name"));
     }
 }
 

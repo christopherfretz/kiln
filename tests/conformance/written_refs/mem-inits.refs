@@ -7,7 +7,7 @@
 23:25-23:26  mem-init  'm' -> Member::m@22:8 in=Member::Member@23:3
 23:27-23:28  expr  'v' -> v@23:14 in=Member::Member@23:3
 24:14-24:20  mem-init  'Member' -> Member@20:8 in=Member::Member@24:3 how=injected
-27:16-27:20  base  'Root' -> lib::Root@9:8 found=Root@18:12 in=Bases@27:8
+27:16-27:20  base  'Root' -> lib::Root@9:8 found=Root@18:12 in=Bases@27:8 routes=ord(::->Root@18:12)
 27:22-27:25  nns  'lib' -> lib@8:11 in=Bases@27:8 routes=ord(::->lib@8:11)
 27:27-27:31  base  'Wrap' -> lib::Wrap@12:27 q=27:22 in=Bases@27:8 routes=qual(lib@8:11->lib::Wrap@12:27)
 29:18-29:22  mem-init  'Root' -> lib::Root@9:8 found=lib::Root@9:8 in=Bases::Bases@29:3 how=injected
