@@ -1969,7 +1969,7 @@ that designate a templated entity, kiln also preserves the
 per-instantiation identity where Clang shares the pattern's entity or
 rejects the argument. A const static member whose initializer is
 written out of class is still missing the value-dependence of
-[temp.dep.constexpr]/2 (WP-1677).
+[temp.dep.constexpr]/2.
 
 ### 3.3 Checks at definition time (clang's behaviour)
 
