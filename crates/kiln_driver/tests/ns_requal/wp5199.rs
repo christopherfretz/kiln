@@ -1,18 +1,22 @@
 //! WP-5199: unqualified non-member function and function-template expressions
 //! (`[basic.lookup.unqual]`, `[namespace.qual]`, `[over.match.best]`,
-//! `[over.over]`, `[basic.lookup.argdep]`, `[namespace.udir]`).
+//! `[temp.deduct.call]/6`, `[over.over]`, `[basic.lookup.argdep]`,
+//! `[namespace.udir]`).
 //!
 //! For an unqualified non-member function or function-template expression on
 //! the non-ADL path whose complete recorded routes are all
 //! `RouteKind::Ordinary` in namespace or translation-unit scope, requalification
 //! reconstructs the full pre-edit unqualified lookup set `before` via
-//! `NamespaceLookupAt::lookup` and certifies a post-edit lookup set `after`
-//! whenever `selected ⊆ after ⊆ before` by canonical entity key (across
-//! redeclarations and PCH boundaries, preserving `UsingShadow` identity).
-//! Dropping non-selected losing candidates preserves overload resolution
-//! (`[over.match.best]`) and target-type selection (`[over.over]`), while
-//! gaining any candidate outside `before` or losing any key in `selected`
-//! refuses with `QualifierUnstable`.
+//! `NamespaceLookupAt::lookup` and compares the post-edit lookup set `after`
+//! by canonical entity key (across redeclarations and PCH boundaries,
+//! preserving `UsingShadow` identity):
+//! - When the reference is directly the callee (postfix-expression) of a
+//!   non-UDL `CallExpr`, any subset `selected ⊆ after ⊆ before` certifies
+//!   (`[over.match.best]`).
+//! - For any non-callee use of an overload-set name (argument, initializer,
+//!   `&f`, template argument), exact full-set equality `after == before` is
+//!   required because dropping an overload can alter template argument
+//!   deduction (`[temp.deduct.call]/6`, `[over.over]`).
 
 use std::process::Command;
 use std::sync::Arc;
@@ -85,6 +89,24 @@ fn clang_with_args(path: &Path, extra_args: &[&str], compat: u8, accept: bool) {
 
 fn clang(path: &Path, compat: u8, accept: bool) {
     clang_with_args(path, &[], compat, accept);
+}
+
+fn clang_exit_code(path: &Path, compat: u8) -> Option<i32> {
+    let exe = path.with_extension(format!("c{compat}.code.run"));
+    let compiler = format!("clang++-{compat}");
+    let result =
+        match Command::new(&compiler).args(["-std=c++20"]).arg(path).arg("-o").arg(&exe).output() {
+            Ok(result) => result,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(e) => panic!("{compiler}: {e}"),
+        };
+    assert!(
+        result.status.success(),
+        "{compiler} {}: {}",
+        path.display(),
+        String::from_utf8_lossy(&result.stderr)
+    );
+    Command::new(&exe).status().unwrap().code()
 }
 
 fn header_loc(
@@ -1230,5 +1252,209 @@ int use() {
                 "block-scope using-directive c{compat}"
             );
         });
+    }
+}
+
+fn assert_non_callee_split_refuses(label: &str, src: &str, cut_needle: &str) {
+    for compat in [19, 22] {
+        let scratch = Scratch::new();
+        let path = scratch.write("deduct.cpp", src);
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["legacy"]);
+            let opening = ast.namespace_defs().find(|n| ast.first(n.decl) == legacy).unwrap();
+            let cut = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find(cut_needle).unwrap()).unwrap());
+            let segments = [
+                OpeningWrapSegment {
+                    opening: opening.decl,
+                    start: None,
+                    end: Some(cut),
+                    side: SplitSide::Moved,
+                },
+                OpeningWrapSegment {
+                    opening: opening.decl,
+                    start: Some(cut),
+                    end: None,
+                    side: SplitSide::Retained,
+                },
+            ];
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[opening.decl],
+                &segments,
+                ast.symbols().intern("acme"),
+                &[],
+            )
+            .unwrap();
+            let arg = row(fe, src.rfind("g(f, 0)").unwrap() + 2, RefRole::Expr);
+            let acme = session.projected_ref_owner(arg).unwrap();
+            for rooted in [false, true] {
+                assert_eq!(
+                    requal_admissible(&session, arg, acme, rooted),
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} c{compat} rooted={rooted}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, arg, 0, rooted),
+                    Err(RequalReason::QualifierUnstable),
+                    "{label} projected c{compat} rooted={rooted}"
+                );
+            }
+        });
+        if let Some(orig_code) = clang_exit_code(&path, compat) {
+            assert_eq!(orig_code, 2, "{label} c{compat} original exit code");
+            let edited = src
+                .replace("namespace legacy {", "namespace acme {")
+                .replace(cut_needle, &format!("}}\nnamespace legacy {{\n{cut_needle}"))
+                .replace("g(f, 0)", "g(acme::f, 0)");
+            let bad_path = scratch.write("deduct_bad.cpp", &edited);
+            assert_eq!(
+                clang_exit_code(&bad_path, compat),
+                Some(1),
+                "{label} c{compat} edited exit code should silently flip from 2 to 1"
+            );
+        }
+    }
+}
+
+/// Negative soundness (`[temp.deduct.call]/6`, `[over.over]`): splitting an
+/// overload set used as a non-callee function argument (`g(f, 0)`) can turn a
+/// non-deduced context into a deducible template argument and silently switch
+/// overload selection of `g` from `2` to `1`. Every split variant (including
+/// the 2-member case where `after == {selected}`) must refuse with
+/// `QualifierUnstable`.
+#[test]
+fn non_callee_split_overload_set_refuses_for_deduction() {
+    let cases = [
+        (
+            "extra-arity-split",
+            "\
+namespace legacy {
+inline int f(char) { return 0; }
+inline int f(int, int) { return 0; }
+inline int f(int) { return 0; }
+template <class T> int g(int (*)(T), int) { return 1; }
+inline int g(int (*)(char), long) { return 2; }
+struct Keep { int m() const { return g(f, 0); } };
+}
+int main() { return legacy::Keep{}.m(); }
+",
+            "inline int f(int) {",
+        ),
+        (
+            "template-overload-split",
+            "\
+namespace legacy {
+inline int f(char) { return 0; }
+inline int f(int, int) { return 0; }
+template <class U> int f(U *) { return 0; }
+template <class T> int g(int (*)(T), int) { return 1; }
+inline int g(int (*)(char), long) { return 2; }
+struct Keep { int m() const { return g(f, 0); } };
+}
+int main() { return legacy::Keep{}.m(); }
+",
+            "template <class U> int f(U *) {",
+        ),
+        (
+            "two-member-split-to-singleton",
+            "\
+namespace legacy {
+inline int f(char) { return 0; }
+inline int f(int) { return 0; }
+template <class T> int g(int (*)(T), int) { return 1; }
+inline int g(int (*)(char), long) { return 2; }
+struct Keep { int m() const { return g(f, 0); } };
+}
+int main() { return legacy::Keep{}.m(); }
+",
+            "inline int f(int) {",
+        ),
+    ];
+    for (label, src, cut_needle) in cases {
+        assert_non_callee_split_refuses(label, src, cut_needle);
+    }
+}
+
+/// Positive control (`[temp.deduct.call]/6`, `[basic.lookup.unqual]`,
+/// `[namespace.qual]`): when the full non-callee overload set moves together
+/// (`after == before`), both `g(acme::f, 0)` and `g(::acme::f, 0)` certify and
+/// preserve exit code `2` under `clang++-19` and `clang++-22`.
+#[test]
+fn non_callee_full_overload_set_move_certifies_and_runs() {
+    let src = "\
+namespace legacy {
+inline int f(char) { return 0; }
+inline int f(int) { return 0; }
+template <class T> int g(int (*)(T), int) { return 1; }
+inline int g(int (*)(char), long) { return 2; }
+struct Keep { int m() const { return g(f, 0); } };
+}
+int main() { return legacy::Keep{}.m(); }
+";
+    let cut_needle = "template <class T> int g";
+    for compat in [19, 22] {
+        let scratch = Scratch::new();
+        let path = scratch.write("deduct_ok.cpp", src);
+        let (unrooted, rooted) = parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let legacy = ns(ast, &["legacy"]);
+            let opening = ast.namespace_defs().find(|n| ast.first(n.decl) == legacy).unwrap();
+            let cut = fe
+                .sm
+                .loc(fe.main_file.unwrap(), u32::try_from(src.find(cut_needle).unwrap()).unwrap());
+            let segments = [
+                OpeningWrapSegment {
+                    opening: opening.decl,
+                    start: None,
+                    end: Some(cut),
+                    side: SplitSide::Moved,
+                },
+                OpeningWrapSegment {
+                    opening: opening.decl,
+                    start: Some(cut),
+                    end: None,
+                    side: SplitSide::Retained,
+                },
+            ];
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[opening.decl],
+                &segments,
+                ast.symbols().intern("acme"),
+                &[],
+            )
+            .unwrap();
+            let arg = row(fe, src.rfind("g(f, 0)").unwrap() + 2, RefRole::Expr);
+            let acme = session.projected_ref_owner(arg).unwrap();
+            let u = requal_admissible(&session, arg, acme, false).unwrap();
+            let r = requal_admissible(&session, arg, acme, true).unwrap();
+            (spell(ast, &u, false), spell(ast, &r, true))
+        });
+        assert_eq!(unrooted, "acme::");
+        assert_eq!(rooted, "::acme::");
+
+        if let Some(orig_code) = clang_exit_code(&path, compat) {
+            assert_eq!(orig_code, 2, "c{compat} original exit code");
+            for prefix in [&unrooted, &rooted] {
+                let edited = src
+                    .replace("namespace legacy {", "namespace acme {")
+                    .replace(cut_needle, &format!("}}\nnamespace legacy {{\n{cut_needle}"))
+                    .replace("g(f, 0)", &format!("g({prefix}f, 0)"));
+                let edited_path = scratch.write("deduct_ok_edited.cpp", &edited);
+                parse_at_compat(&edited_path, &edited, compat, |_, _, _| {});
+                assert_eq!(
+                    clang_exit_code(&edited_path, compat),
+                    Some(2),
+                    "c{compat} {prefix} must preserve exit code 2"
+                );
+            }
+        }
     }
 }

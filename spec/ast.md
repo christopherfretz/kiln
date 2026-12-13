@@ -3808,23 +3808,31 @@ rather than its losing siblings; the query therefore reconstructs the
 complete pre-edit unqualified lookup set `before` at the written site
 under the unedited view via `NamespaceLookupAt::lookup`
 (`[basic.lookup.unqual]`), requires every recorded route key `selected`
-of the selected overload to be present in `before`, and certifies the
+of the selected overload to be present in `before`, and compares the
 edited lookup set `after` (`[namespace.qual]` or
-`[basic.lookup.unqual]`) whenever `selected ⊆ after ⊆ before` by
-canonical entity key (`(first declaration, using-shadow or first
-declaration)` — identifying redeclarations across openings and PCH
-boundaries while preserving `UsingShadow` identity) (WP-5199). Removing
-non-selected losing candidates cannot change the best viable function
-or target-type selection (`[over.match.best]`, `[over.over]`), so a
-split overload set that keeps the selected overload certifies; gaining
-any candidate outside `before` (a better-matching or ambiguous overload,
-a gained template or default-argument overload, or an extra overload via
-`using`-declaration) or losing any key in `selected` refuses with
-`QualifierUnstable`. When pre-edit unqualified lookup is unanswerable
-(for example, due to a block-scope `using`-directive,
-`[namespace.udir]`), the query falls back to the recorded
+`[basic.lookup.unqual]`) by canonical entity key (`(first declaration,
+using-shadow or first declaration)` — identifying redeclarations across
+openings and PCH boundaries while preserving `UsingShadow` identity)
+(WP-5199). When the reference is directly the callee
+(postfix-expression) of a non-UDL `CallExpr` (peeling only `ParenExpr`
+and `ImplicitCastExpr(FunctionToPointerDecay)`), removing non-selected
+losing candidates cannot change the best viable function
+(`[over.match.best]`), so any subset satisfying
+`selected ⊆ after ⊆ before` certifies (including a split overload set
+that keeps the selected overload); gaining any candidate outside
+`before` (a better-matching or ambiguous overload, a gained template or
+default-argument overload, or an extra overload via `using`-declaration)
+or losing any key in `selected` refuses with `QualifierUnstable`. For
+any non-callee use of an overload-set name (function or template
+argument, initializer, `&f`, etc.), removing an overload can change
+template argument deduction of an enclosing call
+(`[temp.deduct.call]/6`, `[over.over]`), so exact full-set equality
+`after == before` is required. When pre-edit unqualified lookup is
+unanswerable (for example, due to a block-scope `using`-directive,
+`[namespace.udir]`), a direct call callee falls back to the recorded
 selected-overload keys so any extra post-edit candidate fails closed
-with `QualifierUnstable`. For a qualified redeclaration, specialization,
+with `QualifierUnstable`, while a non-callee use fails closed with
+`NoEvidence`. For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it
