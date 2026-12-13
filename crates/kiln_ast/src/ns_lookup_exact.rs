@@ -19,7 +19,7 @@ use crate::lookup::{
     NsLookupResult, scope_for_hiding,
 };
 use crate::modules::ModuleVisibility;
-use crate::names::DeclName;
+use crate::names::{DeclName, OverloadedOperator};
 use crate::templates::SpecKind;
 use crate::types::Nns;
 use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
@@ -45,6 +45,45 @@ pub struct ProjectedNamespace {
     pub inline: bool,
     /// Whether the namespace itself is unnamed. This is false for the translation unit.
     pub anonymous: bool,
+}
+
+/// A directive traversed by a projected ordinary lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SplitDirectiveStep {
+    /// A directive already in the translation unit, including implicit directives.
+    Written(DeclId),
+    /// An insertion validated when constructing the split projection.
+    Added {
+        /// The directive's index in the session input.
+        input: usize,
+        /// The insertion site in this translation unit.
+        at: Loc,
+        /// The projected namespace that contains the directive.
+        scope: NsRef,
+        /// The namespace this directive names in the projection.
+        nominee: NsRef,
+        /// The original primary context from which the nominee projects.
+        original_nominee: DeclId,
+    },
+}
+
+/// The directives along one lookup path to a visible non-member operator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OperatorLookupRoute {
+    /// Namespace lookup's visible declaration, before stripping using-shadows.
+    pub found: DeclId,
+    /// The traversed directives in order from the lookup scope.
+    pub directives: Vec<SplitDirectiveStep>,
+}
+
+/// Ordinary lookup for an operator expression, without member lookup or ADL.
+#[derive(Debug)]
+pub struct NonmemberOperatorLookup {
+    /// The complete result of lookup for this one operator name.
+    pub found: NsLookupResult,
+    /// Directive evidence in a split projection. Local lookup that could change
+    /// the result has already refused.
+    pub routes: Vec<OperatorLookupRoute>,
 }
 
 /// Why changing an elaborated type-specifier to a qualified name is unsafe.
@@ -284,6 +323,36 @@ impl ExactMatch {
 struct ExactCandidates {
     raw: Vec<DeclId>,
     new: Vec<NsRef>,
+}
+
+#[derive(Clone, Copy)]
+struct SplitNomination {
+    target: NsRef,
+    path: Option<usize>,
+}
+
+#[derive(Default)]
+struct OperatorLookupPaths {
+    steps: Vec<(Option<usize>, SplitDirectiveStep)>,
+    found: Vec<(DeclId, Option<usize>)>,
+}
+
+impl OperatorLookupPaths {
+    fn into_routes(self) -> Vec<OperatorLookupRoute> {
+        self.found
+            .into_iter()
+            .map(|(found, mut path)| {
+                let mut directives = Vec::new();
+                while let Some(index) = path {
+                    let (parent, step) = self.steps[index];
+                    directives.push(step);
+                    path = parent;
+                }
+                directives.reverse();
+                OperatorLookupRoute { found, directives }
+            })
+            .collect()
+    }
 }
 
 impl ExactCandidates {
@@ -1079,6 +1148,38 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
         self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
+    }
+
+    /// Replays the ordinary non-member lookup of an operator at its written site
+    /// ([over.match.oper]/3.2). Class scopes do not participate. In a split,
+    /// also records the directives on the contributing namespace paths.
+    ///
+    /// # Errors
+    /// Returns a refusal if the position or visibility is unknown, or if a
+    /// local scope can contribute to the lookup.
+    pub fn lookup_nonmember_operator_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        operator: OverloadedOperator,
+    ) -> Result<NonmemberOperatorLookup, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (scope, site) = self.edit_scope(at, enclosing)?;
+        let name = DeclName::operator(operator);
+        let kind = LookupKind::Ordinary;
+        let local = self.prove_local_lookup(enclosing, at, name, kind, true)?;
+        if local != LocalScopeOutcome::Clear {
+            return Err(NsViewError::Unanswerable(enclosing));
+        }
+        let mut paths = OperatorLookupPaths::default();
+        let limit = LookupLimit::Site(site);
+        let matched = self.unqualified_with_paths(scope, name, kind, limit, Some(&mut paths));
+        let matched = view.finish(matched)?;
+        if !matched.new.is_empty() {
+            return Err(NsViewError::Unanswerable(enclosing));
+        }
+        Ok(NonmemberOperatorLookup { found: matched.found, routes: paths.into_routes() })
     }
 
     /// Resolves a namespace path `qualifier` (rooted at `::` when `rooted`)
@@ -2002,6 +2103,17 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
         limit: LookupLimit,
     ) -> ExactMatch {
+        self.unqualified_with_paths(scope, name, kind, limit, None)
+    }
+
+    fn unqualified_with_paths(
+        &self,
+        scope: NsRef,
+        name: DeclName,
+        kind: LookupKind,
+        limit: LookupLimit,
+        mut paths: Option<&mut OperatorLookupPaths>,
+    ) -> ExactMatch {
         if self.split.is_none() {
             return self.view.unqualified_exact(scope, name, kind, limit);
         }
@@ -2021,9 +2133,10 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let mut seen = HashSet::new();
         for (index, &ns) in scopes.iter().enumerate() {
             let mut work = Vec::new();
-            self.push_edges(ns, limit, &mut work);
+            self.push_split_nominations(ns, limit, None, paths.as_deref_mut(), &mut work);
             work.reverse();
-            while let Some(target) = work.pop() {
+            while let Some(nomination) = work.pop() {
+                let target = nomination.target;
                 if !seen.insert(target) {
                     continue;
                 }
@@ -2036,17 +2149,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     view.refuse(NsViewError::Unanswerable(original));
                     break;
                 };
-                nominated[index + ancestor].push(target);
+                nominated[index + ancestor].push(nomination);
                 let start = work.len();
-                self.push_edges(target, limit, &mut work);
+                self.push_split_nominations(
+                    target,
+                    limit,
+                    nomination.path,
+                    paths.as_deref_mut(),
+                    &mut work,
+                );
                 work[start..].reverse();
             }
         }
 
         for (ns, nominated) in scopes.into_iter().zip(nominated) {
             let mut entries = edges.own(ns, name);
-            for target in nominated {
-                entries.extend(edges.own(target, name));
+            if let Some(paths) = paths.as_deref_mut() {
+                paths.found.clear();
+                paths.found.extend(entries.raw.iter().map(|&raw| (raw, None)));
+            }
+            for nomination in nominated {
+                let own = edges.own(nomination.target, name);
+                if let Some(paths) = paths.as_deref_mut() {
+                    paths.found.extend(own.raw.iter().map(|&raw| (raw, nomination.path)));
+                }
+                entries.extend(own);
             }
             let matched = edges.classify(entries);
             if !matched.is_empty() {
@@ -2054,6 +2181,25 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             }
         }
         ExactMatch { found: NsLookupResult::NotFound, new: Vec::new() }
+    }
+
+    fn push_split_nominations(
+        &self,
+        scope: NsRef,
+        limit: LookupLimit,
+        parent_path: Option<usize>,
+        mut paths: Option<&mut OperatorLookupPaths>,
+        out: &mut Vec<SplitNomination>,
+    ) {
+        let split = self.split.as_ref().expect("split lookup");
+        split.edges(self, scope, limit, |target, step| {
+            let path = paths.as_deref_mut().map(|paths| {
+                let index = paths.steps.len();
+                paths.steps.push((parent_path, step));
+                index
+            });
+            out.push(SplitNomination { target, path });
+        });
     }
 
     fn parent(&self, ns: NsRef) -> Option<NsRef> {
@@ -2076,7 +2222,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
 
     fn push_edges(&self, ns: NsRef, limit: LookupLimit, out: &mut Vec<NsRef>) {
         match &self.split {
-            Some(split) => split.edges(self, ns, limit, out),
+            Some(split) => split.edges(self, ns, limit, |target, _| out.push(target)),
             None => self.view.edges(ns, Some(limit), &mut |target, _| out.push(target)),
         }
     }
@@ -2087,6 +2233,17 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         at: Loc,
         name: DeclName,
         kind: LookupKind,
+    ) -> Result<LocalScopeOutcome, NsViewError> {
+        self.prove_local_lookup(enclosing, at, name, kind, false)
+    }
+
+    fn prove_local_lookup(
+        &self,
+        enclosing: DeclId,
+        at: Loc,
+        name: DeclName,
+        kind: LookupKind,
+        skip_classes: bool,
     ) -> Result<LocalScopeOutcome, NsViewError> {
         let view = &self.view;
         let ast = view.ast;
@@ -2101,7 +2258,12 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 if !visited.insert(cur) {
                     break;
                 }
-                match self.local_scope_check(cur, at, name, kind, &chain, !lexical) {
+                let check = if skip_classes && ast.decls.record(cur).is_some() {
+                    ScopeCheck::Clear
+                } else {
+                    self.local_scope_check(cur, at, name, kind, &chain, !lexical)
+                };
+                match check {
                     ScopeCheck::Clear => {}
                     ScopeCheck::Blocked => return Err(NsViewError::Unanswerable(cur)),
                     ScopeCheck::Injected(inj) => {

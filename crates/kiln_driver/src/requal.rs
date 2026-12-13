@@ -41,6 +41,7 @@ mod in_place;
 mod landing;
 mod member;
 mod namespace_declarator;
+mod operator;
 mod position;
 mod scopes;
 mod signature;
@@ -61,6 +62,7 @@ pub use member::{
 #[doc(hidden)]
 pub use namespace_declarator::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use namespace_declarator::respell_namespace_declarator_admissible;
+pub use operator::{DependentOperatorCandidate, DependentOperatorCertificate, certify_dependent_operator};
 use position::Positions;
 use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
@@ -595,6 +597,10 @@ pub enum RequalReason {
     DirectiveSite,
     /// An added using-directive cannot name its intended projected namespace.
     DirectiveNomination,
+    /// The operator's ordinary definition-time lookup gained or lost a candidate.
+    OperatorCandidateSetChanged,
+    /// A definition-time candidate lacks a matching projected directive path.
+    OperatorDirectivePath,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
 }

@@ -1,7 +1,7 @@
 //! Exact-site lookup data for the lexical halves of an in-place namespace split.
 
 use super::super::{Written, is_friend_decl};
-use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
+use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt, SplitDirectiveStep};
 use crate::decl::{DeclFlags, DeclKind, LinkageLang, NamespaceData};
 use crate::decl_order::tu_cmp;
 use crate::exact_map::is_before_in_tu;
@@ -147,6 +147,7 @@ impl NsStart {
 
 #[derive(Clone, Copy)]
 struct Directive {
+    input: usize,
     at: Loc,
     starts_segment: bool,
     target: NsRef,
@@ -985,7 +986,7 @@ impl OpeningSplit {
         lookup: &NamespaceLookupAt<'_, '_>,
         ns: NsRef,
         limit: LookupLimit,
-        out: &mut Vec<NsRef>,
+        mut visit: impl FnMut(NsRef, SplitDirectiveStep),
     ) {
         let view = &lookup.view;
         let ast = view.ast;
@@ -1015,7 +1016,7 @@ impl OpeningSplit {
                     if self.parent(ast, child) == Some(holder)
                         && self.opening_before(lookup, anon, child, limit).is_some()
                     {
-                        out.push(child);
+                        visit(child, SplitDirectiveStep::Written(directive));
                     }
                     continue;
                 }
@@ -1030,25 +1031,30 @@ impl OpeningSplit {
                     continue;
                 }
                 match self.written_target(lookup, directive) {
-                    Ok(target) => out.push(target),
+                    Ok(target) => visit(target, SplitDirectiveStep::Written(directive)),
                     Err(error) => view.refuse(error),
                 }
             }
             if let Some(added) = self.directives.get(&holder) {
-                if let Some(site) = site_opt {
-                    out.extend(
-                        added
-                            .iter()
-                            .take_while(|d| {
-                                d.at == site.at || is_before_in_tu(exact.sm, d.at, site.at)
-                            })
-                            .filter(|d| {
-                                !(d.at == site.at && site.before_boundary && d.starts_segment)
-                            })
-                            .map(|d| d.target),
+                for d in added {
+                    if let Some(site) = site_opt {
+                        if d.at != site.at && !is_before_in_tu(exact.sm, d.at, site.at) {
+                            break;
+                        }
+                        if d.at == site.at && site.before_boundary && d.starts_segment {
+                            continue;
+                        }
+                    }
+                    visit(
+                        d.target,
+                        SplitDirectiveStep::Added {
+                            input: d.input,
+                            at: d.at,
+                            scope: holder,
+                            nominee: d.target,
+                            original_nominee: self.original(d.target),
+                        },
                     );
-                } else {
-                    out.extend(added.iter().map(|d| d.target));
                 }
             }
         }
@@ -1403,6 +1409,16 @@ fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
 }
 
 impl NamespaceLookupAt<'_, '_> {
+    /// The projected lexical namespace that contains a written using-directive.
+    ///
+    /// # Errors
+    /// The view is not a split, or the directive's lexical placement is unknown.
+    pub fn split_directive_scope(&self, directive: DeclId) -> Result<NsRef, NsViewError> {
+        let split = self.split_directive(directive)?;
+        let exact = self.view.exact.as_ref().ok_or(NsViewError::Unanswerable(directive))?;
+        split.decl_scope(self.view.ast, exact.sm, directive)
+    }
+
     /// The namespace that written using-directive `directive` nominates in
     /// this split projection: by its text, or the renamed namespace when the
     /// split renames its nominee and its text no longer finds it (WP-5136).
@@ -1528,12 +1544,12 @@ impl NamespaceLookupAt<'_, '_> {
         sm: &SourceManager,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<(), NsViewError> {
-        let mut ordered: Vec<_> = directives.iter().collect();
-        ordered.sort_by(|a, b| {
+        let mut ordered: Vec<_> = directives.iter().enumerate().collect();
+        ordered.sort_by(|(_, a), (_, b)| {
             tu_cmp(sm, a.at, b.at)
                 .then_with(|| boundary_rank(a.at_boundary).cmp(&boundary_rank(b.at_boundary)))
         });
-        for &directive in ordered {
+        for (input, &directive) in ordered {
             let invalid = || NsViewError::InvalidAddedDirective(directive.at);
             self.view.check_decl(directive.opening)?;
             if !matches!(
@@ -1569,6 +1585,7 @@ impl NamespaceLookupAt<'_, '_> {
             }
             self.split.as_mut().expect("split lookup").directives.entry(scope).or_default().push(
                 Directive {
+                    input,
                     at: directive.at,
                     starts_segment: directive.at_boundary == Some(BoundarySide::StartsSegment),
                     target,
