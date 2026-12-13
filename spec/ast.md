@@ -5232,13 +5232,15 @@ struct ExprNode {        // 20 bytes
      `OverloadScratch`, `TemplState::fold_ellipsis`, and
      `InstState::type_attr_locs`) whenever no persistent AST, `Oven`, `Sema`,
      or opt-in `written_refs` owner retains an expression id above the rollback
-     mark. In debug builds, every successful rollback runs an exhaustive
-     field-destructuring audit (`Sema::assert_no_dangling_expr_ids`, covering
-     `Sema`, `Ast`, `Oven`, `InstState`, `ConceptState`, `OverloadScratch`,
-     `SpecialState`, `ImmState`, `SrcLocCache`, `TemplState`, and
-     `NttpResolveScratch`) asserting that zero `ExprId` entries above the
-     rollback limit survive. When `written_refs` substitution keys are active,
-     `Ast::reachable_exprs` also walks `WrittenRefs::subst_root` slots.
+     mark. In debug builds, an exhaustive field-destructuring audit
+     (`Sema::assert_no_dangling_expr_ids`, covering `Sema`, `Ast`, `Oven`,
+     `InstState`, `ConceptState`, `OverloadScratch`, `SpecialState`,
+     `ImmState`, `SrcLocCache`, `TemplState`, and `NttpResolveScratch`) asserts
+     that zero `ExprId` entries above the rollback limit survive when opted in
+     via `KILN_AUDIT_EXPR_ROLLBACK=1` (or `kiln_sema::ScopedExprRollbackAudit`
+     in tests), keeping default debug-build rollback O(rolled-back exprs). When
+     `written_refs` substitution keys are active, `Ast::reachable_exprs` also
+     walks `WrittenRefs::subst_root` slots.
   3. **Evaluation-only conversions and checks** (non-type template argument
      conversions whose evaluated `ConstValue` is kept in `TemplateArg::Value`,
      P2741 `static_assert` message `.size()`/`.data()` check expressions,

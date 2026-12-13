@@ -297,6 +297,44 @@ pub(crate) struct PendingFriendCmp {
     pub(crate) pairs: Vec<(DeclId, DeclId)>,
 }
 
+/// Reference-counted in-process override enabling the exhaustive debug-build
+/// rollback audit without mutating process environment variables (WP-5207).
+#[cfg(debug_assertions)]
+static FORCE_EXPR_ROLLBACK_AUDIT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(debug_assertions)]
+fn expr_rollback_audit_enabled() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENV.get_or_init(|| {
+        std::env::var_os("KILN_AUDIT_EXPR_ROLLBACK").as_deref() == Some(std::ffi::OsStr::new("1"))
+    }) || FORCE_EXPR_ROLLBACK_AUDIT.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+/// RAII guard enabling the exhaustive debug-build expression-rollback
+/// invariant audit ([`Sema::assert_no_dangling_expr_ids`]) for tests without
+/// mutating process environment variables (WP-5207).
+#[cfg(debug_assertions)]
+#[derive(Debug)]
+pub struct ScopedExprRollbackAudit(());
+
+#[cfg(debug_assertions)]
+impl ScopedExprRollbackAudit {
+    /// Enables the rollback audit until this guard is dropped.
+    #[must_use]
+    pub fn enter() -> Self {
+        FORCE_EXPR_ROLLBACK_AUDIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(())
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Drop for ScopedExprRollbackAudit {
+    fn drop(&mut self) {
+        FORCE_EXPR_ROLLBACK_AUDIT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 /// Snapshot of AST, Oven, and Sema expression-owning state for guarded
 /// rollback of scratch expressions ([`Sema::try_rollback_exprs`]; WP-5207).
 #[derive(Clone, Copy, Debug)]
@@ -2958,7 +2996,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }
         }
         #[cfg(debug_assertions)]
-        self.assert_no_dangling_expr_ids(limit);
+        if expr_rollback_audit_enabled() {
+            self.assert_no_dangling_expr_ids(limit);
+        }
         true
     }
 

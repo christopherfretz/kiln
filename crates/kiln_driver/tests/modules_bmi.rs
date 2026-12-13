@@ -2338,9 +2338,10 @@ fn constrained_partial_spec_and_requires_var_bmi_image_census() {
     )
     .unwrap();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        let o = kiln(
-            &d,
-            &[
+        let out = Command::new(kilnpp())
+            .env("KILN_AUDIT_EXPR_ROLLBACK", "1")
+            .args([
+                "-std=c++20",
                 "-v",
                 compat,
                 "-fkiln-bmi-image",
@@ -2349,8 +2350,14 @@ fn constrained_partial_spec_and_requires_var_bmi_image_census() {
                 "m5.cppm",
                 "-o",
                 "m5.pcm",
-            ],
-        );
+            ])
+            .current_dir(&d)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(!stderr.contains("panicked"), "{compat}: panicked:\n{stderr}");
+        let o = Out { code: out.status.code().unwrap_or(-1), stderr };
         assert_eq!(o.code, 0, "{compat}: {}", o.stderr);
         assert!(
             o.stderr.contains("image census for 'm': 11 top-level declarations, 11 carried, 0 not"),

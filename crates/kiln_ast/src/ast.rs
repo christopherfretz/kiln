@@ -321,8 +321,6 @@ impl Ast {
                 self.eval_rejected_gen = self.eval_rejected_gen.wrapping_add(1);
             }
         }
-        #[cfg(debug_assertions)]
-        self.assert_no_dangling_expr_ids(mark.expr_limit());
         Some(range)
     }
 

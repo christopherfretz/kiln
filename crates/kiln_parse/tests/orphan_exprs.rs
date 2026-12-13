@@ -1184,6 +1184,8 @@ const CONSTRAINED_REDECL_AND_SAT_ORPHAN_CASES: &[(&str, &str, usize)] = &[
 
 #[test]
 fn constrained_friend_and_member_templates_have_zero_constraint_orphans() {
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
     for std in [Std::Cxx20, Std::Cxx26] {
         for compat in [19, 22] {
             for &(label, src, expected_callsite) in CONSTRAINED_REDECL_AND_SAT_ORPHAN_CASES {
@@ -1225,6 +1227,8 @@ fn constrained_friend_and_member_templates_have_zero_constraint_orphans() {
 /// selects the constrained vs unconstrained specialization accurately).
 #[test]
 fn constraint_expr_rollback_preserves_oven_eval_and_overload_selection() {
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
     let src = "template <class X> concept C = sizeof(X) > 1;
                template <class T> struct A {
                  template <C U> constexpr int f(U) const;
@@ -1272,6 +1276,9 @@ fn constraint_expr_rollback_preserves_oven_eval_and_overload_selection() {
 fn constraint_expr_rollback_evicts_expr_sat_and_leaves_no_dangling_ids() {
     use kiln_parse::parse_preprocessed_retained;
     use kiln_pp::{ClangFeatures, ModuleOptions, PpOptions, Preprocessor};
+
+    #[cfg(debug_assertions)]
+    let _audit = kiln_sema::ScopedExprRollbackAudit::enter();
 
     let m5 = "export module m;
 export template <class X> concept C = sizeof(X) > 1;
