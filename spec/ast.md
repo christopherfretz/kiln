@@ -3199,16 +3199,48 @@ independently (WP-4671).
 
 `respell_namespace_declarator_admissible(&session, terminal, replaced,
 target, form)` checks a kept qualified namespace function or variable
-declarator under the supplied view (WP-4694). For a kept non-friend,
-non-specialization, non-`extern "C"` namespace function or function-template
-declarator, both `respell_admissible` and
+declarator under the supplied view (WP-4694). In an in-place split session
+(`with_split_segments` / `with_retained_openings`), for a kept namespace-scope
+function or function-template declarative reference (`RefRole::Redecl`,
+`RefRole::SpecTarget`, or qualified `friend` function `RefRole::Elaborated`),
+`respell_admissible`, `respell_admissible_projected`, and (for
+`RefRole::Redecl`) `respell_namespace_declarator_admissible` certify when the
+edited found set retains the declarator's own directly-found canonical function
+or primary function-template entity, drops only distinct sibling
+namespace-scope functions or function templates divided across retained and
+moved sides, and gains no candidates outside the original lookup set
+(`[dcl.meaning.general]/2`, `[namespace.memdef]/2`, `[temp.expl.spec]`,
+`[class.friend]`; WP-5205); same-signature redeclarations split across sides
+(`SplitRedeclaration`), dropped entries of the declarator's own entity, dropped
+non-function entries, and any newly-gained candidate continue to refuse with
+`QualifierUnstable`, and `RequalSession::projected_ref_owner` likewise ignores
+distinct sibling namespace-scope function routes on those declarative function
+rows while keeping split-overload refusal on calls (`RefRole::Expr`) and
+`using`-declarations (`RefRole::UsingDecl`). In a split session, lookup for an
+out-of-line declaration whose semantic namespace is affected by the split
+(including its parameters, default arguments, trailing return, initializers,
+body, and nested local/class/lambda scopes) starts from the declaration's
+projected owner namespace rather than its written namespace
+(`[basic.lookup.unqual]`, `[namespace.memdef]/2`; WP-5205), failing closed when
+the owner is split or cannot be uniquely projected. Moreover, certifying a
+moving out-of-line qualified declarator whose projected owner is a renamed
+namespace (`NsRef::New(_)`) across `respell_admissible`,
+`respell_admissible_projected`, `respell_namespace_declarator_admissible`, or
+`respell_member_declarator_admissible` additionally checks every interior
+unqualified (or unrooted relative-qualified leader) written reference after its
+declarator-id (`WrittenRefCoverage::rows_covering`), refusing when any such
+reference does not certify identically as-written from the projected owner or
+lacks usable evidence so respelling the declarator can never silently rebind an
+interior name (`[basic.lookup.unqual]`, `[over.match]`). In a non-split counterfactual, for
+a kept non-friend, non-specialization, non-`extern "C"` namespace function or
+function-template `RefRole::Redecl` declarator, both `respell_admissible` and
 `respell_namespace_declarator_admissible` certify when the edited found set
 retains every original entry and differs only by directly-added non-`extern "C"`
 functions whose stable parameter-type-list differs (or, for a non-template
 declarator, directly-added function templates), since none of those can match
 the declarator (`[dcl.meaning.general]`, `[over.load]`, `[temp.fct]`;
 WP-4726); non-declarator sites (such as calls) still require the exact found
-set. It uses the same
+set (subject to WP-5199 for unqualified direct call callees). It uses the same
 `MemberDeclaratorForm` and edit record. The requested forms are
 independent. Unrooted lookup begins at the exact original lexical
 site, with the normal shadowing and ambiguity checks. A parenthesized
@@ -3962,7 +3994,34 @@ unanswerable (for example, due to a block-scope `using`-directive,
 `[namespace.udir]`), a direct call callee falls back to the recorded
 selected-overload keys so any extra post-edit candidate fails closed
 with `QualifierUnstable`, while a non-callee use fails closed with
-`NoEvidence`. For a qualified redeclaration, specialization,
+`NoEvidence`. Symmetrically, for a non-dependent qualified non-member
+function or function-template expression (`RefRole::Expr`,
+`how == RefLookup::Qualified`), qualified function or function-template
+declarator (`RefRole::Redecl`, `RefRole::SpecTarget`, `[dcl.meaning]/1`), or
+qualified friend function or function template (`RefRole::Elaborated` on a
+`Friend` declaration, `[class.friend]/11`) with complete, unambiguous
+`RouteKind::Qualified` routes (§18.16.4), the recorded routes already list
+every candidate `before` found by qualified lookup; when an `Expr` reference is
+directly the callee (postfix-expression) of a non-UDL `CallExpr` (peeling only
+`ParenExpr` and `ImplicitCastExpr(FunctionToPointerDecay)`), or when a
+declarator or friend's routes are all functions or function templates, and at
+least one route is selected (`WrittenRefs::route_selected`), `selected` is the
+set of canonical entity keys of the selected route(s), and any edited lookup
+set satisfying `selected ⊆ after ⊆ before` certifies (`[over.match.best]`,
+`[dcl.meaning]/1`, `[class.friend]/11`, WP-5202; `Redecl` also retains WP-4726
+added-overload admission when `selected ⊆ after`), while non-callee uses
+(`&ns::f`, function/template arguments, initializers), `using`-declarations
+(`[namespace.udecl]/1`), dependent qualified calls (`closed_qualified_call`),
+split redeclarations, gained candidates on calls/friends/specializations,
+`UsingShadow` bypasses, scattered default-argument scopes, ADL-activating
+unqualifications, and mangled signature positions all stay refused. Namespace
+`RefRole::Nns` prefix rows qualifying a non-directive, non-alias,
+non-destructor member answer consistently with their first non-namespace member
+step (`written_member_after_ns`): in split sessions (and for qualified
+selected-route references in counterfactual sessions), prefix rows delegate to
+the member step so both `projected_ref_owner` and `respell_admissible` /
+`respell_admissible_projected` certify or refuse identically to the terminal.
+For a qualified redeclaration, specialization,
 friend function or class-template friend, the named namespace must
 contain the entity in its own declarations or its inline namespace
 set. A using-directive can make a name visible without making it
@@ -4629,9 +4688,17 @@ belong to the session that assigned them.
 
 `RequalSession::projected_ref_owner(&self, row)` resolves written reference
 `row` to its target entity (and, when `RouteState::Complete`, every recorded
-candidate route, as well as the declared `Using`/`UsingEnum` on a `UsingDecl`
-row) and delegates to `projected_owner`. `respell_admissible_projected(&session,
-row, replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
+candidate route — or, for a non-dependent qualified direct call callee
+`RefRole::Expr`, qualified function/function-template declarator (`Redecl`,
+`SpecTarget`), or qualified friend function (`Elaborated`) with complete
+unambiguous `RouteKind::Qualified` routes and at least one selected route, only
+the selected route(s) via `WrittenRefs::route_selected`; in opening-split
+sessions or when qualifying a selected-route reference, namespace
+`RefRole::Nns` prefix rows qualifying a non-directive, non-alias,
+non-destructor member delegate to their first non-namespace member step,
+WP-5202 — as well as the declared `Using`/`UsingEnum` on a `UsingDecl` row) and
+delegates to `projected_owner`. `respell_admissible_projected(&session, row,
+replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
 `respell_admissible` with that projected target directly so clients never need
 to construct or guess `NsRef::New` indices.
 
@@ -4651,8 +4718,9 @@ Ownership projection fails closed:
   of the same namespace, explicit/partial template specializations or explicit
   instantiations stranded on the opposite side, `extern "C"` redeclarations in
   distinct namespaces, split namespaces, partial `NsCounterfactual` moves, or
-  written references whose overload candidate set spans multiple projected
-  namespaces — refuse with `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
+  non-callee, `UsingDecl`, or dependent written references whose overload
+  candidate set spans multiple projected namespaces — refuse with
+  `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
 - `UsingShadow` and `UsingEnum` follow their underlying target entity, and
   `Using` checks every introduced shadow's target (never returning the
   using-declaration's own namespace when the underlying entity moved elsewhere,
@@ -12068,6 +12136,55 @@ Unsupported identities, including block-scope entities, unnamed types,
 translation-unit-local entities without a cross-parse name, and unsupported
 dependent expressions, return `None`. The client can handle those cases with
 its own correspondence evidence.
+
+**Selective namespace correspondence (WP-5220).**
+`DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
+prepares a partial move on the pre-edit parse. The paths have the same
+meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
+Selecting a namespace moves its entire subtree. Selecting a declaration
+selects its canonical entity, including all redeclarations, nested
+members, and specializations. A friend defined in a moved class follows
+the class's placement through its entity anchor (§4.4, [temp.friend]).
+A partial or other specialization listed as retained keeps its
+pre-edit placement, as do its members and the instances of a retained
+partial specialization ([temp.spec]). Selecting a specialization to move
+also requires its primary or originating partial specialization to move.
+
+The prefix substitution applies at the selected entity's namespace
+ownership edge. Entities independently encoded in types, signatures,
+template arguments and constraints use their own selection. A moved
+function taking a retained class by value still names the retained class
+in its key ([temp.over.link]). A successfully prepared plan that selects
+the source namespace without exceptions gives the same `declaration_key`
+as `decl_identity_key` under the namespace-wide rule when both produce
+a key. Exhausting the placement walk's depth limit gives `Unkeyable`
+when encoding an entity or when preparation needs its placement.
+`entity_key` follows the introductions described below.
+
+`entity_key(d)` follows using-shadows, a using-declaration with one target,
+and namespace aliases to their targets. A typedef or type alias denoting
+a named class or enumeration also keys that target. An alias template
+must denote one such declaration independently of its template parameters
+to have a target key. `declaration_key(d)` preserves a recorded
+introducer as a separate declaration identity. The introducer's
+own placement and the entities encoded within its route each follow
+their selection. `definition_candidates_after_move(plan, id)` uses
+the target key for `decl_key` and the introduction key for `found_key`.
+
+Plan construction checks the pre-edit destination paths and names,
+including candidates found through inline namespaces and using-directives.
+It also checks directly recorded declarations hidden from qualified lookup,
+including hidden friends and declarations invisible under module lookup.
+Overload correspondence uses the selectively encoded signature, including
+the actual parameter types, template head and return type where overload
+identity uses them, and associated constraints ([basic.scope.scope],
+[temp.over.link]). Exception specifications and calling convention do
+not distinguish namespace-level overloads. An existing different
+overload at the destination can keep its distinct identity. An occupied
+identity or ambiguous destination returns a typed error. Missing
+identity evidence is `Unkeyable`. This correspondence compares recorded
+identities across parses. The client still checks the edited program's
+lookup and its other edit obligations.
 
 ### 18.13 Operator uses and user-defined literals (WP-2820)
 
