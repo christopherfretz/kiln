@@ -4096,20 +4096,35 @@ spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
 uses tag lookup ([dcl.type.elab]).
 
 The ordinary insertion and replacement queries and the declarator form queries
-use this projected lookup for a retained declaration. When `respell_admissible`
-is called on a namespace `RefRole::Nns` prefix row of a qualified name under a
-split session (`with_retained_openings` / `with_split_segments`), it also
-verifies the first non-namespace member component (or terminal) in that
-qualified name (`[basic.lookup.qual]`, `[namespace.memdef]/2`) so a retained
-namespace prefix cannot certify a spelling whose qualified member moved to the
-renamed side (WP-4653). Unrooted and rooted
+use this projected lookup for both retained and moved declarations (WP-5177).
+When `respell_admissible` is called on a namespace `RefRole::Nns` prefix row of
+a qualified name under a split session (`with_retained_openings` /
+`with_split_segments`), it also verifies the first non-namespace member
+component (or terminal) in that qualified name (`[basic.lookup.qual]`,
+`[namespace.memdef]/2`) so a retained namespace prefix cannot certify a spelling
+whose qualified member moved to the renamed side (WP-4653). Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
-namespace must still enclose the declarator's owner, and an earlier owning
-declaration must remain in the retained namespace ([namespace.memdef]/2,
-[dcl.meaning]). A root-qualified spelling can avoid ambiguity induced by a
-using-directive and still require a parenthesized declarator-id or trailing
-return to separate it from a leading type. Trailing return certification also
-compares the return-type lookup after re-entering the projected owner. Macro,
+namespace must enclose the declarator's projected owner (`Real` or `New`), and
+an earlier owning declaration must precede the site in that owner (or its inline
+set when allowed by the declarative form; `[namespace.memdef]/2`,
+`[dcl.meaning]`, `[temp.expl.spec]`, `[temp.explicit]`). Out-of-class member
+definitions (member functions, static data members, nested class definitions),
+explicit and partial template specializations, explicit instantiations, and
+out-of-line function, variable, and tag definitions certify for entities whose
+declarations move to the new namespace (`NsRef::New`) in both the general
+queries (`respell_admissible`, `respell_admissible_projected`) and the dedicated
+declarator queries (`respell_member_declarator_admissible`,
+`respell_namespace_declarator_admissible`), including partial-prefix
+replacements with a retained suffix targeting `NsRef::New`
+(`NamespaceLookupAt::lookup_namespace_at`). Non-moving entities refuse any
+attempt to certify a moved owner, and any entity whose declarations, unqualified
+friends, block-scope `extern`s, specializations, partial specializations, or
+explicit instantiations are split across `Real` and `New` refuses with
+`QualifierUnstable` (`NsViewError::SplitRedeclaration`). A root-qualified
+spelling can avoid ambiguity induced by a using-directive and still require a
+parenthesized declarator-id or trailing return to separate it from a leading
+type. Trailing return certification also compares the return-type lookup after
+re-entering the projected owner (including `NsRef::New`). Macro,
 source-boundary and declarator-shape refusals still apply. An affected lookup
 or ownership that cannot be proved from exact evidence refuses certification.
 The caller checks other names in the declaration and body, the remaining edits
@@ -4172,9 +4187,16 @@ side to match `P`'s active side at `C`'s exit.
 
 The no-straddle rule applies to leaf/text-owning declarations and unsegmented
 nested namespace openings (segmented nested openings may straddle their parent's
-tiling). Any non-namespace declaration or unsegmented nested opening whose
-`decl_extent.full` straddles a boundary, lacks an extent, or cannot be ordered
-against the opening's boundaries is refused. Every boundary is also refused if
+tiling). Instantiated declarations that write no source text of their own —
+instantiated members of class template specializations without written extents
+and backing specializations behind a separate written explicit-instantiation
+directive (`is_split_instantiation_backing`, WP-5177) — are skipped by the
+straddle scan and template-specialization ownership checks. Both the straddle
+scan and `OpeningSplit::decl_scope` share `split_decl_file_spans` so every
+recorded extent row of a declaration is ordered and checked consistently against
+the opening's cut boundaries. Any other non-namespace declaration or unsegmented
+nested opening whose `decl_extent.full` straddles a boundary, lacks an extent,
+or cannot be ordered against the opening's boundaries is refused. Every boundary is also refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
 linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
 `export { ... }` block (including namespaces lexically nested under one, naming
@@ -4414,6 +4436,9 @@ Ownership projection fails closed:
   `extern` declarations with no ordinary namespace declaration, and entities
   removed from all namespaces without re-addition) refuse with
   `NotNamespaceMember` (`Ok(None)` in `NamespaceLookupAt::projected_owner`).
+  Expression uses (`RefRole::Expr`) of local variables, structured bindings, and
+  parameters refuse with `NotNamespaceMember` in `requal_admissible` and
+  `respell_admissible` as well, matching `projected_ref_owner` (WP-5177).
 - Entities whose declarations project to more than one namespace — including
   redeclarations split across moved and retained openings or wrap segments,
   unqualified friend or block-scope `extern` declarations on the opposite side
@@ -16163,21 +16188,46 @@ special-member, type-trait, and partial-specialization match attempts:
     its **operator place** (`new` keyword's `Written`/`Spec` operator row —
     allocation/deallocation lookup and placement argument conversions) from its
     **type place** (`PatternNode::ExprType` / `Written` / `SpecEntry` of the
-    allocated type — constructor selection and placeholder CTAD), in every
+    allocated type, upgraded to an on-demand `TokenLessRole::SelectedCtor` row
+    recording the selected constructor when `-fkiln-written-ref-keys` is enabled
+    and an attempt occurs at a valid constructor selection; WP-5013), in every
     syntactic position (including `return new T(x);` in a template). `delete`
     has only its operator place.
   - *Other compiler-initiated selections* (range-for hooks, structured-binding
     hooks, and coroutine hooks): `TokenLess(TokenLessId)` of that hook's row
     (§18.15).
   - *Direct-initialization, direct-list-initialization, default/value
-    initialization, explicit/functional casts, `sizeof(T)`, mem-initializers,
-    and implicit special-member subobject operations:* the exact
-    `Written(WrittenRefId)` in non-template code (or inside a non-template
-    class's synthesized special member) of the constructed type specifier, cast
-    target type, `sizeof` operand type, mem-initializer target, field type, or
-    base specifier at that site. Inside template instantiations, these
-    constructs link to `SpecEntry { spec, entry }` (or `Spec(SpecRefId)` when a
-    per-specialization row exists).
+    initialization, explicit/functional casts, same-class variable
+    copy-initialization, `catch (T e)`, and mem-initializers (WP-5013):* when
+    `-fkiln-written-ref-keys` is enabled, a selection attempt (`Deduction` or
+    `PartialMatch`; non-attempt keys alone never trigger an on-demand row)
+    occurs during constructor
+    selection in a `Unit` or `Entity` home (with no outer local attempt sink
+    such as a `KeyScope`, `ConvertingCtor`, `ConditionalArm`, or on-demand site
+    collector), a valid `CXXConstructor` is selected (`Selected::Found` building
+    a non-error `CXXConstructExpr` / `CXXTemporaryObjectExpr`), and a
+    `SiteKind::TypeHead` declared performer is open whose place does not already
+    record a selection, an on-demand `TokenLessRole::SelectedCtor`
+    (`selected-ctor`) row is recorded at that performer's head location (`loc =
+    head`, `cause = Expr(ctor_expr)`, `entity = Some(ctor)`, `found` =
+    constructor template when specialized, `how = Member`, `spec` = current
+    specialization) and the constructor-selection attempts link to that
+    `TokenLess` place. Because `entity` is `Some(ctor)`,
+    `place_records_selection` returns `true` and the linked attempt keys are
+    proving. Sites that share one `head` location for distinct constructors
+    (such as a pack-expanded base initializer `Base<Ts>(args)...`) keep distinct
+    `SelectedCtor` rows keyed by `(spec, loc, role, entity)`. Whenever no valid
+    constructor is selected (`Missing` — including C++20 P0960 parenthesized
+    aggregate fallback — `Ambiguous`, `Deleted`, error expression, or a
+    `__is_constructible` trait probe), or no placed `TypeHead` performer is
+    open, or token-less recording is suppressed (inside synthesized implicit
+    special members), no `SelectedCtor` row is emitted and attempts fail closed
+    to the enclosing `Written(WrittenRefId)`, `SpecEntry { spec, entry }`, or
+    `Unswept*` performer (deriving `UnrecordedSelection` when no proving place
+    is linked). Non-constructor `sizeof(T)`, `TypeHead` completions, and
+    implicit special-member subobject operations continue to link to
+    `Written(WrittenRefId)` or `SpecEntry { spec, entry }` (or `Spec(SpecRefId)`
+    when a per-specialization row exists).
   - *Class and variable template partial-specialization selection
     (`PartialMatch`):* the exact completing or selecting site where partial
     specialization matching or cached reuse of the completed specialization
@@ -16217,7 +16267,7 @@ special-member, type-trait, and partial-specialization match attempts:
      reason, since it is a replayed pattern node no site gave a performer; outside
      a substitution the same attempt is still `Unplaced` and fails verification.
      A token-less conversion row (`converting-ctor`, `conversion-function`,
-     `builtin-conversion` or `conditional-arm`) built while substituting an
+     `builtin-conversion`, `conditional-arm`, or `selected-ctor`) built while substituting an
      alias template, a default template argument or a constraint whose
      delegation opened no key scope (such as a `?:` arm or condition, a
      constructor argument, an explicit cast, the built-in `?:` candidates of
@@ -16539,7 +16589,9 @@ special-member, type-trait, and partial-specialization match attempts:
   a `specs()` row and `2` a token-less row, strictly sorted, keys strictly
   sorted image key indices). A maker left out of the image, or one that
   does not import, gives the row its `unkeyed` mark. `place_incomplete` adds
-  tag `9` (`ParentOmitted`).
+  tag `9` (`ParentOmitted`). Since WP-5013 (PCH `FORMAT_VERSION = 327`,
+  `IMAGE_VERSION = 207`), `TokenLessRole::SelectedCtor` (tag `36`) is carried
+  for on-demand selected-constructor rows.
 
 #### 18.14.13 Spellings (WP-5118)
 
@@ -17037,6 +17089,7 @@ can query `Ast::token_less_for(cause)` directly:
 | `TypeQuery` (`type-query`) | `None` | an expression-operand `sizeof(e)`, `alignof(e)`, `__alignof(e)`, `__datasizeof(e)`, `typeid(e)`, or a type-query / type-trait operand without a written type ref (such as `decltype(...)`) has no written type ref of its own; `loc` is the operator/trait keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `ThrowInit` (`throw-init`) | `None` | a `throw e;` exception-object copy-initialization, completion, or destructor check has no written type ref of its own; `loc` is the `throw` keyword; emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
 | `NewInit` (`new-init`) | `None` | a placeholder or type-less `new` (`new auto(e)`, `new decltype(auto)(e)`, `new C auto(e)`, `new decltype(...)(...)`) has no written type ref of its own; `loc` is the allocated type specifier (`auto`/`decltype`); emitted on demand when `-fkiln-written-ref-keys` is enabled and an attempt occurs | `None` (`None`) |
+| `SelectedCtor` (`selected-ctor`) | `Expr` (`CXXConstructExpr` or `CXXTemporaryObjectExpr`) | records the constructor selected at a direct-initialization, direct-list-initialization, mem-initializer, default/value-initialization, explicit/functional cast, `new T(...)`, `catch (T e)`, or same-class variable copy-initialization site whose `TypeHead` performer (`Written` or `SpecEntry`) does not itself record a selected function; `loc` is the construct's head token; emitted on demand **only** when `-fkiln-written-ref-keys` is enabled, a valid constructor is selected, and at least one selection attempt occurs (zero rows in keys-off mode, for attempt-free sites, or when no constructor is selected; WP-5013) | selected `CXXConstructor` (`found` = ctor template when specialized, `Member`) |
 
 No other implicit call has a row: a copy or move constructor that
 initializes an object from one of its own class (or a derived one; a
