@@ -7,27 +7,12 @@
 //! numbering `DeclArena::bases` iterates in.
 
 use kiln_ast::decl::{DeclFlags, DefinitionBits};
+pub use kiln_ast::lookup::BasePath;
 use kiln_ast::{DeclId, ListId, QualType};
 use kiln_source::Loc;
 use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
-
-/// One way from a derived class to a base class subobject.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub struct BasePath {
-    /// The base-specifier indices walked, derived first.
-    pub specs: Vec<u32>,
-    /// The classes visited after the derived class, ending with the base.
-    pub classes: Vec<DeclId>,
-    /// The base-specifier types as written, parallel to `classes`.
-    pub written: Vec<QualType>,
-    /// The last class reached through a `virtual` base-specifier, if any.
-    pub last_virtual: Option<DeclId>,
-    /// The first class reached through a `virtual` base-specifier, if
-    /// any (clang's "detected virtual" base, named in diagnostics).
-    pub first_virtual: Option<DeclId>,
-}
 
 /// What a search for a base class found.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -128,13 +113,7 @@ fn walk(
 /// The subobject a path designates: paths through the same virtual base
 /// share their prefix up to it.
 pub(crate) fn subobject_key(s: &Sema<'_, '_>, p: &BasePath) -> (Option<DeclId>, Vec<u32>) {
-    match p.last_virtual {
-        Some(v) => {
-            let at = p.classes.iter().rposition(|&c| same_class(s, c, v)).unwrap_or(0);
-            (Some(s.ast.first(v)), p.specs[at + 1..].to_vec())
-        }
-        None => (None, p.specs.clone()),
-    }
+    p.subobject_key(&s.ast)
 }
 
 /// Searches for `base` among the (direct and indirect) bases of
