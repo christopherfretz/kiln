@@ -282,3 +282,72 @@ fn an_added_nomination_cannot_rely_on_a_dangling_written_directive() {
         );
     }
 }
+
+#[test]
+fn an_early_guard_establishes_the_target_of_an_omitted_inline_reopening() {
+    const SRC: &str = "
+      namespace legacy { inline namespace v1 {} }
+      namespace legacy { inline namespace v1 { namespace sys {} } }
+      namespace legacy { namespace sys { int moving() { return 7; } } }
+      int main() { return legacy::v1::sys::moving() != 7; }
+    ";
+    const MOVED: &str = "namespace legacy { namespace sys";
+    const GUARD: &str =
+        "namespace acme { namespace v1 { namespace sys {} } }\nusing namespace ::acme::v1::sys;\n";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.symbols().intern("legacy");
+            let acme = ast.symbols().intern("acme");
+            let path = [acme, ast.symbols().intern("v1"), ast.symbols().intern("sys")];
+            let openings: Vec<_> = ast
+                .namespace_defs()
+                .filter(|d| {
+                    d.parent == ast.tu && ast.decls.get(d.decl).name().as_ident() == Some(legacy)
+                })
+                .map(|d| d.decl)
+                .collect();
+            let [inline_parent, _, reopening] = openings.try_into().unwrap();
+            let selected = [inline_parent, reopening];
+            let guard = AddedUsingDirective {
+                at: at(fe, SRC, MOVED),
+                written: &path,
+                rooted: true,
+                target: &path,
+                guard: true,
+                at_boundary: None,
+            };
+            let session = |added: &[AddedUsingDirective<'_>]| {
+                RequalSession::with_retained_openings(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &selected,
+                    acme,
+                    added,
+                )
+            };
+            assert!(session(&[]).is_err());
+            assert!(
+                session(&[AddedUsingDirective { at: at(fe, SRC, "int main"), ..guard }]).is_err()
+            );
+            assert!(session(&[guard]).unwrap().added_directive_nomination(0).is_ok());
+        });
+
+        let edited = SRC
+            .replace(
+                "namespace legacy { inline namespace v1 {} }",
+                "namespace acme { inline namespace v1 {} }",
+            )
+            .replace(MOVED, "namespace acme { namespace sys")
+            .replace("return legacy::v1::sys", "return acme::v1::sys");
+        let early = edited.replace(
+            "namespace acme { namespace sys",
+            &format!("{GUARD}namespace acme {{ namespace sys"),
+        );
+        clang(&sources, compat, &early, None);
+        let late = edited.replace("int main()", &format!("{GUARD}int main()"));
+        clang(&sources, compat, &late, Some("no member named 'moving'"));
+    }
+}

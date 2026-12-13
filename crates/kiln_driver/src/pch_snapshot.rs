@@ -3225,23 +3225,109 @@ int g = a + b;
         );
         assert_eq!(prod_rc, 0, "{}", prod_err.text());
 
-        let restored = restore_pch_body_tokens(&pch_s, &use_s, &cases);
+        let restored = with_restored_pch(&pch_s, &use_s, &[], |sm, interner, _, record| {
+            query_body_tokens(sm, interner, record, &cases)
+        });
         assert_eq!(restored, live);
         let _ = std::fs::remove_dir_all(&d);
     }
 
-    fn restore_pch_body_tokens(
+    #[test]
+    fn split_namespace_prefix_refuses_after_native_pch_restore() {
+        use kiln_ast::decl::DeclKind;
+        use kiln_ast::ns_lookup::{NamespaceLookupAt, NsViewError, SplitSegment, SplitSide};
+
+        use super::Capture;
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5219-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (header, pch, source) = (d.join("prefix.h"), d.join("prefix.pch"), d.join("use.cpp"));
+        std::fs::write(&header, "namespace legacy { inline namespace v1 { namespace sys {} } }\n")
+            .unwrap();
+        std::fs::write(&source, "using namespace legacy;\nnamespace legacy { namespace sys {} }\n")
+            .unwrap();
+        let (header, pch, source) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let flags =
+                [compat, "-fkiln-decl-extents", "-fkiln-written-refs", "-fkiln-pch-snapshot"];
+            let prod_err = Capture::default();
+            let prod_rc = crate::run_as(
+                "kiln++",
+                &[
+                    &["-std=c++20", "-fkiln-pp-record"][..],
+                    &flags,
+                    &["-x", "c++-header", header, "-o", pch],
+                ]
+                .concat()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+                crate::Io {
+                    stdout: Box::new(Capture::default()),
+                    stderr: crate::SharedWriter::new(prod_err.clone()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(prod_rc, 0, "{}", prod_err.text());
+            with_restored_pch(pch, source, &flags, |sm, _, ast, _| {
+                let roots: Vec<_> = ast.namespace_defs().filter(|d| d.parent == ast.tu).collect();
+                let [first, late] = roots.as_slice() else { panic!("{roots:?}") };
+                assert!(sm.is_snapshot_prefix_loc(first.namespace_kw));
+                assert!(!sm.is_snapshot_prefix_loc(late.namespace_kw));
+                let directive = ast
+                    .decls
+                    .ids()
+                    .find(|&d| ast.decls.get(d).kind() == DeclKind::UsingDirective)
+                    .unwrap();
+                let site = ast.decl_extent(directive).unwrap().name.lo;
+                let moved = SplitSegment {
+                    opening: late.decl,
+                    start: None,
+                    end: None,
+                    side: SplitSide::Moved,
+                };
+                let names = ast.symbols();
+                let result = NamespaceLookupAt::lookup_split_namespace_at(
+                    ast,
+                    sm,
+                    &[moved],
+                    names.intern("acme"),
+                    &[],
+                    (site, directive),
+                    (&[names.intern("legacy")], false),
+                );
+                assert!(matches!(result, Err(NsViewError::Unanswerable(_))), "{result:?}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn with_restored_pch<R>(
         pch_s: &str,
         use_s: &str,
-        cases: &[(&str, u32, u32, &str)],
-    ) -> Vec<(bool, u32, u32, u32, u32)> {
+        flags: &[&str],
+        inspect: impl FnOnce(
+            &SourceManager,
+            &kiln_lex::Interner,
+            &kiln_ast::Ast,
+            &kiln_pp::PpRecord,
+        ) -> R,
+    ) -> R {
         use super::{Capture, open};
         use crate::SharedWriter;
 
         let args = crate::args::Args::parse_as(
             "kiln++",
-            &["-std=c++20", "-fkiln-pp-record", "-fsyntax-only", "-include-pch", pch_s, use_s]
-                .map(String::from),
+            &[
+                &["-std=c++20", "-fkiln-pp-record"][..],
+                flags,
+                &["-fsyntax-only", "-include-pch", pch_s, use_s],
+            ]
+            .concat()
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>(),
         );
         let drv_sm = SourceManager::new();
         let diag_opts = crate::diag_options(&args);
@@ -3282,9 +3368,9 @@ int g = a + b;
                 sjob.parse_options()
             })
             .expect("restore_front");
-        let (_tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
+        let (tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
         assert_eq!(engine.error_count(), 0, "{}", err_cap.text());
-        query_body_tokens(&sm, &interner, pp.record().expect("recording"), cases)
+        inspect(&sm, &interner, &tu.ast, pp.record().expect("recording"))
     }
 
     /// WP-5218: a diagnostic note referencing a declaration restored from a
