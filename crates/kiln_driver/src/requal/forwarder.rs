@@ -558,8 +558,16 @@ impl Admission<'_, '_, '_> {
                 }
                 _ => continue,
             };
-            if !brought.iter().any(|&(decl, _)| entity(decl) == entity(target))
-                || self.friend_scope(friend)? != Some(self.scope)
+            let Some(&(primary, _)) =
+                brought.iter().find(|&&(decl, _)| entity(decl) == entity(target))
+            else {
+                continue;
+            };
+            let Some(scope) = self.friend_scope(friend)? else { continue };
+            if scope != self.scope
+                && (binding.rule != FriendBindingRule::Ordinary
+                    || !self.lookup.namespace_encloses(self.scope, scope).map_err(lookup_error)?
+                    || self.friend_keeps_closer_primary(friend, scope, primary)?)
             {
                 continue;
             }
@@ -574,6 +582,46 @@ impl Admission<'_, '_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn friend_keeps_closer_primary(
+        &self,
+        friend: DeclId,
+        mut scope: NsRef,
+        primary: DeclId,
+    ) -> Result<bool, Failure> {
+        let Some(owner) = self.lookup.namespace_of_declaration(primary).map_err(lookup_error)?
+        else {
+            return Ok(false);
+        };
+        // An exact binding can survive if the edit places its primary directly
+        // in a nearer namespace whose own set hides the receiving namespace.
+        while scope != self.scope {
+            if self.in_inline_set(scope, owner)? {
+                let ast = self.session.ast;
+                let at = self.session.sm.expansion_loc(ast.decls.get(friend).loc());
+                let result = self
+                    .lookup
+                    .lookup(at, friend, &[], false, self.name, LookupKind::Ordinary)
+                    .map_err(lookup_error)?;
+                let key = ast.entity_key(primary);
+                return Ok(result.is_some_and(|result| {
+                    result.found.is_found()
+                        && result.found.entries().iter().any(|entry| {
+                            ast.entity_key(entry.decl) == key
+                                && ast.shadow_using(entry.found).is_none()
+                        })
+                        && !result.forwarded.iter().any(|mark| ast.entity_key(mark.decl) == key)
+                }));
+            }
+            scope = self
+                .lookup
+                .projected_namespace(scope)
+                .map_err(lookup_error)?
+                .parent
+                .ok_or_else(|| lookup_error(NsViewError::Unanswerable(friend)))?;
+        }
+        Ok(false)
     }
 
     fn friend_scope(&self, friend: DeclId) -> Result<Option<NsRef>, Failure> {

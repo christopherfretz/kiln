@@ -1366,6 +1366,83 @@ fn driver_forwarder_preserves_unrelated_friend_bindings() {
 }
 
 #[test]
+fn driver_forwarder_checks_unqualified_friend_template_ids_in_descendant_namespaces() {
+    use kiln_driver::ForwarderReason::Conflict;
+    const ERROR: &str = "no function template matches function template specialization";
+    for (body, written) in [
+        ("struct C { friend int t<>(int); };", Some("t<>(int);")),
+        ("namespace inner { struct C { friend int t<int>(int); }; }", Some("t<int>(int);")),
+        ("template<class T> int t(T*); struct C { friend int t<>(int*); };", None),
+        ("struct C { friend int ::legacy::t<>(int); };", None),
+    ] {
+        let source = format!(
+            "namespace legacy {{ template<class T> int t(T) {{ return 1; }} }}\n\
+             namespace legacy {{ /*paste*/ namespace nested {{ {body} }} }}"
+        );
+        for compat in ["19", "22"] {
+            let sources = Sources::new("", &source);
+            sources.check(compat, |fe| {
+                let preview = driver_split_forwarder(fe, &source, "t");
+                if let Some(written) = written {
+                    let Err(Conflict { with }) = preview else { panic!("{preview:?}\n{source}") };
+                    assert_eq!(fe.ast.decls.get(with).kind(), DeclKind::Friend);
+                    assert_eq!(fe.ast.decls.get(with).loc(), at(fe, &source, written));
+                } else {
+                    assert!(preview.is_ok(), "{preview:?}\n{source}");
+                }
+            });
+            let requalified = source.replace("::legacy::t", "::dest::t");
+            replay_split_forwarder(&sources, compat, &requalified, "t", written.map(|_| ERROR));
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_preserves_a_direct_primary_in_the_friends_namespace() {
+    const TEMPLATE: &str = "template<class T> int t(T) { return 1; }";
+    let source = format!(
+        "namespace legacy {{ {TEMPLATE}\n\
+         namespace nested {{ /*move*/ struct C {{ friend int t<>(int); }}; }}\n\
+         /*paste*/ }}"
+    );
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", &source);
+        sources.check(compat, |fe| {
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let nested = NsRef::Real(opening(fe, "main.cpp", "nested"));
+            let name = ident(fe, "t");
+            let ast = fe.ast;
+            let primary = ast.lookup_local(legacy, name).single().unwrap();
+            let scope = NsRef::Real(legacy);
+            let cf = NsCounterfactual {
+                add: &[(nested, primary)],
+                remove: &[(scope, primary)],
+                ..Default::default()
+            };
+            let placements = [(primary, at(fe, &source, "/*move*/"))];
+            let session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &cf,
+                &placements,
+            )
+            .unwrap();
+            let path = symbols(fe, ["legacy", "nested"]);
+            let spec = forwarder(fe, &source, "/*paste*/", scope, &path, name);
+            let preview = kiln_driver::forwarder_admissible(&session, &spec);
+            assert!(preview.is_ok(), "{preview:?}\n{source}");
+        });
+        let edited = source
+            .replace(TEMPLATE, "")
+            .replace("/*move*/", TEMPLATE)
+            .replace("/*paste*/", "using ::legacy::nested::t;")
+            + "\nint main() {}";
+        clang(&sources, compat, &edited, None);
+    }
+}
+
+#[test]
 fn driver_forwarder_reports_each_retained_explicit_instantiation() {
     use kiln_ast::templates::SpecKind::{
         ExplicitInstantiationDeclaration, ExplicitInstantiationDefinition,

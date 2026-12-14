@@ -3776,8 +3776,11 @@ Admission reports the first failed check in this order.
     declaration, or unqualified explicit specialization or instantiation.
     For friends, use the recorded entity binding or the selected
     template-id's primary. This includes written friends in uninstantiated
-    class templates and in out-of-line class definitions. The friend
-    declaration must belong to the receiving namespace after the edit.
+    class templates and in out-of-line class definitions. An ordinary
+    friend must belong to the receiving namespace after the edit.
+    An unqualified friend template-id can also conflict in a descendant
+    namespace when it names the brought primary. A direct declaration of
+    that primary visible in a closer namespace hides the forwarder.
     Report the written friend declaration as the conflict. The first
     conflict in translation-unit order is reported. A placement
     that inserts an unrelated same-name function in the destination also
