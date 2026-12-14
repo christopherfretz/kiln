@@ -12,7 +12,7 @@ use super::{
 };
 use crate::Ast;
 use crate::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FriendKind};
-use crate::exact_map::is_before_in_tu;
+use crate::exact_map::{ExactTuPosition, is_before_in_tu};
 use crate::ids::DeclId;
 use crate::lookup::{
     BasePath, ClassLookupOptions, LookupEdgeProvider, LookupFlags, LookupKind, NsLookupEntry,
@@ -181,6 +181,7 @@ pub(super) struct ExactPositions<'a> {
     front: OnceCell<Option<Loc>>,
     module_visibility: ModuleVisibility,
     source_index: OnceCell<SourceIndex>,
+    namespace_openings: RefCell<HashMap<DeclId, Option<NamespaceOpenings>>>,
     verified_written: RefCell<HashMap<(DeclId, Option<NsRef>), bool>>,
     verifying_written: RefCell<HashSet<(DeclId, Option<NsRef>)>>,
 }
@@ -206,6 +207,7 @@ impl<'a> ExactPositions<'a> {
             front: OnceCell::new(),
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
+            namespace_openings: RefCell::new(HashMap::new()),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
         }
@@ -287,6 +289,11 @@ struct SourceIndex {
     locals: HashMap<DeclId, Vec<DeclId>>,
     shadows: HashMap<(DeclId, DeclName), Vec<DeclId>>,
 }
+
+/// The winning redeclaration after each opening position, in TU order.
+/// A redeclaration chain is latest-first, which need not be source order.
+/// Each prefix therefore keeps the lowest chain index it contains.
+struct NamespaceOpenings(Vec<(ExactTuPosition, DeclId)>);
 
 struct ExactMatch {
     found: NsLookupResult,
@@ -437,6 +444,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             front: OnceCell::new(),
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
+            namespace_openings: RefCell::new(HashMap::new()),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
         });
@@ -3363,12 +3371,83 @@ impl View<'_, '_> {
         };
         // Imported declaration source locations do not establish the point
         // where this TU gained visibility of that module.
-        if !loc.is_valid() || exact.sm.entry_bounds(loc).is_none() || ast.modules.owner(d).unit != 0
-        {
+        if !self.known_site_source(exact, d, loc) {
             self.refuse(NsViewError::Unanswerable(d));
             return false;
         }
         (at_end && loc == exact.sm.expansion_loc(at)) || is_before_in_tu(exact.sm, loc, at)
+    }
+
+    fn known_site_source(&self, exact: &ExactPositions<'_>, d: DeclId, loc: Loc) -> bool {
+        loc.is_valid()
+            && exact.sm.entry_bounds(loc).is_some()
+            && self.ast.modules.owner(d).unit == 0
+    }
+
+    /// Index the source positions of namespace reopenings once per view.
+    /// Each lookup still checks its own site against those positions.
+    /// If a reopening lacks source evidence, keep the exact scan, whose
+    /// refusal depends on whether it encounters an earlier eligible opening
+    /// first. With active module visibility the two callers may also
+    /// consider different sets of reopenings.
+    pub(super) fn namespace_opening_before(
+        &self,
+        d: DeclId,
+        limit: LookupLimit,
+    ) -> Option<Option<DeclId>> {
+        let LookupLimit::Site(site) = limit else { return None };
+        let exact = self.exact.as_ref()?;
+        let ast = self.ast;
+        if !self.cf.is_empty()
+            || exact.module_visibility.is_active()
+            || ast.decls.get(d).kind() != DeclKind::Namespace
+            || ast.prev(ast.latest(d)).is_none()
+        {
+            return None;
+        }
+        let mut cache = exact.namespace_openings.borrow_mut();
+        let openings =
+            cache.entry(d).or_insert_with(|| self.index_namespace_openings(exact, d)).as_ref()?;
+        let found = ExactTuPosition::new(exact.sm, site.at).and_then(|at| {
+            let end = openings.0.partition_point(|(position, _)| *position < at);
+            end.checked_sub(1).map(|last| openings.0[last].1)
+        });
+        Some(found)
+    }
+
+    fn index_namespace_openings(
+        &self,
+        exact: &ExactPositions<'_>,
+        d: DeclId,
+    ) -> Option<NamespaceOpenings> {
+        let ast = self.ast;
+        let home = semantic_namespace(ast, d);
+        let mut openings = Vec::new();
+        for (index, raw) in ast.redecls_of(d).enumerate() {
+            if !self.ordinary_in(raw, home) {
+                continue;
+            }
+            // A namespace starts contributing at its own declaration
+            // location, including a macro-delivered opening.
+            let loc = ast.decls.get(raw).loc();
+            if !self.known_site_source(exact, raw, loc) {
+                return None;
+            }
+            let position = ExactTuPosition::new(exact.sm, loc)?;
+            openings.push((position, index, raw));
+        }
+        openings.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let mut best = (usize::MAX, d);
+        let entries = openings
+            .into_iter()
+            .map(|(position, index, raw)| {
+                if index < best.0 {
+                    best = (index, raw);
+                }
+                (position, best.1)
+            })
+            .collect();
+        Some(NamespaceOpenings(entries))
     }
 
     pub(super) fn added_before(&self, d: DeclId, limit: Option<LookupLimit>) -> bool {
@@ -3416,6 +3495,9 @@ impl View<'_, '_> {
         }
         if self.exact.as_ref().is_some_and(|exact| exact.added.contains_key(&d)) {
             return accepted(d).then_some(d);
+        }
+        if let Some(opening) = self.namespace_opening_before(d, limit) {
+            return opening;
         }
         let home = semantic_namespace(ast, d);
         ast.redecls_of(d).find(|&raw| {

@@ -8,6 +8,12 @@ version number promises is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Changed (WP-5276)
+
+- Index namespace reopening positions for exact lookups in
+  `namespace_introductions`, so a row need not rescan later reopenings to
+  establish which declaration was visible at its end.
+
 ### Added (WP-4742)
 
 - Expose stable pattern-relative coordinates for `SubstKind::Deduction` keys
