@@ -1651,8 +1651,8 @@ fn with_restored_pch(
     assert_eq!(pp.snap_restore_record(&mut reader).expect("PpRecord"), RecordCarry::Restored);
     assert_eq!(reader.remaining(), 0, "compat {compat}: trailing snapshot bytes");
     sema.ast.written_refs.begin_ns_layout();
-    let main_id =
-        sm.add_virtual(&main_path.to_string_lossy(), consumer.to_owned()).expect("main file");
+    let main_id = sm.load_file(&main_path).expect("main file");
+    assert!(!sm.is_virtual(main_id), "compat {compat}: consumer must be file-backed");
     pp.enter_next_main_file(main_id).expect("enter main file");
     pp.record_directive_sites();
     let (tu, pp) = kiln_parse::continue_preprocessed(sema, pp, &target, &popts);
