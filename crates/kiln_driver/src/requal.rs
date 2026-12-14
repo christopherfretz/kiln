@@ -37,7 +37,8 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{
-    is_live, placement_admissible_with_base, precedes_line_splice, source_instances,
+    PlacementAssumptions, PlacementOptions, is_live, placement_admissible_with_base_and_options,
+    precedes_line_splice, source_instances,
 };
 
 mod adl_call;
@@ -97,10 +98,17 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    checking_ool_body: Cell<bool>,
+    placement_options: PlacementOptions,
+    /// When `opening_split` is `true`, step-7 assumptions from split-cut
+    /// validation; when `false` (`with_placements_options`), step-7 assumptions
+    /// from added-declaration placement validation. Packed with the 1-byte
+    /// flags above so `size_of::<RequalSession>()` does not grow.
+    split_cut_or_paste_assumptions: PlacementAssumptions,
+    directive_assumptions: PlacementAssumptions,
     header_plan: Option<Box<landing::HeaderPlan>>,
     unplaced_members: Box<[UnplacedMember]>,
     split_reopen_chains: Vec<SplitReopenChain>,
-    checking_ool_body: Cell<bool>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -147,10 +155,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            checking_ool_body: Cell::new(false),
+            placement_options: PlacementOptions::default(),
+            split_cut_or_paste_assumptions: PlacementAssumptions::NONE,
+            directive_assumptions: PlacementAssumptions::NONE,
             header_plan: None,
             unplaced_members: Box::default(),
             split_reopen_chains: Vec::new(),
-            checking_ool_body: Cell::new(false),
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -171,6 +182,46 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         }
     }
 
+    /// Configures caller opt-in [`PlacementOptions`] (such as A5 external
+    /// definition neutrality, OFF by default) on this session (WP-5275).
+    #[must_use]
+    pub const fn with_placement_options(mut self, options: PlacementOptions) -> Self {
+        self.placement_options = options;
+        self
+    }
+
+    /// Returns the [`PlacementOptions`] active on this session (WP-5275).
+    #[must_use]
+    pub const fn placement_options(&self) -> PlacementOptions {
+        self.placement_options
+    }
+
+    /// Returns the union of all step-7 [`PlacementAssumptions`] relied upon by
+    /// placement, split-cut, and added-directive checks during session
+    /// construction (WP-5275).
+    #[must_use]
+    pub const fn placement_assumptions(&self) -> PlacementAssumptions {
+        self.split_cut_or_paste_assumptions.union(self.directive_assumptions)
+    }
+
+    /// Returns the step-7 [`PlacementAssumptions`] relied upon by split-cut
+    /// boundary certification during session construction (WP-5275).
+    #[must_use]
+    pub const fn split_cut_placement_assumptions(&self) -> PlacementAssumptions {
+        if self.opening_split {
+            self.split_cut_or_paste_assumptions
+        } else {
+            PlacementAssumptions::NONE
+        }
+    }
+
+    /// Returns the step-7 [`PlacementAssumptions`] relied upon by added
+    /// using-directive site certification during session construction (WP-5275).
+    #[must_use]
+    pub const fn directive_placement_assumptions(&self) -> PlacementAssumptions {
+        self.directive_assumptions
+    }
+
     /// Uses the actual, independently admissible paste offsets for added
     /// declarations. Each location belongs to the destination opening in
     /// this unit. An addition without a supplied offset may have unknown
@@ -185,14 +236,36 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         cf: &'c NsCounterfactual<'c>,
         placements: &'c [(DeclId, Loc)],
     ) -> Result<Self, RequalReason> {
+        Self::with_placements_options(ast, sm, pp, cf, placements, PlacementOptions::default())
+    }
+
+    /// Like [`Self::with_placements`], threading caller opt-in
+    /// [`PlacementOptions`] into step-7 placement certification and recording
+    /// the relied-upon [`PlacementAssumptions`] on the returned session
+    /// (WP-5275).
+    ///
+    /// # Errors
+    /// A placement is invalid, repeated, or belongs to a different namespace.
+    pub fn with_placements_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        cf: &'c NsCounterfactual<'c>,
+        placements: &'c [(DeclId, Loc)],
+        options: PlacementOptions,
+    ) -> Result<Self, RequalReason> {
         use RequalReason as R;
-        let probe = Self::new(ast, sm, pp, cf);
+        let probe = Self::new(ast, sm, pp, cf).with_placement_options(options);
         let mut canonical = Vec::with_capacity(placements.len());
         let mut actuals = Vec::with_capacity(placements.len());
+        let mut assumptions = PlacementAssumptions::NONE;
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
-            let (actual, live_base) = placement_admissible_with_base(ast, sm, pp, file, offset)
-                .map_err(|_| R::NoEvidence)?;
+            let (ev, live_base) =
+                placement_admissible_with_base_and_options(ast, sm, pp, file, offset, options)
+                    .map_err(|_| R::NoEvidence)?;
+            let actual = ev.placement;
+            assumptions.insert(ev.assumptions);
             let passed_base = Loc::from_raw(at.to_raw() - offset);
             // Accept either the exact entered inclusion instance or the
             // buffer's own `SourceManager::loc(file, offset)` range (for
@@ -207,7 +280,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             canonical.push((decl, live_at));
             actuals.push((decl, actual));
         }
-        let session = Self { placements: canonical, ..probe };
+        let session =
+            Self { placements: canonical, split_cut_or_paste_assumptions: assumptions, ..probe };
         let lookup = session.edited_lookup()?;
         for (decl, actual) in actuals {
             let expected = cf.add.iter().find(|&&(_, d)| d == decl).ok_or(R::NoEvidence)?.0;
@@ -244,6 +318,32 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, RequalReason> {
+        Self::with_retained_openings_options(
+            ast,
+            sm,
+            pp,
+            openings,
+            new_root,
+            added,
+            PlacementOptions::default(),
+        )
+    }
+
+    /// Like [`Self::with_retained_openings`], threading [`PlacementOptions`]
+    /// into embedded placement checks and recording [`PlacementAssumptions`]
+    /// on the returned session (WP-5275).
+    ///
+    /// # Errors
+    /// An opening rename, insertion boundary, or directive binding is uncertain.
+    pub fn with_retained_openings_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: &[DeclId],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        options: PlacementOptions,
+    ) -> Result<Self, RequalReason> {
         let mut seen = HashSet::new();
         let mut edited = Vec::with_capacity(openings.len());
         let mut segments = Vec::with_capacity(openings.len());
@@ -259,7 +359,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 });
             }
         }
-        Self::with_split_segments(ast, sm, pp, &edited, &segments, new_root, added)
+        Self::with_split_segments_options(ast, sm, pp, &edited, &segments, new_root, added, options)
             .map_err(|refusal| refusal.reason)
     }
 
@@ -283,6 +383,38 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
+        Self::with_split_segments_options(
+            ast,
+            sm,
+            pp,
+            edited_openings,
+            segments,
+            new_root,
+            added,
+            PlacementOptions::default(),
+        )
+    }
+
+    /// Like [`Self::with_split_segments`], threading caller opt-in
+    /// [`PlacementOptions`] into every split-cut and added-directive placement
+    /// check and exposing the relied-upon [`PlacementAssumptions`] via
+    /// [`Self::placement_assumptions`],
+    /// [`Self::split_cut_placement_assumptions`], and
+    /// [`Self::directive_placement_assumptions`] (WP-5275).
+    ///
+    /// # Errors
+    /// As [`Self::with_split_segments`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_split_segments_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        options: PlacementOptions,
+    ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(
             ast,
             sm,
@@ -292,6 +424,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             new_root,
             added,
             None,
+            options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
     }
@@ -317,6 +450,38 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         segments: &[OpeningWrapSegment],
         new_name: Symbol,
         added: &[AddedUsingDirective<'_>],
+    ) -> Result<Self, SplitSegmentRefusal> {
+        Self::with_nested_split_segments_options(
+            ast,
+            sm,
+            pp,
+            root,
+            edited_openings,
+            segments,
+            new_name,
+            added,
+            PlacementOptions::default(),
+        )
+    }
+
+    /// Like [`Self::with_nested_split_segments`], threading caller opt-in
+    /// [`PlacementOptions`] into every split-cut and added-directive placement
+    /// check and exposing the relied-upon [`PlacementAssumptions`] on the
+    /// returned session (WP-5275).
+    ///
+    /// # Errors
+    /// As [`Self::with_nested_split_segments`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_nested_split_segments_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        root: DeclId,
+        edited_openings: &[DeclId],
+        segments: &[OpeningWrapSegment],
+        new_name: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        options: PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
         let invalid_root = || SplitSegmentRefusal {
             segment: None,
@@ -345,6 +510,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             new_name,
             added,
             None,
+            options,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
     }
@@ -391,8 +557,48 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
         pair: SplitDirectivePair<'_>,
     ) -> Result<Self, SplitSegmentRefusal> {
-        split::build_split_session(ast, sm, pp, None, openings, new_root, added, Some(pair))
-            .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
+        Self::with_split_directive_pair_options(
+            ast,
+            sm,
+            pp,
+            openings,
+            new_root,
+            added,
+            pair,
+            PlacementOptions::default(),
+        )
+    }
+
+    /// Like [`Self::with_split_directive_pair`], threading caller opt-in
+    /// [`PlacementOptions`] into every split-cut and added-directive placement
+    /// check and exposing the relied-upon [`PlacementAssumptions`] on the
+    /// returned session (WP-5275).
+    ///
+    /// # Errors
+    /// As [`Self::with_split_directive_pair`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_split_directive_pair_options(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        pp: &'a PpRecord,
+        openings: (&[DeclId], &[OpeningWrapSegment]),
+        new_root: Symbol,
+        added: &[AddedUsingDirective<'_>],
+        pair: SplitDirectivePair<'_>,
+        options: PlacementOptions,
+    ) -> Result<Self, SplitSegmentRefusal> {
+        split::build_split_session(
+            ast,
+            sm,
+            pp,
+            None,
+            openings,
+            new_root,
+            added,
+            Some(pair),
+            options,
+        )
+        .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
     }
 
     /// Checks whether the prospective moved counterpart of a retained nested
@@ -1149,7 +1355,7 @@ pub enum RequalReason {
     FriendMemberDeclarator,
     /// Another declaration of the moved class stays in its old namespace.
     KeptClassRedeclaration,
-    /// The class move lacks exact evidence for a member specialization.
+    /// The class move or split lacks exact evidence for a member's specialization.
     MemberSpecialization,
     /// The class move cannot certify lookup within a conversion type-id.
     ConversionTypeLookup,
@@ -2615,9 +2821,9 @@ fn member_declarator_class(
         }
         _ => return Ok(None),
     };
-    let Some(owner) = ast.decls.get(member).ctx().filter(|&d| ast.decls.record(d).is_some()) else {
+    if ast.decls.get(member).ctx().is_none_or(|d| ast.decls.record(d).is_none()) {
         return Ok(None);
-    };
+    }
     let QualLink::Entry(mut class) = row.qualifier.link() else { return Ok(None) };
     if row.entity.is_none() || row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
         return Err(R::NoEvidence);
@@ -2643,7 +2849,7 @@ fn member_declarator_class(
     }
     if session.opening_split || !session.cf.is_empty() {
         let at = session.sm.expansion_loc(at);
-        check_member_class_placement(session, owner, at, friend)?;
+        check_member_class_placement(session, (member, class), at, friend)?;
     }
     Ok(Some(class))
 }
@@ -2652,6 +2858,7 @@ fn check_split_member_class_placement(
     session: &RequalSession<'_, '_>,
     lookup: &NamespaceLookupAt<'_, '_>,
     owner: DeclId,
+    member_and_class: (DeclId, WrittenRefId),
     at: Loc,
     friend: bool,
 ) -> Result<NsRef, RequalReason> {
@@ -2660,7 +2867,7 @@ fn check_split_member_class_placement(
     if friend {
         return Err(R::FriendMemberDeclarator);
     }
-    let record = in_place::owning_class(session, owner, at)?;
+    let record = in_place::owning_class(session, owner, at, true)?;
     let mut any_carried = false;
     let mut any_retained = false;
     for d in ast.redecls_of(record.declaration) {
@@ -2684,6 +2891,17 @@ fn check_split_member_class_placement(
         .projected_owner(record.declaration)
         .map_err(lookup_refusal)?
         .ok_or(R::QualifierUnstable)?;
+    if let Some((_, spec)) = ast.spec_info(record.declaration) {
+        if namespace != NsRef::Real(record.namespace) {
+            return Err(R::MemberSpecialization);
+        }
+        member::check_retained_specialized_owner(
+            session,
+            member_and_class,
+            record.declaration,
+            spec,
+        )?;
+    }
     for &d in &record.definitions {
         let def_start = session.sm.expansion_loc(ast.decl_extent(d).ok_or(R::NoEvidence)?.full.lo);
         let def_lex = lexical_opening(session, def_start)?;
@@ -2703,15 +2921,23 @@ fn check_split_member_class_placement(
 
 fn check_member_class_placement(
     session: &RequalSession<'_, '_>,
-    owner: DeclId,
+    member_and_class: (DeclId, WrittenRefId),
     at: Loc,
     friend: bool,
 ) -> Result<NsRef, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
+    let owner = ast.decls.get(member_and_class.0).ctx().ok_or(R::DeclaratorId)?;
     let lookup = session.edited_lookup()?;
     if session.opening_split {
-        return check_split_member_class_placement(session, lookup, owner, at, friend);
+        return check_split_member_class_placement(
+            session,
+            lookup,
+            owner,
+            member_and_class,
+            at,
+            friend,
+        );
     }
     let mut owner_ns = NsRef::Real(ast.enclosing_namespace_by_ctx(owner));
     let mut scope = Some(owner);

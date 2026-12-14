@@ -6228,16 +6228,20 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 214 (WP-5232) carries
+**Versioning and the fingerprint.** Version 215 (WP-5232) carries
 function-template deduction-input provenance (`deduction_inputs`) after
 `place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
 carried selection place, its place, template declaration word, optional key
 index, optional specialization declaration word, completeness flag, and
 per-parameter `(kind, operand expr words)` list (operands from uncarried bodies
 fail closed by degrading `Deduced` to `Other` and setting `complete = 0`;
-spec/ast.md §18.14.12). Version 213 (WP-5243) carries keys-only written
-template-id recognition records (`template_ids`) in `refs` (spec/ast.md
-§18.18). Version 212 (WP-5249) carries
+spec/ast.md §18.14.12). Version 214 (WP-5165) carries the
+unit's quiet-window count (`suspended_instantiations`), parsed template
+argument-list spans (`arg_lists`), and the selection-coverage region
+parts (`DeclType`, `EnumBase`, `Contract`, `Body`, `Members`,
+`FunctionDefault`) in `refs` (spec/ast.md §18.19). Version 213 (WP-5243)
+carries keys-only written template-id recognition records (`template_ids`)
+in `refs` (spec/ast.md §18.18). Version 212 (WP-5249) carries
 the ADL reach of a dependent pattern entry in two bits of the
 `refs` entry's `extra_flags` byte. The reader validates the dependent
 lookup state and drops the reach for a consumer with keys off

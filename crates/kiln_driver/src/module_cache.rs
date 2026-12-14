@@ -431,6 +431,7 @@ impl StdCache {
         a.dump_written_ref_census = false;
         a.dump_written_ref_spellings = false;
         a.dump_deduction_inputs = false;
+        a.dump_selection_coverage = false;
         // A module file carries no function-name spans (stage A).
         a.fn_names = false;
         a.dump_fn_names = false;

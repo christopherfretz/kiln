@@ -798,9 +798,9 @@ impl Sema<'_, '_> {
             let delayed_typos = self.delayed_typos.len();
             let numbering = self.lambda_mangle.begin_probe();
             self.key_scope_suspend();
-            let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
-            let refs_on = self.ast.written_refs.is_on();
-            self.ast.written_refs.set_on(false);
+            // A quiet window (spec/ast.md §18.19): a probe of what clang's
+            // lookup would select.
+            let quiet = self.ast.written_refs.enter_quiet();
             self.lmarks.suspend(true);
 
             let brs = [None, None];
@@ -826,8 +826,7 @@ impl Sema<'_, '_> {
             self.end_set(set);
 
             self.lmarks.suspend(false);
-            self.ast.written_refs.set_on(refs_on);
-            self.ast.written_refs.set_pattern_nodes(pattern_nodes);
+            self.ast.written_refs.leave_quiet(quiet);
             self.key_scope_resume();
             self.lambda_mangle.end_probe(numbering, true);
             self.delayed_typos.truncate(delayed_typos);

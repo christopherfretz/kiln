@@ -892,6 +892,11 @@ pub struct Args {
     /// written-reference table and substitution keys and print one
     /// machine-readable completeness-census line per committed key.
     pub dump_written_ref_census: bool,
+    /// `-fkiln-dump-selection-coverage` (`-fsyntax-only` and codegen):
+    /// record the written-reference table with substitution keys and print
+    /// the selection coverage of every pattern site and its census
+    /// (spec/ast.md §18.19, WP-5165).
+    pub dump_selection_coverage: bool,
     /// `-fkiln-dump-written-ref-spellings`: `-fkiln-dump-written-refs`
     /// with substitution keys, and each key's spelling lines (spec/ast.md
     /// §18.14.13, WP-5118).
@@ -2598,6 +2603,11 @@ impl Args {
                 self.written_refs = true;
                 self.written_ref_keys = true;
                 self.dump_written_ref_census = true;
+            }
+            "-fkiln-dump-selection-coverage" => {
+                self.written_refs = true;
+                self.written_ref_keys = true;
+                self.dump_selection_coverage = true;
             }
             "-fkiln-dump-written-ref-spellings" => {
                 self.written_refs = true;
