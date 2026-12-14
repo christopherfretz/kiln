@@ -444,6 +444,10 @@ pub struct TemplState {
     /// key of that entity, keyed by first declaration (spec/ast.md §18.14.11,
     /// WP-5026). Carried in PCH snapshots and module images.
     pub(crate) extent_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Namespace-scope variables of written type whose initializer alone
+    /// missed. A use of the stored value charges its reader (WP-5081).
+    /// Carried in PCH snapshots and module images by first declaration.
+    pub(crate) value_init_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Functions whose computed implicit or defaulted exception
     /// specification (a lazy member extent) read a part no written proof
     /// or key covers, keyed by first declaration (spec/ast.md §18.14.11,

@@ -347,9 +347,8 @@ struct NsDecl {
     /// (a simple-declaration's): each declarator starts from it.
     head_missed: Option<bool>,
     /// At the current declarator's initializer: whether the extent had
-    /// missed by then, and whether a use of the declarator's entity reads
-    /// its initializer.
-    at_init: Option<(bool, bool)>,
+    /// missed by then, and which reads use its initializer.
+    at_init: Option<(bool, NamespaceInitializer)>,
     /// Whether a declarator's own part missed.
     declarator_missed: bool,
     /// The declarators' entities, accounted at their ends.
@@ -362,6 +361,13 @@ struct NsDecl {
     /// extent had not: read by the declarator unless the lambda-expression
     /// is its whole initializer ([`Sema::ns_decl_release_lambda_body`]).
     lambda_bodies: Vec<ExprId>,
+}
+
+#[derive(Debug, Copy, Clone)]
+enum NamespaceInitializer {
+    Declaration,
+    Value,
+    Unobserved,
 }
 
 /// A memoized computation's account in progress
@@ -16731,33 +16737,34 @@ impl Sema<'_, '_> {
     }
 
     /// The start of the initializer of namespace-scope declarator `v`: a
-    /// miss in the initializer alone is not read by a use of a variable
-    /// whose value no constant expression reads
-    /// ([`Self::initializer_read_by_uses`]).
+    /// miss in the initializer alone follows the part it determines.
     pub fn act_on_namespace_declarator_init(&mut self, v: Option<DeclId>) {
         let Some(i) = self.ns_decl_innermost() else { return };
         // The declarator's base-choice reads are not the initializer's.
         self.drain_base_choice_reads();
         let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
-        let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
-        self.key_scopes.ns_decls[i].at_init = Some((missed, read));
+        let part = v.map_or(NamespaceInitializer::Declaration, |v| self.namespace_initializer(v));
+        self.key_scopes.ns_decls[i].at_init = Some((missed, part));
     }
 
-    /// Whether a use of `v` can read its initializer: not a variable of a
-    /// written, complete, non-`const`, non-reference type that is not
-    /// `constexpr` (no constant expression reads its value, [expr.const]/4,
-    /// and its type does not come from the initializer).
-    fn initializer_read_by_uses(&self, v: DeclId) -> bool {
-        let n = self.ast.decls.get(v);
-        if n.kind() != DeclKind::Var {
-            return true;
-        }
-        let Some(ty) = n.ty() else { return true };
-        self.contains_placeholder(ty)
+    /// A placeholder, an omitted array bound or a reference reads its
+    /// initializer to determine the declaration's type or designator.
+    /// Other variables of written type only read it for the value.
+    fn namespace_initializer(&self, v: DeclId) -> NamespaceInitializer {
+        let Some(var) = self.ast.decls.var(v) else { return NamespaceInitializer::Declaration };
+        let Some(ty) = self.ast.decls.get(v).ty() else { return NamespaceInitializer::Declaration };
+        if self.contains_placeholder(ty)
             || matches!(self.ast.types.canonical_view(ty), TypeView::IncompleteArray(_))
             || self.ast.types.is_reference(ty)
-            || self.ast.types.effective_quals(ty).is_const()
-            || self.ast.decls.var(v).is_none_or(|x| x.spec.is_constexpr())
+        {
+            NamespaceInitializer::Declaration
+        } else if self.ast.types.effective_quals(ty).is_const() || var.spec.is_constexpr() {
+            NamespaceInitializer::Value
+        } else {
+            // No constant expression reads a namespace object's mutable
+            // value ([expr.const]/4).
+            NamespaceInitializer::Unobserved
+        }
     }
 
     /// The end of a namespace-scope declarator and its initializer, which
@@ -16776,8 +16783,15 @@ impl Sema<'_, '_> {
         let bodies_missed = bodies.iter().any(|&l| Some(l) != whole);
         let Some(e) = self.key_scopes.extents.last_mut() else { return };
         let mut missed = std::mem::replace(&mut e.missed, head) || bodies_missed;
-        if let Some((before, false)) = at_init {
-            missed = before;
+        match at_init {
+            Some((before, NamespaceInitializer::Value)) => {
+                if missed && !before && let Some(v) = v && self.is_ns_decl_target(v) {
+                    self.templ.value_init_miss.insert(self.ast.first(v));
+                }
+                missed = before;
+            }
+            Some((before, NamespaceInitializer::Unobserved)) => missed = before,
+            _ => {}
         }
         if let Some(v) = v {
             if missed && self.is_ns_decl_target(v) {
