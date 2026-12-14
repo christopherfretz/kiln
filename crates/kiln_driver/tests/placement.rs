@@ -9,9 +9,10 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::{
-    Placement, PlacementAssumptions, PlacementEvidence, PlacementReason as R, placement_admissible,
-    placement_admissible_in, placement_admissible_in_with_evidence,
-    placement_admissible_with_evidence,
+    Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason as R,
+    placement_admissible, placement_admissible_in, placement_admissible_in_with_evidence,
+    placement_admissible_in_with_options, placement_admissible_with_evidence,
+    placement_admissible_with_options,
 };
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions};
@@ -71,6 +72,53 @@ impl Unit<'_> {
 
     fn at_in_ev(&self, at: usize, outer: DeclId) -> Result<PlacementEvidence, R> {
         self.check_in_ev(self.main, at, outer)
+    }
+
+    fn check_opts(
+        &self,
+        file: FileId,
+        at: usize,
+        options: PlacementOptions,
+    ) -> Result<PlacementEvidence, R> {
+        placement_admissible_with_options(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            u32::try_from(at).unwrap(),
+            options,
+        )
+    }
+
+    fn check_in_opts(
+        &self,
+        file: FileId,
+        at: usize,
+        outer: DeclId,
+        options: PlacementOptions,
+    ) -> Result<PlacementEvidence, R> {
+        placement_admissible_in_with_options(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            u32::try_from(at).unwrap(),
+            outer,
+            options,
+        )
+    }
+
+    fn at_opts(&self, at: usize, options: PlacementOptions) -> Result<PlacementEvidence, R> {
+        self.check_opts(self.main, at, options)
+    }
+
+    fn at_in_opts(
+        &self,
+        at: usize,
+        outer: DeclId,
+        options: PlacementOptions,
+    ) -> Result<PlacementEvidence, R> {
+        self.check_in_opts(self.main, at, outer, options)
     }
 
     fn ns(&self, name: &str) -> DeclId {
@@ -9212,6 +9260,820 @@ int stay();
                         u.at_in(at_stay, proj)
                     );
                 });
+            }
+        }
+    }
+}
+
+/// WP-5274 Rules (1) & (2): differing-definition head-neutral macros
+/// (`R2_HEAD_NEUTRAL_MACRO`), feature-test operator & wrapper operand
+/// exemptions (`A3_FEATURE_TEST_OPERAND`), balanced `do { ... } while (0)`
+/// function-like macros, Hazard Control, and negative controls.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5274_head_neutral_macros_and_feature_test_operands() {
+    let dir = scratch::scratch("wp5274-head-neutral-and-ft");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    // Fixture (a): differing-definition attribute macro + wrapper feature test.
+    let attr_src = "\
+#define HAS_ATTR(x) __has_cpp_attribute(x)
+#if HAS_ATTR(nodiscard) >= 201907L
+#define ATTR [[nodiscard]]
+#else
+#define ATTR
+#endif
+ATTR int check();
+namespace legacy { int move(); int stay(); }
+";
+    let attr_in_ns = "\
+#define HAS_ATTR(x) __has_cpp_attribute(x)
+#if HAS_ATTR(nodiscard) >= 201907L
+#define ATTR [[nodiscard]]
+#else
+#define ATTR
+#endif
+namespace legacy { ATTR int move(); int stay(); }
+";
+
+    // Fixture (b): wrapper feature-test operand `gnu::visibility` + differing-def
+    // visibility attribute macro.
+    let vis_src = "\
+#define HAS_ATTR(x) __has_cpp_attribute(x)
+#if HAS_ATTR(gnu::visibility)
+#endif
+#if !(defined(_AIX) && defined(__GNUC__) && !defined(__clang__))
+#define VIS __attribute__((visibility(\"hidden\")))
+#else
+#define VIS
+#endif
+VIS int checked;
+namespace legacy { int move(); int stay(); }
+";
+    let vis_in_ns = "\
+#define HAS_ATTR(x) __has_cpp_attribute(x)
+#if HAS_ATTR(gnu::visibility)
+#endif
+#if !(defined(_AIX) && defined(__GNUC__) && !defined(__clang__))
+#define VIS __attribute__((visibility(\"hidden\")))
+#else
+#define VIS
+#endif
+namespace legacy { VIS int move(); int stay(); }
+";
+
+    for &(label, src, expect_sc_tags) in &[
+        ("fixture_a", attr_src, false),
+        ("fixture_a_in_ns", attr_in_ns, true),
+        ("fixture_b", vis_src, false),
+        ("fixture_b_in_ns", vis_in_ns, true),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let at_stay = before(src, "int stay();");
+                    let ev_tu = u
+                        .at_ev(at_stay)
+                        .unwrap_or_else(|e| panic!("{label} {compat} {scope:?} TU-wide: {e:?}"));
+                    assert_eq!(ev_tu.placement.opening, legacy);
+                    assert!(
+                        ev_tu.assumptions.contains(PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO),
+                        "{label} {compat} TU-wide missing R2_HEAD_NEUTRAL_MACRO: {:?}",
+                        ev_tu.assumptions.tags()
+                    );
+                    assert!(
+                        ev_tu.assumptions.contains(PlacementAssumptions::A3_FEATURE_TEST_OPERAND),
+                        "{label} {compat} TU-wide missing A3_FEATURE_TEST_OPERAND: {:?}",
+                        ev_tu.assumptions.tags()
+                    );
+                    let tags = ev_tu.assumptions.tags();
+                    assert!(tags.contains(&"R2-head-neutral-macro"));
+                    assert!(tags.contains(&"A3'-feature-test-operand"));
+
+                    let ev_sc = u
+                        .at_in_ev(at_stay, legacy)
+                        .unwrap_or_else(|e| panic!("{label} {compat} {scope:?} scoped: {e:?}"));
+                    assert_eq!(ev_sc.placement.opening, legacy);
+                    if expect_sc_tags {
+                        assert!(
+                            ev_sc.assumptions.contains(PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO)
+                        );
+                        assert!(
+                            ev_sc
+                                .assumptions
+                                .contains(PlacementAssumptions::A3_FEATURE_TEST_OPERAND)
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    // Fixture (g): balanced `do { ... } while (0)` function-like differing-def
+    // macro (`MY_UNREACHABLE`), tested across default, `-DNDEBUG`, and
+    // `-DNDEBUG -DMY_UNREACHABLE_OPTIMIZE=1`.
+    let unreachable_src = "\
+void unreachable_impl(const char *msg = nullptr);
+#ifndef NDEBUG
+#define MY_UNREACHABLE(msg) do { unreachable_impl(msg); } while (0)
+#elif defined(MY_UNREACHABLE_OPTIMIZE)
+#define MY_UNREACHABLE(msg) do { __builtin_unreachable(); } while (0)
+#else
+#define MY_UNREACHABLE(msg) do { unreachable_impl(); } while (0)
+#endif
+inline void helper(int x) {
+  if (x < 0)
+    MY_UNREACHABLE(\"bad\");
+}
+namespace legacy { int move(); int stay(); }
+";
+    for flags in [
+        &["-std=c++17"][..],
+        &["-std=c++17", "-DNDEBUG"][..],
+        &["-std=c++17", "-DNDEBUG", "-DMY_UNREACHABLE_OPTIMIZE=1"][..],
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), unreachable_src, flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, flags, unreachable_src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let at_stay = before(unreachable_src, "int stay();");
+                    let ev_tu = u.at_ev(at_stay).unwrap_or_else(|e| {
+                        panic!("fixture_g {flags:?} {compat} {scope:?} TU-wide: {e:?}")
+                    });
+                    assert_eq!(ev_tu.placement.opening, legacy);
+                    assert!(
+                        ev_tu.assumptions.contains(PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO),
+                        "fixture_g {flags:?} {compat} TU-wide missing R2_HEAD_NEUTRAL_MACRO: {:?}",
+                        ev_tu.assumptions.tags()
+                    );
+                    let ev_sc = u.at_in_ev(at_stay, legacy).unwrap_or_else(|e| {
+                        panic!("fixture_g {flags:?} {compat} {scope:?} scoped: {e:?}")
+                    });
+                    assert_eq!(ev_sc.placement.opening, legacy);
+                });
+            }
+        }
+    }
+
+    // HAZARD CONTROL: MUST KEEP REFUSING BOTH TU-wide AND scoped (in both
+    // `-UALT` and `-DALT`, and even with A5 ON!).
+    let hazard_control = "\
+#ifdef ALT
+#define ATTR namespace hidden {
+#define END }
+#else
+#define ATTR
+#define END
+#endif
+ATTR
+namespace legacy { int move(); int stay(); }
+END
+";
+    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    for flag in ["-UALT", "-DALT"] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), hazard_control, &["-std=c++17", flag]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(
+                    dir.as_ref(),
+                    compat,
+                    &["-std=c++17", flag],
+                    hazard_control,
+                    scope,
+                    |u| {
+                        let legacy = u.ns("legacy");
+                        let at_stay = before(hazard_control, "int stay();");
+                        assert!(
+                            u.at(at_stay).is_err(),
+                            "hazard_control {flag} {compat} {scope:?} TU-wide must refuse"
+                        );
+                        assert!(
+                            u.at_in(at_stay, legacy).is_err(),
+                            "hazard_control {flag} {compat} {scope:?} scoped must refuse"
+                        );
+                        assert!(
+                            u.at_opts(at_stay, a5_on).is_err(),
+                            "hazard_control {flag} {compat} {scope:?} A5-ON TU-wide must refuse"
+                        );
+                        assert!(
+                            u.at_in_opts(at_stay, legacy, a5_on).is_err(),
+                            "hazard_control {flag} {compat} {scope:?} A5-ON scoped must refuse"
+                        );
+                    },
+                );
+            }
+        }
+    }
+
+    // Required negative controls for Rules (1) & (2):
+    let neg_cases: &[(&str, &str, &[&str])] = &[
+        // Differing def where one arm has a brace (`{`).
+        (
+            "diff_def_with_brace",
+            "#ifdef ALT\n#define BAD {\n#else\n#define BAD\n#endif\nBAD\nvoid f();\n#ifdef ALT\n}\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Differing def where one arm has a scope keyword (`extern`).
+        (
+            "diff_def_with_scope_keyword",
+            "#ifdef ALT\n#define BAD extern \"C\"\n#else\n#define BAD\n#endif\nBAD void f();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Function-like differing-def macro invoked with unbalanced `{` & `namespace`.
+        (
+            "func_like_wrap_namespace_open",
+            "#ifdef ALT\n#define WRAP(x) x\n#else\n#define WRAP(x)\n#endif\nWRAP(namespace hidden {)\nvoid f();\nWRAP(})\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Function-like differing-def macro invoked with scope keyword `extern`.
+        (
+            "func_like_wrap_extern_kw",
+            "#ifdef ALT\n#define WRAP(x) x\n#else\n#define WRAP(x)\n#endif\nWRAP(extern \"C\") void f();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Function-like differing-def macro invoked with a Fixed macro expanding to `extern "C"`.
+        (
+            "func_like_wrap_indirect_extern_kw",
+            "#define EXT_C extern \"C\"\n#ifdef ALT\n#define WRAP(x) x\n#else\n#define WRAP(x)\n#endif\nWRAP(EXT_C) void f();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Feature-test wrapper that ALSO tests `defined(x)` outside `__has_cpp_attribute`.
+        (
+            "bad_ft_wrapper_with_defined",
+            "#define BAD(x) (__has_cpp_attribute(x) && defined(x))\n#if BAD(visibility)\n#endif\n#ifdef ALT\n#define VIS __attribute__((visibility(\"hidden\")))\n#else\n#define VIS\n#endif\nVIS int checked;\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Feature-test wrapper that ALSO evaluates `x` outside `__has_cpp_attribute`.
+        (
+            "bad_ft_wrapper_uses_param_outside",
+            "#define BAD(x) (__has_cpp_attribute(x) && x)\n#if BAD(visibility)\n#endif\n#ifdef ALT\n#define VIS __attribute__((visibility(\"hidden\")))\n#else\n#define VIS\n#endif\nVIS int checked;\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Conditionally redefined feature-test wrapper must NOT exempt operand.
+        (
+            "cond_redefined_ft_wrapper",
+            "#ifdef ALT\n#define HAS_ATTR(x) x\n#else\n#define HAS_ATTR(x) __has_cpp_attribute(x)\n#endif\n#if HAS_ATTR(visibility)\n#endif\n#ifdef ALT\n#define VIS __attribute__((visibility(\"hidden\")))\n#else\n#define VIS\n#endif\nVIS int checked;\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Explicit `defined(visibility)` STILL marks `visibility` open despite `HAS_ATTR`.
+        (
+            "explicit_defined_still_taints_operand",
+            "#define HAS_ATTR(x) __has_cpp_attribute(x)\n#if HAS_ATTR(gnu::visibility)\n#endif\n#if defined(visibility)\n#endif\n#ifdef ALT\n#define VIS __attribute__((visibility(\"hidden\")))\n#else\n#define VIS\n#endif\nVIS int checked;\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+    ];
+    for &(label, src, flags) in neg_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Structure, |u| {
+                let at_stay = before(src, "int stay();");
+                assert!(
+                    u.at(at_stay).is_err(),
+                    "{label} {compat} TU-wide must refuse, got {:?}",
+                    u.at(at_stay)
+                );
+            });
+        }
+    }
+}
+
+/// WP-5274 Rule (3) & Addition (d): paired identical-condition chains
+/// (fixtures `(c)` and nested `(c')`), paired linkage macros (fixture `(d)`),
+/// cut-between-pair refusals, and all invariance/structure negative controls.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5274_paired_chains_and_paired_linkage_macros() {
+    let dir = scratch::scratch("wp5274-paired-chains");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    // Fixture (c): paired `#ifdef __cplusplus` `extern "C"` chains.
+    let extern_cxx = "\
+#ifdef __cplusplus
+extern \"C\" {
+#endif
+void f();
+#ifdef __cplusplus
+}
+#endif
+namespace legacy { int move(); int stay(); }
+";
+    // Equivalent normalized spelling (`#ifdef __cplusplus` <-> `#if defined(__cplusplus)`).
+    let extern_cxx_norm = "\
+#ifdef __cplusplus
+extern \"C\" {
+#endif
+void f();
+#if defined(__cplusplus)
+}
+#endif
+namespace legacy { int move(); int stay(); }
+";
+    // Fixture (c'): nested paired chains inside `#ifdef ASAN_BUILD ... #endif`.
+    let nested_asan = "\
+#ifdef ASAN_BUILD
+#ifdef __cplusplus
+extern \"C\" {
+#endif
+void f();
+#ifdef __cplusplus
+}
+#endif
+#endif
+namespace legacy { int move(); int stay(); }
+";
+    // Fixture (d): paired linkage macros (`C_BEGIN` / `C_END`).
+    let paired_macro_src = "\
+#ifdef __cplusplus
+#define C_BEGIN extern \"C\" {
+#define C_END }
+#else
+#define C_BEGIN
+#define C_END
+#endif
+C_BEGIN
+void f();
+C_END
+namespace legacy { int move(); int stay(); }
+";
+    // Header-defined paired linkage macros + header-contained paired chains +
+    // skipped-include paired chains.
+    std::fs::write(
+        dir.join("extern_c_defs.h"),
+        "\
+#ifndef EXTERN_C_DEFS_H
+#define EXTERN_C_DEFS_H
+#ifdef __cplusplus
+#define HDR_C_BEGIN extern \"C\" {
+#define HDR_C_END }
+#else
+#define HDR_C_BEGIN
+#define HDR_C_END
+#endif
+#endif
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("c_api.h"),
+        "\
+#ifndef C_API_H
+#define C_API_H
+#ifdef __cplusplus
+extern \"C\" {
+#endif
+void api_fn();
+#ifdef __cplusplus
+}
+#endif
+#endif
+",
+    )
+    .unwrap();
+    let paired_macro_hdr_main = "\
+#include \"extern_c_defs.h\"
+HDR_C_BEGIN
+void f();
+HDR_C_END
+namespace legacy { int move(); int stay(); }
+";
+    let included_chain_main = "\
+#include \"c_api.h\"
+namespace legacy { int move(); int stay(); }
+";
+    let skipped_chain_main = "\
+#ifdef ALT_C_API
+#include \"c_api.h\"
+#endif
+namespace legacy { int move(); int stay(); }
+";
+
+    for &(label, src, flags, check_between_f) in &[
+        ("fixture_c", extern_cxx, &["-std=c++17"][..], true),
+        ("fixture_c_norm", extern_cxx_norm, &["-std=c++17"][..], true),
+        ("fixture_c_prime_on", nested_asan, &["-std=c++17", "-DASAN_BUILD"][..], true),
+        ("fixture_c_prime_off", nested_asan, &["-std=c++17", "-UASAN_BUILD"][..], false),
+        ("fixture_d", paired_macro_src, &["-std=c++17"][..], true),
+        ("fixture_d_hdr", paired_macro_hdr_main, &["-std=c++17"][..], true),
+        ("included_chain", included_chain_main, &["-std=c++17"][..], false),
+        ("skipped_chain", skipped_chain_main, &["-std=c++17", "-UALT_C_API"][..], false),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let at_stay = before(src, "int stay();");
+                    let ev_tu = u.at_ev(at_stay).unwrap_or_else(|e| {
+                        panic!("{label} {flags:?} {compat} {scope:?} TU-wide: {e:?}")
+                    });
+                    assert_eq!(ev_tu.placement.opening, legacy);
+                    assert!(
+                        ev_tu.assumptions.contains(PlacementAssumptions::R1_PAIRED_CHAINS),
+                        "{label} {compat} TU-wide missing R1_PAIRED_CHAINS: {:?}",
+                        ev_tu.assumptions.tags()
+                    );
+                    assert!(ev_tu.assumptions.tags().contains(&"R1-paired-chains"));
+
+                    let ev_sc = u.at_in_ev(at_stay, legacy).unwrap_or_else(|e| {
+                        panic!("{label} {flags:?} {compat} {scope:?} scoped: {e:?}")
+                    });
+                    assert_eq!(ev_sc.placement.opening, legacy);
+                    if !matches!(label, "included_chain" | "skipped_chain") {
+                        assert!(
+                            ev_sc.assumptions.contains(PlacementAssumptions::R1_PAIRED_CHAINS),
+                            "{label} {compat} scoped missing R1_PAIRED_CHAINS: {:?}",
+                            ev_sc.assumptions.tags()
+                        );
+                    }
+
+                    // Cut BETWEEN the paired opener and closer (`void f();`) MUST REFUSE!
+                    if check_between_f {
+                        let at_f = before(src, "void f();");
+                        assert!(
+                            u.at(at_f).is_err(),
+                            "{label} {compat} cut at `void f();` between pair must refuse, got {:?}",
+                            u.at(at_f)
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    // Cut strictly between paired non-linkage chains (`#ifdef ALT / namespace hidden {`)
+    // MUST REFUSE at `void f();` even when `ALT` is OFF (where step 4 does not
+    // reject `InsideLinkageOrExport`)!
+    let between_ns_chain = "\
+#ifdef ALT
+namespace hidden {
+#endif
+void f();
+#ifdef ALT
+}
+#endif
+namespace legacy { int move(); int stay(); }
+";
+    for flag in ["-UALT", "-DALT"] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), between_ns_chain, &["-std=c++17", flag]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", flag],
+                between_ns_chain,
+                PpRecordScope::Structure,
+                |u| {
+                    let at_f = before(between_ns_chain, "void f();");
+                    assert!(
+                        matches!(u.at(at_f), Err(R::ConditionalArmChangesScope { .. })),
+                        "between_ns_chain {flag} {compat} at `void f();` must refuse ConditionalArmChangesScope, got {:?}",
+                        u.at(at_f)
+                    );
+                    let at_stay = before(between_ns_chain, "int stay();");
+                    let ev = u.at_ev(at_stay).unwrap();
+                    assert!(ev.assumptions.contains(PlacementAssumptions::R1_PAIRED_CHAINS));
+                },
+            );
+        }
+    }
+
+    // Required negative controls for Rule (3) & Addition (d):
+    std::fs::write(dir.join("undef_flag.h"), "#undef FLAG\n").unwrap();
+    let neg_cases: &[(&str, &str, &[&str])] = &[
+        // Intervening `#undef` of tested name between C1 and C2.
+        (
+            "pair_intervening_undef",
+            "#ifdef FLAG\nnamespace hidden {\n#endif\n#undef FLAG\nvoid f();\n#ifdef FLAG\n}\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UFLAG"],
+        ),
+        // Intervening `#define` of tested name between C1 and C2.
+        (
+            "pair_intervening_define",
+            "#ifndef FLAG\nnamespace hidden {\n#endif\n#define FLAG 1\nvoid f();\n#ifndef FLAG\n}\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DFLAG=1"],
+        ),
+        // Intervening `#include` that `#undef`s the tested name between C1 and C2.
+        (
+            "pair_intervening_include_undef",
+            "#ifdef FLAG\nnamespace hidden {\n#endif\n#include \"undef_flag.h\"\nvoid f();\n#ifdef FLAG\n}\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UFLAG"],
+        ),
+        // Different conditions (`#ifdef A` vs `#ifdef B`).
+        (
+            "pair_different_conditions",
+            "#ifdef A\nnamespace hidden {\n#endif\nvoid f();\n#ifdef B\n}\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UA", "-UB"],
+        ),
+        // Context-sensitive `__LINE__` in condition.
+        (
+            "pair_line_builtin",
+            "#if __LINE__ > 1000\nnamespace hidden {\n#endif\nvoid f();\n#if __LINE__ > 1000\n}\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17"],
+        ),
+        // Context-sensitive `__COUNTER__` in condition (via macro indirection).
+        (
+            "pair_counter_via_macro",
+            "#define CNT_COND (__COUNTER__ > 100)\n#if CNT_COND\nnamespace hidden {\n#endif\nvoid f();\n#if CNT_COND\n}\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17"],
+        ),
+        // Paired macro: unmatched `C_BEGIN` (no `C_END` before `at`).
+        (
+            "paired_macro_unmatched_open",
+            "#ifdef ALT\n#define C_BEGIN namespace hidden {\n#define C_END }\n#else\n#define C_BEGIN\n#define C_END\n#endif\nC_BEGIN\nvoid f();\nnamespace legacy { int move(); int stay(); }\nC_END\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Paired macro: arm mismatch (`C_BEGIN` opens `{` in arm 2 while `C_END` is empty).
+        (
+            "paired_macro_arm_mismatch",
+            "#ifdef A\n#define C_BEGIN namespace hidden {\n#define C_END }\n#elif defined(B)\n#define C_BEGIN namespace hidden {\n#define C_END\n#else\n#define C_BEGIN\n#define C_END\n#endif\nC_BEGIN\nvoid f();\nC_END\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UA", "-UB"],
+        ),
+        // Paired macro: intervening `#undef C_END`.
+        (
+            "paired_macro_intervening_undef",
+            "#ifdef ALT\n#define C_BEGIN namespace hidden {\n#define C_END }\n#else\n#define C_BEGIN\n#define C_END\n#endif\nC_BEGIN\nvoid f();\n#undef C_END\n#define C_END\nC_END\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        // Interleaved chain and paired macro (non-LIFO).
+        (
+            "interleaved_chain_and_macro",
+            "#ifdef ALT\n#define C_BEGIN namespace h2 {\n#define C_END }\n#else\n#define C_BEGIN\n#define C_END\n#endif\n#ifdef ALT\nnamespace h1 {\n#endif\nC_BEGIN\nvoid f();\n#ifdef ALT\n}\n#endif\nC_END\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+    ];
+    for &(label, src, flags) in neg_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Structure, |u| {
+                let at_stay = before(src, "int stay();");
+                assert!(
+                    u.at(at_stay).is_err(),
+                    "{label} {compat} TU-wide must refuse, got {:?}",
+                    u.at(at_stay)
+                );
+            });
+        }
+    }
+}
+
+/// WP-5274 Addition (e) & Fixture (f): caller opt-in `A5-external-defs-neutral`
+/// (OFF by default). Externally definable macros (`UINT64_MAX`, `PATH_MAX`)
+/// stay refused by default, certify when `a5_external_defs_neutral` is enabled
+/// (carrying `A5_EXTERNAL_DEFS_NEUTRAL`), and still refuse when an in-TU
+/// `#define` contains `{` or `namespace`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5274_a5_external_defs_neutral_opt_in() {
+    let dir = scratch::scratch("wp5274-a5-opt-in");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let a5_off = PlacementOptions::default();
+    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+
+    // Fixture (e): `UINT64_MAX` definedness test before `namespace legacy`.
+    let uint64_max_src = "\
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+unsigned long long x = UINT64_MAX;
+namespace legacy { int move(); int stay(); }
+";
+    // Inside `namespace legacy` variant so scoped query also exercises A5.
+    let uint64_max_in_ns = "\
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+namespace legacy { unsigned long long x = UINT64_MAX; int stay(); }
+";
+    // Fixture (f): `PATH_MAX` definedness test before `namespace legacy`.
+    let path_max_src = "\
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+int max_len = PATH_MAX;
+namespace legacy { int move(); int stay(); }
+";
+
+    for &(label, src, in_ns) in &[
+        ("fixture_e_uint64_max", uint64_max_src, false),
+        ("fixture_e_uint64_max_in_ns", uint64_max_in_ns, true),
+        ("fixture_f_path_max", path_max_src, false),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let at_stay = before(src, "int stay();");
+
+                    // A5 OFF (default): MUST REFUSE TU-wide (and scoped if inside `legacy`).
+                    assert!(
+                        matches!(u.at(at_stay), Err(R::ConditionalArmChangesScope { .. })),
+                        "{label} {compat} {scope:?} A5-OFF TU-wide must refuse, got {:?}",
+                        u.at(at_stay)
+                    );
+                    assert!(u.at_opts(at_stay, a5_off).is_err());
+                    if in_ns {
+                        assert!(
+                            u.at_in(at_stay, legacy).is_err(),
+                            "{label} {compat} A5-OFF scoped must refuse"
+                        );
+                    } else {
+                        let ev_sc_off = u.at_in_ev(at_stay, legacy).unwrap();
+                        assert!(
+                            !ev_sc_off
+                                .assumptions
+                                .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                        );
+                    }
+
+                    // A5 ON: MUST CERTIFY `Ok` and carry `A5_EXTERNAL_DEFS_NEUTRAL`.
+                    let ev_tu_on = u.at_opts(at_stay, a5_on).unwrap_or_else(|e| {
+                        panic!("{label} {compat} {scope:?} A5-ON TU-wide: {e:?}")
+                    });
+                    assert_eq!(ev_tu_on.placement.opening, legacy);
+                    assert!(
+                        ev_tu_on
+                            .assumptions
+                            .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL),
+                        "{label} {compat} A5-ON TU-wide missing A5 tag: {:?}",
+                        ev_tu_on.assumptions.tags()
+                    );
+                    assert!(ev_tu_on.assumptions.tags().contains(&"A5-external-defs-neutral"));
+
+                    let ev_sc_on = u.at_in_opts(at_stay, legacy, a5_on).unwrap_or_else(|e| {
+                        panic!("{label} {compat} {scope:?} A5-ON scoped: {e:?}")
+                    });
+                    assert_eq!(ev_sc_on.placement.opening, legacy);
+                    if in_ns {
+                        assert!(
+                            ev_sc_on
+                                .assumptions
+                                .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL),
+                            "{label} {compat} A5-ON scoped missing A5 tag: {:?}",
+                            ev_sc_on.assumptions.tags()
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    // Negative controls with A5 ON: an in-TU `#define` containing `{` or
+    // `namespace` MUST STILL REFUSE even when A5 is enabled!
+    let a5_neg_cases: &[(&str, &str, &[&str])] = &[
+        (
+            "a5_on_in_tu_namespace_open",
+            "#if !defined(BAD_EXT)\n#define BAD_EXT namespace hidden {\n#endif\nBAD_EXT\nvoid f();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DBAD_EXT="],
+        ),
+        (
+            "a5_on_in_tu_scope_kw",
+            "#if !defined(BAD_KW)\n#define BAD_KW extern \"C\"\n#endif\nBAD_KW void f();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DBAD_KW="],
+        ),
+    ];
+    for &(label, src, flags) in a5_neg_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Structure, |u| {
+                let at_stay = before(src, "int stay();");
+                assert!(
+                    u.at_opts(at_stay, a5_on).is_err(),
+                    "{label} {compat} A5-ON TU-wide must still refuse, got {:?}",
+                    u.at_opts(at_stay, a5_on)
+                );
+            });
+        }
+    }
+}
+
+/// WP-5274 Fixture (h): Hazard control — conditional includer entering a
+/// guarded header inside a different namespace (`namespace other { #ifdef
+/// ALT_HDR \n #include "guarded_h.h" \n #endif }`) followed by TU-scope
+/// `#include "guarded_h.h"` MUST KEEP REFUSING TU-wide (`ConditionalEntry` /
+/// `OpeningSpansFiles`), while scoped (`outer = legacy`) certifies under
+/// `-UALT_HDR`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5274_conditional_includer_hazard_control() {
+    let dir = scratch::scratch("wp5274-cond-includer-hazard");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let guarded_hdr = "\
+#ifndef GUARD_5274_H
+#define GUARD_5274_H
+namespace legacy {
+int move();
+int stay();
+}
+#endif
+";
+    let once_hdr = "\
+#pragma once
+namespace legacy {
+int move();
+int stay();
+}
+";
+    std::fs::write(dir.join("guarded_5274.h"), guarded_hdr).unwrap();
+    std::fs::write(dir.join("once_5274.h"), once_hdr).unwrap();
+
+    let main_guarded = "\
+namespace other {
+#ifdef ALT_HDR
+#include \"guarded_5274.h\"
+#endif
+}
+#include \"guarded_5274.h\"
+";
+    let main_once = "\
+namespace other {
+#ifdef ALT_HDR
+#include \"once_5274.h\"
+#endif
+}
+#include \"once_5274.h\"
+";
+
+    for &(label, main_src, hdr_name, hdr_src) in &[
+        ("ifndef_guard", main_guarded, "guarded_5274.h", guarded_hdr),
+        ("pragma_once", main_once, "once_5274.h", once_hdr),
+    ] {
+        for flag in ["-UALT_HDR", "-DALT_HDR"] {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), main_src, &["-std=c++17", flag]);
+            }
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                    with_front_end(
+                        dir.as_ref(),
+                        compat,
+                        &["-std=c++17", flag],
+                        main_src,
+                        scope,
+                        |u| {
+                            let hf = u.file(hdr_name);
+                            let legacy = u.ns("legacy");
+                            let at_stay = before(hdr_src, "int stay();");
+                            let got_tu = u.check(hf, at_stay);
+                            if flag == "-UALT_HDR" {
+                                assert_eq!(
+                                    got_tu,
+                                    Err(R::ConditionalEntry { file: hf }),
+                                    "{label} {flag} {compat} {scope:?} TU-wide must refuse ConditionalEntry"
+                                );
+                                let p_sc = u.check_in(hf, at_stay, legacy).unwrap_or_else(|e| {
+                                    panic!("{label} {flag} {compat} {scope:?} scoped: {e:?}")
+                                });
+                                assert_eq!(p_sc.opening, legacy);
+                            } else {
+                                assert_eq!(
+                                    got_tu,
+                                    Err(R::OpeningSpansFiles),
+                                    "{label} {flag} {compat} {scope:?} TU-wide must refuse OpeningSpansFiles"
+                                );
+                            }
+                        },
+                    );
+                }
             }
         }
     }
