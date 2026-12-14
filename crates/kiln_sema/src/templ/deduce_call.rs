@@ -18,7 +18,7 @@ use kiln_source::Loc;
 use crate::Sema;
 use crate::overload::{ArgInfo, CandidateKind, IcsOptions, OverloadCandidateSet, Rewrite};
 use crate::templ::args::ConvertedArgs;
-use crate::templ::deduce::{DeducedArgs, TdfFlags, Tdk};
+use crate::templ::deduce::{ActiveDeduceSource, DeducedArgs, DeductionProvenance, TdfFlags, Tdk};
 use crate::templ::order::ObjectParam;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::{OwnFnPart, Substituter};
@@ -92,6 +92,11 @@ struct DeductionScope {
     /// (§18.14.12, WP-5001): the part of the function type it failed in,
     /// or `Neutral` for the associated constraints.
     fail_region: Option<DeduceRegion>,
+    /// Whether deduction-input provenance is tracked for this attempt
+    /// (spec/ast.md §18.14.12, WP-5232; always `false` when keys are off).
+    track_provenance: bool,
+    /// Provenance moved out of `DeducedArgs` on successful deduction.
+    provenance: Option<Box<DeductionProvenance>>,
 }
 
 enum DeductionScopeOutcome {
@@ -623,24 +628,16 @@ impl Sema<'_, '_> {
         let written_lookup = self.begin_written_substitution_attempt(ft, caller);
         let default_attempt = self.begin_deduced_default_attempt();
         let ft_first = self.ast.first(ft);
-        let passes_on = self.ast.written_refs.subst_keys_on()
-            && written_lookup
-            && self.kind_of(ft_first) == DeclKind::FunctionTemplate
-            && self.key_scopes.image_builds == 0;
-        let eligible = passes_on && !self.in_written_resolution_trial();
-        let mut dscope = DeductionScope {
-            ft: ft_first,
-            eligible,
-            scope: None,
-            explicit_count: 0,
-            lambdas: self.ast.exprs.lambdas.len(),
-            outcome: None,
-            passes: Vec::new(),
-            passes_on,
-            regions: DeduceRegions::CALL,
-            fail_region: None,
-        };
-        let r = self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
+        let mut dscope = self.new_deduction_scope(ft_first, written_lookup);
+        let mut r =
+            self.deduce_spec_steps(ft, explicit, call, target, loc, &mut params, &mut dscope);
+        let provenance = dscope
+            .provenance
+            .take()
+            .or_else(|| r.as_mut().err().and_then(|f| f.deduced.provenance.take()));
+        if let Err(ref mut f) = r {
+            f.deduced.provenance = None;
+        }
         let signature_missed = self.deduced_signature_missed(ft, &r);
         self.end_deduced_default_attempt(default_attempt, r.is_ok(), signature_missed);
         let lookup = self.end_written_substitution_attempt(written_lookup);
@@ -659,6 +656,10 @@ impl Sema<'_, '_> {
         }
         if let Some(k) = key {
             self.note_selection_attempt_key(k);
+        }
+        if let Some(prov) = provenance {
+            let spec = r.as_ref().ok().copied().map(|s| self.ast.first(s));
+            self.note_deduction_input_provenance(ft_first, key, spec, *prov);
         }
         if r.is_err() {
             let was_repeat = key.is_some_and(|k| k.index() < keys_before);
@@ -693,6 +694,32 @@ impl Sema<'_, '_> {
             &outer,
         );
         r
+    }
+
+    /// Builds the per-attempt deduction bookkeeping scope.
+    fn new_deduction_scope(&self, ft: DeclId, written_lookup: bool) -> DeductionScope {
+        let is_ft = self.ast.written_refs.subst_keys_on()
+            && self.kind_of(ft) == DeclKind::FunctionTemplate
+            && self.key_scopes.image_builds == 0;
+        let passes_on = is_ft && written_lookup;
+        let eligible = passes_on && !self.in_written_resolution_trial();
+        let track_provenance = is_ft
+            && !self.in_written_resolution_trial()
+            && self.key_scopes.shadow_alias_replays == 0;
+        DeductionScope {
+            ft,
+            eligible,
+            scope: None,
+            explicit_count: 0,
+            lambdas: self.ast.exprs.lambdas.len(),
+            outcome: None,
+            passes: Vec::new(),
+            passes_on,
+            regions: DeduceRegions::CALL,
+            fail_region: None,
+            track_provenance,
+            provenance: None,
+        }
     }
 
     /// Closes the deduction's key scope: the key it committed or matched,
@@ -1017,6 +1044,9 @@ impl Sema<'_, '_> {
         d.loc = loc;
         d.params =
             self.ast.template_info(ft).map(|i| self.ast.templates.param_list(i.params).params);
+        if dscope.track_provenance {
+            d.provenance = Some(Box::new(DeductionProvenance::new(n)));
+        }
         d.nttp_types = true;
         d.deferred_nttp_types = Some(Vec::new());
         d.deferred_nttp_bounds = Some(Vec::new());
@@ -1074,6 +1104,9 @@ impl Sema<'_, '_> {
             let any_pack =
                 ptys.iter().any(|&t| crate::templ::pack::type_pattern(self, t).is_some());
             if a.len() > ptys.len() && !variadic && !any_pack {
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 return Err(DeductionFailure::new(Tdk::TooManyArguments, d));
             }
         }
@@ -1090,6 +1123,9 @@ impl Sema<'_, '_> {
                     .arg(1u8)
                     .arg(1u8)
                     .arg(self.decl_name(ft));
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
                 f.diag = Some(msg);
                 return Err(f);
@@ -1144,6 +1180,9 @@ impl Sema<'_, '_> {
                                 }
                                 let l = s.ast.types.arg_list(&v);
                                 d.args[i] = TemplateArg::pack(l);
+                                if let Some(prov) = d.provenance.as_deref_mut() {
+                                    prov.mark_pack(i);
+                                }
                                 continue;
                             }
                             wi += 1;
@@ -1162,6 +1201,9 @@ impl Sema<'_, '_> {
                                 }
                                 let l = s.ast.types.arg_list(&v);
                                 d.args[i] = TemplateArg::pack(l);
+                                if let Some(prov) = d.provenance.as_deref_mut() {
+                                    prov.mark_pack(i);
+                                }
                                 wi = written.len();
                                 break;
                             }
@@ -1175,6 +1217,9 @@ impl Sema<'_, '_> {
                                 ArgView::Type(q) => TemplateArg::ty(s.written_bare(q)),
                                 _ => a,
                             };
+                            if let Some(prov) = d.provenance.as_deref_mut() {
+                                prov.mark_explicit(i);
+                            }
                         }
                         // More arguments than an expanded pack and the parameters
                         // after it take.
@@ -1189,6 +1234,9 @@ impl Sema<'_, '_> {
             }
             let Some(((), failed)) = r else {
                 dscope.abort();
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
             };
             if let Some(i) = bad.or_else(|| failed.is_err().then_some(written.len() - 1)) {
@@ -1201,6 +1249,9 @@ impl Sema<'_, '_> {
                     diag_fail_reason(diag.as_ref()),
                     None,
                 );
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 d.info.param = u16::try_from(i).ok();
                 return Err(DeductionFailure::new(Tdk::InvalidExplicitArguments, d));
             }
@@ -1369,6 +1420,9 @@ impl Sema<'_, '_> {
             match r {
                 None => {
                     dscope.abort();
+                    if let Some(prov) = d.provenance.as_deref_mut() {
+                        prov.incomplete = true;
+                    }
                     return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                 }
                 Some((Ok((t, f, kept)), Ok(()))) => {
@@ -1479,10 +1533,16 @@ impl Sema<'_, '_> {
         let any_pack = ptys.iter().any(|&t| crate::templ::pack::type_pattern(self, t).is_some());
         if call.is_some() && nargs > ptys.len() + retained && !variadic && !any_pack {
             dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+            if let Some(prov) = d.provenance.as_deref_mut() {
+                prov.incomplete = true;
+            }
             return Err(DeductionFailure::new(Tdk::TooManyArguments, d));
         }
         if call.is_some() && nargs < self.fn_min_args(templated) {
             dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+            if let Some(prov) = d.provenance.as_deref_mut() {
+                prov.incomplete = true;
+            }
             return Err(DeductionFailure::new(Tdk::TooFewArguments, d));
         }
         // [temp.deduct.funcaddr]: the function type against the target.
@@ -1495,6 +1555,10 @@ impl Sema<'_, '_> {
         let placeholder_ret = matches!(target, DeduceTarget::FuncAddr(_) | DeduceTarget::Decl(_))
             && self.ast.types.proto(pfn).is_some_and(|p| self.contains_placeholder(p.ret()));
         if let DeduceTarget::FuncAddr(a) | DeduceTarget::Decl(a) = target {
+            if let Some(prov) = d.provenance.as_deref_mut() {
+                prov.source = ActiveDeduceSource::Other;
+                prov.incomplete = true;
+            }
             let decl = matches!(target, DeduceTarget::Decl(_));
             let pfn = if placeholder_ret
                 && let Some(aret) = self.ast.types.proto(a).map(kiln_ast::types::FuncProto::ret)
@@ -1555,6 +1619,10 @@ impl Sema<'_, '_> {
             }
         }
         if let DeduceTarget::Conversion(to) = target {
+            if let Some(prov) = d.provenance.as_deref_mut() {
+                prov.source = ActiveDeduceSource::Other;
+                prov.incomplete = true;
+            }
             let ret =
                 self.ast.types.proto(pfn).map_or(QualType::ERROR, kiln_ast::types::FuncProto::ret);
             let (p, a, tdf) = self.conversion_deduction_pair(ret, to);
@@ -1621,6 +1689,9 @@ impl Sema<'_, '_> {
                 if r != Tdk::Success {
                     self.resugar_mismatch(pat, &mut d);
                     dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+                    if let Some(prov) = d.provenance.as_deref_mut() {
+                        prov.incomplete = true;
+                    }
                     return Err(DeductionFailure::new(r, d));
                 }
                 if self.has_deducible_params(pat, &d, true) {
@@ -1656,6 +1727,9 @@ impl Sema<'_, '_> {
                 self.resugar_mismatch(p, &mut d);
                 self.resugar_arg_mismatch(a.ty, &mut d);
                 dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 return Err(DeductionFailure::new(r, d));
             }
             if r == Tdk::Success {
@@ -1679,6 +1753,9 @@ impl Sema<'_, '_> {
             let (x, y) = self.ty_diff(at, pt);
             let diag = self.diag(DiagId::sema_deduced_nttp_type_mismatch, loc).arg(x).arg(y);
             dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+            if let Some(prov) = d.provenance.as_deref_mut() {
+                prov.incomplete = true;
+            }
             let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
             f.diag = Some(diag);
             return Err(f);
@@ -1686,6 +1763,9 @@ impl Sema<'_, '_> {
         if let Some((n, ty)) = d.nttp_narrowed {
             let diag = self.deduced_bound_narrowing_diag(n, ty, loc);
             dscope.reject(explicit_args, DeductionStep::Deduce, 0);
+            if let Some(prov) = d.provenance.as_deref_mut() {
+                prov.incomplete = true;
+            }
             let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
             f.diag = Some(diag);
             return Err(f);
@@ -1715,6 +1795,9 @@ impl Sema<'_, '_> {
                     }
                     if matches!(d.args[j].view(), ArgView::Null) {
                         d.args[j] = TemplateArg::pack(self.ast.types.arg_list(&[]));
+                    }
+                    if let Some(prov) = d.provenance.as_deref_mut() {
+                        prov.mark_pack(j);
                     }
                     d.info.param = u16::try_from(j).ok();
                     d.info.first = Some(d.args[j]);
@@ -1828,6 +1911,9 @@ impl Sema<'_, '_> {
             }
             if let Some(t) = self.bound_value_type(params, j, depth, &d) {
                 d.args[j] = TemplateArg::ty(t);
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.mark_other(j);
+                }
                 continue;
             }
             if is_pack(self, p) {
@@ -1835,6 +1921,9 @@ impl Sema<'_, '_> {
                 // deduced is deduced as empty.
                 let l = self.ast.types.arg_list(&[]);
                 d.args[j] = TemplateArg::pack(l);
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.mark_pack(j);
+                }
                 // [temp.deduct.general]/5, CWG 1558 (WP-4191): an empty
                 // non-type parameter pack whose declared type is dependent
                 // or instantiation-dependent (`template<class T,
@@ -1888,6 +1977,9 @@ impl Sema<'_, '_> {
                     let prior_args = self.ast.types.arg_list(&d.args[..j]);
                     dscope.reject(prior_args, DeductionStep::Default, j);
                 }
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 d.info.param = u16::try_from(j).ok();
                 return Err(DeductionFailure::new(Tdk::Incomplete, d));
             };
@@ -1910,11 +2002,17 @@ impl Sema<'_, '_> {
             match r {
                 None => {
                     dscope.abort();
+                    if let Some(prov) = d.provenance.as_deref_mut() {
+                        prov.mark_default(j);
+                    }
                     return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                 }
                 Some((Ok(a), Ok(()))) => {
                     dscope.pass(shown, DeductionStep::Default, j);
                     d.args[j] = a;
+                    if let Some(prov) = d.provenance.as_deref_mut() {
+                        prov.mark_default(j);
+                    }
                     defaulted = true;
                 }
                 Some((formed, failed)) => {
@@ -1926,6 +2024,9 @@ impl Sema<'_, '_> {
                         diag_fail_reason(diag.as_ref()),
                         None,
                     );
+                    if let Some(prov) = d.provenance.as_deref_mut() {
+                        prov.mark_default(j);
+                    }
                     // A default that was formed but diagnosed (an
                     // inaccessible `typename T::P`) is shown with the
                     // failure, as clang keeps it in the deduced list.
@@ -2043,6 +2144,9 @@ impl Sema<'_, '_> {
         match r {
             None => {
                 dscope.abort();
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 Err(DeductionFailure::new(Tdk::InstantiationDepth, d))
             }
             Some((Ok(_), Ok(()))) if self.templ.body_invalid.contains(&templated) => {
@@ -2050,6 +2154,9 @@ impl Sema<'_, '_> {
                 // rule is invalid: a substitution failure without a
                 // reason (clang `FinishTemplateArgumentDeduction`).
                 dscope.abort();
+                if let Some(prov) = d.provenance.as_deref_mut() {
+                    prov.incomplete = true;
+                }
                 let mut f = DeductionFailure::new(Tdk::SubstitutionFailure, d);
                 f.args = Some(sugared);
                 Err(f)
@@ -2106,6 +2213,9 @@ impl Sema<'_, '_> {
                     match r {
                         None => {
                             dscope.abort();
+                            if let Some(prov) = d.provenance.as_deref_mut() {
+                                prov.incomplete = true;
+                            }
                             return Err(DeductionFailure::new(Tdk::InstantiationDepth, d));
                         }
                         Some((Ok(()), Ok(()))) => {}
@@ -2210,6 +2320,7 @@ impl Sema<'_, '_> {
                 {
                     self.nttp_resolve.deduced_explicit.insert((el, spec), explicit_cap);
                 }
+                dscope.provenance = d.provenance.take();
                 Ok(spec)
             }
             Some((_, failed)) => {
@@ -2837,27 +2948,35 @@ impl Sema<'_, '_> {
     fn deduce_call_arg(&mut self, p: QualType, a: &ArgInfo, d: &mut DeducedArgs) -> Tdk {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("deduce_call_arg");
+        let prev_source = d.provenance.as_ref().map(|prov| prov.source);
         let t = &self.ast.types;
         let mut p = t.canonical(p);
         let mut flags = TdfFlags::NONE;
         // [temp.deduct.call]/1: a braced-init-list.
         if let Some(li) = a.list {
+            set_deduce_call_source(d, a.expr, false);
             let items: Vec<crate::init::InitValue> = self
                 .ovl
                 .lists
                 .get(li as usize)
                 .map(|l| l.items.iter().map(|x| x.value.clone()).collect())
                 .unwrap_or_default();
-            return self.deduce_from_init_list(p, items, d);
+            let r = self.deduce_from_init_list(p, items, d);
+            restore_deduce_source(d, prev_source);
+            return r;
         }
         let mut at = a.ty;
+        let mut from_overload_set = false;
         // An overload set ([temp.deduct.call]/6): the type of the one
         // member it resolves to, else a non-deduced context.
         if let Some(e) = a.expr
             && let OverloadArg::Set(set) = self.overload_set_arg(e)
         {
             match self.resolve_overload_for_deduction(p, &set, d) {
-                Some(t) => at = t,
+                Some(t) => {
+                    at = t;
+                    from_overload_set = true;
+                }
                 None => return Tdk::Success,
             }
         } else if let Some(set) = a.expr.and_then(|e| self.template_id_ref_set(e)) {
@@ -2871,10 +2990,14 @@ impl Sema<'_, '_> {
             // conversion re-resolves it once `U` is deduced from another
             // argument ([temp.deduct.call]/6, [over.over]/3).
             match self.holding_pending_uses(|s| s.resolve_overload_for_deduction(p, &set, d)) {
-                Some(t) => at = t,
+                Some(t) => {
+                    at = t;
+                    from_overload_set = true;
+                }
                 None => return Tdk::Success,
             }
         }
+        set_deduce_call_source(d, a.expr, from_overload_set);
         let t = &mut self.ast.types;
         let mut at = t.canonical(at);
         match t.canonical_view(p) {
@@ -2938,7 +3061,9 @@ impl Sema<'_, '_> {
         if !multi_ptr {
             flags = flags.union(TdfFlags::DERIVED_CLASS);
         }
-        self.deduce(p, at, flags, d)
+        let r = self.deduce(p, at, flags, d);
+        restore_deduce_source(d, prev_source);
+        r
     }
 
     /// [temp.deduct.call]/1: deduction from a braced-init-list argument
@@ -3902,4 +4027,23 @@ fn is_param_abi_failure(id: DiagId) -> bool {
             | DiagId::sema_swift_abi_parameter_wrong_type
             | DiagId::sema_swift_param_attr_not_swiftcall
     )
+}
+
+/// Sets the active operand source for one call argument in [`DeducedArgs`].
+fn set_deduce_call_source(d: &mut DeducedArgs, expr: Option<ExprId>, from_overload_set: bool) {
+    if let Some(prov) = d.provenance.as_deref_mut() {
+        prov.source = if from_overload_set {
+            prov.incomplete = true;
+            ActiveDeduceSource::Other
+        } else {
+            expr.map_or(ActiveDeduceSource::Other, ActiveDeduceSource::Operand)
+        };
+    }
+}
+
+/// Restores the saved active operand source in [`DeducedArgs`].
+fn restore_deduce_source(d: &mut DeducedArgs, prev: Option<ActiveDeduceSource>) {
+    if let (Some(prov), Some(prev)) = (d.provenance.as_deref_mut(), prev) {
+        prov.source = prev;
+    }
 }

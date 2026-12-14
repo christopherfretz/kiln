@@ -141,11 +141,15 @@ impl Oven {
     /// potential-constant frame objects are tracked, or while a caller's
     /// option for the next evaluation is still set.
     pub fn snap_ready(&self) -> Result<(), String> {
+        self.snap_ready_with(false)
+    }
+
+    fn snap_ready_with(&self, allow_host: bool) -> Result<(), String> {
         let busy = |what: &str| Err(format!("Oven.{what}"));
         if self.ctx_depth != 0 {
             return busy(&format!("ctx_depth: {} evaluations are running", self.ctx_depth));
         }
-        if self.host.handler.is_some() {
+        if !allow_host && self.host.handler.is_some() {
             // What a host call produced belongs to this compilation
             // (spec/host-calls.md §6).
             return busy("host: a host-call handler is registered");
@@ -202,6 +206,15 @@ impl Oven {
     /// [`Oven::snap_ready`]'s.
     pub fn snap_put(&self, w: &mut Writer) -> Result<(), String> {
         self.snap_ready()?;
+        self.put_state(w, &mut |_, _| {});
+        Ok(())
+    }
+
+    /// Writes the Oven's state for an ephemeral in-memory verifier copy,
+    /// omitting any registered host-call handler (which is never persisted
+    /// to a snapshot; spec/host-calls.md §6).
+    pub fn snap_put_for_verifier(&self, w: &mut Writer) -> Result<(), String> {
+        self.snap_ready_with(true)?;
         self.put_state(w, &mut |_, _| {});
         Ok(())
     }
