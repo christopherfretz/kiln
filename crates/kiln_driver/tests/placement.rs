@@ -3,14 +3,18 @@
 
 mod scratch;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::{
+    AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality, NonNeutralMacroReason,
     Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason as R,
-    placement_admissible, placement_admissible_in, placement_admissible_in_with_evidence,
+    UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
+    external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
+    placement_admissible_in, placement_admissible_in_with_evidence,
     placement_admissible_in_with_options, placement_admissible_with_evidence,
     placement_admissible_with_options,
 };
@@ -78,7 +82,7 @@ impl Unit<'_> {
         &self,
         file: FileId,
         at: usize,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
         placement_admissible_with_options(
             self.ast,
@@ -95,7 +99,7 @@ impl Unit<'_> {
         file: FileId,
         at: usize,
         outer: DeclId,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
         placement_admissible_in_with_options(
             self.ast,
@@ -108,7 +112,7 @@ impl Unit<'_> {
         )
     }
 
-    fn at_opts(&self, at: usize, options: PlacementOptions) -> Result<PlacementEvidence, R> {
+    fn at_opts(&self, at: usize, options: &PlacementOptions) -> Result<PlacementEvidence, R> {
         self.check_opts(self.main, at, options)
     }
 
@@ -116,7 +120,7 @@ impl Unit<'_> {
         &self,
         at: usize,
         outer: DeclId,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
         self.check_in_opts(self.main, at, outer, options)
     }
@@ -9515,7 +9519,7 @@ ATTR
 namespace legacy { int move(); int stay(); }
 END
 ";
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for flag in ["-UALT", "-DALT"] {
         for &cc in &clangs {
             compile_with_clang(cc, dir.as_ref(), hazard_control, &["-std=c++17", flag]);
@@ -9540,11 +9544,11 @@ END
                             "hazard_control {flag} {compat} {scope:?} scoped must refuse"
                         );
                         assert!(
-                            u.at_opts(at_stay, a5_on).is_err(),
+                            u.at_opts(at_stay, &a5_on).is_err(),
                             "hazard_control {flag} {compat} {scope:?} A5-ON TU-wide must refuse"
                         );
                         assert!(
-                            u.at_in_opts(at_stay, legacy, a5_on).is_err(),
+                            u.at_in_opts(at_stay, legacy, &a5_on).is_err(),
                             "hazard_control {flag} {compat} {scope:?} A5-ON scoped must refuse"
                         );
                     },
@@ -9918,7 +9922,7 @@ namespace legacy { int move(); int stay(); }
 
 /// WP-5274 Addition (e) & Fixture (f): caller opt-in `A5-external-defs-neutral`
 /// (OFF by default). Externally definable macros (`UINT64_MAX`, `PATH_MAX`)
-/// stay refused by default, certify when `a5_external_defs_neutral` is enabled
+/// stay refused by default, certify when A5 is enabled
 /// (carrying `A5_EXTERNAL_DEFS_NEUTRAL`), and still refuse when an in-TU
 /// `#define` contains `{` or `namespace`.
 #[test]
@@ -9932,7 +9936,7 @@ fn wp5274_a5_external_defs_neutral_opt_in() {
     assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
 
     let a5_off = PlacementOptions::default();
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
 
     // Fixture (e): `UINT64_MAX` definedness test before `namespace legacy`.
     let uint64_max_src = "\
@@ -9978,7 +9982,7 @@ namespace legacy { int move(); int stay(); }
                         "{label} {compat} {scope:?} A5-OFF TU-wide must refuse, got {:?}",
                         u.at(at_stay)
                     );
-                    assert!(u.at_opts(at_stay, a5_off).is_err());
+                    assert!(u.at_opts(at_stay, &a5_off).is_err());
                     if in_ns {
                         assert!(
                             u.at_in(at_stay, legacy).is_err(),
@@ -9994,7 +9998,7 @@ namespace legacy { int move(); int stay(); }
                     }
 
                     // A5 ON: MUST CERTIFY `Ok` and carry `A5_EXTERNAL_DEFS_NEUTRAL`.
-                    let ev_tu_on = u.at_opts(at_stay, a5_on).unwrap_or_else(|e| {
+                    let ev_tu_on = u.at_opts(at_stay, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON TU-wide: {e:?}")
                     });
                     assert_eq!(ev_tu_on.placement.opening, legacy);
@@ -10007,7 +10011,7 @@ namespace legacy { int move(); int stay(); }
                     );
                     assert!(ev_tu_on.assumptions.tags().contains(&"A5-external-defs-neutral"));
 
-                    let ev_sc_on = u.at_in_opts(at_stay, legacy, a5_on).unwrap_or_else(|e| {
+                    let ev_sc_on = u.at_in_opts(at_stay, legacy, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON scoped: {e:?}")
                     });
                     assert_eq!(ev_sc_on.placement.opening, legacy);
@@ -10058,9 +10062,9 @@ namespace legacy { int move(); int stay(); }
             with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Structure, |u| {
                 let at_stay = before(src, "int stay();");
                 assert!(
-                    u.at_opts(at_stay, a5_on).is_err(),
+                    u.at_opts(at_stay, &a5_on).is_err(),
                     "{label} {compat} A5-ON TU-wide must still refuse, got {:?}",
-                    u.at_opts(at_stay, a5_on)
+                    u.at_opts(at_stay, &a5_on)
                 );
             });
         }
@@ -10326,7 +10330,7 @@ namespace legacy { int move(); int stay(); }
     for &cc in &clangs {
         compile_with_clang(cc, dir.as_ref(), open_helper_src, &["-std=c++17"]);
     }
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(
             dir.as_ref(),
@@ -10340,17 +10344,17 @@ namespace legacy { int move(); int stay(); }
                 let at_inside = before(open_helper_src, "void f();");
                 assert!(u.at(at_stay).is_err(), "{compat} open helper A5-OFF must refuse");
                 assert!(
-                    u.at_opts(at_inside, a5_on).is_err(),
+                    u.at_opts(at_inside, &a5_on).is_err(),
                     "{compat} cut inside C_BEGIN/C_END must refuse even with A5 ON"
                 );
                 let ev = u
-                    .at_opts(at_stay, a5_on)
+                    .at_opts(at_stay, &a5_on)
                     .unwrap_or_else(|e| panic!("{compat} open helper A5-ON TU-wide: {e:?}"));
                 assert_eq!(ev.placement.opening, legacy);
                 assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
                 assert!(ev.assumptions.contains(PlacementAssumptions::R1_PAIRED_CHAINS));
                 let ev_sc = u
-                    .at_in_opts(at_stay, legacy, a5_on)
+                    .at_in_opts(at_stay, legacy, &a5_on)
                     .unwrap_or_else(|e| panic!("{compat} open helper A5-ON scoped: {e:?}"));
                 assert_eq!(ev_sc.placement.opening, legacy);
                 assert!(ev_sc.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
@@ -10456,9 +10460,9 @@ namespace legacy { int move(); int stay(); }
                 |u| {
                     let at_stay = before(src, "int stay();");
                     assert!(
-                        u.at_opts(at_stay, a5_on).is_err(),
+                        u.at_opts(at_stay, &a5_on).is_err(),
                         "{label} {compat} must refuse even with A5 ON, got {:?}",
-                        u.at_opts(at_stay, a5_on)
+                        u.at_opts(at_stay, &a5_on)
                     );
                 },
             );
@@ -10685,7 +10689,7 @@ void f() {
             &["-std=c++17", "-UALT"],
         ),
     ];
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for &(label, src, flags) in neg_cases {
         for &cc in &clangs {
             compile_with_clang(cc, dir.as_ref(), src, flags);
@@ -10699,9 +10703,9 @@ void f() {
                     u.at(at_stay)
                 );
                 assert!(
-                    u.at_opts(at_stay, a5_on).is_err(),
+                    u.at_opts(at_stay, &a5_on).is_err(),
                     "{label} {compat} A5 ON must refuse, got {:?}",
-                    u.at_opts(at_stay, a5_on)
+                    u.at_opts(at_stay, &a5_on)
                 );
             });
         }
@@ -10853,7 +10857,7 @@ namespace proj { void run_once(); }
             "#include \"thread_like.h\"\n#include \"map_like.h\"\nnamespace legacy { int move(); int stay(); }\n",
         ),
     ];
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for &(label, src) in order_cases {
         for &cc in &clangs {
             compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
@@ -10869,14 +10873,14 @@ namespace proj { void run_once(); }
                         "{label} {compat} {scope:?} A5-OFF must refuse"
                     );
                     // With A5 ON, EVERY order certifies `Ok` with `A5_EXTERNAL_DEFS_NEUTRAL`.
-                    let ev_tu = u.at_opts(at_stay, a5_on).unwrap_or_else(|e| {
+                    let ev_tu = u.at_opts(at_stay, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON TU-wide: {e:?}")
                     });
                     assert_eq!(ev_tu.placement.opening, legacy);
                     assert!(
                         ev_tu.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
                     );
-                    let ev_sc = u.at_in_opts(at_stay, legacy, a5_on).unwrap_or_else(|e| {
+                    let ev_sc = u.at_in_opts(at_stay, legacy, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON scoped: {e:?}")
                     });
                     assert_eq!(ev_sc.placement.opening, legacy);
@@ -10980,9 +10984,9 @@ void MyFenceRedef();
                 |u| {
                     let at_stay = before(src, "int stay();");
                     assert!(
-                        u.at_opts(at_stay, a5_on).is_err(),
+                        u.at_opts(at_stay, &a5_on).is_err(),
                         "{label} {compat} must refuse even with A5 ON, got {:?}",
-                        u.at_opts(at_stay, a5_on)
+                        u.at_opts(at_stay, &a5_on)
                     );
                 },
             );
@@ -11138,5 +11142,1778 @@ namespace legacy { int move(); int stay(); }
                 );
             });
         }
+    }
+}
+
+/// WP-5278: `<cstdlib>` repro — an ordinary `#include <cstdlib>` records
+/// platform macros with scope tokens (`__BEGIN_DECLS`, `_GLIBCXX_BEGIN_EXTERN_C`,
+/// `_GLIBCXX_BEGIN_NAMESPACE_CXX11`, ...), which `non_neutral_external_macros`
+/// and `external_macro_neutrality` report as `NonNeutral` with exact `file:line`
+/// provenance and reason at both compat 19 and 22.
+#[test]
+fn wp5278_cstdlib_non_neutral_external_macros() {
+    let dir = scratch::scratch("wp5278-cstdlib-repro");
+    let src = "\
+#include <cstdlib>
+namespace legacy {
+  int move();
+  int stay();
+}
+";
+    let expected_non_neutral: &[&str] = &[
+        "_GLIBCXX17_INLINE",
+        "_GLIBCXX_BEGIN_EXTERN_C",
+        "_GLIBCXX_BEGIN_INLINE_ABI_NAMESPACE",
+        "_GLIBCXX_BEGIN_NAMESPACE_CXX11",
+        "_GLIBCXX_BEGIN_NAMESPACE_LDBL_OR_CXX11",
+        "_GLIBCXX_END_EXTERN_C",
+        "_GLIBCXX_END_INLINE_ABI_NAMESPACE",
+        "_GLIBCXX_END_NAMESPACE_CXX11",
+        "_GLIBCXX_END_NAMESPACE_LDBL_OR_CXX11",
+        "_PSTL_PRAGMA",
+        "_PSTL_PRAGMA_DECLARE_REDUCTION",
+        "_PSTL_PRAGMA_DECLARE_SIMD",
+        "_PSTL_PRAGMA_MESSAGE_IMPL",
+        "_PSTL_PRAGMA_SIMD",
+        "_PSTL_PRAGMA_SIMD_REDUCTION",
+        "__BEGIN_DECLS",
+        "__END_DECLS",
+        "__errordecl",
+        "__extern_always_inline",
+        "__extern_inline",
+        "__fortify_function",
+        "__glibc_macro_warning",
+        "__glibc_macro_warning1",
+        "__private_extern__",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+            let non_neutral = non_neutral_external_macros(u.ast, u.sm, u.pp);
+            let actual_names: Vec<&str> = non_neutral.keys().map(String::as_str).collect();
+            assert_eq!(
+                actual_names, expected_non_neutral,
+                "{compat} exact sorted <cstdlib> non-neutral macro set mismatch"
+            );
+            for &expected in expected_non_neutral {
+                let prov = non_neutral.get(expected).unwrap();
+                assert!(!prov.file.is_empty(), "{compat} `{expected}` empty file");
+                assert!(prov.line > 0, "{compat} `{expected}` line should be > 0: {prov:?}");
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, expected),
+                    ExternalMacroNeutrality::NonNeutral(prov.clone()),
+                    "{compat} per-name query must match non_neutral_external_macros for `{expected}`"
+                );
+            }
+        });
+
+        // `Structure`-only record cannot prove neutrality -> `IncompleteRecord`.
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Structure, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "__BEGIN_DECLS"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord)
+            );
+            assert!(non_neutral_external_macros(u.ast, u.sm, u.pp).is_empty());
+        });
+    }
+}
+
+/// WP-5278: Exact allowlist round-trip and per-cut isolation across plain
+/// placement (TU-wide & scoped), entered child headers, macro arguments, and
+/// paired linkage helpers at compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5278_a5_allowlist_exact_roundtrip_and_isolation() {
+    let dir = scratch::scratch("wp5278-a5-allowlist-roundtrip");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let discover = PlacementOptions::with_a5_discover_all();
+    let allow_empty = PlacementOptions::with_a5_allowlist(std::iter::empty::<&str>());
+
+    // Case 1: Two open macros before the cut, plus an unrelated open macro
+    // mentioned ONLY after the cut (`UNUSED_OPEN`).
+    let two_macros_src = "\
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 99
+#endif
+int a = PATH_MAX;
+unsigned long long b = UINT64_MAX;
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    // Case 2: Open macros inside `namespace legacy` (tests scoped `at_in_opts` too).
+    let scoped_two_src = "\
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 99
+#endif
+namespace legacy {
+  int a = PATH_MAX;
+  unsigned long long b = UINT64_MAX;
+  int stay();
+  int after = UNUSED_OPEN;
+}
+";
+
+    // Case 3: Function-like macro called with two open macro arguments.
+    let macro_args_src = "\
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 99
+#endif
+#define ADD_TWO(x, y) ((x) + (y))
+unsigned long long sum = ADD_TWO(PATH_MAX, UINT64_MAX);
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    // Case 4: Paired linkage macro with two open head-neutral helpers.
+    let paired_helpers_src = "\
+#ifndef EXT_STRICT_BEGIN
+#define EXT_STRICT_BEGIN _Pragma(\"clang diagnostic push\")
+#endif
+#ifndef EXT_STRICT_END
+#define EXT_STRICT_END _Pragma(\"clang diagnostic pop\")
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 1
+#endif
+#ifdef __cplusplus
+#define C_BEGIN extern \"C\" { EXT_STRICT_BEGIN
+#define C_END EXT_STRICT_END }
+#else
+#define C_BEGIN EXT_STRICT_BEGIN
+#define C_END EXT_STRICT_END
+#endif
+C_BEGIN
+void f();
+C_END
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    // Case 5: Entered child header referencing two open external macros.
+    std::fs::write(
+        dir.join("child_two_a5.h"),
+        "\
+#ifndef CHILD_TWO_A5_H
+#define CHILD_TWO_A5_H
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+int child_a = PATH_MAX;
+unsigned long long child_b = UINT64_MAX;
+#endif
+",
+    )
+    .unwrap();
+    let child_include_src = "\
+#include \"child_two_a5.h\"
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 5
+#endif
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    let cases: &[(&str, &str, &[&str], bool)] = &[
+        ("two_macros_tu", two_macros_src, &["PATH_MAX", "UINT64_MAX"], false),
+        ("two_macros_scoped", scoped_two_src, &["PATH_MAX", "UINT64_MAX"], true),
+        ("macro_args_two", macro_args_src, &["PATH_MAX", "UINT64_MAX"], false),
+        ("paired_two_helpers", paired_helpers_src, &["EXT_STRICT_BEGIN", "EXT_STRICT_END"], false),
+        ("child_header_two", child_include_src, &["PATH_MAX", "UINT64_MAX"], false),
+    ];
+
+    for &(label, src, expected_slice, test_scoped) in cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        let expected_set: BTreeSet<String> =
+            expected_slice.iter().map(|s| (*s).to_owned()).collect();
+        let expected_assumed = AssumedExternalMacros::Known(expected_set.clone());
+        let allow_exact = PlacementOptions::with_a5_allowlist(expected_set.iter().cloned());
+
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let at_stay = before(src, "int stay();");
+
+                    // A5 OFF and empty allowlist MUST refuse.
+                    assert!(u.at(at_stay).is_err(), "{label} {compat} A5-OFF must refuse");
+                    assert!(
+                        u.at_opts(at_stay, &allow_empty).is_err(),
+                        "{label} {compat} empty allowlist must refuse"
+                    );
+
+                    // Discovery returns exact complete set (excluding UNUSED_OPEN).
+                    let ev_disc = u
+                        .at_opts(at_stay, &discover)
+                        .unwrap_or_else(|e| panic!("{label} {compat} {scope:?} discover: {e:?}"));
+                    assert_eq!(ev_disc.placement.opening, legacy);
+                    assert!(
+                        ev_disc
+                            .assumptions
+                            .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    );
+                    assert_eq!(
+                        ev_disc.assumed_external_macros, expected_assumed,
+                        "{label} {compat} {scope:?} discovered set mismatch"
+                    );
+
+                    // Exact allowlist reproduces the exact Ok answer.
+                    let ev_allow = u
+                        .at_opts(at_stay, &allow_exact)
+                        .unwrap_or_else(|e| panic!("{label} {compat} {scope:?} exact: {e:?}"));
+                    assert_eq!(ev_allow, ev_disc);
+
+                    // Dropping ANY single name from the allowlist MUST refuse.
+                    for drop_name in &expected_set {
+                        let partial = PlacementOptions::with_a5_allowlist(
+                            expected_set.iter().filter(|n| *n != drop_name).cloned(),
+                        );
+                        assert!(
+                            u.at_opts(at_stay, &partial).is_err(),
+                            "{label} {compat} dropping `{drop_name}` must refuse"
+                        );
+                    }
+
+                    if test_scoped {
+                        assert!(u.at_in(at_stay, legacy).is_err());
+                        let ev_sc_disc = u.at_in_opts(at_stay, legacy, &discover).unwrap();
+                        assert_eq!(ev_sc_disc.assumed_external_macros, expected_assumed);
+                        let ev_sc_allow = u.at_in_opts(at_stay, legacy, &allow_exact).unwrap();
+                        assert_eq!(ev_sc_allow, ev_sc_disc);
+                        for drop_name in &expected_set {
+                            let partial = PlacementOptions::with_a5_allowlist(
+                                expected_set.iter().filter(|n| *n != drop_name).cloned(),
+                            );
+                            assert!(
+                                u.at_in_opts(at_stay, legacy, &partial).is_err(),
+                                "{label} {compat} scoped dropping `{drop_name}` must refuse"
+                            );
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
+/// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
+/// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
+/// (`Unknown`), skipped `#define` (`Unknown`, or `NonNeutral` when also proven),
+/// `push_macro`/`pop_macro` (`Unknown`), and never-entered header (`Unknown`,
+/// while proven `NonNeutral` still wins) at compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5278_per_command_external_macro_neutrality_verdicts() {
+    let dir = scratch::scratch("wp5278-neutrality-verdicts");
+
+    // 1. Clean TU (no skipped `#include`s): tests proven absence, clean defs,
+    //    non-neutral defs, transitive macro-reference closure (neutral,
+    //    non-neutral, cycles, and aliases to unknown referents), pastes,
+    //    skipped `#define`s, and push_macro.
+    let clean_src = "\
+#define NEUTRAL_NUM 4096
+#define NEUTRAL_ATTR [[nodiscard]]
+#define NEUTRAL_EMPTY
+#define BAD_NS namespace hidden {
+#define BAD_RBRACE }
+#define TARGET_M 1
+#define ALIAS_TO_DEF TARGET_M
+#define ALIAS_TO_BAD BAD_NS
+#define TRANSITIVE_BAD ALIAS_TO_BAD
+#define ALIAS_TO_UNDEF SOME_OTHER_MACRO
+#define ALIAS_FN(x) SOME_OTHER_FN(x)
+#define CYC_A CYC_B
+#define CYC_B CYC_A
+#define CYC_WITH_BAD_A CYC_WITH_BAD_B
+#define CYC_WITH_BAD_B CYC_WITH_BAD_A BAD_NS
+#define PASTE_M(a, b) a##b
+#define ALIAS_TO_PASTE(a, b) PASTE_M(a, b)
+#ifdef ALT
+#define SKIPPED_ONLY 1
+#define SKIPPED_AND_BAD 1
+#else
+#define SKIPPED_AND_BAD extern \"C\" {
+#endif
+#define ALIAS_TO_SKIPPED SKIPPED_ONLY
+#define ALIAS_TO_SKIPPED_AND_BAD SKIPPED_AND_BAD
+#pragma push_macro(\"PUSHED_M\")
+#pragma pop_macro(\"PUSHED_M\")
+int ok = NEUTRAL_NUM;
+";
+    let flags = &[
+        "-std=c++17",
+        "-UALT",
+        "-DCMD_OK=123",
+        "-DCMD_BAD=extern \"C\" {",
+        "-DCMD_BAD_THEN_UNDEF=namespace z {",
+        "-UCMD_BAD_THEN_UNDEF",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, flags, clean_src, PpRecordScope::Full, |u| {
+            // Proven absence -> HeadNeutral.
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "TOTALLY_ABSENT_MACRO"),
+                ExternalMacroNeutrality::HeadNeutral,
+                "{compat} proven absence must be HeadNeutral"
+            );
+            // Clean head-neutral `#define`s, `-D`, and alias to neutral macro -> HeadNeutral.
+            for name in [
+                "NEUTRAL_NUM",
+                "NEUTRAL_ATTR",
+                "NEUTRAL_EMPTY",
+                "CMD_OK",
+                "TARGET_M",
+                "ALIAS_TO_DEF",
+            ] {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, name),
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{compat} `{name}` must be HeadNeutral"
+                );
+            }
+            // Non-neutral in-TU `#define`s with exact file:line & reason.
+            let bad_ns_prov = match external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_NS") {
+                ExternalMacroNeutrality::NonNeutral(p) => {
+                    assert!(
+                        std::path::Path::new(&p.file)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("cpp")),
+                        "{compat} BAD_NS file: {}",
+                        p.file
+                    );
+                    assert_eq!(p.line, 4, "{compat} BAD_NS line");
+                    assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                    p
+                }
+                other => panic!("{compat} expected NonNeutral for BAD_NS, got {other:?}"),
+            };
+            // Transitive aliases (including through a cycle with a non-neutral branch)
+            // close to `NonNeutral` with the underlying referent's exact provenance.
+            for alias_bad in ["ALIAS_TO_BAD", "TRANSITIVE_BAD", "CYC_WITH_BAD_A", "CYC_WITH_BAD_B"]
+            {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, alias_bad),
+                    ExternalMacroNeutrality::NonNeutral(bad_ns_prov.clone()),
+                    "{compat} `{alias_bad}` must close transitively to BAD_NS provenance"
+                );
+            }
+            match external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_RBRACE") {
+                ExternalMacroNeutrality::NonNeutral(p) => {
+                    assert_eq!(p.line, 5, "{compat} BAD_RBRACE line");
+                    assert_eq!(p.reason, NonNeutralMacroReason::UnbalancedBracesOrRuleB);
+                }
+                other => panic!("{compat} expected NonNeutral for BAD_RBRACE, got {other:?}"),
+            }
+            // Non-neutral `-D` (including one subsequently `-U`'d).
+            for cmd_bad in ["CMD_BAD", "CMD_BAD_THEN_UNDEF"] {
+                match external_macro_neutrality(u.ast, u.sm, u.pp, cmd_bad) {
+                    ExternalMacroNeutrality::NonNeutral(p) => {
+                        assert_eq!(p.file, "<command line>", "{compat} {cmd_bad} file");
+                        assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                    }
+                    other => panic!("{compat} expected NonNeutral for {cmd_bad}, got {other:?}"),
+                }
+            }
+            // Unclosable aliases (undefined target, cycle, paste referent, skipped referent)
+            // stay `Unknown(MacroAlias)`.
+            for alias in [
+                "ALIAS_TO_UNDEF",
+                "ALIAS_FN",
+                "CYC_A",
+                "CYC_B",
+                "ALIAS_TO_PASTE",
+                "ALIAS_TO_SKIPPED",
+            ] {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, alias),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                    "{compat} `{alias}` must be Unknown(MacroAlias)"
+                );
+            }
+            // Token paste -> Unknown(TokenPaste).
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "PASTE_M"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
+            );
+            // Skipped `#define` only -> Unknown(SkippedDefine).
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "SKIPPED_ONLY"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+            // Skipped `#define` + live non-neutral `#define` -> NonNeutral wins,
+            // and aliases to it close transitively to the same provenance.
+            let skipped_bad_prov =
+                match external_macro_neutrality(u.ast, u.sm, u.pp, "SKIPPED_AND_BAD") {
+                    ExternalMacroNeutrality::NonNeutral(p) => {
+                        assert_eq!(p.line, 22);
+                        assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                        p
+                    }
+                    other => {
+                        panic!("{compat} expected NonNeutral for SKIPPED_AND_BAD, got {other:?}")
+                    }
+                };
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "ALIAS_TO_SKIPPED_AND_BAD"),
+                ExternalMacroNeutrality::NonNeutral(skipped_bad_prov)
+            );
+            // `push_macro`/`pop_macro` -> Unknown(PushPopMacro).
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "PUSHED_M"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro)
+            );
+            // Bulk query `non_neutral_external_macros` agrees with per-name closure.
+            let all_nn = non_neutral_external_macros(u.ast, u.sm, u.pp);
+            for expected_nn in [
+                "BAD_NS",
+                "BAD_RBRACE",
+                "CMD_BAD",
+                "CMD_BAD_THEN_UNDEF",
+                "SKIPPED_AND_BAD",
+                "ALIAS_TO_BAD",
+                "TRANSITIVE_BAD",
+                "ALIAS_TO_SKIPPED_AND_BAD",
+                "CYC_WITH_BAD_A",
+                "CYC_WITH_BAD_B",
+            ] {
+                assert!(all_nn.contains_key(expected_nn), "{compat} missing `{expected_nn}`");
+            }
+            for not_nn in ["ALIAS_TO_DEF", "CYC_A", "CYC_B", "ALIAS_TO_PASTE", "ALIAS_TO_SKIPPED"] {
+                assert!(!all_nn.contains_key(not_nn), "{compat} unexpected `{not_nn}`");
+            }
+        });
+    }
+
+    // 2. Skipped-arm `#include`s and false `#if __has_include(...)` misses
+    //    (WP-5282):
+    //    - A6 OFF (`external_macro_neutrality` / `PlacementOptions::off()`):
+    //      returns `Unknown(NeverEnteredHeader)` for absent/neutral names,
+    //      with empty assumptions and `AssumedObservedArms::None`.
+    //    - A6 ON (`external_macro_neutrality_with_options(..., &with_a6())`):
+    //      returns `HeadNeutral` with `A6_OBSERVED_CONFIGURATIONS` and EVERY
+    //      waived skipped `#include` site listed as `WaivedArmTarget::SkippedInclude`.
+    //    - Proven `NonNeutral` still reports `NonNeutral` with NO A6 tag, and
+    //      `Structure` scope stays `Unknown(IncompleteRecord)` under both.
+    std::fs::write(dir.join("never_entered.h"), "#define HIDDEN_BAD namespace h {\n").unwrap();
+    let a6_off = PlacementOptions::off();
+    let a6_on = PlacementOptions::with_a6();
+    let skipped_cases: &[(&str, &str, &[&str])] = &[
+        (
+            "literal_skipped_include",
+            "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include \"never_entered.h\"\n#endif\nint x = OK_M;\n",
+            &["#include \"never_entered.h\""],
+        ),
+        (
+            "macro_form_skipped_include",
+            "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include NEVER_HDR_MACRO\n#endif\nint x = OK_M;\n",
+            &["#include NEVER_HDR_MACRO"],
+        ),
+        (
+            "has_include_miss",
+            "#define OK_M 1\n#define BAD_M namespace q {\n#if __has_include(\"no_such_hdr.h\")\n#include \"no_such_hdr.h\"\n#endif\nint x = OK_M;\n",
+            &["#include \"no_such_hdr.h\""],
+        ),
+        (
+            "both_skipped_arm_and_has_include_miss",
+            "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include \"never_entered.h\"\n#endif\n#if __has_include(\"no_such_hdr.h\")\n#include \"no_such_hdr.h\"\n#endif\nint x = OK_M;\n",
+            &["#include \"never_entered.h\"", "#include \"no_such_hdr.h\""],
+        ),
+    ];
+    for &(label, src, expected_incs) in skipped_cases {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UALT"],
+                src,
+                PpRecordScope::Full,
+                |u| {
+                    for query in ["ABSENT_M", "OK_M", "HIDDEN_BAD"] {
+                        // A6 OFF: Unknown(NeverEnteredHeader).
+                        assert_eq!(
+                            external_macro_neutrality(u.ast, u.sm, u.pp, query),
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::NeverEnteredHeader
+                            ),
+                            "{label} {compat} A6 OFF `{query}` must be Unknown(NeverEnteredHeader)"
+                        );
+                        let off_ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, query, &a6_off,
+                        );
+                        assert_eq!(
+                            off_ev.verdict,
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::NeverEnteredHeader
+                            ),
+                            "{label} {compat} A6 OFF with_options `{query}`"
+                        );
+                        assert_eq!(off_ev.assumptions, PlacementAssumptions::NONE);
+                        assert_eq!(off_ev.assumed_observed_arms, AssumedObservedArms::None);
+
+                        // A6 ON: HeadNeutral + A6 tag + exact SkippedInclude site(s).
+                        let on_ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, query, &a6_on,
+                        );
+                        assert_eq!(
+                            on_ev.verdict,
+                            ExternalMacroNeutrality::HeadNeutral,
+                            "{label} {compat} A6 ON `{query}` must be HeadNeutral"
+                        );
+                        assert_eq!(
+                            on_ev.assumptions,
+                            PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                            "{label} {compat} A6 ON `{query}` must carry A6 tag"
+                        );
+                        let waived = on_ev
+                            .assumed_observed_arms
+                            .known()
+                            .expect("A6 ON must list known SkippedInclude site(s)");
+                        assert_eq!(
+                            waived.len(),
+                            expected_incs.len(),
+                            "{label} {compat} `{query}` waived sites: {waived:?}"
+                        );
+                        for (idx, &inc_txt) in expected_incs.iter().enumerate() {
+                            let expected_lo = u32::try_from(src.find(inc_txt).unwrap()).unwrap();
+                            let expected_hi = expected_lo + u32::try_from(inc_txt.len()).unwrap();
+                            let expected_cid = u32::try_from(idx).unwrap();
+                            assert!(
+                                waived.iter().any(|t| matches!(
+                                    t,
+                                    WaivedArmTarget::SkippedInclude {
+                                        file,
+                                        chain_id,
+                                        arm_index: 0,
+                                        byte_range,
+                                        include_text,
+                                    } if file.ends_with("unit.cpp")
+                                        && *chain_id == expected_cid
+                                        && *byte_range == (expected_lo, expected_hi)
+                                        && include_text == inc_txt
+                                )),
+                                "{label} {compat} `{query}` missing SkippedInclude `{inc_txt}` in {waived:?}"
+                            );
+                        }
+                    }
+
+                    // Proven NonNeutral wins under both A6 OFF and A6 ON, with NO A6 tag.
+                    for opts in [&a6_off, &a6_on] {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "BAD_M", opts,
+                        );
+                        match ev.verdict {
+                            ExternalMacroNeutrality::NonNeutral(p) => {
+                                assert_eq!(p.line, 2);
+                                assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                            }
+                            other => {
+                                panic!(
+                                    "{label} {compat} BAD_M must still be NonNeutral, got {other:?}"
+                                )
+                            }
+                        }
+                        assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                    }
+                },
+            );
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UALT"],
+                src,
+                PpRecordScope::Structure,
+                |u| {
+                    for opts in [&a6_off, &a6_on] {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "ABSENT_M", opts,
+                        );
+                        assert_eq!(
+                            ev.verdict,
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::IncompleteRecord
+                            ),
+                            "{label} {compat} Structure scope must stay Unknown(IncompleteRecord)"
+                        );
+                        assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                    }
+                },
+            );
+        }
+    }
+
+    // 3. Clean TU with A6 ON: no skipped includes -> NO A6 tag emitted (biconditional sync).
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            "#define OK_M 1\nint x = OK_M;\n",
+            PpRecordScope::Full,
+            |u| {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "ABSENT_M", &a6_on);
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            },
+        );
+    }
+
+    // 4. Unidentifiable skipped include site (`<stdin>`) with A6 ON ->
+    //    `HeadNeutral` + `A6_OBSERVED_CONFIGURATIONS` + `AssumedObservedArms::Unknown`.
+    {
+        let stdin_src =
+            "#define OK_M 1\n#ifdef ALT\n#include \"never_entered.h\"\n#endif\nint x = OK_M;\n";
+        let sm = SourceManager::new();
+        let symbols = Arc::new(Interner::new());
+        let file = sm.add_virtual("<stdin>", stdin_src.to_owned()).unwrap();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions { std: Std::Cxx17, decl_extents: true, ..Default::default() };
+        let mut po = PpOptions::new(Std::Cxx17);
+        po.pp_record = true;
+        po.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &symbols, po);
+        pp.set_include_resolver(Box::new(MemoryResolver::new()));
+        pp.enter_main_file(file);
+        let (tu, pp) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&symbols),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "{:?}", sink.take());
+        let rec = pp.record().expect("record enabled");
+        assert_eq!(
+            external_macro_neutrality(&tu.ast, &sm, rec, "ABSENT_M"),
+            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+        );
+        let on_ev = external_macro_neutrality_with_options(&tu.ast, &sm, rec, "ABSENT_M", &a6_on);
+        assert_eq!(on_ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+        assert_eq!(on_ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        assert_eq!(on_ev.assumed_observed_arms, AssumedObservedArms::Unknown);
+    }
+}
+
+/// WP-5278: Completeness & adversarial attacks on Part (1) assumed-name tracking
+/// and allowlist enforcement (alias macro, token paste, function-like scope
+/// macro, skipped-arm redefinition, `#undef`/redefine chain, header-order
+/// permutation, and active non-neutral `-D` even when allowlisted).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5278_a5_completeness_and_adversarial_attacks() {
+    let dir = scratch::scratch("wp5278-adversarial-completeness");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let discover = PlacementOptions::with_a5_discover_all();
+
+    // 1. Alias macros & `#undef`/redefine chains on open macros:
+    //    `DiscoverAll` MUST return `AssumedExternalMacros::Unknown` (NEVER a
+    //    partial set), and ANY allowlist (even listing every macro name!) MUST
+    //    REFUSE fail-closed.
+    let unknown_cases: &[(&str, &str, &[&str])] = &[
+        (
+            "alias_to_open_macro",
+            "#ifndef EXT_OPEN\n#define EXT_OPEN 1\n#endif\n#define ALIAS EXT_OPEN\nint x = ALIAS;\nnamespace legacy { int move(); int stay(); }\n",
+            &["EXT_OPEN", "ALIAS"],
+        ),
+        (
+            "open_macro_defined_as_alias",
+            "#ifndef OPEN_ALIAS\n#define OPEN_ALIAS SOME_OTHER\n#endif\nint SOME_OTHER = 1;\nint x = OPEN_ALIAS;\nnamespace legacy { int move(); int stay(); }\n",
+            &["OPEN_ALIAS", "SOME_OTHER"],
+        ),
+        (
+            "open_macro_undef_redefine_chain",
+            "#ifndef REDEF_M\n#define REDEF_M 1\n#endif\n#undef REDEF_M\n#define REDEF_M 2\nint x = REDEF_M;\nnamespace legacy { int move(); int stay(); }\n",
+            &["REDEF_M"],
+        ),
+    ];
+    for &(label, src, names) in unknown_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        let allow_all = PlacementOptions::with_a5_allowlist(names.iter().copied());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let at_stay = before(src, "int stay();");
+                assert!(u.at(at_stay).is_err(), "{label} {compat} A5-OFF must refuse");
+                let ev = u
+                    .at_opts(at_stay, &discover)
+                    .unwrap_or_else(|e| panic!("{label} {compat} discover: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Unknown,
+                    "{label} {compat} must return Unknown, never a partial set"
+                );
+                assert!(
+                    u.at_opts(at_stay, &allow_all).is_err(),
+                    "{label} {compat} allowlist must fail closed on Unknown"
+                );
+            });
+        }
+    }
+
+    // 2. Hard refusals (MUST REFUSE under Off, Allowlist, AND DiscoverAll!):
+    //    token paste, function-like scope macro, open macro called with scope
+    //    keyword arg, skipped non-neutral `#define` later redefined, and active
+    //    non-neutral `-D` even when allowlisted.
+    let refuse_cases: &[(&str, &str, &[&str], &[&str])] = &[
+        (
+            "open_token_paste",
+            "#ifndef PASTE_OPEN\n#define PASTE_OPEN(a, b) a##b\n#endif\nint xy = 1;\nint z = PASTE_OPEN(x, y);\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17"],
+            &["PASTE_OPEN"],
+        ),
+        (
+            "open_func_macro_scope_tokens",
+            "#ifndef OPEN_FN\n#define OPEN_FN(x) namespace x {\n#endif\nOPEN_FN(q)\nvoid g();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DOPEN_FN(x)="],
+            &["OPEN_FN"],
+        ),
+        (
+            "open_macro_scope_kw_arg",
+            "#ifdef OPEN_CALL\n#endif\nOPEN_CALL(extern \"C\")\nvoid g();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DOPEN_CALL(x)="],
+            &["OPEN_CALL"],
+        ),
+        (
+            "skipped_non_neutral_then_redefined",
+            "#ifdef ALT\n#define SNEAKY namespace h {\n#else\n#define SNEAKY 1\n#endif\nint x = SNEAKY;\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+            &["ALT", "SNEAKY"],
+        ),
+        (
+            "active_non_neutral_cmdline_allowlisted",
+            "#ifndef ATTR\n#define ATTR\n#endif\nATTR\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DATTR=inline"],
+            &["ATTR"],
+        ),
+        (
+            "active_non_neutral_namespace_cmdline_allowlisted",
+            "#ifndef ATTR\n#define ATTR\n#endif\nATTR\nnamespace legacy { int move(); int stay(); }\n#ifdef ATTR_CLOSE\n}\n#endif\n",
+            &["-std=c++17", "-DATTR=namespace q {", "-DATTR_CLOSE"],
+            &["ATTR", "ATTR_CLOSE"],
+        ),
+    ];
+    for &(label, src, flags, allow_names) in refuse_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        let allow = PlacementOptions::with_a5_allowlist(allow_names.iter().copied());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Full, |u| {
+                let at_stay = before(src, "int stay();");
+                assert!(u.at(at_stay).is_err(), "{label} {compat} A5-OFF must refuse");
+                assert!(
+                    u.at_opts(at_stay, &allow).is_err(),
+                    "{label} {compat} allowlist must refuse"
+                );
+                assert!(
+                    u.at_opts(at_stay, &discover).is_err(),
+                    "{label} {compat} discover must refuse"
+                );
+            });
+        }
+    }
+
+    // 3. Header-order permutation: both include orders discover the exact same
+    //    complete set, exact allowlist passes both, dropping any name refuses both.
+    std::fs::write(
+        dir.join("ord_a.h"),
+        "#ifndef ORD_A_H\n#define ORD_A_H\n#ifndef EXT_A\n#define EXT_A 10\n#endif\nint va = EXT_A;\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ord_b.h"),
+        "#ifndef ORD_B_H\n#define ORD_B_H\n#ifndef EXT_B\n#define EXT_B 20\n#endif\nint vb = EXT_B;\n#endif\n",
+    )
+    .unwrap();
+    let expected_ab: BTreeSet<String> =
+        ["EXT_A".to_owned(), "EXT_B".to_owned()].into_iter().collect();
+    let allow_ab = PlacementOptions::with_a5_allowlist(["EXT_A", "EXT_B"]);
+    let allow_first = PlacementOptions::with_a5_allowlist(["EXT_A"]);
+    let allow_second = PlacementOptions::with_a5_allowlist(["EXT_B"]);
+    for (label, src) in [
+        (
+            "a_then_b",
+            "#include \"ord_a.h\"\n#include \"ord_b.h\"\nnamespace legacy { int move(); int stay(); }\n",
+        ),
+        (
+            "b_then_a",
+            "#include \"ord_b.h\"\n#include \"ord_a.h\"\nnamespace legacy { int move(); int stay(); }\n",
+        ),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let at_stay = before(src, "int stay();");
+                let ev_disc = u.at_opts(at_stay, &discover).unwrap();
+                assert_eq!(
+                    ev_disc.assumed_external_macros,
+                    AssumedExternalMacros::Known(expected_ab.clone()),
+                    "{label} {compat} order-invariant assumed set"
+                );
+                assert_eq!(u.at_opts(at_stay, &allow_ab).unwrap(), ev_disc);
+                assert!(u.at_opts(at_stay, &allow_first).is_err());
+                assert!(u.at_opts(at_stay, &allow_second).is_err());
+            });
+        }
+    }
+}
+
+/// WP-5282: A6 (`A6-observed-configurations`) two-configuration fixture
+/// (`-DALT` / `-UALT`), nested conditional chains, `#elif` chains, and skipped
+/// headers never entered (listing `WaivedArmTarget::SkippedInclude`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5282_a6_two_config_nested_elif_and_skipped_includes() {
+    let dir = scratch::scratch("wp5282-a6-core");
+    let a6_on = PlacementOptions::with_a6();
+    let a6_off = PlacementOptions::off();
+
+    // 1. Two-configuration fixture (`-DALT` / `-UALT`) with explicit `#else`:
+    //    each command waives and lists the OTHER command's arm; both refuse with A6 OFF.
+    let two_cfg_src = "\
+#ifdef ALT
+namespace alt {
+#else
+int non_alt_marker();
+#endif
+namespace legacy {
+  int move();
+  int stay();
+}
+#ifdef ALT
+}
+#endif
+";
+    let ifdef_lo = u32::try_from(two_cfg_src.find("#ifdef ALT").unwrap()).unwrap();
+    let ifdef_hi = ifdef_lo + u32::try_from("#ifdef ALT".len()).unwrap();
+    let else_lo = u32::try_from(two_cfg_src.find("#else").unwrap()).unwrap();
+    let else_hi = else_lo + u32::try_from("#else".len()).unwrap();
+    let at_stay = before(two_cfg_src, "int stay();");
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // -UALT: arm 0 (`#ifdef ALT`) is non-live -> waived and listed.
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UALT"],
+            two_cfg_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(matches!(
+                    u.at_opts(at_stay, &a6_off),
+                    Err(R::ConditionalArmChangesScope { .. })
+                ));
+                let ev =
+                    u.at_opts(at_stay, &a6_on).unwrap_or_else(|e| panic!("{compat} -UALT: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert!(ev.assumptions.tags().contains(&"A6-observed-configurations"));
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
+                let arms = ev.assumed_observed_arms.known().expect("known waived arms for -UALT");
+                assert_eq!(arms.len(), 1, "{compat} -UALT waived arms: {arms:?}");
+                let target = arms.iter().next().unwrap();
+                match target {
+                    WaivedArmTarget::ConditionalArm {
+                        file,
+                        chain_id,
+                        arm_index,
+                        byte_range,
+                        condition_text,
+                    } => {
+                        assert!(file.ends_with("unit.cpp"), "{file}");
+                        assert_eq!(*chain_id, 0);
+                        assert_eq!(*arm_index, 0);
+                        assert_eq!(*byte_range, (ifdef_lo, ifdef_hi));
+                        assert_eq!(condition_text, "#ifdef ALT");
+                    }
+                    other @ WaivedArmTarget::SkippedInclude { .. } => {
+                        panic!("{compat} expected ConditionalArm, got {other:?}")
+                    }
+                }
+            },
+        );
+        // -DALT: arm 1 (`#else`) is non-live -> waived and listed.
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DALT"],
+            two_cfg_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(matches!(
+                    u.at_opts(at_stay, &a6_off),
+                    Err(R::ConditionalArmChangesScope { .. })
+                ));
+                let ev =
+                    u.at_opts(at_stay, &a6_on).unwrap_or_else(|e| panic!("{compat} -DALT: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
+                let arms = ev.assumed_observed_arms.known().expect("known waived arms for -DALT");
+                assert_eq!(arms.len(), 1, "{compat} -DALT waived arms: {arms:?}");
+                let target = arms.iter().next().unwrap();
+                match target {
+                    WaivedArmTarget::ConditionalArm {
+                        file,
+                        chain_id,
+                        arm_index,
+                        byte_range,
+                        condition_text,
+                    } => {
+                        assert!(file.ends_with("unit.cpp"), "{file}");
+                        assert_eq!(*chain_id, 0);
+                        assert_eq!(*arm_index, 1);
+                        assert_eq!(*byte_range, (else_lo, else_hi));
+                        assert_eq!(condition_text, "#else");
+                    }
+                    other @ WaivedArmTarget::SkippedInclude { .. } => {
+                        panic!("{compat} expected ConditionalArm, got {other:?}")
+                    }
+                }
+            },
+        );
+    }
+
+    // 2. Two-configuration fixture with IMPLICIT `#else` (no explicit `#else`).
+    let implicit_else_src = "\
+#ifdef ALT
+namespace alt {
+#endif
+namespace legacy {
+  int move();
+  int stay();
+}
+#ifdef ALT
+}
+#endif
+";
+    let at_imp_stay = before(implicit_else_src, "int stay();");
+    let first_endif_lo = u32::try_from(implicit_else_src.find("#endif").unwrap()).unwrap();
+    let first_endif_hi = first_endif_lo + u32::try_from("#endif".len()).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UALT"],
+            implicit_else_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_imp_stay, &a6_off).is_err());
+                let ev = u.at_opts(at_imp_stay, &a6_on).unwrap();
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 1);
+                assert!(matches!(
+                    arms.iter().next().unwrap(),
+                    WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 0, condition_text, .. }
+                        if condition_text == "#ifdef ALT"
+                ));
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DALT"],
+            implicit_else_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_imp_stay, &a6_off).is_err());
+                let ev = u.at_opts(at_imp_stay, &a6_on).unwrap();
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 1);
+                assert!(matches!(
+                    arms.iter().next().unwrap(),
+                    WaivedArmTarget::ConditionalArm {
+                        chain_id: 0,
+                        arm_index: 1,
+                        byte_range,
+                        condition_text,
+                        ..
+                    } if *byte_range == (first_endif_lo, first_endif_hi)
+                        && condition_text == "implicit #else"
+                ));
+            },
+        );
+    }
+
+    // 3. Nested conditional chains:
+    //    (a) -UOUTER: waives outer arm (chain 0, arm 0);
+    //    (b) -DOUTER -UINNER: waives inner arm (chain 1, arm 0);
+    //    (c) -DOUTER -DINNER: waives BOTH implicit `#else` arms (chain 0 arm 1 & chain 1 arm 1).
+    let nested_src = "\
+#ifdef OUTER
+#ifdef INNER
+namespace inner_ns {
+#endif
+#endif
+namespace legacy {
+  int move();
+  int stay();
+}
+#ifdef OUTER
+#ifdef INNER
+}
+#endif
+#endif
+";
+    let at_nested = before(nested_src, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UOUTER", "-UINNER"],
+            nested_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_nested, &a6_off).is_err());
+                let ev = u.at_opts(at_nested, &a6_on).unwrap();
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 1, "{compat} -UOUTER arms: {arms:?}");
+                assert!(matches!(
+                    arms.iter().next().unwrap(),
+                    WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 0, condition_text, .. }
+                        if condition_text == "#ifdef OUTER"
+                ));
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DOUTER", "-UINNER"],
+            nested_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_nested, &a6_off).is_err());
+                let ev = u.at_opts(at_nested, &a6_on).unwrap();
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 1, "{compat} -DOUTER -UINNER arms: {arms:?}");
+                assert!(matches!(
+                    arms.iter().next().unwrap(),
+                    WaivedArmTarget::ConditionalArm { chain_id: 1, arm_index: 0, condition_text, .. }
+                        if condition_text == "#ifdef INNER"
+                ));
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DOUTER", "-DINNER"],
+            nested_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_nested, &a6_off).is_err());
+                let ev = u.at_opts(at_nested, &a6_on).unwrap();
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 2, "{compat} -DOUTER -DINNER arms: {arms:?}");
+                let pairs: BTreeSet<(u32, u32, String)> = arms
+                    .iter()
+                    .map(|t| match t {
+                        WaivedArmTarget::ConditionalArm {
+                            chain_id,
+                            arm_index,
+                            condition_text,
+                            ..
+                        } => (*chain_id, *arm_index, condition_text.clone()),
+                        other @ WaivedArmTarget::SkippedInclude { .. } => {
+                            panic!("unexpected {other:?}")
+                        }
+                    })
+                    .collect();
+                assert!(pairs.contains(&(0, 1, "implicit #else".to_owned())));
+                assert!(pairs.contains(&(1, 1, "implicit #else".to_owned())));
+            },
+        );
+    }
+
+    // 4. `#elif` chain (3 arms, middle arm live -> waives BOTH non-live arms).
+    let elif_src = "\
+#if MODE == 1
+namespace m1 {
+#elif MODE == 2
+int middle_live();
+#else
+namespace m3 {
+#endif
+namespace legacy {
+  int move();
+  int stay();
+}
+";
+    let at_elif = before(elif_src, "int stay();");
+    let m1_lo = u32::try_from(elif_src.find("#if MODE == 1").unwrap()).unwrap();
+    let m1_hi = m1_lo + u32::try_from("#if MODE == 1".len()).unwrap();
+    let m3_lo = u32::try_from(elif_src.find("#else").unwrap()).unwrap();
+    let m3_hi = m3_lo + u32::try_from("#else".len()).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DMODE=2"],
+            elif_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_elif, &a6_off).is_err());
+                let ev = u.at_opts(at_elif, &a6_on).unwrap();
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 2, "{compat} elif arms: {arms:?}");
+                let mut saw_arm0 = false;
+                let mut saw_arm2 = false;
+                for t in arms {
+                    match t {
+                        WaivedArmTarget::ConditionalArm {
+                            chain_id: 0,
+                            arm_index: 0,
+                            byte_range,
+                            condition_text,
+                            ..
+                        } => {
+                            assert_eq!(*byte_range, (m1_lo, m1_hi));
+                            assert_eq!(condition_text, "#if MODE == 1");
+                            saw_arm0 = true;
+                        }
+                        WaivedArmTarget::ConditionalArm {
+                            chain_id: 0,
+                            arm_index: 2,
+                            byte_range,
+                            condition_text,
+                            ..
+                        } => {
+                            assert_eq!(*byte_range, (m3_lo, m3_hi));
+                            assert_eq!(condition_text, "#else");
+                            saw_arm2 = true;
+                        }
+                        other => panic!("{compat} unexpected elif waived arm: {other:?}"),
+                    }
+                }
+                assert!(saw_arm0 && saw_arm2);
+            },
+        );
+    }
+
+    // 5. Skipped header never entered (both literal unbalanced header and
+    //    macro-form `#include`): A6 waives the non-live arm AND lists the exact
+    //    `WaivedArmTarget::SkippedInclude` site.
+    std::fs::write(dir.join("never_entered_unbal.h"), "namespace hidden_unbal {\n").unwrap();
+    for (label, inc_line) in [
+        ("literal_unbal", "#include \"never_entered_unbal.h\""),
+        ("macro_form", "#include NEVER_HDR_MACRO"),
+    ] {
+        let skipped_src = format!(
+            "#ifdef ALT\n{inc_line}\n#endif\nnamespace legacy {{\n  int move();\n  int stay();\n}}\n"
+        );
+        let at_sk = before(&skipped_src, "int stay();");
+        let inc_lo = u32::try_from(skipped_src.find(inc_line).unwrap()).unwrap();
+        let inc_hi = inc_lo + u32::try_from(inc_line.len()).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UALT"],
+                &skipped_src,
+                PpRecordScope::Full,
+                |u| {
+                    assert!(
+                        u.at_opts(at_sk, &a6_off).is_err(),
+                        "{label} {compat} A6 OFF must refuse"
+                    );
+                    let ev = u
+                        .at_opts(at_sk, &a6_on)
+                        .unwrap_or_else(|e| panic!("{label} {compat}: {e:?}"));
+                    assert!(
+                        ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                    );
+                    let arms = ev.assumed_observed_arms.known().unwrap();
+                    let saw_inc = arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::SkippedInclude { chain_id: 0, arm_index: 0, byte_range, include_text, .. }
+                        if *byte_range == (inc_lo, inc_hi) && include_text == inc_line
+                ));
+                    let saw_arm = arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 0, condition_text, .. }
+                        if condition_text == "#ifdef ALT"
+                ));
+                    assert!(
+                        saw_inc && saw_arm,
+                        "{label} {compat} expected SkippedInclude + ConditionalArm, got {arms:?}"
+                    );
+                },
+            );
+        }
+    }
+}
+
+/// WP-5282: Soundness invariants for A6 — conditional macros, live-arm hazard
+/// preservation, A6-off byte-identity, A5+A6 composition (A6 alone MUST NOT
+/// waive A5 external `-D` macros), and `AssumedObservedArms::Unknown` on
+/// unidentifiable arms.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5282_a6_soundness_live_hazards_a5_composition_and_unknown() {
+    let dir = scratch::scratch("wp5282-a6-soundness");
+    let a6_on = PlacementOptions::with_a6();
+    let a6_off = PlacementOptions::off();
+
+    // 1. Conditional macro defined in non-live arm:
+    //    -UALT waives arm 0 (`#ifdef ALT`), -DALT waives arm 1 (`#else`).
+    let cond_macro_src = "\
+#ifdef ALT
+#define WRAP namespace hidden {
+#define UNWRAP }
+#else
+#define WRAP
+#define UNWRAP
+#endif
+WRAP
+namespace legacy {
+  int move();
+  int stay();
+}
+UNWRAP
+";
+    let at_cm = before(cond_macro_src, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UALT"],
+            cond_macro_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_cm, &a6_off).is_err());
+                let ev = u
+                    .at_opts(at_cm, &a6_on)
+                    .unwrap_or_else(|e| panic!("{compat} -UALT macro: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 1);
+                assert!(matches!(
+                    arms.iter().next().unwrap(),
+                    WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 0, condition_text, .. }
+                        if condition_text == "#ifdef ALT"
+                ));
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DALT"],
+            cond_macro_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_cm, &a6_off).is_err());
+                let ev = u
+                    .at_opts(at_cm, &a6_on)
+                    .unwrap_or_else(|e| panic!("{compat} -DALT macro: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 1);
+                assert!(matches!(
+                    arms.iter().next().unwrap(),
+                    WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 1, condition_text, .. }
+                        if condition_text == "#else"
+                ));
+            },
+        );
+    }
+
+    // 2. Live-arm hazards MUST STILL REFUSE with A6 ON:
+    //    (a) live `#undef`/redefine changing a scope macro;
+    //    (b) active non-neutral `-D`;
+    //    (c) step-1/5/6 live lexical refusals (`SkippedGroup`, `NotMemberBoundary`,
+    //        `InsideComment`, `InsideDirective`, `OuterNotEnclosing`).
+    let live_redef_src = "\
+#define M namespace a {
+M
+#undef M
+#define M }
+M
+namespace legacy {
+  int move();
+  int stay();
+}
+";
+    let at_redef = before(live_redef_src, "int stay();");
+    let live_cmdline_bad = "\
+#ifndef BAD_EXT
+#define BAD_EXT
+#endif
+BAD_EXT
+namespace legacy {
+  int move();
+  int stay();
+}
+";
+    let at_bad_ext = before(live_cmdline_bad, "int stay();");
+    let live_lexical_src = "\
+#ifdef SKIP_ME
+int dead_decl();
+#endif
+namespace legacy {
+  // comment here
+  int move();
+  int stay();
+}
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            live_redef_src,
+            PpRecordScope::Full,
+            |u| {
+                assert!(
+                    u.at_opts(at_redef, &a6_on).is_err(),
+                    "{compat} live redef must refuse under A6"
+                );
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DBAD_EXT=inline"],
+            live_cmdline_bad,
+            PpRecordScope::Full,
+            |u| {
+                assert!(
+                    u.at_opts(at_bad_ext, &a6_on).is_err(),
+                    "{compat} active non-neutral -D must refuse under A6"
+                );
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-USKIP_ME"],
+            live_lexical_src,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(
+                    u.at_opts(before(live_lexical_src, "int dead_decl();"), &a6_on),
+                    Err(R::SkippedGroup)
+                );
+                assert_eq!(
+                    u.at_opts(live_lexical_src.find("move()").unwrap(), &a6_on),
+                    Err(R::NotMemberBoundary)
+                );
+                assert_eq!(
+                    u.at_opts(live_lexical_src.find("comment here").unwrap(), &a6_on),
+                    Err(R::InsideComment)
+                );
+                assert_eq!(
+                    u.at_opts(live_lexical_src.find("ifdef SKIP_ME").unwrap(), &a6_on),
+                    Err(R::InsideDirective)
+                );
+                // Clean TU with A6 OFF vs A6 ON: clean position produces zero A6 tag/arms.
+                let at_clean = before(live_lexical_src, "int stay();");
+                let ev_off = u.at_opts(at_clean, &a6_off).unwrap();
+                let ev_def = u.at_ev(at_clean).unwrap();
+                assert_eq!(ev_off, ev_def);
+                assert_eq!(ev_off.assumed_observed_arms, AssumedObservedArms::None);
+                assert!(
+                    !ev_off.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                );
+            },
+        );
+    }
+
+    // 3. A5 + A6 composition:
+    //    (a) Pure A5 external `-D` macro MUST NOT be waived by A6 alone!
+    //    (b) TU with BOTH an A5 external macro AND an A6 non-live unbalanced arm
+    //        (plus a skipped `#include` variant!) certifies ONLY when BOTH A5
+    //        and A6 are enabled, reporting both `assumed_external_macros` and
+    //        `assumed_observed_arms`.
+    std::fs::write(dir.join("never_entered_combo.h"), "namespace unseen_combo {\n").unwrap();
+    let combo_cases = [
+        (
+            "a5_plus_non_live_arm",
+            "#ifndef EXT_FLAG\n#define EXT_FLAG 42\n#endif\nconstexpr int k = EXT_FLAG;\n#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy {\n  int move();\n  int stay();\n}\n",
+            false,
+        ),
+        (
+            "a5_plus_non_live_skipped_include",
+            "#ifdef ALT\n#include \"never_entered_combo.h\"\n#endif\n#ifndef EXT_FLAG\n#define EXT_FLAG 42\n#endif\nconstexpr int k = EXT_FLAG;\nnamespace legacy {\n  int move();\n  int stay();\n}\n",
+            true,
+        ),
+    ];
+    let a5_allow = PlacementOptions::with_a5_allowlist(["EXT_FLAG"]);
+    let a5_and_a6 =
+        PlacementOptions::with_a5_allowlist(["EXT_FLAG"]).with_a6_observed_configurations(true);
+    let a5_disc_and_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let expected_ext: BTreeSet<String> = ["EXT_FLAG".to_owned()].into_iter().collect();
+
+    for (label, src, expect_inc) in combo_cases {
+        let at_c = before(src, "int stay();");
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UALT"],
+                src,
+                PpRecordScope::Full,
+                |u| {
+                    assert!(u.at_opts(at_c, &a6_off).is_err(), "{label} {compat} off must refuse");
+                    assert!(
+                        u.at_opts(at_c, &a6_on).is_err(),
+                        "{label} {compat} A6 alone must NOT waive A5 external macro"
+                    );
+                    assert!(
+                        u.at_opts(at_c, &a5_allow).is_err(),
+                        "{label} {compat} A5 alone must NOT waive non-live arm"
+                    );
+
+                    let ev_allow = u
+                        .at_opts(at_c, &a5_and_a6)
+                        .unwrap_or_else(|e| panic!("{label} {compat} A5+A6 allowlist: {e:?}"));
+                    let ev_disc = u
+                        .at_opts(at_c, &a5_disc_and_a6)
+                        .unwrap_or_else(|e| panic!("{label} {compat} A5+A6 discover: {e:?}"));
+                    assert_eq!(ev_allow, ev_disc);
+                    assert!(
+                        ev_allow
+                            .assumptions
+                            .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    );
+                    assert!(
+                        ev_allow
+                            .assumptions
+                            .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                    );
+                    assert_eq!(
+                        ev_allow.assumed_external_macros,
+                        AssumedExternalMacros::Known(expected_ext.clone())
+                    );
+                    let arms = ev_allow.assumed_observed_arms.known().expect("known arms");
+                    assert!(arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { condition_text, .. } if condition_text == "#ifdef ALT"
+                )));
+                    if expect_inc {
+                        assert!(arms.iter().any(|t| matches!(
+                            t,
+                            WaivedArmTarget::SkippedInclude { include_text, .. }
+                                if include_text == "#include \"never_entered_combo.h\""
+                        )));
+                    }
+                },
+            );
+        }
+    }
+
+    // 4. Unstable / unidentifiable arm (`<stdin>` buffer without stable file
+    //    identity): MUST return `AssumedObservedArms::Unknown` (never partial!).
+    {
+        let stdin_src = "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy {\n  int move();\n  int stay();\n}\n";
+        let sm = SourceManager::new();
+        let symbols = Arc::new(Interner::new());
+        let file = sm.add_virtual("<stdin>", stdin_src.to_owned()).unwrap();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions { std: Std::Cxx17, decl_extents: true, ..Default::default() };
+        let mut po = PpOptions::new(Std::Cxx17);
+        po.pp_record = true;
+        po.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &symbols, po);
+        pp.set_include_resolver(Box::new(MemoryResolver::new()));
+        pp.enter_main_file(file);
+        let (tu, pp) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&symbols),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "{:?}", sink.take());
+        let rec = pp.record().expect("record enabled");
+        let at_s = u32::try_from(before(stdin_src, "int stay();")).unwrap();
+        assert!(placement_admissible_with_options(&tu.ast, &sm, rec, file, at_s, &a6_off).is_err());
+        let ev = placement_admissible_with_options(&tu.ast, &sm, rec, file, at_s, &a6_on)
+            .expect("<stdin> with A6 should certify with Unknown");
+        assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Unknown);
+    }
+
+    // 5. `AssumedObservedArms::merge` / `union` algebraic invariants.
+    let mut known_set = BTreeSet::new();
+    known_set.insert(WaivedArmTarget::ConditionalArm {
+        file: "a.cpp".to_owned(),
+        chain_id: 0,
+        arm_index: 0,
+        byte_range: (0, 10),
+        condition_text: "#ifdef ALT".to_owned(),
+    });
+    let known = AssumedObservedArms::Known(known_set);
+    assert_eq!(AssumedObservedArms::None.union(&known), known);
+    assert_eq!(known.union(&AssumedObservedArms::None), known);
+    assert_eq!(known.union(&AssumedObservedArms::Unknown), AssumedObservedArms::Unknown);
+    assert_eq!(AssumedObservedArms::Unknown.union(&known), AssumedObservedArms::Unknown);
+}
+
+/// WP-5282: A header included multiple times in one compile command taking
+/// different arms across inclusion instances MUST fail closed under A6 —
+/// an arm (or `#include` site) live in ANY inclusion instance of the command
+/// is NEVER listed as a waived non-live arm.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5282_a6_multiply_included_header_fails_closed() {
+    let dir = scratch::scratch("wp5282-a6-multi-inc");
+    let a6_off = PlacementOptions::off();
+    let a6_on = PlacementOptions::with_a6();
+
+    // 1. Two-arm header included twice: arm 0 (`#ifdef OPEN_IT`) live in 1st
+    //    inclusion, arm 1 (`#else`) live in 2nd inclusion.
+    std::fs::write(dir.join("h.h"), "#ifdef OPEN_IT\nnamespace hh {\n#else\n}\n#endif\n").unwrap();
+    let src_two_arm = "int head0;\n#define OPEN_IT\n#include \"h.h\"\nint x;\n#undef OPEN_IT\n#include \"h.h\"\nint tail;\n";
+    let at_x = before(src_two_arm, "int x;");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_two_arm,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(u.at_opts(at_x, &a6_off), Err(R::OpeningSpansFiles));
+                assert_eq!(u.at_opts(at_x, &a6_on), Err(R::OpeningSpansFiles));
+                for off in [78, 79, 88, 89] {
+                    assert!(
+                        matches!(
+                            u.at_opts(off, &a6_off),
+                            Err(R::ConditionalArmChangesScope { .. })
+                        ),
+                        "{compat} offset {off} A6 OFF must refuse ConditionalArmChangesScope, got {:?}",
+                        u.at_opts(off, &a6_off)
+                    );
+                    assert!(
+                        matches!(u.at_opts(off, &a6_on), Err(R::ConditionalArmChangesScope { .. })),
+                        "{compat} offset {off} A6 ON must ALSO refuse (never waive an arm live in another inclusion), got {:?}",
+                        u.at_opts(off, &a6_on)
+                    );
+                }
+            },
+        );
+    }
+
+    // 2. `#elif` header included twice:
+    //    (a) Different arms live across inclusions (`MODE=1` then `MODE=2`) ->
+    //        MUST REFUSE under A6 ON.
+    //    (b) Same arm live in both inclusions (`MODE=3` both times; arms 0 & 1
+    //        never live in either inclusion) -> A6 OFF refuses, A6 ON certifies
+    //        and lists ONLY arms 0 and 1 (never arm 2).
+    std::fs::write(
+        dir.join("m.h"),
+        "#if MODE == 1\nnamespace m1 {\n#elif MODE == 2\n}\n#else\nint m3_decl;\n#endif\n",
+    )
+    .unwrap();
+    let src_elif_diff = "\
+int head0;
+#define MODE 1
+#include \"m.h\"
+int mid;
+#undef MODE
+#define MODE 2
+#include \"m.h\"
+int tail;
+";
+    let at_elif_mid = before(src_elif_diff, "int mid;");
+    let at_elif_tail = before(src_elif_diff, "int tail;");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_elif_diff,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(u.at_opts(at_elif_mid, &a6_off), Err(R::OpeningSpansFiles));
+                assert_eq!(u.at_opts(at_elif_mid, &a6_on), Err(R::OpeningSpansFiles));
+                assert!(
+                    matches!(
+                        u.at_opts(at_elif_tail, &a6_off),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{compat} #elif multi-inc tail A6 OFF must refuse"
+                );
+                assert!(
+                    matches!(
+                        u.at_opts(at_elif_tail, &a6_on),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{compat} #elif multi-inc tail A6 ON must refuse, got {:?}",
+                    u.at_opts(at_elif_tail, &a6_on)
+                );
+            },
+        );
+    }
+
+    std::fs::write(
+        dir.join("m_same.h"),
+        "#if MODE == 1\nnamespace m1 {\n#elif MODE == 2\n}\n#else\nextern int m3_ok;\n#endif\n",
+    )
+    .unwrap();
+    let src_elif_same = "\
+#define MODE 3
+#include \"m_same.h\"
+#include \"m_same.h\"
+namespace legacy {
+  int move();
+  int stay();
+}
+";
+    let at_same_stay = before(src_elif_same, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_elif_same,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_same_stay, &a6_off).is_err());
+                let ev = u
+                    .at_opts(at_same_stay, &a6_on)
+                    .unwrap_or_else(|e| panic!("{compat} same-arm multi-inc A6 ON: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                let arms = ev.assumed_observed_arms.known().expect("known waived arms");
+                assert_eq!(arms.len(), 2, "{compat} expected only arms 0 & 1: {arms:?}");
+                assert!(arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { file, chain_id: 0, arm_index: 0, condition_text, .. }
+                        if file.ends_with("m_same.h") && condition_text == "#if MODE == 1"
+                )));
+                assert!(arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { file, chain_id: 0, arm_index: 1, condition_text, .. }
+                        if file.ends_with("m_same.h") && condition_text == "#elif MODE == 2"
+                )));
+            },
+        );
+    }
+
+    // 3. Implicit `#else` header included twice (arm 0 live in 1st inclusion,
+    //    implicit `#else` live in 2nd inclusion) -> MUST REFUSE under A6 ON.
+    std::fs::write(dir.join("imp.h"), "#ifdef OPEN_IT\nnamespace hh {\n#endif\n").unwrap();
+    let src_imp_multi = "\
+#define OPEN_IT
+#include \"imp.h\"
+int x;
+#undef OPEN_IT
+#include \"imp.h\"
+int y;
+}
+int tail;
+";
+    let at_imp_y = before(src_imp_multi, "int y;");
+    let at_imp_tail = before(src_imp_multi, "int tail;");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_imp_multi,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(u.at_opts(at_imp_y, &a6_off), Err(R::OpeningSpansFiles));
+                assert_eq!(u.at_opts(at_imp_y, &a6_on), Err(R::OpeningSpansFiles));
+                assert!(u.at_opts(at_imp_tail, &a6_off).is_err());
+                assert!(
+                    matches!(
+                        u.at_opts(at_imp_tail, &a6_on),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{compat} implicit-else multi-inc tail A6 ON must refuse, got {:?}",
+                    u.at_opts(at_imp_tail, &a6_on)
+                );
+            },
+        );
+    }
+
+    // 4. Macro-form `#include` site in a header included twice: live in 1st
+    //    inclusion, skipped in 2nd inclusion -> `external_macro_neutrality_with_options`
+    //    with A6 ON MUST fail closed to `Unknown(NeverEnteredHeader)`.
+    std::fs::write(dir.join("leaf.h"), "#define LEAF_OK 1\n").unwrap();
+    std::fs::write(dir.join("inc_twice.h"), "#ifdef DO_INC\n#include HDR_NAME\n#endif\n").unwrap();
+    let src_inc_twice = "\
+#define HDR_NAME \"leaf.h\"
+#define DO_INC
+#include \"inc_twice.h\"
+#undef DO_INC
+#include \"inc_twice.h\"
+int done = LEAF_OK;
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_inc_twice,
+            PpRecordScope::Full,
+            |u| {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "ABSENT_M", &a6_on);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader),
+                    "{compat} multiply-included macro #include site live elsewhere must fail closed"
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            },
+        );
     }
 }

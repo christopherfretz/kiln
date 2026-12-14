@@ -37,8 +37,8 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{
-    PlacementAssumptions, PlacementOptions, is_live, placement_admissible_with_base_and_options,
-    precedes_line_splice, source_instances,
+    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementOptions, is_live,
+    placement_admissible_with_base_and_options, precedes_line_splice, source_instances,
 };
 
 mod adl_call;
@@ -95,6 +95,22 @@ struct BoundaryCache {
     keywords: OnceCell<Option<Box<Keywords>>>,
 }
 
+static DEFAULT_PLACEMENT_OPTIONS: PlacementOptions = PlacementOptions::off();
+static ASSUMED_EXTERNAL_MACROS_NONE: AssumedExternalMacros = AssumedExternalMacros::None;
+static ASSUMED_OBSERVED_ARMS_NONE: AssumedObservedArms = AssumedObservedArms::None;
+
+/// Heap-allocated step-7 placement options, assumed external-macro sets (A5),
+/// and assumed non-live conditional arms (A6) kept behind `Option<Box<...>>`
+/// so `size_of::<RequalSession>()` stays compact (WP-5278, WP-5282).
+#[derive(Clone, Debug, Default)]
+struct RequalPlacementState {
+    options: PlacementOptions,
+    split_cut_or_paste_assumed: AssumedExternalMacros,
+    directive_assumed: AssumedExternalMacros,
+    split_cut_or_paste_observed_arms: AssumedObservedArms,
+    directive_observed_arms: AssumedObservedArms,
+}
+
 /// The finished unit and proposed namespace edits for exact-site spelling
 /// queries. All declaration, reference and location IDs belong to this unit.
 pub struct RequalSession<'a, 'c> {
@@ -104,16 +120,16 @@ pub struct RequalSession<'a, 'c> {
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
     checking_ool_body: Cell<bool>,
-    placement_options: PlacementOptions,
     /// When `opening_split` is `true`, step-7 assumptions from split-cut
     /// validation; when `false` (`with_placements_options`), step-7 assumptions
     /// from added-declaration placement validation. Packed with the 1-byte
     /// flags above so `size_of::<RequalSession>()` does not grow.
     split_cut_or_paste_assumptions: PlacementAssumptions,
     directive_assumptions: PlacementAssumptions,
+    placement_state: Option<Box<RequalPlacementState>>,
     header_plan: Option<Box<landing::HeaderPlan>>,
     unplaced_members: Box<[UnplacedMember]>,
-    split_reopen_chains: Vec<SplitReopenChain>,
+    split_reopen_chains: Box<[SplitReopenChain]>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
     edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
@@ -161,12 +177,12 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             cf,
             opening_split: false,
             checking_ool_body: Cell::new(false),
-            placement_options: PlacementOptions::default(),
             split_cut_or_paste_assumptions: PlacementAssumptions::NONE,
             directive_assumptions: PlacementAssumptions::NONE,
+            placement_state: None,
             header_plan: None,
             unplaced_members: Box::default(),
-            split_reopen_chains: Vec::new(),
+            split_reopen_chains: Box::default(),
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
@@ -188,17 +204,22 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     }
 
     /// Configures caller opt-in [`PlacementOptions`] (such as A5 external
-    /// definition neutrality, OFF by default) on this session (WP-5275).
+    /// definition neutrality, OFF by default) on this session (WP-5275, WP-5278).
     #[must_use]
-    pub const fn with_placement_options(mut self, options: PlacementOptions) -> Self {
-        self.placement_options = options;
+    pub fn with_placement_options(mut self, options: PlacementOptions) -> Self {
+        if options == DEFAULT_PLACEMENT_OPTIONS && self.placement_state.is_none() {
+            return self;
+        }
+        self.placement_state
+            .get_or_insert_with(|| Box::new(RequalPlacementState::default()))
+            .options = options;
         self
     }
 
-    /// Returns the [`PlacementOptions`] active on this session (WP-5275).
+    /// Returns the [`PlacementOptions`] active on this session (WP-5275, WP-5278).
     #[must_use]
-    pub const fn placement_options(&self) -> PlacementOptions {
-        self.placement_options
+    pub fn placement_options(&self) -> &PlacementOptions {
+        self.placement_state.as_deref().map_or(&DEFAULT_PLACEMENT_OPTIONS, |s| &s.options)
     }
 
     /// Returns the union of all step-7 [`PlacementAssumptions`] relied upon by
@@ -227,6 +248,75 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         self.directive_assumptions
     }
 
+    /// Returns the complete set of canonical external-macro names assumed
+    /// head-neutral under A5 across all placement, split-cut, and
+    /// added-directive checks performed during session construction (WP-5278).
+    #[must_use]
+    pub fn assumed_external_macros(&self) -> AssumedExternalMacros {
+        let Some(state) = self.placement_state.as_deref() else {
+            return AssumedExternalMacros::None;
+        };
+        state.split_cut_or_paste_assumed.union(&state.directive_assumed)
+    }
+
+    /// Returns the complete set of canonical external-macro names assumed
+    /// head-neutral under A5 by split-cut boundary certification during session
+    /// construction (WP-5278).
+    #[must_use]
+    pub fn split_cut_assumed_external_macros(&self) -> &AssumedExternalMacros {
+        if !self.opening_split {
+            return &ASSUMED_EXTERNAL_MACROS_NONE;
+        }
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_EXTERNAL_MACROS_NONE, |s| &s.split_cut_or_paste_assumed)
+    }
+
+    /// Returns the complete set of canonical external-macro names assumed
+    /// head-neutral under A5 by added using-directive site certification during
+    /// session construction (WP-5278).
+    #[must_use]
+    pub fn directive_assumed_external_macros(&self) -> &AssumedExternalMacros {
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_EXTERNAL_MACROS_NONE, |s| &s.directive_assumed)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 across all placement,
+    /// split-cut, and added-directive checks performed during session
+    /// construction (WP-5282).
+    #[must_use]
+    pub fn assumed_observed_arms(&self) -> AssumedObservedArms {
+        let Some(state) = self.placement_state.as_deref() else {
+            return AssumedObservedArms::None;
+        };
+        state.split_cut_or_paste_observed_arms.union(&state.directive_observed_arms)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 by split-cut boundary
+    /// certification during session construction (WP-5282).
+    #[must_use]
+    pub fn split_cut_assumed_observed_arms(&self) -> &AssumedObservedArms {
+        if !self.opening_split {
+            return &ASSUMED_OBSERVED_ARMS_NONE;
+        }
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.split_cut_or_paste_observed_arms)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 by added using-directive
+    /// site certification during session construction (WP-5282).
+    #[must_use]
+    pub fn directive_assumed_observed_arms(&self) -> &AssumedObservedArms {
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
+    }
+
     /// Uses the actual, independently admissible paste offsets for added
     /// declarations. Each location belongs to the destination opening in
     /// this unit. An addition without a supplied offset may have unknown
@@ -241,13 +331,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         cf: &'c NsCounterfactual<'c>,
         placements: &'c [(DeclId, Loc)],
     ) -> Result<Self, RequalReason> {
-        Self::with_placements_options(ast, sm, pp, cf, placements, PlacementOptions::default())
+        Self::with_placements_options(ast, sm, pp, cf, placements, &DEFAULT_PLACEMENT_OPTIONS)
     }
 
     /// Like [`Self::with_placements`], threading caller opt-in
     /// [`PlacementOptions`] into step-7 placement certification and recording
-    /// the relied-upon [`PlacementAssumptions`] on the returned session
-    /// (WP-5275).
+    /// the relied-upon [`PlacementAssumptions`] and [`AssumedExternalMacros`]
+    /// on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// A placement is invalid, repeated, or belongs to a different namespace.
@@ -257,13 +347,15 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pp: &'a PpRecord,
         cf: &'c NsCounterfactual<'c>,
         placements: &'c [(DeclId, Loc)],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
         use RequalReason as R;
-        let probe = Self::new(ast, sm, pp, cf).with_placement_options(options);
+        let probe = Self::new(ast, sm, pp, cf).with_placement_options(options.clone());
         let mut canonical = Vec::with_capacity(placements.len());
         let mut actuals = Vec::with_capacity(placements.len());
         let mut assumptions = PlacementAssumptions::NONE;
+        let mut assumed_macros = AssumedExternalMacros::None;
+        let mut assumed_arms = AssumedObservedArms::None;
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
             let (ev, live_base) =
@@ -271,6 +363,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     .map_err(|_| R::NoEvidence)?;
             let actual = ev.placement;
             assumptions.insert(ev.assumptions);
+            assumed_macros.merge(&ev.assumed_external_macros);
+            assumed_arms.merge(&ev.assumed_observed_arms);
             let passed_base = Loc::from_raw(at.to_raw() - offset);
             // Accept either the exact entered inclusion instance or the
             // buffer's own `SourceManager::loc(file, offset)` range (for
@@ -285,8 +379,26 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             canonical.push((decl, live_at));
             actuals.push((decl, actual));
         }
-        let session =
-            Self { placements: canonical, split_cut_or_paste_assumptions: assumptions, ..probe };
+        let placement_state = if *options == DEFAULT_PLACEMENT_OPTIONS
+            && assumed_macros.is_none()
+            && assumed_arms.is_none()
+        {
+            None
+        } else {
+            Some(Box::new(RequalPlacementState {
+                options: options.clone(),
+                split_cut_or_paste_assumed: assumed_macros,
+                directive_assumed: AssumedExternalMacros::None,
+                split_cut_or_paste_observed_arms: assumed_arms,
+                directive_observed_arms: AssumedObservedArms::None,
+            }))
+        };
+        let session = Self {
+            placements: canonical,
+            split_cut_or_paste_assumptions: assumptions,
+            placement_state,
+            ..probe
+        };
         let lookup = session.edited_lookup()?;
         for (decl, actual) in actuals {
             let expected = cf.add.iter().find(|&&(_, d)| d == decl).ok_or(R::NoEvidence)?.0;
@@ -330,13 +442,13 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             openings,
             new_root,
             added,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_retained_openings`], threading [`PlacementOptions`]
     /// into embedded placement checks and recording [`PlacementAssumptions`]
-    /// on the returned session (WP-5275).
+    /// and [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// An opening rename, insertion boundary, or directive binding is uncertain.
@@ -347,7 +459,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         openings: &[DeclId],
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, RequalReason> {
         let mut seen = HashSet::new();
         let mut edited = Vec::with_capacity(openings.len());
@@ -396,16 +508,19 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             segments,
             new_root,
             added,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_split_segments`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
-    /// check and exposing the relied-upon [`PlacementAssumptions`] via
-    /// [`Self::placement_assumptions`],
-    /// [`Self::split_cut_placement_assumptions`], and
-    /// [`Self::directive_placement_assumptions`] (WP-5275).
+    /// check and exposing the relied-upon [`PlacementAssumptions`] and
+    /// [`AssumedExternalMacros`] via [`Self::placement_assumptions`],
+    /// [`Self::split_cut_placement_assumptions`],
+    /// [`Self::directive_placement_assumptions`],
+    /// [`Self::assumed_external_macros`],
+    /// [`Self::split_cut_assumed_external_macros`], and
+    /// [`Self::directive_assumed_external_macros`] (WP-5275, WP-5278).
     ///
     /// # Errors
     /// As [`Self::with_split_segments`].
@@ -418,7 +533,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         segments: &[OpeningWrapSegment],
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(
             ast,
@@ -465,14 +580,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             segments,
             new_name,
             added,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_nested_split_segments`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
-    /// check and exposing the relied-upon [`PlacementAssumptions`] on the
-    /// returned session (WP-5275).
+    /// check and exposing the relied-upon [`PlacementAssumptions`] and
+    /// [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// As [`Self::with_nested_split_segments`].
@@ -486,7 +601,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         segments: &[OpeningWrapSegment],
         new_name: Symbol,
         added: &[AddedUsingDirective<'_>],
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
         let invalid_root = || SplitSegmentRefusal {
             segment: None,
@@ -570,14 +685,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             new_root,
             added,
             pair,
-            PlacementOptions::default(),
+            &DEFAULT_PLACEMENT_OPTIONS,
         )
     }
 
     /// Like [`Self::with_split_directive_pair`], threading caller opt-in
     /// [`PlacementOptions`] into every split-cut and added-directive placement
-    /// check and exposing the relied-upon [`PlacementAssumptions`] on the
-    /// returned session (WP-5275).
+    /// check and exposing the relied-upon [`PlacementAssumptions`] and
+    /// [`AssumedExternalMacros`] on the returned session (WP-5275, WP-5278).
     ///
     /// # Errors
     /// As [`Self::with_split_directive_pair`].
@@ -590,7 +705,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         new_root: Symbol,
         added: &[AddedUsingDirective<'_>],
         pair: SplitDirectivePair<'_>,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(
             ast,

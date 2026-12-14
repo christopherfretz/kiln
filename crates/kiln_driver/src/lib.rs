@@ -52,8 +52,12 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{
-    Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
-    placement_admissible, placement_admissible_in, placement_admissible_in_with_evidence,
+    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
+    ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
+    PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
+    UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
+    external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
+    placement_admissible_in, placement_admissible_in_with_evidence,
     placement_admissible_in_with_options, placement_admissible_with_evidence,
     placement_admissible_with_options,
 };
