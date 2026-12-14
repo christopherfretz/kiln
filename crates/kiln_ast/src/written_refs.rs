@@ -2093,9 +2093,18 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
-    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
+    /// Per-event-letter extent charge counts `(a)`..`(j)` (parse-local census
     /// counter, WP-5026).
     extent_charges: [u64; ExtentChargeEvent::ALL.len()],
+    /// Dropped `note_extent_miss` events by holder kind (`none`, `blocked`,
+    /// `repeat`; parse-local census counter, WP-5093).
+    extent_drop_holders: [u64; ExtentDropHolder::ALL.len()],
+    /// Dropped `note_extent_miss` events by declaration kind (parse-local
+    /// census counter, WP-5093).
+    extent_drop_decls: [u64; ExtentDropDeclKind::ALL.len()],
+    /// Debug-only row-funnel naming audit misses (parse-local census counter,
+    /// always 0 in release builds, WP-5093).
+    naming_audit_misses: u64,
     /// The identities of the keys some extent conserved as certified (rule
     /// K, §18.14.11; parse-local, never carried), and how many of them were
     /// marked `diverged` afterwards: a late charge the extent's settled bit
@@ -3107,6 +3116,109 @@ impl ExtentChargeEvent {
             Self::UncommittedScope => 'h',
             Self::ChildKey => 'i',
             Self::MemberBit => 'j',
+        }
+    }
+}
+
+/// Holder kind for which `note_extent_miss` dropped an extent-accounting event
+/// (spec/ast.md §18.14.11, WP-5093).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentDropHolder {
+    /// No holder was open (`ExtentHolder::None`).
+    None = 0,
+    /// An active constant-evaluation or on-demand instantiation boundary
+    /// blocked the holder walk (`ExtentHolder::Blocked`).
+    Blocked = 1,
+    /// The innermost charging key scope was a non-recording repeat
+    /// (`ExtentHolder::Repeat`).
+    Repeat = 2,
+}
+
+impl ExtentDropHolder {
+    /// All dropped holder kinds in census order.
+    pub const ALL: [Self; 3] = [Self::None, Self::Blocked, Self::Repeat];
+
+    /// Census label for this dropped holder kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Blocked => "blocked",
+            Self::Repeat => "repeat",
+        }
+    }
+}
+
+/// Declaration kind active when `note_extent_miss` dropped an
+/// extent-accounting event (spec/ast.md §18.14.11, WP-5093).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentDropDeclKind {
+    /// Translation unit, namespace, linkage specification, or export block.
+    Namespace = 0,
+    /// Non-template class or class template specialization.
+    Class = 1,
+    /// Class template pattern, class template, or partial specialization.
+    ClassTemplate = 2,
+    /// Non-template function, member function, or function specialization.
+    Function = 3,
+    /// Function template or templated function pattern.
+    FunctionTemplate = 4,
+    /// Variable, static data member, structured binding, or variable
+    /// specialization.
+    Var = 5,
+    /// Variable template or variable template partial specialization.
+    VarTemplate = 6,
+    /// Typedef, type alias, or alias template.
+    Alias = 7,
+    /// Enumeration or enumerator.
+    Enum = 8,
+    /// Non-static data member (field or indirect field).
+    Field = 9,
+    /// Function parameter or template parameter.
+    Param = 10,
+    /// Concept definition.
+    Concept = 11,
+    /// Any other declaration kind.
+    Other = 12,
+}
+
+impl ExtentDropDeclKind {
+    /// All declaration kinds in census order.
+    pub const ALL: [Self; 13] = [
+        Self::Namespace,
+        Self::Class,
+        Self::ClassTemplate,
+        Self::Function,
+        Self::FunctionTemplate,
+        Self::Var,
+        Self::VarTemplate,
+        Self::Alias,
+        Self::Enum,
+        Self::Field,
+        Self::Param,
+        Self::Concept,
+        Self::Other,
+    ];
+
+    /// Census label for this declaration kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Namespace => "ns",
+            Self::Class => "class",
+            Self::ClassTemplate => "class-tmpl",
+            Self::Function => "fn",
+            Self::FunctionTemplate => "fn-tmpl",
+            Self::Var => "var",
+            Self::VarTemplate => "var-tmpl",
+            Self::Alias => "alias",
+            Self::Enum => "enum",
+            Self::Field => "field",
+            Self::Param => "param",
+            Self::Concept => "concept",
+            Self::Other => "other",
         }
     }
 }
@@ -5308,10 +5420,17 @@ impl WrittenRefs {
     /// `id` for candidate `decl` (first declaration), if recorded (§18.16).
     #[inline]
     pub fn pattern_ord_routes(&self, id: WrittenRefId, decl: DeclId) -> Option<&[Route]> {
+        self.pattern_ord_route_set_id(id, decl).map(|s| self.routes_of(s))
+    }
+
+    /// The stored route set for a definition-time ordinary candidate,
+    /// including its completeness flags.
+    #[inline]
+    pub fn pattern_ord_route_set_id(&self, id: WrittenRefId, decl: DeclId) -> Option<RouteSetId> {
         if self.spec_ord_routes.is_empty() {
             return None;
         }
-        self.spec_ord_routes.get(&(id, decl)).map(|&s| self.routes_of(s))
+        self.spec_ord_routes.get(&(id, decl)).copied()
     }
 
     /// Every `(entry, candidate_first_decl)` with its definition-time ordinary
