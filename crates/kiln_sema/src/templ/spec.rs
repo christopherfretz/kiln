@@ -922,7 +922,7 @@ impl Sema<'_, '_> {
         var: bool,
         def: bool,
         range: Span,
-    ) -> Result<crate::templ::args::ConvertedArgs, ()> {
+    ) -> Result<ConvertedArgs, ()> {
         let name_loc = range.lo;
         if self.spec_args_invalid(args) {
             return Err(());
