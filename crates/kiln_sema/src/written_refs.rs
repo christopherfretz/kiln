@@ -6,6 +6,7 @@
 
 mod declarative_verify;
 mod inst_verify;
+mod selection_verify;
 mod template_id;
 pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
@@ -1857,7 +1858,9 @@ impl Sema<'_, '_> {
         self.report_declarative_ref_faults();
         self.report_route_presence_faults();
         self.report_unrowed_instantiated_dependent_type_faults();
+        self.report_arg_list_span_faults();
         if self.ast.written_refs.subst_keys_on() {
+            self.report_selection_partition_faults();
             self.verify_written_subst_accounts();
             for msg in self.ast.written_refs.subst_spelling_faults(&self.ast.types) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
@@ -1866,6 +1869,8 @@ impl Sema<'_, '_> {
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
             self.report_stray_trait_reads();
+            #[cfg(debug_assertions)]
+            self.report_stray_naming_reads();
             self.report_unbound_holders();
             let open = self.open_extent_count();
             if open != 0 {
@@ -1876,6 +1881,83 @@ impl Sema<'_, '_> {
             for msg in self.ast.written_refs.discard_mark_faults(self.ast.decls.len()) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
             }
+        }
+    }
+
+    fn report_arg_list_span_faults(&self) {
+        let refs = &self.ast.written_refs;
+        if refs.unit_errors() || self.is_c() {
+            return;
+        }
+        let angles = refs.arg_list_angles();
+        if angles.is_empty() {
+            return;
+        }
+        let sm = self.diags.sm();
+        let mut dep_by_file: FxHashMap<FileId, Vec<(u32, u32, Loc)>> = FxHashMap::default();
+        for (id, entry) in refs.iter() {
+            if entry.flags & REF_DEPENDENT == 0 || !entry.range.lo.is_file() {
+                continue;
+            }
+            if let Some((file, off)) = sm.offset_of(entry.range.lo) {
+                dep_by_file.entry(file).or_default().push((off, id.index() as u32, entry.range.lo));
+            }
+        }
+        for list in dep_by_file.values_mut() {
+            list.sort_unstable_by_key(|&(off, idx, _)| (off, idx));
+        }
+        for &(l, r, lo, hi) in angles {
+            if !l.is_file() || !r.is_file() {
+                continue;
+            }
+            let (Some((lf, l_off)), Some((rf, r_off))) = (sm.offset_of(l), sm.offset_of(r)) else {
+                continue;
+            };
+            if lf != rf || l_off >= r_off {
+                continue;
+            }
+            let Some(entries) = dep_by_file.get(&lf) else { continue };
+            let start = entries.partition_point(|&(off, _, _)| off <= l_off);
+            for &(off, idx, at) in &entries[start..] {
+                if off >= r_off {
+                    break;
+                }
+                if !(lo <= idx && idx < hi) {
+                    self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                        .arg(
+                            "dependent entry inside template argument list lies outside recorded arg-list span",
+                        )
+                        .emit(self.diags);
+                }
+            }
+        }
+    }
+
+    fn report_selection_partition_faults(&self) {
+        let refs = &self.ast.written_refs;
+        if refs.unit_errors() || self.is_c() {
+            return;
+        }
+        let sm = self.diags.sm();
+        let index = refs.selection_coverage_index(&self.ast, sm);
+        for (at, message) in refs.selection_partition_faults(&self.ast, &index) {
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(message)
+                .emit(self.diags);
+        }
+        for (at, message) in refs.selection_evidence_faults(&self.ast, &index) {
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(message)
+                .emit(self.diags);
+        }
+        self.verify_selection_twins(&index);
+        let suspended = refs.suspended_instantiations();
+        if suspended != 0 {
+            self.diag(DiagId::drv_verify_written_refs, Loc::INVALID)
+                .arg(format!(
+                    "{suspended} instantiation(s) or cache fill(s) with recording suspended"
+                ))
+                .emit(self.diags);
         }
     }
 
@@ -2346,6 +2428,105 @@ impl Sema<'_, '_> {
                         key.index()
                     ),
                 );
+            }
+        }
+
+        // Deduction-input provenance invariants (§18.14.12, WP-5232).
+        for (did, d) in wr.subst_deduction_inputs() {
+            let at = sm.spelling_loc(self.ast.decls.get(d.template).loc());
+            if !wr.is_selection_place_live(d.place) {
+                emit_err(
+                    at,
+                    format!(
+                        "deduction-input {} links to dead or out-of-range selection place {:?}",
+                        did.index(),
+                        d.place
+                    ),
+                );
+            }
+            if !wr.subst_deduction_inputs_at(d.place).contains(&did) {
+                emit_err(
+                    at,
+                    format!(
+                        "deduction-input {} missing from place index {:?}",
+                        did.index(),
+                        d.place
+                    ),
+                );
+            }
+            if let Some(k) = d.key {
+                if k.index() >= wr.subst_key_len() {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} references out-of-range key {}",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                } else if !wr.subst_deduction_inputs_for_key(k).contains(&did) {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} missing from key index {}",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                }
+                if d.place == kiln_ast::written_refs::SelectionPlace::Subst(k) {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} has self-link to Subst({})",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                }
+            }
+            for (pi, p) in wr.subst_deduction_input_params(d).iter().enumerate() {
+                let ops = wr.subst_deduction_param_operands(p);
+                if p.kind == kiln_ast::written_refs::DeductionParamKind::Deduced && ops.is_empty() {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} param {} is Deduced with no operands",
+                            did.index(),
+                            pi
+                        ),
+                    );
+                }
+                if d.complete
+                    && !matches!(
+                        p.kind,
+                        kiln_ast::written_refs::DeductionParamKind::Deduced
+                            | kiln_ast::written_refs::DeductionParamKind::Explicit
+                    )
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} is marked complete but param {} has kind {:?}",
+                            did.index(),
+                            pi,
+                            p.kind
+                        ),
+                    );
+                }
+                for &e in ops {
+                    if e.index() == 0 || (e.index() as usize) > self.ast.exprs.len() {
+                        emit_err(
+                            at,
+                            format!(
+                                "deduction-input {} param {} operand {:?} out of range",
+                                did.index(),
+                                pi,
+                                e
+                            ),
+                        );
+                    }
+                }
             }
         }
 
@@ -6279,6 +6460,22 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
+        #[cfg(debug_assertions)]
+        if let Some(d) = entity
+            && flags & REF_DEPENDENT == 0
+            && !matches!(
+                role,
+                RefRole::Redecl
+                    | RefRole::SpecTarget
+                    | RefRole::UsingDecl
+                    | RefRole::UsingDirective
+                    | RefRole::NamespaceAlias
+                    | RefRole::Label
+                    | RefRole::Elaborated
+            )
+        {
+            self.audit_named_row_target(d, range.lo);
+        }
         if self.has_open_declared_performer() {
             self.ast.written_refs.note_written_row_under_declared_performer();
         }
