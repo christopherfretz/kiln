@@ -110,8 +110,9 @@ pattern chain for the absence check. A partial keeps its identity and the
 primary provides a family fallback for unselected touches. Nested generic
 lambdas with supported written owners keep their original call-operator ID.
 A non-generic lambda's work can block the containing pattern through its
-enclosing chain. Consult `Ast::closure_owner` for source provenance: closure
-patterns in variable-template initializers, alias-template type-ids, and
+enclosing chain. Use `Ast::closure_owner` as the enclosing edge for source
+closures so a concept check can account for work inside its nested lambda.
+Closure patterns in variable-template initializers, alias-template type-ids, and
 default template arguments are unsupported, along with patterns nested
 inside them. Their rebuilds have no required attribution to the original
 call operator. The independent verifier uses the same owner check.

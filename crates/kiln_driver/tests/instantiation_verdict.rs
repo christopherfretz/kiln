@@ -50,7 +50,7 @@ fn check(path: &Path, compat: &str, more_args: &[&str], keys: bool, markers: &[(
                         .text(pos.file)
                         .lines()
                         .nth((pos.line - 1) as usize)
-                        .is_some_and(|line| line.contains(marker))
+                        .is_some_and(|line| line.trim_end().ends_with(marker))
                 })
                 .collect();
             let [(id, _)] = sites.as_slice() else { panic!("{compat} {marker}: {sites:?}") };
@@ -124,6 +124,13 @@ bool called = lambda(X{});
 auto idle = [](auto x) { return x == x; }; // idle
 template<class T> constexpr bool eval(T x) { return x == x; } // constant
 static_assert(eval(X{}));
+template<class T> concept nested_constraint = [](auto x) {
+    return [](auto y) { return sizeof(y); }(x) == sizeof(long); // checked concept
+}(T{});
+static_assert(nested_constraint<long> && !nested_constraint<char>);
+template<class T> concept idle_constraint = [](auto x) {
+    return [](auto y) { return sizeof(y); }(x) == sizeof(long); // idle concept
+}(T{});
 struct NoEq {};
 template<class T, class = typename T::missing> auto failed(T x) -> decltype(x == x); // sfinae
 int failed(...);
@@ -142,6 +149,8 @@ int fallback = failed(NoEq{});
         ("// generic", RESOLVED),
         ("// idle", NEVER),
         ("// constant", RESOLVED),
+        ("// checked concept", RESOLVED),
+        ("// idle concept", NEVER),
         ("// sfinae", Status::Unknown(Unknown::SubstitutionSeen)),
     ];
     for compat in COMPATS {

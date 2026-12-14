@@ -429,7 +429,11 @@ fn pattern_chain(ast: &Ast, start: DeclId) -> Option<Vec<DeclId>> {
         let origin = selected.or_else(|| super::evidence::origin_of(ast, current)).or_else(|| {
             (first != current).then(|| super::evidence::origin_of(ast, first)).flatten()
         });
-        let Some(next) = origin.or_else(|| ast.decls.get(current).ctx()) else {
+        // Closures in a constraint can have namespace scope as their DeclCtx
+        // while a concept or function template owns the written expression.
+        let Some(next) =
+            origin.or_else(|| ast.closure_owner(current)).or_else(|| ast.decls.get(current).ctx())
+        else {
             return Some(result);
         };
         if next == current {

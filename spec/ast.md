@@ -20763,6 +20763,8 @@ generic lambda within a variable-template initializer, alias-template
 type-id or default template argument gives `Unknown(UnsupportedOwner)`
 because the observer does not attribute rebuilding it to its source
 operator. This also applies to patterns nested inside such a closure.
+A concept check can supply the touch for a closure whose written owner is
+that concept.
 
 `NeverInstantiated` requires a complete textual observation sealed after
 the pending instantiation and vtable drain and end-of-unit checks. Both
