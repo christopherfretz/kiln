@@ -697,6 +697,15 @@ impl Hooks<'_> {
     /// Calls the closure on `unit` and `pp`, the lookup log taken from
     /// `pp` when one was asked for.
     pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
+        if pp.record().is_some()
+            && unit.engine.error_count() == 0
+            && unit.lang.cplusplus
+            && !unit.popts.reflection
+            && unit.popts.ns_token_rewrites.is_none()
+            && unit.tu.token_table.as_ref().is_some_and(|t| t.delivered() == unit.tu.tokens)
+        {
+            unit.tu.ast.record_textual_observer(pp.poisoned_identifiers());
+        }
         let lookups = if self.pp.record_lookups { pp.take_lookup_log() } else { None };
         let consulted = consulted(unit.sm, pp, &self.pp.events.borrow(), self.pp.consulted_bytes);
         let error_diags = self.error_diags.lock().unwrap_or_else(PoisonError::into_inner).clone();
