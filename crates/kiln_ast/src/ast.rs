@@ -133,6 +133,10 @@ pub struct Ast {
     pub non_gluing_rparens: kiln_source::fx::FxHashSet<kiln_source::Loc>,
     /// The finished unit's lazy placement index. Never carried.
     pub(crate) placement_index: std::sync::OnceLock<Box<crate::ns_placement::PlacementIndex>>,
+    /// Poison state for a completed textual observer. Never carried.
+    pub(crate) textual_observer: std::sync::OnceLock<
+        kiln_source::fx::FxHashMap<kiln_source::symbol::Symbol, kiln_source::Loc>,
+    >,
     /// The clause-extent table (§27, WP-3703): opt-in, off by default;
     /// written into snapshots and module images.
     pub clause_extents: crate::clause_extents::ClauseExtents,
@@ -690,6 +694,7 @@ impl Ast {
             placement_lex_options: None,
             non_gluing_rparens: kiln_source::fx::FxHashSet::default(),
             placement_index: std::sync::OnceLock::new(),
+            textual_observer: std::sync::OnceLock::new(),
             clause_extents: crate::clause_extents::ClauseExtents::default(),
             fn_names: crate::fn_names::FnNames::default(),
             split_greaters: kiln_source::fx::FxHashSet::default(),
