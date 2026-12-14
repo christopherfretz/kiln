@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 336)
+u32 FORMAT_VERSION                      little-endian (now 338)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -547,6 +547,15 @@ Version 336 (WP-5232) adds function-template deduction-input provenance
 restore for liveness, bounds, completeness invariants, and AST handle ranges
 (spec/ast.md §18.14.12).
 
+Version 337 (WP-5268) adds the transient `Diag::using_decl_id` field
+to the schema descriptor. The snapshot encoder skips the field.
+
+Version 338 (WP-5094) carries `TemplState::atom_memo_miss` and
+`TemplState::atom_memo_late` in the template state alongside
+`ConceptState::atom_cache`, so an atomic-constraint cache hit after the
+prefix replays its taint bit or late wait into the reader just as the
+first evaluation did (spec/ast.md §18.14.11, rule O).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
@@ -636,6 +645,7 @@ correct compile either way (`tests/pch_snapshot.rs` `cross_version`):
 | another or missing partial specialization argument range policy in C++ | warning `-Wpch-snapshot-unused` (`partial specialization argument ranges differ`), replay even with `-fno-validate-pch` |
 | another or missing block using-directive lookup policy in C++ | warning `-Wpch-snapshot-unused` (`block using-directive lookup differs`), replay even with `-fno-validate-pch` |
 | another or missing qualified route origins policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference qualified route origins differ`), replay even with `-fno-validate-pch` |
+| another or missing enum fact evidence policy in C++ | warning `-Wpch-snapshot-unused` (`written-reference enum fact evidence differs`), replay even with `-fno-validate-pch` |
 | `KILNPCH 1` | `error: PCH file '<p>' uses an older format that is no longer supported` |
 
 ## Identity
@@ -669,6 +679,7 @@ same state agree (`tests/pch_snapshot.rs` `identity_components`;
 | written-reference attempt evidence | `5` since WP-5087 (`4` WP-4981, `1` added failed partial matches, `2` added failed aliases and defaults, `3` WP-4670) | failed partial specialization match, alias, default-argument, and failed/rejected function template deduction keys, their failure points, repeat divergence checks, and caller delegations (spec/ast.md §18.14.12); since WP-4790 (`FORMAT_VERSION` 293, with `TokenLessRole::{DeclInit, LambdaCapture, DecltypeScope, ReturnInit, TypeQuery, ThrowInit, NewInit}`, `PlaceIncomplete::{UnsweptTypeHead, UnsweptSpecReplay, UnsweptHook, UnsweptAmbient, UnrecordedSelection}`, `pattern_heads`, and `Templates::nns_component_locs`), `WrittenRefsSection::subst_place_attempts` and `subst_place_incomplete` carry and validate bidirectional selection-place-to-attempt links (including `SpecEntry { spec, entry }` places and `PLACE_INCOMPLETE` flags, failing closed on unknown reason bytes) and `PatternNode::{DeclType, Base, MemInit, ExprType, ExprRow}` across PCH snapshots; since WP-4981 (policy `4`, same `FORMAT_VERSION` and schema, with `PlaceIncomplete::ClassDefinition`) for keys of every kind (`Alias`, `DefaultArg`, `Satisfaction`, `NttpType` as well as `Deduction` and `PartialMatch`); since WP-5087 (policy `5`, `FORMAT_VERSION` 311) `WrittenRefsSection::subst_spec_made_by` and `subst_token_less_made_by` carry the made-by links of template-keyed rows, a keyless run's template-keyed rows are marked `unkeyed`, and `PlaceIncomplete::ParentOmitted` (tag 9) is a known reason |
 | block using-directive lookup | `1` since WP-4655, present in C++ | the lexical-namespace lookup policy for block-scope using-directives and their written-reference routes (spec/sema.md §3 and spec/ast.md §18.16.4) |
 | written-reference qualified route origins | `1` since WP-5214, present in C++ | all visible origins of the same qualified lookup winner before result coalescing (spec/ast.md §18.16.6) |
+| written-reference enum fact evidence | `2` since WP-5111, present in C++ | extent and key accounting for reads of enum size, alignment, underlying and promoted types (spec/ast.md §18.14.11) |
 | kiln build | `kiln <version> <commit>` | the build that wrote it |
 | working directory | the current directory; not compared when the prefix does not depend on it (below) | relative paths: the header, `-I`, `__FILE__` |
 | language | the resolved standard (`LangStd`: C or C++, the standard, GNU or not; a C header's snapshot is refused by a C++ consumer and by another C standard) | `-std=`, `-ansi`, `-x`, the driver mode's default |

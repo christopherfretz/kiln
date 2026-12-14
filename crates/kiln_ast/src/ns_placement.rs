@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use kiln_lex::LexOptions;
 use kiln_source::fx::FxHashMap;
+use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use crate::decl::DeclKind;
@@ -108,6 +109,21 @@ pub struct PlacementIndex {
 }
 
 impl Ast {
+    /// Records the poison state after the frontend validates its textual observer.
+    pub fn record_textual_observer(&self, poisoned: impl Iterator<Item = (Symbol, Loc)>) {
+        self.textual_observer.get_or_init(|| poisoned.collect());
+    }
+
+    /// Whether the completed frontend can supply textual observer evidence.
+    pub fn has_textual_observer(&self) -> bool {
+        self.textual_observer.get().is_some()
+    }
+
+    /// Operand of the first active poison pragma for this identifier.
+    pub fn textual_observer_poisoned(&self, name: Symbol) -> Option<Loc> {
+        self.textual_observer.get()?.get(&name).copied()
+    }
+
     /// Obtains the placement index for a finished unit and its matching
     /// source manager and preprocessing record. The record's stamp
     /// distinguishes a fresh record from one installed after the query.
@@ -155,7 +171,7 @@ impl PlacementIndex {
                         | DeclKind::Export
                 )
             {
-                let lo = opening_edge(sm, extent.full.lo, false);
+                let lo = after_leading_splices(sm, opening_edge(sm, extent.full.lo, false), opts);
                 let hi = opening_edge(sm, extent.full.hi, true);
                 for span in project(sm, &sources, lo, hi, true) {
                     if span.lo < span.hi
@@ -185,7 +201,7 @@ impl PlacementIndex {
             extents.into_iter().map(|(key, list)| (key, normalize_members(sm, list))).collect();
         let included = included_members(ast, sm, &sources, &members);
         let scopes = scope_changes(ast, &scopes);
-        let macros = macro_spans(sm, &sources);
+        let macros = macro_spans(sm, opts, &sources);
         Self {
             stamp,
             sources,
@@ -458,7 +474,8 @@ fn namespace_bodies(
     let mut lexical = FxHashMap::default();
     for opening in ast.namespace_defs() {
         let lo = after_lbrace(ast, sm, opts, opening.lbrace);
-        let hi = opening.rbrace.map(|r| opening_edge(sm, r, false));
+        let hi =
+            opening.rbrace.map(|r| after_leading_splices(sm, opening_edge(sm, r, false), opts));
         let spans_files = hi.is_none_or(|hi| sm.same_entry_distance(lo, hi).is_none());
         let wrapped = wrapper(ast, &mut lexical, opening.decl).is_some();
         let Some(hi) = hi.or_else(|| sm.entry_bounds(lo).map(|(_, end)| end)) else {
@@ -488,18 +505,33 @@ fn after_lbrace(ast: &Ast, sm: &SourceManager, opts: LexOptions, brace: Loc) -> 
     }
 }
 
-fn macro_spans(sm: &SourceManager, sources: &PlacementSources) -> Vec<Macro> {
+/// Advances a file location past any consecutive leading Phase-2 line splices
+/// (`\<NL>`, `\<CR><NL>`, `??/<NL>` with trigraphs, etc.) that the lexer keeps
+/// at the start of a token's span when a non-whitespace token follows.
+pub fn after_leading_splices(sm: &SourceManager, loc: Loc, opts: LexOptions) -> Loc {
+    let Some((file, off)) = sm.offset_of(loc) else {
+        return loc;
+    };
+    let end = kiln_lex::skip_line_splices(sm.text(file), off as usize, opts.trigraphs);
+    let delta = u32::try_from(end.saturating_sub(off as usize)).unwrap_or(0);
+    if delta > 0 { loc.with_offset(delta) } else { loc }
+}
+
+fn macro_spans(sm: &SourceManager, opts: LexOptions, sources: &PlacementSources) -> Vec<Macro> {
     let nonempty = sm.macro_output_sites();
     let mut macros: Vec<_> = sm
         .expansion_entries(0)
         .filter(|e| matches!(e.info.kind, ExpansionKind::Macro { .. }))
         .map(|e| {
-            let span = sm.expansion_span(e.info.base);
-            Macro { span, empty: !nonempty.contains(&span.lo) }
+            let raw = sm.expansion_span(e.info.base);
+            let span = Span::new(after_leading_splices(sm, raw.lo, opts), raw.hi);
+            Macro { span, empty: !nonempty.contains(&raw.lo) }
         })
         .chain(sm.empty_macro_invocations().into_iter().map(|raw| {
-            let span = Span::new(opening_edge(sm, raw.lo, false), opening_edge(sm, raw.hi, true));
-            Macro { span, empty: !nonempty.contains(&span.lo) }
+            let raw_lo = opening_edge(sm, raw.lo, false);
+            let span =
+                Span::new(after_leading_splices(sm, raw_lo, opts), opening_edge(sm, raw.hi, true));
+            Macro { span, empty: !nonempty.contains(&raw_lo) }
         }))
         .flat_map(|m| {
             project(sm, sources, m.span.lo, m.span.hi, false)

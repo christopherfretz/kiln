@@ -142,12 +142,21 @@ pub(crate) struct CensusReport {
     pub subst_place_incomplete: BTreeMap<String, u64>,
     /// Number of written rows pushed while a declared performer was open in the same home.
     pub written_rows_under_declared_performer: u64,
-    /// Extent-accounting charge counts for events (a)–(h) (spec/ast.md §18.14.11, WP-5026).
+    /// Extent-accounting charge counts for events (a)–(j) (spec/ast.md §18.14.11, WP-5026).
     pub extent_charges: [u64; 10],
+    /// Dropped `note_extent_miss` events by holder kind (`none`, `blocked`,
+    /// `repeat`; spec/ast.md §18.14.11, WP-5093).
+    pub extent_drop_holders: [u64; 3],
+    /// Dropped `note_extent_miss` events by declaration kind (spec/ast.md
+    /// §18.14.11, WP-5093).
+    pub extent_drop_decls: [u64; 13],
     /// Keys marked `diverged` after an extent conserved them as certified
     /// (spec/ast.md §18.14.11, WP-5107): a late charge the extent's bit
     /// does not see. Expected 0; printed only when not.
     pub late_charges: u64,
+    /// Debug-only row-funnel naming audit misses (spec/ast.md §18.14.11,
+    /// WP-5093). Expected 0; printed only when not and ratcheted at 0.
+    pub naming_audit_misses: u64,
     /// Where the `Subst` chains of nested keys end: `construct`, `reason`,
     /// `cycle`, `dead` (spec/ast.md §18.14.12, WP-5087).
     pub nested_place: [u64; 4],
@@ -389,16 +398,39 @@ const OPERAND_ROW_FIELDS: [&str; 3] = ["made", "unkeyed", "unattributed"];
 /// The fields of [`CensusReport::discarded_only`], in order.
 const DISCARDED_ONLY_FIELDS: [&str; 4] = ["keys", "roots", "more", "unplaced"];
 
+/// The holder-kind fields of `census-extent-drops` (WP-5093), in order.
+const EXTENT_DROP_HOLDER_FIELDS: [&str; 3] = ["none", "blocked", "repeat"];
+
+/// The declaration-kind fields of `census-extent-drops` (WP-5093), in order.
+const EXTENT_DROP_DECL_FIELDS: [&str; 13] = [
+    "ns",
+    "class",
+    "class-tmpl",
+    "fn",
+    "fn-tmpl",
+    "var",
+    "var-tmpl",
+    "alias",
+    "enum",
+    "field",
+    "param",
+    "concept",
+    "other",
+];
+
 /// The nested-attempt counts that must be 0 in every run (spec/ast.md
-/// §18.14.12, WP-5087): a nested key whose `Subst` chain is a `cycle` or
-/// ends at a `dead` key, and a template-keyed row with neither a maker nor
-/// an `unkeyed` mark (`unattributed`).
+/// §18.14.12, WP-5087) plus the debug-only row-funnel naming audit (spec/ast.md
+/// §18.14.11, WP-5093): a nested key whose `Subst` chain is a `cycle` or
+/// ends at a `dead` key, a template-keyed row with neither a maker nor
+/// an `unkeyed` mark (`unattributed`), and any bit-carrying named entity
+/// reaching a row funnel without a probe (`naming-audit-misses`).
 pub(crate) fn unattributed_nested_errs(suite: &str, rep: &CensusReport) -> Vec<String> {
     let mut errs = Vec::new();
     for (name, n) in [
         ("nested-place cycle", rep.nested_place[2]),
         ("nested-place dead", rep.nested_place[3]),
         ("operand-rows unattributed", rep.operand_rows[2]),
+        ("naming-audit-misses", rep.naming_audit_misses),
     ] {
         if n != 0 {
             errs.push(format!("{suite}: observed {n} `{name}` (must be 0)"));
@@ -922,8 +954,21 @@ impl CensusReport {
                 }
                 continue;
             }
+            if let Some(rest) = line.strip_prefix("census-extent-drops ") {
+                if let Some((holders, decls)) = rest.split_once("by-decl:") {
+                    add_fields(holders, &EXTENT_DROP_HOLDER_FIELDS, &mut self.extent_drop_holders);
+                    add_fields(decls, &EXTENT_DROP_DECL_FIELDS, &mut self.extent_drop_decls);
+                } else {
+                    add_fields(rest, &EXTENT_DROP_HOLDER_FIELDS, &mut self.extent_drop_holders);
+                }
+                continue;
+            }
             if let Some(count) = line.strip_prefix("census-late-charges ") {
                 self.late_charges += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
+            if let Some(count) = line.strip_prefix("census-naming-audit-misses ") {
+                self.naming_audit_misses += count.parse::<u64>().unwrap_or(0);
                 continue;
             }
             if let Some(rest) = line.strip_prefix("census-nested-place ") {
@@ -1107,8 +1152,21 @@ impl CensusReport {
                 ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
             );
         }
+        if self.extent_drop_holders.iter().any(|&n| n != 0)
+            || self.extent_drop_decls.iter().any(|&n| n != 0)
+        {
+            let _ = writeln!(
+                out,
+                "extent-drops: {}  by-decl: {}",
+                format_fields(&EXTENT_DROP_HOLDER_FIELDS, &self.extent_drop_holders),
+                format_fields(&EXTENT_DROP_DECL_FIELDS, &self.extent_drop_decls),
+            );
+        }
         if self.late_charges != 0 {
             let _ = writeln!(out, "late-charges={}", self.late_charges);
+        }
+        if self.naming_audit_misses != 0 {
+            let _ = writeln!(out, "naming-audit-misses={}", self.naming_audit_misses);
         }
         if self.nested_place.iter().any(|&n| n != 0) {
             let _ = writeln!(
@@ -1404,9 +1462,18 @@ impl CensusReport {
                             .map_err(|e| format!("bad extent-charges `{k}` count `{v}`: {e}"))?;
                     }
                 }
+            } else if let Some(rest) = line.strip_prefix("extent-drops:") {
+                let (holders, decls) = rest
+                    .split_once("by-decl:")
+                    .ok_or_else(|| format!("bad extent-drops line `{rest}`"))?;
+                parse_fields(holders, &EXTENT_DROP_HOLDER_FIELDS, &mut rep.extent_drop_holders)?;
+                parse_fields(decls, &EXTENT_DROP_DECL_FIELDS, &mut rep.extent_drop_decls)?;
             } else if let Some(v) = line.strip_prefix("late-charges=") {
                 rep.late_charges =
                     v.parse().map_err(|e| format!("bad late-charges count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("naming-audit-misses=") {
+                rep.naming_audit_misses =
+                    v.parse().map_err(|e| format!("bad naming-audit-misses count `{v}`: {e}"))?;
             } else if let Some(rest) = line.strip_prefix("nested-place:") {
                 parse_fields(rest, &NESTED_PLACE_FIELDS, &mut rep.nested_place)?;
             } else if let Some(rest) = line.strip_prefix("operand-rows:") {
@@ -1505,6 +1572,26 @@ impl CensusReport {
         Ok(rep)
     }
 
+    fn check_extent_drop_regressions(&self, baseline: &Self, name: &str, errs: &mut Vec<String>) {
+        if !baseline.extent_drop_holders.iter().any(|&n| n != 0)
+            && !baseline.extent_drop_decls.iter().any(|&n| n != 0)
+        {
+            return;
+        }
+        for (i, field) in EXTENT_DROP_HOLDER_FIELDS.iter().enumerate() {
+            let (g, b) = (self.extent_drop_holders[i], baseline.extent_drop_holders[i]);
+            if g > b {
+                errs.push(format!("{name}: extent-drops {field} rose from {b} to {g}"));
+            }
+        }
+        for (i, field) in EXTENT_DROP_DECL_FIELDS.iter().enumerate() {
+            let (g, b) = (self.extent_drop_decls[i], baseline.extent_drop_decls[i]);
+            if g > b {
+                errs.push(format!("{name}: extent-drops decl `{field}` rose from {b} to {g}"));
+            }
+        }
+    }
+
     /// Checks that no unaccounted count, spec-miss count (WP-4630), or
     /// shadow-repeat mismatch count rose relative to `baseline`.
     pub(crate) fn check_regressions(&self, baseline: &Self, name: &str) -> Vec<String> {
@@ -1548,11 +1635,13 @@ impl CensusReport {
             ("operand-rows unkeyed", self.operand_rows[1], baseline.operand_rows[1]),
             ("nested-place reason", self.nested_place[1], baseline.nested_place[1]),
             ("late-charges", self.late_charges, baseline.late_charges),
+            ("naming-audit-misses", self.naming_audit_misses, baseline.naming_audit_misses),
         ] {
             if g > b {
                 errs.push(format!("{name}: {field} rose from {b} to {g}"));
             }
         }
+        self.check_extent_drop_regressions(baseline, name, &mut errs);
         for frame in ["instantiation", "unknown"] {
             let g = self.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
             let b = baseline.spec_misses_by_frame.get(frame).copied().unwrap_or(0);
@@ -3568,5 +3657,56 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let errs = rep.check_regressions(&base, "t");
         assert!(errs.iter().any(|e| e == "t: late-charges rose from 0 to 3"), "{errs:?}");
         assert!(base.check_regressions(&rep, "t").is_empty());
+    }
+
+    #[test]
+    fn extent_drops_and_naming_audit_ingest_round_trip_and_ratchet() {
+        let mut rep = CensusReport { files: 2, ..Default::default() };
+        rep.ingest(
+            "census-extent-drops none=0 blocked=0 repeat=0  by-decl: ns=0 class=0 class-tmpl=0 fn=0 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0\n\
+             census-naming-audit-misses 0\n",
+        );
+        assert!(!rep.format_text().contains("extent-drops:"), "{}", rep.format_text());
+        assert!(!rep.format_text().contains("naming-audit-misses"), "{}", rep.format_text());
+        assert!(unattributed_nested_errs("t", &rep).is_empty());
+
+        rep.ingest(
+            "census-extent-drops none=3 blocked=1 repeat=0  by-decl: ns=1 class=0 class-tmpl=1 fn=2 fn-tmpl=0 var=0 var-tmpl=0 alias=0 enum=0 field=0 param=0 concept=0 other=0\n\
+             census-extent-drops none=2 blocked=4 repeat=1  by-decl: ns=0 class=1 class-tmpl=0 fn=3 fn-tmpl=1 var=1 var-tmpl=0 alias=1 enum=0 field=0 param=0 concept=0 other=0\n",
+        );
+        assert_eq!(rep.extent_drop_holders, [5, 5, 1]);
+        assert_eq!(rep.extent_drop_decls, [1, 1, 1, 5, 1, 1, 0, 1, 0, 0, 0, 0, 0]);
+        let formatted = rep.format_text();
+        assert!(
+            formatted.contains(
+                "extent-drops: none=5 blocked=5 repeat=1  by-decl: ns=1 class=1 class-tmpl=1 fn=5 fn-tmpl=1 var=1 var-tmpl=0 alias=1 enum=0 field=0 param=0 concept=0 other=0\n"
+            ),
+            "{formatted}"
+        );
+        let parsed = CensusReport::parse_text(&formatted).expect("parse");
+        assert_eq!(parsed.extent_drop_holders, rep.extent_drop_holders);
+        assert_eq!(parsed.extent_drop_decls, rep.extent_drop_decls);
+        assert_eq!(parsed.format_text(), formatted);
+
+        let mut rose = parsed.clone();
+        rose.extent_drop_holders[0] += 1;
+        rose.extent_drop_decls[3] += 1;
+        let errs = rose.check_regressions(&parsed, "t");
+        assert!(errs.iter().any(|e| e == "t: extent-drops none rose from 5 to 6"), "{errs:?}");
+        assert!(errs.iter().any(|e| e == "t: extent-drops decl `fn` rose from 5 to 6"), "{errs:?}");
+        assert!(parsed.check_regressions(&rose, "t").is_empty());
+
+        let mut bad = parsed.clone();
+        bad.ingest("census-naming-audit-misses 2\n");
+        assert_eq!(bad.naming_audit_misses, 2);
+        let bad_text = bad.format_text();
+        assert!(bad_text.contains("naming-audit-misses=2\n"), "{bad_text}");
+        let bad_parsed = CensusReport::parse_text(&bad_text).expect("parse bad");
+        assert_eq!(bad_parsed.naming_audit_misses, 2);
+        assert!(
+            unattributed_nested_errs("t", &bad_parsed)
+                .iter()
+                .any(|e| e.contains("naming-audit-misses"))
+        );
     }
 }

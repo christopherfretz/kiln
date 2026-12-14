@@ -312,6 +312,15 @@ impl Sema<'_, '_> {
 
     /// The note for candidate `c` of `set` (clang `NoteFunctionCandidate`).
     pub(crate) fn ovl_note(&mut self, set: &OverloadCandidateSet, c: u32) -> Diag {
+        let note = self.ovl_candidate_note(set, c);
+        if let Some(using) = self.ast.shadow_using(set.cand(c).found) {
+            note.with_using_decl_id(using.index())
+        } else {
+            note
+        }
+    }
+
+    fn ovl_candidate_note(&mut self, set: &OverloadCandidateSet, c: u32) -> Diag {
         let cand = set.cand(c);
         let f = cand.func();
         let loc = self.ast.decls.get(f).loc();
