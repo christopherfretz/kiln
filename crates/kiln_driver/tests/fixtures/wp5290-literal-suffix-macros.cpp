@@ -26,13 +26,24 @@
 #define BAD_SCOPE namespace bad {
 #define NON_NEUTRAL BAD_SCOPE IDENTIFIER
 
+#if 1
+#define SAFE_ALTERNATE(c) c ## UL
+#else
+#define SAFE_ALTERNATE(c) c ## ULL
+#endif
+#define SAFE_ALTERNATE_CALL SAFE_ALTERNATE(42)
+#define ALTERNATE_IDENTIFIER SAFE_ALTERNATE(name)
+
 #define SKIPPED_HELPER(c) c ## UL
+#define MALFORMED_HELPER(c) c ## UL
 #if 0
 #define SKIPPED_HELPER(c) namespace unseen {
+#define MALFORMED_HELPER(c c ## ULL
 #define SKIPPED_ROOT namespace unseen {
 #endif
-#define SKIPPED_ROOT SUFFIX(42)
+#define SKIPPED_ROOT SAFE_ALTERNATE_CALL
 #define FROM_SKIPPED_HELPER SKIPPED_HELPER(42)
+#define FROM_MALFORMED_HELPER MALFORMED_HELPER(42)
 
 #define REDEFINED(c) c ## UL
 #undef REDEFINED
@@ -52,7 +63,7 @@ static_assert(NUMBER_ALIAS == 18446744073709551615ULL);
 static_assert(DIRECT_NUMBER == 42 && DIGRAPH_NUMBER == 42);
 static_assert(MULTI_TOKEN == 3 && TWO_ARGS_CALL == 42 && REPEATED_CALL == 84);
 static_assert(2 PUNCTUATOR_RESULT 1);
-static_assert(GNU_RESULT == 1 && REDEFINED_NUMBER == 42);
+static_assert(GNU_RESULT == 1 && REDEFINED_NUMBER == 42 && SAFE_ALTERNATE_CALL == 42);
 IDENTIFIER
 int witnessed_identifier_rescan;
 }

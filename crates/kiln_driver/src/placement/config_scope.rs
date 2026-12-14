@@ -16,7 +16,7 @@ use kiln_lex::{
 use kiln_pp::{
     CondIx, CondKind, CondOutcome, DefSource, IncKind, IncOutcome, PpRecord, PpRecordScope,
     RecordFlags, ResolvedSkippedHeader, SkippedIncOperandKind, SkippedIncResolution,
-    SkippedIncludeLookup, SkippedLookupResult, SkippedTargetKey,
+    SkippedIncludeLookup, SkippedLookupResult, SkippedMacro, SkippedTargetKey,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -13067,17 +13067,22 @@ fn is_literal_suffix_helper(def: &kiln_pp::MacroDef, syms: &Interner) -> bool {
         return false;
     }
     let mut body = def.body().map(|t| t.kind);
-    let (
-        Some(TokKind::Identifier(left)),
-        Some(TokKind::Punct(Punct::HashHash)),
-        Some(TokKind::Identifier(suffix)),
-        None,
-    ) = (body.next(), body.next(), body.next(), body.next())
+    let (Some(left), Some(paste), Some(right), None) =
+        (body.next(), body.next(), body.next(), body.next())
     else {
         return false;
     };
-    left == *param
-        && suffix != *param
+    is_literal_suffix_paste(*param, [left, paste, right], syms)
+}
+
+fn is_literal_suffix_paste(param: Symbol, body: [TokKind; 3], syms: &Interner) -> bool {
+    let [TokKind::Identifier(left), TokKind::Punct(Punct::HashHash), TokKind::Identifier(suffix)] =
+        body
+    else {
+        return false;
+    };
+    left == param
+        && suffix != param
         && matches!(
             syms.as_str(suffix),
             "u" | "U"
@@ -13102,6 +13107,61 @@ fn is_literal_suffix_helper(def: &kiln_pp::MacroDef, syms: &Interner) -> bool {
                 | "LLu"
                 | "LLU"
         )
+}
+
+/// Reads only an exact physical definition of the suffix helper from a
+/// skipped directive. The scratch lexer leaves the AST's symbols alone.
+fn is_skipped_literal_suffix_helper(
+    sm: &SourceManager,
+    opts: LexOptions,
+    row: &SkippedMacro,
+    syms: &Interner,
+) -> bool {
+    if !row.is_define()
+        || !row.function_like
+        || sm.is_macro_loc(row.hash)
+        || sm.is_macro_loc(row.end)
+    {
+        return false;
+    }
+    let (Some((base, _)), Some(len), Some((file, lo)), Some((end_file, hi))) = (
+        sm.entry_bounds(row.hash),
+        sm.same_entry_distance(row.hash, row.end),
+        sm.offset_of(row.hash),
+        sm.offset_of(row.end),
+    ) else {
+        return false;
+    };
+    let text = sm.text(file);
+    if file != end_file
+        || hi.checked_sub(lo) != Some(len)
+        || !text.is_char_boundary(lo as usize)
+        || !text.is_char_boundary(hi as usize)
+    {
+        return false;
+    }
+    let mut lexer = Lexer::new_in_range(sm, syms, file, lo..hi, base, opts);
+    lexer.set_in_directive(true);
+    lexer.set_keep_comments(false);
+    let [hash, directive, name, open, param, close, left, paste, right, eod] =
+        [(); 10].map(|()| lexer.next());
+    let (TokKind::Identifier(directive), TokKind::Identifier(name_id), TokKind::Identifier(param)) =
+        (directive.kind, name.kind, param.kind)
+    else {
+        return false;
+    };
+    hash.kind == TokKind::Punct(Punct::Hash)
+        && hash.span.lo == row.hash
+        && syms.as_str(directive) == "define"
+        && row.name() == Some(syms.as_str(name_id))
+        && name.span == row.name_span
+        && open.kind == TokKind::Punct(Punct::LParen)
+        && !open.has(TokFlags::LEADING_SPACE)
+        && close.kind == TokKind::Punct(Punct::RParen)
+        && is_literal_suffix_paste(param, [left.kind, paste.kind, right.kind], syms)
+        && eod.kind == TokKind::Eod
+        && lexer.offset() == hi
+        && lexer.diagnostics().is_empty()
 }
 
 /// Inspects a single live `Definition` for Part (2) per-command neutrality
@@ -13336,13 +13396,30 @@ impl<'a> NeutralityIndex<'a> {
             all_macro_names.insert(dname);
             defs_by_name.entry(dname).or_default().push(d);
         }
-        let mut skipped_define_names: FxHashSet<&'a str> = FxHashSet::default();
-        for sm_row in pp.skipped_macros() {
-            if sm_row.is_define()
-                && let Some(sname) = sm_row.name()
+        let mut literal_suffix_helpers: FxHashSet<&str> = defs_by_name
+            .iter()
+            .filter_map(|(&name, defs)| {
+                defs.iter().all(|d| is_literal_suffix_helper(&d.def, syms)).then_some(name)
+            })
+            .collect();
+        let mut skipped_define_names = FxHashSet::default();
+        let mut scratch_syms = None;
+        for row in pp.skipped_macros() {
+            if row.is_define()
+                && let Some(name) = row.name()
             {
-                all_macro_names.insert(sname);
-                skipped_define_names.insert(sname);
+                all_macro_names.insert(name);
+                skipped_define_names.insert(name);
+                if literal_suffix_helpers.contains(name)
+                    && !is_skipped_literal_suffix_helper(
+                        sm,
+                        opts,
+                        row,
+                        scratch_syms.get_or_insert_with(Interner::new),
+                    )
+                {
+                    literal_suffix_helpers.remove(name);
+                }
             }
         }
         let mut push_pop_names: FxHashSet<&'a str> = FxHashSet::default();
@@ -13350,16 +13427,8 @@ impl<'a> NeutralityIndex<'a> {
             let ename = syms.as_str(ev.name);
             all_macro_names.insert(ename);
             push_pop_names.insert(ename);
+            literal_suffix_helpers.remove(ename);
         }
-        let literal_suffix_helpers = defs_by_name
-            .iter()
-            .filter_map(|(&name, defs)| {
-                (!skipped_define_names.contains(name)
-                    && !push_pop_names.contains(name)
-                    && defs.iter().all(|d| is_literal_suffix_helper(&d.def, syms)))
-                .then_some(name)
-            })
-            .collect();
         Self {
             sm,
             syms,

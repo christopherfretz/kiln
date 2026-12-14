@@ -3246,9 +3246,12 @@ The position must satisfy each step in order.
        definition of the helper must have one non-variadic parameter and just
        that parameter pasted with a supported integer suffix (`u`, `l` or
        `ll`, with standard case and unsigned combinations). The helper must
-       have no skipped definition or macro-stack event. Pasting uses the raw
-       argument ([cpp.concat]); the result remains a preprocessing number
-       ([lex.ppnumber]) and cannot rescan as a macro name ([cpp.rescan]).
+       have no macro-stack event. Every skipped definition of the helper must
+       have an exact physical directive span that relexes completely to the same
+       one-parameter suffix form. A skipped definition of the queried macro
+       itself still causes a refusal. Pasting uses the raw argument ([cpp.concat]).
+       The result remains a preprocessing number ([lex.ppnumber]) and cannot
+       rescan as a macro name ([cpp.rescan]).
        The helper itself and calls with other argument forms retain their
        paste obligation.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live

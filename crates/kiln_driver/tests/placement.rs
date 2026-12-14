@@ -12812,9 +12812,14 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
             let verdict = |name| external_macro_neutrality(u.ast, u.sm, u.pp, name);
-            for name in
-                ["NUMBER", "NUMBER_ALIAS", "DIRECT_NUMBER", "DIGRAPH_NUMBER", "REDEFINED_NUMBER"]
-            {
+            for name in [
+                "NUMBER",
+                "NUMBER_ALIAS",
+                "DIRECT_NUMBER",
+                "DIGRAPH_NUMBER",
+                "REDEFINED_NUMBER",
+                "SAFE_ALTERNATE_CALL",
+            ] {
                 assert_eq!(verdict(name), ExternalMacroNeutrality::HeadNeutral, "{compat} {name}");
             }
             for name in [
@@ -12830,6 +12835,8 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
                 "PUNCTUATOR_RESULT",
                 "GNU_RESULT",
                 "FROM_SKIPPED_HELPER",
+                "FROM_MALFORMED_HELPER",
+                "ALTERNATE_IDENTIFIER",
                 "FROM_PUSHED",
                 "MIXED_NUMBER",
             ] {
@@ -12837,6 +12844,11 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
                     verdict(name),
                     ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
                     "{compat} {name}"
+                );
+            }
+            for name in ["SAFE_ALTERNATE", "SKIPPED_HELPER", "MALFORMED_HELPER"] {
+                assert!(
+                    u.pp.skipped_macros().iter().any(|d| d.name() == Some(name) && d.is_define())
                 );
             }
             assert!(matches!(
@@ -12862,6 +12874,33 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
                 assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
             }
         });
+    }
+}
+
+/// [cpp.concat]: the call proof needs a full per-command definition record.
+#[test]
+fn wp5290_external_macro_neutrality_requires_a_full_record() {
+    let dir = scratch::scratch("wp5290-literal-suffix-incomplete");
+    let src = include_str!("fixtures/wp5290-literal-suffix-macros.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let expected = ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord);
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Structure, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "SAFE_ALTERNATE_CALL"),
+                expected,
+            );
+        });
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.working_directory = Some(dir.to_path_buf());
+        let args = ["-std=c++17", compat, "-fsyntax-only", "unit.cpp"].map(str::to_owned);
+        let report = kiln_driver::front_end::run_front_end("kiln++", &args, opts, |fe| {
+            assert!(fe.pp.record().is_none());
+            fe.external_macro_neutrality("SAFE_ALTERNATE_CALL")
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0);
+        assert_eq!(report.driver_errors, 0);
+        assert_eq!(report.value, Some(expected));
     }
 }
 
