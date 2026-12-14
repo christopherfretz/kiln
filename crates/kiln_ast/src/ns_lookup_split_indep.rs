@@ -1,6 +1,7 @@
 //! Unresolved-opening independence proofs for a guarded split directive pair
 //! (`[namespace.def.inline]`, `[namespace.alias]`, `[namespace.udir]`; WP-5254).
 
+use super::BoundarySide;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use kiln_source::symbol::Symbol;
@@ -317,6 +318,7 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         self.seed_directive_pair(&mut fp)?;
         self.seed_watched_heads(watched_heads, &mut fp)?;
         self.seed_nominee_emptiness_decls(&mut fp)?;
+        self.seed_forwarders(&mut fp)?;
         self.drain_pending_decls(&mut fp)?;
         Ok(fp)
     }
@@ -480,6 +482,50 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             let semantic = self.ast.enclosing_namespace_by_ctx(enclosing);
             let member = direct_namespace_member_of(self.ast, enclosing, semantic).ok_or(())?;
             fp.watched_enclosing_entities.push(member);
+        }
+        Ok(())
+    }
+
+    fn seed_forwarders(&self, fp: &mut WatchedFootprint) -> Result<(), ()> {
+        let Some(overlay) = self.lookup.view.synthetic_overlay() else { return Ok(()) };
+        let mut inline_scopes = HashSet::new();
+        for (_, forwarder) in overlay.items() {
+            let before_boundary = !forwarder.starts_segment;
+            let limit = LookupLimit::Site(ExactSite {
+                before_boundary,
+                ..ExactSite::kept_at(forwarder.at)
+            });
+            fp.watched_sites.push((forwarder.at, self.ast.tu));
+            fp.required_starts.push((forwarder.scope, limit));
+            if inline_scopes.insert(forwarder.scope) {
+                fp.record_inline_set(self.split, self.ast, forwarder.scope);
+            }
+            self.trace_path(
+                fp,
+                forwarder.scope,
+                forwarder.at,
+                before_boundary,
+                &forwarder.qualifier,
+                true,
+                true,
+            )?;
+            let side = if before_boundary {
+                BoundarySide::EndsSegment
+            } else {
+                BoundarySide::StartsSegment
+            };
+            let target = self
+                .lookup
+                .synthetic_qualifier_at(forwarder.at, Some(side), &forwarder.qualifier)
+                .map_err(|_| ())?
+                .ok_or(())?;
+            fp.searched.push(SearchedSlot {
+                ns: target,
+                name: forwarder.name,
+                kind: LookupKind::All,
+                limit,
+            });
+            fp.watched_enclosing_entities.extend(forwarder.brought.iter().copied());
         }
         Ok(())
     }

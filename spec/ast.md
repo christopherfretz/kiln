@@ -3015,20 +3015,40 @@ evidence from the run and return `NoRecord` when the run omitted the record.
 pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptions
 (`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
 `A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
-`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`) were
-relied upon (WP-5271, WP-5274, WP-5275). `placement_admissible_with_options`,
-`placement_admissible_in_with_options`,
+`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`,
+`A6-observed-configurations`) were relied upon (WP-5271, WP-5274, WP-5275,
+WP-5282), `AssumedExternalMacros` recording the complete set of canonical
+external-macro names assumed head-neutral under A5 (WP-5278), and
+`AssumedObservedArms` recording the complete set of non-live conditional arms
+and skipped `#include` sites assumed not taken under A6 (WP-5282).
+`placement_admissible_with_options`, `placement_admissible_in_with_options`,
 `FrontEnd::placement_admissible_with_options`, and
-`FrontEnd::placement_admissible_in_with_options` accept a `PlacementOptions`
-struct whose `a5_external_defs_neutral` field (default `false`) opts into
-assumption A5 (WP-5274). `RequalSession` likewise accepts `PlacementOptions`
-via `with_placement_options`, `with_placements_options`,
+`FrontEnd::placement_admissible_in_with_options` accept `&PlacementOptions`
+whose `a5: A5ExternalMacroPolicy` field defaults to `A5ExternalMacroPolicy::Off`
+(supporting per-name allowlists via `PlacementOptions::with_a5_allowlist` and
+discovery mode via `PlacementOptions::with_a5_discover_all`, WP-5274, WP-5278)
+and whose `a6_observed_configurations: bool` field defaults to `false`
+(`PlacementOptions::with_a6`, `PlacementOptions::with_a6_observed_configurations`,
+WP-5282). `RequalSession` likewise accepts `PlacementOptions` via
+`with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
 `with_nested_split_segments_options`, and `with_split_directive_pair_options`
-(defaulting to `PlacementOptions::default()` with A5 OFF) and exposes the
-relied-upon assumptions through `RequalSession::placement_assumptions`,
-`RequalSession::split_cut_placement_assumptions`, and
-`RequalSession::directive_placement_assumptions` (WP-5275).
+(defaulting to `PlacementOptions::off()`) and exposes the relied-upon
+assumptions, assumed external-macro sets, and assumed observed arms through
+`RequalSession::placement_assumptions`,
+`RequalSession::split_cut_placement_assumptions`,
+`RequalSession::directive_placement_assumptions`,
+`RequalSession::assumed_external_macros`,
+`RequalSession::split_cut_assumed_external_macros`,
+`RequalSession::directive_assumed_external_macros`,
+`RequalSession::assumed_observed_arms`,
+`RequalSession::split_cut_assumed_observed_arms`, and
+`RequalSession::directive_assumed_observed_arms` (WP-5275, WP-5278, WP-5282).
+`external_macro_neutrality`, `external_macro_neutrality_with_options`,
+`non_neutral_external_macros`, `FrontEnd::external_macro_neutrality`,
+`FrontEnd::external_macro_neutrality_with_options`, and
+`FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
+query over a full preprocessing record (WP-5278, WP-5282).
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3139,8 +3159,9 @@ The position must satisfy each step in order.
      its own `#define`, and text this run did not read neither `#undef`s nor
      `pop_macro`s it. `#pragma once` is keyed by the file's canonical
      identity.
-   - **A5 (`A5-external-defs-neutral`, caller opt-in, OFF by default; WP-5274, WP-5275).**
-     When `PlacementOptions::a5_external_defs_neutral` is `true` and the unit
+   - **A5 (`A5-external-defs-neutral`, caller opt-in by name, OFF by default; WP-5274, WP-5275, WP-5278).**
+     Controlled by `PlacementOptions::a5: A5ExternalMacroPolicy` (`Off`,
+     `Allowlist(BTreeSet<String>)`, or `DiscoverAll`). When enabled and the unit
      has no unread skipped `#include` (`Opaque` or exceeded lexing budget),
      external (`-D` / platform) definitions in *other* configurations `C'` that
      this run did not read are assumed head-neutral for an *open* macro `n`
@@ -3151,9 +3172,150 @@ The position must satisfy each step in order.
      paste-free, and free of `push_macro`/`pop_macro` taint. Only definitions
      this run did not observe are assumed head-neutral under A5; any read
      in-TU or active `-D` definition containing unbalanced braces/brackets or a
-     scope/linkage/module keyword still refuses even with A5 enabled. Every
-     certified answer that relies on A5 records `A5-external-defs-neutral` in
-     `PlacementEvidence::assumptions` (and in `RequalSession::placement_assumptions`).
+     scope/linkage/module keyword still refuses even when the name is
+     allowlisted or under `DiscoverAll`.
+
+     **Per-answer assumed name set and completeness (WP-5278):** Every certified
+     answer records `AssumedExternalMacros` (`None`, `Known(BTreeSet<String>)`,
+     or `Unknown`) alongside `PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`,
+     naming the *complete* set of canonical external-macro names assumed neutral
+     for that answer's exact cuts, entered headers, macro arguments, paired
+     helpers, skipped headers, and directive sites. Completeness is the
+     soundness property: if an A5-waived hazard relies on a macro alias
+     (`#define ALIAS EXT_OPEN` or `#ifndef A / #define A B`), a token paste, or
+     an `#undef`/redefine chain on an open macro whose exact external-name set
+     cannot be closed locally, kiln returns `AssumedExternalMacros::Unknown`
+     under `DiscoverAll` rather than a partial set, and **refuses fail-closed**
+     under `Allowlist(_)`. Under `Allowlist(S)`, A5 waives a hazard only when
+     its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
+     reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
+     reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
+
+     **Per-command external-macro neutrality query (WP-5278, WP-5282):**
+     `external_macro_neutrality(ast, sm, pp, name)` (and
+     `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
+     across a compile command's full preprocessing record (`PpRecord::defs()`,
+     `undefs()`, `skipped_macros()`, `stack_events()`, `incs()`, and
+     `skipped_inclusions()`) with default options (A6 OFF).
+     `external_macro_neutrality_with_options(ast, sm, pp, name, options)` (and
+     `FrontEnd::external_macro_neutrality_with_options(name, options)`) accepts
+     `PlacementOptions` and returns `ExternalMacroNeutralityEvidence { verdict,
+     assumptions, assumed_observed_arms }`:
+     - `ExternalMacroNeutrality::NonNeutral(NonNeutralMacroProvenance)` (always
+       taking precedence over `Unknown`, with empty assumptions and
+       `AssumedObservedArms::None`) with `file`, 1-based `line`, `loc`,
+       and `NonNeutralMacroReason` when any live definition observed in the
+       command has a scope/linkage/module keyword, unbalanced braces/Rule-B
+       violation, unbalanced `()`/`[]`, non-inert `_Pragma`, `defined` in body,
+       mixed object/function-like definitions, or transitively references a
+       macro that evaluates to `NonNeutral` (inheriting that referent's
+       provenance; cycle-safe via an active visiting stack);
+     - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
+       neutrality cannot be proven for this compile command because of token
+       pasting (`##`), an unclosable macro alias (`UnknownNeutralityReason::MacroAlias`:
+       a bare alias to an undefined name, a reference cycle `A -> B -> A` with no
+       non-neutral branch, or a reference to a macro whose own verdict is
+       `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
+       a skipped `#define` (`skipped_macros`, which carries no replacement
+       list), `push_macro`/`pop_macro`, a never-entered `#include`
+       (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
+       `pp.incs()` whose body was not entered and recorded in this command—such
+       as `NotFound`, `DepthLimit`, `Malformed`, or a guard-/once-skipped
+       re-entry of a file never entered in this record—or, when A6 is OFF, any
+       unentered `#include` in `pp.skipped_inclusions()`, including skipped
+       conditional arms and false `#if __has_include(...)` groups), an opaque
+       builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
+       record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+     - `ExternalMacroNeutrality::HeadNeutral` when every observed live
+       definition is head-neutral and every macro referenced in its replacement
+       list closes transitively to `HeadNeutral` (including proven absence when
+       no skipped `#define` or unentered `#include` could supply an unseen
+       definition). When `options.a6_observed_configurations` is `true` and the
+       only remaining never-entered headers are skipped `#include` sites in
+       `pp.skipped_inclusions()` (skipped conditional arms or false
+       `#if __has_include(...)` groups) none of which were live in another
+       inclusion instance of this command, `external_macro_neutrality_with_options`
+       waives them under A6, returns `HeadNeutral`, sets
+       `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`, and lists every waived
+       site as `WaivedArmTarget::SkippedInclude` in `assumed_observed_arms` (or
+       `AssumedObservedArms::Unknown` if any waived site lacks stable
+       provenance). Live unentered inclusions in `pp.incs()` and skipped
+       `#include` sites that were live in another inclusion instance of the same
+       command still return `Unknown(NeverEnteredHeader)` even with A6 ON.
+     `non_neutral_external_macros(ast, sm, pp)` (and
+     `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
+     the command proven `NonNeutral` (including transitive macro-reference
+     closure) with its provenance.
+   - **A6 (`A6-observed-configurations`, caller opt-in, OFF by default; WP-5282).**
+     Controlled by `PlacementOptions::a6_observed_configurations: bool`
+     (`false` by default; when `false`, step-7 behavior and evidence are
+     byte-for-byte unchanged). When `true`, step 7 waives scope-neutrality
+     hazards that arise **solely** from conditional arms **not live in this
+     compile command**, under the caller's closed-world obligation that every
+     listed waived arm is either observed as live in another compile command
+     that certifies the same edit or confirmed dead across the caller's target
+     configurations.
+
+     **Per-answer waived-arm evidence (`AssumedObservedArms`) and completeness:**
+     Every certified answer records `AssumedObservedArms` (`None`,
+     `Known(BTreeSet<WaivedArmTarget>)`, or `Unknown`) alongside
+     `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS` (set if and only if an
+     A6 waiver was relied upon). Each `WaivedArmTarget` is either:
+     - `WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, byte_range, condition_text }`:
+       a non-live conditional arm identified by its source file name, 0-based
+       file-local conditional chain index in physical source order, 0-based arm
+       index (`0` for `#if`/`#ifdef`/`#ifndef`, `1..` for `#elif*`/`#else`, or
+       the number of explicit arms for an untaken implicit `#else` arm keyed at
+       its closing `#endif`), decoded byte range `(start, end)` of the
+       controlling directive, and exact trimmed source slice (or
+       `"implicit #else"`).
+     - `WaivedArmTarget::SkippedInclude { file, chain_id, arm_index, byte_range, include_text }`:
+       a skipped `#include` / `#include_next` / `#import` directive inside a
+       non-live conditional arm whose target header was never entered, listing
+       the `#include` site's file, enclosing non-live `(chain_id, arm_index)`,
+       byte range, and exact directive text.
+
+     If an A6-waived arm or skipped `#include` site cannot be stably identified
+     (for example due to an unnamed / `<stdin>` buffer, non-file location, or
+     incomplete conditional linkage), kiln returns
+     `AssumedObservedArms::Unknown` rather than a partial set.
+
+     **Live-arm, move-invariance, and A5-composition invariants:**
+     - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
+       running text: steps 1–6 (`NotMemberBoundary`, `InsideComment`,
+       `InsideDirective`, `InsideMacroInvocation`, `SkippedGroup`,
+       `OpeningSpansFiles`, `InsideLinkageOrExport`, `OuterNotEnclosing`),
+       live lex errors, live failed/opaque `#include`s, live `NonInertDir` /
+       non-inert `_Pragma`, live macro redefinitions/`#undef`s, live Rule-B
+       violations, `SystemIncludesUserText`, `DefinedInMacro`, BMI images, and
+       unterminated chains still refuse identically with A6 on. When a live arm
+       changes brace depth (e.g. `#ifdef ALT / namespace alt { / #else / ... / #endif`
+       under `-DALT`), all live AST/lexical/R4 checks still verify the live
+       opening while A6 waives and lists every non-live sibling arm (including
+       an untaken implicit `#else` arm) whose differing delta caused the
+       cross-configuration mismatch.
+     - **Multiply-included headers (command-wide live-arm check):** A6 computes
+       the command-wide set of conditional arms (including taken implicit
+       `#else` arms) and `#include` sites that were live in **any** inclusion
+       instance of the current compile command. If a header is included multiple
+       times taking different arms across inclusion instances and waiving a
+       hazard in one instance would require listing an arm (or `#include` site)
+       that was live in another inclusion instance, kiln **fails closed** and
+       refuses (same refusal as A6 OFF) rather than ever listing a live arm as
+       waived.
+     - **Move-invariance preservation:** A6 does NOT disable or weaken any
+       move-invariance check (`exact_path` directive-sequence and macro-binding
+       verification, or `RequalSession` split-cut `macro_state_stable` checks):
+       a move or split crossing `#define`/`#undef` that flips which conditional
+       arm is live in this command still refuses with A6 on.
+     - **A5 + A6 composition:** Knowing which conditional arms are live does not
+       pin the replacement list of an *open* external (`-D` / definedness-tested)
+       macro, so A6 alone NEVER waives `entry.is_open()` hazards (only A5 can).
+       When both A5 (`Allowlist` / `DiscoverAll`) and A6 are enabled, hazards
+       requiring both (including an A5 open macro in a unit that also has an
+       uncertified skipped `#include` in a non-live arm) compose cleanly and
+       report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
+       `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
@@ -3844,6 +4006,143 @@ deallocation. These names refuse outside `std` too because a using-directive
 can make the introduced declaration visible to the implicit lookup. The
 certificate returns the paste placement, the found declaration and the
 earlier matching tokens checked, all using observer-local IDs and locations.
+
+##### Synthetic using-declarations in exact namespace lookup (WP-5279)
+
+`NamespaceLookupAt::with_synthetic_usings` overlays statements of the form
+`using ::path::name;` on a positional view. An exact counterfactual can also
+provide them through `NsCounterfactual::synthetic`. Each statement identifies
+a uniquely mapped file offset and its namespace in the edited program. At a
+split boundary between two namespaces, its scope selects the ending or
+starting segment. The path consists of namespaces and has at least one
+component. The terminal name is an identifier, operator-function-id or
+literal-operator-id.
+
+Rooted qualified lookup at the insertion point freezes the set of functions
+and function templates the statement brings in ([namespace.udecl]/1,
+[basic.scope.pdecl]/4). Earlier installed statements participate when visible.
+Among statements at the same point and on the same side of a split, an
+inserted using-directive precedes a synthetic using-declaration, and
+synthetic using-declarations follow their order in the supplied slice.
+`synthetic_brought(index)` returns the frozen declarations. Later overloads
+are excluded and later lookups can return a visible redeclaration of a
+brought entity. An unresolved site, qualifier or function set gives
+`InvalidSynthetic(index)`.
+
+For ordinary lookup and `LookupKind::All`, the declarations join the lookup
+contribution of their namespace, including its enclosing inline namespace
+set when the search visits it. This supplies the same name to unqualified,
+qualified, directive-nominated, operator, ADL, and template-name lookup.
+The direct namespace search for a matching `operator!=` during equality
+rewriting reads the same contribution without searching inline children or
+using-directives. Tag, type, namespace and nested-name-specifier lookups
+receive no contribution.
+
+A lookup at a site sees a statement once its insertion has been passed in
+translation-unit order. A token starting at the insertion offset sees the
+statement, except that a site in the segment ending at an offset cannot see
+a statement in the segment starting there. The enclosing declaration
+determines the site's side for inserted directives and forwarders, including
+views without any forwarders. `lookup_at_end` sees all installed statements.
+Declaration-ordered lookups meeting a contributing statement give
+`Forwarder(index)`. The non-positional `lookup_in_namespace` also
+gives `Forwarder(index)` when an installed statement brings the searched
+name, regardless of its receiving namespace.
+
+For hiding, a forwarded function uses the namespace that received the
+statement. A direct route and a forwarded route to the same entity give
+one entry, and their coexistence in a classification with a tag of the name
+gives `Forwarder(index)`. `PositionedLookup::forwarded` identifies entries
+reached solely through the overlay by their visible declaration and
+forwarder index. Their `NsLookupEntry` has identical `decl` and `found`
+fields. The entry lists from `adl_lookup` and `direct_namespace_lookup`
+report the declarations alone.
+
+The overlay belongs to the exact view. Installing it invalidates the
+view's lookup memos and the exact edit front. Its insertion positions
+participate in the exact edit front. A view with forwarders uses exact
+source order for the unchanged-prefix proof because a forwarder has no
+declaration order in the AST. The overlay adds no declarations, written
+references or AST lookup entries. The caller certifies the placement and
+the C++ validity of the inserted statements.
+
+##### Restoring forwarders in qualifier-edit sessions (WP-5280)
+
+`kiln_driver::forwarder_admissible(&session, &statement)` certifies a
+`SyntheticUsing` for the edited program. Each brought function must already
+belong to the original own set of the receiving namespace at the insertion
+point, including its inline namespaces. In a split, the retained part and
+its destination share the same original namespace. An import of a new
+function into the receiving scope gives `NonRestoring`. A newly created
+receiving namespace without an original counterpart gives `RenameForwarder`.
+This restriction protects implicit and dependent lookup that the unit has
+no written reference for.
+
+Admission reports the first failed check in this order.
+
+1. Require a complete textual C++ observer with delivered tokens, written
+   references and preprocessing evidence. Exclude module input and scopes
+   inside `std`.
+2. Certify a namespace-member boundary using `placement_admissible` and
+   verify that the receiving scope selects the stated side of a split.
+3. Check the rooted spelling and the macro and poison state of its tokens.
+4. Resolve the qualifier through namespaces, excluding aliases and classes.
+5. Look up the terminal name at the insertion. An absent name gives
+   `NamesNothing`, and an ambiguous result refuses admission.
+6. Require that every entry be a function or function template.
+7. Recover any real using-declaration steps with `Ast::using_terminal`.
+   A lookup that relies on another forwarder refuses admission.
+8. Refuse functions that already belong to the edited receiving namespace
+   or its inline namespace set.
+9. Require the restoring own-set proof. A function found in the nominated
+   namespace through a using-directive or unnamed namespace fails this
+   check.
+10. Refuse an overlapping redeclaration, unqualified friend, block-scope
+    declaration, or unqualified explicit specialization or instantiation.
+    For friends, use the recorded entity binding or the selected
+    template-id's primary. This includes written friends in uninstantiated
+    class templates and in out-of-line class definitions. An ordinary
+    friend must belong to the receiving namespace after the edit.
+    An unqualified friend template-id can also conflict in a descendant
+    namespace when it names the brought primary. A direct declaration of
+    that primary visible in a closer namespace hides the forwarder.
+    Report the written friend declaration as the conflict. The first
+    conflict in translation-unit order is reported. A placement
+    that inserts an unrelated same-name function in the destination also
+    refuses admission.
+11. Refuse a redeclaration that adds a function or template default
+    argument after the paste. Supported native compilers disagree on
+    whether a using-declaration carries such a default.
+12. Exclude real same-name using-declarations in the destination's inline
+    set and installed forwarders in that scope with a different brought
+    set. A duplicate with the same brought set is admissible.
+13. Exclude new using-directive routes into the destination from outside
+    the openings of its original namespace.
+
+The preview records the certified boundary, the frozen function
+declarations in translation-unit order, and the real using-declaration
+steps for each function. `RequalSession::with_forwarders` consumes the
+session, checks the statements in slice order against the view with the
+earlier statements installed, and reports the index of the first refusal.
+`forwarders()` returns the installed statements and their previews.
+`RequalSession::new` admits `NsCounterfactual::synthetic` when it first
+builds the edited view. A refusal gives `RequalReason::Forwarder` in the
+session's spelling queries.
+
+The session records an exclusively forwarded candidate by its entity and
+forwarder index. Calls and uses compare it as a direct reference to the
+entity. Declarator-ids, explicit specializations and instantiations, and
+friend declarator-ids omit it from their after-edit found sets. A real
+using-declarator that would name a forwarded candidate gives
+`QualifierUnstable`. A forwarder preserves the function's projected
+owner. A split nominee with a forwarder is nonempty, and independence
+checks account for the forwarder's placement and qualified lookup.
+
+Installation keeps the original view and source-only caches. It clears
+signature, retained-use and macro-landing results derived from the edited
+view. The exact lookup also invalidates its lookup and conflict results.
+These proofs use the edited overlay without allocating declarations or
+modifying lookup entries in the original unit.
 
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 
