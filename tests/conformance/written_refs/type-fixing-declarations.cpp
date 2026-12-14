@@ -2,6 +2,7 @@
 // Rule T's parser test checks the key verdicts at both compat levels, in
 // both size worlds and in the twin with a fully keyed selection.
 //@ std: c++20
+// The partial selection of Pick<false, short, long> is intentionally unrecorded.
 
 #ifndef NARROW
 #define NARROW int

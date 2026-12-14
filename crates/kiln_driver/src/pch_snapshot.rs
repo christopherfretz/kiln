@@ -56,7 +56,8 @@ pub(crate) const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("snapshot", "root
     .field::<Arc<Interner>>("interner")
     .root_field("diagnostics engine", DiagEngine::SNAP_SCHEMA_HASH)
     .root_field("preprocessor", Preprocessor::SNAP_SCHEMA_HASH)
-    .root_field("sema", Sema::SNAP_SCHEMA_HASH)
+    // Older snapshots can omit Rule T's type-fact and written-part misses.
+    .root_field("sema with Rule T type and part evidence", Sema::SNAP_SCHEMA_HASH)
     .field::<kiln_pp::PpRecord>("preprocessing record")
     // The head's lookup log (WP-3275: hashed so a change of its shape is
     // a format change).

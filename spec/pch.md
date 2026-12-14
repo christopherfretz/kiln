@@ -527,7 +527,8 @@ section (spec/ast.md §18.12.8).
 Version 332 (WP-5243) carries the keys-only written template-id records
 (spec/ast.md §18.18). Version 333 (WP-5105) requires the producer to
 account for Rule T's type facts and written parts in the existing miss
-sets (spec/ast.md §18.14.11). The schema hash is unchanged from 332.
+sets (spec/ast.md §18.14.11). The Sema root's label in the PCH schema
+hash records the new requirement.
 
 ### SCHEMA_HASH and SHAPE_HASH
 
