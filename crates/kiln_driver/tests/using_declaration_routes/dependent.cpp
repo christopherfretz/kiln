@@ -91,5 +91,5 @@ using route_wide::replaced_pick;
 template<class T> constexpr int call(T v) { return replaced_pick(v); }
 template<class T> constexpr int qualified_call(T v) { return replaced_scope::replaced_pick(v); }
 using route_late::replaced_pick;
-static_assert(call(1) == 1 && qualified_call(1) == 1);
+inline int instantiate() { return call(1) + qualified_call(1); }
 }

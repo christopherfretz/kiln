@@ -19975,8 +19975,8 @@ performs lookup or instantiates a declaration.
   candidate, the query reports that candidate once for each raw origin,
   including distinct using-shadows. The query starts with the routes
   captured at the definition, so a using-declaration added later cannot
-  supply an origin. A candidate with unavailable evidence has an explicit error
-  of its own. An open lookup can report no definition-time candidates.
+  supply an origin. A candidate with unavailable evidence has an explicit
+  error of its own. An open lookup can report no definition-time candidates.
   An empty closed set does not give a binding.
 - `Unknown` means there is no usable binding, the origin is missing
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
