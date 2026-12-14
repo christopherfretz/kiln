@@ -73,6 +73,9 @@ impl PlacementAssumptions {
     /// mentions, no lex errors, and no non-inert directives) closed all `d`
     /// braces strictly before `at` (WP-5275).
     pub const R1_EQUAL_DELTA_CHAIN: Self = Self(1 << 8);
+    /// **`R4-conditional-last-member`**: every arm supplies a complete
+    /// declaration at the preceding member's macro invocation (WP-5277).
+    pub const R4_CONDITIONAL_LAST_MEMBER: Self = Self(1 << 9);
 
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
@@ -127,6 +130,9 @@ impl PlacementAssumptions {
         }
         if self.contains(Self::R1_EQUAL_DELTA_CHAIN) {
             out.push("R1-equal-delta-chain");
+        }
+        if self.contains(Self::R4_CONDITIONAL_LAST_MEMBER) {
+            out.push("R4-conditional-last-member");
         }
         out
     }

@@ -3015,8 +3015,9 @@ evidence from the run and return `NoRecord` when the run omitted the record.
 pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptions
 (`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
 `A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
-`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`) were
-relied upon (WP-5271, WP-5274, WP-5275). `placement_admissible_with_options`,
+`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`,
+`R4-conditional-last-member`) were relied upon (WP-5271, WP-5274, WP-5275,
+WP-5277). `placement_admissible_with_options`,
 `placement_admissible_in_with_options`,
 `FrontEnd::placement_admissible_with_options`, and
 `FrontEnd::placement_admissible_in_with_options` accept a `PlacementOptions`
@@ -3511,7 +3512,8 @@ The position must satisfy each step in order.
      macro, or none); (**H3**) every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
-     platform and open names); and (**H4**) every entered user `#include` in
+     platform and open names), subject to the boundary proofs below; and
+     (**H4**) every entered user `#include` in
      `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
      is empty, and every guard- or once-skipped `#include` of file `f` in `G`
      either has every entered instance of `f` ending at a declaration
@@ -3524,6 +3526,27 @@ The position must satisfy each step in order.
      `#undef`'d or conditionally defined, whole file wrapped by the guard)
      or an effective unconditional `#pragma once` (`A4-guard-reentry`,
      WP-5271).
+
+     **Conditional last member (WP-5277).** In the paste point's H3 gap,
+     admit a direct object-like macro invocation that occupies the entire
+     preceding lexical member and ends at the start of the gap, including a
+     zero-length gap. The position immediately before the invocation must
+     certify in the same opening under the existing placement rules with
+     this exception disabled. The macro's only read definitions must be in
+     one preceding closed conditional in the same instance, outside other
+     conditionals except a shared strict A4 guard. That chain must have an
+     explicit `#else` and exactly one direct definition plus trivia in every
+     arm, including skipped arms. Each replacement must be one declaration
+     `T id;` or `T id();` with a literal final semicolon, closed names and
+     an ordinary non-reserved ASCII identifier. Supported types are `int`,
+     `bool`, `char`, `short`, `long`, `float` and `double`, plus `void`
+     with `()`. Open names (including `-D`), platform or prefix definitions,
+     unread includes, `#undef`/redefinition, macro-stack taint and token
+     paste fail the proof. A5 gives no credit toward the arm or replacement
+     checks. Record `R4-conditional-last-member` and the assumptions of the
+     prefix certification. Other mentions retain their H3 checks, including
+     mentions preceding namespace opening heads. The proof leaves H2's
+     directive-boundary test in force.
    - **Rule E (single entry):** The *path* of `at` is the chain of file
      instances from the main file to `at`'s file. A path file `f` has an
      *entry* `e(f)`: the start of the translation unit for the main file,
@@ -3716,8 +3739,8 @@ The position must satisfy each step in order.
      `#include`s directly preceding `outer` without a separating declaration),
      **H3** requires every mention in `G(outer)` outside a closed chain (and
      any mention supplying the last token of the previous lexical sibling) to
-     be stable (catching unstable prefix macros such as
-     `PFX namespace legacy {`), and **H4** requires every entered user
+     be stable subject to the same boundary proofs (catching unstable prefix
+     macros such as `PFX namespace legacy {`), and **H4** requires every entered user
      `#include` in `G(outer)` to end at a declaration boundary or be empty,
      and every guard- or once-skipped `#include` in `G(outer)` to either end
      at a declaration boundary or be dominated by an earlier non-prefix live

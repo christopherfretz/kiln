@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+#[path = "placement/wp5277.rs"]
+mod wp5277;
 
 use std::sync::Arc;
 
