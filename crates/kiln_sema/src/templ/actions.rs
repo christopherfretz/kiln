@@ -2042,11 +2042,13 @@ impl Sema<'_, '_> {
                                 template_args: Some(list),
                                 found_decl: Some(tmpl),
                             };
-                            return Ok(TemplateIdRef::Value(self.build_decl_ref_extra(
-                                v,
-                                l,
-                                Some(extra),
-                            )));
+                            let e = self.build_decl_ref_extra(v, l, Some(extra));
+                            // A written type argument can still require substitution
+                            // after its canonical type has selected the specialization.
+                            if self.has_erased_type_arg_dependence(list) {
+                                self.ast.exprs.mark_instantiation_dependent(e);
+                            }
+                            return Ok(TemplateIdRef::Value(e));
                         }
                         self.discard_resolved_nttp_exprs(args);
                         (self.by_address_written_list(list), true)

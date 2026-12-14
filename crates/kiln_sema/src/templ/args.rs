@@ -1454,9 +1454,38 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Whether a written type argument still needs substitution after
+    /// canonicalization erases its dependence, as in `void_t<T>`.
+    pub(super) fn has_erased_type_arg_dependence(&self, list: ArgListId) -> bool {
+        let types = &self.ast.types;
+        types.arg_list_flags(list).contains(TypeFlags::INSTANTIATION_DEPENDENT)
+            && types.args(list).iter().any(|arg| {
+                let ArgView::Type(t) = arg.view() else { return false };
+                self.is_instantiation_dependent_type(t)
+                    && !self.is_instantiation_dependent_type(types.canonical(t))
+            })
+    }
+
+    /// Written arguments of a resolved variable template-id that must still
+    /// be substituted, and the primary template that checks them.
+    pub(super) fn var_ref_args_to_substitute(&self, e: ExprId) -> Option<(DeclId, ArgListId)> {
+        let exprs = &self.ast.exprs;
+        let node = exprs.get(e);
+        if node.kind() != kiln_ast::expr::ExprKind::DeclRefExpr
+            || !node.is_instantiation_dependent()
+        {
+            return None;
+        }
+        let list = exprs.decl_ref_extra(e)?.template_args?;
+        let (_, spec) = self.ast.spec_info(exprs.decl(e))?;
+        (self.kind_of(spec.template) == DeclKind::VarTemplate
+            && self.has_erased_type_arg_dependence(list))
+        .then_some((spec.template, list))
+    }
+
     /// Whether `e` is instantiation-dependent through a type or a
     /// qualifier (`is_same<void, void_t<decltype(x)>>::value`), whose
-    /// substitution can fail; a type operand counts
+    /// substitution can fail; a written template argument or type operand counts
     /// (`sizeof(void_t<decltype(x)>*)`, `__is_same(U, first_t<int,
     /// decltype(x)>)`; WP-465). References to non-dependent locals of a
     /// template (`constexpr int N = 3; TC<N>`) carry `ExprDeps::LOCAL`
@@ -1480,6 +1509,7 @@ impl Sema<'_, '_> {
             };
             if operand
                 || inst(x.get(e).ty())
+                || self.var_ref_args_to_substitute(e).is_some()
                 || x.decl_ref_extra(e)
                     .and_then(|d| d.qualifier)
                     .is_some_and(|q| t.nns_flags(q).contains(TypeFlags::INSTANTIATION_DEPENDENT))
