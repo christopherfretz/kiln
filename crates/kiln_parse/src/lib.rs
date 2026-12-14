@@ -804,6 +804,10 @@ fn finish_tu<'a, 'sm>(
     // No instantiation follows: the discarded-only marks are decided
     // (spec/ast.md §18.14.14), before the verifier reads them.
     s.finalize_discard_marks();
+    // Selection coverage answers `UnitErrors` (spec/ast.md §18.19).
+    if s.has_errors() {
+        s.ast.written_refs.note_unit_errors();
+    }
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
     }

@@ -24,8 +24,8 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
 use crate::placement::{
-    PlacementReason, check_placement_config_scope_exempt, placement_admissible,
-    placement_admissible_lexical,
+    PlacementAssumptions, PlacementOptions, PlacementReason, check_placement_config_scope_exempt,
+    placement_admissible_lexical, placement_admissible_with_options,
 };
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
@@ -627,11 +627,13 @@ pub(super) fn build_split_session<'a, 'c>(
     new_root: Symbol,
     added: &[AddedUsingDirective<'_>],
     pair: Option<SplitDirectivePair<'_>>,
+    placement_options: PlacementOptions,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
 
     let mut session = RequalSession {
         opening_split: true,
+        placement_options,
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
     validate_edited_openings(ast, root, edited_openings, segments)?;
@@ -658,12 +660,13 @@ pub(super) fn build_split_session<'a, 'c>(
     // retaining one certified close/reopen plan per distinct boundary.
     let mut reopen_chains = Vec::new();
     let mut seen_boundaries = HashSet::new();
+    let mut split_cut_assumptions = PlacementAssumptions::NONE;
     for &op in &order {
         let segs = &by_opening[&op];
         for pair in segs.windows(2) {
             let b = pair[1].start.expect("validated cut boundary");
             let offending = pair[0].input_idx.or(pair[1].input_idx);
-            let chain = validate_cut_boundary(
+            let (chain, cut_assumptions) = validate_cut_boundary(
                 &session,
                 opts,
                 op,
@@ -671,6 +674,7 @@ pub(super) fn build_split_session<'a, 'c>(
                 (old_root_primary, old_root, new_root),
                 offending,
             )?;
+            split_cut_assumptions.insert(cut_assumptions);
             if seen_boundaries.insert(b) {
                 reopen_chains.push(chain);
             }
@@ -685,9 +689,12 @@ pub(super) fn build_split_session<'a, 'c>(
         validate_no_straddle(ast, sm, op, &effective[&op], &mut unplaced_members)?;
     }
 
-    let (directives, mut directive_meta) = validate_added_directives(&session, added, &effective)?;
+    let (directives, mut directive_meta, mut directive_assumptions) =
+        validate_added_directives(&session, added, &effective)?;
     if let Some(pair) = pair {
-        validate_directive_pair(&session, pair, &effective, &mut directive_meta)?;
+        let guard_assumptions =
+            validate_directive_pair(&session, pair, &effective, &mut directive_meta)?;
+        directive_assumptions.insert(guard_assumptions);
     }
 
     let lowered: Vec<_> = segments
@@ -718,6 +725,9 @@ pub(super) fn build_split_session<'a, 'c>(
     finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
     let session = RequalSession {
         opening_split: true,
+        placement_options,
+        split_cut_or_paste_assumptions: split_cut_assumptions,
+        directive_assumptions,
         header_plan: session.header_plan.take(),
         split_reopen_chains: reopen_chains,
         unplaced_members: unplaced_members.into_boxed_slice(),
@@ -748,8 +758,14 @@ fn resolve_dangling_directives<'a, 'c>(
             .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
             .map_err(&map_err)?;
         let chains = std::mem::take(&mut session.split_reopen_chains);
+        let placement_options = session.placement_options;
+        let split_cut_or_paste_assumptions = session.split_cut_or_paste_assumptions;
+        let directive_assumptions = session.directive_assumptions;
         session = RequalSession {
             opening_split: true,
+            placement_options,
+            split_cut_or_paste_assumptions,
+            directive_assumptions,
             header_plan: session.header_plan.take(),
             unplaced_members: std::mem::take(&mut session.unplaced_members),
             split_reopen_chains: chains,
@@ -764,7 +780,7 @@ fn validate_directive_pair(
     pair: SplitDirectivePair<'_>,
     effective: &OpeningMap,
     meta: &mut DirectiveMeta,
-) -> Result<(), SplitSegmentRefusal> {
+) -> Result<PlacementAssumptions, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -782,8 +798,9 @@ fn validate_directive_pair(
     for &part in pair.retained {
         check_macro(session, part, original.start).map_err(refuse)?;
     }
+    let mut assumptions = PlacementAssumptions::NONE;
     if let Some(guard) = pair.guard {
-        let (validated, sites) = validate_added_directives(
+        let (validated, sites, guard_assumptions) = validate_added_directives(
             session,
             &[AddedUsingDirective {
                 at: guard.at,
@@ -804,8 +821,9 @@ fn validate_directive_pair(
             ));
         }
         meta.extend(sites);
+        assumptions.insert(guard_assumptions);
     }
-    Ok(())
+    Ok(assumptions)
 }
 
 fn finalize_reopen_chains(
@@ -1281,13 +1299,15 @@ fn validate_added_directives<'d>(
     session: &RequalSession<'_, '_>,
     added: &[AddedUsingDirective<'d>],
     effective: &OpeningMap,
-) -> Result<(Vec<SplitUsingDirective<'d>>, DirectiveMeta), SplitSegmentRefusal> {
+) -> Result<(Vec<SplitUsingDirective<'d>>, DirectiveMeta, PlacementAssumptions), SplitSegmentRefusal>
+{
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
     let pp = session.pp;
     let mut directives = Vec::with_capacity(added.len());
     let mut directive_meta: DirectiveMeta = HashMap::new();
+    let mut assumptions = PlacementAssumptions::NONE;
     for directive in added {
         let at = directive.at;
         let site_err =
@@ -1295,8 +1315,11 @@ fn validate_added_directives<'d>(
         let (file, offset) = sm.offset_of(at).ok_or_else(|| site_err(None, None))?;
         let (base, _) = sm.entry_bounds(at).ok_or_else(|| site_err(None, None))?;
         check_source_site(session, Span::new(at, at), base).map_err(|_| site_err(None, None))?;
-        let placement =
-            placement_admissible(ast, sm, pp, file, offset).map_err(|_| site_err(None, None))?;
+        let ev =
+            placement_admissible_with_options(ast, sm, pp, file, offset, session.placement_options)
+                .map_err(|_| site_err(None, None))?;
+        let placement = ev.placement;
+        assumptions.insert(ev.assumptions);
         let seg_idx = if let Some(segs) = effective.get(&placement.opening) {
             if let Some(pair) = segs.windows(2).find(|pair| pair[1].start == Some(at)) {
                 match directive.at_boundary {
@@ -1340,7 +1363,7 @@ fn validate_added_directives<'d>(
             at_boundary: directive.at_boundary,
         });
     }
-    Ok((directives, directive_meta))
+    Ok((directives, directive_meta, assumptions))
 }
 
 fn validate_new_root(
@@ -1563,7 +1586,7 @@ fn validate_cut_boundary(
     (b, next_side): (Loc, SplitSide),
     (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
-) -> Result<SplitReopenChain, SplitSegmentRefusal> {
+) -> Result<(SplitReopenChain, PlacementAssumptions), SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
@@ -1638,7 +1661,7 @@ fn validate_cut_boundary(
             Some((loc, opener, closer))
         })
         .collect();
-    check_placement_config_scope_exempt(
+    let cut_assumptions = check_placement_config_scope_exempt(
         ast,
         sm,
         pp,
@@ -1647,9 +1670,10 @@ fn validate_cut_boundary(
         live_base,
         live_at,
         &exempt_pairs,
+        session.placement_options,
     )
     .map_err(map_placement_err)?;
-    Ok(chain)
+    Ok((chain, cut_assumptions))
 }
 
 fn validate_child_alignment(
