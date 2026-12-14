@@ -1788,5 +1788,165 @@ fn redeclared_attributes_and_non_template_friends_partition_cleanly() {
                 "{compat}: {pos} should report uncovered(decl-attribute):\n{stdout}"
             );
         }
+        let friend_rows = section(&stdout, "19:38");
+        assert!(
+            friend_rows.iter().any(|r| r.contains("incomplete(uncovered(friend-template-decl))")),
+            "{compat}: 19:38 should report uncovered(friend-template-decl):\n{stdout}"
+        );
+        assert!(
+            !friend_rows.iter().any(|r| r.starts_with("complete")),
+            "{compat}: 19:38 must never report complete:\n{stdout}"
+        );
+    }
+}
+
+#[test]
+fn member_friend_declarations_report_uncovered() {
+    let dir = scratch("selection-coverage-member-friends");
+    for (tag, fwd) in [("redecl", "class S;\n"), ("single", "")] {
+        let fn_src = format!(
+            "struct X {{ using a = int; }};\n\
+             template <class T> struct O {{ static int f(typename T::a); }};\n\
+             {fwd}\
+             class S {{\n\
+               template <class T> friend int O<T>::f(typename T::a);\n\
+               static const int x = 1;\n\
+             }};\n\
+             template <class T> int O<T>::f(typename T::a) {{ return S::x; }}\n\
+             int u() {{ return O<X>::f(0); }}\n"
+        );
+        let fn_name = format!("fn_{tag}.cpp");
+        std::fs::write(dir.join(&fn_name), &fn_src).unwrap();
+        let friend_line = if fwd.is_empty() { 4 } else { 5 };
+
+        let cls_src = format!(
+            "{fwd}\
+             template <class T> struct O {{\n\
+               struct In {{ static int get(); }};\n\
+             }};\n\
+             class S {{\n\
+               template <class T> friend struct O<T>::In;\n\
+               static const int x = 1;\n\
+             }};\n\
+             template <class T> int O<T>::In::get() {{ return S::x; }}\n\
+             int u() {{ return O<int>::In::get(); }}\n"
+        );
+        let cls_name = format!("cls_{tag}.cpp");
+        std::fs::write(dir.join(&cls_name), &cls_src).unwrap();
+        let cls_friend_line = if fwd.is_empty() { 5 } else { 6 };
+
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for (file, line, min_entries) in
+                [(&fn_name, friend_line, 2usize), (&cls_name, cls_friend_line, 1usize)]
+            {
+                let out = kiln(
+                    &dir,
+                    &[
+                        "-fsyntax-only",
+                        compat,
+                        "-Wno-unsupported-friend",
+                        "-fkiln-written-ref-keys",
+                        "-fkiln-decl-extents",
+                        "-fkiln-dump-selection-coverage",
+                        file,
+                    ],
+                );
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+                assert!(stderr.is_empty(), "{file} {compat}: unexpected diagnostics:\n{stderr}");
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                let prefix = format!("coverage  {line}:");
+                let rows: Vec<&str> = stdout.lines().filter(|l| l.starts_with(&prefix)).collect();
+                assert!(
+                    rows.len() >= min_entries,
+                    "{file} {compat}: expected >= {min_entries} dependent entries on line {line}:\n{stdout}"
+                );
+                for row in rows {
+                    assert!(
+                        row.contains("incomplete(uncovered(friend-template-decl))"),
+                        "{file} {compat}: friend entry must report uncovered(friend-template-decl): {row}"
+                    );
+                    assert!(
+                        !row.contains("  complete"),
+                        "{file} {compat}: friend entry must never report complete: {row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn member_class_template_friends_report_uncovered() {
+    let dir = scratch("selection-coverage-member-tmpl-friends");
+    let tmpl_src = "template <class T> concept C = true;\n\
+                    template <class T, class U> concept Same = true;\n\
+                    class S;\n\
+                    template <class T> struct O {\n\
+                      template <class U> struct In { static int get(const S &s); };\n\
+                      template <C U> struct CIn { static int get(const S &s); };\n\
+                      template <class U> requires C<U> struct RIn { static int get(const S &s); };\n\
+                      template <T N> struct DY { static int get(const S &s); };\n\
+                      template <Same<T> U> struct ConD { static int get(const S &s); };\n\
+                      template <class U> requires Same<T, U> struct ReqD { static int get(const S &s); };\n\
+                      template <template <class> class F> struct Z { static int get(const S &s); };\n\
+                      template <class... U> struct P { static int get(const S &s); };\n\
+                      struct Mid { template <class U> struct In { static int get(const S &s); }; };\n\
+                    };\n\
+                    template <class T> struct O<T *> {\n\
+                      template <int N> struct In { static int get(const S &s); };\n\
+                    };\n\
+                    class S {\n\
+                      template <class T> template <class V> friend struct O<T>::In;\n\
+                      template <class T> template <C V> friend struct O<T>::CIn;\n\
+                      template <class T> template <class V> requires C<V> friend struct O<T>::RIn;\n\
+                      template <class T> template <T N> friend struct O<T>::DY;\n\
+                      template <class T> template <Same<T> V> friend struct O<T>::ConD;\n\
+                      template <class T> template <class V> requires Same<T, V> friend struct O<T>::ReqD;\n\
+                      template <class T> template <template <class> class G> friend struct O<T>::Z;\n\
+                      template <class T> template <class... V> friend struct O<T>::P;\n\
+                      template <class T> template <int M> friend struct O<T *>::In;\n\
+                      template <class T> template <class V> friend struct O<T>::Mid::In;\n\
+                      int x = 1;\n\
+                    };\n\
+                    template <class T> template <class U> int O<T>::In<U>::get(const S &s) { return s.x; }\n\
+                    int u() { S s; return O<int>::In<int>::get(s); }\n";
+    std::fs::write(dir.join("member_tmpl_friends.cpp"), tmpl_src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                compat,
+                "-Wno-unsupported-friend",
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "member_tmpl_friends.cpp",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "member_tmpl_friends {compat}: verify failed:\n{stderr}");
+        assert!(stderr.is_empty(), "member_tmpl_friends {compat}: unexpected diags:\n{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut checked = 0usize;
+        for line in 19..=28 {
+            let prefix = format!("coverage  {line}:");
+            for row in stdout.lines().filter(|l| l.starts_with(&prefix)) {
+                checked += 1;
+                assert!(
+                    row.contains("incomplete(uncovered(friend-template-decl))"),
+                    "member_tmpl_friends {compat} line {line}: must be uncovered(friend-template-decl): {row}"
+                );
+                assert!(
+                    !row.contains("  complete"),
+                    "member_tmpl_friends {compat} line {line}: must never be complete: {row}"
+                );
+            }
+        }
+        assert!(
+            checked >= 10,
+            "member_tmpl_friends {compat}: expected >= 10 friend entries:\n{stdout}"
+        );
     }
 }
