@@ -127,6 +127,10 @@ fn forwarder_ordinary_qualified_and_nominated_visibility() {
                 0,
             );
             assert_eq!(run(&base, legacy, "/*after*/", &[]), baseline);
+            assert_eq!(
+                view.lookup_in_namespace(NsRef::Real(outside), name),
+                Err(NsViewError::Forwarder(0)),
+            );
             assert_eq!((ast.decls.len(), ast.lookup.len(), ast.written_refs.len()), before_count);
         });
         Sources::new("", &oracle).check(compat, |_| {});
@@ -565,6 +569,115 @@ fn forwarder_cut_orders_ending_segment_directives_and_statements() {
         });
         Sources::new("", &oracle).check(compat, |_| {});
         clang(&sources, compat, &oracle, None);
+    }
+}
+
+#[test]
+fn unrelated_forwarder_preserves_lookup_across_a_starting_directive() {
+    let src = "
+        namespace origin { constexpr int g() { return 9; } }
+        namespace other { int k(int); }
+        namespace legacy {
+          int ending;
+          int moved;
+          int starting;
+          /*insert*/
+        }
+    ";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let moved = ast.lookup_local(legacy, ident(fe, "moved")).single().unwrap();
+            let starting = ast.lookup_local(legacy, ident(fe, "starting")).single().unwrap();
+            let start = at(fe, src, "int moved");
+            let cut = at(fe, src, "int starting");
+            let segments = [
+                SplitSegment {
+                    opening: legacy,
+                    start: None,
+                    end: Some(start),
+                    side: SplitSide::Retained,
+                },
+                SplitSegment {
+                    opening: legacy,
+                    start: Some(start),
+                    end: Some(cut),
+                    side: SplitSide::Moved,
+                },
+                SplitSegment {
+                    opening: legacy,
+                    start: Some(cut),
+                    end: None,
+                    side: SplitSide::Retained,
+                },
+            ];
+            let origin = symbols(fe, ["origin"]);
+            let directives = [SplitUsingDirective {
+                at: cut,
+                opening: legacy,
+                written: &origin,
+                rooted: true,
+                target: &origin,
+                at_boundary: Some(BoundarySide::StartsSegment),
+            }];
+            let dest = symbols(fe, ["dest"])[0];
+            let other = symbols(fe, ["other"]);
+            let statement =
+                forwarder(fe, src, "/*insert*/", NsRef::Real(legacy), &other, ident(fe, "k"));
+            let base = || {
+                NamespaceLookupAt::with_split_segments(ast, fe.sm, &segments, dest, &directives)
+                    .unwrap()
+            };
+            let bare = base();
+            let overlay = base().with_synthetic_usings(&[statement]).unwrap();
+            let path = symbols(fe, ["legacy"]);
+            let name = ident(fe, "g");
+            let origin = opening(fe, "main.cpp", "origin");
+            let original = ast.lookup_local(origin, name).single().unwrap();
+            for kind in [LookupKind::Ordinary, LookupKind::All] {
+                for (enclosing, expected) in [(moved, None), (starting, Some(original))] {
+                    let baseline =
+                        bare.lookup(cut, enclosing, &path, true, name, kind).unwrap().unwrap();
+                    let edited =
+                        overlay.lookup(cut, enclosing, &path, true, name, kind).unwrap().unwrap();
+                    assert_eq!(baseline.found.single(), expected, "{kind:?} at {enclosing:?}");
+                    assert_eq!(edited, baseline);
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn forwarder_moves_the_exact_edit_front_even_in_a_warmed_view() {
+    let src = "
+        namespace dest { int f(int); }
+        namespace legacy {
+          int before;
+          /*insert*/
+          int after;
+        }
+    ";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let before = ast.lookup_local(legacy, ident(fe, "before")).single().unwrap();
+            let after = ast.lookup_local(legacy, ident(fe, "after")).single().unwrap();
+            let front = at(fe, src, "/*insert*/");
+            let after_loc = at(fe, src, "int after");
+            let dest = symbols(fe, ["dest"]);
+            let stmt = forwarder(fe, src, "/*insert*/", NsRef::Real(legacy), &dest, ident(fe, "f"));
+            let base = NamespaceLookupAt::new(ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+            assert!(base.before_edit_front(after));
+            assert!(!base.ends_before_edit_front(front));
+            let view = base.with_synthetic_usings(&[stmt]).unwrap();
+            assert!(view.before_edit_front(before));
+            assert!(!view.before_edit_front(after));
+            assert!(view.ends_before_edit_front(front));
+            assert!(!view.ends_before_edit_front(after_loc));
+        });
     }
 }
 

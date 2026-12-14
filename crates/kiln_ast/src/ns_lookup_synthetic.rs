@@ -40,6 +40,10 @@ impl SyntheticOverlay {
         self.items.get(index as usize)
     }
 
+    pub(super) fn positions(&self) -> impl Iterator<Item = Loc> + '_ {
+        self.items.iter().map(|item| item.at)
+    }
+
     pub(super) fn first_named(&self, name: DeclName) -> Option<u32> {
         self.first_named.get(&name).copied()
     }
