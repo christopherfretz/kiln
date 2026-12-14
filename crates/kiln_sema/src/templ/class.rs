@@ -996,10 +996,13 @@ impl Sema<'_, '_> {
         // diagnoses or fails SFINAE ([temp.deduct.general]/8, [temp.alias]/2,
         // [dcl.init.list]/7). One that created a lambda produces a fresh closure
         // type at each use ([expr.prim.lambda.closure]/1).
+        // A quiet comparison also leaves no entry for a later recording
+        // use to hit without lookup facts (§18.19).
         if cacheable
             && !availability_checked
-            && !self.key_scopes.replaying_alias_root
+            && self.key_scopes.replaying_alias_root.is_none()
             && !shadow_cached_alias
+            && !self.ast.written_refs.in_quiet_window()
         {
             let inserted = self.inst.alias_cache.insert(key, u).is_none();
             if inserted
@@ -1048,7 +1051,7 @@ impl Sema<'_, '_> {
     /// `written_refs.on` off before invoking `substitute`, nested alias or
     /// NTTP-type substitutions receive `None` from `key_scope_open_with_region`
     /// and cannot re-enter this function recursively. Thus `was_on == false`
-    /// and `was_replaying == true` are currently unreachable; the save/restore
+    /// and an already-active replay are currently unreachable; the save/restore
     /// is kept defensively against future callers or re-entrant paths.
     pub(super) fn replay_alias_key_root(
         &mut self,
@@ -1064,14 +1067,14 @@ impl Sema<'_, '_> {
         let availability_checked = self.inst.stack.frames.last().map(|f| f.availability_checked);
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
-        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
-        let was_on = self.ast.written_refs.is_on();
-        self.ast.written_refs.set_on(false);
-        let was_replaying = std::mem::replace(&mut self.key_scopes.replaying_alias_root, true);
+        // A quiet window (spec/ast.md §18.19): the replay of a substitution
+        // recorded under its own key.
+        let quiet = self.ast.written_refs.enter_quiet();
+        let before_replay = self.decl_count();
+        let was_replaying = self.key_scopes.replaying_alias_root.replace(before_replay);
         let result = self.discarding_pending_uses(substitute);
         self.key_scopes.replaying_alias_root = was_replaying;
-        self.ast.written_refs.set_on(was_on);
-        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
+        self.ast.written_refs.leave_quiet(quiet);
         self.key_scope_resume();
         self.lambda_mangle.end_probe(numbering, true);
         if let (Some(avail), Some(f)) = (availability_checked, self.inst.stack.frames.last_mut()) {
@@ -1977,7 +1980,7 @@ impl Sema<'_, '_> {
         poi: Loc,
     ) -> Result<Option<super::order::PartialMatch>, ()> {
         if self.ast.decls.get(spec).has(DeclFlags::INVALID) {
-            if self.key_scopes.replaying_alias_root {
+            if self.key_scopes.replaying_alias_root.is_some() {
                 self.inst.undefined_diagnosed.set(Some(spec));
                 return Err(());
             }
