@@ -759,9 +759,6 @@ pub struct Preprocessor<'a, 'd> {
     pub(crate) observed_builtin_uses: Vec<ObservedBuiltinMacroUse>,
     /// Reused buffer for token pasting.
     pub(crate) paste_buf: String,
-    /// Compact symbol-indexed conditional scope-macro tracker and fallback
-    /// skipped-arm interner (`Some` when `pp_record` is enabled; WP-5217).
-    pub(crate) scope_tracker: Option<Box<crate::record::ScopeMacroTracker>>,
     /// A directive line is being read (the lexer yields `Eod`).
     pub(crate) in_directive: bool,
     /// The directive's `Eod`, once read: returned again for every
@@ -929,7 +926,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
             observed_macro_uses: Vec::new(),
             observed_builtin_uses: Vec::new(),
             paste_buf: String::new(),
-            scope_tracker: None,
             in_directive: false,
             dir_eod: None,
             quiet_lex: false,
@@ -970,7 +966,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                 pp.syms.va_opt,
                 pp.opts.pp_record_scope,
             )));
-            pp.scope_tracker = Some(Box::default());
         }
         pp.modules = pp.opts.modules.clone().map(|o| Box::new(crate::modules::ModState::new(o)));
         if pp.modules.as_ref().is_some_and(|m| m.opts.image) {
@@ -1064,6 +1059,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// The macro table.
     pub fn macros(&self) -> &MacroTable {
         &self.macros
+    }
+
+    /// The operand of the first active poison pragma for this identifier.
+    pub fn poisoned_at(&self, name: Symbol) -> Option<Loc> {
+        self.poisoned.get(&name).map(|span| span.lo)
     }
 
     /// The source manager.
@@ -2002,14 +2002,6 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.lex_inner(false).expect("lex_inner(false) always yields a token")
     }
 
-    #[inline]
-    fn note_undefined_ident(&mut self, s: Symbol, loc: Loc) {
-        if self.rec_scratch_depth > 0 {
-            self.rec_scratch_left(loc, s, None);
-        }
-        self.check_live_scope_macro_mention(s, loc);
-    }
-
     /// Core of [`Self::lex`]. When `yield_markers` is true (only at the top
     /// level of [`Self::next_item_kept`]), returns `None` as soon as a
     /// directive, `_Pragma`, or file exit queues a marker, so pragma
@@ -2056,9 +2048,10 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                     Some(t) => return Some(t),
                                     None => continue,
                                 }
-                            }
-                            if !t.pf.contains(crate::tok::PpFlags::NO_EXPAND) {
-                                self.note_undefined_ident(s, t.tok.span.lo);
+                            } else if self.rec_scratch_depth > 0
+                                && !t.pf.contains(crate::tok::PpFlags::NO_EXPAND)
+                            {
+                                self.rec_scratch_left(t.tok.span.lo, s, None);
                             }
                             self.shadow_mention(s, t.tok.span.lo);
                         }
@@ -2101,8 +2094,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
                                         Some(t) => return Some(t),
                                         None => continue,
                                     }
+                                } else if self.rec_scratch_depth > 0 {
+                                    self.rec_scratch_left(t.span.lo, s, None);
                                 }
-                                self.note_undefined_ident(s, t.span.lo);
                                 self.shadow_mention(s, t.span.lo);
                             }
                             return Some(PpTok::new(t));

@@ -1275,6 +1275,7 @@ impl Parser<'_, '_> {
             self.skip_if_rest_after_cond();
             return None;
         };
+        self.note_non_gluing_rparen();
         let rparen = self.prev_end();
         let (kind, cond) = if constexpr {
             (IfKind::Constexpr, self.s.act_on_constexpr_condition(c, loc))
@@ -1398,6 +1399,7 @@ impl Parser<'_, '_> {
             self.s.pop_scope();
             return None;
         };
+        self.note_non_gluing_rparen();
         let rparen = self.prev_end();
         let cond = self.s.act_on_start_switch(c, loc);
         let body = self.parse_sub_statement();
@@ -1479,6 +1481,9 @@ impl Parser<'_, '_> {
         // A jump in the condition targets this loop (spec/sema.md §7.4a).
         self.s.act_on_start_loop();
         let cond = self.parse_loop_condition("while", true, loc);
+        if cond.is_some() {
+            self.note_non_gluing_rparen();
+        }
         let rparen = self.prev_end();
         let body = self.parse_sub_statement();
         self.s.act_on_end_loop();
@@ -1699,6 +1704,7 @@ impl Parser<'_, '_> {
             return None;
         };
         self.expect_closing(Punct::RParen, Punct::LParen, open);
+        self.note_non_gluing_rparen();
         let rparen = self.prev_end();
         let head = v.and_then(|v| self.s.act_on_for_range(init, v, range, temps, colon, loc));
         self.s.act_on_start_loop();
@@ -1962,6 +1968,7 @@ impl Parser<'_, '_> {
             inc = Some(e);
         }
         self.expect_closing(Punct::RParen, Punct::LParen, open);
+        self.note_non_gluing_rparen();
         let rparen = self.prev_end();
         let body = self.parse_sub_statement();
         let s = self.s.act_on_for(init, var, cond, inc, body, loc);

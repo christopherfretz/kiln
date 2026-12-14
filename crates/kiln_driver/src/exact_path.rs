@@ -1543,6 +1543,7 @@ pub fn run_exact_path<R: Send>(
         fatal: raw.fatal,
         driver_errors: raw.driver_errors,
         first_error: raw.first_error,
+        diagnostics: raw.diagnostics,
         overlay_failures: raw.overlay_failures,
         thread_cpu: raw.thread_cpu,
     };

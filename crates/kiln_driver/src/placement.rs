@@ -1,13 +1,13 @@
 //! Whether a file offset is between members of a namespace opening
 //! (spec/ast.md §4.3.1, WP-4046).
 
+mod config_scope;
+
 use kiln_ast::decl::DeclKind;
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, PlacementSources};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{LexMode, Lexer, Punct, TokFlags, TokKind};
-use kiln_pp::{
-    CondIx, CondKind, CondOutcome, IncContext, IncKind, IncOutcome, PpRecord, RecordFlags,
-};
+use kiln_pp::{CondIx, CondOutcome, IncContext, IncKind, IncOutcome, PpRecord, RecordFlags};
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 /// The opening and adjacent members of an admissible paste.
@@ -58,10 +58,20 @@ pub enum PlacementReason {
         arm: CondIx,
     },
     /// The requested `outer` declaration is neither the translation unit nor a
-    /// namespace opening whose head start and `{` lie as physical file
-    /// locations in this file instance and whose body encloses the position
-    /// (WP-5224).
+    /// namespace opening whose declaration head (keywords, name, and `{`) lies
+    /// as physical file locations in this file instance and whose body encloses
+    /// the position (WP-5224).
     OuterNotEnclosing,
+    /// A file on the position's includer path has another potential `#include`
+    /// site and entry uniqueness cannot be guaranteed across configurations
+    /// (WP-5217, Rule E).
+    ConditionalEntry {
+        /// The file whose entry site is not proved unique.
+        file: FileId,
+    },
+    /// A translation-unit-scope system header entered before or containing the
+    /// position transitively includes a non-system file (WP-5217).
+    SystemIncludesUserText,
     /// The run has no usable preprocessing record.
     NoRecord,
 }
@@ -83,18 +93,20 @@ pub fn placement_admissible(
     placement_admissible_in(ast, sm, pp, file, offset, ast.tu)
 }
 
-/// Like [`placement_admissible`], but bounds step 7's conditional-chain,
-/// scope-macro-hazard, and included-file checks to the start of `outer`'s head
-/// (`namespace`, or leading `inline`; the shared keyword for nested
-/// `namespace a::inline b {`) and omits the includer/PCH-prefix walk when
-/// `outer` is a namespace opening (spec/ast.md §4.3.1, WP-5224).
+/// Like [`placement_admissible`], certifying a cut relative to `outer`
+/// (spec/ast.md §4.3.1, WP-5224): when `outer` is a namespace opening, step 7
+/// floors R1–R3 at the start of R4's gap before `outer`'s declaration (the end
+/// of its previous lexical sibling, else its parent opening's `{`, else the
+/// file start), checks R4 (`H1`–`H4`) from `outer` inwards to the position,
+/// and omits the includer-chain, Rule E, and PCH/`-include`-prefix walks above
+/// `outer`'s file.
 ///
 /// `outer` is either the translation unit (`ast.tu`, behaving identically to
 /// [`placement_admissible`]) or a namespace opening (`DeclKind::Namespace`,
-/// including `inline namespace` and nested `namespace a::b {`) whose head
-/// start and `{` are physical file locations in the live instance of `file`
-/// and whose body encloses `(file, offset)`. Any other `outer` returns
-/// [`PlacementReason::OuterNotEnclosing`].
+/// including `inline namespace` and nested `namespace a::b {`) whose
+/// declaration head (keywords, name, and `{`) lies as physical file locations
+/// in the live instance of `file` and whose body encloses `(file, offset)`.
+/// Any other `outer` returns [`PlacementReason::OuterNotEnclosing`].
 ///
 /// # Errors
 /// Returns the first violated condition in spec/ast.md §4.3.1.
@@ -195,28 +207,25 @@ fn placement_admissible_in_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    let outer_floor = outer_head_start(ast, sm, base, at, opening, outer)?;
-    check_scope_neutrality_in_span(sm, pp, index, base, outer_floor, at, outer_floor.is_none())?;
+    let outer_first = outer_first_decl(ast, sm, base, at, opening, outer)?;
+    config_scope::check_config_scope(ast, sm, pp, index, opening, gap.lo, base, at, outer_first)?;
     Ok((Placement { opening, prev, next }, base))
 }
 
-/// Validates `outer` and returns the step-7 floor `Loc` (spec/ast.md §4.3.1,
-/// WP-5224):
-/// - `None` when `outer == ast.tu` (check every chain, hazardous macro use,
-///   included file, includer chain, and PCH/`-include` prefix before `at`).
-/// - `Some(head_start)` when `outer` is a namespace opening enclosing `opening`
-///   whose head start (`namespace_kw`, or leading `inline_kw`; the shared head
-///   start for nested namespace definitions `namespace a::inline b {`) and
-///   opening `{` are physical file locations in the live instance `base`
-///   strictly before `at`.
-fn outer_head_start(
+/// Validates `outer` and returns the `DeclId` of its outermost shared
+/// namespace declaration (spec/ast.md §4.3.1, WP-5224):
+/// - `None` when `outer == ast.tu` (identical to [`placement_admissible`]).
+/// - `Some(first_decl)` when `outer` is a namespace opening enclosing `opening`
+///   whose shared declaration head (keywords, component names, and `{`) lies as
+///   physical file locations in the live instance `base` strictly before `at`.
+fn outer_first_decl(
     ast: &Ast,
     sm: &SourceManager,
     base: Loc,
     at: Loc,
     opening: DeclId,
     outer: DeclId,
-) -> Result<Option<Loc>, PlacementReason> {
+) -> Result<Option<DeclId>, PlacementReason> {
     if outer == ast.tu {
         return Ok(None);
     }
@@ -231,34 +240,44 @@ fn outer_head_start(
     let Some(first_def) = ast.namespace_def(def.first_decl) else {
         return Err(PlacementReason::OuterNotEnclosing);
     };
-    // For a single opening (`inline namespace legacy {`) or an unnamed inline
-    // namespace (`inline namespace {`), `first_def.inline_kw` is the leading
-    // `inline` token before `namespace`. For a nested namespace definition
-    // (`namespace a::inline b {`), `first_def` is the outermost component
-    // whose `inline_kw` is `None` (a component-level `::inline` lives on the
-    // inner component's `def.inline_kw`), so `head_start` is the shared
-    // `namespace` keyword at the start of the whole header.
     let head_start = first_def.inline_kw.unwrap_or(first_def.namespace_kw);
-    if !head_start.is_file() || !def.namespace_kw.is_file() || !def.lbrace.is_file() {
-        return Err(PlacementReason::OuterNotEnclosing);
-    }
-    let (Some((head_base, _)), Some((ns_base, _)), Some((lbrace_base, _))) = (
-        sm.entry_bounds(head_start),
-        sm.entry_bounds(def.namespace_kw),
-        sm.entry_bounds(def.lbrace),
-    ) else {
-        return Err(PlacementReason::OuterNotEnclosing);
-    };
-    if head_base != base
-        || ns_base != base
-        || lbrace_base != base
+    let in_base = |loc: Loc| loc.is_file() && sm.entry_bounds(loc).is_some_and(|(b, _)| b == base);
+    if !in_base(head_start)
+        || !in_base(def.namespace_kw)
+        || !in_base(def.lbrace)
         || head_start > def.namespace_kw
         || def.namespace_kw >= def.lbrace
         || def.lbrace >= at
     {
         return Err(PlacementReason::OuterNotEnclosing);
     }
-    Ok(Some(head_start))
+    // Validate every component of the shared nested-namespace-definition head
+    // (for single openings this visits only `outer`).
+    let mut comp = outer;
+    loop {
+        let Some(cdef) = ast.namespace_def(comp) else {
+            return Err(PlacementReason::OuterNotEnclosing);
+        };
+        if let Some(kw) = cdef.inline_kw
+            && (!in_base(kw) || kw < head_start || kw >= def.lbrace)
+        {
+            return Err(PlacementReason::OuterNotEnclosing);
+        }
+        if let Some(name) = cdef.name
+            && (!in_base(name.lo)
+                || !name.hi.is_file()
+                || name.lo <= cdef.namespace_kw
+                || name.hi < name.lo
+                || name.hi > def.lbrace)
+        {
+            return Err(PlacementReason::OuterNotEnclosing);
+        }
+        if comp == def.first_decl {
+            break;
+        }
+        comp = cdef.parent;
+    }
+    Ok(Some(def.first_decl))
 }
 
 fn is_enclosing_opening(ast: &Ast, mut cur: DeclId, outer: DeclId) -> bool {
@@ -272,150 +291,6 @@ fn is_enclosing_opening(ast: &Ast, mut cur: DeclId, outer: DeclId) -> bool {
         cur = parent;
     }
     false
-}
-
-/// Checks that every conditional chain and live scope-macro hazard reaching
-/// `at` within `[floor.unwrap_or(base), at)` (including transitively entered
-/// user `#include`s in that window, and—when `check_includers` is true—the
-/// includer chain up to the translation-unit root plus any PCH or `-include`
-/// prefixes) preserves the enclosing namespace and linkage-specification scope
-/// (spec/ast.md §4.3.1 step 7, WP-5217, WP-5224).
-pub(crate) fn check_scope_neutrality_in_span(
-    sm: &SourceManager,
-    pp: &PpRecord,
-    index: &PlacementIndex,
-    base: Loc,
-    floor: Option<Loc>,
-    at: Loc,
-    check_includers: bool,
-) -> Result<(), PlacementReason> {
-    let mut visited = kiln_source::fx::FxHashSet::default();
-    check_file_span(sm, pp, index, base, floor, at, &mut visited)?;
-    if !check_includers {
-        return Ok(());
-    }
-    // Walk up the includer chain to the translation-unit root (or `-include`
-    // forced header), checking each ancestor up to its `#include` site.
-    let mut cur_base = base;
-    while let Some(inc) = index.sources.entries.get(&cur_base) {
-        let hash = sm.expansion_loc(inc.lo);
-        let Some((parent_base, _)) = sm.entry_bounds(hash).filter(|&(p, _)| p < cur_base) else {
-            break;
-        };
-        let is_builtin = sm
-            .offset_of(parent_base)
-            .is_some_and(|(f, _)| sm.is_virtual(f) && sm.file_name(f) == "<built-in>");
-        if is_builtin {
-            break;
-        }
-        check_file_span(sm, pp, index, parent_base, None, hash, &mut visited)?;
-        cur_base = parent_base;
-    }
-    // Check prior main files replaced by `enter_next_main_file` (snapshot
-    // prefix files) and `-include` / PCH command-line forced headers entered
-    // before the current root file.
-    for &prefix_file in pp.prefix_main_files() {
-        let Some(len) = sm.file_len(prefix_file) else { continue };
-        let pbase = sm.loc(prefix_file, 0);
-        if pbase == cur_base || sm.is_in_system_header(pbase) {
-            continue;
-        }
-        check_file_span(sm, pp, index, pbase, None, pbase.with_offset(len), &mut visited)?;
-    }
-    for inc in pp.incs() {
-        if inc.kind != IncKind::CommandLine {
-            continue;
-        }
-        let (Some(cmd_file), IncOutcome::Entered { base: cmd_base }) = (inc.file, inc.outcome)
-        else {
-            continue;
-        };
-        if cmd_base == cur_base {
-            break;
-        }
-        if sm.is_in_system_header(cmd_base) {
-            continue;
-        }
-        let Some(len) = sm.file_len(cmd_file) else { continue };
-        check_file_span(sm, pp, index, cmd_base, None, cmd_base.with_offset(len), &mut visited)?;
-    }
-    Ok(())
-}
-
-fn check_file_span(
-    sm: &SourceManager,
-    pp: &PpRecord,
-    index: &PlacementIndex,
-    base: Loc,
-    floor: Option<Loc>,
-    at: Loc,
-    visited: &mut kiln_source::fx::FxHashSet<(Loc, Loc, Loc)>,
-) -> Result<(), PlacementReason> {
-    let lo = floor.unwrap_or(base).max(base);
-    if at <= lo || !visited.insert((base, lo, at)) {
-        return Ok(());
-    }
-    let enclosing_openers: Vec<CondIx> =
-        condition_stack(sm, pp, base, at).filter_map(|c| pp.cond(c).opener()).collect();
-    for chain in pp.cond_openers_in(Span::new(base, at)) {
-        let is_enclosing = enclosing_openers.contains(&chain);
-        if let Some(fl) = floor
-            && !is_enclosing
-            && chain_end_loc(pp, chain).is_some_and(|end| base <= end && end < fl)
-        {
-            continue;
-        }
-        if let Some((arm, _)) = pp.first_non_neutral_arm(chain) {
-            return Err(PlacementReason::ConditionalArmChangesScope { chain, arm });
-        }
-        // For a conditional chain that already closed before `at`, also verify
-        // that its live (`Taken`) arm did not change the enclosing lexical
-        // namespace / linkage-spec / export scope across its boundaries.
-        if !is_enclosing {
-            let mut cur = Some(chain);
-            while let Some(arm) = cur {
-                let row = pp.cond(arm);
-                if row.outcome() == CondOutcome::Taken
-                    && let Some(g) = pp.group(sm, arm)
-                    && index.lexical_opening_at(g.lo) != index.lexical_opening_at(g.hi)
-                {
-                    return Err(PlacementReason::ConditionalArmChangesScope { chain, arm });
-                }
-                cur = row.next();
-            }
-        }
-    }
-    // Check live expansions / mentions of macros altered in conditional arms.
-    if let Some(h) = pp.first_scope_macro_hazard_in(Span::new(lo, at)) {
-        return Err(PlacementReason::ConditionalArmChangesScope { chain: h.chain, arm: h.arm });
-    }
-    // Transitively check entered inclusions inside `[lo, at)`.
-    for (inc_loc, child_file, child_base) in pp.entered_inclusions_in(sm, Span::new(lo, at)) {
-        // Standard/system headers included at translation-unit scope are
-        // skipped here (their conditional scope-macro definitions still fire
-        // if expanded in user code, and live scope leaks are already refused
-        // by `OpeningSpansFiles`).
-        if floor.is_none()
-            && sm.is_in_system_header(child_base)
-            && index.lexical_opening_at(inc_loc).is_none()
-        {
-            continue;
-        }
-        let Some(len) = sm.file_len(child_file) else { continue };
-        check_file_span(sm, pp, index, child_base, None, child_base.with_offset(len), visited)?;
-    }
-    Ok(())
-}
-
-fn chain_end_loc(pp: &PpRecord, chain: CondIx) -> Option<Loc> {
-    let mut cur = Some(chain);
-    let mut last = chain;
-    while let Some(c) = cur {
-        last = c;
-        cur = pp.cond(c).next();
-    }
-    let row = pp.cond(last);
-    (row.kind() == CondKind::Endif).then_some(row.end)
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
@@ -441,9 +316,9 @@ impl crate::front_end::FrontEnd<'_, '_> {
         placement_admissible(self.ast, self.sm, pp, file, offset)
     }
 
-    /// Like [`Self::placement_admissible`], bounding step 7's scope-neutrality
-    /// checks to the start of `outer`'s head (WP-5224). See
-    /// [`placement_admissible_in`].
+    /// Like [`Self::placement_admissible`], certifying a cut relative to
+    /// `outer` by flooring step 7 at the start of R4's gap before `outer`'s
+    /// declaration (WP-5224). See [`placement_admissible_in`].
     ///
     /// # Errors
     /// A refused position, [`PlacementReason::OuterNotEnclosing`], or

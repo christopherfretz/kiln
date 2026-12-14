@@ -17,8 +17,8 @@ use crate::preprocessor::{
     Cond, CondGuards, Frame, IncludeGuardAtom, Marker, ObservedDirectiveKind, Preprocessor,
 };
 use crate::record::{
-    CondIx, CondKind, CondOutcome, DefSource, IncKind, IncOutcome, ScopeNeutrality,
-    SkippedIncOperandKind, SkippedIncResolution, SkippedMacroKind,
+    CondKind, CondOutcome, DefSource, IncKind, IncOutcome, SkippedIncOperandKind,
+    SkippedIncResolution, SkippedMacroKind,
 };
 use crate::tok::{PpFlags, PpTok};
 
@@ -332,10 +332,11 @@ impl<'a> Preprocessor<'a, '_> {
         outcome: IncOutcome,
         file: Option<FileId>,
         lookup: Option<u32>,
+        resolved_system: bool,
     ) {
         let interner = self.interner;
         if let Some(r) = self.record.as_deref_mut() {
-            r.set_inc_outcome(i, outcome, file, lookup, interner);
+            r.set_inc_outcome(i, outcome, file, lookup, resolved_system, interner);
         }
     }
 
@@ -585,10 +586,7 @@ impl<'a> Preprocessor<'a, '_> {
         if self.rec_full() {
             self.rec_define(&def);
         }
-        let old = self.macros.map.insert(name, Arc::clone(&def));
-        if self.record.is_some() {
-            self.record_live_cond_scope_macro(name, old.as_deref(), Some(&def));
-        }
+        let old = self.macros.map.insert(name, def);
         self.shadow_define(name, old);
     }
 
@@ -725,16 +723,10 @@ impl<'a> Preprocessor<'a, '_> {
                 self.emit(Diag::new(DiagId::pp_builtin_macro_undefined, ntok.tok.span));
             }
             self.macros.map.remove(&name);
-            if self.record.is_some() {
-                self.record_live_cond_scope_macro(name, Some(&old), None);
-            }
             self.note_macro_change(name, None, ntok.tok.span.lo);
             self.record_macro_event(name, None, ntok.tok.span.lo);
             self.shadow_define(name, Some(old));
         } else {
-            if self.record.is_some() {
-                self.record_live_cond_scope_macro(name, None, None);
-            }
             self.shadow_define(name, None);
         }
     }
@@ -1813,9 +1805,6 @@ impl Preprocessor<'_, '_> {
             };
             let (rec, scope) =
                 self.rec_cond(CondKind::Else, outcome, hash, name, c.rec, !c.was_skipping);
-            if !c.was_skipping {
-                self.scan_skipped_arm(c.rec, hash, rec);
-            }
             self.rec_top_cond(rec, scope);
         }
         Some(enter)
@@ -1854,7 +1843,6 @@ impl Preprocessor<'_, '_> {
         // started skipping (`HashTokenLoc`).
         let start = if self.dir_hash.is_valid() { self.dir_hash } else { if_span.lo };
         let old_q = std::mem::replace(&mut self.quiet_lex, true);
-        let mut ended_cleanly = false;
         loop {
             if !self.in_file() {
                 break;
@@ -1933,7 +1921,7 @@ impl Preprocessor<'_, '_> {
                         }
                         self.quiet_lex = false;
                         self.check_eod("endif", false);
-                        let (endif_rec, _) = self.rec_cond(
+                        self.rec_cond(
                             CondKind::Endif,
                             CondOutcome::Closes,
                             hash,
@@ -1941,7 +1929,6 @@ impl Preprocessor<'_, '_> {
                             prev,
                             false,
                         );
-                        self.scan_skipped_arm(prev, hash, endif_rec);
                         true
                     } else {
                         self.finish_directive();
@@ -1997,14 +1984,10 @@ impl Preprocessor<'_, '_> {
                 }
             };
             if done {
-                ended_cleanly = true;
                 break;
             }
         }
         self.quiet_lex = old_q;
-        if !ended_cleanly {
-            self.mark_unterminated_skipped();
-        }
         let end = self.cur_file_ref().map_or(start, |f| f.base.with_offset(f.lx.offset()));
         if self.rec_full() {
             // No token of a skipped group is output: its bytes are the
@@ -2213,234 +2196,9 @@ impl Preprocessor<'_, '_> {
             };
             let (rec, scope) =
                 self.rec_cond(cond_kind(d), outcome, hash, name, c.rec, !c.was_skipping);
-            if !c.was_skipping {
-                self.scan_skipped_arm(c.rec, hash, rec);
-            }
             self.rec_top_cond(rec, scope);
         }
         enter
-    }
-
-    /// Scans the completed top-level skipped conditional arm `arm_rec`
-    /// (ending at `next_hash`, with any nested `Dead` rows in
-    /// `(arm_rec + 1)..end_rec`) and records its [`ScopeNeutrality`] into
-    /// `self.record` (WP-5217).
-    #[allow(clippy::too_many_lines)]
-    fn scan_skipped_arm(&mut self, arm_rec: u32, next_hash: Loc, end_rec: u32) {
-        if arm_rec == u32::MAX || self.record.is_none() {
-            return;
-        }
-        let Some(f) = self.cur_file_ref() else {
-            return;
-        };
-        let (file, base, lex_opts) = (f.file, f.base, *f.lx.options());
-        let arm_ix = CondIx::from_index(arm_rec as usize);
-        let Some(r) = self.record.as_deref() else {
-            return;
-        };
-        let Some(arm_row) = r.conds().get(arm_ix.index()) else {
-            return;
-        };
-        if !arm_row.is_skipped_arm() {
-            return;
-        }
-        let Some(chain_ix) = arm_row.opener() else {
-            return;
-        };
-        let arm_end = arm_row.end;
-        let Some((f1, lo)) = self.sm.offset_of(arm_end) else {
-            if let Some(r) = self.record.as_deref_mut() {
-                r.set_cond_scope_neutrality(arm_ix, ScopeNeutrality::Unknown);
-            }
-            return;
-        };
-        let Some((f2, hi)) = self.sm.offset_of(next_hash) else {
-            if let Some(r) = self.record.as_deref_mut() {
-                r.set_cond_scope_neutrality(arm_ix, ScopeNeutrality::Unknown);
-            }
-            return;
-        };
-        if f1 != file || f2 != file || lo > hi {
-            if let Some(r) = self.record.as_deref_mut() {
-                r.set_cond_scope_neutrality(arm_ix, ScopeNeutrality::Unknown);
-            }
-            return;
-        }
-        if let Some(t) = self.scope_tracker.as_deref()
-            && t.uninterned_skipped_scope_defs != 0
-            && self.interner.len() > t.synced_interner_len as usize
-        {
-            self.sync_uninterned_scope_macros();
-        }
-        let Some(r) = self.record.as_deref() else {
-            return;
-        };
-        let dead_hi = if end_rec == u32::MAX {
-            r.conds().len()
-        } else {
-            (end_rec as usize).min(r.conds().len())
-        };
-        let dead_lo = (arm_ix.index() + 1).min(dead_hi);
-        let dead_rows: Vec<(CondIx, &crate::record::Conditional)> =
-            (dead_lo..dead_hi).map(|i| (CondIx::from_index(i), &r.conds()[i])).collect();
-        let bytes = &self.sm.text(file).as_bytes()[lo as usize..hi as usize];
-        let fast = self.scope_tracker.as_deref().and_then(|t| {
-            crate::record::fast_scan_skipped_arm(
-                bytes,
-                base,
-                lo,
-                lex_opts,
-                chain_ix,
-                arm_ix,
-                &dead_rows,
-                &t.live_hazardous_names,
-                &t.skipped_scope_def_names,
-                t.haz_first_bytes,
-            )
-        });
-        let scan = if let Some(scan) = fast {
-            scan
-        } else {
-            let t = self.scope_tracker.get_or_insert_with(Box::default);
-            let scratch = t.fallback_interner.get_or_insert_with(Interner::new);
-            let skipped = crate::record::SkippedScopeLookup {
-                sym_bits: &t.skipped_scope_def_bits,
-                names: &t.skipped_scope_def_names,
-            };
-            crate::record::scan_skipped_arm(
-                self.sm,
-                file,
-                base,
-                lo,
-                hi,
-                lex_opts,
-                chain_ix,
-                arm_ix,
-                &dead_rows,
-                &self.macros,
-                self.interner,
-                scratch,
-                &mut t.fallback_main_sym,
-                skipped,
-                &mut t.live_macro_scope_cache,
-                &mut t.cached_dep_bits,
-            )
-        };
-        drop(dead_rows);
-        if let Some(r) = self.record.as_deref_mut() {
-            for (ix, n) in scan.arms {
-                r.set_cond_scope_neutrality(ix, n);
-            }
-        }
-        for entry in scan.new_macros {
-            self.insert_skipped_cond_macro(entry);
-        }
-    }
-
-    /// Records a live `#define`, `#undef`, or `#pragma pop_macro` executed
-    /// inside any conditional on the active include stack, and updates the
-    /// tiny live-hazardous macro set (WP-5217).
-    ///
-    /// Runs in both `Full` and `Structure` record scopes.
-    pub(crate) fn record_live_cond_scope_macro(
-        &mut self,
-        name: Symbol,
-        old: Option<&MacroDef>,
-        new: Option<&MacroDef>,
-    ) {
-        if self.scope_tracker.is_none() {
-            return;
-        }
-        let mut enclosing = [(CondIx::from_index(0), CondIx::from_index(0)); 16];
-        let mut enclosing_len = 0usize;
-        let mut overflow: Vec<(CondIx, CondIx)> = Vec::new();
-        if let Some(r) = self.record.as_deref() {
-            for frame in self.frames.iter().rev() {
-                let Frame::File(f) = frame else { continue };
-                if let Some(top) = f.conds.last()
-                    && top.rec != u32::MAX
-                {
-                    let arm = CondIx::from_index(top.rec as usize);
-                    if let Some(chain) =
-                        r.conds().get(arm.index()).and_then(crate::record::Conditional::opener)
-                    {
-                        if enclosing_len < enclosing.len() {
-                            enclosing[enclosing_len] = (chain, arm);
-                            enclosing_len += 1;
-                        } else {
-                            overflow.push((chain, arm));
-                        }
-                    }
-                    // Depth >= 2 inside a file can never be that file's include
-                    // guard, so no outer conditional needs to be recorded.
-                    if f.conds.len() >= 2 {
-                        break;
-                    }
-                }
-            }
-        }
-        let old_haz = self.update_live_hazardous_macro(name, new);
-        if enclosing_len == 0 {
-            return;
-        }
-        if old_haz {
-            let old_fn = old.is_some_and(|d| d.function_like);
-            for &(chain, arm) in enclosing[..enclosing_len].iter().chain(&overflow) {
-                self.insert_cond_macro_sym(
-                    name,
-                    chain,
-                    arm,
-                    crate::record::CondScopeMacroKind::SkippedScopeDef,
-                    old_fn,
-                );
-            }
-        }
-        if let Some(new_def) = new {
-            for &(chain, arm) in enclosing[..enclosing_len].iter().chain(&overflow) {
-                self.insert_cond_macro_sym(
-                    name,
-                    chain,
-                    arm,
-                    crate::record::CondScopeMacroKind::LiveScopeChange,
-                    new_def.function_like,
-                );
-            }
-        } else if !old_haz {
-            for &(chain, arm) in enclosing[..enclosing_len].iter().chain(&overflow) {
-                self.insert_cond_macro_sym(
-                    name,
-                    chain,
-                    arm,
-                    crate::record::CondScopeMacroKind::LiveScopeChange,
-                    false,
-                );
-            }
-        }
-    }
-
-    /// Marks the active outer skipped arm and any nested `Dead` skipped arms
-    /// recorded inside it as [`ScopeNeutrality::Unknown`] when EOF terminates
-    /// skipping before `#endif` (WP-5217).
-    fn mark_unterminated_skipped(&mut self) {
-        if self.record.is_none() {
-            return;
-        }
-        let outer_rec = self
-            .cur_file_ref()
-            .and_then(|f| f.conds.iter().rev().find(|c| !c.was_skipping).map(|c| c.rec));
-        let Some(outer_rec) = outer_rec.filter(|&r| r != u32::MAX) else {
-            return;
-        };
-        if let Some(r) = self.record.as_deref_mut() {
-            let start = outer_rec as usize;
-            let len = r.conds().len();
-            for i in start..len {
-                let ix = CondIx::from_index(i);
-                if r.conds()[i].is_skipped_arm() {
-                    r.set_cond_scope_neutrality(ix, ScopeNeutrality::Unknown);
-                }
-            }
-        }
     }
 
     /// [`Self::skipped_elif`] for the innermost open conditional `c`.
@@ -2710,6 +2468,7 @@ impl Preprocessor<'_, '_> {
         self.do_include(name, Dir::Include);
     }
 
+    #[allow(clippy::too_many_lines)]
     fn do_include(&mut self, name: PpTok, d: Dir) {
         crate::profile::time!(t_include_ns);
         if self.state_hooks.is_some() && self.in_predefines() {
@@ -2763,7 +2522,7 @@ impl Preprocessor<'_, '_> {
             });
         }
         let Some((r, requested_path)) = res else {
-            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
+            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None, false);
             // `-MG`: a generated header; the dependency callbacks saw it.
             if !self.opts.suppress_include_not_found {
                 let d = Diag::new(DiagId::pp_file_not_found, ft.tok.span).arg(&req.name);
@@ -2783,7 +2542,13 @@ impl Preprocessor<'_, '_> {
         // clang `IncludeLimitReached`: after the depth limit was hit (an
         // include cycle), a file already entered is not entered again.
         if self.include_limit_reached && self.entered.contains(&r.file) {
-            self.rec_inc_outcome(ri, IncOutcome::AfterDepthLimit, Some(r.file), r.lookup_index);
+            self.rec_inc_outcome(
+                ri,
+                IncOutcome::AfterDepthLimit,
+                Some(r.file),
+                r.lookup_index,
+                r.system,
+            );
             self.shadow_depth_limit();
             return;
         }
@@ -2815,7 +2580,13 @@ impl Preprocessor<'_, '_> {
         if self.include_depth + 1 >= self.opts.max_include_depth {
             self.emit(Diag::new(DiagId::pp_include_nested_too_deeply, ft.tok.span));
             self.include_limit_reached = true;
-            self.rec_inc_outcome(ri, IncOutcome::DepthLimit, Some(r.file), r.lookup_index);
+            self.rec_inc_outcome(
+                ri,
+                IncOutcome::DepthLimit,
+                Some(r.file),
+                r.lookup_index,
+                r.system,
+            );
             self.shadow_depth_limit();
             return;
         }
@@ -2878,7 +2649,7 @@ impl Preprocessor<'_, '_> {
             f.scope = scope;
         }
         if ri != u32::MAX {
-            self.rec_entered(ri, r.file, r.lookup_index);
+            self.rec_entered(ri, r.file, r.lookup_index, r.system);
         }
     }
 
@@ -2930,12 +2701,18 @@ impl Preprocessor<'_, '_> {
             }
             None => IncOutcome::SkippedOnce,
         };
-        self.rec_inc_outcome(i, outcome, Some(r.file), r.lookup_index);
+        self.rec_inc_outcome(i, outcome, Some(r.file), r.lookup_index, r.system);
     }
 
     /// While recording: inclusion row `i` entered `file`, now the top
     /// frame, which becomes its instance.
-    pub(crate) fn rec_entered(&mut self, i: u32, file: FileId, lookup: Option<u32>) {
+    pub(crate) fn rec_entered(
+        &mut self,
+        i: u32,
+        file: FileId,
+        lookup: Option<u32>,
+        resolved_system: bool,
+    ) {
         let base = match self.frames.last_mut() {
             Some(Frame::File(f)) if f.file == file => {
                 f.rec_inc = i;
@@ -2943,7 +2720,7 @@ impl Preprocessor<'_, '_> {
             }
             _ => return,
         };
-        self.rec_inc_outcome(i, IncOutcome::Entered { base }, Some(file), lookup);
+        self.rec_inc_outcome(i, IncOutcome::Entered { base }, Some(file), lookup, resolved_system);
     }
 
     /// The module file's copy of header-unit import `i`'s header, just
@@ -3405,11 +3182,11 @@ impl Preprocessor<'_, '_> {
             need_file: self.record.is_some(),
         };
         let Some(data) = self.resolve_embed_req(&req) else {
-            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
+            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None, false);
             self.emit(Diag::new(DiagId::pp_file_not_found, ft.tok.span).arg(&req.name));
             return;
         };
-        self.rec_inc_outcome(ri, IncOutcome::Embedded, data.file, data.lookup);
+        self.rec_inc_outcome(ri, IncOutcome::Embedded, data.file, data.lookup, false);
         if let (Some(r), Some(p)) = (self.record.as_deref_mut(), data.path.as_deref()) {
             r.set_resource(ri, p);
         }

@@ -7,23 +7,23 @@
 24:12-24:15  using-decl  'Rec' -> lib::Rec@12:8 q=24:7 in=Rec@24:12 routes=qual(lib@11:11->lib::Rec@12:8)
 21:13-21:16  nns  'lib' -> lib@11:11 in=made@26:5 exp=26:1 routes=ord(::->lib@11:11)
 21:18-21:21  type  'Rec' -> lib::Rec@12:8 q=21:13 in=made@26:5 exp=26:1 routes=qual(lib@11:11->lib::Rec@12:8)
-27:5-27:8  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=pointer@27:10 exp=27:1
+27:5-27:8  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=pointer@27:10 exp=27:1 routes=ord(::->Rec@24:12)
 27:21-27:25  expr  'made' -> made@26:5 in=pointer@27:10
 27:20-27:21  operator  '&' -> (builtin) in=pointer@27:10 how=builtin adl-ns=lib@11:11 adl-cls=lib::Rec@12:8 adl-bring=lib@11:11<-lib::Rec@12:8 routes=none search=operator&:member+unqualified+adl()
 29:29-29:32  nns  'lib' -> lib@11:11 in=k@29:18 routes=ord(::->lib@11:11)
 29:34-29:37  type  'Rec' -> lib::Rec@12:8 q=29:29 in=k@29:18 routes=qual(lib@11:11->lib::Rec@12:8)
 29:49-29:50  expr  'k' -> k@29:18 in=defaults@29:5
-32:3-32:6  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=Holder::r@32:7
+32:3-32:6  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=Holder::r@32:7 routes=ord(::->Rec@24:12)
 33:3-33:6  nns  'lib' -> lib@11:11 in=Holder::b@33:14 routes=ord(::->lib@11:11)
 33:8-33:11  template  'Box' -> lib::Box@16:33 q=33:3 in=Holder::b@33:14 routes=qual(lib@11:11->lib::Box@16:33)
-32:11-32:14  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=Holder::r@32:7
-37:3-37:6  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=y@37:7
-38:11-38:14  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=a@38:7
+32:11-32:14  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=Holder::r@32:7 routes=ord(::->Rec@24:12)
+37:3-37:6  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=y@37:7 routes=ord(::->Rec@24:12)
+38:11-38:14  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=a@38:7 routes=ord(::->Rec@24:12)
 38:15-38:16  expr  'x' -> x@36:19 in=a@38:7
 38:18-38:19  member  'n' -> lib::Rec::n@13:7 in=a@38:7
-39:18-39:21  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=c@39:7
+39:18-39:21  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=c@39:7 routes=ord(::->Rec@24:12)
 39:32-39:33  expr  'x' -> x@36:19 in=c@39:7
-40:13-40:16  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=d@40:7
+40:13-40:16  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=d@40:7 routes=ord(::->Rec@24:12)
 40:17-40:18  expr  'x' -> x@36:19 in=d@40:7
 40:20-40:21  member  'n' -> lib::Rec::n@13:7 in=d@40:7
 40:25-40:26  expr  'x' -> x@36:19 in=d@40:7
@@ -43,18 +43,18 @@
 44:48-44:49  operator  '*' -> (dependent) in=twice@44:22 search=operator*:unqualified+per-instantiation(member,adl) def=0+adl
 44:48-44:49  operator  '*' -> (builtin) spec=twice<lib::Rec>@44:22 how=builtin routes=none
 45:20-45:25  expr  'twice' -> twice<Rec>@44:22 found=twice@44:22 in=instantiated@45:5 adl-ns=lib@11:11 adl-cls=lib::Rec@12:8 adl-bring=lib@11:11<-lib::Rec@12:8 routes=ord(::->twice@44:22)
-45:26-45:29  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=instantiated@45:5
+45:26-45:29  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=instantiated@45:5 routes=ord(::->Rec@24:12)
 45:34-45:35  member  'n' -> lib::Rec::n@13:7 in=instantiated@45:5
 45:38-45:43  expr  'twice' -> twice<Rec>@44:22 found=twice@44:22 in=instantiated@45:5 adl-ns=lib@11:11 adl-cls=lib::Rec@12:8 adl-bring=lib@11:11<-lib::Rec@12:8 routes=ord(::->twice@44:22)
 45:44-45:47  nns  'lib' -> lib@11:11 in=instantiated@45:5 routes=ord(::->lib@11:11)
 45:49-45:52  type  'Rec' -> lib::Rec@12:8 q=45:44 in=instantiated@45:5 routes=qual(lib@11:11->lib::Rec@12:8)
 45:57-45:58  member  'n' -> lib::Rec::n@13:7 in=instantiated@45:5
-47:18-47:21  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=r@47:22
+47:18-47:21  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=r@47:22 routes=ord(::->Rec@24:12)
 47:25-47:28  nns  'lib' -> lib@11:11 in=b@47:46 routes=ord(::->lib@11:11)
-47:34-47:37  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=b@47:46
+47:34-47:37  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=b@47:46 routes=ord(::->Rec@24:12)
 47:30-47:33  template  'Box' -> lib::Box@16:33 q=47:25 in=b@47:46 routes=qual(lib@11:11->lib::Box@16:33)
-47:52-47:55  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=(lambda)::operator()@47:15
-47:65-47:68  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=(lambda)::operator()@47:15
+47:52-47:55  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=(lambda)::operator()@47:15 routes=ord(::->Rec@24:12)
+47:65-47:68  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=(lambda)::operator()@47:15 routes=ord(::->Rec@24:12)
 47:69-47:70  expr  'r' -> r@47:22 in=(lambda)::operator()@47:15
 47:71-47:72  member  'n' -> lib::Rec::n@13:7 in=(lambda)::operator()@47:15
 47:75-47:76  expr  'b' -> b@47:46 in=(lambda)::operator()@47:15
@@ -74,7 +74,7 @@
 50:57-50:58  member  'n' -> lib::Rec::n@13:7 spec=HasN@50:9
 50:51-50:52  operator  '+' -> (dependent) in=HasN@50:9 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
 50:51-50:52  operator  '+' -> (builtin) spec=HasN@50:9 how=builtin routes=none
-51:20-51:23  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=static_assert@51:1
+51:20-51:23  type  'Rec' -> lib::Rec@12:8 found=Rec@24:12 in=static_assert@51:1 routes=ord(::->Rec@24:12)
 51:15-51:19  concept  'HasN' -> HasN@50:9 in=static_assert@51:1
 token-less  29:22  builtin-conversion -> (builtin) in=k@29:18 how=builtin
 token-less  39:23  builtin-conversion -> (builtin) in=c@39:7 how=builtin
