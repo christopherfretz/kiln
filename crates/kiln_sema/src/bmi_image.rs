@@ -274,7 +274,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// §18.18).
 /// Version 214 (WP-5111) requires written-reference evidence for reads of
 /// enum underlying and promoted types in the existing extent and key records.
-pub(crate) const IMAGE_VERSION: u32 = 214;
+pub const IMAGE_VERSION: u32 = 214;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

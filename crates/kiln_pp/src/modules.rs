@@ -76,6 +76,8 @@ pub struct ModuleOptions {
     /// module file's declaration image when it has one and the name gate
     /// passes (spec/modules.md §11.11 "Part 2a"); otherwise replay.
     pub image: bool,
+    /// The consumer's declaration image format, when supplied by sema.
+    pub image_version: Option<u32>,
     /// The toolchain's module-file cache for libc++'s `std` and
     /// `std.compat` (spec/modules.md §11.12): asked wherever one of them
     /// would otherwise be built from its source in `std_dir`.
@@ -1369,6 +1371,18 @@ impl Preprocessor<'_, '_> {
         // merging), replays. A header that does not decode is used
         // anyway: sema then reports the file as corrupt ("The reader").
         if let Some(h) = bmi::image_header(&bytes) {
+            if let Some(expected) = self.modules.as_ref().and_then(|m| m.opts.image_version)
+                && h.version != expected
+            {
+                self.log_image(
+                    key,
+                    Some(format!(
+                        "its declaration image version is {}, expected {expected}",
+                        h.version
+                    )),
+                );
+                return Some(c);
+            }
             if c.files[0].path != h.main {
                 self.log_image(key, Some("its image names another main file".to_owned()));
                 return Some(c);

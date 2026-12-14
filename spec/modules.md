@@ -6231,6 +6231,8 @@ refused top-level declaration in source order, "refused: <example>:
 **Versioning and the fingerprint.** Version 214 (WP-5111) requires
 written-reference evidence for reads of enum underlying and promoted types
 in the existing extent and key records (spec/ast.md §18.14.11).
+If a declaration image header names a different version, the preprocessor
+replays the source capsule before the parser receives the image.
 Version 212 (WP-5249) carries
 the ADL reach of a dependent pattern entry in two bits of the
 `refs` entry's `extra_flags` byte. The reader validates the dependent
