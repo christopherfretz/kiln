@@ -3,13 +3,16 @@
 
 mod scratch;
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::{
-    Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason as R,
+    AssumedExternalMacros, ExternalMacroNeutrality, NonNeutralMacroReason, Placement,
+    PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason as R,
+    UnknownNeutralityReason, external_macro_neutrality, non_neutral_external_macros,
     placement_admissible, placement_admissible_in, placement_admissible_in_with_evidence,
     placement_admissible_in_with_options, placement_admissible_with_evidence,
     placement_admissible_with_options,
@@ -78,7 +81,7 @@ impl Unit<'_> {
         &self,
         file: FileId,
         at: usize,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
         placement_admissible_with_options(
             self.ast,
@@ -95,7 +98,7 @@ impl Unit<'_> {
         file: FileId,
         at: usize,
         outer: DeclId,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
         placement_admissible_in_with_options(
             self.ast,
@@ -108,7 +111,7 @@ impl Unit<'_> {
         )
     }
 
-    fn at_opts(&self, at: usize, options: PlacementOptions) -> Result<PlacementEvidence, R> {
+    fn at_opts(&self, at: usize, options: &PlacementOptions) -> Result<PlacementEvidence, R> {
         self.check_opts(self.main, at, options)
     }
 
@@ -116,7 +119,7 @@ impl Unit<'_> {
         &self,
         at: usize,
         outer: DeclId,
-        options: PlacementOptions,
+        options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
         self.check_in_opts(self.main, at, outer, options)
     }
@@ -9515,7 +9518,7 @@ ATTR
 namespace legacy { int move(); int stay(); }
 END
 ";
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for flag in ["-UALT", "-DALT"] {
         for &cc in &clangs {
             compile_with_clang(cc, dir.as_ref(), hazard_control, &["-std=c++17", flag]);
@@ -9540,11 +9543,11 @@ END
                             "hazard_control {flag} {compat} {scope:?} scoped must refuse"
                         );
                         assert!(
-                            u.at_opts(at_stay, a5_on).is_err(),
+                            u.at_opts(at_stay, &a5_on).is_err(),
                             "hazard_control {flag} {compat} {scope:?} A5-ON TU-wide must refuse"
                         );
                         assert!(
-                            u.at_in_opts(at_stay, legacy, a5_on).is_err(),
+                            u.at_in_opts(at_stay, legacy, &a5_on).is_err(),
                             "hazard_control {flag} {compat} {scope:?} A5-ON scoped must refuse"
                         );
                     },
@@ -9918,7 +9921,7 @@ namespace legacy { int move(); int stay(); }
 
 /// WP-5274 Addition (e) & Fixture (f): caller opt-in `A5-external-defs-neutral`
 /// (OFF by default). Externally definable macros (`UINT64_MAX`, `PATH_MAX`)
-/// stay refused by default, certify when `a5_external_defs_neutral` is enabled
+/// stay refused by default, certify when A5 is enabled
 /// (carrying `A5_EXTERNAL_DEFS_NEUTRAL`), and still refuse when an in-TU
 /// `#define` contains `{` or `namespace`.
 #[test]
@@ -9932,7 +9935,7 @@ fn wp5274_a5_external_defs_neutral_opt_in() {
     assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
 
     let a5_off = PlacementOptions::default();
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
 
     // Fixture (e): `UINT64_MAX` definedness test before `namespace legacy`.
     let uint64_max_src = "\
@@ -9978,7 +9981,7 @@ namespace legacy { int move(); int stay(); }
                         "{label} {compat} {scope:?} A5-OFF TU-wide must refuse, got {:?}",
                         u.at(at_stay)
                     );
-                    assert!(u.at_opts(at_stay, a5_off).is_err());
+                    assert!(u.at_opts(at_stay, &a5_off).is_err());
                     if in_ns {
                         assert!(
                             u.at_in(at_stay, legacy).is_err(),
@@ -9994,7 +9997,7 @@ namespace legacy { int move(); int stay(); }
                     }
 
                     // A5 ON: MUST CERTIFY `Ok` and carry `A5_EXTERNAL_DEFS_NEUTRAL`.
-                    let ev_tu_on = u.at_opts(at_stay, a5_on).unwrap_or_else(|e| {
+                    let ev_tu_on = u.at_opts(at_stay, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON TU-wide: {e:?}")
                     });
                     assert_eq!(ev_tu_on.placement.opening, legacy);
@@ -10007,7 +10010,7 @@ namespace legacy { int move(); int stay(); }
                     );
                     assert!(ev_tu_on.assumptions.tags().contains(&"A5-external-defs-neutral"));
 
-                    let ev_sc_on = u.at_in_opts(at_stay, legacy, a5_on).unwrap_or_else(|e| {
+                    let ev_sc_on = u.at_in_opts(at_stay, legacy, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON scoped: {e:?}")
                     });
                     assert_eq!(ev_sc_on.placement.opening, legacy);
@@ -10058,9 +10061,9 @@ namespace legacy { int move(); int stay(); }
             with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Structure, |u| {
                 let at_stay = before(src, "int stay();");
                 assert!(
-                    u.at_opts(at_stay, a5_on).is_err(),
+                    u.at_opts(at_stay, &a5_on).is_err(),
                     "{label} {compat} A5-ON TU-wide must still refuse, got {:?}",
-                    u.at_opts(at_stay, a5_on)
+                    u.at_opts(at_stay, &a5_on)
                 );
             });
         }
@@ -10326,7 +10329,7 @@ namespace legacy { int move(); int stay(); }
     for &cc in &clangs {
         compile_with_clang(cc, dir.as_ref(), open_helper_src, &["-std=c++17"]);
     }
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(
             dir.as_ref(),
@@ -10340,17 +10343,17 @@ namespace legacy { int move(); int stay(); }
                 let at_inside = before(open_helper_src, "void f();");
                 assert!(u.at(at_stay).is_err(), "{compat} open helper A5-OFF must refuse");
                 assert!(
-                    u.at_opts(at_inside, a5_on).is_err(),
+                    u.at_opts(at_inside, &a5_on).is_err(),
                     "{compat} cut inside C_BEGIN/C_END must refuse even with A5 ON"
                 );
                 let ev = u
-                    .at_opts(at_stay, a5_on)
+                    .at_opts(at_stay, &a5_on)
                     .unwrap_or_else(|e| panic!("{compat} open helper A5-ON TU-wide: {e:?}"));
                 assert_eq!(ev.placement.opening, legacy);
                 assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
                 assert!(ev.assumptions.contains(PlacementAssumptions::R1_PAIRED_CHAINS));
                 let ev_sc = u
-                    .at_in_opts(at_stay, legacy, a5_on)
+                    .at_in_opts(at_stay, legacy, &a5_on)
                     .unwrap_or_else(|e| panic!("{compat} open helper A5-ON scoped: {e:?}"));
                 assert_eq!(ev_sc.placement.opening, legacy);
                 assert!(ev_sc.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
@@ -10456,9 +10459,9 @@ namespace legacy { int move(); int stay(); }
                 |u| {
                     let at_stay = before(src, "int stay();");
                     assert!(
-                        u.at_opts(at_stay, a5_on).is_err(),
+                        u.at_opts(at_stay, &a5_on).is_err(),
                         "{label} {compat} must refuse even with A5 ON, got {:?}",
-                        u.at_opts(at_stay, a5_on)
+                        u.at_opts(at_stay, &a5_on)
                     );
                 },
             );
@@ -10685,7 +10688,7 @@ void f() {
             &["-std=c++17", "-UALT"],
         ),
     ];
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for &(label, src, flags) in neg_cases {
         for &cc in &clangs {
             compile_with_clang(cc, dir.as_ref(), src, flags);
@@ -10699,9 +10702,9 @@ void f() {
                     u.at(at_stay)
                 );
                 assert!(
-                    u.at_opts(at_stay, a5_on).is_err(),
+                    u.at_opts(at_stay, &a5_on).is_err(),
                     "{label} {compat} A5 ON must refuse, got {:?}",
-                    u.at_opts(at_stay, a5_on)
+                    u.at_opts(at_stay, &a5_on)
                 );
             });
         }
@@ -10853,7 +10856,7 @@ namespace proj { void run_once(); }
             "#include \"thread_like.h\"\n#include \"map_like.h\"\nnamespace legacy { int move(); int stay(); }\n",
         ),
     ];
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
     for &(label, src) in order_cases {
         for &cc in &clangs {
             compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
@@ -10869,14 +10872,14 @@ namespace proj { void run_once(); }
                         "{label} {compat} {scope:?} A5-OFF must refuse"
                     );
                     // With A5 ON, EVERY order certifies `Ok` with `A5_EXTERNAL_DEFS_NEUTRAL`.
-                    let ev_tu = u.at_opts(at_stay, a5_on).unwrap_or_else(|e| {
+                    let ev_tu = u.at_opts(at_stay, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON TU-wide: {e:?}")
                     });
                     assert_eq!(ev_tu.placement.opening, legacy);
                     assert!(
                         ev_tu.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
                     );
-                    let ev_sc = u.at_in_opts(at_stay, legacy, a5_on).unwrap_or_else(|e| {
+                    let ev_sc = u.at_in_opts(at_stay, legacy, &a5_on).unwrap_or_else(|e| {
                         panic!("{label} {compat} {scope:?} A5-ON scoped: {e:?}")
                     });
                     assert_eq!(ev_sc.placement.opening, legacy);
@@ -10980,9 +10983,9 @@ void MyFenceRedef();
                 |u| {
                     let at_stay = before(src, "int stay();");
                     assert!(
-                        u.at_opts(at_stay, a5_on).is_err(),
+                        u.at_opts(at_stay, &a5_on).is_err(),
                         "{label} {compat} must refuse even with A5 ON, got {:?}",
-                        u.at_opts(at_stay, a5_on)
+                        u.at_opts(at_stay, &a5_on)
                     );
                 },
             );
@@ -11136,6 +11139,632 @@ namespace legacy { int move(); int stay(); }
                     "{label} {compat} scoped must refuse, got {:?}",
                     u.at_in(at_stay, legacy)
                 );
+            });
+        }
+    }
+}
+
+/// WP-5278: `<cstdlib>` repro — an ordinary `#include <cstdlib>` records
+/// platform macros with scope tokens (`__BEGIN_DECLS`, `_GLIBCXX_BEGIN_EXTERN_C`,
+/// `_GLIBCXX_BEGIN_NAMESPACE_CXX11`, ...), which `non_neutral_external_macros`
+/// and `external_macro_neutrality` report as `NonNeutral` with exact `file:line`
+/// provenance and reason at both compat 19 and 22.
+#[test]
+fn wp5278_cstdlib_non_neutral_external_macros() {
+    let dir = scratch::scratch("wp5278-cstdlib-repro");
+    let src = "\
+#include <cstdlib>
+namespace legacy {
+  int move();
+  int stay();
+}
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+            let non_neutral = non_neutral_external_macros(u.ast, u.sm, u.pp);
+            assert!(
+                non_neutral.len() >= 10,
+                "{compat} expected glibc+libstdc++ <cstdlib> non-neutral macros, got {}: {:?}",
+                non_neutral.len(),
+                non_neutral.keys().collect::<Vec<_>>()
+            );
+            for expected in [
+                "__BEGIN_DECLS",
+                "__END_DECLS",
+                "_GLIBCXX_BEGIN_EXTERN_C",
+                "_GLIBCXX_END_EXTERN_C",
+                "_GLIBCXX_BEGIN_NAMESPACE_CXX11",
+                "_GLIBCXX_END_NAMESPACE_CXX11",
+            ] {
+                let prov = non_neutral.get(expected).unwrap_or_else(|| {
+                    panic!(
+                        "{compat} expected `{expected}` in non-neutral macros, got {:?}",
+                        non_neutral.keys().collect::<Vec<_>>()
+                    )
+                });
+                assert!(!prov.file.is_empty(), "{compat} `{expected}` empty file");
+                assert!(prov.line > 0, "{compat} `{expected}` line should be > 0: {prov:?}");
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, expected),
+                    ExternalMacroNeutrality::NonNeutral(prov.clone()),
+                    "{compat} per-name query must match non_neutral_external_macros for `{expected}`"
+                );
+            }
+        });
+
+        // `Structure`-only record cannot prove neutrality -> `IncompleteRecord`.
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Structure, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "__BEGIN_DECLS"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord)
+            );
+            assert!(non_neutral_external_macros(u.ast, u.sm, u.pp).is_empty());
+        });
+    }
+}
+
+/// WP-5278: Exact allowlist round-trip and per-cut isolation across plain
+/// placement (TU-wide & scoped), entered child headers, macro arguments, and
+/// paired linkage helpers at compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5278_a5_allowlist_exact_roundtrip_and_isolation() {
+    let dir = scratch::scratch("wp5278-a5-allowlist-roundtrip");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let discover = PlacementOptions::with_a5_discover_all();
+    let allow_empty = PlacementOptions::with_a5_allowlist(std::iter::empty::<&str>());
+
+    // Case 1: Two open macros before the cut, plus an unrelated open macro
+    // mentioned ONLY after the cut (`UNUSED_OPEN`).
+    let two_macros_src = "\
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 99
+#endif
+int a = PATH_MAX;
+unsigned long long b = UINT64_MAX;
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    // Case 2: Open macros inside `namespace legacy` (tests scoped `at_in_opts` too).
+    let scoped_two_src = "\
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 99
+#endif
+namespace legacy {
+  int a = PATH_MAX;
+  unsigned long long b = UINT64_MAX;
+  int stay();
+  int after = UNUSED_OPEN;
+}
+";
+
+    // Case 3: Function-like macro called with two open macro arguments.
+    let macro_args_src = "\
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 99
+#endif
+#define ADD_TWO(x, y) ((x) + (y))
+unsigned long long sum = ADD_TWO(PATH_MAX, UINT64_MAX);
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    // Case 4: Paired linkage macro with two open head-neutral helpers.
+    let paired_helpers_src = "\
+#ifndef EXT_STRICT_BEGIN
+#define EXT_STRICT_BEGIN _Pragma(\"clang diagnostic push\")
+#endif
+#ifndef EXT_STRICT_END
+#define EXT_STRICT_END _Pragma(\"clang diagnostic pop\")
+#endif
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 1
+#endif
+#ifdef __cplusplus
+#define C_BEGIN extern \"C\" { EXT_STRICT_BEGIN
+#define C_END EXT_STRICT_END }
+#else
+#define C_BEGIN EXT_STRICT_BEGIN
+#define C_END EXT_STRICT_END
+#endif
+C_BEGIN
+void f();
+C_END
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    // Case 5: Entered child header referencing two open external macros.
+    std::fs::write(
+        dir.join("child_two_a5.h"),
+        "\
+#ifndef CHILD_TWO_A5_H
+#define CHILD_TWO_A5_H
+#ifndef PATH_MAX
+#define PATH_MAX 4096
+#endif
+#if !defined(UINT64_MAX)
+#define UINT64_MAX 0xffffffffffffffffULL
+#endif
+int child_a = PATH_MAX;
+unsigned long long child_b = UINT64_MAX;
+#endif
+",
+    )
+    .unwrap();
+    let child_include_src = "\
+#include \"child_two_a5.h\"
+#ifndef UNUSED_OPEN
+#define UNUSED_OPEN 5
+#endif
+namespace legacy {
+  int move();
+  int stay();
+}
+int later = UNUSED_OPEN;
+";
+
+    let cases: &[(&str, &str, &[&str], bool)] = &[
+        ("two_macros_tu", two_macros_src, &["PATH_MAX", "UINT64_MAX"], false),
+        ("two_macros_scoped", scoped_two_src, &["PATH_MAX", "UINT64_MAX"], true),
+        ("macro_args_two", macro_args_src, &["PATH_MAX", "UINT64_MAX"], false),
+        ("paired_two_helpers", paired_helpers_src, &["EXT_STRICT_BEGIN", "EXT_STRICT_END"], false),
+        ("child_header_two", child_include_src, &["PATH_MAX", "UINT64_MAX"], false),
+    ];
+
+    for &(label, src, expected_slice, test_scoped) in cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        let expected_set: BTreeSet<String> =
+            expected_slice.iter().map(|s| (*s).to_owned()).collect();
+        let expected_assumed = AssumedExternalMacros::Known(expected_set.clone());
+        let allow_exact = PlacementOptions::with_a5_allowlist(expected_set.iter().cloned());
+
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let at_stay = before(src, "int stay();");
+
+                    // A5 OFF and empty allowlist MUST refuse.
+                    assert!(u.at(at_stay).is_err(), "{label} {compat} A5-OFF must refuse");
+                    assert!(
+                        u.at_opts(at_stay, &allow_empty).is_err(),
+                        "{label} {compat} empty allowlist must refuse"
+                    );
+
+                    // Discovery returns exact complete set (excluding UNUSED_OPEN).
+                    let ev_disc = u
+                        .at_opts(at_stay, &discover)
+                        .unwrap_or_else(|e| panic!("{label} {compat} {scope:?} discover: {e:?}"));
+                    assert_eq!(ev_disc.placement.opening, legacy);
+                    assert!(
+                        ev_disc
+                            .assumptions
+                            .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    );
+                    assert_eq!(
+                        ev_disc.assumed_external_macros, expected_assumed,
+                        "{label} {compat} {scope:?} discovered set mismatch"
+                    );
+
+                    // Exact allowlist reproduces the exact Ok answer.
+                    let ev_allow = u
+                        .at_opts(at_stay, &allow_exact)
+                        .unwrap_or_else(|e| panic!("{label} {compat} {scope:?} exact: {e:?}"));
+                    assert_eq!(ev_allow, ev_disc);
+
+                    // Dropping ANY single name from the allowlist MUST refuse.
+                    for drop_name in &expected_set {
+                        let partial = PlacementOptions::with_a5_allowlist(
+                            expected_set.iter().filter(|n| *n != drop_name).cloned(),
+                        );
+                        assert!(
+                            u.at_opts(at_stay, &partial).is_err(),
+                            "{label} {compat} dropping `{drop_name}` must refuse"
+                        );
+                    }
+
+                    if test_scoped {
+                        assert!(u.at_in(at_stay, legacy).is_err());
+                        let ev_sc_disc = u.at_in_opts(at_stay, legacy, &discover).unwrap();
+                        assert_eq!(ev_sc_disc.assumed_external_macros, expected_assumed);
+                        let ev_sc_allow = u.at_in_opts(at_stay, legacy, &allow_exact).unwrap();
+                        assert_eq!(ev_sc_allow, ev_sc_disc);
+                        for drop_name in &expected_set {
+                            let partial = PlacementOptions::with_a5_allowlist(
+                                expected_set.iter().filter(|n| *n != drop_name).cloned(),
+                            );
+                            assert!(
+                                u.at_in_opts(at_stay, legacy, &partial).is_err(),
+                                "{label} {compat} scoped dropping `{drop_name}` must refuse"
+                            );
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
+/// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
+/// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
+/// (`Unknown`), skipped `#define` (`Unknown`, or `NonNeutral` when also proven),
+/// `push_macro`/`pop_macro` (`Unknown`), and never-entered header (`Unknown`,
+/// while proven `NonNeutral` still wins) at compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5278_per_command_external_macro_neutrality_verdicts() {
+    let dir = scratch::scratch("wp5278-neutrality-verdicts");
+
+    // 1. Clean TU (no skipped `#include`s): tests proven absence, clean defs,
+    //    non-neutral defs, aliases, pastes, skipped `#define`s, and push_macro.
+    let clean_src = "\
+#define NEUTRAL_NUM 4096
+#define NEUTRAL_ATTR [[nodiscard]]
+#define NEUTRAL_EMPTY
+#define BAD_NS namespace hidden {
+#define BAD_RBRACE }
+#define TARGET_M 1
+#define ALIAS_TO_DEF TARGET_M
+#define ALIAS_TO_UNDEF SOME_OTHER_MACRO
+#define ALIAS_FN(x) SOME_OTHER_FN(x)
+#define PASTE_M(a, b) a##b
+#ifdef ALT
+#define SKIPPED_ONLY 1
+#define SKIPPED_AND_BAD 1
+#else
+#define SKIPPED_AND_BAD extern \"C\" {
+#endif
+#pragma push_macro(\"PUSHED_M\")
+#pragma pop_macro(\"PUSHED_M\")
+int ok = NEUTRAL_NUM;
+";
+    let flags = &[
+        "-std=c++17",
+        "-UALT",
+        "-DCMD_OK=123",
+        "-DCMD_BAD=extern \"C\" {",
+        "-DCMD_BAD_THEN_UNDEF=namespace z {",
+        "-UCMD_BAD_THEN_UNDEF",
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, flags, clean_src, PpRecordScope::Full, |u| {
+            // Proven absence -> HeadNeutral.
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "TOTALLY_ABSENT_MACRO"),
+                ExternalMacroNeutrality::HeadNeutral,
+                "{compat} proven absence must be HeadNeutral"
+            );
+            // Clean head-neutral `#define`s and `-D` -> HeadNeutral.
+            for name in ["NEUTRAL_NUM", "NEUTRAL_ATTR", "NEUTRAL_EMPTY", "CMD_OK"] {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, name),
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{compat} `{name}` must be HeadNeutral"
+                );
+            }
+            // Non-neutral in-TU `#define`s with exact file:line & reason.
+            match external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_NS") {
+                ExternalMacroNeutrality::NonNeutral(p) => {
+                    assert!(
+                        std::path::Path::new(&p.file)
+                            .extension()
+                            .is_some_and(|ext| ext.eq_ignore_ascii_case("cpp")),
+                        "{compat} BAD_NS file: {}",
+                        p.file
+                    );
+                    assert_eq!(p.line, 4, "{compat} BAD_NS line");
+                    assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                }
+                other => panic!("{compat} expected NonNeutral for BAD_NS, got {other:?}"),
+            }
+            match external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_RBRACE") {
+                ExternalMacroNeutrality::NonNeutral(p) => {
+                    assert_eq!(p.line, 5, "{compat} BAD_RBRACE line");
+                    assert_eq!(p.reason, NonNeutralMacroReason::UnbalancedBracesOrRuleB);
+                }
+                other => panic!("{compat} expected NonNeutral for BAD_RBRACE, got {other:?}"),
+            }
+            // Non-neutral `-D` (including one subsequently `-U`'d).
+            for cmd_bad in ["CMD_BAD", "CMD_BAD_THEN_UNDEF"] {
+                match external_macro_neutrality(u.ast, u.sm, u.pp, cmd_bad) {
+                    ExternalMacroNeutrality::NonNeutral(p) => {
+                        assert_eq!(p.file, "<command line>", "{compat} {cmd_bad} file");
+                        assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                    }
+                    other => panic!("{compat} expected NonNeutral for {cmd_bad}, got {other:?}"),
+                }
+            }
+            // Alias macros -> Unknown(MacroAlias).
+            for alias in ["ALIAS_TO_DEF", "ALIAS_TO_UNDEF", "ALIAS_FN"] {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, alias),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                    "{compat} `{alias}` must be Unknown(MacroAlias)"
+                );
+            }
+            // Token paste -> Unknown(TokenPaste).
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "PASTE_M"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
+            );
+            // Skipped `#define` only -> Unknown(SkippedDefine).
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "SKIPPED_ONLY"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+            // Skipped `#define` + live non-neutral `#define` -> NonNeutral wins!
+            match external_macro_neutrality(u.ast, u.sm, u.pp, "SKIPPED_AND_BAD") {
+                ExternalMacroNeutrality::NonNeutral(p) => {
+                    assert_eq!(p.line, 15);
+                    assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                }
+                other => panic!("{compat} expected NonNeutral for SKIPPED_AND_BAD, got {other:?}"),
+            }
+            // `push_macro`/`pop_macro` -> Unknown(PushPopMacro).
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "PUSHED_M"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro)
+            );
+        });
+    }
+
+    // 2. Never-entered header (both literal header-name and macro-form):
+    //    absent/neutral names return `Unknown(NeverEnteredHeader)`, while
+    //    proven `NonNeutral` still reports `NonNeutral`!
+    std::fs::write(dir.join("never_entered.h"), "#define HIDDEN_BAD namespace h {\n").unwrap();
+    let never_cases = [
+        (
+            "literal_skipped_include",
+            "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include \"never_entered.h\"\n#endif\nint x = OK_M;\n",
+        ),
+        (
+            "macro_form_skipped_include",
+            "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include NEVER_HDR_MACRO\n#endif\nint x = OK_M;\n",
+        ),
+    ];
+    for (label, src) in never_cases {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UALT"],
+                src,
+                PpRecordScope::Full,
+                |u| {
+                    assert_eq!(
+                        external_macro_neutrality(u.ast, u.sm, u.pp, "ABSENT_M"),
+                        ExternalMacroNeutrality::Unknown(
+                            UnknownNeutralityReason::NeverEnteredHeader
+                        ),
+                        "{label} {compat} absent name must be Unknown(NeverEnteredHeader)"
+                    );
+                    assert_eq!(
+                        external_macro_neutrality(u.ast, u.sm, u.pp, "OK_M"),
+                        ExternalMacroNeutrality::Unknown(
+                            UnknownNeutralityReason::NeverEnteredHeader
+                        ),
+                        "{label} {compat} locally neutral name must be Unknown(NeverEnteredHeader)"
+                    );
+                    match external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_M") {
+                        ExternalMacroNeutrality::NonNeutral(p) => {
+                            assert_eq!(p.line, 2);
+                            assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                        }
+                        other => {
+                            panic!("{label} {compat} BAD_M must still be NonNeutral, got {other:?}")
+                        }
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// WP-5278: Completeness & adversarial attacks on Part (1) assumed-name tracking
+/// and allowlist enforcement (alias macro, token paste, function-like scope
+/// macro, skipped-arm redefinition, `#undef`/redefine chain, header-order
+/// permutation, and active non-neutral `-D` even when allowlisted).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5278_a5_completeness_and_adversarial_attacks() {
+    let dir = scratch::scratch("wp5278-adversarial-completeness");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let discover = PlacementOptions::with_a5_discover_all();
+
+    // 1. Alias macros & `#undef`/redefine chains on open macros:
+    //    `DiscoverAll` MUST return `AssumedExternalMacros::Unknown` (NEVER a
+    //    partial set), and ANY allowlist (even listing every macro name!) MUST
+    //    REFUSE fail-closed.
+    let unknown_cases: &[(&str, &str, &[&str])] = &[
+        (
+            "alias_to_open_macro",
+            "#ifndef EXT_OPEN\n#define EXT_OPEN 1\n#endif\n#define ALIAS EXT_OPEN\nint x = ALIAS;\nnamespace legacy { int move(); int stay(); }\n",
+            &["EXT_OPEN", "ALIAS"],
+        ),
+        (
+            "open_macro_defined_as_alias",
+            "#ifndef OPEN_ALIAS\n#define OPEN_ALIAS SOME_OTHER\n#endif\nint SOME_OTHER = 1;\nint x = OPEN_ALIAS;\nnamespace legacy { int move(); int stay(); }\n",
+            &["OPEN_ALIAS", "SOME_OTHER"],
+        ),
+        (
+            "open_macro_undef_redefine_chain",
+            "#ifndef REDEF_M\n#define REDEF_M 1\n#endif\n#undef REDEF_M\n#define REDEF_M 2\nint x = REDEF_M;\nnamespace legacy { int move(); int stay(); }\n",
+            &["REDEF_M"],
+        ),
+    ];
+    for &(label, src, names) in unknown_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        let allow_all = PlacementOptions::with_a5_allowlist(names.iter().copied());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let at_stay = before(src, "int stay();");
+                assert!(u.at(at_stay).is_err(), "{label} {compat} A5-OFF must refuse");
+                let ev = u
+                    .at_opts(at_stay, &discover)
+                    .unwrap_or_else(|e| panic!("{label} {compat} discover: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Unknown,
+                    "{label} {compat} must return Unknown, never a partial set"
+                );
+                assert!(
+                    u.at_opts(at_stay, &allow_all).is_err(),
+                    "{label} {compat} allowlist must fail closed on Unknown"
+                );
+            });
+        }
+    }
+
+    // 2. Hard refusals (MUST REFUSE under Off, Allowlist, AND DiscoverAll!):
+    //    token paste, function-like scope macro, open macro called with scope
+    //    keyword arg, skipped non-neutral `#define` later redefined, and active
+    //    non-neutral `-D` even when allowlisted.
+    let refuse_cases: &[(&str, &str, &[&str], &[&str])] = &[
+        (
+            "open_token_paste",
+            "#ifndef PASTE_OPEN\n#define PASTE_OPEN(a, b) a##b\n#endif\nint xy = 1;\nint z = PASTE_OPEN(x, y);\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17"],
+            &["PASTE_OPEN"],
+        ),
+        (
+            "open_func_macro_scope_tokens",
+            "#ifndef OPEN_FN\n#define OPEN_FN(x) namespace x {\n#endif\nOPEN_FN(q)\nvoid g();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DOPEN_FN(x)="],
+            &["OPEN_FN"],
+        ),
+        (
+            "open_macro_scope_kw_arg",
+            "#ifdef OPEN_CALL\n#endif\nOPEN_CALL(extern \"C\")\nvoid g();\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DOPEN_CALL(x)="],
+            &["OPEN_CALL"],
+        ),
+        (
+            "skipped_non_neutral_then_redefined",
+            "#ifdef ALT\n#define SNEAKY namespace h {\n#else\n#define SNEAKY 1\n#endif\nint x = SNEAKY;\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+            &["ALT", "SNEAKY"],
+        ),
+        (
+            "active_non_neutral_cmdline_allowlisted",
+            "#ifndef ATTR\n#define ATTR\n#endif\nATTR\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-DATTR=inline"],
+            &["ATTR"],
+        ),
+        (
+            "active_non_neutral_namespace_cmdline_allowlisted",
+            "#ifndef ATTR\n#define ATTR\n#endif\nATTR\nnamespace legacy { int move(); int stay(); }\n#ifdef ATTR_CLOSE\n}\n#endif\n",
+            &["-std=c++17", "-DATTR=namespace q {", "-DATTR_CLOSE"],
+            &["ATTR", "ATTR_CLOSE"],
+        ),
+    ];
+    for &(label, src, flags, allow_names) in refuse_cases {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+        let allow = PlacementOptions::with_a5_allowlist(allow_names.iter().copied());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Full, |u| {
+                let at_stay = before(src, "int stay();");
+                assert!(u.at(at_stay).is_err(), "{label} {compat} A5-OFF must refuse");
+                assert!(
+                    u.at_opts(at_stay, &allow).is_err(),
+                    "{label} {compat} allowlist must refuse"
+                );
+                assert!(
+                    u.at_opts(at_stay, &discover).is_err(),
+                    "{label} {compat} discover must refuse"
+                );
+            });
+        }
+    }
+
+    // 3. Header-order permutation: both include orders discover the exact same
+    //    complete set, exact allowlist passes both, dropping any name refuses both.
+    std::fs::write(
+        dir.join("ord_a.h"),
+        "#ifndef ORD_A_H\n#define ORD_A_H\n#ifndef EXT_A\n#define EXT_A 10\n#endif\nint va = EXT_A;\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("ord_b.h"),
+        "#ifndef ORD_B_H\n#define ORD_B_H\n#ifndef EXT_B\n#define EXT_B 20\n#endif\nint vb = EXT_B;\n#endif\n",
+    )
+    .unwrap();
+    let expected_ab: BTreeSet<String> =
+        ["EXT_A".to_owned(), "EXT_B".to_owned()].into_iter().collect();
+    let allow_ab = PlacementOptions::with_a5_allowlist(["EXT_A", "EXT_B"]);
+    let allow_first = PlacementOptions::with_a5_allowlist(["EXT_A"]);
+    let allow_second = PlacementOptions::with_a5_allowlist(["EXT_B"]);
+    for (label, src) in [
+        (
+            "a_then_b",
+            "#include \"ord_a.h\"\n#include \"ord_b.h\"\nnamespace legacy { int move(); int stay(); }\n",
+        ),
+        (
+            "b_then_a",
+            "#include \"ord_b.h\"\n#include \"ord_a.h\"\nnamespace legacy { int move(); int stay(); }\n",
+        ),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &["-std=c++17"]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let at_stay = before(src, "int stay();");
+                let ev_disc = u.at_opts(at_stay, &discover).unwrap();
+                assert_eq!(
+                    ev_disc.assumed_external_macros,
+                    AssumedExternalMacros::Known(expected_ab.clone()),
+                    "{label} {compat} order-invariant assumed set"
+                );
+                assert_eq!(u.at_opts(at_stay, &allow_ab).unwrap(), ev_disc);
+                assert!(u.at_opts(at_stay, &allow_first).is_err());
+                assert!(u.at_opts(at_stay, &allow_second).is_err());
             });
         }
     }

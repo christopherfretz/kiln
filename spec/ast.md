@@ -3001,19 +3001,31 @@ pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptio
 (`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
 `A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
 `R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`) were
-relied upon (WP-5271, WP-5274, WP-5275). `placement_admissible_with_options`,
+relied upon (WP-5271, WP-5274, WP-5275) and `AssumedExternalMacros` recording
+the complete set of canonical external-macro names assumed head-neutral under
+A5 (WP-5278). `placement_admissible_with_options`,
 `placement_admissible_in_with_options`,
 `FrontEnd::placement_admissible_with_options`, and
-`FrontEnd::placement_admissible_in_with_options` accept a `PlacementOptions`
-struct whose `a5_external_defs_neutral` field (default `false`) opts into
-assumption A5 (WP-5274). `RequalSession` likewise accepts `PlacementOptions`
-via `with_placement_options`, `with_placements_options`,
+`FrontEnd::placement_admissible_in_with_options` accept `&PlacementOptions`
+whose `a5: A5ExternalMacroPolicy` field defaults to `A5ExternalMacroPolicy::Off`
+and supports per-name allowlists (`PlacementOptions::with_a5_allowlist`) and
+discovery mode (`PlacementOptions::with_a5_discover_all`) (WP-5274, WP-5278).
+`RequalSession` likewise accepts `PlacementOptions` via
+`with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
 `with_nested_split_segments_options`, and `with_split_directive_pair_options`
-(defaulting to `PlacementOptions::default()` with A5 OFF) and exposes the
-relied-upon assumptions through `RequalSession::placement_assumptions`,
-`RequalSession::split_cut_placement_assumptions`, and
-`RequalSession::directive_placement_assumptions` (WP-5275).
+(defaulting to `PlacementOptions::off()`) and exposes the relied-upon
+assumptions and assumed external-macro sets through
+`RequalSession::placement_assumptions`,
+`RequalSession::split_cut_placement_assumptions`,
+`RequalSession::directive_placement_assumptions`,
+`RequalSession::assumed_external_macros`,
+`RequalSession::split_cut_assumed_external_macros`, and
+`RequalSession::directive_assumed_external_macros` (WP-5275, WP-5278).
+`external_macro_neutrality`, `non_neutral_external_macros`,
+`FrontEnd::external_macro_neutrality`, and
+`FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
+query over a full preprocessing record (WP-5278).
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3124,8 +3136,9 @@ The position must satisfy each step in order.
      its own `#define`, and text this run did not read neither `#undef`s nor
      `pop_macro`s it. `#pragma once` is keyed by the file's canonical
      identity.
-   - **A5 (`A5-external-defs-neutral`, caller opt-in, OFF by default; WP-5274, WP-5275).**
-     When `PlacementOptions::a5_external_defs_neutral` is `true` and the unit
+   - **A5 (`A5-external-defs-neutral`, caller opt-in by name, OFF by default; WP-5274, WP-5275, WP-5278).**
+     Controlled by `PlacementOptions::a5: A5ExternalMacroPolicy` (`Off`,
+     `Allowlist(BTreeSet<String>)`, or `DiscoverAll`). When enabled and the unit
      has no unread skipped `#include` (`Opaque` or exceeded lexing budget),
      external (`-D` / platform) definitions in *other* configurations `C'` that
      this run did not read are assumed head-neutral for an *open* macro `n`
@@ -3136,9 +3149,49 @@ The position must satisfy each step in order.
      paste-free, and free of `push_macro`/`pop_macro` taint. Only definitions
      this run did not observe are assumed head-neutral under A5; any read
      in-TU or active `-D` definition containing unbalanced braces/brackets or a
-     scope/linkage/module keyword still refuses even with A5 enabled. Every
-     certified answer that relies on A5 records `A5-external-defs-neutral` in
-     `PlacementEvidence::assumptions` (and in `RequalSession::placement_assumptions`).
+     scope/linkage/module keyword still refuses even when the name is
+     allowlisted or under `DiscoverAll`.
+
+     **Per-answer assumed name set and completeness (WP-5278):** Every certified
+     answer records `AssumedExternalMacros` (`None`, `Known(BTreeSet<String>)`,
+     or `Unknown`) alongside `PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`,
+     naming the *complete* set of canonical external-macro names assumed neutral
+     for that answer's exact cuts, entered headers, macro arguments, paired
+     helpers, skipped headers, and directive sites. Completeness is the
+     soundness property: if an A5-waived hazard relies on a macro alias
+     (`#define ALIAS EXT_OPEN` or `#ifndef A / #define A B`), a token paste, or
+     an `#undef`/redefine chain on an open macro whose exact external-name set
+     cannot be closed locally, kiln returns `AssumedExternalMacros::Unknown`
+     under `DiscoverAll` rather than a partial set, and **refuses fail-closed**
+     under `Allowlist(_)`. Under `Allowlist(S)`, A5 waives a hazard only when
+     its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
+     reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
+     reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
+
+     **Per-command external-macro neutrality query (WP-5278):**
+     `external_macro_neutrality(ast, sm, pp, name)` (and
+     `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
+     across a compile command's full preprocessing record (`PpRecord::defs()`,
+     `undefs()`, `skipped_macros()`, `stack_events()`, `skipped_inclusions()`,
+     and `incs()`), returning:
+     - `ExternalMacroNeutrality::NonNeutral(NonNeutralMacroProvenance)` (always
+       taking precedence over `Unknown`) with `file`, 1-based `line`, `loc`,
+       and `NonNeutralMacroReason` when any live definition observed in the
+       command has a scope/linkage/module keyword, unbalanced braces/Rule-B
+       violation, unbalanced `()`/`[]`, non-inert `_Pragma`, `defined` in body,
+       or mixed object/function-like definitions;
+     - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
+       neutrality cannot be proven because of token pasting (`##`), a macro
+       alias, a skipped `#define` (`skipped_macros`, which carries no
+       replacement list), `push_macro`/`pop_macro`, a never-entered header
+       (skipped or failed `#include`), an opaque builtin, or an incomplete /
+       `Structure`-only / precompiled record;
+     - `ExternalMacroNeutrality::HeadNeutral` when every observed definition is
+       head-neutral (including proven absence when no skipped `#define` or
+       never-entered header could supply an unseen definition).
+     `non_neutral_external_macros(ast, sm, pp)` (and
+     `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
+     the command proven `NonNeutral` with its provenance.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
