@@ -1,6 +1,6 @@
 //@ std: c++20
-//@ args: -fkiln-written-ref-keys
 
+// The written-reference keys sweep enables the base-read audit for this unit.
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 template <bool, class A, class B> struct Pick { using type = A; };
 template <class A, class B> struct Pick<false, A, B> { using type = B; };
