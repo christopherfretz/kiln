@@ -1699,6 +1699,9 @@ impl Substituter<'_, '_, '_> {
         if let Some(r) = self.kept_parm_pack(e, d, loc) {
             return r;
         }
+        if let Some((template, args)) = self.sema.var_ref_args_to_substitute(e) {
+            return self.subst_resolved_var_template_id(e, template, args, loc, addr);
+        }
         if let Some(q) = self.sema.ast.exprs.decl_ref_extra(e).and_then(|x| x.qualifier)
             && self.in_dependent_specialization(d, loc)?
         {
@@ -1768,6 +1771,49 @@ impl Substituter<'_, '_, '_> {
                 let _ = self.sema.ast.templates.expr_begin.insert(sub_ule, b);
             }
             let _ = self.sema.ovl.template_id_refs.insert(r, sub_ule);
+        }
+        Ok(r)
+    }
+
+    fn subst_resolved_var_template_id(
+        &mut self,
+        e: ExprId,
+        template: DeclId,
+        args: ArgListId,
+        loc: Loc,
+        addr: bool,
+    ) -> SubstResult<ExprId> {
+        let extra = *self.sema.ast.exprs.decl_ref_extra(e).unwrap();
+        let nns = extra.qualifier.map(|q| self.written_qualifier(e, q, loc)).transpose()?;
+        let template = self.find_instantiated_decl(template, loc)?;
+        let begin = self.sema.ast.templates.expr_begin.get(e).copied().unwrap_or(loc);
+        let list = self.written_expr_scope_from(e, (loc, begin), |s| s.args(args, loc))?;
+        let args = self.sema.ast.types.args(list).to_vec();
+        let name = self.sema.template_name_for(template);
+        let place = self.sema.expr_row_performer(e);
+        let saved_addr = std::mem::replace(&mut self.sema.address_operand, addr);
+        let rebuilt =
+            self.sema.with_selection_place(place, |s| s.act_template_id(name, &args, loc, loc));
+        self.sema.address_operand = saved_addr;
+        let Ok(crate::templ::actions::TemplateIdRef::Value(r)) = rebuilt else {
+            return Err(SubstFail);
+        };
+        if let Some(q) = nns {
+            self.sema.set_template_id_qualifier(r, q);
+        }
+        if let Some(shadow) =
+            extra.found_decl.filter(|&d| self.sema.kind_of(d) == DeclKind::UsingShadow)
+        {
+            let shadow =
+                if self.sema.ast.decls.get(shadow).has(kiln_ast::decl::DeclFlags::DEPENDENT_CTX) {
+                    self.instantiated_shadow(shadow, template)
+                } else {
+                    Some(shadow)
+                };
+            if let Some(shadow) = shadow {
+                let naming = nns.and_then(|q| self.sema.nns_last_context(q));
+                self.sema.apply_var_template_shadow(r, shadow, naming);
+            }
         }
         Ok(r)
     }

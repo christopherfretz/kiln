@@ -1,0 +1,13 @@
+14:48-14:49  expr  'x' -> x@14:11 in=(anonymous)@14:63
+14:52-14:58  type  'member' -> (dependent) q=specifier:14:39 in=(anonymous)@14:63 dep-lookup=type-member
+14:52-14:58  type  'member' -> HasType::member@11:24 spec=outer()::(lambda)::operator()<HasType>@14:3 routes=member(HasType@11:8->HasType::member@11:24)
+14:27-14:29  template  'TT' -> TT@13:37 in=(anonymous)@14:63
+14:21-14:26  expr  'value' -> value@9:33 in=(anonymous)@14:63
+14:14-14:20  template  'Select' -> Select@10:24 in=(anonymous)@14:63
+14:77-14:84  type  'HasType' -> HasType@11:8 in=outer@13:46
+14:76-14:77  operator  '(' -> (dependent) close=14:86 in=outer@13:46 search=operator():per-instantiation(member,conversions)
+14:76-14:77  operator  '(' -> outer()::(lambda)::operator()<HasType>@14:3 found=outer()::(lambda)::operator()@14:3 spec=outer<Discard>@13:46 how=member routes=none search=operator():member+conversions
+17:20-17:27  template  'Discard' -> Discard@8:24 in=use@17:6
+17:14-17:19  expr  'outer' -> outer<Discard>@13:46 found=outer@13:46 in=use@17:6 adl-ns= routes=ord(::->outer@13:46)
+token-less  14:65  builtin-conversion -> (builtin) in=outer()::(lambda)::operator()@14:3 spec=outer()::(lambda)::operator()<HasType>@14:3 how=builtin
+token-less  14:65  builtin-conversion -> (builtin) in=outer()::(lambda)::operator()@14:3 spec=outer()::(lambda)::operator()@14:3 how=builtin
