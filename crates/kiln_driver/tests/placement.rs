@@ -10592,7 +10592,22 @@ namespace legacy { int move(); int stay(); }
         }
     }
 
-    // Soundness negatives (ALL MUST REFUSE!):
+    std::fs::write(
+        dir.join("skipped_eq_macro_arg_ns.h"),
+        "\
+#define ID(x) x
+#ifdef ALT
+ID(namespace) q {
+#else
+void f() {
+#endif
+  int v;
+}
+",
+    )
+    .unwrap();
+
+    // Soundness negatives (ALL MUST REFUSE under both A5 OFF and A5 ON!):
     let neg_cases: &[(&str, &str, &[&str])] = &[
         (
             "namespace_heads",
@@ -10634,6 +10649,41 @@ namespace legacy { int move(); int stay(); }
             "#define NS_KW namespace\n#ifdef ALT\nNS_KW x {\n#else\nNS_KW y {\n#endif\n  int v;\n}\nnamespace legacy { int move(); int stay(); }\n",
             &["-std=c++17", "-UALT"],
         ),
+        (
+            "macro_arg_namespace_head",
+            "#define ID(x) x\n#ifdef ALT\nID(namespace) q {\n#else\nvoid f() {\n#endif\n  int v;\n}\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        (
+            "macro_arg_struct_head",
+            "#define ID(x) x\n#ifdef ALT\nID(struct) S {\n#else\nvoid f() {\n#endif\n  int v;\n};\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        (
+            "macro_arg_transitive_namespace_head",
+            "#define ID(x) x\n#define KW namespace\n#ifdef ALT\nID(KW) q {\n#else\nvoid f() {\n#endif\n  int v;\n}\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        (
+            "macro_arg_transitive_struct_head",
+            "#define ID(x) x\n#define KW struct\n#ifdef ALT\nID(KW) S {\n#else\nvoid f() {\n#endif\n  int v;\n};\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        (
+            "skipped_header_macro_arg_namespace_head",
+            "#ifdef USE_SKIPPED_BAD_EQ\n#include \"skipped_eq_macro_arg_ns.h\"\n#endif\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UUSE_SKIPPED_BAD_EQ"],
+        ),
+        (
+            "nested_cond_namespace_head_in_equal_delta",
+            "#ifdef ALT\n#ifdef INNER\nnamespace q\n#endif\n{\n#else\nvoid f() {\n#endif\n  int v;\n}\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
+        (
+            "paste_hidden_struct_head",
+            "#define PASTE(a, b) a ## b\n#ifdef ALT\nPASTE(str, uct) S {\n#else\nvoid f() {\n#endif\n  int v;\n};\nnamespace legacy { int move(); int stay(); }\n",
+            &["-std=c++17", "-UALT"],
+        ),
     ];
     let a5_on = PlacementOptions { a5_external_defs_neutral: true };
     for &(label, src, flags) in neg_cases {
@@ -10644,8 +10694,13 @@ namespace legacy { int move(); int stay(); }
             with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Structure, |u| {
                 let at_stay = before(src, "int stay();");
                 assert!(
+                    u.at(at_stay).is_err(),
+                    "{label} {compat} A5 OFF must refuse, got {:?}",
+                    u.at(at_stay)
+                );
+                assert!(
                     u.at_opts(at_stay, a5_on).is_err(),
-                    "{label} {compat} must refuse, got {:?}",
+                    "{label} {compat} A5 ON must refuse, got {:?}",
                     u.at_opts(at_stay, a5_on)
                 );
             });

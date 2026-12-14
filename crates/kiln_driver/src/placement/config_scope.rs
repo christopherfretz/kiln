@@ -3104,6 +3104,11 @@ fn eval_skipped_file_local(
                                     p.between_tainted = true;
                                 }
                             }
+                            if frame.chain_arms.iter().any(|a| a.has_non_block_head_keyword)
+                                && let Some(outer) = stack.last_mut()
+                            {
+                                outer.arm_has_non_block_head_kw = true;
+                            }
                             if frame.chain_non_inert {
                                 let parent_pending = stack
                                     .last_mut()
@@ -3669,6 +3674,11 @@ fn eval_skipped_file_local(
                     }
                     if arg_scan.has_scope_keyword || arg_scan.bracket_unbalanced {
                         arg_scope_kw_or_bracket = true;
+                    }
+                    if (arg_scan.has_scope_keyword || arg_scan.has_non_block_head_kw)
+                        && let Some(frame) = stack.last_mut()
+                    {
+                        frame.arm_has_non_block_head_kw = true;
                     }
                     if arg_scan.stopped_early {
                         arg_stopped = true;
@@ -8532,6 +8542,13 @@ fn analyze_instance(
                                 }
                             }
                             if !frame.is_guard
+                                && frame.chain_arms.iter().any(|a| a.has_non_block_head_keyword)
+                                && let Some(outer) =
+                                    cond_stack.iter_mut().rev().find(|f| !f.is_guard)
+                            {
+                                outer.arm_has_non_block_head_kw = true;
+                            }
+                            if !frame.is_guard
                                 && let Some((w, cause)) = frame.non_inert_witness
                             {
                                 let a5_waivable = frame.non_inert_a5_witness.is_none()
@@ -9382,6 +9399,11 @@ fn analyze_instance(
                     if arg_scan.has_scope_keyword || arg_scan.bracket_unbalanced {
                         arg_scope_kw_or_bracket = true;
                     }
+                    if (arg_scan.has_scope_keyword || arg_scan.has_non_block_head_kw)
+                        && let Some(frame) = cond_stack.last_mut()
+                    {
+                        frame.arm_has_non_block_head_kw = true;
+                    }
                     if arg_scan.stopped_early {
                         arg_stopped = true;
                         break;
@@ -10091,6 +10113,7 @@ fn pasted_result_is_closed(
                 || psym == va_opt_sym
                 || psym == defined_sym
                 || is_scope_keyword(p_str)
+                || is_type_head_keyword(p_str)
                 || is_fixed_builtin_macro(p_str)
             {
                 return false;
@@ -10210,6 +10233,7 @@ struct GroupScanResult {
     piece_pp_mask: u64,
     all_pieces_end_pp_number: bool,
     has_scope_keyword: bool,
+    has_non_block_head_kw: bool,
     bracket_unbalanced: bool,
     stopped_early: bool,
 }
@@ -10241,6 +10265,7 @@ fn scan_macro_group(
     let mut piece_pp_mask = 0u64;
     let mut all_pieces_end_pp_number = true;
     let mut has_scope_keyword = false;
+    let mut has_non_block_head_kw = false;
     let mut bracket_unbalanced = false;
 
     let mut at_piece_start = true;
@@ -10293,6 +10318,7 @@ fn scan_macro_group(
                     piece_pp_mask: 0,
                     all_pieces_end_pp_number: false,
                     has_scope_keyword,
+                    has_non_block_head_kw,
                     bracket_unbalanced: true,
                     stopped_early: true,
                 };
@@ -10364,6 +10390,7 @@ fn scan_macro_group(
                             piece_pp_mask,
                             all_pieces_end_pp_number,
                             has_scope_keyword,
+                            has_non_block_head_kw,
                             bracket_unbalanced,
                             stopped_early: false,
                         };
@@ -10456,12 +10483,19 @@ fn scan_macro_group(
                 cur_piece_last_pp = false;
                 at_piece_start = false;
                 prev_was_rparen = false;
-                if is_scope_keyword(interner.as_str(sym)) {
+                let sym_str = interner.as_str(sym);
+                if is_scope_keyword(sym_str) {
                     has_scope_keyword = true;
+                }
+                if is_non_block_head_keyword(sym_str) {
+                    has_non_block_head_kw = true;
                 }
                 if let Some(ae) = table.entries.get(&sym) {
                     if ae.has_scope_keyword {
                         has_scope_keyword = true;
+                    }
+                    if ae.has_scope_keyword || ae.has_type_head_keyword {
+                        has_non_block_head_kw = true;
                     }
                     if ae.hot {
                         set_hot(ae.hot_cause.unwrap_or(HazardCause::Other), ae.hot_a5);
@@ -10537,6 +10571,7 @@ fn scan_macro_group(
         piece_pp_mask: 0,
         all_pieces_end_pp_number: false,
         has_scope_keyword,
+        has_non_block_head_kw,
         bracket_unbalanced: true,
         stopped_early: true,
     }
