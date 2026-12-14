@@ -764,6 +764,18 @@ struct DeducedDefaultAttempt {
     late_default: Vec<LateEdge>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ExtentEvaluation {
+    /// The extent takes constant-evaluation proof walks.
+    Walk,
+    /// A written part accounts for reads and substitutions, leaving
+    /// constant-evaluation walks to the enclosing holder.
+    ReadOnly,
+    /// A constexpr function body records its reads. Proof walks in the
+    /// body go to the enclosing holder, including speculative evaluations.
+    ConstexprBody,
+}
+
 /// An open entity extent (class specialization completion, member class
 /// completion, function specialization signature/explicit-specifier
 /// declaration, or variable specialization declaration; spec/ast.md
@@ -781,12 +793,7 @@ struct Extent {
     /// takes what the extent is charged and delegated as a tee, and not the
     /// extent's summary at its end.
     through: Option<KeyScopeId>,
-    /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
-    /// records what the body reads, not what its evaluations' walks deny.
-    body: bool,
-    /// A written part without a surrounding proof accounts for reads and
-    /// substitutions, leaving constant-evaluation walks to its read scope.
-    walk: bool,
+    evaluation: ExtentEvaluation,
     /// Whether the extent was charged since the body of the innermost
     /// lambda it holds began ([`Sema::hold_lambda_body`], WP-5089): unlike
     /// `missed`, set by every charge, so a body's own miss is known
@@ -6554,8 +6561,7 @@ impl Sema<'_, '_> {
             charged: false,
             serial,
             through: None,
-            body: false,
-            walk: true,
+            evaluation: ExtentEvaluation::Walk,
             pending: Vec::new(),
             late: Vec::new(),
         });
@@ -7049,10 +7055,11 @@ impl Sema<'_, '_> {
         let extent = (cover_extent && self.inst.stack.is_empty()).then(|| {
             let walk = pattern || self.in_template() || self.holder_walks();
             let extent = self.begin_member_extent(self.ast.tu, true);
-            if extent.is_active()
+            if !walk
+                && extent.is_active()
                 && let Some(e) = self.key_scopes.extents.last_mut()
             {
-                e.walk = walk;
+                e.evaluation = ExtentEvaluation::ReadOnly;
             }
             extent
         });
@@ -7062,7 +7069,11 @@ impl Sema<'_, '_> {
     fn holder_walks(&self) -> bool {
         match self.extent_holder() {
             ExtentHolder::None => false,
-            ExtentHolder::Extent => self.key_scopes.extents.last().is_some_and(|e| e.walk),
+            ExtentHolder::Extent => self
+                .key_scopes
+                .extents
+                .last()
+                .is_some_and(|e| e.evaluation != ExtentEvaluation::ReadOnly),
             _ => true,
         }
     }
@@ -7156,12 +7167,11 @@ impl Sema<'_, '_> {
     /// §18.14.11, WP-5078), as [`Self::begin_var_init_reads`] does for a
     /// variable's initializer: a default argument, a default member
     /// initializer, an enumerator's value, an exception specification or
-    /// a tag head's attributes wherever it is written, and the body
-    /// (ctor-initializers included) of a templated function. Its non-dependent parts are resolved once,
-    /// here, for every specialization, so the part's own bit
-    /// ([`Self::end_part_reads`]) stands for them. `templated` is whether
-    /// the function whose body this is is a templated entity; the body of
-    /// any other function is no part a template proof reuses.
+    /// a tag head's attributes wherever they are written, or a function
+    /// body and its ctor-initializers. A templated function's non-dependent
+    /// reads are resolved once for every specialization, so the part's bit
+    /// ([`Self::end_part_reads`]) stands for them. `templated` identifies
+    /// a body whose function is a templated entity.
     pub fn begin_part_reads(&mut self, part: PartRead, templated: bool) -> Option<VarInitReads> {
         let body_extent = part == PartRead::Body
             && self.key_scopes.body_extents.last().is_some_and(Option::is_some);
@@ -9067,7 +9077,7 @@ impl Sema<'_, '_> {
             if me.active
                 && let Some(ext) = self.key_scopes.extents.last_mut()
             {
-                ext.body = true;
+                ext.evaluation = ExtentEvaluation::ConstexprBody;
             }
             me
         });
@@ -9089,7 +9099,10 @@ impl Sema<'_, '_> {
     }
 
     fn with_eval_extents_hidden(&mut self, hide_read_only: bool, walk: impl FnOnce(&mut Self)) {
-        let hides = |e: &Extent| e.body || (hide_read_only && !e.walk);
+        let hides = |e: &Extent| {
+            e.evaluation == ExtentEvaluation::ConstexprBody
+                || (hide_read_only && e.evaluation == ExtentEvaluation::ReadOnly)
+        };
         let exts = &self.key_scopes.extents;
         if !exts.last().is_some_and(hides) || self.extent_holder() != ExtentHolder::Extent {
             walk(self);
@@ -9787,9 +9800,13 @@ impl Sema<'_, '_> {
         // actual calls are checked by the evaluation's body walk.
         // Keep a miss known at the call, but leave a missing callee
         // key to that walk, which can prove the concrete body.
+        let in_constexpr_body = self
+            .key_scopes
+            .extents
+            .last()
+            .is_some_and(|e| e.evaluation == ExtentEvaluation::ConstexprBody);
         if self.has_dependent_constexpr_definition(function)
-            && ((!self.key_scopes.extents.last().is_some_and(|extent| extent.body)
-                && !self.body_returns_integral_class_argument(function))
+            && ((!in_constexpr_body && !self.body_returns_integral_class_argument(function))
                 || self.body_missed(function))
         {
             self.reach_part(OnDemandPart::Body, function);
