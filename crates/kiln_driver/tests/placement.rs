@@ -11363,3 +11363,86 @@ fn wp5270_leading_line_splice_boundaries() {
         }
     }
 }
+
+/// WP-5270: Preprocessing directives keep their raw `PpRecord` start location
+/// across leading Phase-2 line splices (`\<NL>#endif`, `\<NL>#else`,
+/// `\<NL>#elif`, `\<NL>#define`), so an offset at `#` after a leading line
+/// splice stays refused as `InsideDirective` and cannot bypass preceding-branch
+/// liveness in skipped conditional arms.
+#[test]
+fn wp5270_spliced_directive_hash_refused() {
+    let dir = scratch::scratch("wp5270-spliced-directives");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let spliced_ifdef_endif = "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#endif\n}\n";
+    let spliced_if0_endif = "namespace ns {\nint a;\n#if 0\nint dead;\n\\\n#endif\nint b;\n}\n";
+    let spliced_else_endif = concat!(
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n",
+        "#else\nvoid h();\n\\\n#endif\nvoid k();\n}\n",
+    );
+    let spliced_else =
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#else\nvoid h();\n#endif\n}\n";
+    let spliced_elif =
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#elif 1\nvoid h();\n#endif\n}\n";
+    let spliced_define = "namespace ns {\nvoid f();\n\\\n#define M 1\n}\n";
+
+    let skipped_cases: &[(&str, &str, &[&str], usize, usize)] = &[
+        ("spliced_ifdef_endif", spliced_ifdef_endif, &["-UALT"], 46, 48),
+        ("spliced_if0_endif", spliced_if0_endif, &[], 38, 40),
+        ("spliced_else_endif", spliced_else_endif, &["-DALT"], 62, 64),
+        ("spliced_else", spliced_else, &["-UALT"], 46, 48),
+        ("spliced_elif", spliced_elif, &["-UALT"], 46, 48),
+    ];
+
+    for &(label, src, flags, bs, hash) in skipped_cases {
+        assert_eq!(src.as_bytes()[bs], b'\\', "{label} bs");
+        assert_eq!(src.as_bytes()[hash], b'#', "{label} hash");
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+    }
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), spliced_define, &[]);
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for &(label, src, flags, bs, hash) in skipped_cases {
+                with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                    let ns = u.ns("ns");
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    assert_eq!(u.at(bs), Err(R::SkippedGroup), "{ctx} at backslash");
+                    assert_eq!(u.at_in(bs, ns), Err(R::SkippedGroup), "{ctx} at backslash outer");
+                    for bad in [bs + 1, hash] {
+                        assert_eq!(u.at(bad), Err(R::InsideDirective), "{ctx} @{bad}");
+                        assert_eq!(u.at_in(bad, ns), Err(R::InsideDirective), "{ctx} @{bad} outer");
+                    }
+                });
+            }
+
+            with_front_end(dir.as_ref(), compat, &[], spliced_define, scope, |u| {
+                let ns = u.ns("ns");
+                let bs = before(spliced_define, "\\\n#define");
+                let hash = before(spliced_define, "#define");
+                let ctx = format!("spliced_define {compat} {scope:?}");
+                assert_opening_end_admitted(
+                    &u,
+                    bs,
+                    ns,
+                    &[ns],
+                    Some("f"),
+                    Some(DeclKind::Function),
+                    &ctx,
+                );
+                for bad in [bs + 1, hash] {
+                    assert_eq!(u.at(bad), Err(R::InsideDirective), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::InsideDirective), "{ctx} @{bad} outer");
+                }
+            });
+        }
+    }
+}

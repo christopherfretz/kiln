@@ -852,7 +852,7 @@ fn check_gap(
         {
             lexer.set_in_directive(true);
             directive_name = true;
-            directive = Some(tok_lo);
+            directive = Some(token.span.lo);
         } else if !unknown
             && !(token.kind == TokKind::Punct(Punct::Semi) && (at <= tok_lo || at >= token.span.hi))
             && is_live(sm, pp, base, tok_lo)

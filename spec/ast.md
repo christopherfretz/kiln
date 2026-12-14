@@ -3055,13 +3055,15 @@ The position must satisfy each step in order.
    use the invocation range, and the namespace's own header belongs
    to its parent opening. Leading Phase-2 line splices (`\<NL>`,
    `\<CR><NL>`, or `??/<NL>` with trigraphs, with optional horizontal
-   whitespace before the line terminator) directly preceding a member's
-   first token, macro invocation, closing brace, or directive `#` belong
-   to the preceding gap rather than the token itself, so both the byte
-   before the leading splice and the first physical byte of the token
-   after the splice are admissible boundary positions, while a line
-   splice inside a token or declaration remains `NotMemberBoundary`
-   (WP-5270).
+   whitespace before the line terminator) directly preceding a
+   non-directive token—a member's first token, macro invocation, or
+   closing brace—belong to the preceding gap rather than the token
+   itself, so both the byte before the leading splice and the first
+   physical byte of the token after the splice are admissible boundary
+   positions, while a line splice inside a token or declaration remains
+   `NotMemberBoundary` and a preprocessing directive keeps its raw
+   `PpRecord` start location (so a spliced directive's `#` stays
+   `InsideDirective`, preserving conditional liveness; WP-5270).
 6. Lex the gap from the preceding member's end to the next member's
    start, or to the opening's boundaries. A position in a comment, at a
    line comment's newline, or at EOF immediately after a line comment
