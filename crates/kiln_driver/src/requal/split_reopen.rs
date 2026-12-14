@@ -220,11 +220,7 @@ pub(super) fn validate_reopen_chain(
     }
 
     let groups = group_by_brace(&chain).ok_or_else(|| refuse(Some(inner), R::UnsupportedForm))?;
-    let macro_proof = if chain.iter().any(|d| has_macro_structural_token(*d)) {
-        validate_macro_chain_purity(session, opts, &chain, &groups, (b, next_side), seg_idx)?
-    } else {
-        MacroChainProof::empty(groups.len())
-    };
+    let macro_proof = reopen_macro_proof(session, opts, &chain, &groups, (b, next_side), seg_idx)?;
 
     let root_decl = chain[0].decl;
     let root_sym = match next_side {
@@ -294,6 +290,42 @@ pub(super) fn validate_reopen_chain(
 
     let close_braces = out_groups.len();
     Ok(SplitReopenChain { boundary: b, side: next_side, close_braces, groups: out_groups })
+}
+
+fn reopen_macro_proof(
+    session: &RequalSession<'_, '_>,
+    opts: LexOptions,
+    chain: &[NamespaceDef],
+    groups: &[Vec<NamespaceDef>],
+    cut: (Loc, SplitSide),
+    seg_idx: Option<usize>,
+) -> Result<MacroChainProof, SplitSegmentRefusal> {
+    let has_macro_tokens = chain.iter().any(|d| has_macro_structural_token(*d));
+    if !has_macro_tokens && !chain.iter().any(|def| def.not_spelled) {
+        return Ok(MacroChainProof::empty(groups.len()));
+    }
+    let proof = if has_macro_tokens {
+        validate_macro_chain_purity(session, opts, chain, groups, cut, seg_idx)
+    } else {
+        Ok(MacroChainProof::empty(groups.len()))
+    };
+    if has_macro_tokens && proof.is_ok() {
+        return proof;
+    }
+    let ast = session.ast;
+    if chain.iter().all(|def| {
+        !def.has_attrs
+            && def.inline_kw.is_none()
+            && kept_attrs(ast, def.decl).is_empty()
+            && ast.decls.namespace(ast.primary_context(def.decl)).is_some_and(|ns| !ns.is_inline())
+    }) {
+        // These components can be spelled from their declarations. The
+        // original invocations stay in place, including macros delivering no tokens.
+        let mut proof = MacroChainProof::empty(groups.len());
+        proof.attr_counts.extend(chain.iter().map(|def| (def.decl, 0)));
+        return Ok(proof);
+    }
+    proof
 }
 
 #[allow(clippy::too_many_arguments, reason = "threaded validation context")]
