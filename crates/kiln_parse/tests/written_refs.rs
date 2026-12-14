@@ -41135,50 +41135,61 @@ static_assert(!cqranked::value && cqpromoted::value && cqnarrow::value);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for (label, own) in [
-                ("alias:A2<E9>", 1),
-                ("alias:A12<E9>", 0),
-                ("alias:A16<E10>", 1),
-                ("alias:A17<E9>", 1),
-                ("alias:A8<E9>", 1),
-                ("alias:A8To<E9>", 1),
-                ("alias:A8From<E10>", 1),
-                ("alias:P1<E9>", 1),
-                ("alias:P1u<E9>", 1),
-                ("alias:QRanked<E9>", 1),
-                ("alias:QPromoted<E9>", 1),
-                ("alias:QNarrow<E9>", 1),
-            ] {
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&(Some(own), true, false)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
-            for label in [
-                "alias:A2<CE9>",
-                "alias:A12<CE9>",
-                "alias:A16<CE10>",
-                "alias:A17<CE9>",
-                "alias:A8<CE9>",
-                "alias:A8To<CE9>",
-                "alias:A8From<CE10>",
-                "alias:P1<CE9>",
-                "alias:P1u<CE9>",
-                "alias:Q2<E9>",
-                "alias:Q4<E9>",
-                "alias:QFixed<E9>",
-                "alias:QRanked<CE9>",
-                "alias:QPromoted<CE9>",
-                "alias:QNarrow<CleanChar>",
-            ] {
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&(Some(0), false, true)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
+            assert_enum_fact_key_closures(&accounts, size, compat, &dump);
         }
+    }
+}
+
+/// WP-5111: distinguish direct representation reads, delegation and
+/// convertibility checks that only name an enum.
+fn assert_enum_fact_key_closures(
+    accounts: &std::collections::BTreeMap<String, (Option<u16>, bool, bool)>,
+    size: &str,
+    compat: u32,
+    dump: &str,
+) {
+    for (label, own) in [
+        ("alias:A2<E9>", 1),
+        ("alias:A12<E9>", 0),
+        ("alias:A16<E10>", 1),
+        ("alias:A17<E9>", 1),
+        ("alias:A8<E9>", 1),
+        ("alias:A8To<E9>", 1),
+        ("alias:A8From<E10>", 1),
+        ("alias:P1<E9>", 1),
+        ("alias:P1u<E9>", 1),
+        ("alias:QRanked<E9>", 1),
+        ("alias:QPromoted<E9>", 1),
+        ("alias:QNarrow<E9>", 1),
+    ] {
+        assert_eq!(
+            accounts.get(label),
+            Some(&(Some(own), true, false)),
+            "{label} sizeof({size}) compat {compat}:\n{dump}"
+        );
+    }
+    for label in [
+        "alias:A2<CE9>",
+        "alias:A12<CE9>",
+        "alias:A16<CE10>",
+        "alias:A17<CE9>",
+        "alias:A8<CE9>",
+        "alias:A8To<CE9>",
+        "alias:A8From<CE10>",
+        "alias:P1<CE9>",
+        "alias:P1u<CE9>",
+        "alias:Q2<E9>",
+        "alias:Q4<E9>",
+        "alias:QFixed<E9>",
+        "alias:QRanked<CE9>",
+        "alias:QPromoted<CE9>",
+        "alias:QNarrow<CleanChar>",
+    ] {
+        assert_eq!(
+            accounts.get(label),
+            Some(&(Some(0), false, true)),
+            "{label} sizeof({size}) compat {compat}:\n{dump}"
+        );
     }
 }
 
