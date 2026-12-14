@@ -4923,6 +4923,15 @@ in other namespaces (or non-`extern` block-scope local variables) do not
 refuse the session and are decided per row.
 
 The name of a root opening is the one identifier token of its own component.
+Rule H also certifies a macro-delivered name of a nested root (WP-5253).
+Each delivery must name a `Moved` root opening and pass the rescan check
+above ([cpp.rescan]). For that delivery, any macro-delivered `namespace`,
+`inline`, name, or opening brace of an enclosing lexical opening must come
+from the same outermost invocation as the root name. This includes earlier
+components of a nested-namespace-definition. File-written enclosing tokens
+are permitted. An independently expanded enclosing opening refuses with
+`InsideMacroInvocation` and identifies its declaration.
+
 A close/reopen at a boundary closes and reopens the brace groups from the
 group of the root opening down to the innermost opening that contains the
 boundary. A component above the root that shares the root opening's brace
