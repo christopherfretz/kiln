@@ -1454,13 +1454,17 @@ impl Sema<'_, '_> {
                 let xs = s.ast.types.args(l).to_vec();
                 let mut out = Vec::with_capacity(xs.len());
                 for x in xs {
-                    let res = s.check_template_arg(c, depth, p, x, at, prior).ok();
+                    let res = s
+                        .check_template_arg(c, depth, p, x, at, prior)
+                        .ok()
+                        .map(|checked| checked.arg);
                     s.discard_resolved_nttp_exprs(&[x]);
                     out.push(res?);
                 }
                 Some(TemplateArg::pack(s.ast.types.arg_list(&out)))
             } else {
-                let res = s.check_template_arg(c, depth, p, a, at, prior).ok();
+                let res =
+                    s.check_template_arg(c, depth, p, a, at, prior).ok().map(|checked| checked.arg);
                 s.discard_resolved_nttp_exprs(&[a]);
                 res
             }
