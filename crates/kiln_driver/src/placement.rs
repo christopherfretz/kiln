@@ -141,6 +141,36 @@ fn placement_admissible_in_with_base(
     offset: u32,
     outer: DeclId,
 ) -> Result<(Placement, Loc), PlacementReason> {
+    let (placement, base, at, gap_lo) = placement_admissible_lexical(ast, sm, pp, file, offset)?;
+    let outer_first = outer_first_decl(ast, sm, base, at, placement.opening, outer)?;
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    config_scope::check_config_scope_with_exemptions(
+        ast,
+        sm,
+        pp,
+        index,
+        placement.opening,
+        gap_lo,
+        base,
+        at,
+        outer_first,
+        &[],
+    )
+    .map_err(|(reason, _)| reason)?;
+    Ok((placement, base))
+}
+
+/// Steps 1–6 of [`placement_admissible`] (everything preceding step 7
+/// configuration-scope verification), returning `(placement, base, at, gap_lo)`.
+pub(crate) fn placement_admissible_lexical(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<(Placement, Loc, Loc, Loc), PlacementReason> {
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
@@ -207,9 +237,39 @@ fn placement_admissible_in_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    let outer_first = outer_first_decl(ast, sm, base, at, opening, outer)?;
-    config_scope::check_config_scope(ast, sm, pp, index, opening, gap.lo, base, at, outer_first)?;
-    Ok((Placement { opening, prev, next }, base))
+    Ok((Placement { opening, prev, next }, base, at, gap.lo))
+}
+
+/// Step 7 of [`placement_admissible`], allowing callers (such as in-place split
+/// cut validation) to pass `(opener_loc, opener_name, closer_name)` tuples for
+/// paired macro openers proved by `validate_reopen_chain`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_placement_config_scope_exempt(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    opening: DeclId,
+    gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    exempt_pairs: &[(Loc, &str, &str)],
+) -> Result<(), PlacementReason> {
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    config_scope::check_config_scope_with_exemptions(
+        ast,
+        sm,
+        pp,
+        index,
+        opening,
+        gap_lo,
+        base,
+        at,
+        None,
+        exempt_pairs,
+    )
+    .map_err(|(reason, _)| reason)
 }
 
 /// Validates `outer` and returns the `DeclId` of its outermost shared

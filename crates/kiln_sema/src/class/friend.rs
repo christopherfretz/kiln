@@ -2909,16 +2909,17 @@ impl Sema<'_, '_> {
         // `CheckFunctionTemplateSpecialization` at the definition):
         // when no template matches it is an error now, and the
         // friend is dropped (`friend void A::f<0>(int);`).
-        let matched = if self.friend_spec_dependent(d, ty, &sid.args) {
+        let written = self.ast.types.arg_list(&sid.args);
+        let deferred_args = self.by_address_fn_args(&templates, written, loc);
+        let matched = if deferred_args.is_some() || self.friend_spec_dependent(d, ty, &sid.args) {
             None
         } else {
-            let explicit = Some(self.ast.types.arg_list(&sid.args));
             // Its `constexpr` agreement ([dcl.constexpr]/1) is checked
             // when the class is instantiated, as the friend declares
             // the specialization only then ([temp.inst]/4: GCC and
             // clang accept `friend constexpr void f<>(int);` in a
             // template never instantiated, WP-3846).
-            Some(self.match_function_spec_in(&templates, explicit, name, ty, false, loc)?)
+            Some(self.match_function_spec_in(&templates, Some(written), name, ty, false, loc)?)
         };
         if self.reject_friend_spec_def(d, loc) {
             self.discard_resolved_nttp_exprs(&sid.args);
@@ -2932,6 +2933,9 @@ impl Sema<'_, '_> {
         // Its row (spec/ast.md §23): the written arguments and the
         // templates found, matched per specialization.
         let (mut row, spec_locs) = self.friend_form_of(FriendFormKind::Specialization, ds, d, name);
+        if let Some(args) = deferred_args {
+            row.args = Some(args);
+        }
         row.found = self.ast.lists.push(&templates);
         row.entity = match (matched, templates.as_slice()) {
             (Some(m), _) => Some(self.ast.first(m.template)),

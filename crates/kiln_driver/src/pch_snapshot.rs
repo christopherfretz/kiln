@@ -476,10 +476,15 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
 /// (`stat`-only) even in producer-searched directories and on the same
 /// search list.
-/// Version 331 (WP-5217) adds prior prefix main files (`prefix_main_files`)
+/// Version 331 (WP-5249) gives written-reference entries an ADL reach
+/// in the keys-enabled pattern metadata.
+/// Version 332 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
+/// (`spec/ast.md` §18.18).
+/// Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
 /// and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
 /// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
-pub(crate) const FORMAT_VERSION: u32 = 331;
+pub(crate) const FORMAT_VERSION: u32 = 333;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

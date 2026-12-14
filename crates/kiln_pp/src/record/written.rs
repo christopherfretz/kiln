@@ -104,6 +104,24 @@ record_methods! {
         self.written(sm, span)
     }
 
+    /// Identifies one already lexed file token as a macro argument or a
+    /// replacement-list token, including a token that is never delivered.
+    /// The caller supplies the full span of the file token.
+    ///
+    /// `Ok(None)` denotes plain file text or an operator or parameter of
+    /// a replacement list. `Err` denotes missing or unusable evidence.
+    ///
+    /// # Errors
+    /// The record is incomplete, the token does not have a usable span,
+    /// or its argument was collected across an unsupported directive.
+    pub fn written_macro_token(
+        &self,
+        sm: &SourceManager,
+        token: Span,
+    ) -> Result<Option<Written>, NoWritten> {
+        self.written_macro_token_inner(sm, token)
+    }
+
     /// The source bytes `[lo, hi)` of body tokens `first..=last` (inclusive)
     /// in macro definition `def`'s replacement list, with
     /// `place = Place::Body { def, toks: (first, last) }` (spec/pp.md
@@ -129,6 +147,47 @@ record_methods! {
 }
 
 impl PpRecord {
+    fn written_macro_token_inner(
+        &self,
+        sm: &SourceManager,
+        token: Span,
+    ) -> Result<Option<Written>, NoWritten> {
+        use super::fates::{DIR, OPERATOR, TOP, body_classes};
+        let Span { lo, hi } = token;
+        let gaps = RecordFlags::TRUNCATED.0 | RecordFlags::LOC_SPACE_EXHAUSTED.0;
+        if !self.is_full()
+            || self.flags.get().0 & gaps != 0
+            || !lo.is_file()
+            || !hi.is_file()
+            || lo >= hi
+        {
+            return Err(NoWritten::Unknown);
+        }
+        let ix = self.fate_index(sm);
+        if let Some(d) = ix.def_at(lo) {
+            let def = DefIx::from_index(d as usize);
+            let body = &self.def(def).def;
+            let off = lo.to_raw() - body.def_start.to_raw();
+            let Ok(i) = body.rel.binary_search_by_key(&off, |&(start, _)| start) else {
+                return Ok(None);
+            };
+            if body_classes(body, self.va_opt)[i] & OPERATOR != 0 {
+                return Ok(None);
+            }
+            if body.body[i].tok.span != token {
+                return Err(NoWritten::Unknown);
+            }
+            let i = u32::try_from(i).map_err(|_| NoWritten::Unknown)?;
+            return self.body_tokens_inner(sm, def, i, i).map(Some).ok_or(NoWritten::NotAFile);
+        }
+        let Some((e, a)) = ix.collector(lo, TOP).or_else(|| ix.collector(lo, DIR)) else {
+            return Ok(None);
+        };
+        let exp = ExpIx(e);
+        self.check_exp(exp)?;
+        self.written_file(sm, lo, hi, Some((exp, a))).map(Some)
+    }
+
     fn body_tokens_inner(
         &self,
         sm: &SourceManager,

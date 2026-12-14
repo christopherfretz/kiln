@@ -1139,7 +1139,7 @@ impl Sema<'_, '_> {
                                         bad = Some(i);
                                         return;
                                     };
-                                    v.push(a);
+                                    v.push(a.for_deduction(s, ft, loc));
                                     wi += 1;
                                 }
                                 let l = s.ast.types.arg_list(&v);
@@ -1158,7 +1158,7 @@ impl Sema<'_, '_> {
                                         bad = Some(i);
                                         return;
                                     };
-                                    v.push(a);
+                                    v.push(a.for_deduction(s, ft, loc));
                                 }
                                 let l = s.ast.types.arg_list(&v);
                                 d.args[i] = TemplateArg::pack(l);
@@ -1170,6 +1170,7 @@ impl Sema<'_, '_> {
                                 bad = Some(i);
                                 return;
                             };
+                            let a = a.for_deduction(s, ft, loc);
                             d.args[i] = match a.view() {
                                 ArgView::Type(q) => TemplateArg::ty(s.written_bare(q)),
                                 _ => a,
@@ -2024,7 +2025,7 @@ impl Sema<'_, '_> {
         stat_step!("signature");
         // §6.1 step 4: the specialization, its signature substituted.
         let canonical = self.ast.types.canonical_args(sugared);
-        let conv = ConvertedArgs { sugared, canonical };
+        let conv = ConvertedArgs { sugared, canonical, by_address: false };
         // Whether this deduction forms the specialization (its own
         // held-back warnings then stored with it, `get_function_spec_signature`).
         let spec_cached = self.has_live_function_spec(ft, canonical);

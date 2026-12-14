@@ -37,6 +37,8 @@ mod search;
 mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
+#[path = "written_refs_template_id.rs"]
+mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
@@ -52,6 +54,11 @@ pub use search::{
 };
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
+};
+pub use template_id::{
+    AssumedTemplateLookup, TID_FLAGS_MASK, TID_FOLLOWED_BY_LPAREN, TID_IN_TEMPLATE_ARG,
+    TID_OPERATOR_NAME, TID_QUALIFIED, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+    TemplateIdRecognitionBasis, TemplateIdRecognitionId,
 };
 
 /// The id of a table entry (index + 1).
@@ -361,12 +368,85 @@ pub const REF_DEPENDENT_CALL: u8 = 8;
 /// noexcept-specifier or declarator type), or its position is not known to
 /// be unmangled (fail closed; spec/ast.md §18.12.8). Dumped `held`.
 pub const REF_CALL_HELD: u8 = 16;
+/// [`WrittenRef::extra_flags`]: the reach of argument-dependent lookup on a
+/// dependent pattern entry, encoded by [`WrittenRef::adl_reach`].
+pub const REF_ADL_REACH_MASK: u8 = 0b0110_0000;
+const ADL_REACH_SHIFT: u32 = 5;
 /// All valid bits of [`WrittenRef::extra_flags`].
 pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT
     | REF_PACK_INDEX_QUALIFIER
     | REF_DEPENDENT_TYPE_MEMBER
     | REF_DEPENDENT_CALL
-    | REF_CALL_HELD;
+    | REF_CALL_HELD
+    | REF_ADL_REACH_MASK;
+
+/// How argument-dependent lookup can reach associated namespaces for a
+/// dependent callee or operator (spec/ast.md §18.12.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum AdlReach {
+    /// No ADL, either because the name is not called, the written syntax or
+    /// ordinary lookup suppresses ADL, or the call has no written arguments.
+    None = 1,
+    /// The associated namespace set does not change per specialization.
+    /// A nondependent class type can be incomplete at the definition and
+    /// still give fixed reach.
+    Fixed = 2,
+    /// The fail-closed result for a type-dependent written argument or an
+    /// argument pack expansion, including one that can expand to zero
+    /// arguments. It can over-report when the argument form contributes no
+    /// associated namespace, as with a braced-init-list with a type-dependent
+    /// initializer or `pack(sizeof(Args)...)`.
+    Dependent = 3,
+}
+
+impl AdlReach {
+    const fn decode(flags: u8) -> Option<Self> {
+        match (flags & REF_ADL_REACH_MASK) >> ADL_REACH_SHIFT {
+            1 => Some(Self::None),
+            2 => Some(Self::Fixed),
+            3 => Some(Self::Dependent),
+            _ => None,
+        }
+    }
+
+    /// Checks the ADL reach encoding against the surrounding entry for the
+    /// PCH and module image readers.
+    pub const fn valid_entry(role: RefRole, flags: u8, extra_flags: u8, has_entity: bool) -> bool {
+        if let Some(reach) = Self::decode(extra_flags) {
+            flags & REF_DEPENDENT != 0
+                && !has_entity
+                && (matches!(role, RefRole::Operator)
+                    || match reach {
+                        Self::None => {
+                            matches!(role, RefRole::Expr) || extra_flags & REF_DEPENDENT_CALL != 0
+                        }
+                        Self::Fixed | Self::Dependent => {
+                            matches!(role, RefRole::Expr) && extra_flags & REF_DEPENDENT_CALL != 0
+                        }
+                    })
+        } else {
+            true
+        }
+    }
+}
+
+mod pattern_extra_flags {
+    use kiln_snap::{Reader, SnapError, Writer};
+
+    #[allow(clippy::trivially_copy_pass_by_ref, reason = "the field codec signature")]
+    pub fn put(flags: &u8, w: &mut Writer) {
+        w.u8(*flags);
+    }
+
+    pub fn get(r: &mut Reader<'_>) -> Result<u8, SnapError> {
+        let flags = r.u8()?;
+        if flags & !super::REF_EXTRA_MASK != 0 {
+            return Err(r.invalid::<u8>("unknown written-reference extra flags"));
+        }
+        Ok(flags)
+    }
+}
 
 /// A lookup deferred until instantiation of a written template pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -987,8 +1067,8 @@ impl FoundSet<'_> {
         self.flags == 0
     }
 
-    /// True when argument-dependent lookup adds to the set at
-    /// instantiation.
+    /// The definition lookup admits argument-dependent lookup. For a
+    /// written call's associated namespace reach, see [`WrittenRef::adl_reach`].
     pub fn adl(&self) -> bool {
         self.flags & FOUND_ADL != 0
     }
@@ -1060,8 +1140,9 @@ pub struct WrittenRef {
     pub flags: u8,
     /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`],
     /// [`REF_DEPENDENT_TYPE_MEMBER`], [`REF_DEPENDENT_CALL`],
-    /// [`REF_CALL_HELD`]; spec/ast.md §§18.4, 18.9.1, 18.12.8).
+    /// [`REF_CALL_HELD`], [`REF_ADL_REACH_MASK`]; spec/ast.md §§18.4, 18.9.1, 18.12.8).
     /// Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
+    #[snap(with = "pattern_extra_flags")]
     pub extra_flags: u8,
     /// How lookup found the name (§18.7.2).
     pub how: RefLookup,
@@ -1168,6 +1249,13 @@ impl WrittenRef {
         } else {
             Some(self.extra_flags & REF_CALL_HELD != 0)
         }
+    }
+
+    /// The reach of argument-dependent lookup recorded on this dependent
+    /// pattern entry. `None` is an unrecorded value (including keys-off);
+    /// `Some(AdlReach::None)` records that ADL has no reach.
+    pub const fn adl_reach(&self) -> Option<AdlReach> {
+        AdlReach::decode(self.extra_flags)
     }
 
     /// The `how` the entry's other fields imply (spec/ast.md §18.7.5):
@@ -1697,6 +1785,9 @@ pub struct WrittenRefs {
     /// The substitution keys and their rows (§18.14): empty, and never
     /// allocated, unless `-fkiln-written-ref-keys` is on.
     subst: SubstTable,
+    /// Per-written template-id recognition records (§18.18): empty, and never
+    /// allocated, unless `-fkiln-written-ref-keys` is on.
+    template_ids: template_id::TemplateIdTable,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -1773,6 +1864,10 @@ pub struct WrittenRefs {
     /// when they were collected: collected on the first use by a split
     /// projection's directive check (WP-5136). Never carried.
     udir_rows: std::sync::OnceLock<(usize, Vec<WrittenRefId>)>,
+    /// The `NamespaceAlias` entries in table order, with the table's length
+    /// when they were collected: collected on the first use by a split
+    /// projection's alias check. Never carried.
+    ns_alias_rows: std::sync::OnceLock<(usize, Vec<WrittenRefId>)>,
     /// Source evidence for namespace views. Never carried.
     pub(crate) ns_layout: Option<Box<NsLayout>>,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
@@ -3919,6 +4014,24 @@ impl WrittenRefs {
         }
     }
 
+    /// The `NamespaceAlias` entries, in table order. Collected by one pass on
+    /// first use and shared by later calls; collected again, uncached, when
+    /// the table has grown since.
+    pub(crate) fn namespace_alias_rows(&self) -> std::borrow::Cow<'_, [WrittenRefId]> {
+        let collect = || {
+            self.iter()
+                .filter(|(_, r)| r.role == RefRole::NamespaceAlias)
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        let (len, rows) = self.ns_alias_rows.get_or_init(|| (self.len(), collect()));
+        if *len == self.len() {
+            std::borrow::Cow::Borrowed(rows)
+        } else {
+            std::borrow::Cow::Owned(collect())
+        }
+    }
+
     /// The redeclaration, specialization, explicit-instantiation directive, or
     /// `Friend` declaration written at `id`. For an explicit instantiation,
     /// this names the directive's own written declaration or redeclaration
@@ -4513,7 +4626,10 @@ impl WrittenRefs {
         r.found = found;
         r.flags = flags;
         if flags & REF_DEPENDENT == 0 || entity.is_some() {
-            r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD);
+            r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER
+                | REF_DEPENDENT_CALL
+                | REF_CALL_HELD
+                | REF_ADL_REACH_MASK);
         }
         if flags & REF_DEPENDENT == 0 {
             self.drop_found(id);
@@ -4534,7 +4650,8 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
-        r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD);
+        r.extra_flags &=
+            !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD | REF_ADL_REACH_MASK);
         // A callee recorded before its arguments, resolved at the
         // definition: no longer dependent, so no found set (§18.12).
         self.drop_found(id);
@@ -4586,7 +4703,7 @@ impl WrittenRefs {
     /// mangled holds the call (`held`, fail closed; spec/ast.md §18.12.8,
     /// WP-5114). The first record stands: a node rebuilt later is the same
     /// call.
-    pub fn note_dependent_call(&mut self, id: WrittenRefId, held: bool) {
+    pub fn note_dependent_call(&mut self, id: WrittenRefId, held: bool, reach: Option<AdlReach>) {
         let Some(r) = self.entries.get_mut(id.index()) else { return };
         if r.flags & REF_DEPENDENT == 0
             || r.entity.is_some()
@@ -4597,6 +4714,21 @@ impl WrittenRefs {
         r.extra_flags |= REF_DEPENDENT_CALL;
         if held {
             r.extra_flags |= REF_CALL_HELD;
+        }
+        if let Some(reach) = reach {
+            self.note_adl_reach(id, reach);
+        }
+    }
+
+    /// Records ADL reach for a dependent pattern name or operator, when
+    /// substitution keys are enabled.
+    pub fn note_adl_reach(&mut self, id: WrittenRefId, reach: AdlReach) {
+        if self.subst_keys_on() {
+            let r = &mut self.entries[id.index()];
+            let flags = (r.extra_flags & !REF_ADL_REACH_MASK) | ((reach as u8) << ADL_REACH_SHIFT);
+            if AdlReach::valid_entry(r.role, r.flags, flags, r.entity.is_some()) {
+                r.extra_flags = flags;
+            }
         }
     }
 
@@ -6530,6 +6662,7 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m, tl_truncated);
+        self.truncate_template_ids(m, self.entries.len());
         if self.declared_max_owner > m.decls {
             let mut max_owner = 0;
             self.declared.retain(|id, d| {
@@ -6652,6 +6785,7 @@ impl WrittenRefs {
                 }
             }
         }
+        self.claim_template_ids(entries.start..entry_end, decls, d);
         let tl_end = token_less.end.min(self.token_less.len());
         for i in token_less.start..tl_end {
             let r = self.token_less[i];
