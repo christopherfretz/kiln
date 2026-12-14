@@ -4100,9 +4100,16 @@ Admission reports the first failed check in this order.
 10. Refuse an overlapping redeclaration, unqualified friend, block-scope
     declaration, or unqualified explicit specialization or instantiation.
     For friends, use the recorded entity binding or the selected
-    template-id's primary. This includes written friends in uninstantiated
-    class templates and in out-of-line class definitions. An ordinary
-    friend must belong to the receiving namespace after the edit.
+    template-id's primary. An ordinary friend must belong to the receiving
+    namespace after the edit. A directly written unqualified friend that
+    declares a function or function template in a namespace-scope primary
+    class template before the paste does not conflict if no specialization
+    in its family was implicitly instantiated, explicitly instantiated, or
+    explicitly specialized in the observed translation unit. Such a friend
+    is introduced at instantiation ([temp.friend]/1).
+    Keep the conflict when specialization evidence is indeterminate, and
+    continue to check written friends after the paste and friends in
+    out-of-line class definitions.
     An unqualified friend template-id can also conflict in a descendant
     namespace when it names the brought primary. A direct declaration of
     that primary visible in a closer namespace hides the forwarder.

@@ -1330,6 +1330,44 @@ fn driver_forwarder_reports_the_written_retained_friend() {
 }
 
 #[test]
+fn driver_forwarder_checks_pre_paste_pattern_friends_at_instantiation() {
+    use kiln_driver::ForwarderReason::Conflict;
+    for (moved, friend, name) in [
+        ("int f(int) { return 1; }", "friend int f(int);", "f"),
+        ("int f(int);", "friend int f(int) { return 2; }", "f"),
+        ("template<class U> int t(U) { return 1; }", "template<class U> friend int t(U);", "t"),
+    ] {
+        let header = format!("namespace legacy {{ template<class T> struct C {{ {friend} }}; }}");
+        for (use_class, instantiate) in [
+            ("", false),
+            ("using A = legacy::C<int>; A *p;", false),
+            ("legacy::C<int> use_class;", true),
+            ("using A = legacy::C<int>; A use_class;", true),
+            ("template<class U, int = sizeof(U)> struct D {}; D<legacy::C<int>> d;", true),
+            ("template struct legacy::C<int>;", true),
+        ] {
+            let source = format!(
+                "#include \"lookup.h\"\nnamespace legacy {{ {moved} }}\n\
+                 namespace legacy {{ /*paste*/ }}\n{use_class}"
+            );
+            for compat in ["19", "22"] {
+                let sources = Sources::new(&header, &source);
+                sources.check(compat, |fe| {
+                    let preview = driver_split_forwarder(fe, &source, name);
+                    if instantiate {
+                        assert!(matches!(preview, Err(Conflict { .. })), "{preview:?}\n{header}");
+                    } else {
+                        assert!(preview.is_ok(), "{preview:?}\n{header}");
+                    }
+                });
+                let error = instantiate.then_some("cannot befriend target of using declaration");
+                replay_split_forwarder(&sources, compat, &source, name, error);
+            }
+        }
+    }
+}
+
+#[test]
 fn driver_forwarder_preserves_unrelated_friend_bindings() {
     let first = "int f(int) { return 1; }";
     let primary = "template<class T> int t(T) { return 1; }";

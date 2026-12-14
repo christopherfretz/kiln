@@ -12,6 +12,7 @@ use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{
     NamespaceLookupAt, NsRef, NsViewError, SplitRedeclarations, SyntheticUsing,
 };
+use kiln_ast::templates::SpecKind;
 use kiln_pp::{IncOutcome, RecordFlags};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
@@ -571,17 +572,61 @@ impl Admission<'_, '_, '_> {
             {
                 continue;
             }
-            if let FriendTarget::Decl(decl) = ast.decls.friend_target(friend)
-                && ast.decls.get(decl).loc() == node.loc()
-                && ast.decls.lexical_ctx(decl) == ast.decls.lexical_ctx(friend)
-                && let Some(existing) = conflicting.iter_mut().find(|d| **d == decl)
-            {
-                *existing = friend;
-            } else {
-                conflicting.push(friend);
+            if let FriendTarget::Decl(decl) = ast.decls.friend_target(friend) {
+                let written = ast.template_info(decl).and_then(|info| info.pattern).unwrap_or(decl);
+                if ast.decls.get(written).loc() == node.loc()
+                    && ast.decls.lexical_ctx(written) == ast.decls.lexical_ctx(friend)
+                {
+                    if binding.rule == FriendBindingRule::InnermostNamespace
+                        && self.uninstantiated_pattern_friend_before_paste(friend)
+                    {
+                        conflicting.retain(|&d| d != decl && d != written);
+                        continue;
+                    }
+                    if let Some(existing) = conflicting.iter_mut().find(|d| **d == decl) {
+                        *existing = friend;
+                        continue;
+                    }
+                }
             }
+            conflicting.push(friend);
         }
         Ok(())
+    }
+
+    fn uninstantiated_pattern_friend_before_paste(&self, friend: DeclId) -> bool {
+        let ast = self.session.ast;
+        let Some(class) = ast.decls.lexical_ctx(friend) else { return false };
+        let Some(template) = ast.described_template(class) else { return false };
+        let Some(owner) = ast.decls.lexical_ctx(class) else { return false };
+        if ast.decls.get(template).kind() != DeclKind::ClassTemplate
+            || ast.decls.get(owner).kind() != DeclKind::Namespace
+        {
+            return false;
+        }
+        let loc = ast.decls.get(friend).loc();
+        if !loc.is_valid()
+            || loc.is_macro()
+            || !self
+                .lookup
+                .edit_site(loc, friend)
+                .is_ok_and(|site| tu_cmp(self.session.sm, site, self.at) == Ordering::Less)
+        {
+            return false;
+        }
+        // [temp.friend]/1: the pattern introduces its friend at instantiation.
+        // Keep the conflict if any member of the class family was instantiated
+        // or if its specialization record does not prove it was only named.
+        let template = ast.first(template);
+        ast.templates.specs_of(template).iter().all(|&spec| {
+            ast.spec_info(spec).is_some_and(|(_, info)| {
+                info.kind == SpecKind::Undeclared
+                    && info.from == template
+                    && !info.point_of_instantiation.is_valid()
+                    && !ast.decls.get(spec).has(DeclFlags::INVALID)
+                    && ast.definition(spec).is_none()
+            })
+        })
     }
 
     fn friend_keeps_closer_primary(
