@@ -2851,6 +2851,29 @@ impl SourceManager {
         Loc(f.start() + offset)
     }
 
+    /// Maps a file offset to its entered range when that range is unique.
+    /// A file without an inclusion range uses its own buffer range.
+    pub fn unique_file_loc(&self, file: FileId, offset: u32) -> Option<Loc> {
+        if file.index() >= self.file_count() {
+            return None;
+        }
+        let f = self.file(file);
+        if !f.is_loaded() || offset > f.len() {
+            return None;
+        }
+        let mut inclusion = None;
+        for i in 0..self.ranges.len() {
+            let range = self.ranges.get(i).expect("allocated source range");
+            if range.file == file
+                && range.start != f.start()
+                && inclusion.replace(range.start).is_some()
+            {
+                return None;
+            }
+        }
+        Some(Loc(inclusion.unwrap_or_else(|| f.start()) + offset))
+    }
+
     /// The span of the whole buffer, `[offset 0, end-of-file)`.
     /// Returns [`Span::INVALID`] for an identify-only entry.
     pub fn file_span(&self, file: FileId) -> Span {

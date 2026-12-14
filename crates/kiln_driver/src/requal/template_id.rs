@@ -99,6 +99,8 @@ pub enum TemplateIdParseRefusal {
     /// is missing or incomplete, or the projected namespace view cannot answer
     /// lookup at this site.
     NoEvidence,
+    /// A synthetic using-declaration failed admission.
+    Forwarder,
     /// The queried site does not correspond to a recorded written template-id.
     NotTemplateId,
     /// The template-id was parsed only via error recovery in the original unit.
@@ -162,6 +164,7 @@ pub fn template_id_parse_admissible(
     observer: impl Into<TemplateIdObserver>,
 ) -> Result<(), TemplateIdParseRefusal> {
     use TemplateIdParseRefusal as R;
+    session.require_forwarder_admission().map_err(map_requal_error)?;
     let site = site.into();
     let observer = observer.into();
     let refs = &session.ast.written_refs;
@@ -1096,6 +1099,7 @@ fn check_redirected_openings(
 
 fn map_requal_error(reason: RequalReason) -> TemplateIdParseRefusal {
     match reason {
+        RequalReason::Forwarder => TemplateIdParseRefusal::Forwarder,
         RequalReason::InsideMacroInvocation | RequalReason::QualifierIsMacro(_) => {
             TemplateIdParseRefusal::MacroSite
         }

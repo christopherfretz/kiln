@@ -788,7 +788,9 @@ impl Sema<'_, '_> {
         };
         if let Some(k) = alias_key {
             self.key_scope_defer_parent(k, parent);
-            self.link_member_alias_class(tmpl);
+            if !shadow_cached_alias {
+                self.link_member_alias_class(tmpl);
+            }
             if let Some(c) = conv_spelling {
                 self.key_scope_set_spelling(
                     k,

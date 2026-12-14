@@ -795,10 +795,14 @@ impl Sema<'_, '_> {
             self.inst.concepts.counters.atom_hits += 1;
             recs.extend(r.iter().cloned());
             let ok = *ok;
-            if let (Some(roots), Some(atom)) = (roots.as_mut(), keyed_atom) {
+            let replayed_atom = if let (Some(roots), Some(atom)) = (roots.as_mut(), keyed_atom) {
                 roots.push(atom.root);
                 self.replay_keyed_atom(&atom);
-            }
+                Some(atom)
+            } else {
+                None
+            };
+            self.read_atom_memo_bit(k, replayed_atom.as_deref());
             if alias_rows && let Some(facts) = self.written_memos.atom.get(k).cloned() {
                 self.replay_alias_written_memo(&facts, entity);
             }
@@ -818,6 +822,7 @@ impl Sema<'_, '_> {
         let window = key.as_ref().and_then(|_| self.sess_unit_begin_frameless());
         let memo = alias_rows && key.is_some() && self.begin_alias_written_memo(entity);
         let mark = (roots.is_some() && key.is_some()).then(|| self.key_scope_mark()).flatten();
+        let account = key.as_ref().and_then(|_| self.begin_memo_account(entity));
         let mut root = RootSlot::FAILED;
         let ok = self.sat_atom_uncached(
             entity,
@@ -826,6 +831,10 @@ impl Sema<'_, '_> {
             &mut mine,
             roots.is_some().then_some(&mut root),
         );
+        let (direct_charged, waits) = self.end_memo_account(account);
+        if direct_charged {
+            self.charge_var_init_reads_for_memo();
+        }
         if let Some(roots) = roots.as_mut() {
             roots.push(root);
         }
@@ -840,20 +849,65 @@ impl Sema<'_, '_> {
             && self.errors_so_far() == errors
             && (ok || !mine.is_empty())
         {
-            if let Some(facts) = facts {
-                self.written_memos.atom.insert(k.clone(), facts);
-            }
-            if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
-                self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
-            }
-            if self.inst.concepts.atom_cache.insert(k, (ok, mine.clone())).is_none() {
-                // A fill in a quiet window keeps no written facts for a
-                // later hit to copy (spec/ast.md §18.19).
-                self.ast.written_refs.note_quiet_fill();
-            }
+            self.record_sat_atom_memo(k, ok, &mine, facts, mark, root, direct_charged, waits);
         }
         recs.extend(mine);
         ok
+    }
+
+    /// Persists the written-reference memo taint / late-wait bit, keyed-atom
+    /// replay entry, and `atom_cache` entry for a freshly evaluated atomic
+    /// constraint `k` (WP-5094).
+    #[allow(clippy::too_many_arguments, reason = "internal cache-commit helper for sat_atom")]
+    fn record_sat_atom_memo(
+        &mut self,
+        k: AtomKey,
+        ok: bool,
+        mine: &[SatRecord],
+        facts: Option<std::sync::Arc<[crate::written_memos::WrittenMemoFact]>>,
+        mark: Option<crate::written_keys::KeyScopeMark>,
+        root: RootSlot,
+        direct_charged: bool,
+        mut waits: Option<crate::written_keys::LateEdge>,
+    ) {
+        if let Some(facts) = facts {
+            self.written_memos.atom.insert(k.clone(), facts);
+        }
+        let mut charged = direct_charged;
+        if let Some(m) = mark {
+            let (deleg_charged, deleg_wait) = self.atom_delegations_account_since(m);
+            if deleg_charged {
+                charged = true;
+                waits = None;
+            } else if !charged && let Some(dw) = deleg_wait {
+                waits = self.merge_late_edges(waits, dw);
+            }
+            if let Some(atom) = self.keyed_atom_since(m, root, direct_charged) {
+                self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
+            }
+        }
+        if charged {
+            let _ = self.templ.atom_memo_miss.insert(k.clone());
+            if !self.templ.atom_memo_late.is_empty() {
+                let _ = self.templ.atom_memo_late.remove(&k);
+            }
+        } else if !self.templ.atom_memo_miss.contains(&k) {
+            match waits {
+                Some(edge) => {
+                    let _ = self.templ.atom_memo_late.insert(k.clone(), edge);
+                }
+                None => {
+                    if !self.templ.atom_memo_late.is_empty() {
+                        let _ = self.templ.atom_memo_late.remove(&k);
+                    }
+                }
+            }
+        }
+        if self.inst.concepts.atom_cache.insert(k, (ok, mine.to_vec())).is_none() {
+            // A fill in a quiet window keeps no written facts for a
+            // later hit to copy (spec/ast.md §18.19).
+            self.ast.written_refs.note_quiet_fill();
+        }
     }
 
     /// What a trailing requires-clause of `entity` may name besides

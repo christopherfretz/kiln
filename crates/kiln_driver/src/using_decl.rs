@@ -12,7 +12,7 @@ use kiln_lex::TokKind;
 use kiln_pp::{IncOutcome, RecordFlags};
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
-use kiln_source::{FileId, Loc};
+use kiln_source::{FileId, Loc, SourceManager};
 use std::cmp::Ordering;
 use std::iter;
 
@@ -107,17 +107,7 @@ pub fn using_decl_admissible(
     }
     for symbol in iter::once(fe.interner.intern("using")).chain(path.iter().copied()).chain([name])
     {
-        if let Some(loc) = fe.pp.poisoned_at(symbol) {
-            let expansion = fe.sm.expansion_loc(loc);
-            if fe.sm.offset_of(expansion).is_none() || tu_cmp(fe.sm, loc, at) != Ordering::Greater {
-                return Err(R::PoisonedSpelling(symbol, loc));
-            }
-        }
-        match ast.macro_state_at(symbol, at) {
-            Some(MacroState::Undefined) => {}
-            Some(MacroState::Defined(_)) => return Err(R::MacroSpelling(symbol)),
-            None => return Err(R::UnknownMacroState(symbol)),
-        }
+        check_macro_spelling(ast, fe.sm, symbol, at, fe.pp.poisoned_at(symbol))?;
     }
     let name = DeclName::ident(name);
     let lookup =
@@ -132,7 +122,10 @@ pub fn using_decl_admissible(
         return Err(R::TargetBinding);
     }
     let destination = ast.primary_context(placement.opening);
-    if in_std(ast, destination, fe.interner.get("std")) {
+    if in_std(destination, ast.tu, fe.interner.get("std"), |scope| {
+        let decl = ast.decls.get(scope);
+        Some((decl.ctx()?, decl.name().as_ident()))
+    }) {
         // Language facilities also look up named library types in std.
         return Err(R::UnsupportedObserver);
     }
@@ -213,13 +206,36 @@ fn implicit_lookup_name(name: &str) -> bool {
     )
 }
 
-fn in_std(ast: &Ast, mut scope: DeclId, std: Option<Symbol>) -> bool {
+pub(crate) fn check_macro_spelling(
+    ast: &Ast,
+    sm: &SourceManager,
+    symbol: Symbol,
+    at: Loc,
+    poison: Option<Loc>,
+) -> Result<(), UsingDeclReason> {
+    if let Some(loc) = poison
+        && (sm.offset_of(sm.expansion_loc(loc)).is_none()
+            || tu_cmp(sm, loc, at) != Ordering::Greater)
+    {
+        return Err(UsingDeclReason::PoisonedSpelling(symbol, loc));
+    }
+    match ast.macro_state_at(symbol, at) {
+        Some(MacroState::Undefined) => Ok(()),
+        Some(MacroState::Defined(_)) => Err(UsingDeclReason::MacroSpelling(symbol)),
+        None => Err(UsingDeclReason::UnknownMacroState(symbol)),
+    }
+}
+
+pub(crate) fn in_std<N: Copy + Eq>(
+    mut scope: N,
+    root: N,
+    std: Option<Symbol>,
+    parent_and_name: impl Fn(N) -> Option<(N, Option<Symbol>)>,
+) -> bool {
     let Some(std) = std else { return false };
-    while scope != ast.tu {
-        let decl = ast.decls.get(scope);
-        let Some(parent) = decl.ctx() else { return false };
-        if parent == ast.tu && decl.name().as_ident() == Some(std) {
-            return true;
+    while let Some((parent, name)) = parent_and_name(scope) {
+        if parent == root {
+            return name == Some(std);
         }
         scope = parent;
     }
