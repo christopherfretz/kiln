@@ -4007,6 +4007,143 @@ can make the introduced declaration visible to the implicit lookup. The
 certificate returns the paste placement, the found declaration and the
 earlier matching tokens checked, all using observer-local IDs and locations.
 
+##### Synthetic using-declarations in exact namespace lookup (WP-5279)
+
+`NamespaceLookupAt::with_synthetic_usings` overlays statements of the form
+`using ::path::name;` on a positional view. An exact counterfactual can also
+provide them through `NsCounterfactual::synthetic`. Each statement identifies
+a uniquely mapped file offset and its namespace in the edited program. At a
+split boundary between two namespaces, its scope selects the ending or
+starting segment. The path consists of namespaces and has at least one
+component. The terminal name is an identifier, operator-function-id or
+literal-operator-id.
+
+Rooted qualified lookup at the insertion point freezes the set of functions
+and function templates the statement brings in ([namespace.udecl]/1,
+[basic.scope.pdecl]/4). Earlier installed statements participate when visible.
+Among statements at the same point and on the same side of a split, an
+inserted using-directive precedes a synthetic using-declaration, and
+synthetic using-declarations follow their order in the supplied slice.
+`synthetic_brought(index)` returns the frozen declarations. Later overloads
+are excluded and later lookups can return a visible redeclaration of a
+brought entity. An unresolved site, qualifier or function set gives
+`InvalidSynthetic(index)`.
+
+For ordinary lookup and `LookupKind::All`, the declarations join the lookup
+contribution of their namespace, including its enclosing inline namespace
+set when the search visits it. This supplies the same name to unqualified,
+qualified, directive-nominated, operator, ADL, and template-name lookup.
+The direct namespace search for a matching `operator!=` during equality
+rewriting reads the same contribution without searching inline children or
+using-directives. Tag, type, namespace and nested-name-specifier lookups
+receive no contribution.
+
+A lookup at a site sees a statement once its insertion has been passed in
+translation-unit order. A token starting at the insertion offset sees the
+statement, except that a site in the segment ending at an offset cannot see
+a statement in the segment starting there. The enclosing declaration
+determines the site's side for inserted directives and forwarders, including
+views without any forwarders. `lookup_at_end` sees all installed statements.
+Declaration-ordered lookups meeting a contributing statement give
+`Forwarder(index)`. The non-positional `lookup_in_namespace` also
+gives `Forwarder(index)` when an installed statement brings the searched
+name, regardless of its receiving namespace.
+
+For hiding, a forwarded function uses the namespace that received the
+statement. A direct route and a forwarded route to the same entity give
+one entry, and their coexistence in a classification with a tag of the name
+gives `Forwarder(index)`. `PositionedLookup::forwarded` identifies entries
+reached solely through the overlay by their visible declaration and
+forwarder index. Their `NsLookupEntry` has identical `decl` and `found`
+fields. The entry lists from `adl_lookup` and `direct_namespace_lookup`
+report the declarations alone.
+
+The overlay belongs to the exact view. Installing it invalidates the
+view's lookup memos and the exact edit front. Its insertion positions
+participate in the exact edit front. A view with forwarders uses exact
+source order for the unchanged-prefix proof because a forwarder has no
+declaration order in the AST. The overlay adds no declarations, written
+references or AST lookup entries. The caller certifies the placement and
+the C++ validity of the inserted statements.
+
+##### Restoring forwarders in qualifier-edit sessions (WP-5280)
+
+`kiln_driver::forwarder_admissible(&session, &statement)` certifies a
+`SyntheticUsing` for the edited program. Each brought function must already
+belong to the original own set of the receiving namespace at the insertion
+point, including its inline namespaces. In a split, the retained part and
+its destination share the same original namespace. An import of a new
+function into the receiving scope gives `NonRestoring`. A newly created
+receiving namespace without an original counterpart gives `RenameForwarder`.
+This restriction protects implicit and dependent lookup that the unit has
+no written reference for.
+
+Admission reports the first failed check in this order.
+
+1. Require a complete textual C++ observer with delivered tokens, written
+   references and preprocessing evidence. Exclude module input and scopes
+   inside `std`.
+2. Certify a namespace-member boundary using `placement_admissible` and
+   verify that the receiving scope selects the stated side of a split.
+3. Check the rooted spelling and the macro and poison state of its tokens.
+4. Resolve the qualifier through namespaces, excluding aliases and classes.
+5. Look up the terminal name at the insertion. An absent name gives
+   `NamesNothing`, and an ambiguous result refuses admission.
+6. Require that every entry be a function or function template.
+7. Recover any real using-declaration steps with `Ast::using_terminal`.
+   A lookup that relies on another forwarder refuses admission.
+8. Refuse functions that already belong to the edited receiving namespace
+   or its inline namespace set.
+9. Require the restoring own-set proof. A function found in the nominated
+   namespace through a using-directive or unnamed namespace fails this
+   check.
+10. Refuse an overlapping redeclaration, unqualified friend, block-scope
+    declaration, or unqualified explicit specialization or instantiation.
+    For friends, use the recorded entity binding or the selected
+    template-id's primary. This includes written friends in uninstantiated
+    class templates and in out-of-line class definitions. An ordinary
+    friend must belong to the receiving namespace after the edit.
+    An unqualified friend template-id can also conflict in a descendant
+    namespace when it names the brought primary. A direct declaration of
+    that primary visible in a closer namespace hides the forwarder.
+    Report the written friend declaration as the conflict. The first
+    conflict in translation-unit order is reported. A placement
+    that inserts an unrelated same-name function in the destination also
+    refuses admission.
+11. Refuse a redeclaration that adds a function or template default
+    argument after the paste. Supported native compilers disagree on
+    whether a using-declaration carries such a default.
+12. Exclude real same-name using-declarations in the destination's inline
+    set and installed forwarders in that scope with a different brought
+    set. A duplicate with the same brought set is admissible.
+13. Exclude new using-directive routes into the destination from outside
+    the openings of its original namespace.
+
+The preview records the certified boundary, the frozen function
+declarations in translation-unit order, and the real using-declaration
+steps for each function. `RequalSession::with_forwarders` consumes the
+session, checks the statements in slice order against the view with the
+earlier statements installed, and reports the index of the first refusal.
+`forwarders()` returns the installed statements and their previews.
+`RequalSession::new` admits `NsCounterfactual::synthetic` when it first
+builds the edited view. A refusal gives `RequalReason::Forwarder` in the
+session's spelling queries.
+
+The session records an exclusively forwarded candidate by its entity and
+forwarder index. Calls and uses compare it as a direct reference to the
+entity. Declarator-ids, explicit specializations and instantiations, and
+friend declarator-ids omit it from their after-edit found sets. A real
+using-declarator that would name a forwarded candidate gives
+`QualifierUnstable`. A forwarder preserves the function's projected
+owner. A split nominee with a forwarder is nonempty, and independence
+checks account for the forwarder's placement and qualified lookup.
+
+Installation keeps the original view and source-only caches. It clears
+signature, retained-use and macro-landing results derived from the edited
+view. The exact lookup also invalidates its lookup and conflict results.
+These proofs use the edited overlay without allocating declarations or
+modifying lookup entries in the original unit.
+
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 
 `kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original

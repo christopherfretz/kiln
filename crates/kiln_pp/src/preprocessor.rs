@@ -1069,6 +1069,11 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
         self.poisoned.get(&name).map(|span| span.lo)
     }
 
+    /// Active poison pragmas by identifier and first operand location.
+    pub fn poisoned_identifiers(&self) -> impl Iterator<Item = (Symbol, Loc)> + '_ {
+        self.poisoned.iter().map(|(&name, span)| (name, span.lo))
+    }
+
     /// The source manager.
     pub fn source_manager(&self) -> &'a SourceManager {
         self.sm

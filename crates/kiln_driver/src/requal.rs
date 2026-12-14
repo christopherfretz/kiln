@@ -43,6 +43,7 @@ use crate::placement::{
 
 mod adl_call;
 mod default_args;
+mod forwarder;
 mod in_place;
 mod introductions;
 mod landing;
@@ -55,6 +56,10 @@ mod signature;
 mod split;
 mod split_reopen;
 mod template_id;
+pub use forwarder::{
+    ForwarderPlacement, ForwarderPreview, ForwarderReason, ForwarderRefusal, ForwarderUnproved,
+    InstalledForwarder, forwarder_admissible,
+};
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, MacroArgumentEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
@@ -132,7 +137,9 @@ pub struct RequalSession<'a, 'c> {
     split_reopen_chains: Box<[SplitReopenChain]>,
     placements: Vec<(DeclId, Loc)>,
     original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
-    edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
+    edited: OnceCell<Result<Box<NamespaceLookupAt<'a, 'c>>, NsViewError>>,
+    installed_forwarders: OnceCell<Vec<InstalledForwarder>>,
+    forwarder_failure: OnceCell<ForwarderRefusal>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
     qualified_frames: OnceCell<Positions<Frame>>,
     /// Qualified frames written inside one macro expansion, by the
@@ -186,6 +193,8 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             placements: Vec::new(),
             original: OnceCell::new(),
             edited: OnceCell::new(),
+            installed_forwarders: OnceCell::new(),
+            forwarder_failure: OnceCell::new(),
             qualifier_successors: OnceCell::new(),
             qualified_frames: OnceCell::new(),
             macro_frames: OnceCell::new(),
@@ -652,6 +661,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// replacement-list token, or the site and all of its copies cannot
     /// be certified.
     pub fn header_site(&self, site: Loc) -> Result<usize, RequalReason> {
+        self.require_forwarder_admission()?;
         self.header_plan.as_ref().ok_or(RequalReason::UnsupportedForm)?.query(self, site)
     }
 
@@ -742,6 +752,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         id: WrittenRefId,
     ) -> Result<RetainedNamespaceLookup, RequalReason> {
+        self.require_forwarder_admission()?;
         split::retained_namespace_lookup(self, id)
     }
 
@@ -790,6 +801,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// # Errors
     /// The original location or the namespace view lacks usable evidence.
     pub fn tag_refusal_at(&self, at: Loc) -> Result<Option<RequalReason>, RequalReason> {
+        self.require_forwarder_admission()?;
         let (base, _) = self.sm.entry_bounds(at).ok_or(RequalReason::NoEvidence)?;
         check_source_site(self, Span::new(at, at), base)?;
         tag_hazard(self.edited_lookup()?, at)
@@ -872,6 +884,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// projected namespace owner in this session.
     pub fn projected_ref_owner(&self, row: WrittenRefId) -> Result<NsRef, RequalReason> {
         use RequalReason as R;
+        self.require_forwarder_admission()?;
         let refs = &self.ast.written_refs;
         if row.index() >= refs.len() {
             return Err(R::NoNameToken);
@@ -1117,6 +1130,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         &self,
         row: WrittenRefId,
     ) -> Result<SplitRedeclarations, RequalReason> {
+        self.require_forwarder_admission()?;
         if !self.opening_split {
             return Ok(SplitRedeclarations::NotApplicable);
         }
@@ -1251,19 +1265,38 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         self.ast.language_linkage_record(decl)
     }
 
+    fn require_forwarder_admission(&self) -> Result<(), RequalReason> {
+        if !self.cf.synthetic.is_empty() {
+            self.edited_lookup()?;
+        }
+        Ok(())
+    }
+
     fn edited_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'c>, RequalReason> {
         self.edited
             .get_or_init(|| {
-                let lookup = NamespaceLookupAt::with_placements(
+                let lookup = NamespaceLookupAt::before_synthetic_usings(
                     self.ast,
                     self.sm,
                     self.cf,
                     &self.placements,
                 )?;
                 self.check_edit_sources()?;
-                Ok(lookup)
+                if self.cf.synthetic.is_empty() {
+                    return Ok(Box::new(lookup));
+                }
+                let (lookup, installed) =
+                    forwarder::install(self, lookup, Vec::new(), self.cf.synthetic).map_err(
+                        |refusal| {
+                            let index = u32::try_from(refusal.index).expect("synthetic index");
+                            let _ = self.forwarder_failure.set(refusal);
+                            NsViewError::InvalidSynthetic(index)
+                        },
+                    )?;
+                let _ = self.installed_forwarders.set(installed);
+                Ok(Box::new(lookup))
             })
-            .as_ref()
+            .as_deref()
             .map_err(|&error| lookup_refusal(error))
     }
 
@@ -1504,6 +1537,8 @@ pub enum RequalReason {
     DirectiveSite,
     /// An added using-directive cannot name its intended projected namespace.
     DirectiveNomination,
+    /// A synthetic using-declaration failed admission.
+    Forwarder,
     /// The unit lacks reliable evidence of the edit position or its lookup.
     NoEvidence,
 }
@@ -1514,6 +1549,7 @@ fn lookup_refusal(error: NsViewError) -> RequalReason {
             RequalReason::QualifierUnstable
         }
         NsViewError::InvalidAddedDirective(_) => RequalReason::DirectiveNomination,
+        NsViewError::InvalidSynthetic(_) => RequalReason::Forwarder,
         _ => RequalReason::NoEvidence,
     }
 }
@@ -1578,6 +1614,7 @@ pub fn respell_admissible_projected(
     replaced: u8,
     rooted: bool,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
         return Err(RequalReason::NoNameToken);
@@ -1614,6 +1651,7 @@ pub fn respell_admissible_written(
     written: &[Symbol],
     rooted: bool,
 ) -> Result<(), RequalReason> {
+    session.require_forwarder_admission()?;
     check_written_components(session, written)?;
     check_spelling(session, row, replaced, target, rooted, true, Some(written)).map(|_| ())
 }
@@ -1629,6 +1667,7 @@ pub fn projected_respell_target(
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<NsRef, RequalReason> {
+    session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if row.index() >= refs.len() {
         return Err(RequalReason::NoNameToken);
@@ -1792,6 +1831,7 @@ fn check_spelling(
     declarative: bool,
     proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    session.require_forwarder_admission()?;
     let refs = &session.ast.written_refs;
     if id.index() >= refs.len() {
         return Err(RequalReason::NoNameToken);
@@ -2673,7 +2713,8 @@ fn check_after_found_set(
     expected: &OriginalFound,
 ) -> Result<(), RequalReason> {
     let candidates = expected.candidates.as_slice();
-    let after_set = positioned_found_set(ast, lookup, kind, after);
+    let after_set = positioned_found_set(ast, lookup, kind, after)
+        .and_then(|keys| forwarded_found_set(keys, row.role, needs_ownership));
     if let Some(after_set) = after_set.as_deref()
         && found_set_matches(lookup, kind, after_set, candidates)
     {
@@ -2734,17 +2775,18 @@ fn check_after_found_set(
     let NsLookupResult::Found(entries) = &after.found else {
         return Err(RequalReason::QualifierUnstable);
     };
-    let ok = entries.iter().all(|e| {
-        found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
-            candidates.contains(&key)
-                || lookup.added_cannot_match_fn_declarator(
-                    e.decl,
-                    e.found,
-                    after.namespace,
-                    declared,
-                )
-        })
-    });
+    let ok =
+        entries.iter().filter(|e| !after.forwarded.iter().any(|f| f.decl == e.decl)).all(|e| {
+            found_key(ast, lookup, kind, e.decl, e.found).is_some_and(|key| {
+                candidates.contains(&key)
+                    || lookup.added_cannot_match_fn_declarator(
+                        e.decl,
+                        e.found,
+                        after.namespace,
+                        declared,
+                    )
+            })
+        });
     ok.then_some(()).ok_or(RequalReason::QualifierUnstable)
 }
 
@@ -3779,6 +3821,7 @@ fn original_found_set_with_selection(
             let entity_key = found_key(ast, lookup, kind, entity, entity).ok_or(R::NoEvidence)?;
             let found_entity = match entity_key {
                 FoundKey::Namespace(ns) => original_set.contains(&FoundKey::Namespace(ns)),
+                FoundKey::Forwarded(..) => false,
                 FoundKey::Decl(entity, _) => {
                     let template = ast.spec_info(entity).map(|(_, spec)| spec.template);
                     original_set.iter().any(|key| {
@@ -5263,6 +5306,8 @@ fn lex_boundary_tokens(
 pub(super) enum FoundKey {
     /// A real declaration pair `(canonical_entity, found_decl)`.
     Decl(DeclId, DeclId),
+    /// An entity contributed exclusively by an installed synthetic using-declaration.
+    Forwarded(DeclId, u32),
     /// A canonical namespace (`NsRef::Real` or `NsRef::New`) resolved by
     /// `LookupKind::Nested`, or a projected `NsRef::New` namespace encountered
     /// in any lookup.
@@ -5272,7 +5317,9 @@ pub(super) enum FoundKey {
 impl FoundKey {
     pub(super) fn entity_decl(self) -> Option<DeclId> {
         match self {
-            Self::Decl(decl, _) | Self::Namespace(NsRef::Real(decl)) => Some(decl),
+            Self::Decl(decl, _) | Self::Forwarded(decl, _) | Self::Namespace(NsRef::Real(decl)) => {
+                Some(decl)
+            }
             Self::Namespace(NsRef::New(_)) => None,
         }
     }
@@ -5313,7 +5360,15 @@ fn positioned_found_set(
         NsLookupResult::NotFound => Vec::new(),
         NsLookupResult::Found(entries) => entries
             .iter()
-            .map(|e| found_key(ast, lookup, kind, e.decl, e.found))
+            .map(|e| {
+                if let Some(mark) = positioned.forwarded.iter().find(|mark| mark.decl == e.decl) {
+                    return Some(FoundKey::Forwarded(
+                        canonical_shadow_target(ast, e.decl),
+                        mark.forwarder,
+                    ));
+                }
+                found_key(ast, lookup, kind, e.decl, e.found)
+            })
             .collect::<Option<Vec<_>>>()?,
     };
     for &ns in &positioned.new_namespaces {
@@ -5325,6 +5380,31 @@ fn positioned_found_set(
     result.sort_unstable();
     result.dedup();
     Some(result)
+}
+
+fn forwarded_found_set(
+    mut keys: Vec<FoundKey>,
+    role: RefRole,
+    declarative: bool,
+) -> Option<Vec<FoundKey>> {
+    if !keys.iter().any(|key| matches!(key, FoundKey::Forwarded(..))) {
+        return Some(keys);
+    }
+    if role == RefRole::UsingDecl {
+        return None;
+    }
+    if declarative || matches!(role, RefRole::Redecl | RefRole::SpecTarget) {
+        keys.retain(|key| !matches!(key, FoundKey::Forwarded(..)));
+    } else {
+        for key in &mut keys {
+            if let FoundKey::Forwarded(entity, _) = *key {
+                *key = FoundKey::Decl(entity, entity);
+            }
+        }
+        keys.sort_unstable();
+        keys.dedup();
+    }
+    (!keys.is_empty()).then_some(keys)
 }
 
 fn found_set_matches(

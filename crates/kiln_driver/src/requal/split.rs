@@ -778,7 +778,7 @@ pub(super) fn build_split_session<'a, 'c>(
         unplaced_members: unplaced_members.into_boxed_slice(),
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
-    session.edited.set(Ok(lookup)).expect("new requalification session");
+    session.edited.set(Ok(Box::new(lookup))).expect("new requalification session");
     resolve_dangling_directives(session, build_lookup, |err| {
         map_view_error(ast, sm, err, &effective, &directive_meta)
     })
@@ -816,7 +816,7 @@ fn resolve_dangling_directives<'a, 'c>(
             split_reopen_chains: chains,
             ..RequalSession::new(session.ast, session.sm, session.pp, &NsCounterfactual::NONE)
         };
-        session.edited.set(Ok(lookup)).expect("new requalification session");
+        session.edited.set(Ok(Box::new(lookup))).expect("new requalification session");
     }
 }
 
