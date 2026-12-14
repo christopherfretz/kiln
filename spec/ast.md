@@ -3522,7 +3522,13 @@ the definition, and the complete set found by the proposed spelling
 must match the original set (`[namespace.memdef]/2-3`). A redeclaration
 of a carried candidate left in an unselected opening, a missing earlier
 overload or a destination root already present in the unit gives
-`QualifierUnstable`. The query refuses inline lookup contributions
+`QualifierUnstable`. Destination-root freshness checks translation-unit
+scope including its inline namespace set, hidden friend declarations
+(`[namespace.memdef]/3`, including dependent friend class templates
+`[temp.friend]/1`), and block-scope `extern` variable and function
+declarations whose target scope is the translation unit or one of its
+inline namespaces (`[basic.link]/6`, `[dcl.meaning.general]/3.5`,
+`[namespace.def.general]/2`). The query refuses inline lookup contributions
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive. When the outermost namespace being renamed also has
@@ -3679,7 +3685,13 @@ cannot prove gives `TrailingReturnLookup`.
 
 The ordinary namespace query needs editable file text for the selected
 opening names and the written declarator-id. The member query also checks
-the boundaries and return-type text of its additional edits. Directives
+the boundaries and return-type text of its additional edits. For a selected
+macro-delivered root opening, `respell_member_declarator_in_place` applies the
+Rule H header certificate (`[cpp.replace]`, `[cpp.subst]`, `[cpp.rescan]`,
+`[namespace.def]`), certifies macro-argument qualifier respellings through
+placement certificates and verifies macro-body references as written, returning
+the header sites (`renamed_headers`) and argument edits
+(`macro_argument_edits`) alongside the declarator edit. Directives
 and macro expansions in an opening's body, including an unrelated
 reopening, do not invoke the cut-and-paste rules. The queries use the
 unit's declaration identities and types to certify the definition's
@@ -3854,7 +3866,12 @@ declaration written before the name in the same expansion that is named
 like a written or added component or the name itself, a
 using-directive or `using enum` there, or a namespace opened there and
 still open at the name (lexical openings are found by file position,
-at the invocation) gives `Landing(EarlierInExpansion)`. Declarations after the name are invisible
+at the invocation) gives `Landing(EarlierInExpansion)`. In a split session
+with a certified header plan, an enclosing non-inline named namespace opening
+of a renamed root delivered in the same expansion is exempt when it is the
+renamed root itself or when its name does not collide with the row's name or
+any unrooted qualifier leader (`[namespace.def]`, `[basic.lookup.unqual]`).
+Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
 certified; the first refused landing, in landing order, is the answer.
@@ -3909,10 +3926,17 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. A block-scope declarator-id
 or the leading name or result template-id of a deduction guide cannot
-acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
-declaration likewise requires a simple identifier ([dcl.enum]). The query uses
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). The query uses
 the written `->` to identify the result template-id. Names in its template
-arguments still use the ordinary lookup checks. A qualified non-template
+arguments still use the ordinary lookup checks. An opaque enum
+declaration likewise requires a simple identifier ([dcl.enum]).
+A namespace-scope standalone forward redeclaration of a class, union, or
+primary class template cannot gain a qualifier ([dcl.type.elab]/1,
+[class.name]). Keeping its unqualified name uses the declaration's
+written namespace as the target scope. The original and edited view
+must both contain an earlier declaration of the same entity directly
+in that scope. An imported name does not certify a redeclaration in a
+different namespace (WP-5241). A qualified non-template
 redeclaration in the entity's own namespace gives `GccPortability`,
 including an `extern` redeclaration and a definition. An unrooted enum
 definition can name its own namespace when each qualifier component names
@@ -4151,7 +4175,7 @@ set fails closed with `QualifierUnstable`. The query refuses with:
   `U`), a `UsingShadow` bypassed to a non-associated namespace, or a
   non-function. Such an entry could beat `F`, so the query does not
   assume it loses;
-- `HiddenEntity`, as before, for a spelling left unqualified, a callee
+- `HiddenEntity`, as before, for a callee
   name received from a macro (a respelling would change every use of
   the macro, and the certificate covers one call site), an
   operator-function-id written as a call, a unit that uses modules, and
@@ -4226,6 +4250,25 @@ certified and a closed `RequalReason` otherwise:
   built-in operators (`NotNamespaceMember`), and allocation/deallocation
   operators (`new`/`delete`/`::new`/`::delete`, `UnsupportedForm`) all fail
   closed.
+
+**Keeping a call that used argument-dependent lookup (WP-5162).** Let
+`X` and `X'` be ordinary unqualified lookup at the call in the unit and
+the projection, and let `A` and `A'` be the direct searches of their
+associated namespace sets, without using-directives. The projected
+associated namespaces come from the projected owners of the recorded
+bringers at their outermost enclosing classes, including the inline
+namespace set. Associated classes still contribute their hidden friends.
+The query certifies the unqualified spelling with an empty path when
+every entry in `X'` allows argument-dependent lookup and every entry of
+`X'` and `A'` belongs to `X` or `A`. The selected function must be in
+`X'` or `A'` or be a recorded hidden friend. Overload resolution again
+selects it from this subset of the written candidates. The default
+argument rule below applies to `X'` and `A'`. A changed candidate set
+that fails these conditions refuses with `QualifierUnstable`. A callee
+from a macro, an operator-function-id, a unit that uses modules, an
+incomplete route, an associated namespace recorded without bringers, or
+a lookup in several scopes keeps `HiddenEntity`. A function declared
+only as a friend has no projected namespace owner.
 
 **Default arguments of a function declared in several scopes (WP-5135
 round 2).** A found set compared by entity does not tell which
@@ -4407,7 +4450,26 @@ A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
 spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
-uses tag lookup ([dcl.type.elab]).
+uses tag lookup ([dcl.type.elab]), including qualified and block-scope
+elaborated-type-specifiers (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`)
+preceded by a class-key or `enum` keyword at the same macro position (WP-5192).
+
+Under a split projection, `NamespaceLookupAt::tag_at` classifies an
+elaborated-type-specifier whose target tag has ordinary declarations in a
+projected (`NsRef::New`) namespace as free of tag-existence hazards when at
+least one non-friend declaration is an ordinary tag declaration or definition
+(`enum E { ... };`, `enum E : int;`, `struct S;`, `struct S {};`), rather than
+failing closed on `NsRef::New` (WP-5192). When every non-friend declaration of
+the found tag is a moved declaring elaborated-type-specifier (`void f(struct
+S *);`), `tag_at` refuses with `FindsMovedTag`; direct split lookup also refuses
+to rely on a declaring elaborated-type-specifier in a moved namespace or in the
+presence of added using-directives unless an ordinary declaration of the tag
+precedes the lookup site. Standalone forward tag declarations (`enum E : int;`,
+`struct S;`) refuse adding a nested-name-specifier with `DeclaratorId`
+(`[dcl.enum]/3`, `[dcl.type.elab]/1`), and an unqualified `friend struct S;`
+requires direct ownership in the enclosing namespace so a split with an added
+using-directive cannot silently introduce a distinct friend tag
+(`[basic.lookup.elab]/2`).
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for both retained and moved declarations (WP-5177).
@@ -4520,18 +4582,45 @@ before and after `C`. The nested split stack invariant requires `C`'s initial
 segment side to match `P`'s active side at `C`'s entry and `C`'s final segment
 side to match `P`'s active side at `C`'s exit.
 
+An ordinary, non-inline, attribute-free chain can be reconstructed in file
+text, with one `namespace` header per brace group and the names of its
+namespace declarations. The new root name is used for a moved segment.
+The original header and braces remain in place, including tokens delivered
+by macros. The rendered cut does not copy those expansions.
+Explicit boundaries lie between the opening and closing braces, using the end
+of the outermost invocation for an opening brace and the start for a closing
+brace. An invocation delivering both braces leaves no cut site and refuses
+with `InsideMacroInvocation` (WP-5162).
+
 The no-straddle rule applies to leaf/text-owning declarations and unsegmented
 nested namespace openings (segmented nested openings may straddle their parent's
-tiling). Instantiated declarations that write no source text of their own —
-instantiated members of class template specializations without written extents
-and backing specializations behind a separate written explicit-instantiation
-directive (`is_split_instantiation_backing`, WP-5177) — are skipped by the
-straddle scan and template-specialization ownership checks. Both the straddle
-scan and `OpeningSplit::decl_scope` share `split_decl_file_spans` so every
-recorded extent row of a declaration is ordered and checked consistently against
-the opening's cut boundaries. Any other non-namespace declaration or unsegmented
-nested opening whose `decl_extent.full` straddles a boundary, lacks an extent,
-or cannot be ordered against the opening's boundaries is refused. Every boundary is also refused if
+tiling). A declaration or unsegmented nested opening whose written extent
+straddles a boundary is refused. An unsegmented nested opening whose extent is
+unavailable or cannot be ordered against the boundaries is also refused.
+
+A synthesized instantiation that writes no text follows its written pattern.
+This includes an instantiated member of a class template specialization and the
+backing specialization behind a separate explicit-instantiation directive. The
+backing specialization follows the primary template. The straddle scan and
+specialization ownership checks skip these synthesized declarations. Each
+written explicit-instantiation directive is placed and checked independently.
+Both the straddle scan and declaration placement use `split_decl_file_spans`
+to check every written extent row against the same boundaries (WP-5177).
+Implicit `IndirectField` declarations injected for anonymous-union members
+(`[class.union.anon]/1`, WP-5228) resolve their span from the anonymous-union
+object at the head of their access chain (or the outermost enclosing anonymous
+record when only the record carries an extent).
+
+A text-owning member whose extent is unavailable, cannot be ordered against the
+boundaries, or is owned by another module unit is unplaced (WP-5162). The
+session still builds. `RequalSession::unplaced_members` lists those declarations
+and their openings. An individual query refuses with `NoEvidence` when its
+lookup searches for an unplaced declaration, needs the owner of an entity with
+an unplaced redeclaration or specialization, walks an unplaced using-directive,
+or is written inside an unplaced declaration. Other queries can still be
+certified.
+
+Every boundary is refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
 linkage-specification (`extern "C" { ... }` / `extern "C++" { ... }`) or
 `export` declaration (`export namespace ...` / `export { ... }`, including
@@ -4556,12 +4645,10 @@ certified under strict soundness rules (WP-5178):
   and requires C++20 (`Std::Cxx20`); component 0 cannot be inline
   (`[namespace.def.general]/1`). Top-level `inline namespace` roots at
   translation-unit scope remain refused with `UnsupportedForm`. Whenever an
-  inline namespace participates in a cut split, the split refuses if either
-  projected side's earliest start in translation-unit order is an unedited
-  non-inline opening (preventing either side from silently becoming
-  non-inline). For whole-opening splits with no cuts, a projected side whose
-  earliest opening is non-inline remains non-inline and refuses any later
-  `inline` opening on that side.
+  inline namespace participates in any split (cut or whole-opening; WP-5235),
+  the split refuses if either projected side's earliest start in
+  translation-unit order is an unedited non-inline opening (preventing either
+  side from silently losing inline-ness under `[namespace.def]/5`).
 - **Allowlisted namespace attributes:** Single-component openings in the reopen
   chain carrying only non-implicit, non-pragma attributes from the closed
   allowlist `{visibility, type_visibility, abi_tag, deprecated}` certify and
@@ -4595,13 +4682,15 @@ certified under strict soundness rules (WP-5178):
   every macro in the expansion tree has an unchanged `MacroState::Defined`
   identity at the cut boundary. `SplitReopenChain::render` emits those written
   macro invocations verbatim (rather than hardcoding their expansion text),
-  preserving `#ifdef`-configurable macro builds. Root opener macros reopened on
+  preserving `#ifdef`-configurable macro builds. When this proof fails, a
+  non-inline, attribute-free chain can use the ordinary file-text form
+  described above (WP-5162). Other root opener macros reopened on
   `SplitSide::Moved` (where rendering the macro cannot rename the root),
   asymmetric macro/file opener-closer pairs, macro-opened inline namespaces
   omitting `inline` or requiring an inherited `abi_tag`, redefined/`#undef`'d
-  macros, impure macros, and all macro-expanded headers under
-  `PpRecordScope::Structure` fail closed (`InsideMacroInvocation` /
-  `UnsupportedForm`).
+  macros and impure macros fail closed (`InsideMacroInvocation` /
+  `UnsupportedForm`). A macro-expanded brace requires `PpRecordScope::Full`
+  (`InsideMacroInvocation`).
 - **Certified close/reopen query API (`SplitReopenChain`):** Every validated
   `RequalSession::with_split_segments` stores one deduplicated
   `SplitReopenChain { boundary, side, close_braces, groups }` per distinct cut
@@ -4618,10 +4707,41 @@ certified under strict soundness rules (WP-5178):
 Whole-opening renames (`start: None, end: None`
 with no cuts) keep their original header and still accept attributed openings,
 nested inline openings, and openings nested inside braced `extern "C++" { }`
-blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). Every refusal from
-`RequalSession::with_split_segments` returns a `SplitSegmentRefusal` naming the
-offending segment index, opening `DeclId`, boundary `Loc`, and declaration
-`DeclId` where applicable, together with the closed `RequalReason`.
+blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused).
+
+A root opening whose first segment is `Moved` needs a header rename
+(WP-5176). For a macro-delivered name, the edit replaces the one written
+identifier in its replacement list or argument. The file instance must be
+live, unique, and outside precompiled text. The token's exact bytes must spell
+the old root. Replacement lists are subject to the placement certificate's
+parameter and redefinition checks ([cpp.subst], [cpp.replace.general]/2).
+Every recorded fate must be `Delivered`, and every delivered copy must name a
+root opening whose first segment is `Moved`. A retained opening or a delivery
+outside a namespace header refuses with `Landing(LandingDiffers)`. The
+destination name must be free of macros at rescan ([cpp.rescan]). A failed
+certificate identifies the requesting opening and the file location of the
+failed fate when available. For a retained header copy it also identifies
+that opening in `decl`.
+
+When a cut would reuse a root opener macro whose header token is part of a
+rename, a plain chain uses the ordinary explicit reopen spelling. A chain
+that needs to preserve the opener macro refuses with `InsideMacroInvocation`.
+
+`RequalSession::renamed_headers` lists one `RenamedHeader` per renamed root
+opening, with the file location of the identifier to replace. Openings
+sharing one site need one edit. `RequalSession::header_site` checks a
+replacement-list or argument token in any split session, including an
+all-`Retained` plan. It gives the number of certified copies and permits
+zero for a valid replacement-list token that has no fate in the unit.
+Every unit that reads a shared site must certify it. A unit that reads the
+file and has no constructible split session has no certificate. The first
+segment may be empty and `Retained` if the original header is to stay.
+
+A `SplitSegmentRefusal` identifies the opening whose edit failed and the
+segment, boundary and declaration when available, with its `RequalReason`.
+The position is a file location. For a token delivered by a macro it is the
+start of the outermost invocation. Omitting every segment of the named root
+opening lets that opening stay wholly retained on a subsequent query.
 
 In the projected lookup (`NamespaceLookupAt::with_split_segments`), each
 declaration and written `UsingDirective` resolves in the projected `NsRef`
@@ -4637,10 +4757,15 @@ exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit
 using-directive edge to its projected unnamed child starting at that side's
-earliest unnamed opening or segment start, and inline namespaces are inline on
-a projected side whenever that side's earliest start is a written `inline`
-opening or a synthesized cut reopen (refusing any later `inline` opening or cut
-reopen on a side whose earliest start was an unedited non-inline opening).
+earliest unnamed opening or segment start, and inline namespaces remain inline
+on every projected side (refusing any split, cut or whole-opening, when a
+projected side's earliest start is an unedited non-inline opening rather than a
+written `inline` opening or a synthesized cut reopen; `[namespace.def]/5`,
+WP-5235). For a lookup site at the expansion location of a macro-delivered
+opening or closing brace (`[namespace.def]`, `[cpp.rescan]`), opening
+containment treats that expansion location as inside the opening so its
+projected scope resolves to the opening's own projected `NsRef` rather than
+falling through to an ambiguous split parent.
 
 An opening can extend a namespace through omitted inline parents
 (`[namespace.def.general]/3`, WP-5219). The lexical opening supplies the
@@ -4696,27 +4821,38 @@ collected once per unit, filtered by nominee) and resolves no other
 directive's nomination, so a session in which no directive nominates a renamed
 namespace costs about what it did before. A directive also dangles when
 it is written in a macro expansion, or when its nominee keeps a part on the
-`Retained` side (that part is then what its text finds). Namespace aliases keep
-resolving by their text.
+`Retained` side (that part is then what its text finds). A namespace alias
+written in file text whose namespace the split renames whole designates the
+renamed namespace under the same conditions as a renamed directive: some
+respelling of its row must certify, else it dangles and resolves by its text.
+An alias of a namespace the split divides keeps resolving by its text. The
+respellings tried for a directive or an alias are the nominee's full path,
+that path after `::`, and each visible tail of `tail_path` (each proper tail
+when a full path exists, or every non-empty tail when an unnamed namespace
+encloses the nominee).
 
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
-directive nominates in the projection. `split_directive_renamed` returns the
-renamed nominee only when the directive's text no longer finds it.
-`split_renamed_directive_candidates` lists the written directives, with their
-rows, whose original nominee the split renames: the only ones
-`split_directive_renamed` can answer for.
-`split_directive_respelling` returns the namespace a proposed nomination would
-find in its place. `with_dangling_directives` marks directives as dangling on
-a freshly built projection.
+directive or namespace alias designates in the projection.
+`split_directive_renamed` returns the renamed namespace only when the
+declaration's text no longer finds it. `split_renamed_directive_candidates`
+lists the written directives and namespace aliases, with their rows, whose
+original target the split renames whole: the only ones
+`split_directive_renamed` can answer for. `split_directive_respelling` returns
+the namespace a proposed nomination would find in its place.
+`with_dangling_directives` marks directives and aliases as dangling on a
+freshly built projection.
 
-`respell_admissible` on the `UsingDirective` row of a directive whose nominee
-the split moves checks a proposed spelling:
+`respell_admissible` (and `respell_admissible_written`) on the `UsingDirective`
+or `NamespaceAlias` row of a declaration whose target the split moves whole
+checks a proposed spelling:
 
 - A `replaced` value up to the number of named qualifier components replaces
-  those components with `target`'s path and keeps the nominee's name.
-- One more than that number replaces the whole nomination, nominee name
-  included, with `target`'s path; `target` is then the renamed nominee itself.
-  `respell_admissible_projected` picks the nominee for this form.
+  those components with `target`'s path (or the caller's proposed components)
+  and keeps the terminal name.
+- One more than that number replaces the whole nomination, terminal name
+  included, with `target`'s path (or the caller's proposed components);
+  `target` is then the renamed namespace itself. `respell_admissible_projected`
+  and `projected_respell_target` pick the renamed namespace for this form.
 
 The whole-nomination form is how a nominee whose own name changes is
 respelled. If every opening of the old root `llvm` moves to `acme`,
@@ -4751,6 +4887,83 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 `Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
+
+###### Renaming a namespace below the top level
+
+`RequalSession::with_nested_split_segments(ast, sm, pp, root, edited_openings,
+segments, new_name, added)` generalizes `with_split_segments` by taking the
+renamed namespace as an explicit parameter (`NamespaceLookupAt::
+with_rooted_split_segments`). `root` is any opening of a named namespace `R`
+that is not inline, at any depth, and `E` is the namespace `R` is a member of
+(the translation unit, or any named, inline, or unnamed namespace). A *root
+opening* is a lexical opening of `R`, including the component that names `R`
+in a nested-namespace-definition. The destination root is a namespace named
+`new_name` and a member of `E`; it is declared by each root opening whose
+first segment is `Moved` and by each cut reopening on the `Moved` side, and
+is found from then on wherever a member of `E` is found (qualified lookup in
+`E`, through `E`'s enclosing inline namespace sets, through using-directives
+nominating `E`, and by unqualified lookup reaching `E`). Destinations below
+it mirror the namespaces below `R`. `with_split_segments` and
+`with_retained_openings` are this constructor with `R` the outermost namespace
+of the openings: in the sections above, "top-level opening" reads "root
+opening" and "old root" reads `R`. Note that passing a nested opening to
+`with_retained_openings` or to the three `*_in_place` declarator queries
+selects its enclosing top-level opening and renames the outermost namespace,
+not the nested namespace itself.
+
+Construction refuses when `root` is not a namespace, or `R` is unnamed or
+inline (`UnsupportedForm`, naming `root`); when `new_name` is not an
+identifier of the dialect (`UnsupportedForm`) or is bound by any declaration
+in `E` or in a member of `E`'s inline namespace set at the end of the unit,
+including block-scope `extern` variable and function declarations targeting
+those namespaces (`[namespace.def.general]/2`, `[basic.scope.scope]`)
+(`QualifierUnstable`); and when a root opening's lexical parent is not an
+opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
+in other namespaces (or non-`extern` block-scope local variables) do not
+refuse the session and are decided per row.
+
+The name of a root opening is the one identifier token of its own component.
+A close/reopen at a boundary closes and reopens the brace groups from the
+group of the root opening down to the innermost opening that contains the
+boundary. A component above the root that shares the root opening's brace
+group is written again with its own name (`} namespace outer::acme {` for
+`namespace outer::legacy {`); it is subject to the reopen-chain checks and
+the projection records no reopening for it.
+
+A plan can express a rule `from` to `to` whose paths (read from global scope)
+have the same length and differ in exactly one component: the namespace of
+that component is `R`. When it is the last component, every opening of `R` is
+one whole `Moved` segment; when it is an earlier component, `R` is divided
+and each opening `O` of the `from` namespace moves as text (as a whole
+`Moved` segment when `O`'s brace group contains an opening of `R`, otherwise
+by cutting the enclosing opening that holds `O`'s brace group as a member into
+`Retained`, `Moved`, `Retained`, merging adjacent moving members into one
+`Moved` segment). `rename_rule_plan(ast, sm, from, to)` resolves `from`
+component by component through direct and inline-set members (not
+using-directives) and returns a `RenameRulePlan { root, new_name,
+edited_openings, segments }`, or a `RenameRuleRefusal`: `Identity`,
+`DepthChanges`, `SeveralComponents`, `NotANamespace(i)`, `AliasComponent(i)`,
+or `Ambiguous(i)`.
+
+###### Spellings proposed by the caller
+
+`respell_admissible_written(session, row, replaced, target, written, rooted)`
+checks replacing the first `replaced` named qualifier components of `row`
+with the caller's proposed components `written`, after `::` when `rooted`.
+It applies every check of `respell_admissible` (including declarator rows
+`Redecl`, `SpecTarget`, and friend `Elaborated`, and macro-landing
+certificates keyed by the proposed components) with `written` in the place of
+`target`'s full path: each component must be an identifier of the dialect
+that is not an active macro at the site, `written` must resolve to `target`
+by nested-name-specifier lookup at the site in the edited program (through
+aliases, inline namespace sets, and using-directives), the name must keep its
+found set and ownership, and mangled positions keep their written qualifier.
+An empty `written` or a non-identifier / keyword / alternative token refuses
+with `UnsupportedForm`. `projected_respell_target(session, row, replaced)`
+returns the target namespace that `respell_admissible_projected` uses for
+`row`. `NamespaceLookupAt::tail_path` returns the named namespaces from a
+target up to the translation unit or to the first unnamed namespace on the
+way, outermost first.
 
 ###### Guarded nested namespace imports (WP-5231)
 
@@ -4890,8 +5103,10 @@ anonymous flags. Query successive parents to walk the chain to the translation
 unit. The translation unit has no parent or name and both flags are false.
 An unnamed namespace has a parent and the anonymous flag and has no name
 (`[namespace.unnamed]`). The inline flag follows the first opening of the
-resulting namespace (`[namespace.def.general]`), including when the split
-separates an inline original from a plain reopening. Aliases and merged
+resulting namespace (`[namespace.def.general]`); an in-place split refuses if
+separating an inline original from a plain reopening would leave either
+projected side starting at a non-inline opening (`[namespace.def]/5`, WP-5235).
+Aliases and merged
 namespaces report the canonical target's metadata. Rehomes report the new
 parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
 belong to the session that assigned them.
@@ -4938,6 +5153,16 @@ Ownership projection fails closed:
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
+- Named `Field` members of a namespace-scope or translation-unit-scope
+  anonymous union (including nested anonymous records, unnamed namespaces, and
+  inline namespaces; `[class.union.anon]/1`, WP-5228) delegate to their
+  injected namespace-scope `IndirectField`, returning the projected enclosing
+  namespace (while class-scope and block-scope fields, including class-scope
+  and block-scope anonymous unions, continue to return `NotNamespaceMember`).
+  Found-set comparison in requalification normalizes `IndirectField` entries to
+  their leaf `Field` so projected lookup results agree with recorded
+  written-reference routes while keeping distinct anonymous-union members and
+  regular declarations distinct.
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic
@@ -5014,9 +5239,10 @@ empty split answers:
     `UsingDirective`/`NamespaceAlias` rows, split overload sets of distinct
     functions, or rows refused for another reason (such as `QualifierGlues`) —
     returns an empty `SplitRedeclarations::Opposite(vec![])`.
-  - Out-of-range `WrittenRefId` returns `Err(RequalReason::NoNameToken)`;
-    invalid `DeclId` or missing file-span evidence in a split session fails
-    closed with `Err(RequalReason::NoEvidence)` (`NsViewError::NoSuchDecl` /
+  - Out-of-range `WrittenRefId` returns `Err(RequalReason::NoNameToken)`.
+    An invalid `DeclId`, missing required file spans, or a participating
+    declaration that is unplaced under the segmented opening rules yields
+    `Err(RequalReason::NoEvidence)` (`NsViewError::NoSuchDecl` /
     `NsViewError::Unanswerable`).
 
 Agreement invariant: entity normalization (template patterns, implicit/undeclared
