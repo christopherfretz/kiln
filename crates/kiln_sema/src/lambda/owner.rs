@@ -267,8 +267,11 @@ impl Sema<'_, '_> {
         // The template is created right after its templated declaration,
         // near the start of the range.
         (after + 1..=len).map(DeclId::new).find_map(|t| {
-            let i = self.ast.template_info(t)?;
-            (i.params == list && i.decl == t).then(|| i.pattern.unwrap_or(t))
+            if let Some(i) = self.ast.template_info(t) {
+                return (i.params == list && i.decl == t).then(|| i.pattern.unwrap_or(t));
+            }
+            let (_, p) = self.ast.partial_spec_info(t)?;
+            (p.params == list).then_some(t)
         })
     }
 
