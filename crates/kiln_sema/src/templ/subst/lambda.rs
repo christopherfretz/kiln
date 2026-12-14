@@ -232,6 +232,11 @@ impl Substituter<'_, '_, '_> {
         // operator's parameters, captures, and instantiation frame active
         // while rebuilding its predicates, including those of a generic
         // operator that will be instantiated again when called.
+        // [temp.decls.general]/3 treats the contracts as separate
+        // definitions. [temp.inst]/13 instantiates them with the
+        // declaration of a non-generic call operator, and
+        // [temp.deduct.general] excludes them from the immediate context.
+        // The hard frame therefore also covers a predicate in a requirement.
         let contract_failed = !self.lambda_return_failed
             && !self.probe_done()
             && self.function_contracts(new_op, call_op);

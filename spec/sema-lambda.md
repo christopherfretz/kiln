@@ -1267,7 +1267,9 @@ own. The substituter replays the lambda through the parser's actions:
 6. The call operator's contract specifiers, while its parameters and
    captures are still in scope. The body determines the type of a named
    postcondition result. In a generic lambda the rebuilt contracts are
-   part of the call operator pattern (spec/contracts.md §5, WP-5261).
+   part of the call operator pattern. Predicate substitution is outside
+   the immediate context, including in a requires-expression
+   (spec/contracts.md §5, WP-5261).
 
 A simple-capture pack expansion (`[ts...]`, `[&ts...]`,
 [expr.prim.lambda.capture]/17) whose pack is an instantiated function
