@@ -16,3 +16,9 @@ __pycache__/
 
 # the kiln_hod workspace's build output, if built without CARGO_TARGET_DIR
 /kiln_hod/target/
+
+# core dumps from crashed tests
+core
+core.[0-9]*
+vgcore.*
+*.core

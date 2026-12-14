@@ -789,6 +789,11 @@ impl SyntaxJob<'_> {
                 );
             }
         }
+        if a.dump_deduction_inputs {
+            result
+                .output
+                .push_str(&tu.ast.written_refs.dump_deduction_inputs(&tu.ast, sm, main_id));
+        }
         if a.decl_extents {
             self.verify_decl_extents(&tu.ast, result);
         }
