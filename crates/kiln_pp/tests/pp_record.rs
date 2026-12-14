@@ -7310,3 +7310,58 @@ fn wp5182_snapshot_carry_preserves_local_and_ambient_provenance() {
         }
     }
 }
+
+/// WP-5217: `prefix_main_files` survives snapshot round-trips in
+/// `Full -> Full`, `Full -> Structure`, and `Structure -> Structure`.
+#[test]
+fn wp5217_prefix_main_files_survive_snapshot_and_structure_narrowing() {
+    use kiln_snap::{Reader, Writer};
+
+    let prefix = "int pre_var;\n";
+    let tail = "int tail_var;\n";
+
+    for (prod_scope, cons_scope) in [
+        (PpRecordScope::Full, PpRecordScope::Full),
+        (PpRecordScope::Full, PpRecordScope::Structure),
+        (PpRecordScope::Structure, PpRecordScope::Structure),
+    ] {
+        let sm = SourceManager::new();
+        let interner = Interner::new();
+        let pre_f = sm.add_virtual("pre.h", prefix.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.pp_record = true;
+        opts.pp_record_scope = prod_scope;
+        let mut pp = Preprocessor::new(&sm, &engine, &interner, opts);
+        pp.enter_main_file(pre_f);
+        while !pp.next().is_eof() {}
+        pp.end_main_file().unwrap();
+
+        let mut w = Writer::new();
+        w.put(&sm);
+        w.put(&interner);
+        pp.snap_put(&mut w).unwrap();
+        pp.snap_put_record(&mut w);
+        let bytes = w.into_bytes();
+
+        let mut r = Reader::new(&bytes);
+        let sm2: SourceManager = r.get().unwrap();
+        let interner2: Interner = r.get().unwrap();
+        let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+        let mut opts2 = PpOptions::new(Std::Cxx20);
+        opts2.pp_record = true;
+        opts2.pp_record_scope = cons_scope;
+        let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, opts2);
+        pp2.snap_restore(&mut r).unwrap();
+        assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), RecordCarry::Restored);
+        r.finish().unwrap();
+
+        let tail_f = sm2.add_virtual("tail.cpp", tail.to_owned()).unwrap();
+        pp2.enter_next_main_file(tail_f).unwrap();
+        while !pp2.next().is_eof() {}
+        assert_eq!(engine2.error_count(), 0);
+
+        let rec = pp2.record().unwrap();
+        assert_eq!(rec.prefix_main_files(), &[pre_f], "{prod_scope:?}->{cons_scope:?}");
+    }
+}

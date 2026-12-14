@@ -28,13 +28,14 @@ use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
 use kiln_ast::types::{ArgView, ExcSpec, Nns, NoexceptValue, TemplateArg, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep,
-    DependentLookupKind, ExtentChargeEvent, FailReason, InstReach, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart,
-    RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD, SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT,
-    SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX, ScopeRef, SelectionPlace, SpecMiss,
-    SpecMissFrame, SpecRefId, SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TokenLessId, WrittenRefId, WrittenRefs,
+    AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionParamKind,
+    DeductionStep, DependentLookupKind, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder,
+    FailReason, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, REF_DEPENDENT,
+    REF_UNRESOLVED, ROUTES_COMPLETE, RegionPart, RootSlot, RouteSetId, SPEC_BUILTIN, SPEC_DEAD,
+    SUBST_CLOSURE_LIMIT, SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_NO_ACCOUNT, SUBST_UNACCOUNTED_MAX,
+    ScopeRef, SelectionPlace, SpecMiss, SpecMissFrame, SpecRefId, SpecUnkeyedKind,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    TokenLessId, WrittenRefId, WrittenRefs,
 };
 use kiln_ast::{ArgListId, Ast, DeclId, ExprId, NnsId, QualType, RawId};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -305,6 +306,39 @@ pub(crate) enum HolderStamp {
     Key(u32, u32),
     Extent(u32),
     Attempt(u32, bool),
+}
+
+/// Identity of a recording holder for the debug-only row-funnel naming audit
+/// (spec/ast.md §18.14.11, WP-5093).
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum NamingAuditHolder {
+    Key(u32, u32),
+    Extent(u32),
+    Attempt(u32),
+}
+
+/// One pending row-funnel naming audit entry checked when its holder closes
+/// (WP-5093).
+#[cfg(debug_assertions)]
+#[derive(Clone, Copy, Debug)]
+struct NamingAuditPending {
+    targets: [Option<DeclId>; 4],
+    len: usize,
+    at: Loc,
+}
+
+/// Transient debug-only state of the row-funnel naming audit (spec/ast.md
+/// §18.14.11, WP-5093): tracks entities carrying a set `extent_miss` bit
+/// probed under each open holder, pending row-funnel checks verified when
+/// their holder closes, and any stray unprobed reads reported under
+/// `KILN_VERIFY_WRITTEN_REFS=1`.
+#[cfg(debug_assertions)]
+#[derive(Debug, Default)]
+struct NamingAudit {
+    probed: FxHashMap<NamingAuditHolder, FxHashSet<DeclId>>,
+    pending: FxHashMap<NamingAuditHolder, Vec<NamingAuditPending>>,
+    stray: Vec<(Loc, DeclId)>,
 }
 
 /// The subobject height past which the M2 operand walk charges (WP-5033
@@ -1180,14 +1214,26 @@ pub struct NotedTrial {
     home: NotedHome,
 }
 
+/// A function-template deduction attempt's input provenance (spec/ast.md
+/// §18.14.12, WP-5232) carrying the home in which it ran: it travels with the
+/// attempts of that home to their selection place, which records the
+/// provenance on [`WrittenRefs`]. Created only by `stamp_deduction` or a
+/// keyless key-scope close (`rehome_deduction`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotedDeduction {
+    deduction: u32,
+    home: NotedHome,
+}
+
 /// Buffer of stamped selection attempts (WP-4790 D6). It dereferences to
-/// the attempts alone; the discarded trials of §18.14.14 ride beside them
-/// and never change what a site decides from the attempts. A trial a
-/// buffer drops on the way has no place, which leaves its keys unmarked.
+/// the attempts alone; the discarded trials of §18.14.14 and deduction-input
+/// provenance records of WP-5232 ride beside them and never change what a
+/// site decides from the attempts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AttemptBuf {
     attempts: Vec<NotedAttempt>,
     trials: Vec<NotedTrial>,
+    deductions: Vec<NotedDeduction>,
 }
 
 impl AttemptBuf {
@@ -1195,29 +1241,35 @@ impl AttemptBuf {
     #[inline]
     #[must_use]
     pub const fn new() -> Self {
-        Self { attempts: Vec::new(), trials: Vec::new() }
+        Self { attempts: Vec::new(), trials: Vec::new(), deductions: Vec::new() }
     }
 
-    /// Empties the attempts and the trials (shadows `Vec::clear`, so a
-    /// recycled buffer never carries a trial into another home).
+    /// Empties the attempts, trials, and deduction-input provenance handles
+    /// (shadows `Vec::clear`, so a recycled buffer never leaks state into
+    /// another home).
     #[inline]
     pub fn clear(&mut self) {
         self.attempts.clear();
         self.trials.clear();
+        self.deductions.clear();
     }
 
-    /// Whether the buffer holds neither attempts nor trials.
+    /// Whether the buffer holds neither attempts, nor trials, nor
+    /// deduction-input provenance handles.
     #[inline]
     #[must_use]
     pub fn is_unused(&self) -> bool {
-        self.attempts.is_empty() && self.trials.is_empty()
+        self.attempts.is_empty() && self.trials.is_empty() && self.deductions.is_empty()
     }
 
-    /// Moves `src`'s trials into `self`.
+    /// Moves `src`'s trials and deduction-input handles into `self`.
     #[inline]
     fn take_trials_from(&mut self, src: &mut Self) {
         for t in src.trials.drain(..) {
             push_trial(self, t);
+        }
+        for d in src.deductions.drain(..) {
+            push_deduction(self, d);
         }
     }
 }
@@ -1257,7 +1309,7 @@ impl IntoIterator for AttemptBuf {
 
 impl FromIterator<NotedAttempt> for AttemptBuf {
     fn from_iter<I: IntoIterator<Item = NotedAttempt>>(iter: I) -> Self {
-        Self { attempts: iter.into_iter().collect(), trials: Vec::new() }
+        Self { attempts: iter.into_iter().collect(), trials: Vec::new(), deductions: Vec::new() }
     }
 }
 
@@ -1272,6 +1324,13 @@ fn push_attempt(dst: &mut AttemptBuf, a: NotedAttempt) {
 fn push_trial(dst: &mut AttemptBuf, t: NotedTrial) {
     if !dst.trials.contains(&t) {
         dst.trials.push(t);
+    }
+}
+
+#[inline]
+fn push_deduction(dst: &mut AttemptBuf, d: NotedDeduction) {
+    if !dst.deductions.contains(&d) {
+        dst.deductions.push(d);
     }
 }
 
@@ -1323,6 +1382,13 @@ impl KeyScope {
         } else {
             self.delegation_set.contains(&deleg)
         }
+    }
+
+    /// Whether this scope is a verifier-only shadow repeat (`shadow_failed` or
+    /// `shadow_dependent`) standing in for a production `KeyMode::Skip` repeat.
+    #[inline]
+    fn is_shadow_repeat(&self) -> bool {
+        self.shadow_failed || self.shadow_dependent
     }
 
     /// Count of concrete (non-`SUBST_DEPENDENT`) qualifying rows currently
@@ -1582,12 +1648,33 @@ fn bump_inst_event_work() {
     INST_EVENT_WORK.with(|c| c.set(c.get().wrapping_add(1)));
 }
 
+/// One in-flight function-template deduction provenance payload awaiting its
+/// [`SelectionPlace`] (WP-5232).
+#[derive(Debug)]
+struct PendingDeductionInput {
+    template: DeclId,
+    key: Option<SubstKeyId>,
+    spec: Option<DeclId>,
+    complete: bool,
+    placed: bool,
+    retired: bool,
+    params_start: u32,
+    params_len: u32,
+    operands_start: u32,
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
     pub(crate) scopes: Vec<KeyScope>,
     /// Prototype (WP-5127): the discarded-candidate use graph.
     pub(crate) dm: crate::discard_marks::UseGraph,
+    /// Transient in-flight deduction-input provenance payloads awaiting
+    /// placement at a `SelectionPlace` (spec/ast.md §18.14.12, WP-5232).
+    /// Empty (0 bytes) when `-fkiln-written-ref-keys` is off.
+    pending_deductions: Vec<PendingDeductionInput>,
+    pending_deduction_params: Vec<(DeductionParamKind, u32, u32)>,
+    pending_deduction_operands: Vec<ExprId>,
     /// Whether a completed instantiation's caller events reach a `Miss`,
     /// directly or through its `Inst` links (WP-5039): memoized, since a
     /// completed instantiation's caller events no longer change.
@@ -1770,6 +1857,16 @@ pub(crate) struct KeyScopes {
     /// trait's location (WP-5055 §3.5; reported at the end of the unit).
     #[cfg(debug_assertions)]
     stray_trait_reads: Vec<(Loc, DeclId)>,
+    /// Debug-only row-funnel naming audit state (spec/ast.md §18.14.11,
+    /// WP-5093). Wrapped in a `RefCell` because member-bit lookup hooks take
+    /// `&Sema`.
+    #[cfg(debug_assertions)]
+    naming_audit: std::cell::RefCell<NamingAudit>,
+    /// Hidden debug-only mutation test hook (WP-5093): when true,
+    /// `act_on_nns_component_use` skips its typedef/alias probe so tests can
+    /// verify the row-funnel naming audit trips on a missed NNS typedef.
+    #[cfg(debug_assertions)]
+    pub(crate) fault_skip_nns_probe: bool,
     /// Templated entities declared by a missed namespace-scope declaration
     /// whose miss bound no bit and charged no observer (WP-5106; recorded
     /// with `KILN_VERIFY_WRITTEN_REFS=1`, reported at the end of the unit).
@@ -2381,6 +2478,20 @@ impl Sema<'_, '_> {
         self.key_scopes.fault_no_boundary = on;
     }
 
+    /// Hidden debug-only mutation test hook (WP-5093): skips the typedef/alias
+    /// naming probe in [`Self::act_on_nns_component_use`] so tests can verify
+    /// that the row-funnel naming audit trips on a missed NNS typedef. No-op
+    /// in release builds.
+    #[doc(hidden)]
+    pub fn set_fault_skip_nns_probe(&mut self, on: bool) {
+        #[cfg(debug_assertions)]
+        {
+            self.key_scopes.fault_skip_nns_probe = on;
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = on;
+    }
+
     /// Enables verifier-only tracking of instantiated declarations whose
     /// pattern link is not stored in `Ast::instantiated_from`
     /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
@@ -2614,7 +2725,11 @@ impl Sema<'_, '_> {
             late: Vec::new(),
         });
         self.charge_key_for_template_extent(KeyScopeId(id), template);
-        if mode == KeyMode::Record && kind != SubstKind::BaseClause {
+        if mode == KeyMode::Record
+            && !shadow_failed
+            && !shadow_dependent
+            && kind != SubstKind::BaseClause
+        {
             self.link_pattern_bit(template, region_decl);
         }
         Some(KeyScopeId(id))
@@ -3009,6 +3124,11 @@ impl Sema<'_, '_> {
         // (§18.9.3, WP-5039): its share is flushed to the caller below.
         let attached_reach_frame = self.nested_scope_frame_home(id);
         let Some(mut s) = self.key_scopes.scopes.pop() else { return (None, false) };
+        #[cfg(debug_assertions)]
+        self.finish_naming_audit_holder(
+            NamingAuditHolder::Key(id.0, s.serial),
+            matches!(close, CloseKind::Aborted),
+        );
         if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
             && f.key_scope == id.0 + 1
         {
@@ -4005,6 +4125,366 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records deduction-input provenance for one function template deduction
+    /// attempt and routes it alongside selection attempts to its
+    /// [`SelectionPlace`] (spec/ast.md §18.14.12, WP-5232). Nothing when keys
+    /// are off.
+    pub(crate) fn note_deduction_input_provenance(
+        &mut self,
+        template: DeclId,
+        key: Option<SubstKeyId>,
+        spec: Option<DeclId>,
+        prov: crate::templ::deduce::DeductionProvenance,
+    ) {
+        if !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let Some(home) = self.current_noted_home() else {
+            return;
+        };
+        let open_collector = self
+            .key_scopes
+            .attempt_collectors
+            .last()
+            .is_some_and(|c| !self.has_boundary_since(c.stamp));
+        let complete = !prov.incomplete
+            && prov.params.iter().all(|p| {
+                matches!(p.kind, DeductionParamKind::Deduced | DeductionParamKind::Explicit)
+                    && (p.kind != DeductionParamKind::Deduced || !p.operands.is_empty())
+            });
+        match self.selection_home() {
+            SelectionHome::Exempt(_) => return,
+            SelectionHome::Unit | SelectionHome::Entity { .. } if !open_collector => {
+                if let Some(performer) = self.current_declared_performer()
+                    && !self.refuses_held_home(self.held_conversion_place(performer), home)
+                {
+                    self.commit_deduction_direct(
+                        performer,
+                        home,
+                        template,
+                        key,
+                        spec,
+                        complete,
+                        &prov.params,
+                    );
+                }
+                return;
+            }
+            _ => {}
+        }
+        let Ok(idx) = u32::try_from(self.key_scopes.pending_deductions.len()) else {
+            return;
+        };
+        let Ok(params_start) = u32::try_from(self.key_scopes.pending_deduction_params.len()) else {
+            return;
+        };
+        let Ok(operands_start) = u32::try_from(self.key_scopes.pending_deduction_operands.len())
+        else {
+            return;
+        };
+        let Ok(params_len) = u32::try_from(prov.params.len()) else {
+            return;
+        };
+        for p in prov.params {
+            let Ok(ostart) = u32::try_from(self.key_scopes.pending_deduction_operands.len()) else {
+                self.key_scopes.pending_deduction_params.truncate(params_start as usize);
+                self.key_scopes.pending_deduction_operands.truncate(operands_start as usize);
+                return;
+            };
+            let Ok(olen) = u32::try_from(p.operands.len()) else {
+                self.key_scopes.pending_deduction_params.truncate(params_start as usize);
+                self.key_scopes.pending_deduction_operands.truncate(operands_start as usize);
+                return;
+            };
+            self.key_scopes.pending_deduction_operands.extend(p.operands);
+            self.key_scopes.pending_deduction_params.push((p.kind, ostart, olen));
+        }
+        self.key_scopes.pending_deductions.push(PendingDeductionInput {
+            template,
+            key,
+            spec,
+            complete,
+            placed: false,
+            retired: false,
+            params_start,
+            params_len,
+            operands_start,
+        });
+        if !self.route_deduction(NotedDeduction { deduction: idx, home }) {
+            self.retire_pending_deduction(idx);
+            self.trim_pending_deductions_tail();
+        }
+    }
+
+    /// Commits a deduction-input provenance payload directly to `performer`
+    /// without staging it in the transient pending pools.
+    #[allow(clippy::too_many_arguments, reason = "direct counterpart of PendingDeductionInput")]
+    fn commit_deduction_direct(
+        &mut self,
+        performer: Performer,
+        home: NotedHome,
+        template: DeclId,
+        key: Option<SubstKeyId>,
+        spec: Option<DeclId>,
+        complete: bool,
+        params: &[crate::templ::deduce::TrackedParam],
+    ) {
+        let Some(place) = performer.place() else { return };
+        let owner = match home {
+            NotedHome::Unit => AttemptOwner::Unit,
+            NotedHome::Entity { entity, synth_class } => {
+                AttemptOwner::Entity { entity, synth_class }
+            }
+            NotedHome::Key { .. } => return,
+        };
+        if key.is_some_and(|k| place == SelectionPlace::Subst(k))
+            || !self.ast.written_refs.is_selection_place_live(place)
+            || self
+                .ast
+                .written_refs
+                .selection_place_head_mismatch(place, performer.head())
+                .is_some()
+            || !self.ast.attempt_place_matches_owner(place, owner)
+        {
+            return;
+        }
+        let borrowed: Vec<(DeductionParamKind, &[ExprId])> =
+            params.iter().map(|p| (p.kind, p.operands.as_slice())).collect();
+        self.ast
+            .written_refs
+            .record_deduction_input(place, template, key, spec, complete, &borrowed);
+    }
+
+    /// Marks transient pending deduction `idx` retired once no collector,
+    /// scope, or expression stash still holds a handle to it.
+    #[inline]
+    fn retire_pending_deduction(&mut self, idx: u32) {
+        if let Some(p) = self.key_scopes.pending_deductions.get_mut(idx as usize) {
+            p.retired = true;
+        }
+    }
+
+    /// Pops every retired entry from the tail of the transient pending
+    /// deduction pools and shrinks over-provisioned capacities when empty.
+    fn trim_pending_deductions_tail(&mut self) {
+        while self.key_scopes.pending_deductions.last().is_some_and(|p| p.retired) {
+            let p = self.key_scopes.pending_deductions.pop().unwrap();
+            self.key_scopes.pending_deduction_params.truncate(p.params_start as usize);
+            self.key_scopes.pending_deduction_operands.truncate(p.operands_start as usize);
+        }
+        if self.key_scopes.pending_deductions.is_empty() {
+            if self.key_scopes.pending_deductions.capacity() > 4096 {
+                self.key_scopes.pending_deductions.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_params.capacity() > 4096 {
+                self.key_scopes.pending_deduction_params.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_operands.capacity() > 4096 {
+                self.key_scopes.pending_deduction_operands.shrink_to(256);
+            }
+        }
+    }
+
+    /// Restamps a deduction-input handle on a keyless key-scope close.
+    fn rehome_deduction(
+        &self,
+        d: NotedDeduction,
+        closing_scope: KeyScopeId,
+        closing_serial: u32,
+    ) -> Option<NotedDeduction> {
+        if d.home != (NotedHome::Key { scope: closing_scope, serial: closing_serial }) {
+            return None;
+        }
+        self.current_noted_home().map(|home| NotedDeduction { deduction: d.deduction, home })
+    }
+
+    /// Routes a stamped deduction-input handle within the current home,
+    /// mirroring [`Self::route_trial`]. Returns `true` iff `d` was stored in a
+    /// collector or scope and must stay live in `pending_deductions`.
+    fn route_deduction(&mut self, d: NotedDeduction) -> bool {
+        let open_collector = self
+            .key_scopes
+            .attempt_collectors
+            .last()
+            .is_some_and(|c| !self.has_boundary_since(c.stamp));
+        match self.selection_home() {
+            SelectionHome::Exempt(_) => false,
+            SelectionHome::Key(scope_id) => {
+                if open_collector {
+                    push_deduction(
+                        &mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf,
+                        d,
+                    );
+                } else {
+                    push_deduction(
+                        &mut self.key_scopes.scopes[scope_id.0 as usize].attempt_keys,
+                        d,
+                    );
+                }
+                true
+            }
+            SelectionHome::Unit | SelectionHome::Entity { .. } => {
+                if open_collector {
+                    push_deduction(
+                        &mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf,
+                        d,
+                    );
+                    true
+                } else if let Some(performer) = self.current_declared_performer()
+                    && !self.refuses_held_home(self.held_conversion_place(performer), d.home)
+                {
+                    self.sink_deduction(performer, d)
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Commits pending deduction-input payload `idx` to `place` in
+    /// [`WrittenRefs`] (spec/ast.md §18.14.12, WP-5232).
+    fn commit_pending_deduction(&mut self, idx: u32, place: SelectionPlace) {
+        let Some(p) = self.key_scopes.pending_deductions.get_mut(idx as usize) else {
+            return;
+        };
+        if p.key.is_some_and(|k| place == SelectionPlace::Subst(k)) {
+            return;
+        }
+        p.placed = true;
+        let (template, key, spec, complete, pstart, plen) =
+            (p.template, p.key, p.spec, p.complete, p.params_start as usize, p.params_len as usize);
+        let ops_pool = &self.key_scopes.pending_deduction_operands;
+        let params: Vec<(DeductionParamKind, &[ExprId])> = self.key_scopes.pending_deduction_params
+            [pstart..pstart + plen]
+            .iter()
+            .map(|&(kind, ostart, olen)| {
+                (kind, &ops_pool[ostart as usize..ostart as usize + olen as usize])
+            })
+            .collect();
+        self.ast.written_refs.record_deduction_input(place, template, key, spec, complete, &params);
+    }
+
+    /// [`Self::sink_trial`] for a deduction-input provenance handle. Returns
+    /// `true` iff `d` was stored in a key scope and must stay live in
+    /// `pending_deductions`.
+    fn sink_deduction(&mut self, performer: Performer, d: NotedDeduction) -> bool {
+        let place = performer.place();
+        let (owner, defer_scope) = match d.home {
+            NotedHome::Unit => (AttemptOwner::Unit, None),
+            NotedHome::Entity { entity, synth_class } => {
+                (AttemptOwner::Entity { entity, synth_class }, None)
+            }
+            NotedHome::Key { scope, serial } => {
+                let Some(s) = self.key_scopes.scopes.get(scope.0 as usize) else {
+                    return false;
+                };
+                if s.serial != serial {
+                    return false;
+                }
+                let (spec_mark, tl_mark) = (s.spec_mark, s.tl_mark);
+                let is_fresh_row = match place {
+                    Some(p @ SelectionPlace::Spec(sid)) => {
+                        sid.index() >= spec_mark && self.ast.written_refs.is_selection_place_live(p)
+                    }
+                    Some(p @ SelectionPlace::TokenLess(tl)) => {
+                        tl.index() >= tl_mark && self.ast.written_refs.is_selection_place_live(p)
+                    }
+                    _ => false,
+                };
+                if is_fresh_row {
+                    (AttemptOwner::Key { key: None, spec_mark, tl_mark }, Some(scope.0 as usize))
+                } else {
+                    push_deduction(&mut self.key_scopes.scopes[scope.0 as usize].attempt_keys, d);
+                    return true;
+                }
+            }
+        };
+        let valid_place = place.filter(|&p| {
+            self.ast.written_refs.is_selection_place_live(p)
+                && self
+                    .ast
+                    .written_refs
+                    .selection_place_head_mismatch(p, performer.head())
+                    .is_none()
+                && self.ast.attempt_place_matches_owner(p, owner)
+        });
+        if let Some(p) = valid_place {
+            self.commit_pending_deduction(d.deduction, p);
+            false
+        } else if let Some(scope_idx) = defer_scope {
+            push_deduction(&mut self.key_scopes.scopes[scope_idx].sfinae_attempt_keys, d);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// [`Self::finish_scope_trials`] for the deduction-input provenance
+    /// handles of a closing key scope.
+    #[allow(clippy::too_many_arguments, reason = "finish_scope_attempt_keys's")]
+    fn finish_scope_deductions(
+        &mut self,
+        closing_scope: KeyScopeId,
+        closing_serial: u32,
+        owner_key: Option<SubstKeyId>,
+        open_collector: Option<usize>,
+        (spec_mark, tl_mark): (usize, usize),
+        deductions: &[NotedDeduction],
+        sfinae_deductions: &[NotedDeduction],
+    ) {
+        if deductions.is_empty() && sfinae_deductions.is_empty() {
+            return;
+        }
+        let expected_home = NotedHome::Key { scope: closing_scope, serial: closing_serial };
+        if let Some(owner) = owner_key {
+            let place = SelectionPlace::Subst(owner);
+            let owner_info = AttemptOwner::Key { key: Some(owner), spec_mark, tl_mark };
+            let matches = self.ast.attempt_place_matches_owner(place, owner_info);
+            for &d in deductions.iter().chain(sfinae_deductions) {
+                if matches {
+                    let already = self
+                        .key_scopes
+                        .pending_deductions
+                        .get(d.deduction as usize)
+                        .is_some_and(|p| p.placed);
+                    if d.home == expected_home && !already {
+                        self.commit_pending_deduction(d.deduction, place);
+                    }
+                }
+                self.retire_pending_deduction(d.deduction);
+            }
+            self.trim_pending_deductions_tail();
+            return;
+        }
+        let target_collector = open_collector.filter(|&idx| {
+            self.key_scopes
+                .attempt_collectors
+                .get(idx)
+                .is_some_and(|c| !self.has_boundary_since(c.stamp))
+        });
+        for &d in deductions.iter().chain(sfinae_deductions) {
+            if self
+                .key_scopes
+                .pending_deductions
+                .get(d.deduction as usize)
+                .is_some_and(|p| p.placed)
+            {
+                self.retire_pending_deduction(d.deduction);
+                continue;
+            }
+            if let Some(restamped) = self.rehome_deduction(d, closing_scope, closing_serial) {
+                if let Some(idx) = target_collector {
+                    push_deduction(&mut self.key_scopes.attempt_collectors[idx].buf, restamped);
+                } else if !self.route_deduction(restamped) {
+                    self.retire_pending_deduction(d.deduction);
+                }
+            } else {
+                self.retire_pending_deduction(d.deduction);
+            }
+        }
+        self.trim_pending_deductions_tail();
+    }
+
     /// Index of the innermost open collector in the current home (if any).
     fn innermost_collector_index(&self) -> Option<usize> {
         let last_idx = self.key_scopes.attempt_collectors.len().checked_sub(1)?;
@@ -4263,6 +4743,16 @@ impl Sema<'_, '_> {
         for &t in &attempts.trials {
             self.sink_trial(performer, t);
         }
+        let mut retired_any = false;
+        for &d in &attempts.deductions {
+            if !self.sink_deduction(performer, d) {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
+            }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
+        }
         self.recycle_attempt_vec(attempts);
     }
 
@@ -4295,6 +4785,17 @@ impl Sema<'_, '_> {
             if !self.refuses_held_home(held, t.home) {
                 self.sink_trial(performer, t);
             }
+        }
+        let mut retired_any = false;
+        for &d in &attempts.deductions {
+            let kept = !self.refuses_held_home(held, d.home) && self.sink_deduction(performer, d);
+            if !kept {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
+            }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4379,6 +4880,7 @@ impl Sema<'_, '_> {
             self.propagate_selection_attempts(attempts);
             return;
         }
+        let mut kept = vec![false; attempts.deductions.len()];
         for &performer in performers {
             for &a in &attempts {
                 self.sink_attempt(performer, a);
@@ -4386,6 +4888,19 @@ impl Sema<'_, '_> {
             for &t in &attempts.trials {
                 self.sink_trial(performer, t);
             }
+            for (i, &d) in attempts.deductions.iter().enumerate() {
+                kept[i] |= self.sink_deduction(performer, d);
+            }
+        }
+        let mut retired_any = false;
+        for (&d, was_kept) in attempts.deductions.iter().zip(kept) {
+            if !was_kept {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
+            }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4400,6 +4915,16 @@ impl Sema<'_, '_> {
         for &t in &attempts.trials {
             self.route_trial(t);
         }
+        let mut retired_any = false;
+        for &d in &attempts.deductions {
+            if !self.route_deduction(d) {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
+            }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
+        }
         self.recycle_attempt_vec(attempts);
     }
 
@@ -4408,6 +4933,12 @@ impl Sema<'_, '_> {
     pub(crate) fn mark_attempts_unplaced(&mut self, attempts: AttemptBuf) {
         for &a in &attempts {
             self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
+        }
+        if !attempts.deductions.is_empty() {
+            for &d in &attempts.deductions {
+                self.retire_pending_deduction(d.deduction);
+            }
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4476,7 +5007,7 @@ impl Sema<'_, '_> {
         }
         let mut drained = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         self.drain_expr_attempts_since(expr_mark, &mut drained);
-        if drained.is_empty() {
+        if drained.is_unused() {
             self.recycle_attempt_vec(drained);
         } else {
             self.propagate_selection_attempts(drained);
@@ -4488,7 +5019,8 @@ impl Sema<'_, '_> {
     /// is open.
     pub(crate) fn clear_local_expr_places_if_idle(&mut self) {
         if (self.key_scopes.local_expr_rows.is_empty()
-            && self.key_scopes.local_expr_types.is_empty())
+            && self.key_scopes.local_expr_types.is_empty()
+            && self.key_scopes.pending_deductions.is_empty())
             || self.in_template()
             || self.func.is_some()
             || !self.fn_saved.is_empty()
@@ -4506,6 +5038,20 @@ impl Sema<'_, '_> {
         self.key_scopes.local_expr_types.clear();
         if self.key_scopes.local_expr_types.capacity() > 4096 {
             self.key_scopes.local_expr_types.shrink_to(256);
+        }
+        if self.key_scopes.scopes.is_empty() && self.key_scopes.expr_attempts.is_empty() {
+            self.key_scopes.pending_deductions.clear();
+            self.key_scopes.pending_deduction_params.clear();
+            self.key_scopes.pending_deduction_operands.clear();
+            if self.key_scopes.pending_deductions.capacity() > 4096 {
+                self.key_scopes.pending_deductions.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_params.capacity() > 4096 {
+                self.key_scopes.pending_deduction_params.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_operands.capacity() > 4096 {
+                self.key_scopes.pending_deduction_operands.shrink_to(256);
+            }
         }
     }
 
@@ -4526,13 +5072,21 @@ impl Sema<'_, '_> {
                 (st.frames > cur_frames || st.synth > cur_synth).then_some(e)
             })
             .collect();
+        let mut retired_any = false;
         for e in stale {
             if let Some((_, loc, keys)) = self.key_scopes.expr_attempts.remove(&e) {
                 for &a in &keys {
                     self.ast.written_refs.note_dangling_handover(loc, a.key());
                 }
+                for &d in &keys.deductions {
+                    self.retire_pending_deduction(d.deduction);
+                    retired_any = true;
+                }
                 self.recycle_attempt_vec(keys);
             }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
     }
 
@@ -4541,6 +5095,9 @@ impl Sema<'_, '_> {
     pub(crate) fn flush_dangling_expr_attempts_at_eof(&mut self) {
         self.key_scopes.local_expr_rows.clear();
         self.key_scopes.local_expr_types.clear();
+        self.key_scopes.pending_deductions.clear();
+        self.key_scopes.pending_deduction_params.clear();
+        self.key_scopes.pending_deduction_operands.clear();
         if self.key_scopes.expr_attempts.is_empty() {
             return;
         }
@@ -4577,6 +5134,15 @@ impl Sema<'_, '_> {
             (spec_mark, tl_mark),
             &attempt_keys.trials,
             &sfinae_attempt_keys.trials,
+        );
+        self.finish_scope_deductions(
+            closing_scope,
+            closing_serial,
+            owner_key,
+            open_collector,
+            (spec_mark, tl_mark),
+            &attempt_keys.deductions,
+            &sfinae_attempt_keys.deductions,
         );
         if let Some(owner) = owner_key {
             let place = SelectionPlace::Subst(owner);
@@ -5065,6 +5631,8 @@ impl Sema<'_, '_> {
                     n.quals.push(spec);
                 }
             } else if !being_defined && !self.key_scopes.extents.iter().any(excuses) {
+                #[cfg(debug_assertions)]
+                self.note_naming_audit_probe(spec);
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             } else {
                 // Excused by the reader's context (WP-5059 r3).
@@ -5256,6 +5824,11 @@ impl Sema<'_, '_> {
         }
         self.drain_base_choice_reads();
         let mut s = self.key_scopes.scopes.pop()?;
+        #[cfg(debug_assertions)]
+        self.finish_naming_audit_holder(
+            NamingAuditHolder::Key(id.0, s.serial),
+            matches!(close, DeductionClose::Aborted),
+        );
         debug_assert_eq!(s.kind, SubstKind::Deduction);
         if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
             && f.key_scope == id.0 + 1
@@ -6129,37 +6702,48 @@ impl Sema<'_, '_> {
             return;
         }
         self.drain_base_choice_reads();
-        if let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
-            && self.key_scope_records(KeyScopeId(attempt.caller.index))
-        {
-            self.late_close_attempt(
-                KeyScopeId(attempt.caller.index),
-                attempt.caller.serial,
-                accepted,
-                &attempt.late,
-                &attempt.late_default,
-            );
-            let caller = &mut self.key_scopes.scopes[attempt.caller.index as usize];
-            if caller.serial == attempt.caller.serial {
-                let already_missed = (accepted && attempt.missed) || attempt.signature_missed;
-                if already_missed || signature_missed {
-                    if !caller.has_miss() {
-                        caller.misses = 1;
-                    }
-                    if signature_missed
-                        && !already_missed
-                        && !caller.shadow_failed
-                        && !caller.shadow_dependent
-                        && self.key_scopes.shadow_alias_replays == 0
-                        && self.key_scopes.image_builds == 0
-                    {
-                        self.ast.written_refs.note_extent_charge(ExtentChargeEvent::ExtentSummary);
-                    }
-                } else if accepted {
-                    for d in attempt.delegations {
-                        caller.push_delegation(d);
+        if let Some(attempt) = self.key_scopes.deduced_default_attempts.pop() {
+            #[cfg(debug_assertions)]
+            self.finish_naming_audit_holder(NamingAuditHolder::Attempt(attempt.serial), false);
+            let mut shadow_sig_miss = false;
+            if self.key_scope_records(KeyScopeId(attempt.caller.index)) {
+                self.late_close_attempt(
+                    KeyScopeId(attempt.caller.index),
+                    attempt.caller.serial,
+                    accepted,
+                    &attempt.late,
+                    &attempt.late_default,
+                );
+                let caller = &mut self.key_scopes.scopes[attempt.caller.index as usize];
+                if caller.serial == attempt.caller.serial {
+                    let already_missed = (accepted && attempt.missed) || attempt.signature_missed;
+                    if already_missed || signature_missed {
+                        if !caller.has_miss() {
+                            caller.misses = 1;
+                        }
+                        if signature_missed && caller.is_shadow_repeat() {
+                            shadow_sig_miss = true;
+                        }
+                        if signature_missed
+                            && !already_missed
+                            && !caller.shadow_failed
+                            && !caller.shadow_dependent
+                            && self.key_scopes.shadow_alias_replays == 0
+                            && self.key_scopes.image_builds == 0
+                        {
+                            self.ast
+                                .written_refs
+                                .note_extent_charge(ExtentChargeEvent::ExtentSummary);
+                        }
+                    } else if accepted {
+                        for d in attempt.delegations {
+                            caller.push_delegation(d);
+                        }
                     }
                 }
+            }
+            if shadow_sig_miss {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             }
         }
     }
@@ -6349,6 +6933,27 @@ impl Sema<'_, '_> {
         self.note_extent_miss_with(expr, event, true, None);
     }
 
+    /// Whether `holder` is a verifier-only shadow repeat (`shadow_failed` or
+    /// `shadow_dependent`), or a `DeducedDefaultAttempt` opened for one,
+    /// standing in for a production `KeyMode::Skip` (`ExtentHolder::Repeat`).
+    #[inline]
+    fn is_shadow_repeat_holder(&self, holder: ExtentHolder) -> bool {
+        match holder {
+            ExtentHolder::Key(id) => {
+                self.key_scopes.scopes.get(id.0 as usize).is_some_and(KeyScope::is_shadow_repeat)
+            }
+            ExtentHolder::Attempt => {
+                self.key_scopes.deduced_default_attempts.last().is_some_and(|a| {
+                    self.key_scopes
+                        .scopes
+                        .get(a.caller.index as usize)
+                        .is_some_and(|s| s.serial == a.caller.serial && s.is_shadow_repeat())
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// [`Self::note_extent_miss`]. `tee` false leaves the `Deduction` scopes
     /// the walk passed (not the holder) uncharged; `skip` is one that the
     /// charge passes over, holder or not (WP-5102).
@@ -6363,10 +6968,12 @@ impl Sema<'_, '_> {
             return;
         }
         let (mut holder, mut tees) = self.extent_holder_tees();
+        let mut skipped_holder = false;
         if let Some(id) = skip {
             tees.retain(|&t| t != id);
             if holder == ExtentHolder::Key(id) {
                 holder = ExtentHolder::None;
+                skipped_holder = true;
             }
         }
         if tee {
@@ -6375,7 +6982,131 @@ impl Sema<'_, '_> {
         let target = self.charge_target_for(holder);
         let counted =
             self.key_scopes.shadow_alias_replays == 0 && self.key_scopes.image_builds == 0;
+        if counted && !skipped_holder {
+            let drop_holder = match target.holder {
+                ExtentHolder::None => Some(ExtentDropHolder::None),
+                ExtentHolder::Blocked => Some(ExtentDropHolder::Blocked),
+                ExtentHolder::Repeat => Some(ExtentDropHolder::Repeat),
+                h if self.is_shadow_repeat_holder(h) => Some(ExtentDropHolder::Repeat),
+                ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt => None,
+            };
+            if let Some(dh) = drop_holder {
+                let dk = self.drop_decl_kind(dh);
+                self.ast.written_refs.note_extent_drop(dh, dk);
+            }
+        }
         self.apply_extent_charge(target, counted, expr, event);
+    }
+
+    /// The declaration kind active when `note_extent_miss` dropped an event
+    /// for `holder` (spec/ast.md §18.14.11, WP-5093). Only called on the
+    /// dropped-event path.
+    fn drop_decl_kind(&self, holder: ExtentDropHolder) -> ExtentDropDeclKind {
+        let decl = match holder {
+            ExtentDropHolder::Repeat => self
+                .inst
+                .stack
+                .frames
+                .iter()
+                .rev()
+                .find_map(|f| {
+                    let id = f.key_scope.checked_sub(1)?;
+                    let scope = self.key_scopes.scopes.get(id as usize)?;
+                    (charges_constant_evaluation(scope.kind)
+                        && (!self.key_scope_records(KeyScopeId(id)) || scope.is_shadow_repeat()))
+                    .then_some(scope.template)
+                })
+                .unwrap_or_else(|| self.written_holder_ctx()),
+            ExtentDropHolder::Blocked => {
+                let lend_depth = self.key_scopes.const_eval_stamps.last().map(|&(fi, _)| fi);
+                let frames = &self.inst.stack.frames;
+                let lo = lend_depth.unwrap_or(0).min(frames.len());
+                frames[lo..]
+                    .iter()
+                    .rev()
+                    .find(|f| is_on_demand_frame_kind(f.kind))
+                    .map_or_else(|| self.written_holder_ctx(), |f| f.entity)
+            }
+            ExtentDropHolder::None => self.written_holder_ctx(),
+        };
+        self.classify_drop_decl(decl)
+    }
+
+    /// Maps declaration `d` to its census drop bucket (`ExtentDropDeclKind`,
+    /// WP-5093). Distinguishes template patterns from concrete declarations.
+    fn classify_drop_decl(&self, d: DeclId) -> ExtentDropDeclKind {
+        use DeclKind as K;
+        use ExtentDropDeclKind as D;
+        let templated = || {
+            self.ast.described_template(d).is_some()
+                || self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
+        };
+        match self.kind_of(d) {
+            K::TranslationUnit | K::Namespace | K::LinkageSpec | K::Export => D::Namespace,
+            K::ClassTemplate | K::ClassTemplatePartialSpecialization => D::ClassTemplate,
+            K::CXXRecord => {
+                if templated() {
+                    D::ClassTemplate
+                } else {
+                    D::Class
+                }
+            }
+            K::ClassTemplateSpecialization => D::Class,
+            K::FunctionTemplate => D::FunctionTemplate,
+            K::Function
+            | K::CXXMethod
+            | K::CXXConstructor
+            | K::CXXDestructor
+            | K::CXXConversion
+            | K::CXXDeductionGuide => {
+                if templated() {
+                    D::FunctionTemplate
+                } else {
+                    D::Function
+                }
+            }
+            K::VarTemplate | K::VarTemplatePartialSpecialization => D::VarTemplate,
+            K::Var => {
+                if templated() {
+                    D::VarTemplate
+                } else {
+                    D::Var
+                }
+            }
+            K::VarTemplateSpecialization | K::Binding => D::Var,
+            K::Typedef | K::TypeAlias | K::TypeAliasTemplate => D::Alias,
+            K::Enum | K::EnumConstant => D::Enum,
+            K::Field | K::IndirectField => D::Field,
+            K::ParmVar
+            | K::ImplicitParam
+            | K::TemplateTypeParm
+            | K::NonTypeTemplateParm
+            | K::TemplateTemplateParm => D::Param,
+            K::Concept | K::ImplicitConceptSpecialization => D::Concept,
+            K::NamespaceAlias
+            | K::Empty
+            | K::FileScopeAsm
+            | K::UsingDirective
+            | K::Using
+            | K::UsingEnum
+            | K::UsingShadow
+            | K::ConstructorUsingShadow
+            | K::UsingPack
+            | K::UnresolvedUsingValue
+            | K::UnresolvedUsingTypename
+            | K::UnresolvedUsingIfExists
+            | K::AccessSpec
+            | K::Friend
+            | K::FriendTemplate
+            | K::BuiltinTemplate
+            | K::RequiresExprBody
+            | K::LifetimeExtendedTemporary
+            | K::TemplateParamObject
+            | K::StaticAssert
+            | K::Label
+            | K::ContractResultName
+            | K::ConstevalBlock => D::Other,
+        }
     }
 
     /// The innermost holder [`Self::note_extent_miss`] charges now, with
@@ -6532,7 +7263,12 @@ impl Sema<'_, '_> {
         if m.probe {
             self.drain_base_choice_reads();
             self.resolve_extent_pending();
-            let missed = self.key_scopes.extents.pop().is_some_and(|e| e.missed);
+            let e = self.key_scopes.extents.pop();
+            #[cfg(debug_assertions)]
+            if let Some(ref e) = e {
+                self.finish_naming_audit_holder(NamingAuditHolder::Extent(e.serial), false);
+            }
+            let missed = e.is_some_and(|e| e.missed);
             self.maybe_clear_trait_holders();
             #[cfg(debug_assertions)]
             self.sync_read_audit();
@@ -6665,9 +7401,13 @@ impl Sema<'_, '_> {
             self.resolve_extent_pending();
         }
         if active && let Some(e) = self.key_scopes.extents.pop() {
+            #[cfg(debug_assertions)]
+            self.finish_naming_audit_holder(NamingAuditHolder::Extent(e.serial), false);
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             if e.missed {
                 let _ = self.insert_extent_miss(target);
+                #[cfg(debug_assertions)]
+                self.note_naming_audit_probe(target);
                 // A signature extent's `through` scope already took what the
                 // extent was charged (WP-5102).
                 self.note_extent_miss_with(None, ExtentChargeEvent::ExtentSummary, true, e.through);
@@ -6789,6 +7529,12 @@ impl Sema<'_, '_> {
 
     /// Clears the transient trait stamps once no holder is open (WP-5033 M1).
     /// Also ends the trait-form memo's holder nest (WP-5059 r3).
+    ///
+    /// Note: `naming_audit` entries are never bulk-cleared here because an
+    /// `NsDecl` extent suspended across a function body (`ns_decls[i].suspended`)
+    /// or body extents temporarily hidden by `with_body_extents_hidden` remain
+    /// live while `no_extent_holder_open()` is true; each holder removes its own
+    /// audit state in [`Self::finish_naming_audit_holder`].
     fn maybe_clear_trait_holders(&mut self) {
         if (!self.key_scopes.trait_holders.is_empty()
             || !self.key_scopes.trait_init_memo.is_empty())
@@ -6801,8 +7547,12 @@ impl Sema<'_, '_> {
     }
 
     /// The identity of a recording holder (WP-5033 M1); `None` for a
-    /// repeat, a blocked context, or no holder.
+    /// repeat (including a verifier shadow repeat), a blocked context, or
+    /// no holder.
     fn holder_stamp(&self, holder: ExtentHolder) -> Option<HolderStamp> {
+        if self.is_shadow_repeat_holder(holder) {
+            return None;
+        }
         match holder {
             ExtentHolder::Key(id) => {
                 self.key_scopes.scopes.get(id.0 as usize).map(|s| HolderStamp::Key(id.0, s.serial))
@@ -6880,6 +7630,8 @@ impl Sema<'_, '_> {
         }
         let first = self.ast.first(f);
         if self.templ.extent_miss.contains(&first) {
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(f);
             if self.key_scopes.extents.iter().any(|e| e.entity == first) {
                 self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
             } else {
@@ -7087,6 +7839,8 @@ impl Sema<'_, '_> {
         });
         if missed {
             let _ = self.insert_var_init_miss(self.ast.first(var));
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(var);
             if !matches!(self.extent_holder(), ExtentHolder::Key(_))
                 && let Some(id) = self.innermost_var_init_key()
             {
@@ -7120,7 +7874,9 @@ impl Sema<'_, '_> {
         }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
         let missed = self.drain_class_reads(&mut reads, false) || charged || also(self);
-        if missed && matches!(self.extent_holder(), ExtentHolder::Key(_)) {
+        let holder = self.extent_holder();
+        if missed && matches!(holder, ExtentHolder::Key(_)) && !self.is_shadow_repeat_holder(holder)
+        {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
         if depth > 1 {
@@ -7208,6 +7964,10 @@ impl Sema<'_, '_> {
             self.resolve_extent_pending();
             self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
             let e = self.key_scopes.extents.pop();
+            #[cfg(debug_assertions)]
+            if let Some(ref e) = e {
+                self.finish_naming_audit_holder(NamingAuditHolder::Extent(e.serial), false);
+            }
             if e.as_ref().is_some_and(|e| e.missed) {
                 // The head's read scope is the innermost one; the holder
                 // below (an enclosing class's extent, or the tag's own for
@@ -7802,6 +8562,251 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether the debug-only row-funnel naming audit (spec/ast.md §18.14.11,
+    /// WP-5093) is active for the current operation.
+    #[cfg(debug_assertions)]
+    fn naming_audit_active(&self) -> bool {
+        self.records_written_refs()
+            && self.ast.written_refs.subst_keys_on()
+            && self.key_scopes.shadow_alias_replays == 0
+            && self.key_scopes.image_builds == 0
+            && self.key_scopes.replaying_alias_root.is_none()
+            && self.key_scopes.reads_muted.get() == 0
+    }
+
+    /// The naming-audit holder identity for `holder`, if recording.
+    #[cfg(debug_assertions)]
+    fn naming_audit_holder_for(&self, holder: ExtentHolder) -> Option<NamingAuditHolder> {
+        if self.is_shadow_repeat_holder(holder) {
+            return None;
+        }
+        match holder {
+            ExtentHolder::Key(id) => self
+                .key_scopes
+                .scopes
+                .get(id.0 as usize)
+                .map(|s| NamingAuditHolder::Key(id.0, s.serial)),
+            ExtentHolder::Extent => {
+                self.key_scopes.extents.last().map(|e| NamingAuditHolder::Extent(e.serial))
+            }
+            ExtentHolder::Attempt => self
+                .key_scopes
+                .deduced_default_attempts
+                .last()
+                .map(|a| NamingAuditHolder::Attempt(a.serial)),
+            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+        }
+    }
+
+    /// The naming-audit holder identity for a captured `ChargeTarget`.
+    #[cfg(debug_assertions)]
+    fn naming_audit_holder_for_target(target: ChargeTarget) -> Option<NamingAuditHolder> {
+        if target.suppressed {
+            return None;
+        }
+        match target.holder {
+            ExtentHolder::Key(id) => Some(NamingAuditHolder::Key(id.0, target.serial)),
+            ExtentHolder::Extent => Some(NamingAuditHolder::Extent(target.serial)),
+            ExtentHolder::Attempt => Some(NamingAuditHolder::Attempt(target.serial)),
+            ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => None,
+        }
+    }
+
+    /// First declarations carrying a set `extent_miss` bit that a use of `d`
+    /// reads (`d` itself, an enumerator's enumeration, a specialization's
+    /// template, or a structured binding's decomposition variable). Classes,
+    /// class templates, namespaces, labels, and parameters are excluded (classes
+    /// are read through completion and head bits, not naming probes).
+    #[cfg(debug_assertions)]
+    fn naming_audit_bit_targets(&self, d: DeclId) -> ([Option<DeclId>; 4], usize) {
+        let mut out = [None; 4];
+        let mut n = 0usize;
+        if self.templ.extent_miss.is_empty() {
+            return (out, 0);
+        }
+        let k = self.kind_of(d);
+        if matches!(
+            k,
+            DeclKind::CXXRecord
+                | DeclKind::ClassTemplateSpecialization
+                | DeclKind::ClassTemplatePartialSpecialization
+                | DeclKind::ClassTemplate
+                | DeclKind::Namespace
+                | DeclKind::NamespaceAlias
+                | DeclKind::Label
+                | DeclKind::TemplateTypeParm
+                | DeclKind::NonTypeTemplateParm
+                | DeclKind::TemplateTemplateParm
+                | DeclKind::ParmVar
+                | DeclKind::ImplicitParam
+        ) {
+            return (out, 0);
+        }
+        let mut push = |cand: DeclId| {
+            let f = self.ast.first(cand);
+            if self.templ.extent_miss.contains(&f) && !out[..n].contains(&Some(f)) {
+                out[n] = Some(f);
+                n += 1;
+            }
+        };
+        push(d);
+        if k == DeclKind::EnumConstant
+            && let Some(e) = self.ast.decls.get(d).ctx()
+        {
+            push(e);
+        }
+        if let Some((_, i)) = self.ast.spec_info(d)
+            && i.kind != SpecKind::ExplicitSpecialization
+        {
+            push(i.template);
+        }
+        if k == DeclKind::Binding
+            && let Some(v) = self.ast.decls.binding_decomp(d)
+        {
+            push(v);
+        }
+        (out, n)
+    }
+
+    /// Records that `d`'s extent bit targets were probed under the current
+    /// innermost holder and any recording `Deduction` tees (debug-only, WP-5093).
+    #[cfg(debug_assertions)]
+    fn note_naming_audit_probe(&self, d: DeclId) {
+        if !self.naming_audit_active() || self.templ.extent_miss.is_empty() {
+            return;
+        }
+        let (targets, n) = self.naming_audit_bit_targets(d);
+        if n == 0 {
+            return;
+        }
+        let (holder, tees) = self.extent_holder_tees();
+        let mut audit = self.key_scopes.naming_audit.borrow_mut();
+        if !self.is_no_value_suppressed(holder)
+            && let Some(h) = self.naming_audit_holder_for(holder)
+        {
+            let set = audit.probed.entry(h).or_default();
+            for t in targets[..n].iter().flatten() {
+                set.insert(*t);
+            }
+        }
+        for id in tees {
+            if let Some(s) = self.key_scopes.scopes.get(id.0 as usize) {
+                let set = audit.probed.entry(NamingAuditHolder::Key(id.0, s.serial)).or_default();
+                for t in targets[..n].iter().flatten() {
+                    set.insert(*t);
+                }
+            }
+        }
+    }
+
+    /// Records that `d`'s extent bit targets were probed under explicit holder
+    /// `h` (debug-only, WP-5093).
+    #[cfg(debug_assertions)]
+    fn note_naming_audit_probe_for(&self, h: NamingAuditHolder, d: DeclId) {
+        if !self.naming_audit_active() || self.templ.extent_miss.is_empty() {
+            return;
+        }
+        let (targets, n) = self.naming_audit_bit_targets(d);
+        if n == 0 {
+            return;
+        }
+        let mut audit = self.key_scopes.naming_audit.borrow_mut();
+        let set = audit.probed.entry(h).or_default();
+        for t in targets[..n].iter().flatten() {
+            set.insert(*t);
+        }
+    }
+
+    /// Debug-only row-funnel naming audit (spec/ast.md §18.14.11, WP-5093):
+    /// called at the written-ref row funnels (`push_written_ref_row`,
+    /// `push_written_spec_with_credit`, `push_token_less_resolved`). When `d`
+    /// carries a set `extent_miss` bit while a recording holder is open, queues
+    /// it to be verified against the holder's probed set when the holder closes.
+    #[cfg(debug_assertions)]
+    pub(crate) fn audit_named_row_target(&self, d: DeclId, at: Loc) {
+        if !self.naming_audit_active() || self.templ.extent_miss.is_empty() {
+            return;
+        }
+        // An uninstantiated variable or function template name in a pattern
+        // (e.g. `v<T>`) is not specialized or read until instantiation; concrete
+        // specializations (`Var` / `Function` with `spec_info`) are still
+        // audited against both their own bit and their template's bit.
+        if matches!(self.kind_of(d), DeclKind::VarTemplate | DeclKind::FunctionTemplate) {
+            return;
+        }
+        let (targets, n) = self.naming_audit_bit_targets(d);
+        if n == 0 {
+            return;
+        }
+        let holder = self.extent_holder();
+        if self.is_no_value_suppressed(holder) {
+            return;
+        }
+        let Some(h) = self.naming_audit_holder_for(holder) else {
+            return;
+        };
+        let mut audit = self.key_scopes.naming_audit.borrow_mut();
+        if audit
+            .probed
+            .get(&h)
+            .is_some_and(|set| targets[..n].iter().flatten().any(|t| set.contains(t)))
+        {
+            return;
+        }
+        audit.pending.entry(h).or_default().push(NamingAuditPending { targets, len: n, at });
+    }
+
+    /// Verifies and clears the naming-audit state for closing holder `h`
+    /// (debug-only, WP-5093).
+    #[cfg(debug_assertions)]
+    fn finish_naming_audit_holder(&mut self, h: NamingAuditHolder, aborted: bool) {
+        let (pending, probed) = {
+            let mut audit = self.key_scopes.naming_audit.borrow_mut();
+            (audit.pending.remove(&h), audit.probed.remove(&h))
+        };
+        let Some(pending) = pending else {
+            return;
+        };
+        if aborted || self.diags.error_count() != 0 {
+            return;
+        }
+        let mut misses = 0u64;
+        let mut stray = Vec::new();
+        for NamingAuditPending { targets, len: n, at } in pending {
+            let hit = probed
+                .as_ref()
+                .is_some_and(|set| targets[..n].iter().flatten().any(|t| set.contains(t)));
+            if !hit && let Some(primary) = targets[0] {
+                misses += 1;
+                stray.push((at, primary));
+            }
+        }
+        if misses != 0 {
+            for _ in 0..misses {
+                self.ast.written_refs.note_naming_audit_miss();
+            }
+            self.key_scopes.naming_audit.borrow_mut().stray.extend(stray);
+        }
+    }
+
+    /// Reports bit-carrying entities that reached a written-ref row funnel
+    /// without being probed under the open holder (WP-5093) as
+    /// `drv_verify_written_refs` errors.
+    #[cfg(debug_assertions)]
+    pub(crate) fn report_stray_naming_reads(&self) {
+        let sm = self.diags.sm();
+        let audit = self.key_scopes.naming_audit.borrow();
+        for &(at, d) in &audit.stray {
+            let msg = format!(
+                "named entity with extent bit reached row funnel without probe: '{}'",
+                self.decl_name(d)
+            );
+            self.diag(kiln_diag::DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(msg)
+                .emit(self.diags);
+        }
+    }
+
     /// M3 for a T1 trait (WP-5033 r2): the implicit special member `k` of
     /// class `r` is read by the trait, which declares it when it is not yet
     /// declared (its lazy member extent then charges); one declared before
@@ -7975,6 +8980,8 @@ impl Sema<'_, '_> {
     /// pattern's ([`Self::note_pattern_extent_miss`]).
     pub(crate) fn note_var_template_bit(&mut self, tmpl: DeclId) {
         if self.extent_events_recorded() && self.pattern_bit_set(tmpl) {
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(tmpl);
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -8025,6 +9032,8 @@ impl Sema<'_, '_> {
         }
         self.key_scopes.member_extent_marks.push(self.key_scopes.extents.len() as u32);
         if self.extent_bit(self.ast.first(m)) {
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(m);
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
         Some(me)
@@ -8112,6 +9121,8 @@ impl Sema<'_, '_> {
     /// the innermost holder is charged, whatever it is (rule M).
     pub(crate) fn note_sibling_named(&mut self, x: DeclId) {
         if self.member_bit_set(x) {
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(x);
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -8359,6 +9370,21 @@ impl Sema<'_, '_> {
         );
         let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;
         let tee_targets = self.base_choice_tee_targets(&tees);
+        #[cfg(debug_assertions)]
+        if !self.templ.extent_miss.is_empty() {
+            for &d in decls.iter().chain(found) {
+                if self.member_bit_reader(d) && missed(d) {
+                    if let Some(h) = Self::naming_audit_holder_for_target(target) {
+                        self.note_naming_audit_probe_for(h, d);
+                    }
+                    for &(t, _) in &tee_targets {
+                        if let Some(h) = Self::naming_audit_holder_for_target(t) {
+                            self.note_naming_audit_probe_for(h, d);
+                        }
+                    }
+                }
+            }
+        }
         let mut q = ks.base_choice_reads.borrow_mut();
         if held {
             q.push(BaseChoiceRead { class: hit, member: true, target, counted, owner: None });
@@ -8606,6 +9632,24 @@ impl Sema<'_, '_> {
             });
             if reads_miss {
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            }
+        }
+        #[cfg(debug_assertions)]
+        if !self.templ.extent_miss.is_empty() {
+            let deps: Vec<DeclId> = self
+                .ast
+                .written_refs
+                .iter_from(names)
+                .filter_map(|(_, r)| r.entity)
+                .filter(|&d| {
+                    let f = self.ast.first(d);
+                    self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+                        && !matches!(self.kind_of(f), DeclKind::CXXRecord | DeclKind::ClassTemplate)
+                        && self.templ.extent_miss.contains(&f)
+                })
+                .collect();
+            for d in deps {
+                self.note_naming_audit_probe(d);
             }
         }
         let _ = self.key_scopes.member_extent_marks.pop();
@@ -9168,6 +10212,8 @@ impl Sema<'_, '_> {
         self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
         let mut missed = false;
         if let Some(e) = self.key_scopes.extents.pop() {
+            #[cfg(debug_assertions)]
+            self.finish_naming_audit_holder(NamingAuditHolder::Extent(e.serial), false);
             let target = record.map(|(entity, fact)| {
                 let d = entity.map_or(e.entity, |d| self.ast.first(d));
                 match fact {
@@ -9410,7 +10456,9 @@ impl Sema<'_, '_> {
         // (an entity extent, which records none) charges, and they do not,
         // as they would not with no extent open, where the innermost of
         // them is the holder.
-        self.note_extent_miss_with(None, ev, !teed, None);
+        if !self.is_shadow_repeat_holder(holder) {
+            self.note_extent_miss_with(None, ev, !teed, None);
+        }
     }
 
     fn record_delegation_on_holder(&mut self, holder: ExtentHolder, d: SubstDelegation) -> bool {
@@ -9710,6 +10758,12 @@ impl Sema<'_, '_> {
             } else {
                 push_attempt(&mut rest, a);
             }
+        }
+        if !attempts.deductions.is_empty() {
+            for &d in &attempts.deductions {
+                self.retire_pending_deduction(d.deduction);
+            }
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
         self.propagate_selection_attempts(rest);
@@ -10761,7 +11815,9 @@ impl Sema<'_, '_> {
                 }
             }
             // The delegation the tees took for `e` accounts it for them.
-            if let Some(ev) = charge {
+            if let Some(ev) = charge
+                && !self.is_shadow_repeat_holder(holder)
+            {
                 self.note_extent_miss_with((!hard).then_some(e), ev, !delegated, None);
                 if !has_tees && matches!(holder, ExtentHolder::Extent | ExtentHolder::Attempt) {
                     broke = true;
@@ -10775,6 +11831,7 @@ impl Sema<'_, '_> {
         self.put_walk_stack(pending);
         if !(broke || closure.is_empty() && closure_exprs.is_empty())
             && let Some(ev) = self.body_closure(closure, closure_exprs, holder)
+            && !self.is_shadow_repeat_holder(holder)
         {
             self.note_extent_miss(None, ev);
         }
@@ -15419,12 +16476,16 @@ impl Sema<'_, '_> {
         }
         let missed = |d: DeclId| self.extent_bit(ast.first(d));
         if missed(entity) {
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(entity);
             return true;
         }
         if let Some((_, info)) = ast.spec_info(entity)
             && info.kind != SpecKind::ExplicitSpecialization
             && (missed(info.from) || self.var_pattern_def(entity).is_some_and(missed))
         {
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(entity);
             return true;
         }
         let mut cur = entity;
@@ -19368,6 +20429,8 @@ impl Sema<'_, '_> {
         }
         let (missed, late) = if depth > 0 && depth <= self.key_scopes.extents.len() {
             let e = self.key_scopes.extents.remove(depth - 1);
+            #[cfg(debug_assertions)]
+            self.finish_naming_audit_holder(NamingAuditHolder::Extent(e.serial), false);
             (e.missed, e.late)
         } else {
             (false, Vec::new())
@@ -19979,6 +21042,8 @@ impl Sema<'_, '_> {
         if !missed {
             missed = self.class_selection_missed(self.ast.semantic_parent(d), true);
         }
+        #[cfg(debug_assertions)]
+        self.note_naming_audit_probe(d);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
@@ -19993,6 +21058,8 @@ impl Sema<'_, '_> {
             return;
         }
         if self.named_extent_missed(self.ast.first(tmpl)) {
+            #[cfg(debug_assertions)]
+            self.note_naming_audit_probe(tmpl);
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
@@ -20026,6 +21093,8 @@ impl Sema<'_, '_> {
         if s.mode != KeyMode::Record {
             return;
         }
+        #[cfg(debug_assertions)]
+        let scope_serial = s.serial;
         let newly = s.misses == 0
             && !s.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
         s.misses = s.misses.max(1);
@@ -20037,6 +21106,8 @@ impl Sema<'_, '_> {
         {
             self.ast.written_refs.note_extent_charge(ExtentChargeEvent::ExtentSummary);
         }
+        #[cfg(debug_assertions)]
+        self.note_naming_audit_probe_for(NamingAuditHolder::Key(id.0, scope_serial), template);
     }
 }
 
@@ -20778,7 +21849,7 @@ mod tests {
                 let ty = s.ast.types.function(QualType::INT, &[], FuncInfo::new(), ExcSpec::None);
                 s.ast.decls.set_ty(pattern, ty);
                 let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
-                let args = ConvertedArgs { sugared: args, canonical: args };
+                let args = ConvertedArgs { sugared: args, canonical: args, by_address: false };
 
                 let quiet = s.ast.written_refs.enter_quiet();
                 // A replay that first calls an existing function template
@@ -25847,6 +26918,158 @@ mod tests {
                 assert_eq!(results[0], want, "{kind:?}: X completed under the key");
                 assert_eq!(results[1], want, "{kind:?}: X reused");
             }
+        });
+    }
+
+    #[test]
+    fn extent_drops_count_none_blocked_and_repeat_holders() {
+        use kiln_ast::written_refs::{ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder};
+
+        with_sema(|s| {
+            s.ast.written_refs.set_on(true);
+            s.ast.written_refs.set_keys_on(true);
+            let tmpl = dummy_fn_template(s, 1);
+            let args = s.ast.types.arg_list(&[]);
+
+            // 1. None holder at translation unit scope.
+            s.note_extent_miss(None, ExtentChargeEvent::Unevaluated);
+            assert_eq!(s.ast.written_refs.extent_drop_holders(), [1, 0, 0]);
+            assert_eq!(
+                s.ast.written_refs.extent_drop_decls()[ExtentDropDeclKind::Namespace as usize],
+                1
+            );
+
+            // 2. Blocked holder on an on-demand instantiation frame.
+            assert!(s.push_inst_frame(FrameKind::FunctionSpec, tmpl, tmpl, Loc::INVALID));
+            s.note_extent_miss(None, ExtentChargeEvent::FunctionBody);
+            s.pop_inst_frame();
+            assert_eq!(s.ast.written_refs.extent_drop_holders(), [1, 1, 0]);
+            assert_eq!(
+                s.ast.written_refs.extent_drop_decls()
+                    [ExtentDropDeclKind::FunctionTemplate as usize],
+                1
+            );
+
+            // 3. Repeat holder on a Skip key scope (nested repeat of an open identity).
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, tmpl, tmpl, Loc::INVALID));
+            let first = s.key_scope_open(SubstKind::Alias, tmpl, args, 0, None).unwrap();
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, tmpl, tmpl, Loc::INVALID));
+            let repeat = s.key_scope_open(SubstKind::Alias, tmpl, args, 0, None).unwrap();
+            assert_eq!(s.key_scopes.scopes[repeat.0 as usize].mode, KeyMode::Skip);
+            s.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            let _ = s.key_scope_close(repeat, true);
+            s.pop_inst_frame();
+            let _ = s.key_scope_close(first, true);
+            s.pop_inst_frame();
+            assert_eq!(s.ast.written_refs.extent_drop_holders(), [1, 1, 1]);
+            assert_eq!(
+                s.ast.written_refs.extent_drop_decls()
+                    [ExtentDropDeclKind::FunctionTemplate as usize],
+                2
+            );
+
+            // 4. Held event under an open extent does not increment drop counters.
+            let active = s.begin_extent(tmpl);
+            assert!(active);
+            s.note_extent_miss(None, ExtentChargeEvent::Unevaluated);
+            s.end_extent(active, None);
+            // Note: end_extent propagates ExtentSummary to the outer None holder (+1 none, +1 ns).
+            assert_eq!(s.ast.written_refs.extent_drop_holders(), [2, 1, 1]);
+            assert_eq!(
+                s.ast.written_refs.extent_drop_decls()[ExtentDropDeclKind::Namespace as usize],
+                2
+            );
+            assert_eq!(
+                s.ast.written_refs.extent_drop_holders().iter().sum::<u64>(),
+                s.ast.written_refs.extent_drop_decls().iter().sum::<u64>()
+            );
+            let _ = (ExtentDropHolder::None, ExtentDropHolder::Blocked, ExtentDropHolder::Repeat);
+        });
+    }
+
+    #[test]
+    fn pending_deduction_pools_trim_on_attach_and_nested_collectors() {
+        use crate::templ::deduce::{ActiveDeduceSource, DeductionProvenance, TrackedParam};
+        use kiln_ast::QualType;
+        use kiln_ast::expr::Radix;
+        use kiln_ast::written_refs::{
+            DeductionParamKind, RefLookup, RefQualifier, RefRole, SelectionPlace, WrittenRef,
+        };
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let e1 =
+                s.ast.builder().int_literal(QualType::INT, 1, Radix::Decimal, Loc::from_raw(5));
+            let e2 =
+                s.ast.builder().int_literal(QualType::INT, 2, Radix::Decimal, Loc::from_raw(9));
+            let push_ref = |s: &mut Sema<'_, '_>, raw: u32| {
+                let loc = Loc::from_raw(raw);
+                let id = s
+                    .ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(loc, Loc::from_raw(raw + 1)),
+                        entity: Some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        flags: 0,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on");
+                (id, crate::performer::Performer::written_expr(id, loc))
+            };
+            let (outer_ref, outer_perf) = push_ref(s, 10);
+            let (inner_ref, inner_perf) = push_ref(s, 20);
+            let mk_prov = |e| DeductionProvenance {
+                params: vec![TrackedParam { kind: DeductionParamKind::Deduced, operands: vec![e] }],
+                source: ActiveDeduceSource::Other,
+                incomplete: false,
+            };
+
+            assert!(s.push_attempt_collector());
+            s.note_deduction_input_provenance(tu, None, Some(tu), mk_prov(e1));
+            assert_eq!(s.key_scopes.pending_deductions.len(), 1);
+
+            assert!(s.push_attempt_collector());
+            s.note_deduction_input_provenance(tu, None, Some(tu), mk_prov(e2));
+            assert_eq!(s.key_scopes.pending_deductions.len(), 2);
+
+            // Finishing inner collector pops only the inner payload; outer stays live.
+            let inner_buf = s.pop_attempt_collector();
+            s.attach_selection_attempts(inner_perf, inner_buf);
+            assert_eq!(s.key_scopes.pending_deductions.len(), 1);
+            assert_eq!(s.key_scopes.pending_deduction_params.len(), 1);
+            assert_eq!(s.key_scopes.pending_deduction_operands.len(), 1);
+
+            // Finishing outer collector drains all transient pending pools back to 0.
+            let outer_buf = s.pop_attempt_collector();
+            s.attach_selection_attempts(outer_perf, outer_buf);
+            assert!(s.key_scopes.pending_deductions.is_empty());
+            assert!(s.key_scopes.pending_deduction_params.is_empty());
+            assert!(s.key_scopes.pending_deduction_operands.is_empty());
+
+            // Both places retained their distinct operands in WrittenRefs.
+            let outer_input = s.ast.subst_deduction_input(
+                s.ast.subst_deduction_inputs_at(SelectionPlace::Written(outer_ref))[0],
+            );
+            let inner_input = s.ast.subst_deduction_input(
+                s.ast.subst_deduction_inputs_at(SelectionPlace::Written(inner_ref))[0],
+            );
+            assert_eq!(
+                s.ast.subst_deduction_param_operands(
+                    &s.ast.subst_deduction_input_params(outer_input)[0]
+                ),
+                &[e1]
+            );
+            assert_eq!(
+                s.ast.subst_deduction_param_operands(
+                    &s.ast.subst_deduction_input_params(inner_input)[0]
+                ),
+                &[e2]
+            );
         });
     }
 }

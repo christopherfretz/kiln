@@ -16,11 +16,11 @@
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
-//! | `selection.suspended_instantiations` | state: the instantiations and cache fills made in quiet windows (§18.18, WP-5165), added to by the consumer |
-//! | `selection.image_entries` | state: entry runs imported from module declaration images (§18.18, WP-5165) |
-//! | `selection.arg_lists` | state: parsed template argument list spans `(head, lo, hi)` (§18.18, WP-5165) |
+//! | `selection.suspended_instantiations` | state: the instantiations and cache fills made in quiet windows (§18.19, WP-5165), added to by the consumer |
+//! | `selection.image_entries` | state: entry runs imported from module declaration images (§18.19, WP-5165) |
+//! | `selection.arg_lists` | state: parsed template argument list spans `(head, lo, hi)` (§18.19, WP-5165) |
 //! | `selection.quiet_depth` | transient: the open quiet windows, none at rest |
-//! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.18) |
+//! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.19) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
@@ -49,19 +49,22 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::made_by::MadeBy;
 use super::search::SearchTable;
+use super::template_id::TemplateIdTable;
 use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
-    DeduceRegions, DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId,
-    FoundSetRec, InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId,
-    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
-    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
+    DeductionParamKind, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder, FailReason,
+    FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling, KnownDivergence,
+    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
+    QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
     REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
     ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route,
     RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionCoverageState,
     SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TOKEN_LESS_DEAD,
-    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey, TokenLessSelection,
-    UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD,
+    TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId, TokenLessKey,
+    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -148,6 +151,13 @@ pub struct WrittenRefsSection {
     /// Selection-place to `Deduction`/`PartialMatch` key links, strictly sorted
     /// by `(place, key)` (§18.14.12, WP-4790).
     subst_place_attempts: Vec<(SelectionPlace, SubstKeyId)>,
+    /// Function-template deduction-input provenance records, live records only,
+    /// compacted (§18.14.12, WP-5232).
+    subst_deduction_inputs: Vec<DeductionInput>,
+    /// Per-parameter provenance pool referenced by `subst_deduction_inputs`.
+    subst_deduction_input_params: Vec<DeductionParamInput>,
+    /// Operand `ExprId` pool referenced by `subst_deduction_input_params`.
+    subst_deduction_input_operands: Vec<ExprId>,
     /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key,
     /// strictly sorted by `SubstKeyId`, stored as raw wire bytes so unknown
     /// reason tags fail closed to [`PlaceIncomplete::Unplaced`] (§18.14.12,
@@ -214,11 +224,15 @@ pub struct WrittenRefsSection {
     spec_marks: Vec<u32>,
     /// The runs of declarations instantiations made, with `marks_on`.
     inst_decls: Vec<(u32, u32)>,
-    /// The instantiations and cache fills made in quiet windows (§18.18).
+    /// Per-written template-id recognition records (§18.18), with `keys_on`.
+    template_ids: Vec<TemplateIdRecognition>,
+    /// Flat declaration pool referenced by `template_ids`, with `keys_on`.
+    template_id_decls: Vec<DeclId>,
+    /// The instantiations and cache fills made in quiet windows (§18.19).
     suspended_instantiations: u32,
-    /// Entry index runs imported from module declaration images (§18.18).
+    /// Entry index runs imported from module declaration images (§18.19).
     image_entries: Vec<(u32, u32)>,
-    /// Parsed template argument list spans `(head, lo, hi)` (§18.18).
+    /// Parsed template argument list spans `(head, lo, hi)` (§18.19).
     arg_lists: Vec<(Loc, u32, u32)>,
 }
 
@@ -258,6 +272,7 @@ impl WrittenRefs {
         let mut token_less = Vec::with_capacity(self.token_less_len());
         let mut tl_remap = if self.subst.attempts_by_place.is_empty()
             && self.subst.token_less_made_by.is_empty()
+            && self.subst.deduction_inputs.is_empty()
         {
             Vec::new()
         } else {
@@ -288,6 +303,42 @@ impl WrittenRefs {
             }
             subst_place_attempts.sort_unstable();
             subst_place_attempts.dedup();
+        }
+        let mut subst_deduction_inputs = Vec::new();
+        let mut subst_deduction_input_params = Vec::new();
+        let mut subst_deduction_input_operands = Vec::new();
+        if !self.subst.deduction_inputs.is_empty() {
+            for (_, d) in self.subst_deduction_inputs() {
+                let mapped_place = match d.place {
+                    SelectionPlace::TokenLess(id) => {
+                        let Some(new_id) = tl_remap.get(id.index()).copied().flatten() else {
+                            continue;
+                        };
+                        SelectionPlace::TokenLess(new_id)
+                    }
+                    other => other,
+                };
+                let pstart = subst_deduction_input_params.len() as u32;
+                let params = self.subst_deduction_input_params(d);
+                for p in params {
+                    let ostart = subst_deduction_input_operands.len() as u32;
+                    let ops = self.subst_deduction_param_operands(p);
+                    subst_deduction_input_operands.extend_from_slice(ops);
+                    subst_deduction_input_params.push(DeductionParamInput {
+                        kind: p.kind,
+                        operands: (ostart, ops.len() as u32),
+                    });
+                }
+                subst_deduction_inputs.push(DeductionInput {
+                    place: mapped_place,
+                    template: d.template,
+                    key: d.key,
+                    spec: d.spec,
+                    complete: d.complete,
+                    live: true,
+                    params: (pstart, params.len() as u32),
+                });
+            }
         }
         let (subst_spec_made_by, subst_token_less_made_by) =
             self.made_by_section(&|id| tl_remap.get(id.index()).copied().flatten());
@@ -351,6 +402,9 @@ impl WrittenRefs {
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
             subst_key_reach_short: self.subst.key_reach_short.clone(),
             subst_place_attempts,
+            subst_deduction_inputs,
+            subst_deduction_input_params,
+            subst_deduction_input_operands,
             subst_place_incomplete: self
                 .sorted_place_incomplete()
                 .into_iter()
@@ -381,6 +435,16 @@ impl WrittenRefs {
             marks,
             spec_marks,
             inst_decls,
+            template_ids: if self.subst_keys_on() {
+                self.template_ids.recs.clone()
+            } else {
+                Vec::new()
+            },
+            template_id_decls: if self.subst_keys_on() {
+                self.template_ids.decls.clone()
+            } else {
+                Vec::new()
+            },
             suspended_instantiations: self.suspended_instantiations(),
             image_entries: self.image_entry_ranges().to_vec(),
             arg_lists: self.arg_lists().to_vec(),
@@ -605,6 +669,77 @@ impl WrittenRefs {
                 .and_modify(|list| list.push_unchecked(place))
                 .or_insert(SmallIds::One(place));
         }
+        if !s.keys_on
+            && (!s.subst_deduction_inputs.is_empty()
+                || !s.subst_deduction_input_params.is_empty()
+                || !s.subst_deduction_input_operands.is_empty())
+        {
+            return Err("deduction-input provenance present while substitution keys are off");
+        }
+        let mut deduction_inputs_by_place: FxHashMap<SelectionPlace, SmallIds<DeductionInputId>> =
+            FxHashMap::default();
+        let mut deduction_inputs_by_key: FxHashMap<SubstKeyId, SmallIds<DeductionInputId>> =
+            FxHashMap::default();
+        let nparams_pool = s.subst_deduction_input_params.len();
+        let nops_pool = s.subst_deduction_input_operands.len();
+        for (idx, d) in s.subst_deduction_inputs.iter().enumerate() {
+            if !d.live {
+                return Err("a deduction-input record is not live");
+            }
+            let place_ok = match d.place {
+                SelectionPlace::Written(id) => id.index() < n,
+                SelectionPlace::Spec(id) => {
+                    s.specs.get(id.index()).is_some_and(|r| r.flags & SPEC_DEAD == 0)
+                }
+                SelectionPlace::TokenLess(id) => id.index() < s.token_less.len(),
+                SelectionPlace::Subst(parent) => parent.index() < nkeys,
+                SelectionPlace::SpecEntry { entry, .. } => entry.index() < n,
+            };
+            if !place_ok {
+                return Err("a deduction-input record names a dead or out-of-range place");
+            }
+            if let Some(k) = d.key {
+                if k.index() >= nkeys {
+                    return Err("a deduction-input record names a key out of range");
+                }
+                if d.place == SelectionPlace::Subst(k) {
+                    return Err("a deduction-input record references itself");
+                }
+            }
+            let (plo, plen) = d.params;
+            let pend = (plo as usize).saturating_add(plen as usize);
+            if pend > nparams_pool {
+                return Err("a deduction-input parameter span out of range");
+            }
+            for p in &s.subst_deduction_input_params[plo as usize..pend] {
+                let (olo, olen) = p.operands;
+                let oend = (olo as usize).saturating_add(olen as usize);
+                if oend > nops_pool {
+                    return Err("a deduction-input operand span out of range");
+                }
+                if p.kind == DeductionParamKind::Deduced && olen == 0 {
+                    return Err("a deduced parameter has no operand expressions");
+                }
+                if d.complete
+                    && !matches!(p.kind, DeductionParamKind::Deduced | DeductionParamKind::Explicit)
+                {
+                    return Err(
+                        "a complete deduction-input record contains an incomplete parameter",
+                    );
+                }
+            }
+            let did = DeductionInputId::from_index(idx);
+            deduction_inputs_by_place
+                .entry(d.place)
+                .and_modify(|list| list.push_unchecked(did))
+                .or_insert(SmallIds::One(did));
+            if let Some(k) = d.key {
+                deduction_inputs_by_key
+                    .entry(k)
+                    .and_modify(|list| list.push_unchecked(did))
+                    .or_insert(SmallIds::One(did));
+            }
+        }
         if !s.keys_on && !s.subst_place_incomplete.is_empty() {
             return Err("place-incomplete flags present while substitution keys are off");
         }
@@ -710,6 +845,9 @@ impl WrittenRefs {
             dependent_no_account_commits: 0,
             failed_run_no_remark: 0,
             extent_charges: [0; ExtentChargeEvent::ALL.len()],
+            extent_drop_holders: [0; ExtentDropHolder::ALL.len()],
+            extent_drop_decls: [0; ExtentDropDeclKind::ALL.len()],
+            naming_audit_misses: 0,
             conserved_certified: FxHashSet::default(),
             late_charges: 0,
             late_work: 0,
@@ -726,6 +864,11 @@ impl WrittenRefs {
             expr_row_nodes: FxHashMap::default(),
             attempts_by_place,
             places_by_attempt,
+            deduction_inputs: std::mem::take(&mut s.subst_deduction_inputs),
+            deduction_input_params: std::mem::take(&mut s.subst_deduction_input_params),
+            deduction_input_operands: std::mem::take(&mut s.subst_deduction_input_operands),
+            deduction_inputs_by_place,
+            deduction_inputs_by_key,
             spec_made_by: FxHashMap::default(),
             token_less_made_by: FxHashMap::default(),
             key_place_incomplete,
@@ -824,11 +967,48 @@ impl WrittenRefs {
         );
         let spec_made_by = std::mem::take(&mut s.subst_spec_made_by);
         let token_less_made_by = std::mem::take(&mut s.subst_token_less_made_by);
-        let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        let template_ids = Self::validate_template_ids(&mut s)?;
+        let mut t = WrittenRefs { subst, template_ids, ..Self::from_section_main(s, on)? };
         t.restore_made_by(&spec_made_by, &token_less_made_by)?;
         t.spec_nodes = spec_nodes;
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
+    }
+
+    /// Validates and constructs the keys-only template-id recognition table
+    /// (§18.18).
+    fn validate_template_ids(s: &mut WrittenRefsSection) -> Result<TemplateIdTable, &'static str> {
+        if !s.keys_on {
+            if !s.template_ids.is_empty() || !s.template_id_decls.is_empty() {
+                return Err("template-id recognition records carried with keys off");
+            }
+            return Ok(TemplateIdTable::default());
+        }
+        let n_entries = s.entries.len();
+        let n_decls = s.template_id_decls.len();
+        let mut seen_entries = FxHashSet::default();
+        for rec in &s.template_ids {
+            if rec.flags & !TID_FLAGS_MASK != 0 {
+                return Err("template-id recognition record has unknown flags");
+            }
+            if let Some(e) = rec.entry
+                && (e.index() >= n_entries || !seen_entries.insert(e))
+            {
+                return Err("template-id recognition entry out of range or duplicated");
+            }
+            if let Some((start, len)) = rec.found_templates_range()
+                && (start as usize).saturating_add(usize::from(len)) > n_decls
+            {
+                return Err("template-id recognition found-template slice out of range");
+            }
+        }
+        let mut table = TemplateIdTable {
+            recs: std::mem::take(&mut s.template_ids),
+            decls: std::mem::take(&mut s.template_id_decls),
+            ..TemplateIdTable::default()
+        };
+        table.rebuild_indices();
+        Ok(table)
     }
 
     /// The per-specialization misses' index; refuses a `(spec, at)` miss kept twice.
@@ -1402,6 +1582,7 @@ impl WrittenRefs {
         let producer = self.subst.on;
         if !keys {
             self.subst = SubstTable::default();
+            self.template_ids.clear();
             self.unrecorded.retain(|u| !u.keys_only());
             if producer {
                 for entry in &mut self.entries {
@@ -1412,6 +1593,7 @@ impl WrittenRefs {
         }
         if !producer {
             self.subst = SubstTable { on: true, ..SubstTable::default() };
+            self.template_ids.clear();
             self.unrecorded.push(Unrecorded::PrefixKeys { files });
         }
     }
@@ -1632,7 +1814,23 @@ impl Ast {
             in_space(space::ARG_LIST, crate::ids::RawId::raw(x.args))
                 && x.root.is_none_or(|q| in_space(space::TYPE, q.to_raw() >> 3))
         });
-        if spelling_ok { Ok(()) } else { Err("a key spelling's handle out of range") }
+        if !spelling_ok {
+            return Err("a key spelling's handle out of range");
+        }
+        let ded_ok = s.subst_deduction_inputs.iter().all(|d| {
+            in_space(space::DECL, crate::ids::RawId::raw(d.template))
+                && d.spec.is_none_or(|sp| in_space(space::DECL, crate::ids::RawId::raw(sp)))
+                && match d.place {
+                    SelectionPlace::SpecEntry { spec, .. } => {
+                        in_space(space::DECL, crate::ids::RawId::raw(spec))
+                    }
+                    _ => true,
+                }
+        }) && s
+            .subst_deduction_input_operands
+            .iter()
+            .all(|&e| in_space(space::EXPR, crate::ids::RawId::raw(e)));
+        if ded_ok { Ok(()) } else { Err("a deduction-input handle out of range") }
     }
 }
 
@@ -4392,5 +4590,203 @@ mod tests {
         let mut bad_oob = ast.written_refs.section();
         bad_oob.arg_lists = vec![(head, 0, 3)];
         assert!(WrittenRefs::from_section(bad_oob, true).is_err());
+    }
+
+    #[test]
+    fn template_ids_round_trip_and_are_validated() {
+        use crate::written_refs::{
+            TID_FOLLOWED_BY_LPAREN, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+            TemplateIdRecognitionBasis,
+        };
+        type Mutate = fn(&mut WrittenRefsSection);
+
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let eid = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let rec = TemplateIdRecognition {
+            entry: Some(eid),
+            name: Some(DeclName::EMPTY),
+            name_span: Span::new(Loc::from_raw(5), Loc::from_raw(6)),
+            langle: Loc::from_raw(6),
+            rangle: Loc::from_raw(10),
+            context: TemplateIdContext::Expr,
+            flags: TID_FOLLOWED_BY_LPAREN,
+            enclosing: Some(tu),
+            basis: TemplateIdRecognitionBasis::LookupFoundTemplate {
+                kind: TemplateDeclKind::Function,
+                templates_start: 0,
+                templates_len: 0,
+            },
+        };
+        let tid = ast.written_refs.record_template_id(rec, &[tu]).unwrap();
+        assert_eq!(
+            ast.written_refs.template_id_found_templates(
+                ast.written_refs.template_id_recognition_by_id(tid).unwrap()
+            ),
+            &[tu]
+        );
+
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, true), 0).expect("restore");
+        let got = restored.written_refs.template_id_recognition(eid).unwrap();
+        assert_eq!(got.langle, Loc::from_raw(6));
+        assert_eq!(got.rangle, Loc::from_raw(10));
+        assert_eq!(restored.written_refs.template_id_found_templates(got), &[tu]);
+
+        // Restoring with keys off drops template-id records cleanly.
+        let mut restored_off = new_ast();
+        let mut rd_off = Reader::new(&bytes);
+        restored_off.get_written_refs(&mut rd_off, (true, false), 0).expect("restore off");
+        assert!(restored_off.written_refs.template_id_recognitions().is_empty());
+
+        // Validation catches corrupt sections.
+        let base = ast.written_refs.section();
+        let bad_cases: [(&str, Mutate); 4] = [
+            ("keys off with template_ids", |s| s.keys_on = false),
+            ("unknown flags", |s| s.template_ids[0].flags = 0x80),
+            ("entry out of range", |s| {
+                s.template_ids[0].entry = Some(WrittenRefId::from_index(99));
+            }),
+            ("found_templates slice out of range", |s| {
+                if let TemplateIdRecognitionBasis::LookupFoundTemplate { templates_len, .. } =
+                    &mut s.template_ids[0].basis
+                {
+                    *templates_len = 5;
+                }
+            }),
+        ];
+        for (why, mutate) in bad_cases {
+            let mut s = base.clone();
+            mutate(&mut s);
+            assert!(
+                WrittenRefs::from_section(s, true).is_err(),
+                "must reject corrupt template-id section: {why}"
+            );
+        }
+    }
+
+    #[test]
+    fn deduction_inputs_round_trip_and_validation() {
+        use crate::expr::Radix;
+
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let e1 =
+            ast.builder().int_literal(crate::QualType::INT, 1, Radix::Decimal, Loc::from_raw(5));
+        let e2 =
+            ast.builder().int_literal(crate::QualType::INT, 2, Radix::Decimal, Loc::from_raw(7));
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let w = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let place = SelectionPlace::Written(w);
+        let did = ast
+            .written_refs
+            .record_deduction_input(
+                place,
+                tu,
+                None,
+                Some(tu),
+                true,
+                &[(DeductionParamKind::Explicit, &[]), (DeductionParamKind::Deduced, &[e1, e2])],
+            )
+            .expect("record");
+        assert_eq!(ast.subst_deduction_inputs_at(place), &[did]);
+
+        // Round-trip through Ast::put_written_refs / get_written_refs.
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let _ = restored.builder().int_literal(
+            crate::QualType::INT,
+            1,
+            Radix::Decimal,
+            Loc::from_raw(5),
+        );
+        let _ = restored.builder().int_literal(
+            crate::QualType::INT,
+            2,
+            Radix::Decimal,
+            Loc::from_raw(7),
+        );
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, true), 0).expect("restore");
+        let rids = restored.subst_deduction_inputs_at(place);
+        assert_eq!(rids.len(), 1);
+        let r = restored.subst_deduction_input(rids[0]);
+        assert_eq!(r.place, place);
+        assert_eq!(r.template, tu);
+        assert_eq!(r.key, None);
+        assert_eq!(r.spec, Some(tu));
+        assert!(r.complete);
+        let rparams = restored.subst_deduction_input_params(r);
+        assert_eq!(rparams.len(), 2);
+        assert_eq!(rparams[0].kind, DeductionParamKind::Explicit);
+        assert!(restored.subst_deduction_param_operands(&rparams[0]).is_empty());
+        assert_eq!(rparams[1].kind, DeductionParamKind::Deduced);
+        assert_eq!(restored.subst_deduction_param_operands(&rparams[1]), &[e1, e2]);
+
+        // Keys-off consumer drops deduction-input records cleanly.
+        let mut plain = new_ast();
+        let _ =
+            plain.builder().int_literal(crate::QualType::INT, 1, Radix::Decimal, Loc::from_raw(5));
+        let _ =
+            plain.builder().int_literal(crate::QualType::INT, 2, Radix::Decimal, Loc::from_raw(7));
+        let mut rd = Reader::new(&bytes);
+        plain.get_written_refs(&mut rd, (true, false), 0).expect("restore keys off");
+        assert!(plain.subst_deduction_inputs().next().is_none());
+        assert_eq!(plain.written_refs.subst_mem(), (0, 0));
+
+        assert_deduction_inputs_validation(&ast.written_refs.section());
+    }
+
+    fn assert_deduction_inputs_validation(base: &WrittenRefsSection) {
+        type CorruptSection = fn(&mut WrittenRefsSection);
+        let bad_cases: [(&str, CorruptSection); 7] = [
+            ("present with keys off", |s| s.keys_on = false),
+            ("not live", |s| s.subst_deduction_inputs[0].live = false),
+            ("dead place", |s| {
+                s.subst_deduction_inputs[0].place =
+                    SelectionPlace::Written(WrittenRefId::from_index(99));
+            }),
+            ("out-of-range key", |s| {
+                s.subst_deduction_inputs[0].key = Some(SubstKeyId::from_index(99));
+            }),
+            ("bad param span", |s| s.subst_deduction_inputs[0].params = (0, 99)),
+            ("deduced with zero operands", |s| {
+                s.subst_deduction_input_params[1].operands = (0, 0);
+            }),
+            ("complete with default param", |s| {
+                s.subst_deduction_input_params[0].kind = DeductionParamKind::Default;
+            }),
+        ];
+        for (label, corrupt) in bad_cases {
+            let mut s = base.clone();
+            corrupt(&mut s);
+            assert!(
+                WrittenRefs::from_section(s, true).is_err(),
+                "expected corruption `{label}` to fail restore"
+            );
+        }
+
+        // Out-of-range operand ExprId rejected by Ast handle validation.
+        let mut oob_ast = new_ast();
+        oob_ast.written_refs.set_on(true);
+        oob_ast.written_refs.set_keys_on(true);
+        let ow = oob_ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        oob_ast.written_refs.record_deduction_input(
+            SelectionPlace::Written(ow),
+            oob_ast.tu,
+            None,
+            None,
+            true,
+            &[(DeductionParamKind::Deduced, &[ExprId::new(999)])],
+        );
+        let oob_bytes = put(&oob_ast);
+        let mut check_ast = new_ast();
+        let mut rd = Reader::new(&oob_bytes);
+        assert!(check_ast.get_written_refs(&mut rd, (true, true), 0).is_err());
     }
 }

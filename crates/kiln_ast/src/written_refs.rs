@@ -43,6 +43,8 @@ pub use selcov::{
 mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
+#[path = "written_refs_template_id.rs"]
+mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
@@ -58,6 +60,11 @@ pub use search::{
 };
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
+};
+pub use template_id::{
+    AssumedTemplateLookup, TID_FLAGS_MASK, TID_FOLLOWED_BY_LPAREN, TID_IN_TEMPLATE_ARG,
+    TID_OPERATOR_NAME, TID_QUALIFIED, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+    TemplateIdRecognitionBasis, TemplateIdRecognitionId,
 };
 
 /// The id of a table entry (index + 1).
@@ -387,11 +394,15 @@ pub enum AdlReach {
     /// No ADL, either because the name is not called, the written syntax or
     /// ordinary lookup suppresses ADL, or the call has no written arguments.
     None = 1,
-    /// All written arguments have nondependent types and the associated
-    /// namespaces are fixed at the definition.
+    /// The associated namespace set does not change per specialization.
+    /// A nondependent class type can be incomplete at the definition and
+    /// still give fixed reach.
     Fixed = 2,
-    /// The associated set can change with substitution of a type-dependent
-    /// argument or an argument pack expansion.
+    /// The fail-closed result for a type-dependent written argument or an
+    /// argument pack expansion, including one that can expand to zero
+    /// arguments. It can over-report when the argument form contributes no
+    /// associated namespace, as with a braced-init-list with a type-dependent
+    /// initializer or `pack(sizeof(Args)...)`.
     Dependent = 3,
 }
 
@@ -1613,7 +1624,7 @@ struct SpecWatch {
 
 type SpecOccurrenceIndex = FxHashMap<(WrittenRefId, DeclId), Vec<SpecRefId>>;
 
-/// What [`WrittenRefs::leave_quiet`] restores (§18.18).
+/// What [`WrittenRefs::leave_quiet`] restores (§18.19).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a quiet window is closed with `leave_quiet`"]
 pub struct QuietWindow {
@@ -1622,28 +1633,28 @@ pub struct QuietWindow {
     counted: bool,
 }
 
-/// Recording state used by selection coverage (§18.18).
+/// Recording state used by selection coverage (§18.19).
 #[derive(Clone, Debug, Default)]
 struct SelectionCoverageState {
     /// Depth of the quiet windows that switched a recording table off for
-    /// a comparison, probe or replay (§18.18): see
+    /// a comparison, probe or replay (§18.19): see
     /// [`WrittenRefs::enter_quiet`].
     quiet_depth: u32,
     /// The instantiations and cache fills made inside a quiet window of a
-    /// recording table (§18.18 `SuspendedInstantiation`). Carried by
+    /// recording table (§18.19 `SuspendedInstantiation`). Carried by
     /// snapshots and module images and added.
     suspended_instantiations: u32,
-    /// The unit had an error (§18.18 `UnitErrors`): set when it is
+    /// The unit had an error (§18.19 `UnitErrors`): set when it is
     /// finished. Never carried: a prefix or image is made without errors.
     unit_errors: bool,
     /// Entry index runs `[lo, hi)` imported from module declaration images
-    /// (§18.18 `ModuleImagePattern`). Carried by PCH snapshots.
+    /// (§18.19 `ModuleImagePattern`). Carried by PCH snapshots.
     image_entries: Vec<(u32, u32)>,
     /// Parsed template argument lists `(head token, lo, hi)` with `lo < hi`
-    /// (§18.18 "Argument-list spans"). Carried by snapshots and module images.
+    /// (§18.19 "Argument-list spans"). Carried by snapshots and module images.
     arg_lists: Vec<(Loc, u32, u32)>,
     /// Verifier-only angle-bracket bounds `(l, r, lo, hi)` for
-    /// `KILN_VERIFY_WRITTEN_REFS` (§18.18 "Verify"). Never carried.
+    /// `KILN_VERIFY_WRITTEN_REFS` (§18.19 "Verify"). Never carried.
     arg_list_angles: Option<Vec<(Loc, Loc, u32, u32)>>,
 }
 
@@ -1815,6 +1826,9 @@ pub struct WrittenRefs {
     /// The substitution keys and their rows (§18.14): empty, and never
     /// allocated, unless `-fkiln-written-ref-keys` is on.
     subst: SubstTable,
+    /// Per-written template-id recognition records (§18.18): empty, and never
+    /// allocated, unless `-fkiln-written-ref-keys` is on.
+    template_ids: template_id::TemplateIdTable,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -2079,9 +2093,18 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
-    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
+    /// Per-event-letter extent charge counts `(a)`..`(j)` (parse-local census
     /// counter, WP-5026).
     extent_charges: [u64; ExtentChargeEvent::ALL.len()],
+    /// Dropped `note_extent_miss` events by holder kind (`none`, `blocked`,
+    /// `repeat`; parse-local census counter, WP-5093).
+    extent_drop_holders: [u64; ExtentDropHolder::ALL.len()],
+    /// Dropped `note_extent_miss` events by declaration kind (parse-local
+    /// census counter, WP-5093).
+    extent_drop_decls: [u64; ExtentDropDeclKind::ALL.len()],
+    /// Debug-only row-funnel naming audit misses (parse-local census counter,
+    /// always 0 in release builds, WP-5093).
+    naming_audit_misses: u64,
     /// The identities of the keys some extent conserved as certified (rule
     /// K, §18.14.11; parse-local, never carried), and how many of them were
     /// marked `diverged` afterwards: a late charge the extent's settled bit
@@ -2144,6 +2167,20 @@ struct SubstTable {
     /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// Recorded function-template deduction-input provenance entries
+    /// (§18.14.12, WP-5232). Empty (0 bytes allocated) when
+    /// `-fkiln-written-ref-keys` is off.
+    deduction_inputs: Vec<DeductionInput>,
+    /// Per-parameter provenance pool referenced by `deduction_inputs`.
+    deduction_input_params: Vec<DeductionParamInput>,
+    /// Operand `ExprId` pool referenced by `deduction_input_params`.
+    deduction_input_operands: Vec<ExprId>,
+    /// O(1) index from each selection place to its live deduction-input
+    /// provenance records (§18.14.12, WP-5232).
+    deduction_inputs_by_place: FxHashMap<SelectionPlace, SmallIds<DeductionInputId>>,
+    /// O(1) index from each committed `Deduction` key to its live
+    /// deduction-input provenance records (§18.14.12, WP-5232).
+    deduction_inputs_by_key: FxHashMap<SubstKeyId, SmallIds<DeductionInputId>>,
     /// The makers of each template-keyed ordinary row: the committed keys
     /// whose run recorded it (§18.14.12, WP-5087). Empty when keys are off.
     spec_made_by: FxHashMap<SpecRefId, made_by::MadeBy>,
@@ -2752,6 +2789,117 @@ impl PlaceIncomplete {
     }
 }
 
+/// The id of a recorded function-template deduction-input provenance entry
+/// (spec/ast.md §18.14.12, WP-5232; index + 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct DeductionInputId(NonZeroU32);
+
+impl DeductionInputId {
+    /// Zero-based index in the deduction-input table.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("deduction-input table exhausted");
+        DeductionInputId(NonZeroU32::new(n).expect("index + 1 is never 0"))
+    }
+}
+
+/// How one template parameter's argument was obtained during a function
+/// template deduction attempt (spec/ast.md §18.14.12, WP-5232).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum DeductionParamKind {
+    /// Deduced cleanly from one or more call-operand expressions
+    /// (`[temp.deduct.call]`); its operand list is always non-empty.
+    Deduced = 0,
+    /// Fixed by an explicit template argument (no call operand).
+    Explicit = 1,
+    /// Obtained from a default template argument (`template<class U = int>`).
+    Default = 2,
+    /// A template parameter pack (explicit, deduced across operands, or
+    /// empty-deduced).
+    Pack = 3,
+    /// Deduced from a non-operand source (`[temp.deduct.funcaddr]`,
+    /// `[temp.deduct.decl]`, `[temp.deduct.conv]`, an overload-set argument,
+    /// a synthetic expression-less argument, a bound value type, or an
+    /// operand whose expression was not carried by a module declaration image).
+    Other = 4,
+    /// Left undeduced (a non-deduced context, or deduction stopped before
+    /// this parameter was deduced).
+    Undeduced = 5,
+}
+
+impl DeductionParamKind {
+    /// Decodes a wire discriminant (`None` for unknown bytes).
+    #[must_use]
+    pub const fn from_u8(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(Self::Deduced),
+            1 => Some(Self::Explicit),
+            2 => Some(Self::Default),
+            3 => Some(Self::Pack),
+            4 => Some(Self::Other),
+            5 => Some(Self::Undeduced),
+            _ => None,
+        }
+    }
+
+    /// Short human-readable label for dumps and diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Deduced => "deduced",
+            Self::Explicit => "explicit",
+            Self::Default => "default",
+            Self::Pack => "pack",
+            Self::Other => "other",
+            Self::Undeduced => "undeduced",
+        }
+    }
+}
+
+/// Per-parameter deduction-input provenance in a [`DeductionInput`] record
+/// (spec/ast.md §18.14.12, WP-5232).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct DeductionParamInput {
+    /// How this template parameter's value was obtained.
+    pub kind: DeductionParamKind,
+    /// Contiguous `(start, len)` span in `SubstTable::deduction_input_operands`.
+    pub(crate) operands: (u32, u32),
+}
+
+/// Deduction-input provenance for one function template deduction attempt
+/// (failed or successful) at a [`SelectionPlace`] (spec/ast.md §18.14.12,
+/// WP-5232).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct DeductionInput {
+    /// The selection place where this deduction attempt ran.
+    pub place: SelectionPlace,
+    /// The function template's canonical first declaration.
+    pub template: DeclId,
+    /// The committed `SubstKind::Deduction` attempt key if this attempt
+    /// committed or matched one (`None` on success or on a failure that
+    /// opened no key scope).
+    pub key: Option<SubstKeyId>,
+    /// The formed specialization's canonical first declaration if deduction
+    /// succeeded (`None` on failure).
+    pub spec: Option<DeclId>,
+    /// True iff every template parameter's value came strictly from
+    /// attributed call-operand expression(s) (`Deduced`) or an explicit
+    /// template argument (`Explicit`), with no non-deduced context, default
+    /// template argument, parameter pack, function-type / overload-set
+    /// deduction, synthetic operand, or mid-deduction attribution failure.
+    pub complete: bool,
+    /// False once its place or referenced entity was dropped/rolled back.
+    pub(crate) live: bool,
+    /// Contiguous `(start, len)` span in `SubstTable::deduction_input_params`,
+    /// one entry per template parameter of `template` in parameter order.
+    pub(crate) params: (u32, u32),
+}
+
 /// The id of a named root of a discarded-only mark (spec/ast.md §18.14.14,
 /// WP-5127): an index into [`WrittenRefs::discard_trial`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -2968,6 +3116,109 @@ impl ExtentChargeEvent {
             Self::UncommittedScope => 'h',
             Self::ChildKey => 'i',
             Self::MemberBit => 'j',
+        }
+    }
+}
+
+/// Holder kind for which `note_extent_miss` dropped an extent-accounting event
+/// (spec/ast.md §18.14.11, WP-5093).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentDropHolder {
+    /// No holder was open (`ExtentHolder::None`).
+    None = 0,
+    /// An active constant-evaluation or on-demand instantiation boundary
+    /// blocked the holder walk (`ExtentHolder::Blocked`).
+    Blocked = 1,
+    /// The innermost charging key scope was a non-recording repeat
+    /// (`ExtentHolder::Repeat`).
+    Repeat = 2,
+}
+
+impl ExtentDropHolder {
+    /// All dropped holder kinds in census order.
+    pub const ALL: [Self; 3] = [Self::None, Self::Blocked, Self::Repeat];
+
+    /// Census label for this dropped holder kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Blocked => "blocked",
+            Self::Repeat => "repeat",
+        }
+    }
+}
+
+/// Declaration kind active when `note_extent_miss` dropped an
+/// extent-accounting event (spec/ast.md §18.14.11, WP-5093).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentDropDeclKind {
+    /// Translation unit, namespace, linkage specification, or export block.
+    Namespace = 0,
+    /// Non-template class or class template specialization.
+    Class = 1,
+    /// Class template pattern, class template, or partial specialization.
+    ClassTemplate = 2,
+    /// Non-template function, member function, or function specialization.
+    Function = 3,
+    /// Function template or templated function pattern.
+    FunctionTemplate = 4,
+    /// Variable, static data member, structured binding, or variable
+    /// specialization.
+    Var = 5,
+    /// Variable template or variable template partial specialization.
+    VarTemplate = 6,
+    /// Typedef, type alias, or alias template.
+    Alias = 7,
+    /// Enumeration or enumerator.
+    Enum = 8,
+    /// Non-static data member (field or indirect field).
+    Field = 9,
+    /// Function parameter or template parameter.
+    Param = 10,
+    /// Concept definition.
+    Concept = 11,
+    /// Any other declaration kind.
+    Other = 12,
+}
+
+impl ExtentDropDeclKind {
+    /// All declaration kinds in census order.
+    pub const ALL: [Self; 13] = [
+        Self::Namespace,
+        Self::Class,
+        Self::ClassTemplate,
+        Self::Function,
+        Self::FunctionTemplate,
+        Self::Var,
+        Self::VarTemplate,
+        Self::Alias,
+        Self::Enum,
+        Self::Field,
+        Self::Param,
+        Self::Concept,
+        Self::Other,
+    ];
+
+    /// Census label for this declaration kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Namespace => "ns",
+            Self::Class => "class",
+            Self::ClassTemplate => "class-tmpl",
+            Self::Function => "fn",
+            Self::FunctionTemplate => "fn-tmpl",
+            Self::Var => "var",
+            Self::VarTemplate => "var-tmpl",
+            Self::Alias => "alias",
+            Self::Enum => "enum",
+            Self::Field => "field",
+            Self::Param => "param",
+            Self::Concept => "concept",
+            Self::Other => "other",
         }
     }
 }
@@ -3370,21 +3621,21 @@ pub enum RegionPart {
     /// A dependent `constexpr`/`consteval` function's body (WP-4996).
     ConstexprBody = 12,
     /// The declared type of a templated variable, static data member or
-    /// variable template (selection coverage, §18.18; no key reads it).
+    /// variable template (selection coverage, §18.19; no key reads it).
     DeclType = 13,
     /// The written underlying type of a member enumeration of a class
-    /// template (§18.18; no key reads it).
+    /// template (§18.19; no key reads it).
     EnumBase = 14,
     /// A function contract specifier's predicate (`index` = its position
-    /// among the declaration's contract specifiers; §18.18; no key reads
+    /// among the declaration's contract specifiers; §18.19; no key reads
     /// it).
     Contract = 15,
     /// A templated function definition's body, mem-initializers included
-    /// (§18.18; no key reads it).
+    /// (§18.19; no key reads it).
     Body = 16,
-    /// The member-specification of a templated class definition (§18.18).
+    /// The member-specification of a templated class definition (§18.19).
     Members = 17,
-    /// A function parameter's written default argument (§18.18; no key reads it).
+    /// A function parameter's written default argument (§18.19; no key reads it).
     FunctionDefault = 18,
 }
 
@@ -3417,7 +3668,7 @@ impl RegionPart {
 
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, `FunctionDefault`, §18.18) belong to none.
+    /// `Members`, `FunctionDefault`, §18.19) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {
@@ -5169,10 +5420,17 @@ impl WrittenRefs {
     /// `id` for candidate `decl` (first declaration), if recorded (§18.16).
     #[inline]
     pub fn pattern_ord_routes(&self, id: WrittenRefId, decl: DeclId) -> Option<&[Route]> {
+        self.pattern_ord_route_set_id(id, decl).map(|s| self.routes_of(s))
+    }
+
+    /// The stored route set for a definition-time ordinary candidate,
+    /// including its completeness flags.
+    #[inline]
+    pub fn pattern_ord_route_set_id(&self, id: WrittenRefId, decl: DeclId) -> Option<RouteSetId> {
         if self.spec_ord_routes.is_empty() {
             return None;
         }
-        self.spec_ord_routes.get(&(id, decl)).map(|&s| self.routes_of(s))
+        self.spec_ord_routes.get(&(id, decl)).copied()
     }
 
     /// Every `(entry, candidate_first_decl)` with its definition-time ordinary
@@ -5260,7 +5518,7 @@ impl WrittenRefs {
         !std::mem::replace(&mut self.no_nodes, !on)
     }
 
-    /// Opens a quiet window (§18.18): recording and pattern nodes are
+    /// Opens a quiet window (§18.19): recording and pattern nodes are
     /// switched off for a comparison, a probe or a replay whose own
     /// selections another row holds. Returns what
     /// [`Self::leave_quiet`] restores. Inside the window an instantiation
@@ -5290,7 +5548,7 @@ impl WrittenRefs {
     }
 
     /// True inside a quiet window of a recording table, or while the
-    /// table records without pattern nodes (§18.8, §18.18): an
+    /// table records without pattern nodes (§18.8, §18.19): an
     /// instantiation started now records no rows or no misses.
     #[inline]
     pub fn in_quiet_window(&self) -> bool {
@@ -5298,7 +5556,7 @@ impl WrittenRefs {
     }
 
     /// Counts an instantiation that defines a specialization, or a
-    /// semantic cache fill, made inside a quiet window (§18.18); nothing
+    /// semantic cache fill, made inside a quiet window (§18.19); nothing
     /// outside one.
     #[inline]
     pub fn note_quiet_fill(&mut self) {
@@ -5309,25 +5567,25 @@ impl WrittenRefs {
     }
 
     /// The instantiations and cache fills made inside quiet windows, this
-    /// unit's and its carried prefixes' and images' (§18.18).
+    /// unit's and its carried prefixes' and images' (§18.19).
     #[inline]
     pub fn suspended_instantiations(&self) -> u32 {
         self.selection.suspended_instantiations
     }
 
-    /// Marks the finished unit as having had an error (§18.18).
+    /// Marks the finished unit as having had an error (§18.19).
     pub fn note_unit_errors(&mut self) {
         self.selection.unit_errors = true;
     }
 
-    /// Whether the finished unit had an error (§18.18 `UnitErrors`).
+    /// Whether the finished unit had an error (§18.19 `UnitErrors`).
     #[inline]
     pub fn unit_errors(&self) -> bool {
         self.selection.unit_errors
     }
 
     /// Adds a carried count of quiet instantiations (a module image's;
-    /// §18.18). Nothing when the table does not record.
+    /// §18.19). Nothing when the table does not record.
     pub fn add_suspended_instantiations(&mut self, n: u32) {
         if self.on || self.selection.quiet_depth != 0 {
             self.selection.suspended_instantiations =
@@ -5336,7 +5594,7 @@ impl WrittenRefs {
     }
 
     /// Marks the entry run `[lo, hi)` as imported from a module declaration
-    /// image (§18.18 `ModuleImagePattern`).
+    /// image (§18.19 `ModuleImagePattern`).
     pub fn note_image_entries(&mut self, lo: u32, hi: u32) {
         if lo >= hi {
             return;
@@ -5356,13 +5614,13 @@ impl WrittenRefs {
     }
 
     /// Enables or disables verifier-only recording of template argument list
-    /// angle-bracket locations (`KILN_VERIFY_WRITTEN_REFS`, §18.18).
+    /// angle-bracket locations (`KILN_VERIFY_WRITTEN_REFS`, §18.19).
     pub fn enable_arg_list_verify(&mut self, verify: bool) {
         self.selection.arg_list_angles = verify.then(Vec::new);
     }
 
     /// Records a non-empty parsed template argument list `(head, lo, hi)`
-    /// (§18.18 "Argument-list spans"). `l` and `r` are the `<` and `>` token
+    /// (§18.19 "Argument-list spans"). `l` and `r` are the `<` and `>` token
     /// locations, kept only when verification is enabled.
     pub fn note_arg_list(&mut self, head: Loc, lo: u32, hi: u32, l: Loc, r: Loc) {
         if self.on && lo < hi {
@@ -5376,7 +5634,7 @@ impl WrittenRefs {
         }
     }
 
-    /// The recorded non-empty template argument lists `(head, lo, hi)` (§18.18).
+    /// The recorded non-empty template argument lists `(head, lo, hi)` (§18.19).
     pub fn arg_lists(&self) -> &[(Loc, u32, u32)] {
         &self.selection.arg_lists
     }
@@ -6841,6 +7099,7 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m, tl_truncated);
+        self.truncate_template_ids(m, self.entries.len());
         if self.declared_max_owner > m.decls {
             let mut max_owner = 0;
             self.declared.retain(|id, d| {
@@ -6980,6 +7239,7 @@ impl WrittenRefs {
                 }
             }
         }
+        self.claim_template_ids(entries.start..entry_end, decls, d);
         let tl_end = token_less.end.min(self.token_less.len());
         for i in token_less.start..tl_end {
             let r = self.token_less[i];
@@ -8139,6 +8399,56 @@ impl crate::Ast {
         &self,
     ) -> impl Iterator<Item = (SelectionPlace, SubstKeyId)> + '_ {
         self.written_refs.selection_attempt_links()
+    }
+
+    /// Deduction-input provenance records for every function template deduction
+    /// attempt (failed or successful) at `place`, in O(1) (spec/ast.md
+    /// §18.14.12, WP-5232).
+    pub fn subst_deduction_inputs_at(&self, place: SelectionPlace) -> &[DeductionInputId] {
+        self.written_refs.subst_deduction_inputs_at(place)
+    }
+
+    /// Deduction-input provenance records linked to committed `Deduction` key
+    /// `key` across all places that tried it, in O(1) (spec/ast.md §18.14.12,
+    /// WP-5232).
+    pub fn subst_deduction_inputs_for_key(&self, key: SubstKeyId) -> &[DeductionInputId] {
+        self.written_refs.subst_deduction_inputs_for_key(key)
+    }
+
+    /// The deduction-input provenance record for committed `Deduction` key
+    /// `key` at `place`, if any (spec/ast.md §18.14.12, WP-5232).
+    pub fn subst_deduction_input_at_key(
+        &self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) -> Option<&DeductionInput> {
+        self.written_refs.subst_deduction_input_at_key(place, key)
+    }
+
+    /// The deduction-input provenance record `id` (spec/ast.md §18.14.12,
+    /// WP-5232).
+    pub fn subst_deduction_input(&self, id: DeductionInputId) -> &DeductionInput {
+        self.written_refs.subst_deduction_input(id)
+    }
+
+    /// Per-parameter provenance entries of `input`, in template parameter
+    /// order (spec/ast.md §18.14.12, WP-5232).
+    pub fn subst_deduction_input_params(&self, input: &DeductionInput) -> &[DeductionParamInput] {
+        self.written_refs.subst_deduction_input_params(input)
+    }
+
+    /// Operand expressions (`ExprId`s, deduplicated in argument order) from
+    /// which `param` was deduced (spec/ast.md §18.14.12, WP-5232).
+    pub fn subst_deduction_param_operands(&self, param: &DeductionParamInput) -> &[ExprId] {
+        self.written_refs.subst_deduction_param_operands(param)
+    }
+
+    /// All live deduction-input provenance records in the table (spec/ast.md
+    /// §18.14.12, WP-5232).
+    pub fn subst_deduction_inputs(
+        &self,
+    ) -> impl Iterator<Item = (DeductionInputId, &DeductionInput)> + '_ {
+        self.written_refs.subst_deduction_inputs()
     }
 
     /// Live token-less selections caused by `cause`, in recording order

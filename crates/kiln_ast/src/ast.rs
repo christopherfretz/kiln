@@ -133,6 +133,10 @@ pub struct Ast {
     pub non_gluing_rparens: kiln_source::fx::FxHashSet<kiln_source::Loc>,
     /// The finished unit's lazy placement index. Never carried.
     pub(crate) placement_index: std::sync::OnceLock<Box<crate::ns_placement::PlacementIndex>>,
+    /// Poison state for a completed textual observer. Never carried.
+    pub(crate) textual_observer: std::sync::OnceLock<
+        kiln_source::fx::FxHashMap<kiln_source::symbol::Symbol, kiln_source::Loc>,
+    >,
     /// The clause-extent table (§27, WP-3703): opt-in, off by default;
     /// written into snapshots and module images.
     pub clause_extents: crate::clause_extents::ClauseExtents,
@@ -690,6 +694,7 @@ impl Ast {
             placement_lex_options: None,
             non_gluing_rparens: kiln_source::fx::FxHashSet::default(),
             placement_index: std::sync::OnceLock::new(),
+            textual_observer: std::sync::OnceLock::new(),
             clause_extents: crate::clause_extents::ClauseExtents::default(),
             fn_names: crate::fn_names::FnNames::default(),
             split_greaters: kiln_source::fx::FxHashSet::default(),
@@ -1238,6 +1243,33 @@ impl Ast {
             DeclKind::UsingShadow => self.decls.cold.shadow_named.get(s).copied(),
             DeclKind::ConstructorUsingShadow => self.decls.ctor_shadow_nominated(s),
             _ => None,
+        }
+    }
+
+    /// The terminal declaration and ordered [`Ast::shadow_named`] steps
+    /// of a using-shadow (spec/ast.md §4.2, WP-5267). The steps start
+    /// with the shadow named by `shadow` and exclude the input and the
+    /// terminal declaration. A directly named target gives no steps,
+    /// and a non-shadow is its own terminal.
+    ///
+    /// On a cycle, returns the input's recorded target and the distinct
+    /// steps seen before the first repeat.
+    pub fn using_terminal(&self, shadow: DeclId) -> (DeclId, Vec<DeclId>) {
+        let mut steps = Vec::new();
+        let Some(mut next) = self.shadow_named(shadow) else {
+            return (self.strip_shadow(shadow), steps);
+        };
+        let mut visited = kiln_source::fx::FxHashSet::default();
+        visited.insert(shadow);
+        loop {
+            if !visited.insert(next) {
+                return (self.strip_shadow(shadow), steps);
+            }
+            steps.push(next);
+            let Some(link) = self.shadow_named(next) else {
+                return (self.strip_shadow(next), steps);
+            };
+            next = link;
         }
     }
 
@@ -3115,6 +3147,9 @@ impl Ast {
             r.push(row);
         }
         if let Some(row) = self.written_refs.subst_mem_row() {
+            r.push(row);
+        }
+        if let Some(row) = self.written_refs.template_ids_mem_row() {
             r.push(row);
         }
         if let Some(row) = self.written_refs.marks_mem_row() {

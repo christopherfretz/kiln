@@ -7,6 +7,8 @@
 mod declarative_verify;
 mod inst_verify;
 mod selection_verify;
+mod template_id;
+pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprFlags, ExprKind};
@@ -1867,6 +1869,8 @@ impl Sema<'_, '_> {
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
             self.report_stray_trait_reads();
+            #[cfg(debug_assertions)]
+            self.report_stray_naming_reads();
             self.report_unbound_holders();
             let open = self.open_extent_count();
             if open != 0 {
@@ -1937,6 +1941,11 @@ impl Sema<'_, '_> {
         let sm = self.diags.sm();
         let index = refs.selection_coverage_index(&self.ast, sm);
         for (at, message) in refs.selection_partition_faults(&self.ast, &index) {
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg(message)
+                .emit(self.diags);
+        }
+        for (at, message) in refs.selection_evidence_faults(&self.ast, &index) {
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg(message)
                 .emit(self.diags);
@@ -2419,6 +2428,105 @@ impl Sema<'_, '_> {
                         key.index()
                     ),
                 );
+            }
+        }
+
+        // Deduction-input provenance invariants (§18.14.12, WP-5232).
+        for (did, d) in wr.subst_deduction_inputs() {
+            let at = sm.spelling_loc(self.ast.decls.get(d.template).loc());
+            if !wr.is_selection_place_live(d.place) {
+                emit_err(
+                    at,
+                    format!(
+                        "deduction-input {} links to dead or out-of-range selection place {:?}",
+                        did.index(),
+                        d.place
+                    ),
+                );
+            }
+            if !wr.subst_deduction_inputs_at(d.place).contains(&did) {
+                emit_err(
+                    at,
+                    format!(
+                        "deduction-input {} missing from place index {:?}",
+                        did.index(),
+                        d.place
+                    ),
+                );
+            }
+            if let Some(k) = d.key {
+                if k.index() >= wr.subst_key_len() {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} references out-of-range key {}",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                } else if !wr.subst_deduction_inputs_for_key(k).contains(&did) {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} missing from key index {}",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                }
+                if d.place == kiln_ast::written_refs::SelectionPlace::Subst(k) {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} has self-link to Subst({})",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                }
+            }
+            for (pi, p) in wr.subst_deduction_input_params(d).iter().enumerate() {
+                let ops = wr.subst_deduction_param_operands(p);
+                if p.kind == kiln_ast::written_refs::DeductionParamKind::Deduced && ops.is_empty() {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} param {} is Deduced with no operands",
+                            did.index(),
+                            pi
+                        ),
+                    );
+                }
+                if d.complete
+                    && !matches!(
+                        p.kind,
+                        kiln_ast::written_refs::DeductionParamKind::Deduced
+                            | kiln_ast::written_refs::DeductionParamKind::Explicit
+                    )
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} is marked complete but param {} has kind {:?}",
+                            did.index(),
+                            pi,
+                            p.kind
+                        ),
+                    );
+                }
+                for &e in ops {
+                    if e.index() == 0 || (e.index() as usize) > self.ast.exprs.len() {
+                        emit_err(
+                            at,
+                            format!(
+                                "deduction-input {} param {} operand {:?} out of range",
+                                did.index(),
+                                pi,
+                                e
+                            ),
+                        );
+                    }
+                }
             }
         }
 
@@ -6352,6 +6460,22 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
+        #[cfg(debug_assertions)]
+        if let Some(d) = entity
+            && flags & REF_DEPENDENT == 0
+            && !matches!(
+                role,
+                RefRole::Redecl
+                    | RefRole::SpecTarget
+                    | RefRole::UsingDecl
+                    | RefRole::UsingDirective
+                    | RefRole::NamespaceAlias
+                    | RefRole::Label
+                    | RefRole::Elaborated
+            )
+        {
+            self.audit_named_row_target(d, range.lo);
+        }
         if self.has_open_declared_performer() {
             self.ast.written_refs.note_written_row_under_declared_performer();
         }

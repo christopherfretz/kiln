@@ -553,6 +553,7 @@ impl<'sm> DiagEngine<'sm> {
                     fixits: Vec::new(),
                     option: Some("-ferror-limit=".to_string()),
                     notes: Vec::new(),
+                    using_decl_id: None,
                 },
                 Vec::new(),
             )
@@ -570,6 +571,7 @@ impl<'sm> DiagEngine<'sm> {
                     labels: d.labels,
                     fixits: d.fixits,
                     option: option_suffix(id, level, &self.undef_prefixes),
+                    using_decl_id: d.using_decl_id,
                 },
                 d.args,
             )

@@ -741,7 +741,7 @@ impl Substituter<'_, '_, '_> {
         if self.sema.ast.types.options().noexcept_in_type {
             return;
         }
-        // A quiet window (spec/ast.md §18.18): a second substitution of the
+        // A quiet window (spec/ast.md §18.19): a second substitution of the
         // definition's parameter types, whose declaration's is recorded.
         let quiet = self.sema.ast.written_refs.enter_quiet();
         for &a in pp {
@@ -1525,6 +1525,9 @@ impl Sema<'_, '_> {
                 let d = self.ast.exprs.decl(e);
                 if self.is_pack_decl(d) && !out.contains(&d) {
                     out.push(d);
+                }
+                if let Some((_, args)) = self.var_ref_args_to_substitute(e) {
+                    self.arg_list_packs(args, out, depth + 1);
                 }
                 return;
             }
