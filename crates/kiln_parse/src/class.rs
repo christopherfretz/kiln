@@ -3124,7 +3124,25 @@ impl Parser<'_, '_> {
                 }
                 _ => false,
             };
-        let ty = match self.parse_template_id_rest(named, n, nl) {
+        let tid_cap = self.s.capture_template_id_recognition(
+            DeclName::ident(n),
+            None,
+            None,
+            kiln_ast::lookup::LookupKind::Ordinary,
+        );
+        let (res, _, angles) = self.parse_template_id_rest_with_angles(named, n, nl);
+        if let Some(angles) = angles {
+            let _ = self.record_template_id(
+                tid_cap,
+                Some(DeclName::ident(n)),
+                self.token_span_at(nl),
+                angles,
+                kiln_ast::written_refs::TemplateIdContext::Declarator,
+                false,
+                false,
+            );
+        }
+        let ty = match res {
             Ok(kiln_sema::templ::actions::TemplateIdRef::Type(t)) => Some(t),
             _ => None,
         };
@@ -3259,6 +3277,10 @@ impl Parser<'_, '_> {
     /// Optional `<template-argument-list>` after an operator-function-id or
     /// literal-operator-id in a declarator ([temp.expl.spec], [temp.explicit],
     /// [temp.friend]/1.3, WP-4876).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles friend, explicit-specialization, and instantiation operator template-ids"
+    )]
     fn parse_operator_spec_args(&mut self, d: &mut Declarator, name: DeclName, loc: Loc) {
         if !self.at(Punct::Less) {
             return;
@@ -3269,11 +3291,26 @@ impl Parser<'_, '_> {
         if d.friend && !self.s.has_pending_head() {
             // `friend bool operator==<>(const X&, const X&);` ([temp.friend]/1.3).
             let t = self.s.friend_spec_template(name, d.qualifier);
+            let tid_cap = self.s.capture_template_id_recognition(
+                name,
+                d.qualifier,
+                None,
+                kiln_ast::lookup::LookupKind::Ordinary,
+            );
             let arg_lo = self.s.written_ref_len();
             let Some((args, l, r)) = self.parse_template_arg_list() else {
                 d.invalid = true;
                 return;
             };
+            let tid = self.record_template_id(
+                tid_cap,
+                Some(name),
+                op_at.map_or_else(|| Span::new(loc, loc), |m| m.written),
+                (l, r),
+                kiln_ast::written_refs::TemplateIdContext::Declarator,
+                d.qualifier.is_some(),
+                true,
+            );
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(t) = t {
@@ -3289,6 +3326,7 @@ impl Parser<'_, '_> {
                     d.id_ref_loc = op_at.written.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
+                        self.s.link_template_id_entry(tid, id);
                         self.s.ast.written_refs.set_args(id, l, r);
                     }
                 }
@@ -3314,11 +3352,26 @@ impl Parser<'_, '_> {
             // diagnosed in sema as `template specialization requires 'template<>'`
             // for functions or `'operator ...' cannot be the name of a variable`
             // for non-functions).
+            let tid_cap = self.s.capture_template_id_recognition(
+                name,
+                d.qualifier,
+                None,
+                kiln_ast::lookup::LookupKind::Ordinary,
+            );
             let arg_lo = self.s.written_ref_len();
             let Some((args, l, r)) = self.parse_template_arg_list() else {
                 d.invalid = true;
                 return;
             };
+            let tid = self.record_template_id(
+                tid_cap,
+                Some(name),
+                op_at.map_or_else(|| Span::new(loc, loc), |m| m.written),
+                (l, r),
+                kiln_ast::written_refs::TemplateIdContext::Declarator,
+                d.qualifier.is_some(),
+                true,
+            );
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if has_head && let Some(op_at) = op_at {
@@ -3329,6 +3382,9 @@ impl Parser<'_, '_> {
                     d.id_link,
                     false,
                 );
+                if let Some(id) = d.id_ref {
+                    self.s.link_template_id_entry(tid, id);
+                }
                 // The head is the `operator` token, where the row starts.
                 d.id_ref_loc = op_at.written.lo;
                 d.id_recorded = true;
@@ -3450,16 +3506,36 @@ impl Parser<'_, '_> {
     /// Template arguments following a `literal-operator-id` in a declarator
     /// (`operator""_x<'1'>()`, [temp.expl.spec], [temp.explicit],
     /// [temp.friend]/1.3, [over.literal]).
+    #[allow(
+        clippy::too_many_lines,
+        reason = "handles friend, explicit-specialization, and instantiation literal-operator template-ids"
+    )]
     fn parse_literal_operator_template_id(&mut self, d: &mut Declarator, suffix: Symbol, loc: Loc) {
         // Measured before the template arguments (WP-4973).
         let op_at = self.measure_declarator_op_name(loc);
         if d.friend && !self.s.has_pending_head() {
-            let tmpl = self.s.friend_spec_template(DeclName::literal_operator(suffix), d.qualifier);
+            let dn = DeclName::literal_operator(suffix);
+            let tmpl = self.s.friend_spec_template(dn, d.qualifier);
+            let tid_cap = self.s.capture_template_id_recognition(
+                dn,
+                d.qualifier,
+                None,
+                kiln_ast::lookup::LookupKind::Ordinary,
+            );
             let arg_lo = self.s.written_ref_len();
             let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
                 d.invalid = true;
                 return;
             };
+            let tid = self.record_template_id(
+                tid_cap,
+                Some(dn),
+                op_at.map_or_else(|| Span::new(loc, loc), |m| m.written),
+                (langle, rangle),
+                kiln_ast::written_refs::TemplateIdContext::Declarator,
+                d.qualifier.is_some(),
+                true,
+            );
             d.direct_init = false;
             let arg_hi = self.s.written_ref_len();
             if let Some(tmpl) = tmpl {
@@ -3475,6 +3551,7 @@ impl Parser<'_, '_> {
                     d.id_ref_loc = op_at.written.lo;
                     d.id_recorded = true;
                     if let Some(id) = d.id_ref {
+                        self.s.link_template_id_entry(tid, id);
                         self.s.ast.written_refs.set_args(id, langle, rangle);
                     }
                 }
@@ -3496,11 +3573,27 @@ impl Parser<'_, '_> {
         let has_pending = self.s.has_pending_head();
         let has_head =
             has_pending || self.s.has_explicit_spec_head() || self.s.has_explicit_inst_head();
+        let dn = DeclName::literal_operator(suffix);
+        let tid_cap = self.s.capture_template_id_recognition(
+            dn,
+            d.qualifier,
+            None,
+            kiln_ast::lookup::LookupKind::Ordinary,
+        );
         let arg_lo = self.s.written_ref_len();
         let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
             d.invalid = true;
             return;
         };
+        let tid = self.record_template_id(
+            tid_cap,
+            Some(dn),
+            op_at.map_or_else(|| Span::new(loc, loc), |m| m.written),
+            (langle, rangle),
+            kiln_ast::written_refs::TemplateIdContext::Declarator,
+            d.qualifier.is_some(),
+            true,
+        );
         d.direct_init = false;
         let arg_hi = self.s.written_ref_len();
         if has_pending {
@@ -3522,6 +3615,9 @@ impl Parser<'_, '_> {
                     d.id_link,
                     false,
                 );
+                if let Some(id) = d.id_ref {
+                    self.s.link_template_id_entry(tid, id);
+                }
                 // The head is the `operator` token, where the row starts.
                 d.id_ref_loc = op_at.written.lo;
                 d.id_recorded = true;

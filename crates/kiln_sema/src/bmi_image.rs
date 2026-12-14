@@ -267,7 +267,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
 /// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
 /// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
-pub(crate) const IMAGE_VERSION: u32 = 211;
+pub(crate) const IMAGE_VERSION: u32 = 212;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

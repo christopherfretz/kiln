@@ -174,6 +174,10 @@ pub struct Parser<'a, 'sm> {
     /// (never by parsing qualifiers or template arguments), attached to the
     /// member's recorded `WrittenRef` in `with_written_name`.
     pub(crate) wname_attempts: kiln_sema::AttemptBuf,
+    /// Template-id recognition record committed while parsing the current
+    /// [`Parser::wname`], linked to its `WrittenRef` in `with_written_name`
+    /// (§18.18).
+    pub(crate) wname_tid: Option<kiln_ast::written_refs::TemplateIdRecognitionId>,
     /// The qualifier link the last nested-name-specifier parsed leaves
     /// for the name after it (its last component's entry).
     pub(crate) nns_link: RefQualifier,
@@ -588,6 +592,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname: None,
             wname_role: None,
             wname_attempts: kiln_sema::AttemptBuf::new(),
+            wname_tid: None,
             nns_link: RefQualifier::NONE,
             nns_last_loc: Loc::INVALID,
             member_ref_mark: None,
@@ -1007,6 +1012,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             wname: _,
             wname_role: _,
             wname_attempts: _,
+            wname_tid: _,
             nns_link: _,
             nns_last_loc: _,
             member_ref_mark: _,
@@ -3635,7 +3641,39 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             let name_span = self.bump().span;
             let loc = name_span.lo;
             self.nns_last_loc = loc;
-            let Some((args, _, _)) = self.parse_template_arg_list() else { return Err(()) };
+            let tid_cap = if self.s.records_template_id_recognitions() {
+                let cap_qual = if member.is_some() {
+                    self.s.member_qualifier_class()
+                } else {
+                    qual.map(|q| q.0)
+                };
+                if dep_prefix && kw.is_none() {
+                    self.s.capture_template_id_fixed(
+                        kiln_ast::written_refs::TemplateIdRecognitionBasis::DependentMember,
+                    )
+                } else {
+                    self.s.capture_template_id_recognition(
+                        kiln_ast::names::DeclName::ident(name),
+                        cap_qual,
+                        kw,
+                        kiln_ast::lookup::LookupKind::Ordinary,
+                    )
+                }
+            } else {
+                None
+            };
+            let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+                return Err(());
+            };
+            let tid = self.record_template_id(
+                tid_cap,
+                Some(kiln_ast::names::DeclName::ident(name)),
+                name_span,
+                (langle, rangle),
+                kiln_ast::written_refs::TemplateIdContext::NestedName,
+                qual.is_some(),
+                false,
+            );
             let stop = limit == Some(self.pos);
             if !stop {
                 self.expect(Punct::ColonColon);
@@ -3685,6 +3723,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                     _ => None,
                 };
                 link = self.s.note_written_nns(name_span, q.1, tmpl, link);
+                if link != prev_link
+                    && let kiln_ast::written_refs::QualLink::Entry(id) = link.link()
+                {
+                    self.s.link_template_id_entry(tid, id);
+                }
             }
             if !attempts.is_empty() {
                 let nns_place = (link != prev_link)

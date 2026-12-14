@@ -19174,6 +19174,139 @@ qualified; `marks-pch` and `marks-pch-include`: a PCH round trip
 against the same prefix as an `-include`), and `header-macro-span.cpp`
 (the span fix, marks off).
 
+### 18.18 Written template-id recognition (WP-5243)
+
+Whether a `<` following a written name opens a template-argument-list or is a
+less-than operator depends on parse-time name lookup (`[temp.names]/3`) and on
+the C++ language standard. In C++17 and earlier, an unqualified
+`read<T, A>(m)` requires definition-time ordinary lookup to find a template
+declaration; in C++20 and later (P0846, `[temp.names]/3`), an unqualified name
+in an expression whose template-argument-list is immediately followed by `(`
+and whose ordinary lookup finds nothing or only non-template functions is
+assumed to name a function template. Moving a declaration across namespaces
+can therefore break parsing in C++17 while remaining valid in C++20, or break
+parsing in both modes when a non-function declaration becomes visible, when
+the template is an alias/variable/class/concept template, or when the
+template-id is qualified.
+
+Opt-in under `-fkiln-written-ref-keys` (`WrittenRefs::subst_keys_on()`). When
+keys are off, every recording site checks one boolean, zero records are
+stored, `WrittenRefs::template_id_recognitions()` is empty, and
+`Ast::memory()` emits no `written_refs.template_ids` row. Storage:
+`kiln_ast::written_refs` (`written_refs_template_id.rs`); capture:
+`kiln_sema::written_refs` (`written_refs/template_id.rs`); query:
+`kiln_driver::template_id_parse_admissible` (`requal/template_id.rs`).
+
+#### 18.18.1 The record
+
+Each written template-id recorded while `subst_keys_on()` is true (outside
+template instantiation frames) produces one `TemplateIdRecognition`:
+
+| field | meaning |
+|---|---|
+| `entry` | linked `WrittenRefId` when the template-id has a written-reference entry (`None` for splices and unlinked recovery forms) |
+| `name` | written `DeclName` (identifier, operator-function-id, or literal-operator-id; `None` for splices) |
+| `name_span` | written source span of the template name token(s) |
+| `langle`, `rangle` | source locations of `<` and the matching `>` (including split `>>` in C++11+) |
+| `context` | `TemplateIdContext`: `Expr`, `MemberAccess`, `Type`, `NestedName`, `TypeConstraint`, `Declarator`, or `Reflection` |
+| `flags` | `TID_QUALIFIED`, `TID_FOLLOWED_BY_LPAREN`, `TID_IN_TEMPLATE_ARG`, `TID_OPERATOR_NAME` |
+| `enclosing` | enclosing declaration scope (updated by `WrittenRefs::claim_range`) |
+| `basis` | typed `TemplateIdRecognitionBasis` (below) |
+
+#### 18.18.2 Recognition bases (`TemplateIdRecognitionBasis`)
+
+| variant | meaning |
+|---|---|
+| `ExplicitTemplateKeyword { keyword_loc }` | preceded by an explicit `template` disambiguator (`[temp.names]/5`, e.g. `x.template f<>`, `T::template M<>`, `ns::template f<>`, `template [: r :]<>`) |
+| `AssumedTemplate { lookup, routes }` | unqualified expression name assumed to be a function template under `[temp.names]/3` (P0846); `lookup` is `AssumedTemplateLookup::Empty` or `FunctionsOnly`, and `routes` uses §18.16's `RouteSetId` vocabulary |
+| `LookupFoundTemplate { kind, routes, templates_start, templates_len }` | ordinary or qualified lookup in a namespace, translation-unit, or template-parameter scope found template declaration(s) of `TemplateDeclKind` (`Class`, `TypeAlias`, `Function`, `Variable`, `Concept`, `TemplateTemplateParam`); the minimal deduplicated set of first declarations is read via `WrittenRefs::template_id_found_templates`, and their visibility routes via `WrittenRefs::template_id_routes` (§18.16) |
+| `ClassMemberTemplate { class, kind, routes, templates_start, templates_len }` | member template found in non-dependent class scope `class` (unqualified inside class/member-function scope, explicit `x.f<>`/`p->f<>` member access, or class-qualified `S::f<>`) |
+| `InjectedClassName { class_template }` | injected-class-name of an enclosing class template or base specialization (`[temp.local]/1`) |
+| `QualifiedMemberOfKnownTemplate { owner_template, kind }` | member template classified on an uninstantiated class/alias template specialization (`X<int>::M<U>`, `typedef X<int> T; T::M<U>`) |
+| `DependentMember` | member template of a dependent scope or object recognized without `template` (`this->f<>` on the current instantiation, `p->~X<T>()`, dependent `typename T::X<>`) |
+| `SpliceTemplate` | C++26 reflection splice template-id without an explicit `template` keyword (`[: r :]<>` in type position, `typename [: r :]<>`) |
+| `ErrorRecovery` | ill-formed template-id parsed only for diagnostic recovery |
+
+Capture suspends lookup-time marks (§18.17) so recording never perturbs mark
+snapshots, and `WrittenRefs::truncate` rolls back template-id records along
+with tentative parse entries.
+
+#### 18.18.3 Carriage in PCH snapshots and module images
+
+- **PCH snapshots.** `WrittenRefsSection` carries `template_ids` and
+  `template_id_decls` (snapshot `FORMAT_VERSION` 331) when `keys_on` is true;
+  restore validates that both are empty when `keys_on` is false, that every
+  flag bit, `WrittenRefId`, `RouteSetId`, `DeclId`, and pool slice is in range,
+  and that linked `WrittenRefId`s are unique. Restoring with keys off drops
+  all template-id records; restoring a keys-off prefix with keys on leaves
+  them empty and records `Unrecorded::PrefixKeys`, causing queries on prefix
+  sites to fail closed with `TemplateIdParseRefusal::NoEvidence`.
+- **Module images.** `RefsRec` carries `template_ids` (`IMAGE_VERSION` 212)
+  gated on `keys_on`, validating all tags, words, names, and route sets on
+  decode and restoring them into the importing unit when its keys flag is on.
+- **Memory.** `Ast::memory()` adds `written_refs.template_ids` only when
+  `subst_keys_on()` is true.
+
+#### 18.18.4 Projected-move query (`template_id_parse_admissible`)
+
+`kiln_driver::template_id_parse_admissible(session, site, observer)` checks
+whether the written template-id identified by `site` (`TemplateIdSite::Ref`
+or `TemplateIdSite::Loc`) still parses with the same template-id recognition
+under the namespace projection in `session: &RequalSession` for an observer
+compiling in `observer: TemplateIdObserver` (`kiln_lex::Std`). It returns
+`Ok(())` only when soundness is proved and fails closed with
+`TemplateIdParseRefusal` otherwise:
+
+- **Keys/evidence/macros.** Keys off or missing/incomplete evidence refuses
+  with `NoEvidence`; non-template-id sites refuse with `NotTemplateId`;
+  `ErrorRecovery` refuses with `ErrorRecovery`; macro-expanded sites refuse
+  with `MacroSite`.
+- **`ExplicitTemplateKeyword`.** Unqualified member access (`x.template f<>`)
+  and dependent qualifiers (`T::template f<>`) certify in all C++ standards.
+  Non-dependent namespace qualifiers (`ns::template f<>`) require projected
+  qualified lookup in `ns` to still find a template; non-dependent class
+  qualifiers verify the class qualifier still resolves to the same class.
+- **`AssumedTemplate`.** Requires `observer.std >= Std::Cxx20` (refuses
+  C++17 and earlier with `RequiresCxx20AssumedTemplate`), `Expr` context,
+  unqualified name, `TID_FOLLOWED_BY_LPAREN`, and projected ordinary lookup
+  finding nothing or only non-member functions / function templates (any
+  variable, type, enumerator, namespace, or member function refuses with
+  `ShadowedByNonTemplate`; a non-function template refuses with
+  `IncompatibleTemplateKind`; ambiguity refuses with `LookupAmbiguous`).
+- **`LookupFoundTemplate`.** Runs projected lookup in the site's post-edit
+  scope(s) (including split-segment and `NsCounterfactual` moves, template
+  parameter shadow checks, local/block/class shadow checks, and redirected
+  opening guards).
+  - For unqualified function templates (`TemplateDeclKind::Function`):
+    C++17 and earlier require projected ordinary lookup to still find at least
+    one `FunctionTemplate` with no blocking non-function; C++20 and later also
+    certify when projected lookup finds nothing or only non-member functions
+    and `[temp.names]/3` applies (`Expr`, unqualified,
+    `TID_FOLLOWED_BY_LPAREN`). Any newly visible non-function declaration
+    (variable, type, enumerator, namespace) refuses with
+    `ShadowedByNonTemplate` in both C++17 and C++20+.
+  - For alias templates, variable templates, class templates, concepts,
+    non-call function templates (`!TID_FOLLOWED_BY_LPAREN`), and all qualified
+    template-ids: `[temp.names]/3` never applies, so projected lookup must
+    still find a compatible template in both C++17 and C++20+ (otherwise
+    `NoTemplateFound`, `ShadowedByNonTemplate`, `IncompatibleTemplateKind`, or
+    `LookupAmbiguous`).
+  - `TemplateTemplateParam` lives in its enclosing template parameter scope
+    and certifies when unqualified.
+- **`ClassMemberTemplate` and `InjectedClassName`.** Unqualified class-scope
+  and explicit member-access template-ids certify in all standards; qualified
+  class-scope forms verify the class qualifier still resolves to the same
+  class.
+- **`DependentMember`, `QualifiedMemberOfKnownTemplate`, and `SpliceTemplate`.**
+  Unqualified `MemberAccess` (`this->f<>` on the current instantiation)
+  certifies; all other dependent or splice forms fail closed with
+  `DependentRecognition`.
+
+Tests: `crates/kiln_ast/src/written_refs_carry.rs`
+(`template_ids_round_trip_and_are_validated`) and
+`crates/kiln_driver/tests/template_id_parse.rs` (compat 19 and 22, with
+`clang++-19` and `clang++-22` compile+run and compile-error oracles).
+
 ## 19. The declaration-extent table (WP-2090)
 
 An opt-in side table of the source extents of every declaration as

@@ -37,6 +37,8 @@ mod search;
 mod spelling;
 #[path = "written_refs_subst.rs"]
 mod subst;
+#[path = "written_refs_template_id.rs"]
+mod template_id;
 pub use carry::{CARRY_SCHEMA_HASH, WrittenRefsSection};
 pub use made_by::{NestedPlaceEnd, OperandRowCensus};
 pub use marks::{
@@ -52,6 +54,11 @@ pub use search::{
 };
 pub use spelling::{
     CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
+};
+pub use template_id::{
+    AssumedTemplateLookup, TID_FLAGS_MASK, TID_FOLLOWED_BY_LPAREN, TID_IN_TEMPLATE_ARG,
+    TID_OPERATOR_NAME, TID_QUALIFIED, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+    TemplateIdRecognitionBasis, TemplateIdRecognitionId,
 };
 
 /// The id of a table entry (index + 1).
@@ -1697,6 +1704,9 @@ pub struct WrittenRefs {
     /// The substitution keys and their rows (§18.14): empty, and never
     /// allocated, unless `-fkiln-written-ref-keys` is on.
     subst: SubstTable,
+    /// Per-written template-id recognition records (§18.18): empty, and never
+    /// allocated, unless `-fkiln-written-ref-keys` is on.
+    template_ids: template_id::TemplateIdTable,
     /// Token-less selections (§18.15, WP-3706): compiler-initiated lookups
     /// and calls with no written token of their own. Empty when off.
     token_less: Vec<TokenLessSelection>,
@@ -6530,6 +6540,7 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         self.truncate_subst(m, tl_truncated);
+        self.truncate_template_ids(m, self.entries.len());
         if self.declared_max_owner > m.decls {
             let mut max_owner = 0;
             self.declared.retain(|id, d| {
@@ -6652,6 +6663,7 @@ impl WrittenRefs {
                 }
             }
         }
+        self.claim_template_ids(entries.start..entry_end, decls, d);
         let tl_end = token_less.end.min(self.token_less.len());
         for i in token_less.start..tl_end {
             let r = self.token_less[i];
