@@ -723,6 +723,69 @@ fn a_nested_macro_root_refuses_an_independent_enclosing_expansion() {
     }
 }
 
+fn check_independent_enclosing_token(src: &str, enclosure: &[&str]) {
+    let mut root = enclosure.to_vec();
+    root.push("legacy");
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let refusal = renamed(fe, &root, "acme").unwrap_err();
+            assert_eq!(refusal.reason, R::InsideMacroInvocation, "compat {compat}");
+            assert_eq!(refusal.boundary, Some(at(fe, src, "OPEN int", 0)), "compat {compat}");
+            assert_eq!(refusal.decl, Some(namespace(fe, enclosure)), "compat {compat}");
+        });
+    }
+}
+
+#[test]
+fn a_nested_macro_root_refuses_an_independent_enclosing_inline_keyword() {
+    check_independent_enclosing_token(
+        "#define INL inline\n#define OPEN namespace legacy {\n\
+         namespace outer { INL namespace v { OPEN int a; } } }\n",
+        &["outer", "v"],
+    );
+}
+
+#[test]
+fn a_nested_macro_root_refuses_an_independent_enclosing_namespace_keyword() {
+    check_independent_enclosing_token(
+        "#define NS namespace\n#define OPEN namespace legacy {\n\
+         NS outer { OPEN int a; } }\n",
+        &["outer"],
+    );
+}
+
+#[test]
+fn a_nested_macro_root_refuses_an_independent_enclosing_opening_brace() {
+    check_independent_enclosing_token(
+        "#define LB {\n#define OPEN namespace legacy {\n\
+         namespace outer LB OPEN int a; } }\n",
+        &["outer"],
+    );
+}
+
+#[test]
+fn a_nested_macro_root_accepts_an_inline_enclosure_from_its_invocation() {
+    let src = "#define OPEN inline namespace v { namespace legacy {\n\
+         namespace outer { OPEN int a = 3; } } }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let session = renamed(fe, &["outer", "v", "legacy"], "acme").unwrap();
+            let [header] = session.renamed_headers() else { panic!("one renamed opening") };
+            let site = at(fe, src, "legacy", 0);
+            assert_eq!(header.site, site);
+            assert_eq!(session.header_site(site), Ok(1));
+        });
+        let edited = src.replacen("legacy", "acme", 1);
+        clang(
+            &sources,
+            compat,
+            &format!("{edited}int main() {{ return outer::acme::a - 3; }}"),
+            None,
+        );
+    }
+}
+
 #[test]
 fn a_nested_macro_root_refuses_a_delivery_to_another_namespace() {
     let src = "#define OPEN namespace legacy {\n\
