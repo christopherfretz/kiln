@@ -396,6 +396,7 @@ impl Preprocessor<'_, '_> {
         rec.fates.restored_from_snapshot();
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
+        rec.set_skipped_include_lookup(self.resolver.skipped_include_lookup());
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)
     }

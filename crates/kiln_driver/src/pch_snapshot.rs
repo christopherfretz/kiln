@@ -484,7 +484,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
 /// and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
 /// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
-pub(crate) const FORMAT_VERSION: u32 = 333;
+/// Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup`
+/// (schema hash only; not serialized, wire format unchanged).
+pub(crate) const FORMAT_VERSION: u32 = 334;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
