@@ -120,6 +120,7 @@ pub fn respell_namespace_declarator_admissible(
                     LookupKind::Ordinary,
                 )
                 .map_err(|_| R::TrailingReturnLookup)?
+                .filter(|found| found.new_namespaces.is_empty())
                 .and_then(|found| found.namespace)
                 .ok_or(R::TrailingReturnLookup)?;
             check_return_type(session, extent, at, |name, expected| {

@@ -27,10 +27,10 @@ use super::member::{
 };
 use super::namespace_declarator::{NamespaceDeclarator, inspect_unqualified_c_linkage};
 use super::{
-    MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
+    FoundKey, MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
     check_edit_site_with_boundary, check_namespace_token, check_original_namespace_found,
     found_set, lex_written_name, lookup_kind, lookup_refusal, original_found_set,
-    written_builtin_conversion_type, written_name,
+    positioned_found_set, written_builtin_conversion_type, written_name,
 };
 use kiln_ast::exact_map::is_before_in_tu;
 
@@ -287,7 +287,9 @@ impl<'a> NamespaceDefinition<'a> {
         let expected = original_found_set(session, id, row, &self.original, (scopes.first, kind))?;
         let found = projection.find(owner, self.original.name, kind)?;
         let keys = found_set(ast, lookup, kind, &found).ok_or(R::QualifierUnstable)?;
-        if keys != expected || !keys.iter().any(|&(d, _)| d == ast.first(declaration)) {
+        if keys != expected
+            || !keys.iter().any(|key| key.entity_decl() == Some(ast.first(declaration)))
+        {
             return Err(R::QualifierUnstable);
         }
         Ok(())
@@ -688,7 +690,7 @@ impl OpeningLookup<'_, '_, '_> {
             original_found_set(session, member.class, row, original, (scopes.first, kind))?;
         let found = self.find(owner.namespace, original.name, kind)?;
         if found_set(ast, lookup, kind, &found).as_ref() != Some(&expected)
-            || expected.as_slice() != [(owner.declaration, owner.declaration)]
+            || expected.as_slice() != [FoundKey::Decl(owner.declaration, owner.declaration)]
         {
             return Err(R::QualifierUnstable);
         }
@@ -720,7 +722,9 @@ impl OpeningLookup<'_, '_, '_> {
             .lookup(at, enclosing, &[], false, DeclName::ident(root), LookupKind::Nested)
             .map_err(|_| R::NoEvidence)?
             .ok_or(R::QualifierUnstable)?;
-        competing.found.is_not_found().then_some(()).ok_or(R::QualifierUnstable)
+        (competing.found.is_not_found() && competing.new_namespaces.is_empty())
+            .then_some(())
+            .ok_or(R::QualifierUnstable)
     }
 
     fn verify_return_type(
@@ -729,7 +733,7 @@ impl OpeningLookup<'_, '_, '_> {
         mut owner: DeclId,
         at: Loc,
         name: &ReturnName,
-        expected: &[(DeclId, DeclId)],
+        expected: &[FoundKey],
     ) -> Result<(), RequalReason> {
         let session = self.session;
         let ast = session.ast;
@@ -739,11 +743,11 @@ impl OpeningLookup<'_, '_, '_> {
             // Every written prefix component is checked separately. For
             // the qualified step require direct ownership in an unchanged
             // namespace, so a retained reopening cannot supply the name.
-            let [(decl, found)] = expected else { return Err(refusal) };
-            return (decl == found
-                && namespace_parent(ast, *decl, false) == Some(scope)
+            let [key] = expected else { return Err(refusal) };
+            let Some(decl) = key.direct_real() else { return Err(refusal) };
+            return (namespace_parent(ast, decl, false) == Some(scope)
                 && !self.namespace_changes(scope)
-                && !self.namespace_changes(*decl))
+                && !self.namespace_changes(decl))
             .then_some(())
             .ok_or(refusal);
         }
@@ -768,17 +772,17 @@ impl OpeningLookup<'_, '_, '_> {
         }
         // A type visible only through an old using-directive can disappear
         // from its nominated namespace. Require a direct global member.
-        if !matches!(expected, [(decl, found)] if decl == found
-            && namespace_parent(ast, *decl, false) == Some(ast.tu)
-            && !self.namespace_changes(*decl))
-        {
+        if !matches!(expected, [key] if key.direct_real().is_some_and(|decl| {
+            namespace_parent(ast, decl, false) == Some(ast.tu)
+                && !self.namespace_changes(decl)
+        })) {
             return Err(refusal);
         }
         let candidates = lookup
             .lookup(at, ast.tu, &[], false, name, kind)
             .map_err(|_| refusal)?
             .ok_or(refusal)?;
-        (found_set(ast, lookup, kind, &candidates.found).as_deref() == Some(expected))
+        (positioned_found_set(ast, lookup, kind, &candidates).as_deref() == Some(expected))
             .then_some(())
             .ok_or(refusal)
     }

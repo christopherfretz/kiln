@@ -4407,16 +4407,56 @@ A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
 spelling refuses with `QualifierUnstable`. An elaborated-type-specifier still
-uses tag lookup ([dcl.type.elab]).
+uses tag lookup ([dcl.type.elab]), including qualified and block-scope
+elaborated-type-specifiers (`enum ns::E`, `struct ns::S`, `void f() { enum E x; }`)
+preceded by a class-key or `enum` keyword at the same macro position (WP-5192).
+
+Under a split projection, `NamespaceLookupAt::tag_at` classifies an
+elaborated-type-specifier whose target tag has ordinary declarations in a
+projected (`NsRef::New`) namespace as free of tag-existence hazards when at
+least one non-friend declaration is an ordinary tag declaration or definition
+(`enum E { ... };`, `enum E : int;`, `struct S;`, `struct S {};`), rather than
+failing closed on `NsRef::New` (WP-5192). When every non-friend declaration of
+the found tag is a moved declaring elaborated-type-specifier (`void f(struct
+S *);`), `tag_at` refuses with `FindsMovedTag`; direct split lookup also refuses
+to rely on a declaring elaborated-type-specifier in a moved namespace or in the
+presence of added using-directives unless an ordinary declaration of the tag
+precedes the lookup site. Standalone forward tag declarations (`enum E : int;`,
+`struct S;`) refuse adding a nested-name-specifier with `DeclaratorId`
+(`[dcl.enum]/3`, `[dcl.type.elab]/1`), and an unqualified `friend struct S;`
+requires direct ownership in the enclosing namespace so a split with an added
+using-directive cannot silently introduce a distinct friend tag
+(`[basic.lookup.elab]/2`).
 
 The ordinary insertion and replacement queries and the declarator form queries
 use this projected lookup for both retained and moved declarations (WP-5177).
-When `respell_admissible` is called on a namespace `RefRole::Nns` prefix row of
-a qualified name under a split session (`with_retained_openings` /
-`with_split_segments`), it also verifies the first non-namespace member
-component (or terminal) in that qualified name (`[basic.lookup.qual]`,
-`[namespace.memdef]/2`) so a retained namespace prefix cannot certify a spelling
-whose qualified member moved to the renamed side (WP-4653). Unrooted and rooted
+When `respell_admissible` or `requal_admissible` is called on a namespace
+`RefRole::Nns` prefix row of a qualified name, it certifies only if its member
+step (and therefore its terminal) certifies from that site
+(`[basic.lookup.qual]`, `[namespace.memdef]/2`), in both split sessions
+(`with_retained_openings` / `with_split_segments`, where WP-5202 prefix
+delegation forwards directly to the first non-namespace member step
+`written_member_after_ns`) and non-split counterfactual sessions (including
+`rename_ns` merges into an existing namespace, WP-4653, WP-5180, WP-5202).
+`PositionedLookup` retains projected `NsRef::New` namespaces found by the
+terminal lookup (`new_namespaces`), and `LookupKind::Nested` found-set
+comparison carries canonical `NsRef` identities (`NsRef::Real` and `NsRef::New`)
+without collapsing distinct real and projected namespaces before deduplication
+(WP-5180). Resolving a `RefRole::Nns` row to a single matching `NsRef::New`
+namespace (including through a namespace alias or an inline namespace set, via
+`NamespaceLookupAt::split_original_namespace`) is a necessary precondition—not
+alone sufficient—and refuses with `QualifierUnstable` whenever another
+declaration, namespace, inline sibling, `using`-directive candidate, unrelated
+`NsRef::New`, or colliding member in the destination namespace shadows or
+collides with it. On a namespace or namespace-alias `RefRole::Nns` row that does
+not delegate via WP-5202 (such as a non-split non-selected-route prefix or a
+prefix of a `UsingDirective` or `NamespaceAlias`), `respell_admissible` also
+accepts `replaced` equal to one more than its named qualifier component count
+(with a non-empty `target` path) to replace the component's own name with
+`target`'s path, and `respell_admissible_projected` resolves `target` directly
+via `NamespaceLookupAt::projected_namespace_target` (refusing with
+`QualifierUnstable` when the namespace itself is split across `Real` and `New`),
+before verifying the qualified member step. Unrooted and rooted
 forms are checked independently at the written site. The projected lexical
 namespace must enclose the declarator's projected owner (`Real` or `New`), and
 an earlier owning declaration must precede the site in that owner (or its inline
@@ -4508,7 +4548,10 @@ directive (`is_split_instantiation_backing`, WP-5177) — are skipped by the
 straddle scan and template-specialization ownership checks. Both the straddle
 scan and `OpeningSplit::decl_scope` share `split_decl_file_spans` so every
 recorded extent row of a declaration is ordered and checked consistently against
-the opening's cut boundaries. Any other non-namespace declaration or unsegmented
+the opening's cut boundaries; implicit `IndirectField` declarations injected
+for anonymous-union members (`[class.union.anon]/1`, WP-5228) resolve their
+span from the anonymous-union object at the head of their access chain (or the
+outermost enclosing anonymous record when only the record carries an extent). Any other non-namespace declaration or unsegmented
 nested opening whose `decl_extent.full` straddles a boundary, lacks an extent,
 or cannot be ordered against the opening's boundaries is refused. Every boundary is also refused if
 it cuts a declaration, lies inside a macro expansion, lies inside a braced
@@ -4767,11 +4810,14 @@ not the nested namespace itself.
 
 Construction refuses when `root` is not a namespace, or `R` is unnamed or
 inline (`UnsupportedForm`, naming `root`); when `new_name` is not an
-identifier of the dialect (`UnsupportedForm`) or names any declaration in `E`
-or in a member of `E`'s inline namespace set at the end of the unit
+identifier of the dialect (`UnsupportedForm`) or is bound by any declaration
+in `E` or in a member of `E`'s inline namespace set at the end of the unit,
+including block-scope `extern` variable and function declarations targeting
+those namespaces (`[namespace.def.general]/2`, `[basic.scope.scope]`)
 (`QualifierUnstable`); and when a root opening's lexical parent is not an
 opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
-in other namespaces do not refuse the session and are decided per row.
+in other namespaces (or non-`extern` block-scope local variables) do not
+refuse the session and are decided per row.
 
 The name of a root opening is the one identifier token of its own component.
 A close/reopen at a boundary closes and reopens the brace groups from the
@@ -4815,6 +4861,52 @@ returns the target namespace that `respell_admissible_projected` uses for
 `row`. `NamespaceLookupAt::tail_path` returns the named namespaces from a
 target up to the translation unit or to the first unnamed namespace on the
 way, outermost first.
+
+###### Guarded nested namespace imports (WP-5231)
+
+`with_split_directive_pair` builds a complete opening split in which a
+written using-directive keeps its retained nested nominee with a checked
+absolute spelling. It resolves the spelling at the directive's original
+position. The optional guarded import inserts an empty namespace opening
+chain at a file-scope declaration boundary and then nominates that chain's
+innermost namespace by an absolute spelling. The stub uses named, non-inline
+components corresponding to the retained nominee under the destination
+root. The stub opens before directives at the same insertion point. The
+guarded import follows ordinary inserted directives at that point. Lookup
+elsewhere sees the stub and import according to translation-unit order.
+
+The caller can construct either alternative from the same split and
+ordinary inserted directives. Both alternatives keep every opening and
+segment that the split produces independently of the guard, including empty
+nested openings. A caller considering omission checks the actual
+without-guard view at every observing site. An empty namespace can still
+introduce an ambiguous qualifier through an import of its enclosing
+namespace ([namespace.udir], [basic.lookup.qual]).
+
+`split_nominee_emptiness` checks the prospective moved counterpart of a
+retained nested namespace across the complete observing translation unit.
+It reports an empty part, a defining declaration or opening, or an added
+directive. Independently produced openings of the queried namespace can
+be empty. A descendant opening, an owned declaration, or an alias or
+directive nominating the part disqualifies it. Later textual openings are
+included. An unproved placement or nomination refuses, as do bounded
+projections, imported module inputs, and restored PCH prefixes.
+
+`retained_namespace_lookup` replays a namespace qualifier, an alias target
+or an unqualified namespace member at the written site in either complete
+alternative. The role and lexical frame determine its starting scope.
+Each applicable component reports the scope where lookup stops, matched
+namespaces, ambiguity and contributing directive edges. A member lookup
+reports the projected namespaces of its candidates. A qualified namespace
+lookup stops searching directives when it finds declarations in the named
+scope or its inline set, and unqualified lookup uses the normal nomination
+ancestor rule. Directive IDs identify a declaration in this unit, an
+ordinary insertion's ordinal in the supplied plan, or the caller's stable
+identifier for the guarded import. The answer also checks the rooted
+retained qualifier independently at the same token boundary. A missing
+or ambiguous component ends replay of that spelling. Evidence that cannot
+establish the site or binding refuses. Clients use the declarator form
+queries to check the other requirements of a complete declarator edit.
 
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 
@@ -4956,6 +5048,16 @@ Ownership projection fails closed:
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
+- Named `Field` members of a namespace-scope or translation-unit-scope
+  anonymous union (including nested anonymous records, unnamed namespaces, and
+  inline namespaces; `[class.union.anon]/1`, WP-5228) delegate to their
+  injected namespace-scope `IndirectField`, returning the projected enclosing
+  namespace (while class-scope and block-scope fields, including class-scope
+  and block-scope anonymous unions, continue to return `NotNamespaceMember`).
+  Found-set comparison in requalification normalizes `IndirectField` entries to
+  their leaf `Field` so projected lookup results agree with recorded
+  written-reference routes while keeping distinct anonymous-union members and
+  regular declarations distinct.
 - Template patterns and implicit/undeclared template specializations normalize
   to their primary template; ordinary out-of-line qualified
   definitions/redeclarations whose lexical namespace differs from their semantic

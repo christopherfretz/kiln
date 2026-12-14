@@ -307,6 +307,119 @@ fn new_name_must_be_new_in_the_enclosing_namespace() {
     );
 }
 
+#[test]
+fn block_scope_extern_in_enclosing_namespace_refuses_new_name() {
+    let cases = [
+        "namespace outer { inline int f() { extern int acme; return 0; } \
+         namespace legacy { int f16() { return 16; } } int u() { return legacy::f16(); } }\n",
+        "namespace outer { inline int f() { void acme(); return 0; } \
+         namespace legacy { int f16() { return 16; } } int u() { return legacy::f16(); } }\n",
+        "namespace outer { namespace legacy { int f16() { return 16; } } \
+         int u() { return legacy::f16(); } \
+         inline int f() { extern int acme; return 0; } }\n",
+        "namespace outer { namespace legacy { int f16() { return 16; } } \
+         int u() { return legacy::f16(); } \
+         inline int f() { void acme(); return 0; } }\n",
+        "namespace outer { inline namespace v1 { inline int f() { extern int acme; return 0; } } \
+         namespace legacy { int f16() { return 16; } } int u() { return legacy::f16(); } }\n",
+        "namespace outer { struct S { void m() { extern int acme; } }; \
+         namespace legacy { int f16() { return 16; } } int u() { return legacy::f16(); } }\n",
+        "namespace outer { inline auto lam = [] { extern int acme; return 0; }; \
+         namespace legacy { int f16() { return 16; } } int u() { return legacy::f16(); } }\n",
+        "namespace outer { void f(); namespace legacy { int f16() { return 16; } } \
+         int u() { return legacy::f16(); } }\n\
+         void outer::f() { extern int acme; }\n",
+    ];
+    for src in cases {
+        refused(src, |fe| renamed(fe, &["outer", "legacy"], "acme"), R::QualifierUnstable);
+        let edited =
+            src.replace("namespace legacy", "namespace acme").replace("legacy::f16", "acme::f16");
+        oracle(&edited, Some("redefinition of 'acme' as different kind of symbol"));
+    }
+}
+
+#[test]
+fn block_scope_extern_top_level_refuses_and_plain_local_certifies() {
+    let top_cases = [
+        "inline int f() { extern int acme; return 0; }\n\
+         namespace legacy { int f16() { return 16; } }\n\
+         int u() { return legacy::f16(); }\n",
+        "inline int f() { void acme(); return 0; }\n\
+         namespace legacy { int f16() { return 16; } }\n\
+         int u() { return legacy::f16(); }\n",
+        "inline namespace v1 { inline int f() { extern int acme; return 0; } }\n\
+         namespace legacy { int f16() { return 16; } }\n\
+         int u() { return legacy::f16(); }\n",
+    ];
+    for src in top_cases {
+        for compat in ["19", "22"] {
+            Sources::new("", src).check(compat, |fe| {
+                let legacy = opening(fe, "main.cpp", "legacy");
+                let acme = fe.ast.symbols().intern("acme");
+                let err = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[legacy],
+                    acme,
+                    &[],
+                )
+                .err();
+                assert_eq!(err, Some(R::QualifierUnstable), "{compat}: {src}");
+            });
+        }
+        let edited =
+            src.replace("namespace legacy", "namespace acme").replace("legacy::f16", "acme::f16");
+        oracle(&edited, Some("redefinition of 'acme' as different kind of symbol"));
+    }
+
+    // Negative controls: a plain non-`extern` local variable does not bind in
+    // the enclosing namespace, so renaming `legacy` to `acme` still certifies.
+    let nested_ok = "namespace outer { inline int f() { int acme = 0; return acme; } \
+         namespace legacy { int f16() { return 16; } } int u() { return legacy::f16(); } }\n\
+         int main() { return !(outer::f() == 0 && outer::u() == 16); }\n";
+    check(
+        nested_ok,
+        |fe| renamed(fe, &["outer", "legacy"], "acme"),
+        &[
+            ("return legacy::f16", Expr, 1, "acme", "ok acme"),
+            ("return legacy::f16", Expr, 1, "outer::acme", "ok outer::acme"),
+        ],
+    );
+    oracle(
+        &nested_ok
+            .replace("namespace legacy", "namespace acme")
+            .replace("legacy::f16", "acme::f16"),
+        None,
+    );
+
+    let top_ok = "inline int f() { int acme = 0; return acme; }\n\
+         namespace legacy { int f16() { return 16; } }\n\
+         int u() { return legacy::f16(); }\n\
+         int main() { return !(f() == 0 && u() == 16); }\n";
+    for compat in ["19", "22"] {
+        Sources::new("", top_ok).check(compat, |fe| {
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let acme = fe.ast.symbols().intern("acme");
+            let session = RequalSession::with_retained_openings(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[legacy],
+                acme,
+                &[],
+            )
+            .expect("plain local does not collide");
+            let row = row_at(fe, top_ok, "return legacy::f16", Expr);
+            assert_eq!(respell_admissible_projected(&session, row, 1, false), Ok(vec![acme]));
+        });
+    }
+    oracle(
+        &top_ok.replace("namespace legacy", "namespace acme").replace("legacy::f16", "acme::f16"),
+        None,
+    );
+}
+
 const GLOBAL_ACME: &str = "namespace acme { int f16() { return 1; } }\n\
      namespace outer { int early() { return acme::f16(); }\n\
      namespace legacy { int f16() { return 16; } }\n\
