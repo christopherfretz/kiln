@@ -86,7 +86,7 @@ impl Sema<'_, '_> {
         } else {
             crate::written_keys::AttemptBuf::new()
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             let perf = out
                 .as_ref()
                 .and_then(|r| r.as_ref().ok().copied())

@@ -17,18 +17,18 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionStep,
-    DiscardMarks, DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole,
-    RegionPart, RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD,
-    SUBST_DEPENDENT, SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds,
-    SpecUnkeyedKind, SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded,
-    WrittenRef, WrittenRefId, WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags,
-    dump_udir,
+    AdlSet, AttemptOwner, CallerEvent, DeduceRegion, DeduceRegions, DeductionExtra, DeductionInput,
+    DeductionInputId, DeductionParamInput, DeductionParamKind, DeductionStep, DiscardMarks,
+    DiscardTrial, DiscardTrialId, InstReach, OuterBoundEntry, PatternNode, PlaceIncomplete,
+    REF_BUILTIN, REF_DEPENDENT, REF_UNRESOLVED, ROUTES_COMPLETE, RefMark, RefRole, RegionPart,
+    RegionSpan, RootSlot, RootTag, Route, RouteState, SPEC_BUILTIN, SPEC_DEAD, SUBST_DEPENDENT,
+    SUBST_EXPANDED, SUBST_UNACCOUNTED_MAX, SelectionPlace, SmallIds, SpecUnkeyedKind,
+    SubstAccountCommit, SubstDelegation, SubstFail, SubstIdentity, SubstKey, SubstKeyId, SubstKind,
+    SubstOutcome, SubstRef, TOKEN_LESS_DEAD, TokenLessRole, Unrecorded, WrittenRef, WrittenRefId,
+    WrittenRefs, dump_adl, dump_names, dump_position, dump_rewrite_flags, dump_udir,
 };
 use crate::decl::DeclKind;
-use crate::ids::{ArgListId, DeclId};
+use crate::ids::{ArgListId, DeclId, ExprId};
 use crate::mem::MemRow;
 use crate::names::DeclName;
 use crate::types::{TypeFlags, TypeNames};
@@ -1861,39 +1861,254 @@ impl WrittenRefs {
         }
     }
 
-    /// Removes all candidate-attempt links attached to dropped `place`.
+    /// Removes all candidate-attempt links and deduction-input provenance
+    /// records attached to dropped `place`.
     pub(super) fn drop_selection_place(&mut self, place: SelectionPlace) {
-        let Some(keys) = self.subst.attempts_by_place.remove(&place) else {
-            return;
-        };
-        for &key in keys.as_slice() {
-            if let std::collections::hash_map::Entry::Occupied(mut e) =
-                self.subst.places_by_attempt.entry(key)
-                && e.get_mut().remove_item(place)
-            {
-                e.remove();
+        if let Some(keys) = self.subst.attempts_by_place.remove(&place) {
+            for &key in keys.as_slice() {
+                if let std::collections::hash_map::Entry::Occupied(mut e) =
+                    self.subst.places_by_attempt.entry(key)
+                    && e.get_mut().remove_item(place)
+                {
+                    e.remove();
+                }
+            }
+        }
+        if let Some(dids) = self.subst.deduction_inputs_by_place.remove(&place) {
+            for &did in dids.as_slice() {
+                let rec = &mut self.subst.deduction_inputs[did.index()];
+                rec.live = false;
+                if let Some(k) = rec.key
+                    && let std::collections::hash_map::Entry::Occupied(mut e) =
+                        self.subst.deduction_inputs_by_key.entry(k)
+                    && e.get_mut().remove_item(did)
+                {
+                    e.remove();
+                }
             }
         }
     }
 
-    /// Moves all candidate-attempt links from deduplicated `from` onto the
-    /// surviving `to` place.
+    /// Moves all candidate-attempt links and deduction-input provenance
+    /// records from deduplicated `from` onto the surviving `to` place.
     pub(super) fn rekey_selection_place(&mut self, from: SelectionPlace, to: SelectionPlace) {
         if from == to {
             return;
         }
-        let Some(keys) = self.subst.attempts_by_place.remove(&from) else {
-            return;
-        };
-        for &key in keys.as_slice() {
-            if let std::collections::hash_map::Entry::Occupied(mut e) =
-                self.subst.places_by_attempt.entry(key)
-                && e.get_mut().remove_item(from)
-            {
-                e.remove();
+        if let Some(keys) = self.subst.attempts_by_place.remove(&from) {
+            for &key in keys.as_slice() {
+                if let std::collections::hash_map::Entry::Occupied(mut e) =
+                    self.subst.places_by_attempt.entry(key)
+                    && e.get_mut().remove_item(from)
+                {
+                    e.remove();
+                }
+                self.insert_selection_attempt_unchecked(to, key);
             }
-            self.insert_selection_attempt_unchecked(to, key);
         }
+        if let Some(dids) = self.subst.deduction_inputs_by_place.remove(&from) {
+            for &did in dids.as_slice() {
+                let rec = self.subst.deduction_inputs[did.index()];
+                if !rec.live {
+                    continue;
+                }
+                if rec.key.is_some_and(|k| to == SelectionPlace::Subst(k))
+                    || self.place_has_equal_deduction_input(to, &rec)
+                {
+                    self.subst.deduction_inputs[did.index()].live = false;
+                    if let Some(k) = rec.key
+                        && let std::collections::hash_map::Entry::Occupied(mut e) =
+                            self.subst.deduction_inputs_by_key.entry(k)
+                        && e.get_mut().remove_item(did)
+                    {
+                        e.remove();
+                    }
+                    continue;
+                }
+                self.subst.deduction_inputs[did.index()].place = to;
+                self.subst
+                    .deduction_inputs_by_place
+                    .entry(to)
+                    .and_modify(|s| s.push_unchecked(did))
+                    .or_insert(SmallIds::One(did));
+            }
+        }
+    }
+
+    /// True if `place` already carries a live [`DeductionInput`] equal to
+    /// `cand` in template, key, spec, completeness, and parameter provenance.
+    fn place_has_equal_deduction_input(
+        &self,
+        place: SelectionPlace,
+        cand: &DeductionInput,
+    ) -> bool {
+        let existing = self.subst_deduction_inputs_at(place);
+        if existing.is_empty() {
+            return false;
+        }
+        let cand_params = self.subst_deduction_input_params(cand);
+        existing.iter().any(|&eid| {
+            let e = &self.subst.deduction_inputs[eid.index()];
+            e.live
+                && e.template == cand.template
+                && e.key == cand.key
+                && e.spec == cand.spec
+                && e.complete == cand.complete
+                && {
+                    let ep = self.subst_deduction_input_params(e);
+                    ep.len() == cand_params.len()
+                        && ep.iter().zip(cand_params).all(|(a, b)| {
+                            a.kind == b.kind
+                                && self.subst_deduction_param_operands(a)
+                                    == self.subst_deduction_param_operands(b)
+                        })
+                }
+        })
+    }
+
+    /// Records deduction-input provenance for one function template deduction
+    /// attempt at `place` (§18.14.12, WP-5232). Nothing when keys are off.
+    /// Deduplicates identical records already recorded at `place`.
+    pub fn record_deduction_input(
+        &mut self,
+        place: SelectionPlace,
+        template: DeclId,
+        key: Option<SubstKeyId>,
+        spec: Option<DeclId>,
+        complete: bool,
+        params: &[(DeductionParamKind, &[ExprId])],
+    ) -> Option<DeductionInputId> {
+        if !self.subst_keys_on() {
+            return None;
+        }
+        if key.is_some_and(|k| place == SelectionPlace::Subst(k)) {
+            return None;
+        }
+        // Deduplicate against records already at `place`.
+        for &eid in self.subst_deduction_inputs_at(place) {
+            let e = &self.subst.deduction_inputs[eid.index()];
+            if e.live
+                && e.template == template
+                && e.key == key
+                && e.spec == spec
+                && e.complete == complete
+            {
+                let ep = self.subst_deduction_input_params(e);
+                if ep.len() == params.len()
+                    && ep.iter().zip(params).all(|(a, &(bk, bops))| {
+                        a.kind == bk && self.subst_deduction_param_operands(a) == bops
+                    })
+                {
+                    return Some(eid);
+                }
+            }
+        }
+        let pstart = u32::try_from(self.subst.deduction_input_params.len())
+            .expect("deduction-input param pool exhausted");
+        let plen = u32::try_from(params.len()).expect("deduction-input param pool exhausted");
+        for &(kind, ops) in params {
+            let ostart = u32::try_from(self.subst.deduction_input_operands.len())
+                .expect("deduction-input operand pool exhausted");
+            let olen = u32::try_from(ops.len()).expect("deduction-input operand pool exhausted");
+            self.subst.deduction_input_operands.extend_from_slice(ops);
+            self.subst
+                .deduction_input_params
+                .push(DeductionParamInput { kind, operands: (ostart, olen) });
+        }
+        let id = DeductionInputId::from_index(self.subst.deduction_inputs.len());
+        self.subst.deduction_inputs.push(DeductionInput {
+            place,
+            template,
+            key,
+            spec,
+            complete,
+            live: true,
+            params: (pstart, plen),
+        });
+        self.subst
+            .deduction_inputs_by_place
+            .entry(place)
+            .and_modify(|s| s.push_unchecked(id))
+            .or_insert(SmallIds::One(id));
+        if let Some(k) = key {
+            self.subst
+                .deduction_inputs_by_key
+                .entry(k)
+                .and_modify(|s| s.push_unchecked(id))
+                .or_insert(SmallIds::One(id));
+        }
+        Some(id)
+    }
+
+    /// Deduction-input provenance records for every function template deduction
+    /// attempt (failed or successful) at `place`, in O(1) (§18.14.12, WP-5232).
+    #[inline]
+    pub fn subst_deduction_inputs_at(&self, place: SelectionPlace) -> &[DeductionInputId] {
+        self.subst.deduction_inputs_by_place.get(&place).map_or(&[], SmallIds::as_slice)
+    }
+
+    /// Deduction-input provenance records linked to committed `Deduction` key
+    /// `key` across all places that tried it, in O(1) (§18.14.12, WP-5232).
+    #[inline]
+    pub fn subst_deduction_inputs_for_key(&self, key: SubstKeyId) -> &[DeductionInputId] {
+        self.subst.deduction_inputs_by_key.get(&key).map_or(&[], SmallIds::as_slice)
+    }
+
+    /// The deduction-input provenance record for committed `Deduction` key
+    /// `key` at `place`, if any (§18.14.12, WP-5232).
+    pub fn subst_deduction_input_at_key(
+        &self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) -> Option<&DeductionInput> {
+        let by_place = self.subst_deduction_inputs_at(place);
+        let by_key = self.subst_deduction_inputs_for_key(key);
+        if by_place.len() <= by_key.len() {
+            by_place
+                .iter()
+                .map(|&id| &self.subst.deduction_inputs[id.index()])
+                .find(|d| d.live && d.key == Some(key))
+        } else {
+            by_key
+                .iter()
+                .map(|&id| &self.subst.deduction_inputs[id.index()])
+                .find(|d| d.live && d.place == place)
+        }
+    }
+
+    /// The deduction-input provenance record `id` (§18.14.12, WP-5232).
+    #[inline]
+    pub fn subst_deduction_input(&self, id: DeductionInputId) -> &DeductionInput {
+        &self.subst.deduction_inputs[id.index()]
+    }
+
+    /// Per-parameter provenance entries of `input`, in template parameter
+    /// order (§18.14.12, WP-5232).
+    #[inline]
+    pub fn subst_deduction_input_params(&self, input: &DeductionInput) -> &[DeductionParamInput] {
+        let (lo, len) = input.params;
+        &self.subst.deduction_input_params[lo as usize..(lo as usize + len as usize)]
+    }
+
+    /// Operand expressions (`ExprId`s, deduplicated in argument order) from
+    /// which `param` was deduced (§18.14.12, WP-5232).
+    #[inline]
+    pub fn subst_deduction_param_operands(&self, param: &DeductionParamInput) -> &[ExprId] {
+        let (lo, len) = param.operands;
+        &self.subst.deduction_input_operands[lo as usize..(lo as usize + len as usize)]
+    }
+
+    /// All live deduction-input provenance records in the table (§18.14.12,
+    /// WP-5232).
+    pub fn subst_deduction_inputs(
+        &self,
+    ) -> impl Iterator<Item = (DeductionInputId, &DeductionInput)> + '_ {
+        self.subst
+            .deduction_inputs
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.live)
+            .map(|(i, d)| (DeductionInputId::from_index(i), d))
     }
 
     /// The keys substituted at `place`, in O(1) (§18.14.12): the
@@ -2003,6 +2218,7 @@ impl WrittenRefs {
             && t.regions.is_empty()
             && t.outer_bound.is_empty()
             && t.attempts_by_place.is_empty()
+            && t.deduction_inputs.is_empty()
         {
             return;
         }
@@ -2292,6 +2508,101 @@ impl WrittenRefs {
                 }
             }
         }
+        if !self.subst.deduction_inputs.is_empty()
+            && (key_remap.is_some()
+                || entries_truncated
+                || tl_truncated
+                || self.subst.deduction_inputs.iter().any(|d| {
+                    d.live
+                        && (d.template.index() > m.decls
+                            || d.spec.is_some_and(|s| s.index() > m.decls))
+                }))
+        {
+            let old_inputs = std::mem::take(&mut self.subst.deduction_inputs);
+            let old_params = std::mem::take(&mut self.subst.deduction_input_params);
+            let old_operands = std::mem::take(&mut self.subst.deduction_input_operands);
+            self.subst.deduction_inputs_by_place.clear();
+            self.subst.deduction_inputs_by_key.clear();
+            for d in old_inputs {
+                if !d.live
+                    || d.template.index() > m.decls
+                    || d.spec.is_some_and(|s| s.index() > m.decls)
+                {
+                    continue;
+                }
+                let new_place = match d.place {
+                    SelectionPlace::Written(id) => (id.index() < n).then_some(d.place),
+                    SelectionPlace::Spec(id) => self
+                        .specs
+                        .get(id.index())
+                        .is_some_and(|r| r.flags & SPEC_DEAD == 0 && r.entry.index() < n)
+                        .then_some(d.place),
+                    SelectionPlace::TokenLess(id) => self
+                        .token_less
+                        .get(id.index())
+                        .is_some_and(|r| r.flags & TOKEN_LESS_DEAD == 0)
+                        .then_some(d.place),
+                    SelectionPlace::Subst(old_k) => match key_remap.as_deref() {
+                        Some(map) => {
+                            map.get(old_k.index()).copied().flatten().map(SelectionPlace::Subst)
+                        }
+                        None => (old_k.index() < self.subst.keys.len()).then_some(d.place),
+                    },
+                    SelectionPlace::SpecEntry { spec, entry } => {
+                        (entry.index() < n && spec.index() <= m.decls).then_some(d.place)
+                    }
+                };
+                let Some(place) = new_place else { continue };
+                let new_key = match d.key {
+                    None => None,
+                    Some(old_k) => {
+                        let mapped = match key_remap.as_deref() {
+                            Some(map) => map.get(old_k.index()).copied().flatten(),
+                            None => (old_k.index() < self.subst.keys.len()).then_some(old_k),
+                        };
+                        let Some(k) = mapped else { continue };
+                        if place == SelectionPlace::Subst(k) {
+                            continue;
+                        }
+                        Some(k)
+                    }
+                };
+                let pstart = self.subst.deduction_input_params.len() as u32;
+                let (param_lo, param_len) = d.params;
+                for p in &old_params[param_lo as usize..(param_lo as usize + param_len as usize)] {
+                    let ostart = self.subst.deduction_input_operands.len() as u32;
+                    let (op_lo, op_len) = p.operands;
+                    self.subst.deduction_input_operands.extend_from_slice(
+                        &old_operands[op_lo as usize..(op_lo as usize + op_len as usize)],
+                    );
+                    self.subst
+                        .deduction_input_params
+                        .push(DeductionParamInput { kind: p.kind, operands: (ostart, op_len) });
+                }
+                let id = DeductionInputId::from_index(self.subst.deduction_inputs.len());
+                self.subst.deduction_inputs.push(DeductionInput {
+                    place,
+                    template: d.template,
+                    key: new_key,
+                    spec: d.spec,
+                    complete: d.complete,
+                    live: true,
+                    params: (pstart, param_len),
+                });
+                self.subst
+                    .deduction_inputs_by_place
+                    .entry(place)
+                    .and_modify(|s| s.push_unchecked(id))
+                    .or_insert(SmallIds::One(id));
+                if let Some(k) = new_key {
+                    self.subst
+                        .deduction_inputs_by_key
+                        .entry(k)
+                        .and_modify(|s| s.push_unchecked(id))
+                        .or_insert(SmallIds::One(id));
+                }
+            }
+        }
         if let Some(map) = key_remap.as_deref() {
             let tl_len = self.token_less.len();
             self.truncate_made_by(Some(map), tl_len);
@@ -2321,7 +2632,7 @@ impl WrittenRefs {
         let row = size_of::<SubstRef>() as u64;
         let slot = (size_of::<(SubstIdentity, SubstKeyId)>() as u64) * 2;
         let node = (size_of::<PatternNode>() as u64) * 2;
-        let pend = (size_of::<(crate::ids::ExprId, (WrittenRefId, super::ScopeRef))>() as u64) * 2;
+        let pend = (size_of::<(ExprId, (WrittenRefId, super::ScopeRef))>() as u64) * 2;
         let dspan = size_of::<(u32, u32)>() as u64;
         let deleg = size_of::<SubstDelegation>() as u64;
         let ob = (size_of::<(DeclId, (u32, u32))>() as u64) * 2;
@@ -2338,7 +2649,7 @@ impl WrittenRefs {
         let by_attempt_slot = (size_of::<(SubstKeyId, SmallIds<SelectionPlace>)>() as u64) * 2;
         let kpi_slot = (size_of::<(SubstKeyId, PlaceIncomplete)>() as u64) * 2;
         let decl_node_slot = (size_of::<(DeclId, WrittenRefId)>() as u64) * 2;
-        let expr_node_slot = (size_of::<(crate::ids::ExprId, WrittenRefId)>() as u64) * 2;
+        let expr_node_slot = (size_of::<(ExprId, WrittenRefId)>() as u64) * 2;
         let waiter_slot = (size_of::<(SubstIdentity, Vec<SubstKeyId>)>() as u64) * 2;
         let (waiter_vec_live, waiter_vec_res) =
             t.unlinked_waiters.values().fold((0u64, 0u64), |(l, r), v| {
@@ -2365,6 +2676,7 @@ impl WrittenRefs {
             });
         let (rlive, rres) = self.regions_mem();
         let (caller_live, caller_res) = self.inst_caller_events_mem();
+        let (ded_live, ded_res) = self.deduction_inputs_mem();
         let live = t.keys.len() as u64 * key
             + t.rows.len() as u64 * row
             + t.index.len() as u64 * slot
@@ -2397,6 +2709,7 @@ impl WrittenRefs {
             + place_many_live
             + attempt_many_live
             + caller_live
+            + ded_live
             + rlive;
         let reserved = t.keys.capacity() as u64 * key
             + t.rows.capacity() as u64 * row
@@ -2430,8 +2743,47 @@ impl WrittenRefs {
             + place_many_res
             + attempt_many_res
             + caller_res
+            + ded_res
             + rres;
         (live, reserved)
+    }
+
+    /// Live and reserved bytes of the deduction-input provenance pools and
+    /// indices (WP-5232).
+    fn deduction_inputs_mem(&self) -> (u64, u64) {
+        let t = &self.subst;
+        let inp = size_of::<DeductionInput>() as u64;
+        let param = size_of::<DeductionParamInput>() as u64;
+        let op = size_of::<ExprId>() as u64;
+        let place_slot = (size_of::<(SelectionPlace, SmallIds<DeductionInputId>)>() as u64) * 2;
+        let key_slot = (size_of::<(SubstKeyId, SmallIds<DeductionInputId>)>() as u64) * 2;
+        let did = size_of::<DeductionInputId>() as u64;
+        let (place_live, place_res) =
+            t.deduction_inputs_by_place.values().fold((0u64, 0u64), |(l, r), s| match s {
+                SmallIds::One(_) => (l, r),
+                SmallIds::Many(v) => (l + v.len() as u64 * did, r + v.capacity() as u64 * did),
+            });
+        let (key_live, key_res) =
+            t.deduction_inputs_by_key.values().fold((0u64, 0u64), |(l, r), s| match s {
+                SmallIds::One(_) => (l, r),
+                SmallIds::Many(v) => (l + v.len() as u64 * did, r + v.capacity() as u64 * did),
+            });
+        (
+            t.deduction_inputs.len() as u64 * inp
+                + t.deduction_input_params.len() as u64 * param
+                + t.deduction_input_operands.len() as u64 * op
+                + t.deduction_inputs_by_place.len() as u64 * place_slot
+                + t.deduction_inputs_by_key.len() as u64 * key_slot
+                + place_live
+                + key_live,
+            t.deduction_inputs.capacity() as u64 * inp
+                + t.deduction_input_params.capacity() as u64 * param
+                + t.deduction_input_operands.capacity() as u64 * op
+                + t.deduction_inputs_by_place.capacity() as u64 * place_slot
+                + t.deduction_inputs_by_key.capacity() as u64 * key_slot
+                + place_res
+                + key_res,
+        )
     }
 
     /// Live and reserved bytes of the instantiations' caller events (WP-4987).
@@ -3157,6 +3509,130 @@ impl WrittenRefs {
         })
     }
 
+    /// Formats one operand expression `e` of a deduction-input provenance
+    /// record as `#<index>:<ExprKind>[(<detail>)]@<pos>` (WP-5232).
+    fn format_deduction_operand(
+        e: ExprId,
+        ast: &crate::Ast,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        use crate::expr::ExprKind;
+
+        let kind = ast.exprs.get(e).kind();
+        let _ = write!(out, "#{}:{kind:?}", e.index());
+        match kind {
+            ExprKind::DeclRefExpr => {
+                let d = ast.exprs.decl(e);
+                if let Some(id) = ast.decls.get(d).name().as_ident() {
+                    let _ = write!(out, "({})", id.as_str(ast.symbols()));
+                }
+            }
+            ExprKind::StringLiteral => {
+                let bytes = ast.strings.bytes(ast.exprs.string_lit(e));
+                out.push_str("(\"");
+                for &b in bytes {
+                    for ch in std::ascii::escape_default(b) {
+                        out.push(ch as char);
+                    }
+                }
+                out.push_str("\")");
+            }
+            _ => {}
+        }
+        let loc = ast.exprs.get(e).loc();
+        if loc.is_valid() {
+            out.push('@');
+            out.push_str(&pos(loc));
+        }
+    }
+
+    /// Deterministic dump of all live deduction-input provenance records
+    /// (`-fkiln-dump-deduction-inputs`, spec/ast.md §18.14.12, WP-5232).
+    pub fn dump_deduction_inputs(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        main: Option<FileId>,
+    ) -> String {
+        if self.subst.deduction_inputs.is_empty() {
+            return String::new();
+        }
+        let subst_names = crate::diag_names::SubstKeyNames::new(ast, main);
+        let canon = dump_names(ast, sm).canonical_args().with_subst_names(Some(&subst_names));
+        let pos = |loc| {
+            let (file, position) = dump_position(sm, main, loc);
+            file + &position
+        };
+        let headers = self.subst_headers(ast, &canon, &pos);
+        let keys = (&canon, headers.as_slice());
+        let mut lines: Vec<String> = self
+            .subst_deduction_inputs()
+            .map(|(_, d)| {
+                let mut l = String::from("deduction-input  place=");
+                l.push_str(&self.format_selection_place(d.place, ast, sm, keys, &pos));
+                l.push_str(" template=");
+                Self::write_spec_decl(d.template, ast, &canon, &pos, &mut l);
+                if let Some(k) = d.key {
+                    l.push_str(" key=");
+                    l.push_str(&headers[k.index()]);
+                }
+                if let Some(s) = d.spec {
+                    l.push_str(" spec=");
+                    Self::write_spec_decl(s, ast, &canon, &pos, &mut l);
+                }
+                let _ = write!(l, " complete={} params=[", u8::from(d.complete));
+                for (param_idx, p) in self.subst_deduction_input_params(d).iter().enumerate() {
+                    if param_idx > 0 {
+                        l.push_str(", ");
+                    }
+                    let label = match p.kind {
+                        DeductionParamKind::Deduced => Some("deduced"),
+                        DeductionParamKind::Pack => Some("pack"),
+                        DeductionParamKind::Explicit => {
+                            l.push_str("explicit");
+                            None
+                        }
+                        DeductionParamKind::Default => {
+                            l.push_str("default");
+                            None
+                        }
+                        DeductionParamKind::Other => {
+                            l.push_str("other");
+                            None
+                        }
+                        DeductionParamKind::Undeduced => {
+                            l.push_str("undeduced");
+                            None
+                        }
+                    };
+                    if let Some(tag) = label {
+                        l.push_str(tag);
+                        l.push('(');
+                        for (op_idx, &e) in
+                            self.subst_deduction_param_operands(p).iter().enumerate()
+                        {
+                            if op_idx > 0 {
+                                l.push(',');
+                            }
+                            Self::format_deduction_operand(e, ast, &pos, &mut l);
+                        }
+                        l.push(')');
+                    }
+                }
+                l.push_str("]\n");
+                l
+            })
+            .collect();
+        lines.sort();
+        lines.dedup();
+        let mut out = String::new();
+        for l in lines {
+            out.push_str(&l);
+        }
+        out
+    }
+
     /// Machine-readable completeness census dump (`-fkiln-dump-written-ref-census`,
     /// WP-4245 §7.2): one line per committed key summarizing kind, completeness,
     /// counts, and unaccounted items by role and reason. Ordinary
@@ -3518,6 +3994,21 @@ mod tests {
         t.set_on(true);
         t.set_keys_on(keys);
         t
+    }
+
+    #[test]
+    fn suspended_fill_counts_only_with_keys() {
+        for keys in [false, true] {
+            let mut refs = table(keys);
+            let outer = refs.enter_quiet();
+            let inner = refs.enter_quiet();
+            refs.note_quiet_fill();
+            refs.leave_quiet(inner);
+            refs.note_quiet_fill();
+            refs.leave_quiet(outer);
+            refs.note_quiet_fill();
+            assert_eq!(refs.suspended_instantiations(), if keys { 2 } else { 0 });
+        }
     }
 
     fn dep_entry(t: &mut WrittenRefs) -> WrittenRefId {
@@ -4521,10 +5012,26 @@ mod tests {
             (10, RegionPart::BaseClause),
             (11, RegionPart::VarInit),
             (12, RegionPart::ConstexprBody),
+            (13, RegionPart::DeclType),
+            (14, RegionPart::EnumBase),
+            (15, RegionPart::Contract),
+            (16, RegionPart::Body),
+            (17, RegionPart::Members),
+            (18, RegionPart::FunctionDefault),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(13), None);
+        assert_eq!(RegionPart::from_u8(19), None);
+        for part in [
+            RegionPart::DeclType,
+            RegionPart::EnumBase,
+            RegionPart::Contract,
+            RegionPart::Body,
+            RegionPart::Members,
+            RegionPart::FunctionDefault,
+        ] {
+            assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
+        }
         assert!(RegionPart::BaseClause.belongs_to(SubstKind::BaseClause));
         assert!(!RegionPart::BaseClause.belongs_to(SubstKind::Deduction));
         assert!(!RegionPart::Args.belongs_to(SubstKind::BaseClause));

@@ -527,7 +527,7 @@ impl Sema<'_, '_> {
         let obj = self.ast.types.qualify(self.tag_type(m.def), quals);
         let space = self.ast.types.addr_space(m.obj_ty);
         let obj = self.ast.types.with_addr_space(obj, space);
-        set.object = Some(ArgInfo::of_type(obj, vk));
+        set.object = Some(ArgInfo { expr: Some(m.base), ..ArgInfo::of_type(obj, vk) });
         for (&d, &f) in m.decls.iter().zip(&m.found) {
             if self.is_invalid_candidate(d) {
                 continue;

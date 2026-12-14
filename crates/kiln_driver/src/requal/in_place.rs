@@ -406,7 +406,7 @@ pub fn respell_member_declarator_in_place(
     {
         return Err(R::ConversionTypeLookup);
     }
-    let owner = owning_class(session, member.owner, class_row.range.lo)?;
+    let owner = owning_class(session, member.owner, class_row.range.lo, false)?;
     let lookup = session.original_lookup()?;
     let mut path = lookup
         .path(NsRef::Real(owner.namespace))
@@ -462,17 +462,22 @@ pub(super) struct MemberOwner {
 
 /// Follow a concrete class instantiation back to its primary. The edit
 /// needs each enclosing class definition to stay in the selected text,
-/// including an enclosing class defined out of line.
+/// including an enclosing class defined out of line. A split query can request
+/// the exact namespace-scope explicit specialization for its retained-owner proof.
 pub(super) fn owning_class(
     session: &RequalSession<'_, '_>,
     mut record: DeclId,
     at: Loc,
+    retained_explicit: bool,
 ) -> Result<MemberOwner, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let mut definitions = Vec::new();
     loop {
         let pattern = match ast.spec_info(record) {
+            None if retained_explicit && ast.partial_spec_info(record).is_some() => {
+                return Err(R::MemberSpecialization);
+            }
             None => record,
             Some((_, s))
                 if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
@@ -481,6 +486,13 @@ pub(super) fn owning_class(
                 ast.template_info(s.template)
                     .and_then(|t| t.pattern)
                     .ok_or(R::MemberSpecialization)?
+            }
+            Some((_, s))
+                if retained_explicit
+                    && s.kind == SpecKind::ExplicitSpecialization
+                    && namespace_parent(ast, record, false).is_some() =>
+            {
+                record
             }
             Some(_) => return Err(R::MemberSpecialization),
         };
