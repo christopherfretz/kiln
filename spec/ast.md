@@ -16414,6 +16414,27 @@ Over-reporting is acceptable; under-reporting is a defect.
   walks its body through the body closure (WP-4641), so a `constexpr` function template's default argument, a
   lambda in a template-head default argument and a generic lambda's body charge the key that
   evaluates the call, conservatively.
+  **Drop counter and debug row-funnel naming audit (WP-5093).** Parse-local diagnostics with no
+  effect on key accounts or carried snapshots/images:
+  - *Dropped events:* `note_extent_miss` counts every counted event it drops because no recording
+    holder received it, broken down by holder kind (`none`, `blocked`, `repeat`) and by active
+    declaration kind (`ns`, `class`, `class-tmpl`, `fn`, `fn-tmpl`, `var`, `var-tmpl`, `alias`,
+    `enum`, `field`, `param`, `concept`, `other`), printed in `-fkiln-dump-written-ref-census` as
+    `census-extent-drops` and ratcheted by `cargo xtask written-refs census --check`.
+  - *Debug row-funnel naming audit:* in builds with debug assertions (`#[cfg(debug_assertions)]`;
+    zero cost in release builds), whenever a concrete use row passes through a written-ref row
+    funnel (`push_written_ref_row`, `push_written_spec_with_credit`, `push_token_less_resolved`)
+    while a recording holder is open and its target (or the enumeration, template, or decomposition
+    variable it reads; excluding classes, class templates, uninstantiated variable or function
+    template names in patterns, namespaces, labels, parameters, and non-use roles such as `Redecl`,
+    `SpecTarget`, `UsingDecl`, and `Elaborated`) carries a set `extent_miss` bit, the audit
+    verifies before the holder closes that the bit was probed under that holder (via
+    `probe_named_extent`, `probe_member_extent`, `note_member_bits_read`, `note_sibling_named`,
+    `link_template_extent`, `link_completion`, `end_extent`, `end_var_init_reads`,
+    `note_var_template_bit`, `var_init_read_missed`, `charge_key_for_template_extent`, or pattern
+    member checks). An unprobed target increments `census-naming-audit-misses` (ratcheted at `0` in
+    both the census and `--written-ref-keys-sweep`) and emits a `drv_verify_written_refs`
+    diagnostic under `KILN_VERIFY_WRITTEN_REFS=1` without altering any key account.
   **Pattern bits** (WP-5089, the pilot of the mechanism for template patterns). A lambda's body is
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
@@ -17847,7 +17868,13 @@ special-member, type-trait, and partial-specialization match attempts:
   parse-local, not carried by a snapshot or image; 0 since WP-5121, where
   every such conserve keeps a wait settled at the end of the unit), which
   the census reports as `late-charges=<n>` when not zero and ratchets (it
-  may only fall).
+  may only fall), and (WP-5093)
+  `census-extent-drops none=<n> blocked=<n> repeat=<n>  by-decl: ns=<n> ... other=<n>`
+  (reported as `extent-drops:` when non-zero and ratcheted per holder and
+  declaration kind) and `census-naming-audit-misses <count>` (parse-local,
+  debug-only row-funnel naming audit, always `0` in release builds, reported
+  as `naming-audit-misses=<n>` when non-zero and strictly ratcheted at `0` in
+  both the census and `--written-ref-keys-sweep`).
 - **Verifier (`KILN_VERIFY_WRITTEN_REFS=1`) and ratchet:** verifies (1)
   bidirectional consistency between `subst_attempts_at` and
   `subst_attempt_places`, live and in-bounds places, and absence of self-links

@@ -393,6 +393,12 @@ impl Sema<'_, '_> {
             how,
             flags,
         })?;
+        #[cfg(debug_assertions)]
+        if let Some(d) = entity
+            && flags & TOKEN_LESS_DEPENDENT == 0
+        {
+            self.audit_named_row_target(d, loc);
+        }
         // A row held by a template-keyed substitution's template is a
         // made-by row (§18.14.12).
         if let Some(s) = spec

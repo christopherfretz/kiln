@@ -3266,6 +3266,22 @@ impl Sema<'_, '_> {
             }
             None => None,
         };
+        #[cfg(debug_assertions)]
+        if let Some(d) = entity
+            && !builtin
+            && !matches!(
+                r.role,
+                RefRole::Redecl
+                    | RefRole::SpecTarget
+                    | RefRole::UsingDecl
+                    | RefRole::UsingDirective
+                    | RefRole::NamespaceAlias
+                    | RefRole::Label
+                    | RefRole::Elaborated
+            )
+        {
+            self.audit_named_row_target(d, r.range.lo);
+        }
         if key.is_none() && (entity.is_some() || builtin) {
             self.note_skip_uncovered_binding(w, entity, found, builtin);
         }

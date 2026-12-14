@@ -634,10 +634,16 @@ impl Sema<'_, '_> {
                 for _ in 0..64 {
                     match self.ast.types.view(t.ty()) {
                         TypeView::Typedef { decl, underlying } => {
-                            if written && shadowed != Some(decl) {
-                                self.diagnose_type_name_use(decl, cc, false);
-                            } else {
-                                self.probe_named_extent(decl);
+                            #[cfg(debug_assertions)]
+                            let skip = self.key_scopes.fault_skip_nns_probe;
+                            #[cfg(not(debug_assertions))]
+                            let skip = false;
+                            if !skip {
+                                if written && shadowed != Some(decl) {
+                                    self.diagnose_type_name_use(decl, cc, false);
+                                } else {
+                                    self.probe_named_extent(decl);
+                                }
                             }
                             written = false;
                             t = underlying;
