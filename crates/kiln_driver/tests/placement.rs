@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+#[path = "placement/wp5277.rs"]
+mod wp5277;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -10545,7 +10547,7 @@ fn wp5270_end_of_opening_comments_and_macros() {
     let macro_empty_fn = "#define EMPTY_FN(a)\nnamespace ns { int x; EMPTY_FN(1) }\n";
     let macro_unstable_decl = "\
 #ifdef ALT
-#define DECL int y();
+#define DECL int y(); int another();
 #else
 #define DECL int z();
 #endif
@@ -10782,7 +10784,8 @@ namespace ns { int x; EMPTY }
                 }
             });
 
-            // 5d. Unstable trailing macro control (R4 H3).
+            // 5d. One arm supplies two declarations, so WP-5277's
+            // single-declaration proof cannot exempt this unstable macro.
             for flag in ["-UALT", "-DALT"] {
                 with_front_end(dir.as_ref(), compat, &[flag], macro_unstable_decl, scope, |u| {
                     let ns = u.ns("ns");

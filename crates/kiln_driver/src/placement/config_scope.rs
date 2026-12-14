@@ -542,6 +542,8 @@ fn a5_policy_admits(policy: &A5ExternalMacroPolicy, deps: &A5Deps) -> bool {
     }
 }
 
+mod conditional_last_member;
+
 /// A witnessing conditional `(chain_opener, offending_arm)`.
 type CondWitness = (CondIx, CondIx);
 
@@ -956,6 +958,9 @@ struct NameEntry {
     /// Any read definition is object-like.
     any_obj_like: bool,
     first_canon: Option<CanonDef>,
+    /// One narrow declaration-shaped definition per site, or unavailable
+    /// if any user definition does not have that shape and conditional path.
+    conditional_member_defs: Option<Vec<conditional_last_member::Definition>>,
     /// Read definition violated B1 (bracket nesting) or B2 (bare `,`/variadic
     /// in counted group), or B3 (populated in `finalize` from `paren_refs`).
     breaks_b1: bool,
@@ -1356,6 +1361,16 @@ impl NameTable {
             MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
         );
         let e = self.entries.entry(name).or_default();
+        if !e.user_def || e.conditional_member_defs.is_some() {
+            e.conditional_member_defs =
+                conditional_last_member::Definition::read(interner, &canon, def_site.as_ref()).map(
+                    |def| {
+                        let mut defs = e.conditional_member_defs.take().unwrap_or_default();
+                        defs.push(def);
+                        defs
+                    },
+                );
+        }
         match (def_phys, e.single_def_site) {
             (Some(site), None) if !e.multiple_def_sites => e.single_def_site = Some(site),
             (Some(site), Some(prev)) if prev == site => {}
@@ -2329,6 +2344,7 @@ enum ScanEvent {
     Cond {
         hash: Loc,
         cond_ix: CondIx,
+        clean: bool,
     },
     Include {
         hash: Loc,
@@ -2834,6 +2850,7 @@ pub(crate) struct ConfigScopeIndex {
     /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop
     /// taint, mapped to all their read `#define` sites.
     pure_split_closers: FxHashMap<String, Vec<SplitMacroDefSite>>,
+    conditional_members: FxHashMap<String, conditional_last_member::ClosedChain>,
 }
 
 /// Bounds for transitive skipped-`#include` lex verification (WP-5271).
@@ -3165,8 +3182,11 @@ impl SkippedHeaderCache {
                                 }
                                 cond_kinds.push(ck);
                                 cond_norms.push(cond_scan.norm);
-                                events
-                                    .push(ScanEvent::Cond { hash, cond_ix: CondIx::from_index(0) });
+                                events.push(ScanEvent::Cond {
+                                    hash,
+                                    cond_ix: CondIx::from_index(0),
+                                    clean: cond_scan.clean,
+                                });
                             } else {
                                 match kw {
                                     "define" => {
@@ -5039,6 +5059,7 @@ impl ConfigScopeIndex {
                 pragma_pushed_or_popped: FxHashSet::default(),
                 pure_split_openers: FxHashMap::default(),
                 pure_split_closers: FxHashMap::default(),
+                conditional_members: FxHashMap::default(),
             };
         };
 
@@ -5735,6 +5756,19 @@ impl ConfigScopeIndex {
             }
         }
 
+        let conditional_members = conditional_last_member::closed_chains(
+            pp,
+            &interner,
+            opts,
+            &table,
+            &raw_instances,
+            &instances,
+            any_unread_skipped_include
+                || deferred
+                    .skipped_inc_sites
+                    .iter()
+                    .any(|&(_, hash, _)| !skipped_cache.sites.contains_key(&hash)),
+        );
         Self {
             has_bmi_image,
             defined_in_macro: table.defined_in_macro,
@@ -5757,6 +5791,7 @@ impl ConfigScopeIndex {
             pragma_pushed_or_popped: table.pragma_pushed_or_popped,
             pure_split_openers,
             pure_split_closers,
+            conditional_members,
         }
     }
 }
@@ -5832,7 +5867,7 @@ fn split_macro_pair_is_matched(
 /// `pop_macro`-tainted, and their read `#define` sites form a 1-to-1 bijection
 /// by `(instance_base, cond_arm_path)` with equal brace counts strictly before
 /// `opener_loc` in TU order.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_config_scope_with_exemptions(
     ast: &Ast,
     sm: &SourceManager,
@@ -5845,6 +5880,37 @@ pub(crate) fn check_config_scope_with_exemptions(
     outer_first: Option<DeclId>,
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
+) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
+    check_config_scope(
+        ast,
+        sm,
+        pp,
+        index,
+        opening,
+        at_gap_lo,
+        base,
+        at,
+        outer_first,
+        exempt_pairs,
+        options,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn check_config_scope(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    opening: DeclId,
+    at_gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    outer_first: Option<DeclId>,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+    allow_conditional_last_member: bool,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
     if cs.has_bmi_image {
@@ -5890,7 +5956,53 @@ pub(crate) fn check_config_scope_with_exemptions(
     evidence.merge(&check_instance_in_span_exempt(cs, base, floor, at, &exempt_locs, options)?);
 
     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
-    evidence.merge(&check_gap_r4(sm, pp, index, cs, base, at_gap_lo, at, &exempt_locs, options)?);
+    let conditional_member = (allow_conditional_last_member && !cs.conditional_members.is_empty())
+        .then(|| {
+            let member = index.neighbours(opening, base, at).0?;
+            if member.span.hi != at_gap_lo {
+                return None;
+            }
+            let start = conditional_last_member::member_start(ast, sm, pp, cs, base, member)?;
+            let (file, offset) = sm.offset_of(start)?;
+            let (before, before_base, before_at, before_gap) =
+                super::placement_admissible_lexical(ast, sm, pp, file, offset).ok()?;
+            if before.opening != opening
+                || before.next != Some(member.decl)
+                || before_base != base
+                || before_at != start
+            {
+                return None;
+            }
+            let evidence = check_config_scope(
+                ast,
+                sm,
+                pp,
+                index,
+                opening,
+                before_gap,
+                base,
+                start,
+                outer_first,
+                exempt_pairs,
+                options,
+                false,
+            )
+            .ok()?;
+            Some((start, evidence))
+        })
+        .flatten();
+    evidence.merge(&check_gap_r4(
+        sm,
+        pp,
+        index,
+        cs,
+        base,
+        at_gap_lo,
+        at,
+        &exempt_locs,
+        options,
+        conditional_member.as_ref(),
+    )?);
 
     // R4 for every enclosing namespace opening `O` of `at` (from `outer`
     // inwards, including `outer`, when `outer_first` is `Some`).
@@ -5936,7 +6048,18 @@ pub(crate) fn check_config_scope_with_exemptions(
         // R4 for the `#include` site on the includer path.
         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
-        evidence.merge(&check_gap_r4(sm, pp, index, cs, parent_base, g_lo, hash, &[], options)?);
+        evidence.merge(&check_gap_r4(
+            sm,
+            pp,
+            index,
+            cs,
+            parent_base,
+            g_lo,
+            hash,
+            &[],
+            options,
+            None,
+        )?);
         cur_base = parent_base;
     }
 
@@ -6706,7 +6829,18 @@ fn check_enclosing_openings_r4(
         // When `{` itself came from a macro invocation (e.g. `BEGIN_V`),
         // extend `g_hi` past the invocation so H3 inspects that mention too.
         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
-        evidence.merge(&check_gap_r4(sm, pp, index, cs, o_base, g_lo, g_hi, exempt_locs, options)?);
+        evidence.merge(&check_gap_r4(
+            sm,
+            pp,
+            index,
+            cs,
+            o_base,
+            g_lo,
+            g_hi,
+            exempt_locs,
+            options,
+            None,
+        )?);
 
         if stop_at_outer == Some(cur) {
             break;
@@ -6814,6 +6948,7 @@ fn check_gap_r4(
     g_hi: Loc,
     exempt_locs: &[Loc],
     options: &PlacementOptions,
+    conditional_member: Option<&(Loc, Step7Evidence)>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     if cs.tu_system_instances.contains(&base) {
         return Ok(Step7Evidence::default());
@@ -6859,6 +6994,14 @@ fn check_gap_r4(
             && !exempt_locs.contains(&m.lo)
             && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi)
         {
+            if let Some((start, prefix_evidence)) = conditional_member
+                && m.lo == *start
+                && m.hi == g_lo
+            {
+                evidence.merge(prefix_evidence);
+                evidence.insert_assumptions(PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER);
+                continue;
+            }
             if options.a6_observed_configurations
                 && let Some(deps) = &m.a6_deps
                 && deps.is_admissible()
@@ -7383,7 +7526,11 @@ fn lex_user_instance(
                             }
                             update_pass1_cond_stack(pp, cix, ck, &mut cond_stack);
                             cond_norms.push(cond_scan.norm);
-                            events.push(ScanEvent::Cond { hash, cond_ix: cix });
+                            events.push(ScanEvent::Cond {
+                                hash,
+                                cond_ix: cix,
+                                clean: cond_scan.clean,
+                            });
                         } else {
                             row_mismatch = true;
                         }
@@ -8243,6 +8390,7 @@ struct CondDirectiveScan {
     direct_ft_idents: Vec<Symbol>,
     wrapper_calls: Vec<(Symbol, usize, Vec<Symbol>)>,
     norm: Option<NormArmCond>,
+    clean: bool,
 }
 
 /// Scans a conditional directive's condition tokens to EOD, collecting:
@@ -8266,6 +8414,7 @@ fn scan_cond_directive(
     let mut direct_ft_idents = Vec::new();
     let mut wrapper_calls = Vec::new();
     let mut norm = None;
+    let mut clean_endif = false;
 
     match ck {
         CondKind::Ifdef | CondKind::Ifndef | CondKind::Elifdef | CondKind::Elifndef => {
@@ -8517,11 +8666,22 @@ fn scan_cond_directive(
             }
         }
         CondKind::Endif => {
-            consume_to_eod(lexer, TokKind::Other('#'));
+            let t = lexer.next();
+            clean_endif = matches!(t.kind, TokKind::Eod | TokKind::Eof);
+            consume_to_eod(lexer, t.kind);
         }
     }
 
-    CondDirectiveScan { tested, bare_if, not_defined_guard, direct_ft_idents, wrapper_calls, norm }
+    let clean = clean_endif || norm.is_some();
+    CondDirectiveScan {
+        tested,
+        bare_if,
+        not_defined_guard,
+        direct_ft_idents,
+        wrapper_calls,
+        norm,
+        clean,
+    }
 }
 
 fn update_pass1_cond_stack(
@@ -9824,7 +9984,7 @@ fn analyze_instance(
     while i < events.len() {
         let all_live = cond_stack.iter().all(|f| f.arm_is_live);
         match &events[i] {
-            &ScanEvent::Cond { hash, cond_ix } => {
+            &ScanEvent::Cond { hash, cond_ix, .. } => {
                 let norm = raw.cond_norms.get(cond_norm_idx).cloned().flatten();
                 cond_norm_idx += 1;
                 let crow = pp.cond(cond_ix);
@@ -13822,6 +13982,7 @@ mod tests {
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
             pure_split_closers: FxHashMap::default(),
+            conditional_members: FxHashMap::default(),
         };
         let default_opts = PlacementOptions::off();
         assert!(matches!(
