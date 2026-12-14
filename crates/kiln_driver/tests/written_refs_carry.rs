@@ -16081,7 +16081,10 @@ void use() {
         for line in unused_census.lines() {
             assert!(
                 no_cert(line).ends_with(" 0")
-                    || line.split_whitespace().skip(1).all(|w| w.ends_with("=0")),
+                    || line
+                        .split_whitespace()
+                        .skip(1)
+                        .all(|w| w == "by-decl:" || w.ends_with("=0")),
                 "unused default census non-zero ({compat}): {line}\n{unused_census}"
             );
         }
