@@ -37,9 +37,15 @@ use kiln_ast::exact_map::is_before_in_tu;
 /// Checks a qualified out-of-line namespace definition at its written site
 /// when selected openings of its outermost namespace change to `new_root`.
 /// Each selected ID identifies a lexical opening, including a component of
-/// a nested-namespace-definition. The caller replaces the outermost name
-/// token of that opening and writes the returned path with a leading `::`
-/// in the definition's declarator-id. Neither edit moves text.
+/// a nested-namespace-definition. Note that passing a nested opening
+/// selects its enclosing top-level opening and renames the outermost
+/// namespace, not the nested namespace itself; to rename a namespace below
+/// the top level, build a split session with
+/// [`RequalSession::with_nested_split_segments`] and query it with
+/// [`super::respell_admissible`], [`super::respell_admissible_projected`],
+/// or [`super::respell_admissible_written`]. The caller replaces the
+/// outermost name token of that opening and writes the returned path with a
+/// leading `::` in the definition's declarator-id. Neither edit moves text.
 ///
 /// This query checks the namespace and the complete declarator lookup set
 /// at the original position, including a prior owning declaration. It
@@ -73,7 +79,11 @@ pub fn respell_out_of_line_in_place(
 /// Certifies one form of a qualified namespace function or variable
 /// definition (or an unchanged unqualified C-language-linkage definition,
 /// `[dcl.link]/6-7`) when selected outermost namespace openings are renamed in
-/// place. Apply the opening name edits and replace the returned namespace
+/// place. Passing a nested opening selects its enclosing top-level opening and
+/// renames the outermost namespace, not the nested namespace itself; to rename
+/// a namespace below the top level, build a split session with
+/// [`RequalSession::with_nested_split_segments`] and query the session
+/// directly. Apply the opening name edits and replace the returned namespace
 /// span with the new path using the requested form (or keep the declarator
 /// verbatim when `declarator.unchanged` is `Some(...)`).
 ///
@@ -250,7 +260,7 @@ impl<'a> NamespaceDefinition<'a> {
         let (kind, _) = lookup_kind(ast, id, row, true)?;
         let scopes = check_edit_site_with_boundary(
             session,
-            id,
+            Some(declaration),
             row,
             &self.original,
             &self.path,
@@ -298,7 +308,11 @@ pub struct InPlaceMemberDeclaratorEdit {
 
 /// Certifies a kept member definition when selected outermost namespace
 /// openings are renamed in place. The opening IDs and fresh root follow
-/// [`respell_out_of_line_in_place`]. Use a session with an empty counterfactual.
+/// [`respell_out_of_line_in_place`]: passing a nested opening selects its
+/// enclosing top-level opening and renames the outermost namespace, not the
+/// nested namespace itself; for a split session or a rename below the top
+/// level, build a session with [`RequalSession::with_nested_split_segments`]
+/// and query the session directly. Use a session with an empty counterfactual.
 /// The caller applies the opening name edits and checks other references in
 /// the signature and body separately.
 /// # Errors
@@ -661,14 +675,7 @@ impl OpeningLookup<'_, '_, '_> {
         let rooted = form != MemberDeclaratorForm::Unrooted;
         check_namespace_token(ast, original, true)?;
         let scopes = check_edit_site_with_boundary(
-            session,
-            member.class,
-            row,
-            original,
-            path,
-            path,
-            rooted,
-            !rooted,
+            session, None, row, original, path, path, rooted, !rooted,
         )?;
         let lookup = session.original_lookup()?;
         let kind = LookupKind::Nested;
