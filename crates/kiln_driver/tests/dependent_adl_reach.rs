@@ -1,4 +1,5 @@
 //! The keys-only ADL reach of dependent callee and operator patterns.
+//! [basic.lookup.argdep], [temp.dep.candidate] (spec/ast.md §18.12.8).
 #![forbid(unsafe_code)]
 
 mod scratch;
@@ -17,11 +18,15 @@ use kiln_pp::{PpOptions, Preprocessor};
 use kiln_sema::target::Target;
 use kiln_source::{SourceManager, WorkDir};
 
-const SOURCE: &str = "namespace endian {
+const SOURCE: &str = "namespace storage { struct Base {}; }
+namespace endian {
     struct Order {};
+    struct Later;
     template<class T, unsigned Align> T read(const void*, Order);
+    template<class T> int take(Later*);
 }
 using endian::read;
+using endian::take;
 
 template<class I> I&& declval();
 template<class T> T defaulted(int = 0);
@@ -31,6 +36,8 @@ template<class... Ts> int pack(Ts...);
 template<class Iters> auto no_args() -> decltype(declval<Iters>()); // no_args
 template<class T, unsigned A> void calls(const void* memory, endian::Order order, T t) {
     (void)read<T, A>(memory, order); // fixed
+    endian::Later* later = nullptr;
+    (void)take<T>(later); // incomplete
     (void)read<T, A>(t, order); // dependent
     (void)(read<T, A>)(t, order); // parenthesized
     (void)endian::read<T, A>(t, order); // qualified
@@ -40,6 +47,7 @@ template<class T, unsigned A> void calls(const void* memory, endian::Order order
     (void)listed<T>({{t}}); // dependent_braces
     (void)(t + t); // operator
 }
+namespace endian { struct Later : storage::Base {}; }
 template<class... Args> void expanded(Args... args) {
     (void)pack(args...); // pack
     (void)pack(sizeof(Args)...); // fixed_type_pack
@@ -59,9 +67,10 @@ template<class T> void call_through_dependent_object(T t) {
 ";
 
 fn check_reach(ast: &Ast, sm: &SourceManager, keys: bool, imported: bool) {
-    const EXPECTED: [(&str, &str, AdlReach); 15] = [
+    const EXPECTED: [(&str, &str, AdlReach); 16] = [
         ("no_args", "declval", AdlReach::None),
         ("fixed", "read", AdlReach::Fixed),
+        ("incomplete", "take", AdlReach::Fixed),
         ("dependent", "read", AdlReach::Dependent),
         ("parenthesized", "read", AdlReach::None),
         ("qualified", "read", AdlReach::None),
@@ -95,7 +104,7 @@ fn check_reach(ast: &Ast, sm: &SourceManager, keys: bool, imported: bool) {
         if label == "address" {
             assert_eq!(entry.held_by_mangled_type(), None);
         }
-        if matches!(label, "fixed" | "no_args") {
+        if matches!(label, "fixed" | "incomplete" | "no_args") {
             // The definition lookup still records its syntactic ADL gate.
             let set = refs.found_at_definition(id).expect("definition lookup");
             assert!(set.adl(), "{label}");

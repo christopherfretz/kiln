@@ -52,6 +52,7 @@ mod scopes;
 mod signature;
 mod split;
 mod split_reopen;
+mod template_id;
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, MacroArgumentEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
@@ -75,6 +76,9 @@ pub use split::{
     OpeningWrapSegment, RenameRulePlan, RenameRuleRefusal, RetainedNamespaceLookup,
     SplitReopenChain, SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, UnplacedMember,
     rename_rule_plan,
+};
+pub use template_id::{
+    TemplateIdObserver, TemplateIdParseRefusal, TemplateIdSite, template_id_parse_admissible,
 };
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
