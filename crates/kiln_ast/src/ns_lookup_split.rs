@@ -933,6 +933,8 @@ impl OpeningSplit {
             ast.decls.get(parent).kind(),
             DeclKind::Namespace | DeclKind::TranslationUnit
         ) {
+            // WP-5162: a member of an implicit instantiation (a hidden
+            // friend of `R<int>`) is placed where the template is written.
             member = written_pattern(ast, parent);
             let Some(next) = ast.decls.lexical_ctx(member) else {
                 return (target, member, ast.tu);
@@ -949,6 +951,11 @@ impl OpeningSplit {
         d: DeclId,
         member: DeclId,
     ) -> Result<Vec<(Span, NsRef)>, NsViewError> {
+        // A cut requires local extent provenance for both ownership and
+        // redeclaration detail queries.
+        if ast.modules.owner(member).unit != 0 {
+            return Err(NsViewError::Unanswerable(d));
+        }
         let spans = split_decl_file_spans(ast, sm, member);
         if spans.is_empty() {
             return Err(NsViewError::Unanswerable(d));
@@ -1037,7 +1044,7 @@ impl OpeningSplit {
             return Ok(plan.segments[0].ns);
         }
         let placed = Self::place_segmented_spans(plan, ast, sm, d, member)?;
-        let mut owner: Option<NsRef> = None;
+        let mut owner = None;
         for (_, side) in placed {
             if owner.replace(side).is_some_and(|prev| prev != side) {
                 return Err(NsViewError::SplitRedeclaration(d));
@@ -1210,9 +1217,14 @@ impl OpeningSplit {
                     continue;
                 }
                 for r in ast.redecls_of(spec) {
-                    if ast.decls.get(r).has(DeclFlags::INVALID)
+                    let decl = ast.decls.get(r);
+                    if decl.has(DeclFlags::INVALID)
                         || is_split_instantiation_backing(ast, r)
-                        || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
+                        || (!decl.misc().expl_inst_directive()
+                            && ast
+                                .decls
+                                .lexical_ctx(r)
+                                .is_none_or(|c| !ast.members(c).any(|m| m == r)))
                     {
                         continue;
                     }
@@ -1233,9 +1245,11 @@ impl OpeningSplit {
         }
         if primary_template.is_some() {
             for r in ast.redecls_of(entity) {
-                if ast.decls.get(r).has(DeclFlags::INVALID)
+                let decl = ast.decls.get(r);
+                if decl.has(DeclFlags::INVALID)
                     || is_split_instantiation_backing(ast, r)
-                    || (ast.decl_extent(r).is_none()
+                    || (!decl.misc().expl_inst_directive()
+                        && ast.decl_extent(r).is_none()
                         && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
                 {
                     continue;
@@ -1481,7 +1495,8 @@ impl OpeningSplit {
         for r in ast.redecls_of(spec) {
             if ast.decls.get(r).has(DeclFlags::INVALID)
                 || is_split_instantiation_backing(ast, r)
-                || (ast.decl_extent(r).is_none()
+                || (!ast.decls.get(r).misc().expl_inst_directive()
+                    && ast.decl_extent(r).is_none()
                     && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
             {
                 continue;
@@ -1519,9 +1534,11 @@ impl OpeningSplit {
                 continue;
             }
             for r in ast.redecls_of(spec) {
-                if ast.decls.get(r).has(DeclFlags::INVALID)
+                let decl = ast.decls.get(r);
+                if decl.has(DeclFlags::INVALID)
                     || is_split_instantiation_backing(ast, r)
-                    || ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r))
+                    || (!decl.misc().expl_inst_directive()
+                        && ast.decls.lexical_ctx(r).is_none_or(|c| !ast.members(c).any(|m| m == r)))
                 {
                     continue;
                 }
@@ -2234,53 +2251,49 @@ fn verify_child_alignment(
     Ok(())
 }
 
+/// The declaration whose text places `d`: its pattern for an instantiation
+/// that writes no text of its own, and `d` otherwise.
 fn written_pattern(ast: &Ast, d: DeclId) -> DeclId {
     if let Some((_, spec)) = ast.spec_info(d)
         && matches!(spec.kind, SpecKind::ImplicitInstantiation | SpecKind::Undeclared)
     {
         return spec.template;
     }
-    if ast.decl_extent(d).is_none()
-        && let Some((_, member)) = ast.member_spec_info(ast.first(d))
-        && member.kind != SpecKind::ExplicitSpecialization
-    {
-        return member.instantiated_from;
-    }
-    d
+    split_instantiation_pattern(ast, d).unwrap_or(d)
 }
 
-/// Whether `d` is an instantiated declaration that writes no source text of
-/// its own in a split opening: either an instantiated member of a class
-/// template specialization (such as a static data member definition
-/// instantiated from its pattern) or the backing specialization behind a
-/// separate written explicit-instantiation directive (`expl_inst_directive`),
-/// which owns the written source extent.
+/// The written pattern of a synthesized declaration in a split opening.
+/// An explicit-instantiation directive owns its own written occurrence,
+/// even when its extent is unavailable.
+fn split_instantiation_pattern(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    if ast.decl_extent(d).is_some() || ast.decls.get(d).misc().expl_inst_directive() {
+        return None;
+    }
+    if let Some((_, member)) = ast.member_spec_info(ast.first(d))
+        && member.kind != SpecKind::ExplicitSpecialization
+    {
+        return Some(member.instantiated_from);
+    }
+    let (_, spec) = ast.spec_info(d)?;
+    (matches!(
+        spec.kind,
+        SpecKind::ExplicitInstantiationDeclaration | SpecKind::ExplicitInstantiationDefinition
+    ) && ast.redecls_of(d).any(|r| ast.decls.get(r).misc().expl_inst_directive()))
+    .then_some(spec.template)
+}
+
+/// Whether `d` writes no source text of its own and follows its written
+/// pattern in a split. This includes instantiated members and backing
+/// specializations of separately written explicit-instantiation directives.
 #[must_use]
 pub fn is_split_instantiation_backing(ast: &Ast, d: DeclId) -> bool {
-    if ast.decl_extent(d).is_some() {
-        return false;
-    }
-    if ast
-        .member_spec_info(ast.first(d))
-        .is_some_and(|(_, m)| m.kind != SpecKind::ExplicitSpecialization)
-    {
-        return true;
-    }
-    !ast.decls.get(d).misc().expl_inst_directive()
-        && ast.spec_info(d).is_some_and(|(_, spec)| {
-            matches!(
-                spec.kind,
-                SpecKind::ExplicitInstantiationDeclaration
-                    | SpecKind::ExplicitInstantiationDefinition
-            )
-        })
-        && ast.redecls_of(d).any(|r| ast.decls.get(r).misc().expl_inst_directive())
+    split_instantiation_pattern(ast, d).is_some()
 }
 
 /// Each file span used to place declaration `d` against the boundaries of a
 /// cut namespace opening. Shared by the straddle scan and `OpeningSplit::decl_scope`.
-/// A recorded extent whose endpoints are not file locations yields `None`; an
-/// empty vector means `d` has no recorded extent at all.
+/// A recorded extent with missing or unordered file locations yields `None`.
+/// A declaration without an extent of its own can share its carrier's span.
 #[must_use]
 pub fn split_decl_file_spans(ast: &Ast, sm: &SourceManager, d: DeclId) -> Vec<Option<(Loc, Loc)>> {
     let mut rows: Vec<_> =
@@ -2331,10 +2344,14 @@ fn indirect_field_extent(ast: &Ast, d: DeclId) -> Option<&crate::decl_extents::D
 }
 
 fn extent_file_span(sm: &SourceManager, span: Span) -> Option<(Loc, Loc)> {
-    let lo = if span.lo.is_macro() { sm.expansion_span(span.lo).lo } else { span.lo };
+    let lo = sm.expansion_loc(span.lo);
     let hi = if span.hi.is_macro() { sm.expansion_span(span.hi).hi } else { span.hi };
-    (lo.is_file() && hi.is_file() && sm.entry_bounds(lo).is_some() && sm.entry_bounds(hi).is_some())
-        .then_some((lo, hi))
+    (lo.is_file()
+        && hi.is_file()
+        && sm.entry_bounds(lo).is_some()
+        && sm.entry_bounds(hi).is_some()
+        && loc_le(sm, lo, hi))
+    .then_some((lo, hi))
 }
 
 fn loc_lt(sm: &SourceManager, a: Loc, b: Loc) -> bool {
