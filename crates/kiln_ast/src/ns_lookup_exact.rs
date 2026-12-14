@@ -232,6 +232,10 @@ pub struct NamespaceLookupAt<'a, 'c> {
     cuts: OnceCell<CutIndex>,
     last_site: Cell<Option<CachedSite>>,
     added_conflicts: OnceCell<Result<(), NsViewError>>,
+    // Temporary admission lookup. Only its function entries can span a split.
+    reading_forwarder: Cell<bool>,
+    // Guard recursive checks of real using-declarations in the nominated namespace.
+    verifying_forwarder_usings: RefCell<HashSet<DeclId>>,
 }
 
 /// The portions of the original file buffers cut by the view. The running
@@ -439,6 +443,20 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         cf: &'c NsCounterfactual<'c>,
         placements: &[(DeclId, Loc)],
     ) -> Result<Self, NsViewError> {
+        Self::before_synthetic_usings(ast, sm, cf, placements)?.with_synthetic_usings(cf.synthetic)
+    }
+
+    /// Builds the view before installing the using-declarations. A certifying
+    /// caller uses this view to admit the statements in order.
+    ///
+    /// # Errors
+    /// The structural edits or the placement evidence are invalid.
+    pub fn before_synthetic_usings(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        cf: &'c NsCounterfactual<'c>,
+        placements: &[(DeclId, Loc)],
+    ) -> Result<Self, NsViewError> {
         let mut added = HashMap::new();
         for &(_, d) in cf.add {
             *added.entry(d).or_insert(0) += 1;
@@ -466,14 +484,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             synthetic: None,
         });
         let view = View::new_with_positions(ast, cf, Some(exact))?;
-        Self {
+        Ok(Self {
             view,
             split: None,
             cuts: OnceCell::new(),
             last_site: Cell::new(None),
             added_conflicts: OnceCell::new(),
-        }
-        .with_synthetic_usings(cf.synthetic)
+            reading_forwarder: Cell::new(false),
+            verifying_forwarder_usings: RefCell::new(HashSet::new()),
+        })
     }
 
     fn source_manager(&self) -> &SourceManager {
@@ -518,6 +537,69 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             .synthetic_overlay()
             .and_then(|overlay| overlay.get(forwarder))
             .map_or(&[], |item| &item.brought)
+    }
+
+    /// Reads the namespace's own set at a location, including inline
+    /// namespaces and excluding the using-directive search.
+    ///
+    /// # Errors
+    /// The namespace, source position, or an own-set entry is uncertain.
+    pub fn namespace_own_at(
+        &self,
+        at: Loc,
+        ns: NsRef,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Result<PositionedLookup, NsViewError> {
+        self.view.take_fail();
+        let ns = self.namespace(ns)?;
+        let edges = ExactEdges::for_lookup(self, kind, LookupLimit::Site(ExactSite::kept_at(at)));
+        self.view.finish(edges.classify(edges.own(ns, name))).map(|set| set.positioned(Some(ns)))
+    }
+
+    /// Returns the transitive inline namespace children, excluding the input.
+    ///
+    /// # Errors
+    /// The input namespace cannot be resolved in the view.
+    pub fn inline_namespace_children(&self, ns: NsRef) -> Result<Vec<NsRef>, NsViewError> {
+        let ns = self.namespace(ns)?;
+        Ok(self
+            .split
+            .as_ref()
+            .map_or_else(|| self.view.inline_set(ns), |split| split.inline_set(self.view.ast, ns)))
+    }
+
+    /// Namespace contributed by a particular declaration's placement.
+    /// Unlike projected entity ownership, other redeclarations may contribute
+    /// to different namespaces.
+    ///
+    /// # Errors
+    /// The declaration or its placement is uncertain.
+    pub fn namespace_of_declaration(&self, decl: DeclId) -> Result<Option<NsRef>, NsViewError> {
+        self.view.check_decl(decl)?;
+        let ast = self.view.ast;
+        let scope = ast.enclosing_namespace_by_ctx(decl);
+        if let Some(split) = &self.split {
+            let found = split.decl_scope(ast, self.source_manager(), decl)?;
+            return Ok(if split.original(found) == scope {
+                Some(found)
+            } else if ast.is_block_scope_extern(decl) {
+                Some(NsRef::Real(scope))
+            } else {
+                None
+            });
+        }
+        let additions = self.view.add_namespaces_of(decl);
+        if additions.len() > 1 {
+            return Err(NsViewError::Unanswerable(decl));
+        }
+        if let Some(&added) = additions.first() {
+            return self.namespace(added).map(Some);
+        }
+        if self.view.in_remove(decl) {
+            return Ok(None);
+        }
+        self.namespace(NsRef::Real(scope)).map(Some)
     }
 
     /// Looks up `name` in `ns` with every opening and synthetic statement visible.

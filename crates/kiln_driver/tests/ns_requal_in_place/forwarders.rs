@@ -687,6 +687,12 @@ fn forwarder_requires_known_placement_of_a_moved_function() {
             )
             .unwrap();
             assert_eq!(placed.synthetic_brought(0), [decl]);
+            let pp = fe.pp.record().unwrap();
+            let unplaced = RequalSession::new(ast, fe.sm, pp, &cf);
+            assert_eq!(unplaced.projected_owner(decl), Err(RequalReason::Forwarder));
+            let positions = [(decl, at(fe, src, "/*paste*/"))];
+            let placed = RequalSession::with_placements(ast, fe.sm, pp, &cf, &positions).unwrap();
+            assert_eq!(placed.forwarders()[0].preview.brought, [(decl, Vec::new())]);
         });
     }
 }
@@ -756,7 +762,910 @@ fn forwarder_overlay_requires_driver_admission_for_requal() {
                 kiln_driver::respell_admissible(&session, row, 0, NsRef::Real(fe.ast.tu), false)
             };
             assert_eq!(check(&NsCounterfactual::NONE), Ok(Vec::new()));
-            assert_eq!(check(&cf), Err(RequalReason::NoEvidence));
+            assert_eq!(check(&cf), Err(RequalReason::Forwarder));
+            let session = RequalSession::new(fe.ast, fe.sm, pp, &NsCounterfactual::NONE);
+            assert!(matches!(
+                kiln_driver::forwarder_admissible(&session, &stmt),
+                Err(kiln_driver::ForwarderReason::NonRestoring { .. })
+            ));
+        });
+    }
+}
+
+fn driver_split<'a>(
+    fe: &FrontEnd<'a, '_>,
+    src: &str,
+    cut: &str,
+    first: SplitSide,
+) -> RequalSession<'a, 'static> {
+    let open = opening(fe, "main.cpp", "legacy");
+    let cut = at(fe, src, cut);
+    let segments = [
+        kiln_driver::OpeningWrapSegment { opening: open, start: None, end: Some(cut), side: first },
+        kiln_driver::OpeningWrapSegment {
+            opening: open,
+            start: Some(cut),
+            end: None,
+            side: first.opposite(),
+        },
+    ];
+    RequalSession::with_split_segments(
+        fe.ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &[open],
+        &segments,
+        symbols(fe, ["dest"])[0],
+        &[],
+    )
+    .unwrap()
+}
+
+fn expression_at(fe: &FrontEnd<'_, '_>, src: &str, needle: &str, role: RefRole) -> WrittenRefId {
+    let at = at(fe, src, needle);
+    fe.ast
+        .written_refs
+        .iter()
+        .find_map(|(id, row)| (row.role == role && row.range.lo == at).then_some(id))
+        .unwrap_or_else(|| panic!("missing {role:?} at {needle}"))
+}
+
+#[test]
+fn driver_forwarder_restores_calls_in_both_split_directions() {
+    use kiln_driver::{ForwarderReason as R, forwarder_admissible, respell_admissible};
+    let src = "namespace legacy {
+  constexpr int impl(int) { return 6; }
+  /*cut*/
+  constexpr int plain() { return impl(0); }
+  constexpr int qualified() { return legacy::impl(1); }
+}
+";
+    for compat in ["19", "22"] {
+        for first in [SplitSide::Moved, SplitSide::Retained] {
+            Sources::new("", src).check(compat, |fe| {
+                let legacy = opening(fe, "main.cpp", "legacy");
+                let (scope, qualifier) = if first == SplitSide::Moved {
+                    (NsRef::Real(legacy), "dest")
+                } else {
+                    (NsRef::New(0), "legacy")
+                };
+                let path = symbols(fe, [qualifier]);
+                let name = ident(fe, "impl");
+                let proposed = forwarder(fe, src, "/*cut*/", scope, &path, name);
+                let base = || driver_split(fe, src, "/*cut*/", first);
+                assert_eq!(
+                    forwarder_admissible(&base(), &SyntheticUsing { qualifier: &[], ..proposed }),
+                    Err(R::Unproved(kiln_driver::ForwarderUnproved::NameForm)),
+                );
+                let row = expression_at(fe, src, "impl(0)", RefRole::Expr);
+                let as_written = |session: &RequalSession<'_, '_>| {
+                    respell_admissible(session, row, 0, NsRef::Real(fe.ast.tu), false)
+                };
+                assert!(as_written(&base()).is_err());
+                let preview = forwarder_admissible(&base(), &proposed).unwrap();
+                let [(decl, chain)] = preview.brought.as_slice() else { panic!("{preview:?}") };
+                assert!(chain.is_empty());
+                assert_eq!(fe.ast.decls.get(*decl).name(), name);
+                let counts = (fe.ast.decls.len(), fe.ast.lookup.len(), fe.ast.written_refs.len());
+                let installed = base().with_forwarders(&[proposed, proposed]).unwrap();
+                assert_eq!(installed.forwarders().len(), 2);
+                assert_eq!(installed.forwarders()[0].preview, preview);
+                assert_eq!(as_written(&installed), Ok(Vec::new()));
+                if first == SplitSide::Moved {
+                    let second_use = expression_at(fe, src, "impl(1)", RefRole::Expr);
+                    assert_eq!(
+                        respell_admissible(
+                            &installed,
+                            second_use,
+                            0,
+                            NsRef::Real(fe.ast.tu),
+                            false
+                        ),
+                        Ok(Vec::new()),
+                    );
+                }
+                assert!(as_written(&base()).is_err());
+                assert_eq!(
+                    counts,
+                    (fe.ast.decls.len(), fe.ast.lookup.len(), fe.ast.written_refs.len())
+                );
+            });
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_refusal_checks_are_ordered() {
+    use kiln_driver::forwarder_admissible;
+    use kiln_driver::{ForwarderPlacement as P, ForwarderReason as R, ForwarderUnproved as U};
+    let src = "namespace legacy {
+  constexpr int f(int n) { return n; }
+  constexpr int f(char n) { return n; }
+  int value;
+  struct Type {};
+  template<class> struct ClassTemplate {};
+  /*cut*/
+  constexpr int f(char);
+  int test() { return f(1); }
+  struct Body { int member; };
+  extern \"C\" { int linked(); }
+  /*right*/
+  #define dest hidden
+  /*macro*/
+}
+namespace alias = legacy;
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let session = driver_split(fe, src, "/*cut*/", SplitSide::Moved);
+            let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+            let path = symbols(fe, ["dest"]);
+            let f = ident(fe, "f");
+            let stmt = |spot, scope, name| forwarder(fe, src, spot, scope, &path, name);
+            let verdict =
+                |spot, scope, name| forwarder_admissible(&session, &stmt(spot, scope, name));
+            for bad in ["return f(1)", "int member", "int linked"] {
+                assert!(
+                    matches!(verdict(bad, legacy, f), Err(R::Placement(P::Boundary(_)))),
+                    "{bad}"
+                );
+            }
+            assert_eq!(verdict("/*right*/", NsRef::New(0), f), Err(R::Placement(P::ScopeMismatch)));
+            assert_eq!(verdict("/*macro*/", legacy, f), Err(R::MacroSpelling(path[0])));
+            assert_eq!(verdict("/*right*/", legacy, ident(fe, "missing")), Err(R::NamesNothing));
+            for kind in ["value", "Type", "ClassTemplate"] {
+                let name = ident(fe, kind);
+                let Err(R::NotFunction { decl }) = verdict("/*cut*/", legacy, name) else {
+                    panic!("{kind}: {:?}", verdict("/*cut*/", legacy, name));
+                };
+                assert_eq!(fe.ast.decls.get(decl).name(), name);
+            }
+            let Err(R::Conflict { with }) = verdict("/*cut*/", legacy, f) else {
+                panic!("expected retained redeclaration: {:?}", verdict("/*cut*/", legacy, f));
+            };
+            assert_eq!(fe.ast.decls.get(with).loc(), at(fe, src, "f(char);"));
+            let alias = symbols(fe, ["alias"]);
+            assert_eq!(
+                forwarder_admissible(
+                    &session,
+                    &SyntheticUsing { qualifier: &alias, ..stmt("/*right*/", legacy, f) }
+                ),
+                Err(R::NamesNothing),
+            );
+            let recursive = symbols(fe, ["legacy"]);
+            let own = forwarder(fe, src, "/*right*/", legacy, &recursive, ident(fe, "test"));
+            assert!(matches!(
+                forwarder_admissible(&session, &own),
+                Err(R::Unproved(U::OwnMember { .. }))
+            ));
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_restores_operators_literal_suffixes_and_template_ids() {
+    use kiln_driver::respell_admissible;
+    let src = "struct A {};
+namespace legacy {
+  constexpr int operator+(A, int) { return 3; }
+  constexpr int operator\"\"_k(unsigned long long) { return 4; }
+  template<class T> constexpr int impl(T) { return 5; }
+  /*cut*/
+  static_assert(A{} + 0 == 3);
+  static_assert(4_k == 4);
+  static_assert(impl<char>('a') == 5);
+}
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let base = || driver_split(fe, src, "/*cut*/", SplitSide::Moved);
+            let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+            let path = symbols(fe, ["dest"]);
+            let names = [
+                DeclName::operator(OverloadedOperator::Plus),
+                DeclName::literal_operator(symbols(fe, ["_k"])[0]),
+                ident(fe, "impl"),
+            ];
+            let proposed = names.map(|name| forwarder(fe, src, "/*cut*/", legacy, &path, name));
+            let installed = base().with_forwarders(&proposed).unwrap();
+            for (needle, role) in [
+                ("+ 0", RefRole::Operator),
+                ("_k == 4", RefRole::UdSuffix),
+                ("impl<char>", RefRole::Expr),
+            ] {
+                let row = expression_at(fe, src, needle, role);
+                assert!(
+                    respell_admissible(&base(), row, 0, NsRef::Real(fe.ast.tu), false).is_err(),
+                    "{needle}"
+                );
+                assert_eq!(
+                    respell_admissible(&installed, row, 0, NsRef::Real(fe.ast.tu), false),
+                    Ok(Vec::new()),
+                    "{needle}",
+                );
+            }
+        });
+        let edited = src.replace(
+            "/*cut*/", "} namespace legacy { using ::dest::operator+; using ::dest::operator\"\"_k; using ::dest::impl;",
+        ).replace("namespace legacy {", "namespace dest {").replacen(
+            "} namespace dest { using", "} namespace legacy { using", 1,
+        );
+        Sources::new("", &edited).check(compat, |_| {});
+    }
+}
+
+#[test]
+fn driver_forwarder_distinguishes_written_and_inherited_later_defaults() {
+    use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U, forwarder_admissible};
+    for (first, last, refused) in [
+        ("int f(int);", "int f(int n = 7) { return n; }", true),
+        ("int f(int = 7);", "int f(int n) { return n; }", false),
+        ("template<class T> int f();", "template<class T = int> int f() { return 7; }", true),
+        ("template<class T = int> int f();", "template<class T> int f() { return 7; }", false),
+    ] {
+        let source = format!(
+            "namespace legacy {{ {first} }}\nnamespace legacy {{ /*paste*/ }}\nnamespace legacy {{ {last} }}"
+        );
+        for compat in ["19", "22"] {
+            Sources::new("", &source).check(compat, |fe| {
+                let legacy = opening(fe, "main.cpp", "legacy");
+                let opens: Vec<_> = fe.ast.namespace_defs().map(|def| def.decl).collect();
+                let path = symbols(fe, ["dest"]);
+                let session = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[opens[0], opens[2]],
+                    path[0],
+                    &[],
+                )
+                .unwrap();
+                let spec =
+                    forwarder(fe, &source, "/*paste*/", NsRef::Real(legacy), &path, ident(fe, "f"));
+                let preview = forwarder_admissible(&session, &spec);
+                if refused {
+                    let Err(R::Unproved(U::LaterDefault { decl })) = preview else {
+                        panic!("{compat}: {preview:?}\n{source}");
+                    };
+                    assert_eq!(fe.ast.decls.lexical_ctx(decl), Some(opens[2]));
+                } else {
+                    assert!(preview.is_ok(), "{compat}: {preview:?}\n{source}");
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_reports_retained_participants_from_every_opening() {
+    use kiln_driver::{ForwarderReason as R, forwarder_admissible};
+    for (first, retained, refused) in [
+        ("int f(int);", "int f(int);", "f(int);"),
+        ("int f(int);", "struct S { friend int f(int); };", "f(int);"),
+        ("int f(int);", "int g() { int f(int); return f(0); }", "f(int);"),
+        ("template<class T> int f(T);", "template<class T> int f(T);", "f(T);"),
+        ("template<class T> int f(T);", "template<> int f<char>(char);", "f<char>(char);"),
+    ] {
+        for keep in [false, true] {
+            let retained = if keep { retained } else { "" };
+            let source = format!(
+                "namespace legacy {{ {first} }}\nnamespace legacy {{ /*paste*/ {retained} }}"
+            );
+            for compat in ["19", "22"] {
+                Sources::new("", &source).check(compat, |fe| {
+                    let legacy = opening(fe, "main.cpp", "legacy");
+                    let path = symbols(fe, ["dest"]);
+                    let base = RequalSession::with_retained_openings(
+                        fe.ast,
+                        fe.sm,
+                        fe.pp.record().unwrap(),
+                        &[legacy],
+                        path[0],
+                        &[],
+                    )
+                    .unwrap();
+                    let spec = forwarder(
+                        fe,
+                        &source,
+                        "/*paste*/",
+                        NsRef::Real(legacy),
+                        &path,
+                        ident(fe, "f"),
+                    );
+                    let verdict = forwarder_admissible(&base, &spec);
+                    if keep {
+                        let Err(R::Conflict { with }) = verdict else {
+                            panic!("{verdict:?}\n{source}")
+                        };
+                        let at = u32::try_from(source.rfind(refused).unwrap()).unwrap();
+                        assert_eq!(
+                            fe.sm.offset_of(fe.ast.decls.get(with).loc()),
+                            Some((fe.main_file.unwrap(), at)),
+                            "{source}",
+                        );
+                    } else {
+                        assert!(verdict.is_ok(), "{verdict:?}\n{source}");
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_keeps_real_chain_steps_and_refuses_a_destination_using() {
+    use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U, forwarder_admissible};
+    for receiver_using in ["", "using ::other::f;"] {
+        let source = format!(
+            "namespace origin {{ int f(int); }}
+namespace other {{ int f(char); }}
+namespace legacy {{ using ::origin::f; }}
+namespace legacy {{ /*paste*/ {receiver_using} }}
+"
+        );
+        for compat in ["19", "22"] {
+            Sources::new("", &source).check(compat, |fe| {
+                let legacy = opening(fe, "main.cpp", "legacy");
+                let path = symbols(fe, ["dest"]);
+                let base = RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[legacy],
+                    path[0],
+                    &[],
+                )
+                .unwrap();
+                let proposed =
+                    forwarder(fe, &source, "/*paste*/", NsRef::Real(legacy), &path, ident(fe, "f"));
+                let preview = forwarder_admissible(&base, &proposed);
+                if receiver_using.is_empty() {
+                    let preview = preview.unwrap();
+                    let [(decl, steps)] = preview.brought.as_slice() else { panic!("{preview:?}") };
+                    let [step] = steps.as_slice() else { panic!("{preview:?}") };
+                    assert_eq!(
+                        fe.ast.enclosing_namespace_by_ctx(*decl),
+                        opening(fe, "main.cpp", "origin"),
+                    );
+                    assert_eq!(fe.ast.decls.get(step.decl).kind(), DeclKind::Using);
+                    assert!(!step.key.is_empty());
+                    assert_eq!(
+                        base.with_forwarders(&[proposed]).unwrap().forwarders()[0].preview,
+                        preview
+                    );
+                } else {
+                    assert!(
+                        matches!(preview, Err(R::Unproved(U::RealUsing { .. }))),
+                        "{preview:?}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_counts_conflicts_with_statements_in_slice_order() {
+    use kiln_driver::{ForwarderReason as R, ForwarderRefusal, ForwarderUnproved as U};
+    let source = "namespace legacy { int f(int); }
+namespace legacy { /*first*/ }
+namespace legacy { int f(char); }
+namespace legacy { /*second*/ }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", source).check(compat, |fe| {
+            let openings: Vec<_> = fe.ast.namespace_defs().map(|def| def.decl).collect();
+            let path = symbols(fe, ["dest"]);
+            let legacy = NsRef::Real(openings[0]);
+            let name = ident(fe, "f");
+            let first = forwarder(fe, source, "/*first*/", legacy, &path, name);
+            let second = forwarder(fe, source, "/*second*/", legacy, &path, name);
+            let base = || {
+                RequalSession::with_retained_openings(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[openings[0], openings[2]],
+                    path[0],
+                    &[],
+                )
+                .unwrap()
+            };
+            let refusal = base().with_forwarders(&[first, second]).unwrap_err();
+            assert_eq!(
+                refusal,
+                ForwarderRefusal { index: 1, reason: R::Unproved(U::OtherForwarder { index: 0 }) },
+            );
+            let admitted = base().with_forwarders(&[second, second]).unwrap();
+            assert_eq!(admitted.forwarders()[0].preview.brought.len(), 2);
+            assert_eq!(admitted.forwarders()[0].preview, admitted.forwarders()[1].preview);
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_rejects_qualifier_routes_poison_and_standard_library_scope() {
+    use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U, forwarder_admissible};
+    let source = "namespace origin { int f(int); }
+namespace alias = origin;
+struct Class {};
+namespace through { using namespace origin; }
+namespace unnamed { namespace { int f(char); } }
+namespace one { int n; }
+namespace two { int n; }
+namespace ambiguous { using namespace one; using namespace two; }
+namespace legacy {
+    int unrelated();
+    /*cut*/
+}
+namespace std { /*std*/ }
+#pragma GCC poison dest
+namespace legacy { /*poison*/ }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", source).check(compat, |fe| {
+            let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+            let std = NsRef::Real(opening(fe, "main.cpp", "std"));
+            let session = driver_split(fe, source, "/*cut*/", SplitSide::Moved);
+            let decide = |spot, scope, q, name| {
+                let path = symbols(fe, [q]);
+                forwarder_admissible(
+                    &session,
+                    &forwarder(fe, source, spot, scope, &path, ident(fe, name)),
+                )
+            };
+            for q in ["alias", "Class"] {
+                assert_eq!(decide("/*cut*/", legacy, q, "f"), Err(R::Unproved(U::Qualifier)));
+            }
+            assert_eq!(decide("/*cut*/", legacy, "missing", "f"), Err(R::NamesNothing));
+            for q in ["origin", "through", "unnamed"] {
+                assert!(
+                    matches!(decide("/*cut*/", legacy, q, "f"), Err(R::NonRestoring { .. })),
+                    "{q}"
+                );
+            }
+            assert_eq!(
+                decide("/*cut*/", legacy, "ambiguous", "n"),
+                Err(R::Unproved(U::AmbiguousName)),
+            );
+            assert_eq!(decide("/*std*/", std, "dest", "unrelated"), Err(R::Unproved(U::StdScope)));
+            assert_eq!(
+                decide("/*poison*/", legacy, "dest", "unrelated"),
+                Err(R::Unproved(U::Poisoned(symbols(fe, ["dest"])[0]))),
+            );
+            assert!(decide("/*cut*/", legacy, "dest", "unrelated").is_ok());
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_filters_real_using_and_declarator_roles() {
+    use kiln_driver::respell_admissible;
+    let source = "namespace legacy {
+    int f(int);
+    /*cut*/
+    int f(char);
+}
+namespace using_site { using legacy::f; }
+int legacy::f(int) { return 1; }
+int legacy::f(char) { return 2; }
+int call() { return legacy::f(0); }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", source).check(compat, |fe| {
+            let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+            let path = symbols(fe, ["dest"]);
+            let session = driver_split(fe, source, "/*cut*/", SplitSide::Moved)
+                .with_forwarders(&[forwarder(fe, source, "/*cut*/", legacy, &path, ident(fe, "f"))])
+                .unwrap();
+            let tu = NsRef::Real(fe.ast.tu);
+            for (needle, role) in [("f; }", RefRole::UsingDecl), ("f(int) {", RefRole::Redecl)] {
+                let row = expression_at(fe, source, needle, role);
+                assert_eq!(
+                    respell_admissible(&session, row, 0, tu, false),
+                    Err(RequalReason::QualifierUnstable),
+                    "{needle}",
+                );
+                if role == RefRole::Redecl {
+                    assert_eq!(
+                        respell_admissible(&session, row, 1, NsRef::New(0), false),
+                        Ok(path.to_vec())
+                    );
+                }
+            }
+            for (needle, role) in [("f(char) {", RefRole::Redecl), ("f(0)", RefRole::Expr)] {
+                let row = expression_at(fe, source, needle, role);
+                assert_eq!(
+                    respell_admissible(&session, row, 0, tu, false),
+                    Ok(Vec::new()),
+                    "{needle}"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn driver_lazy_forwarder_admission_uses_the_same_gate_and_refuses_other_queries() {
+    use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U, forwarder_admissible};
+    let source = "namespace dest { int f(int); }
+namespace legacy { using ::dest::f; /*paste*/ }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", source).check(compat, |fe| {
+            let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+            let path = symbols(fe, ["dest"]);
+            let stmt = forwarder(fe, source, "/*paste*/", legacy, &path, ident(fe, "f"));
+            let ast = fe.ast;
+            let using = ast
+                .decls
+                .ids()
+                .find(|&decl| ast.decls.get(decl).kind() == DeclKind::Using)
+                .unwrap();
+            let pp = fe.pp.record().unwrap();
+            let base = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+            assert!(matches!(
+                forwarder_admissible(&base, &stmt),
+                Err(R::Unproved(U::RealUsing { .. }))
+            ));
+            let specs = [stmt];
+            let invalid = NsCounterfactual { synthetic: &specs, ..Default::default() };
+            let invalid = RequalSession::new(ast, fe.sm, pp, &invalid);
+            assert_eq!(invalid.projected_namespace(legacy), Err(RequalReason::Forwarder));
+            assert_eq!(invalid.projected_owner(using), Err(RequalReason::Forwarder));
+            assert_eq!(
+                invalid.header_site(at(fe, source, "/*paste*/")),
+                Err(RequalReason::Forwarder)
+            );
+            let removed = [(legacy, using)];
+            let cf = NsCounterfactual { remove: &removed, ..Default::default() };
+            let eager = RequalSession::new(ast, fe.sm, pp, &cf).with_forwarders(&specs).unwrap();
+            let lazy_cf = NsCounterfactual { synthetic: &specs, ..cf };
+            let lazy = RequalSession::new(ast, fe.sm, pp, &lazy_cf);
+            assert_eq!(lazy.forwarders(), eager.forwarders());
+            assert_eq!(lazy.projected_namespace(legacy), eager.projected_namespace(legacy));
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_restores_qualified_template_id_recognition() {
+    use kiln_driver::{TemplateIdObserver, template_id_parse_admissible};
+    let source = "namespace legacy {
+    template<class T> constexpr int impl(T) { return 6; }
+    /*cut*/
+    static_assert(legacy::impl<char>('a') == 6);
+}
+";
+    for compat in ["19", "22"] {
+        Sources::new("", source).check_with_args(
+            compat,
+            &["-std=c++20", "-fkiln-written-ref-keys"],
+            |fe| {
+                let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+                let row = expression_at(fe, source, "impl<char>", RefRole::Expr);
+                let path = symbols(fe, ["dest"]);
+                let spec = forwarder(fe, source, "/*cut*/", legacy, &path, ident(fe, "impl"));
+                let session = driver_split(fe, source, "/*cut*/", SplitSide::Moved);
+                assert!(
+                    template_id_parse_admissible(&session, row, TemplateIdObserver::CXX20).is_err()
+                );
+                let session = session.with_forwarders(&[spec]).unwrap();
+                assert_eq!(
+                    template_id_parse_admissible(&session, row, TemplateIdObserver::CXX20),
+                    Ok(())
+                );
+            },
+        );
+    }
+}
+
+#[test]
+fn driver_forwarder_checks_external_directive_routes_after_the_other_gates() {
+    use kiln_driver::forwarder_admissible;
+    use kiln_driver::{AddedUsingDirective, ForwarderReason as R, ForwarderUnproved as U};
+    let source = "namespace legacy {}
+namespace legacy {
+    int f(int);
+    /*cut*/
+    int keep();
+}
+namespace outside { /*external*/ }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", source).check(compat, |fe| {
+            let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+            let open = fe.ast.namespace_defs().nth(1).unwrap().decl;
+            let legacy_path = symbols(fe, ["legacy"]);
+            let dest = symbols(fe, ["dest"]);
+            let offset = at(fe, source, "/*cut*/");
+            let segments = [
+                kiln_driver::OpeningWrapSegment {
+                    opening: open,
+                    start: None,
+                    end: Some(offset),
+                    side: SplitSide::Moved,
+                },
+                kiln_driver::OpeningWrapSegment {
+                    opening: open,
+                    start: Some(offset),
+                    end: None,
+                    side: SplitSide::Retained,
+                },
+            ];
+            let proposed = forwarder(fe, source, "/*cut*/", legacy, &dest, ident(fe, "f"));
+            for outside in [true, false] {
+                let (at, side) = if outside {
+                    (at(fe, source, "/*external*/"), None)
+                } else {
+                    (offset, Some(BoundarySide::EndsSegment))
+                };
+                let directive = AddedUsingDirective {
+                    at,
+                    written: &legacy_path,
+                    target: &legacy_path,
+                    rooted: true,
+                    at_boundary: side,
+                };
+                let session = RequalSession::with_split_segments(
+                    fe.ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[open],
+                    &segments,
+                    dest[0],
+                    &[directive],
+                )
+                .unwrap();
+                let preview = forwarder_admissible(&session, &proposed);
+                if outside {
+                    assert_eq!(preview, Err(R::Unproved(U::InsertedDirectiveRoute)));
+                } else {
+                    assert!(preview.is_ok(), "{preview:?}");
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_refuses_a_forwarded_qualifier_result() {
+    use kiln_driver::{ForwarderReason as R, ForwarderRefusal, ForwarderUnproved as U};
+    let source = "namespace legacy {
+    int f(int);
+    /*cut*/
+    int keep();
+}
+namespace outside { /*paste*/ }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", source).check(compat, |fe| {
+            let legacy = NsRef::Real(opening(fe, "main.cpp", "legacy"));
+            let outside = NsRef::Real(opening(fe, "main.cpp", "outside"));
+            let dest_path = symbols(fe, ["dest"]);
+            let legacy_path = symbols(fe, ["legacy"]);
+            let name = ident(fe, "f");
+            let original = forwarder(fe, source, "/*cut*/", legacy, &dest_path, name);
+            let chains = forwarder(fe, source, "/*paste*/", outside, &legacy_path, name);
+            let session = driver_split(fe, source, "/*cut*/", SplitSide::Moved);
+            assert_eq!(
+                session.with_forwarders(&[original, chains]).unwrap_err(),
+                ForwarderRefusal {
+                    index: 1,
+                    reason: R::Unproved(U::ThroughForwarder { index: 0 })
+                },
+            );
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_requires_the_complete_textual_observer() {
+    use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U, forwarder_admissible};
+    let source = "namespace legacy { int f(int); }\nnamespace legacy { /*paste*/ }";
+    let inputs = Sources::new("", source);
+    for compat in ["19", "22"] {
+        for (refs, tokens) in [(false, true), (true, false), (true, true)] {
+            let mut opts = FrontEndOptions::default();
+            opts.pp_record = true;
+            opts.decl_extents = true;
+            opts.written_refs = refs;
+            opts.token_table = tokens;
+            // Verification enables written references even when the caller omitted them.
+            opts.environment =
+                kiln_driver::env::Environment::fixed([("KILN_VERIFY_WRITTEN_REFS", "0")]);
+            let args = [
+                "-std=c++20".to_owned(),
+                "-fsyntax-only".to_owned(),
+                format!("-fclang-compat={compat}"),
+                inputs.0.join("main.cpp").display().to_string(),
+            ];
+            let report = run_front_end("kiln++", &args, opts, |fe| {
+                let legacy = opening(fe, "main.cpp", "legacy");
+                let path = symbols(fe, ["dest"]);
+                let stmt =
+                    forwarder(fe, source, "/*paste*/", NsRef::Real(legacy), &path, ident(fe, "f"));
+                let pp = fe.pp.record().unwrap();
+                let session = if refs && tokens {
+                    RequalSession::with_retained_openings(
+                        fe.ast,
+                        fe.sm,
+                        pp,
+                        &[legacy],
+                        path[0],
+                        &[],
+                    )
+                    .unwrap()
+                } else {
+                    RequalSession::new(fe.ast, fe.sm, pp, &NsCounterfactual::NONE)
+                };
+                let preview = forwarder_admissible(&session, &stmt);
+                if refs && tokens {
+                    assert!(preview.is_ok(), "{preview:?}");
+                } else {
+                    assert_eq!(preview, Err(R::Unproved(U::Observer)));
+                }
+            })
+            .unwrap();
+            assert_eq!(report.errors, 0);
+            assert!(report.value.is_some());
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_refuses_an_unrelated_function_moved_into_its_scope() {
+    use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U, forwarder_admissible};
+    let src = "namespace dest { /*outgoing*/ }
+namespace other { int f(int); }
+namespace legacy { int f(int); /*incoming*/ /*forward*/ }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let other = opening(fe, "main.cpp", "other");
+            let dest = opening(fe, "main.cpp", "dest");
+            let name = ident(fe, "f");
+            let moved = ast.lookup_local(legacy, name).single().unwrap();
+            let unrelated = ast.lookup_local(other, name).single().unwrap();
+            let path = symbols(fe, ["dest"]);
+            let spec = forwarder(fe, src, "/*forward*/", NsRef::Real(legacy), &path, name);
+            let added = [(NsRef::Real(dest), moved), (NsRef::Real(legacy), unrelated)];
+            let removed = [(NsRef::Real(legacy), moved), (NsRef::Real(other), unrelated)];
+            let positions =
+                [(moved, at(fe, src, "/*outgoing*/")), (unrelated, at(fe, src, "/*incoming*/"))];
+            for (n, expected) in [(1, None), (2, Some(R::Unproved(U::MovedIn { decl: unrelated })))]
+            {
+                let cf = NsCounterfactual {
+                    add: &added[..n],
+                    remove: &removed[..n],
+                    ..Default::default()
+                };
+                let session = RequalSession::with_placements(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &cf,
+                    &positions[..n],
+                )
+                .unwrap();
+                assert_eq!(forwarder_admissible(&session, &spec).err(), expected);
+            }
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_preserves_its_paste_position_and_frozen_overloads() {
+    use kiln_driver::respell_admissible;
+    let src = "constexpr int f(int) { return 0; }
+namespace legacy { constexpr int f(long) { return 1; } }
+namespace legacy {
+    constexpr int early() { return f(0L); }
+    /*paste*/
+    constexpr int middle() { return f(1L); }
+}
+namespace legacy { constexpr int f(int) { return 2; } }
+namespace legacy { constexpr int late() { return f(2); } }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let legacy: Vec<_> = fe.ast.namespace_defs().map(|def| def.decl).collect();
+            let path = symbols(fe, ["dest"]);
+            let name = ident(fe, "f");
+            let spec = forwarder(fe, src, "/*paste*/", NsRef::Real(legacy[0]), &path, name);
+            let session = RequalSession::with_retained_openings(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[legacy[0], legacy[2]],
+                path[0],
+                &[],
+            )
+            .unwrap()
+            .with_forwarders(&[spec])
+            .unwrap();
+            assert_eq!(session.forwarders()[0].preview.brought.len(), 1);
+            for (needle, accepts) in [("f(0L)", false), ("f(1L)", true), ("f(2)", false)] {
+                let row = expression_at(fe, src, needle, RefRole::Expr);
+                assert_eq!(
+                    respell_admissible(&session, row, 0, NsRef::Real(fe.ast.tu), false).is_ok(),
+                    accepts,
+                    "{needle}",
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_makes_a_prospective_moved_nominee_nonempty() {
+    use kiln_driver::SplitNomineeEmptiness;
+    let src = "namespace legacy { namespace inner { int f(int); } }
+namespace legacy { namespace inner { /*paste*/ } }
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let ast = fe.ast;
+            let [_, inner, moved, _] =
+                ast.namespace_defs().map(|def| def.decl).collect::<Vec<_>>().try_into().unwrap();
+            let [dest, legacy, inner_name] = symbols(fe, ["dest", "legacy", "inner"]);
+            let session = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[moved],
+                dest,
+                &[],
+            )
+            .unwrap();
+            assert_eq!(session.split_nominee_emptiness(inner), Ok(SplitNomineeEmptiness::Empty));
+            let scope = NsRef::New(1);
+            assert_eq!(session.projected_namespace(scope).unwrap().name, Some(inner_name));
+            let path = [legacy, inner_name];
+            let stmt = forwarder(fe, src, "/*paste*/", scope, &path, ident(fe, "f"));
+            let session = session.with_forwarders(&[stmt]).unwrap();
+            assert_eq!(
+                session.split_nominee_emptiness(inner),
+                Ok(SplitNomineeEmptiness::Forwarder(0))
+            );
+        });
+    }
+}
+
+#[test]
+fn driver_forwarder_distinguishes_new_namespace_from_nonrestoring_function() {
+    use kiln_driver::{ForwarderReason as R, forwarder_admissible};
+    let src = "namespace origin { int f(int); }
+namespace holder { int marker; }
+/*paste*/
+";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let ast = fe.ast;
+            let holder = opening(fe, "main.cpp", "holder");
+            let marker = ast.lookup_local(holder, ident(fe, "marker")).single().unwrap();
+            let [fresh, origin] = symbols(fe, ["fresh", "origin"]);
+            let scope = NsRef::New(0);
+            let cf = NsCounterfactual {
+                new_ns: &[NewNs { parent: NsRef::Real(ast.tu), name: fresh, inline: false }],
+                add: &[(scope, marker)],
+                remove: &[(NsRef::Real(holder), marker)],
+                ..Default::default()
+            };
+            let placements = [(marker, at(fe, src, "/*paste*/"))];
+            let session = RequalSession::with_placements(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &cf,
+                &placements,
+            )
+            .unwrap();
+            let path = [origin];
+            let spec = forwarder(fe, src, "/*paste*/", scope, &path, ident(fe, "f"));
+            assert_eq!(forwarder_admissible(&session, &spec), Err(R::RenameForwarder));
         });
     }
 }

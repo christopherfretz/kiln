@@ -177,6 +177,8 @@ pub enum SplitNomineeEmptiness {
     Declaration(DeclId),
     /// An added directive that nominates this part or is in its scope.
     AddedDirective(SplitDirectiveId),
+    /// A synthetic using-declaration in this part or its inline namespace set.
+    Forwarder(u32),
 }
 
 type RawSegment = (Option<Loc>, Option<Loc>, SplitSide);
@@ -435,6 +437,14 @@ impl OpeningSplit {
             return Err(refuse);
         }
         let Some(part) = self.moved_namespace(retained) else { return Ok(E::Empty) };
+        if let Some(overlay) = view.synthetic_overlay() {
+            let inline = self.inline_set(ast, part);
+            if let Some((index, _)) =
+                overlay.items().find(|(_, item)| item.scope == part || inline.contains(&item.scope))
+            {
+                return Ok(E::Forwarder(index));
+            }
+        }
         for (index, child) in self.destinations.iter().enumerate() {
             if child.parent == part
                 && self
@@ -1895,6 +1905,7 @@ impl OpeningSplit {
         let ast = view.ast;
         let Some(exact) = &view.exact else { return };
         let original = self.original(holder);
+        let forwarder_name = lookup.reading_forwarder.get() && kind == LookupKind::All;
         if let Some(shadows) = lookup.source_index().shadows.get(&(original, name)) {
             for &shadow in shadows {
                 let written = ast.shadow_using(shadow).unwrap_or(shadow);
@@ -1905,12 +1916,16 @@ impl OpeningSplit {
                         return;
                     }
                 };
-                if scope == holder
-                    && ast.accept_lookup(ast.strip_shadow(shadow), kind, ast.lang_c)
-                    && view.before_limit(shadow, limit)
+                if scope != holder
+                    || !ast.accept_lookup(ast.strip_shadow(shadow), kind, ast.lang_c)
+                    || !view.before_limit(shadow, limit)
                 {
+                    continue;
+                }
+                if forwarder_name && Self::forwarder_using_is_stable(lookup, written) {
+                    entries.raw.push(shadow);
+                } else {
                     // The finished table can replace an earlier shadow.
-                    // Its target set is unproved under the split either way.
                     view.refuse(NsViewError::Unanswerable(shadow));
                     return;
                 }
@@ -1919,6 +1934,7 @@ impl OpeningSplit {
         for (entry, flags) in ast.lookup_local(original, name).iter_with_flags() {
             if flags.contains(LookupFlags::VIA_INLINE)
                 || flags.contains(LookupFlags::ADL_ONLY)
+                || (forwarder_name && ast.shadow_using(entry).is_some())
                 || !ast.accept_lookup(ast.strip_shadow(entry), kind, ast.lang_c)
             {
                 continue;
@@ -1946,6 +1962,49 @@ impl OpeningSplit {
             }
             self.collect_direct_entry(lookup, holder, original, entry, name, limit, entries);
         }
+    }
+
+    fn forwarder_using_is_stable(lookup: &NamespaceLookupAt<'_, '_>, using: DeclId) -> bool {
+        let view = &lookup.view;
+        let ast = view.ast;
+        let Some(enclosing) = ast.decls.lexical_ctx(using) else { return false };
+        let Some(at) = ast.decl_extent(using).map(|ext| ext.name.lo) else { return false };
+        let Written::Known { names, global, .. } = view.using_written(using) else { return false };
+        let Some(path) =
+            names.into_iter().rev().map(DeclName::as_ident).collect::<Option<Vec<_>>>()
+        else {
+            return false;
+        };
+        if !lookup.verifying_forwarder_usings.borrow_mut().insert(using) {
+            return false;
+        }
+        let previous_refusal = view.take_fail();
+        let found = lookup.lookup(
+            at,
+            enclosing,
+            &path,
+            global,
+            ast.decls.get(using).name(),
+            LookupKind::All,
+        );
+        if let Some(previous_refusal) = previous_refusal {
+            view.refuse(previous_refusal);
+        }
+        lookup.verifying_forwarder_usings.borrow_mut().remove(&using);
+        let Ok(Some(found)) = found else { return false };
+        let crate::lookup::NsLookupResult::Found(entries) = found.found else { return false };
+        let shadows = ast.using_shadows(using);
+        entries.len() == shadows.len()
+            && found.forwarded.is_empty()
+            && found.new_namespaces.is_empty()
+            && shadows.into_iter().all(|shadow| {
+                let named = ast.shadow_named(shadow);
+                let entity = ast.first(ast.strip_shadow(shadow));
+                entries.iter().any(|entry| {
+                    ast.first(entry.decl) == entity
+                        && named == ast.shadow_using(entry.found).map(|_| entry.found)
+                })
+            })
     }
 
     #[expect(clippy::too_many_arguments, reason = "per-entry direct lookup helper in a split")]
@@ -2012,7 +2071,16 @@ impl OpeningSplit {
             }
         }
         if let Some(raw) = visible.or(uncertain_elab) {
+            // Admission reports the conflicting declarations after resolving
+            // the functions in the nominated side. Regular lookup still
+            // requires an unsplit declaration chain.
+            let forwarder_function = lookup.reading_forwarder.get()
+                && matches!(
+                    ast.decls.get(raw).kind(),
+                    DeclKind::Function | DeclKind::FunctionTemplate
+                );
             if other_side
+                && !forwarder_function
                 && (!ast.all_redecls_c_language_linkage(raw)
                     || ast.c_language_linkage_entity_has_default_arg(raw))
             {
@@ -2584,6 +2652,19 @@ fn lexical_namespace(ast: &Ast, mut d: DeclId) -> DeclId {
 }
 
 impl NamespaceLookupAt<'_, '_> {
+    /// Whether a directive inserted outside the original scope's openings
+    /// adds a route to `target` in this split.
+    pub fn has_external_inserted_route(&self, target: NsRef, original_scope: DeclId) -> bool {
+        self.split.as_ref().is_some_and(|split| {
+            split.directives.iter().any(|(&scope, directives)| {
+                split.original(scope) != original_scope
+                    && directives.iter().any(|d| {
+                        d.target == target && !matches!(d.id, SplitDirectiveId::Written(_))
+                    })
+            })
+        })
+    }
+
     /// Checks the prospective moved counterpart of the retained nested
     /// namespace `retained` across the complete observing unit. An empty
     /// namespace can still have openings and participate in name lookup.

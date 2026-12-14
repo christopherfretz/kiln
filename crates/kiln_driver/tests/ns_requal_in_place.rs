@@ -54,6 +54,7 @@ impl Sources {
         opts.written_refs = true;
         opts.decl_extents = true;
         opts.pp_record = true;
+        opts.token_table = true;
         opts.record_lookups = true;
         let report = run_front_end("kiln++", &args, opts, |fe| check(fe)).unwrap();
         assert_eq!(report.errors, 0, "{:?}", report.first_error);

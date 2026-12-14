@@ -4,13 +4,14 @@ use std::collections::HashMap;
 
 use kiln_source::{Loc, SourceManager};
 
-use super::{BoundarySide, ExactSite, LookupLimit, NamespaceLookupAt};
+use super::{BoundarySide, ExactSite, LookupLimit, NamespaceLookupAt, PositionedLookup};
 use crate::decl::DeclKind;
 use crate::exact_map::is_before_in_tu;
 use crate::ids::DeclId;
 use crate::lookup::{LookupKind, NsLookupResult};
 use crate::names::{DeclName, DeclNameKind};
-use crate::ns_lookup::{NsRef, SyntheticUsing};
+use crate::ns_lookup::{NsRef, NsViewError, SyntheticUsing};
+use kiln_source::symbol::Symbol;
 
 #[derive(Default)]
 pub(super) struct SyntheticOverlay {
@@ -25,6 +26,10 @@ impl SyntheticOverlay {
         self.by_name.entry((item.scope, item.name)).or_default().push(index);
         self.first_named.entry(item.name).or_insert(index);
         self.items.push(item);
+    }
+
+    pub(super) fn items(&self) -> impl Iterator<Item = (u32, &Installed)> {
+        (0..self.len()).zip(&self.items)
     }
 
     pub(super) fn len(&self) -> u32 {
@@ -45,10 +50,11 @@ impl SyntheticOverlay {
 }
 
 pub(super) struct Installed {
-    at: Loc,
-    starts_segment: bool,
+    pub(super) at: Loc,
+    pub(super) starts_segment: bool,
     pub(super) scope: NsRef,
-    name: DeclName,
+    pub(super) name: DeclName,
+    pub(super) qualifier: Box<[Symbol]>,
     pub(super) brought: Box<[DeclId]>,
 }
 
@@ -68,34 +74,13 @@ impl Installed {
         {
             return None;
         }
-        lookup.view.take_fail();
         let scope = lookup.namespace(spec.scope).ok()?;
         let at = sm.unique_file_loc(spec.file, spec.offset)?;
-        let side = insertion_side(lookup, at, scope).ok()?;
-        let limit = LookupLimit::Site(ExactSite {
-            before_boundary: side == Some(BoundarySide::EndsSegment),
-            ..ExactSite::kept_at(at)
-        });
-        let mut target = NsRef::Real(ast.tu);
-        for &part in spec.qualifier {
-            let result = lookup
-                .view
-                .finish(lookup.qualified(target, DeclName::ident(part), LookupKind::Nested, limit))
-                .ok()?;
-            if result
-                .found
-                .entries()
-                .iter()
-                .any(|entry| ast.decls.get(entry.found).kind() == DeclKind::NamespaceAlias)
-            {
-                return None;
-            }
-            target = lookup.qualifier_scope(result).ok()??;
-        }
-        let result =
-            lookup.view.finish(lookup.qualified(target, spec.name, LookupKind::All, limit)).ok()?;
+        let side = lookup.synthetic_insertion_side(at, scope).ok()?;
+        let target = lookup.synthetic_qualifier_at(at, side, spec.qualifier).ok()??;
+        let result = lookup.synthetic_name_at(at, side, target, spec.name).ok()?;
         let NsLookupResult::Found(entries) = result.found else { return None };
-        if !result.new.is_empty()
+        if !result.new_namespaces.is_empty()
             || entries.is_empty()
             || entries.iter().any(|entry| {
                 !matches!(
@@ -111,6 +96,7 @@ impl Installed {
             starts_segment: side == Some(BoundarySide::StartsSegment),
             scope,
             name: spec.name,
+            qualifier: spec.qualifier.into(),
             brought: entries.into_iter().map(|entry| entry.decl).collect(),
         })
     }
@@ -128,6 +114,81 @@ impl Installed {
             LookupLimit::Decl(_) | LookupLimit::BeforeDeclIndex(_) => None,
         }
     }
+}
+
+impl NamespaceLookupAt<'_, '_> {
+    /// The side of a namespace member insertion at the exact source location.
+    ///
+    /// # Errors
+    /// The proposed scope does not hold the insertion on either side.
+    pub fn synthetic_insertion_side(
+        &self,
+        at: Loc,
+        scope: NsRef,
+    ) -> Result<Option<BoundarySide>, NsViewError> {
+        insertion_side(self, at, self.namespace(scope)?)
+            .map_err(|()| NsViewError::Unanswerable(self.view.ast.tu))
+    }
+
+    /// Resolves a rooted, namespace-only qualifier at a synthetic insertion.
+    ///
+    /// # Errors
+    /// A component is ambiguous, is not a namespace, or requires uncertain lookup.
+    pub fn synthetic_qualifier_at(
+        &self,
+        at: Loc,
+        side: Option<BoundarySide>,
+        qualifier: &[Symbol],
+    ) -> Result<Option<NsRef>, NsViewError> {
+        self.view.take_fail();
+        let ast = self.view.ast;
+        let mut target = NsRef::Real(ast.tu);
+        for &part in qualifier {
+            let found = self.view.finish(self.qualified(
+                target,
+                DeclName::ident(part),
+                LookupKind::Nested,
+                insertion_limit(at, side),
+            ))?;
+            if found.found == NsLookupResult::NotFound && found.new.is_empty() {
+                return Ok(None);
+            }
+            if let Some(alias) = found.found.entries().iter().find_map(|entry| {
+                (ast.decls.get(entry.found).kind() == DeclKind::NamespaceAlias)
+                    .then_some(entry.found)
+            }) {
+                return Err(NsViewError::NotANamespace(alias));
+            }
+            target = self.qualifier_scope(found)?.ok_or(NsViewError::NotANamespace(ast.tu))?;
+        }
+        Ok(Some(target))
+    }
+
+    /// Looks up the using-declarator's name before the current statement.
+    ///
+    /// # Errors
+    /// The qualified lookup lacks exact evidence.
+    pub fn synthetic_name_at(
+        &self,
+        at: Loc,
+        side: Option<BoundarySide>,
+        target: NsRef,
+        name: DeclName,
+    ) -> Result<PositionedLookup, NsViewError> {
+        self.view.take_fail();
+        let target = self.namespace(target)?;
+        let was_reading = self.reading_forwarder.replace(true);
+        let answer = self.qualified(target, name, LookupKind::All, insertion_limit(at, side));
+        self.reading_forwarder.set(was_reading);
+        self.view.finish(answer).map(|found| found.positioned(Some(target)))
+    }
+}
+
+fn insertion_limit(at: Loc, side: Option<BoundarySide>) -> LookupLimit {
+    LookupLimit::Site(ExactSite {
+        before_boundary: side == Some(BoundarySide::EndsSegment),
+        ..ExactSite::kept_at(at)
+    })
 }
 
 fn insertion_side(
