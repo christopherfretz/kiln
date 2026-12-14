@@ -936,6 +936,7 @@ fn module_image_type_patterns_report_uncovered() {
         assert!(made.status.success(), "{compat}\n{}", String::from_utf8_lossy(&made.stderr));
         let used = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
             .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
             .arg("-std=c++20")
             .args([
                 compat,
@@ -2049,6 +2050,270 @@ fn qualified_friends_in_class_templates_report_uncovered() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn substitution_evidence_refuses_unsubstituted_friend_parts() {
+    let dir = scratch("selection-coverage-evidence-friends");
+    let prelude = "struct X { using type = int; constexpr X() {} };\n\
+                   struct Y { using type = long; constexpr Y() {} };\n\
+                   constexpr int chk(X) { return 1; } constexpr long chk(long) { return 1; }\n";
+    let cases = [
+        (
+            "friend_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> struct A {{ friend void hc(T t) pre(chk(t)); }};\n\
+                 void hc(X t) pre(chk(t)) {{}}\n\
+                 A<X> ax;\n"
+            ),
+            vec!["4:54"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "friend_nested_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> struct O {{ struct N {{ friend void hn(T t) pre(chk(t)); }}; }};\n\
+                 void hn(X t) pre(chk(t)) {{}}\n\
+                 O<X>::N n;\n"
+            ),
+            vec!["4:65"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "friend_spec_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> void gc(T t) pre(chk(t)) {{}}\n\
+                 template<class T> struct A {{ friend void gc<T>(T t) pre(chk(t)); }};\n\
+                 A<X> ax; void use() {{ gc(X{{}}); }}\n"
+            ),
+            vec!["5:57"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "dep_friend_class_tmpl.cpp",
+            "-std=c++23",
+            concat!(
+                "struct H { template<class U> struct Xn; };\n",
+                "template<class T> struct S { template<class U> friend class T::Xn; };\n",
+                "S<H> s;\n",
+            )
+            .to_owned(),
+            vec!["2:64"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "friend_spec_sub_entries.cpp",
+            "-std=c++23",
+            format!(
+                "{prelude}template<class T> void g(T t) {{}}\n\
+                 template<class T> struct A {{ friend void g<>(typename T::type); friend void g<>(typename T::type*); }};\n\
+                 A<X> ax;\n"
+            ),
+            vec!["5:58", "5:93"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+    ];
+    for (file, std, src, positions_to_check, expected) in cases {
+        std::fs::write(dir.join(file), &src).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out = kiln(
+                &dir,
+                &[
+                    "-fsyntax-only",
+                    std,
+                    compat,
+                    "-Wno-unsupported-friend",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-decl-extents",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for pos in &positions_to_check {
+                let rows = section(&stdout, pos);
+                assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
+                for row in rows {
+                    assert!(
+                        row.starts_with(expected),
+                        "{file} {compat} {pos}: expected {expected}: {row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
+    let dir = scratch("selection-coverage-evidence-non-friends");
+    let prelude = "struct X { using type = int; constexpr X() {} };\n\
+                   constexpr int chk(X) { return 1; }\n";
+    let cases = [
+        (
+            "block_fn_noexcept.cpp",
+            "-std=c++23",
+            format!(
+                "{prelude}template<class T> int fn(T t) {{ void bf3(T) noexcept(noexcept(chk(T{{}}))); return 0; }}\n\
+                 int u = fn(X{{}});\n"
+            ),
+            vec!["3:63"],
+        ),
+        (
+            "block_fn_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> int fn(T t) {{ void bf4(T u) pre(chk(u)); return 0; }}\n\
+                 int u = fn(X{{}});\n"
+            ),
+            vec!["3:51"],
+        ),
+        (
+            "lambda_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> int fn(T t) {{ auto l = [](T u) pre(chk(u)) {{ return 0; }}; return l(t); }}\n\
+                 int u = fn(X{{}});\n"
+            ),
+            vec!["3:54"],
+        ),
+        (
+            "declared_only_fn_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> void ft(T u) pre(chk(u));\n\
+                 void use() {{ ft(X{{}}); }}\n"
+            ),
+            vec!["3:36"],
+        ),
+        (
+            "declared_only_member_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> struct A {{ void mc(T u) pre(chk(u)); }};\n\
+                 A<X> ax; void use() {{ ax.mc(X{{}}); }}\n"
+            ),
+            vec!["3:47"],
+        ),
+    ];
+    for (file, std, src, positions_to_check) in cases {
+        std::fs::write(dir.join(file), &src).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out = kiln(
+                &dir,
+                &[
+                    "-fsyntax-only",
+                    std,
+                    compat,
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-decl-extents",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for pos in &positions_to_check {
+                let rows = section(&stdout, pos);
+                assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
+                for row in rows {
+                    assert!(
+                        row.starts_with("incomplete(uncovered(unsubstituted-part))"),
+                        "{file} {compat} {pos}: expected uncovered(unsubstituted-part): {row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn substitution_evidence_keeps_sound_and_multi_inst_cases_accurate() {
+    let dir = scratch("selection-coverage-evidence-sound");
+    let sound_src = concat!(
+        "struct X { using t1 = int; using t2 = long; using t3 = short; using t4 = char; static constexpr bool ok = true; };\n",
+        "struct Y { using t1 = int; using t2 = long; using t3 = short; using t4 = char; static constexpr bool ok = false; };\n",
+        "template<class U> struct B {};\n",
+        "void h_ne(X) noexcept(true);\n",
+        "void h_ne(Y) noexcept(false);\n",
+        "template<class T> struct A {\n",
+        "  friend void d1(typename T::t1);\n",
+        "  typename T::t2 friend d3(A);\n",
+        "  friend auto d_trail(T) -> typename T::t3;\n",
+        "  friend B<typename T::t4>;\n",
+        "  friend void h_ne(T) noexcept(T::ok);\n",
+        "  friend int h_def(A, int x = T::ok ? 1 : 0) noexcept(T::ok) { return x; }\n",
+        "};\n",
+        "A<X> ax; A<Y> ay;\n",
+    );
+    let partial_ne_src = concat!(
+        "struct X { static constexpr bool ok = true; };\n",
+        "struct Y { static constexpr bool ok = false; };\n",
+        "void h_one(X) noexcept(true);\n",
+        "template<class T> struct A { friend void h_one(T) noexcept(T::ok); };\n",
+        "A<X> ax; A<Y> ay;\n",
+    );
+    std::fs::write(dir.join("sound.cpp"), sound_src).unwrap();
+    std::fs::write(dir.join("partial_ne.cpp"), partial_ne_src).unwrap();
+    let sound_sites = ["7:30", "8:15", "9:41", "10:24", "11:35", "12:34", "12:58"];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                "-std=c++23",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "sound.cpp",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "sound {compat}: verify failed:\n{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for pos in sound_sites {
+            let rows = section(&stdout, pos);
+            assert!(!rows.is_empty(), "sound {compat}: missing entry at {pos}:\n{stdout}");
+            for row in rows {
+                assert!(
+                    row.starts_with("complete"),
+                    "sound {compat} {pos}: must stay complete: {row}"
+                );
+            }
+        }
+        // Two instantiations where only A<X>'s friend noexcept was compared
+        // (rows=1 for A<X>, 0 for A<Y>) must fail closed!
+        let out2 = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                "-std=c++23",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "partial_ne.cpp",
+            ],
+        );
+        let stderr2 = String::from_utf8_lossy(&out2.stderr);
+        assert!(out2.status.success(), "partial_ne {compat}: verify failed:\n{stderr2}");
+        let stdout2 = String::from_utf8_lossy(&out2.stdout);
+        let rows = section(&stdout2, "4:63");
+        assert!(!rows.is_empty(), "partial_ne {compat}: missing 4:63:\n{stdout2}");
+        for row in rows {
+            assert!(
+                row.starts_with("incomplete(uncovered(friend-template-decl))"),
+                "partial_ne {compat} 4:63: missing second instantiation must refuse: {row}"
+            );
         }
     }
 }

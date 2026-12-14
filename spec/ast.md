@@ -10021,7 +10021,7 @@ Nothing is silently omitted, **except**:
    where kiln intentionally emits neither a `SpecRef`/`SubstRef` row nor
    a `spec_misses()` entry even at covered recording sites — including a
    non-first redeclaration's template-head and trailing `requires`-clause
-   (whose twins in the first declaration have the rows, §18.18),
+   (whose twins in the first declaration have the rows, §18.19),
    friends naming a member of a class template in a non-template class,
    dependent qualifier components of a friend function template
    specialization, failed SFINAE substitutions, and discarded
@@ -10054,14 +10054,14 @@ Nothing is silently omitted, **except**:
   first declaration's template-head, whose entries get the rows. A
   fail-closed consumer cannot read "no rows, no miss" on a later
   redeclaration's template-head as "never substituted": the rows are
-  those of each entry's group (`selection_group`, §18.18), which
+  those of each entry's group (`selection_group`, §18.19), which
   `selection_coverage` answers for.
 - **Redeclaration's trailing `requires`-clause (by design: no `SpecRef`,
   no `spec_misses()`; §18.9.1 "Completeness").** A redeclaration's
   trailing `requires`-clause gets no specialization rows and no miss: it
   is equivalent to the first declaration's (`[temp.over.link]/7`), whose
   check records the rows. As with the template-head, the rows are those
-  of each entry's group (§18.18).
+  of each entry's group (§18.19).
 - **Friend naming a member of a class template in a non-template class
   (no `SpecRef`, no `spec_misses()`; §18.9.1 "Completeness").** A friend
   declaration such as `template<class T> friend typename T::Y C<T>::m();`
@@ -10425,7 +10425,7 @@ classification for the supported patterns.
   that wrote it. A redeclaration's trailing
   requires-clause gets no rows by design: it is equivalent to the
   first declaration's ([temp.over.link]/7), whose check records the
-  rows; the twins of its entries (§18.18) are the first declaration's, as
+  rows; the twins of its entries (§18.19) are the first declaration's, as
   for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
@@ -10539,7 +10539,7 @@ classification for the supported patterns.
   member function's, a function template declared and then defined):
   the instantiation substitutes the first declaration's, so the types
   written in the redeclaration's get no rows and no miss (their twins
-  have them: §18.18); and a friend
+  have them: §18.19); and a friend
   declaration of a function template written in a class template (or in
   a member class of one): its types are substituted with the class's
   arguments when the class is instantiated, and an instantiation of the
@@ -19797,12 +19797,59 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `SuspendedInstantiation` | `suspended_instantiations() != 0` |
 | `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
-| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.18 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, or a friend template declaration in a class template that is not a function definition), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity) |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
 | `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
 The index is reported so that a client applies its own `SpecMissFrame`
 filter.
+
+**Substitution evidence.** `Complete` is never the answer to missing
+evidence. Each member entry of the group is classified by its innermost
+part (with no part: by its site owner) into one evidence class:
+
+1. *Keyed.* The part belongs to a substitution kind (§18.14.11) of its
+   owner. Evidence is the closed key account (clauses A and B).
+2. *Eager.* The part is `Members`, or the entry has no part and its site
+   owner is a class. Evidence: for every complete implicit instantiation S
+   of the owning class pattern in the unit (a class that is not itself a
+   pattern and whose `instantiated_from` chain reaches the pattern), the
+   entry (or a twin in its closed group) has a row whose specialization is
+   S or a member of S. A missing S answers
+   `Incomplete(Uncovered(UnsubstitutedPart))`, or `FriendTemplateDecl`
+   inside a friend declaration. No such S is evidence that nothing was
+   selected.
+3. *Lazy, trusted.* The `(owner, part)` pair is in the table below. Kiln
+   substitutes the whole part whenever an instantiation needs it and
+   records a row or a miss; zero rows stand.
+4. *Lazy, untrusted.* Every other pair, and every no-part entry whose site
+   owner is neither a class nor a non-static data member. Evidence as in 2,
+   against the nearest enclosing instantiable pattern E: the class holding
+   a friend declaration; the function (or class/variable) holding a
+   block-scope declaration or a lambda; the function itself when it has no
+   definition in the unit. A row is required for every complete
+   instantiation (class) or instantiated definition (function) of E; for a
+   declared-only function, for every specialization of it.
+
+Owners: F = function (template) at namespace or class scope, or member
+function, constructor, destructor or conversion function (template) of a
+templated class; H = friend function (template) *defined* in the class;
+L = lambda; K = member function of a local class; V = variable template or
+static data member; D = non-static data member.
+
+| part | trusted owners |
+|---|---|
+| `Body`, `ConstexprBody`, `FunctionDefault`, `DefaultArg` | F, H, L, K |
+| `Noexcept`, `Constraint`, `Explicit` | F, H, L, K |
+| `Contract` | F with a definition in the unit, H, K |
+| `VarInit` | V |
+| no part | D (default member initializer) |
+
+Not trusted, for example: any part of a friend declaration that is not a
+definition; `Noexcept` and `Contract` of a block-scope function
+declaration; `Contract` of a lambda or of a function with no definition in
+the unit; a no-part entry owned by a function. The friend predicates of
+the gap table stay; they add `FriendTemplateDecl` and are checked first.
 
 **Quiet windows.** Four places switch a recording table off for a
 comparison, a probe or a replay (`WrittenRefs::enter_quiet` /

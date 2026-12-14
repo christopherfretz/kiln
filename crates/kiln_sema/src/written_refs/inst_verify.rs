@@ -195,11 +195,24 @@ impl Sema<'_, '_> {
         let mut owner_maps: FxHashMap<DeclId, OwnerPackMap> = FxHashMap::default();
         let mut occ_packs: Vec<PackId> = Vec::new();
 
+        let image_ranges = refs.image_entry_ranges();
+        let is_image_entry = |wid: WrittenRefId| {
+            let idx = wid.index() as u32;
+            image_ranges.iter().any(|&(lo, hi)| lo <= idx && idx < hi)
+        };
         for (node, wid) in refs.pattern_nodes() {
             if !matches!(
                 node,
                 PatternNode::Type(..) | PatternNode::Template(..) | PatternNode::Expr(..)
             ) {
+                continue;
+            }
+            // Module declaration images do not carry per-occurrence source
+            // locations for repeated dependent type/template pattern positions
+            // (spec/ast.md §18.9.4, §18.18 `ModuleImagePattern`).
+            if matches!(node, PatternNode::Type(..) | PatternNode::Template(..))
+                && is_image_entry(wid)
+            {
                 continue;
             }
             let r = refs.get(wid);

@@ -10,6 +10,8 @@
 
 #[path = "written_refs_selcov_alias.rs"]
 mod alias;
+#[path = "written_refs_selcov_evidence.rs"]
+mod evidence;
 
 use std::fmt::Write as _;
 
@@ -105,6 +107,10 @@ pub enum Uncovered {
     /// A dependent entry in a declaration attribute or alignment specifier
     /// (`alignas`, `enable_if`, etc.) of a redeclared entity (§18.18).
     DeclAttribute,
+    /// A dependent entry whose evidence class requires a row from every
+    /// concrete instantiation of its owning or enclosing pattern and at least
+    /// one instantiation left no row (§18.18 "Substitution evidence").
+    UnsubstitutedPart,
 }
 
 /// Why a pattern site's selections may be missing from the rows of its
@@ -188,6 +194,9 @@ impl CoverageGap {
             }
             CoverageGap::Uncovered { kind: Uncovered::DeclAttribute } => {
                 "uncovered(decl-attribute)"
+            }
+            CoverageGap::Uncovered { kind: Uncovered::UnsubstitutedPart } => {
+                "uncovered(unsubstituted-part)"
             }
             CoverageGap::Miss { .. } => "miss",
             CoverageGap::KeyAccount { .. } => "key-account",
@@ -298,6 +307,8 @@ pub struct SelectionCoverageIndex {
     misses_of: FxHashMap<DeclId, u32>,
     /// The first translation-unit miss, which takes priority over local misses.
     unit_miss: Option<u32>,
+    /// Instantiation and live-row tables for the substitution-evidence check.
+    evidence: evidence::EvidenceIndex,
 }
 
 impl SelectionCoverageIndex {
@@ -322,6 +333,7 @@ impl SelectionCoverageIndex {
             + self.unrecorded.capacity()
             + self.constraint_roots.capacity() * size_of::<((DeclId, u32), ExprId)>()
             + self.open_keys.capacity() * size_of::<(DeclId, Vec<(SubstKind, SubstKeyId)>)>()
+            + self.evidence.heap_bytes()
             + self
                 .open_keys
                 .values()
@@ -1316,6 +1328,7 @@ impl WrittenRefs {
                 Some(((decl, span.lo), constraint_root(self, ast, sm, decl, span)?))
             })
             .collect();
+        index.evidence = evidence::build(self, ast, sm);
         let uncovered_friends_by_record = collect_uncovered_friends(ast);
         for (id, entry) in self.iter() {
             if !index.misses_at.is_empty()
@@ -1351,10 +1364,9 @@ impl WrittenRefs {
             if is_uncovered_friend_site(self, ast, sm, owner, id, &uncovered_friends_by_record) {
                 index.member_friend[id.index()] = true;
             }
+            let part = self.pattern_part_of(&index, id);
             let lacks_part = Self::redeclared(ast, owner)
-                && self
-                    .pattern_part_of(&index, id)
-                    .is_none_or(|p| !Self::part_covers_owner(ast, p, owner));
+                && part.is_none_or(|p| !Self::part_covers_owner(ast, p, owner));
             if lacks_part
                 && !index.member_friend[id.index()]
                 && is_decl_attr_site(self, ast, sm, owner, id)
@@ -1369,6 +1381,8 @@ impl WrittenRefs {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::ModuleImagePattern);
             } else if index.decl_attr[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::DeclAttribute);
+            } else if let Some(kind) = self.holder_evidence_gap(ast, &index, owner, id, part) {
+                index.uncovered_holders.entry(entity).or_insert(kind);
             } else if index.discarded_alias_arg[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::DiscardedAliasArg);
             } else if index.spliced_pattern[id.index()] {
@@ -1738,11 +1752,36 @@ impl WrittenRefs {
         out
     }
 
+    /// Evaluates the substitution-evidence gap for `id` during index build,
+    /// using the full twin group when `owner` is redeclared so an unread twin
+    /// never poisons `uncovered_holders`.
+    fn holder_evidence_gap(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+        owner: DeclId,
+        id: WrittenRefId,
+        part: Option<PatternPart>,
+    ) -> Option<Uncovered> {
+        if !Self::redeclared(ast, owner) {
+            let group_parts: Vec<&PatternPart> = part.iter().collect();
+            return evidence::gap(self, ast, &ix.evidence, &[id], &group_parts, id, part.as_ref());
+        }
+        let Ok(g) = self.selection_group(ast, ix, id) else {
+            return None;
+        };
+        let members: Vec<WrittenRefId> =
+            std::iter::once(id).chain(g.twins.iter().copied()).collect();
+        let group_parts: Vec<&PatternPart> = g.part.iter().chain(&g.parts).collect();
+        evidence::gap(self, ast, &ix.evidence, &members, &group_parts, id, g.part.as_ref())
+    }
+
     /// The not-covered kind of site `id` (§18.9.1, §18.18), if it is one.
     fn uncovered_kind(
         &self,
         ast: &Ast,
         ix: &SelectionCoverageIndex,
+        (members, group_parts): (&[WrittenRefId], &[&PatternPart]),
         id: WrittenRefId,
         part: Option<&PatternPart>,
         check_clauses: bool,
@@ -1768,6 +1807,11 @@ impl WrittenRefs {
             return Some(kind);
         }
         if check_clauses {
+            if let Some(kind) =
+                evidence::gap(self, ast, &ix.evidence, members, group_parts, id, part)
+            {
+                return Some(kind);
+            }
             if ix.discarded_alias_arg.get(id.index()).copied().unwrap_or(false) {
                 return Some(Uncovered::DiscardedAliasArg);
             }
@@ -1813,7 +1857,7 @@ impl WrittenRefs {
         let group = match group {
             Ok(g) => g,
             Err(CoverageGap::UnclassifiedPosition { .. }) => {
-                if let Some(kind) = self.uncovered_kind(ast, ix, id, None, true) {
+                if let Some(kind) = self.uncovered_kind(ast, ix, (&[id], &[]), id, None, true) {
                     return incomplete(CoverageGap::Uncovered { kind });
                 }
                 return incomplete(CoverageGap::UnclassifiedPosition {
@@ -1825,7 +1869,7 @@ impl WrittenRefs {
         let parts: Vec<&PatternPart> = group.part.iter().chain(&group.parts).collect();
         for (n, &m) in members.iter().enumerate() {
             let part = if n == 0 { group.part.as_ref() } else { group.parts.get(n - 1) };
-            if let Some(kind) = self.uncovered_kind(ast, ix, m, part, true) {
+            if let Some(kind) = self.uncovered_kind(ast, ix, (&members, &parts), m, part, true) {
                 return incomplete(CoverageGap::Uncovered { kind });
             }
         }
@@ -2012,7 +2056,7 @@ impl WrittenRefs {
             }
             let Some(owner) = self.site_owner(ast, id) else { continue };
             if !Self::redeclared(ast, owner)
-                || self.uncovered_kind(ast, ix, id, None, false).is_some()
+                || self.uncovered_kind(ast, ix, (&[id], &[]), id, None, false).is_some()
             {
                 continue;
             }
