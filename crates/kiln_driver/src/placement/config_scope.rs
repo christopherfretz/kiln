@@ -6,6 +6,8 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod numeric_fallback;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
@@ -16,7 +18,7 @@ use kiln_lex::{
 use kiln_pp::{
     CondIx, CondKind, CondOutcome, DefSource, IncKind, IncOutcome, PpRecord, PpRecordScope,
     RecordFlags, ResolvedSkippedHeader, SkippedIncOperandKind, SkippedIncResolution,
-    SkippedIncludeLookup, SkippedLookupResult, SkippedTargetKey,
+    SkippedIncludeLookup, SkippedLookupResult, SkippedMacro, SkippedTargetKey,
 };
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
@@ -588,6 +590,8 @@ struct Hazard {
     /// `options.a6_observed_configurations` and records `deps` in the answer's
     /// [`AssumedObservedArms`] (WP-5282).
     waived_by_a6: Option<Box<A6Deps>>,
+    /// A proven numeric fallback supplies a conditional receipt in place of A5.
+    numeric_fallback_a6: Option<Box<A6Deps>>,
     /// When `Some((a5, a6))`, this hazard requires BOTH opt-in A5 (admitting
     /// `a5`) AND opt-in A6 (waiving `a6`) to certify (WP-5282).
     waived_by_a5_and_a6: Option<Box<(A5Deps, A6Deps)>>,
@@ -609,6 +613,7 @@ impl Hazard {
             cause,
             waived_by_a5: None,
             waived_by_a6: None,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6: None,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -628,6 +633,7 @@ impl Hazard {
             cause,
             waived_by_a5: Some(Box::new(if deps.is_none() { A5Deps::Unknown } else { deps })),
             waived_by_a6: None,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6: None,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -655,6 +661,7 @@ impl Hazard {
             cause,
             waived_by_a5: None,
             waived_by_a6,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6: None,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -681,6 +688,7 @@ impl Hazard {
             cause,
             waived_by_a5: None,
             waived_by_a6: None,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -2533,6 +2541,12 @@ impl InstanceScan {
         ev: &mut Step7Evidence,
     ) -> bool {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
+            return true;
+        }
+        if options.a6_observed_configurations
+            && let Some(deps) = &h.numeric_fallback_a6
+        {
+            ev.record_a6(deps);
             return true;
         }
         // In discovery, report a complete observed-arm proof when this
@@ -5692,6 +5706,14 @@ impl ConfigScopeIndex {
                 raw,
             );
             instances.insert(base, scan);
+        }
+
+        if pp.scope() == PpRecordScope::Full
+            && macro_neutrality_record_complete(pp)
+            && let Some(main) = pp.main_file()
+            && let Some(scan) = instances.get_mut(&sm.loc(main, 0))
+        {
+            certify_numeric_fallback_hazards(ast, sm, pp, &cond_arm_map, scan);
         }
 
         // Build per-file boundary, assumption, and live shielded-instance maps
@@ -13171,6 +13193,111 @@ fn def_provenance(
     NonNeutralMacroProvenance { file, line, loc, reason }
 }
 
+/// Recognizes only a helper whose sole parameter occurs once, as the left
+/// operand of a literal-suffix paste ([cpp.concat], [lex.ppnumber]).
+fn is_literal_suffix_helper(def: &kiln_pp::MacroDef, syms: &Interner) -> bool {
+    let [param] = def.params() else { return false };
+    if def.is_builtin() || !def.is_function_like() || def.is_variadic() {
+        return false;
+    }
+    let mut body = def.body().map(|t| t.kind);
+    let (Some(left), Some(paste), Some(right), None) =
+        (body.next(), body.next(), body.next(), body.next())
+    else {
+        return false;
+    };
+    is_literal_suffix_paste(*param, [left, paste, right], syms)
+}
+
+fn is_literal_suffix_paste(param: Symbol, body: [TokKind; 3], syms: &Interner) -> bool {
+    let [TokKind::Identifier(left), TokKind::Punct(Punct::HashHash), TokKind::Identifier(suffix)] =
+        body
+    else {
+        return false;
+    };
+    left == param
+        && suffix != param
+        && matches!(
+            syms.as_str(suffix),
+            "u" | "U"
+                | "l"
+                | "L"
+                | "ll"
+                | "LL"
+                | "ul"
+                | "uL"
+                | "Ul"
+                | "UL"
+                | "lu"
+                | "lU"
+                | "Lu"
+                | "LU"
+                | "ull"
+                | "uLL"
+                | "Ull"
+                | "ULL"
+                | "llu"
+                | "llU"
+                | "LLu"
+                | "LLU"
+        )
+}
+
+/// Reads only an exact physical definition of the suffix helper from a
+/// skipped directive. The scratch lexer leaves the AST's symbols alone.
+fn is_skipped_literal_suffix_helper(
+    sm: &SourceManager,
+    opts: LexOptions,
+    row: &SkippedMacro,
+    syms: &Interner,
+) -> bool {
+    if !row.is_define()
+        || !row.function_like
+        || sm.is_macro_loc(row.hash)
+        || sm.is_macro_loc(row.end)
+    {
+        return false;
+    }
+    let (Some((base, _)), Some(len), Some((file, lo)), Some((end_file, hi))) = (
+        sm.entry_bounds(row.hash),
+        sm.same_entry_distance(row.hash, row.end),
+        sm.offset_of(row.hash),
+        sm.offset_of(row.end),
+    ) else {
+        return false;
+    };
+    let text = sm.text(file);
+    if file != end_file
+        || hi.checked_sub(lo) != Some(len)
+        || !text.is_char_boundary(lo as usize)
+        || !text.is_char_boundary(hi as usize)
+    {
+        return false;
+    }
+    let mut lexer = Lexer::new_in_range(sm, syms, file, lo..hi, base, opts);
+    lexer.set_in_directive(true);
+    lexer.set_keep_comments(false);
+    let [hash, directive, name, open, param, close, left, paste, right, eod] =
+        [(); 10].map(|()| lexer.next());
+    let (TokKind::Identifier(directive), TokKind::Identifier(name_id), TokKind::Identifier(param)) =
+        (directive.kind, name.kind, param.kind)
+    else {
+        return false;
+    };
+    hash.kind == TokKind::Punct(Punct::Hash)
+        && hash.span.lo == row.hash
+        && syms.as_str(directive) == "define"
+        && row.name() == Some(syms.as_str(name_id))
+        && name.span == row.name_span
+        && open.kind == TokKind::Punct(Punct::LParen)
+        && !open.has(TokFlags::LEADING_SPACE)
+        && close.kind == TokKind::Punct(Punct::RParen)
+        && is_literal_suffix_paste(param, [left.kind, paste.kind, right.kind], syms)
+        && eod.kind == TokKind::Eod
+        && lexer.offset() == hi
+        && lexer.diagnostics().is_empty()
+}
+
 /// Inspects a single live `Definition` for Part (2) per-command neutrality
 /// without mutating `syms` (WP-5278 / WP-5282).
 ///
@@ -13186,6 +13313,7 @@ fn analyze_pp_def_neutrality<'a>(
     name: &str,
     d: &kiln_pp::Definition,
     all_macro_names: &FxHashSet<&'a str>,
+    literal_suffix_helpers: &FxHashSet<&'a str>,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     if d.def.is_builtin() {
         return if is_fixed_builtin_macro(name) {
@@ -13296,6 +13424,18 @@ fn analyze_pp_def_neutrality<'a>(
                     if is_scope_keyword(s) {
                         has_scope_keyword = true;
                     }
+                    // The argument adjacent to ## is used as written. A
+                    // single pp-number stays a pp-number after suffix
+                    // pasting and its result cannot be rescanned as a name.
+                    if let [_, open, arg, close, ..] = &body[k..]
+                        && open.kind == TokKind::Punct(Punct::LParen)
+                        && arg.kind == TokKind::PpNumber
+                        && close.kind == TokKind::Punct(Punct::RParen)
+                        && literal_suffix_helpers.contains(s)
+                    {
+                        k += 4;
+                        continue;
+                    }
                     if s != name
                         && !matches!(s, "__VA_OPT__" | "__VA_ARGS__")
                         && !is_fixed_builtin_macro(s)
@@ -13360,9 +13500,9 @@ fn analyze_pp_def_neutrality<'a>(
 /// cycle detection:
 /// - Any referenced macro that evaluates to `NonNeutral(prov)` makes the
 ///   referring macro `NonNeutral(prov)` (precedence over `Unknown`).
-/// - Cycles (`A -> B -> A`), unresolved bare aliases, token pastes (`##`), and
-///   references to `Unknown` macros stay `Unknown(MacroAlias)` (or the local
-///   `Unknown` reason).
+/// - Unproved token pastes remain `Unknown(TokenPaste)` through references.
+///   Cycles, unresolved bare aliases and other unresolved references use
+///   `Unknown(MacroAlias)` or retain the local `Unknown` reason.
 /// - If every referenced macro closes to `HeadNeutral` and the body itself is
 ///   balanced and head-neutral, the referring macro closes to `HeadNeutral`.
 struct NeutralityIndex<'a> {
@@ -13373,6 +13513,7 @@ struct NeutralityIndex<'a> {
     skipped_define_names: FxHashSet<&'a str>,
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
+    literal_suffix_helpers: FxHashSet<&'a str>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
 }
 
@@ -13389,13 +13530,30 @@ impl<'a> NeutralityIndex<'a> {
             all_macro_names.insert(dname);
             defs_by_name.entry(dname).or_default().push(d);
         }
-        let mut skipped_define_names: FxHashSet<&'a str> = FxHashSet::default();
-        for sm_row in pp.skipped_macros() {
-            if sm_row.is_define()
-                && let Some(sname) = sm_row.name()
+        let mut literal_suffix_helpers: FxHashSet<&str> = defs_by_name
+            .iter()
+            .filter_map(|(&name, defs)| {
+                defs.iter().all(|d| is_literal_suffix_helper(&d.def, syms)).then_some(name)
+            })
+            .collect();
+        let mut skipped_define_names = FxHashSet::default();
+        let mut scratch_syms = None;
+        for row in pp.skipped_macros() {
+            if row.is_define()
+                && let Some(name) = row.name()
             {
-                all_macro_names.insert(sname);
-                skipped_define_names.insert(sname);
+                all_macro_names.insert(name);
+                skipped_define_names.insert(name);
+                if literal_suffix_helpers.contains(name)
+                    && !is_skipped_literal_suffix_helper(
+                        sm,
+                        opts,
+                        row,
+                        scratch_syms.get_or_insert_with(Interner::new),
+                    )
+                {
+                    literal_suffix_helpers.remove(name);
+                }
             }
         }
         let mut push_pop_names: FxHashSet<&'a str> = FxHashSet::default();
@@ -13403,6 +13561,7 @@ impl<'a> NeutralityIndex<'a> {
             let ename = syms.as_str(ev.name);
             all_macro_names.insert(ename);
             push_pop_names.insert(ename);
+            literal_suffix_helpers.remove(ename);
         }
         Self {
             sm,
@@ -13412,6 +13571,7 @@ impl<'a> NeutralityIndex<'a> {
             skipped_define_names,
             push_pop_names,
             all_macro_names,
+            literal_suffix_helpers,
             memo: FxHashMap::default(),
         }
     }
@@ -13479,13 +13639,16 @@ impl<'a> NeutralityIndex<'a> {
                     name,
                     d,
                     &self.all_macro_names,
+                    &self.literal_suffix_helpers,
                 );
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
                 }
                 if let Some(u) = unk
-                    && first_unknown.is_none()
+                    && (first_unknown.is_none()
+                        || (u == UnknownNeutralityReason::TokenPaste
+                            && first_unknown == Some(UnknownNeutralityReason::MacroAlias)))
                 {
                     first_unknown = Some(u);
                 }
@@ -13506,7 +13669,7 @@ impl<'a> NeutralityIndex<'a> {
 
         // Close referenced macros transitively; `NonNeutral` always takes
         // precedence over `Unknown`.
-        let mut any_ref_unknown = false;
+        let mut ref_unknown = None;
         let mut hit_cycle = false;
         for ref_name in referenced {
             let (ref_verdict, ref_cycle) = self.eval_local_rec(ref_name, visiting, cycle_unknown);
@@ -13520,8 +13683,11 @@ impl<'a> NeutralityIndex<'a> {
                     self.memo.insert(name, v.clone());
                     return (v, false);
                 }
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste) => {
+                    ref_unknown = Some(UnknownNeutralityReason::TokenPaste);
+                }
                 ExternalMacroNeutrality::Unknown(_) => {
-                    any_ref_unknown = true;
+                    ref_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
                 }
                 ExternalMacroNeutrality::HeadNeutral => {}
             }
@@ -13529,10 +13695,15 @@ impl<'a> NeutralityIndex<'a> {
 
         visiting.remove(name);
 
-        let verdict = if let Some(u) = first_unknown {
+        let unknown = match (first_unknown, ref_unknown) {
+            (
+                Some(UnknownNeutralityReason::MacroAlias),
+                Some(UnknownNeutralityReason::TokenPaste),
+            ) => ref_unknown,
+            _ => first_unknown.or(ref_unknown),
+        };
+        let verdict = if let Some(u) = unknown {
             ExternalMacroNeutrality::Unknown(u)
-        } else if any_ref_unknown {
-            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
         } else if self.skipped_define_names.contains(name) {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
         } else if self.push_pop_names.contains(name) {
@@ -13627,13 +13798,7 @@ fn check_skipped_inclusions_for_neutrality(
         return Ok(A6Deps::None);
     }
 
-    let mut conds_by_base: FxHashMap<Loc, Vec<CondIx>> = FxHashMap::default();
-    for (i, row) in pp.conds().iter().enumerate() {
-        if let Some((b, _)) = sm.entry_bounds(row.hash) {
-            conds_by_base.entry(b).or_default().push(CondIx::from_index(i));
-        }
-    }
-    let cond_arm_map = CondArmMap::build(sm, pp, &conds_by_base);
+    let cond_arm_map = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
 
     let mut deps = A6Deps::None;
     for sinc in unentered {
@@ -13658,6 +13823,59 @@ fn check_skipped_inclusions_for_neutrality(
         Ok(A6Deps::Unknown)
     } else {
         Ok(deps)
+    }
+}
+
+fn cond_rows_by_instance(sm: &SourceManager, pp: &PpRecord) -> FxHashMap<Loc, Vec<CondIx>> {
+    let mut rows: FxHashMap<Loc, Vec<CondIx>> = FxHashMap::default();
+    for (i, row) in pp.conds().iter().enumerate() {
+        if let Some((base, _)) = sm.entry_bounds(row.hash) {
+            rows.entry(base).or_default().push(CondIx::from_index(i));
+        }
+    }
+    rows
+}
+
+fn macro_neutrality_record_complete(pp: &PpRecord) -> bool {
+    !pp.gaps().contains(RecordFlags::TRUNCATED)
+        && !pp.gaps().contains(RecordFlags::LOC_SPACE_EXHAUSTED)
+        && !pp.gaps().contains(RecordFlags::IMPORTED)
+        && !pp.gaps().contains(RecordFlags::RESTORED)
+        && pp.images().is_empty()
+        && !pp.incs().iter().any(|inc| inc.outcome == IncOutcome::Imported)
+}
+
+fn certify_numeric_fallback_hazards(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    scan: &mut InstanceScan,
+) {
+    let mut index = None;
+    let mut proofs = FxHashMap::default();
+    for h in &mut scan.hazards {
+        let Some(A5Deps::Known(names)) = h.waived_by_a5.as_deref() else { continue };
+        let Some(name) = names.first().filter(|_| names.len() == 1) else { continue };
+        let Some(proof) = proofs.entry(name.clone()).or_insert_with(|| {
+            // Most A5 hazards have no potential fallback. Build the index
+            // only when the record actually has a skipped definition.
+            if !pp.skipped_macros().iter().any(|row| row.name() == Some(name) && row.is_define()) {
+                return None;
+            }
+            let index = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+            numeric_fallback::prove(index, pp, arms, name)
+        }) else {
+            continue;
+        };
+        if h.witness.is_some_and(|(chain, arm)| chain == arm && proof.guards.contains(&arm))
+            || (h.witness.is_none()
+                && proof.guards.iter().all(|&arm| {
+                    pp.cond(arm).next().is_some_and(|endif| pp.cond(endif).hash < h.at)
+                }))
+        {
+            h.numeric_fallback_a6 = Some(Box::new(proof.deps.clone()));
+        }
     }
 }
 
@@ -13691,24 +13909,29 @@ pub(crate) fn external_macro_neutrality_with_options(
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);
+    let mut fallback_deps = A6Deps::None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
-                return plain(ExternalMacroNeutrality::Unknown(reason));
+                if reason != UnknownNeutralityReason::SkippedDefine
+                    || !options.a6_observed_configurations
+                    || !macro_neutrality_record_complete(pp)
+                {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
+                let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
+                let Some(proof) = numeric_fallback::prove(&index, pp, &arms, name) else {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                };
+                fallback_deps = proof.deps;
             }
             ExternalMacroNeutrality::HeadNeutral => {}
         }
     }
-    let record_incomplete = pp.gaps().contains(RecordFlags::TRUNCATED)
-        || pp.gaps().contains(RecordFlags::LOC_SPACE_EXHAUSTED)
-        || pp.gaps().contains(RecordFlags::IMPORTED)
-        || pp.gaps().contains(RecordFlags::RESTORED)
-        || !pp.images().is_empty()
-        || pp.incs().iter().any(|inc| inc.outcome == IncOutcome::Imported);
-    if record_incomplete {
+    if !macro_neutrality_record_complete(pp) {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let entered_files = collect_entered_files(pp);
@@ -13721,12 +13944,21 @@ pub(crate) fn external_macro_neutrality_with_options(
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
-        Ok(deps) if deps.is_none() => plain(ExternalMacroNeutrality::HeadNeutral),
-        Ok(deps) => ExternalMacroNeutralityEvidence {
-            verdict: ExternalMacroNeutrality::HeadNeutral,
-            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-            assumed_observed_arms: deps.to_public(),
-        },
+        Ok(deps) => {
+            let has_fallback = !fallback_deps.is_none();
+            fallback_deps.merge(&deps);
+            match fallback_deps {
+                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
+                A6Deps::Unknown if has_fallback => {
+                    plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine))
+                }
+                deps => ExternalMacroNeutralityEvidence {
+                    verdict: ExternalMacroNeutrality::HeadNeutral,
+                    assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    assumed_observed_arms: deps.to_public(),
+                },
+            }
+        }
     }
 }
 

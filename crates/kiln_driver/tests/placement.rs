@@ -12807,6 +12807,212 @@ int later = UNUSED_OPEN;
     }
 }
 
+/// [cpp.concat], [cpp.rescan], [lex.ppnumber]: only a raw numeric
+/// argument to a proved suffix helper can discharge the paste obligation.
+#[test]
+fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
+    let dir = scratch::scratch("wp5290-literal-suffix-paste");
+    let src = include_str!("fixtures/wp5290-literal-suffix-macros.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+            let verdict = |name| external_macro_neutrality(u.ast, u.sm, u.pp, name);
+            for name in [
+                "NUMBER",
+                "NUMBER_ALIAS",
+                "DIRECT_NUMBER",
+                "DIGRAPH_NUMBER",
+                "REDEFINED_NUMBER",
+                "SAFE_ALTERNATE_CALL",
+            ] {
+                assert_eq!(verdict(name), ExternalMacroNeutrality::HeadNeutral, "{compat} {name}");
+            }
+            for name in [
+                "SUFFIX",
+                "PARAMETER",
+                "IDENTIFIER",
+                "UNEXPANDED",
+                "EMPTY",
+                "MULTI_TOKEN",
+                "TWO_ARGS_CALL",
+                "REPEATED_CALL",
+                "KEYWORD_RESULT",
+                "PUNCTUATOR_RESULT",
+                "GNU_RESULT",
+                "FROM_SKIPPED_HELPER",
+                "FROM_MALFORMED_HELPER",
+                "ALTERNATE_IDENTIFIER",
+                "FROM_PUSHED",
+                "MIXED_NUMBER",
+            ] {
+                assert_eq!(
+                    verdict(name),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
+                    "{compat} {name}"
+                );
+            }
+            for name in ["SAFE_ALTERNATE", "SKIPPED_HELPER", "MALFORMED_HELPER"] {
+                assert!(
+                    u.pp.skipped_macros().iter().any(|d| d.name() == Some(name) && d.is_define())
+                );
+            }
+            assert!(matches!(
+                verdict("NON_NEUTRAL"),
+                ExternalMacroNeutrality::NonNeutral(p) if p.reason == NonNeutralMacroReason::ScopeKeyword
+            ));
+            for options in [
+                PlacementOptions::off(),
+                PlacementOptions::off().with_a6_observed_configurations(true),
+            ] {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "SKIPPED_ROOT",
+                    &options,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        });
+    }
+}
+
+/// [cpp.concat]: the call proof needs a full per-command definition record.
+#[test]
+fn wp5290_external_macro_neutrality_requires_a_full_record() {
+    let dir = scratch::scratch("wp5290-literal-suffix-incomplete");
+    let src = include_str!("fixtures/wp5290-literal-suffix-macros.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let expected = ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord);
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Structure, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "SAFE_ALTERNATE_CALL"),
+                expected,
+            );
+        });
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.working_directory = Some(dir.to_path_buf());
+        let args = ["-std=c++17", compat, "-fsyntax-only", "unit.cpp"].map(str::to_owned);
+        let report = kiln_driver::front_end::run_front_end("kiln++", &args, opts, |fe| {
+            assert!(fe.pp.record().is_none());
+            fe.external_macro_neutrality("SAFE_ALTERNATE_CALL")
+        })
+        .unwrap();
+        assert_eq!(report.errors, 0);
+        assert_eq!(report.driver_errors, 0);
+        assert_eq!(report.value, Some(expected));
+    }
+}
+
+fn wp5296_system_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let system = dir.join("system");
+    std::fs::create_dir(&system).unwrap();
+    std::fs::write(
+        system.join("limits-fixture.h"),
+        "#define LIMIT_SUFFIX(n) n ## UL\n#define LIMIT (LIMIT_SUFFIX(18446744073709551615))\n",
+    )
+    .unwrap();
+    system
+}
+
+#[test]
+fn wp5296_integer_fallback_a6_receipts() {
+    let dir = scratch::scratch("wp5296-integer-fallback");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &args, positive, PpRecordScope::Full, |u| {
+            let cut = positive.find("int stay").unwrap();
+            let guard = positive.find("#if !defined(LIMIT)").unwrap();
+            let end = guard + "#if !defined(LIMIT)".len();
+            let target = WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(u.main).to_owned(),
+                chain_id: 0,
+                arm_index: 0,
+                byte_range: (u32::try_from(guard).unwrap(), u32::try_from(end).unwrap()),
+                condition_text: "#if !defined(LIMIT)".to_owned(),
+            };
+            let receipt = AssumedObservedArms::Known(BTreeSet::from([target]));
+            assert!(u.at(cut).is_err(), "{compat}");
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+            );
+            for options in [
+                PlacementOptions::with_a6(),
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+            ] {
+                let placement = u.at_opts(cut, &options).unwrap();
+                assert_eq!(placement.assumed_external_macros, AssumedExternalMacros::None);
+                assert_eq!(placement.assumed_observed_arms, receipt);
+                let neutrality =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &options);
+                assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(neutrality.assumed_observed_arms, receipt);
+            }
+        });
+    }
+}
+
+#[test]
+fn wp5296_integer_fallback_refuses_unproved_alternatives() {
+    let dir = scratch::scratch("wp5296-unproved-fallback");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (source, placement_refuses) in [
+            (positive.replace("0xffffffffffffffffULL", "1ULL"), true),
+            (positive.replace("0xffffffffffffffffULL", "1.0"), true),
+            (positive.replace("0xffffffffffffffffULL", "namespace injected {"), true),
+            (positive.replace("#endif", "namespace injected {\n#endif"), true),
+            (positive.replace("#endif", "#define OTHER 1\n#endif"), true),
+            (positive.replace("!defined(LIMIT)", "defined(OTHER)"), false),
+            (positive.replace("int stay();", "#undef LIMIT\nint stay();"), false),
+            (positive.replace(
+                "#include <limits-fixture.h>",
+                "#include <limits-fixture.h>\n#undef LIMIT_SUFFIX\n#define LIMIT_SUFFIX(n) n ## ULL",
+            ), false),
+        ] {
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                let cut = source.find("int stay").unwrap();
+                if placement_refuses {
+                    assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{source}");
+                }
+                for options in [
+                    PlacementOptions::with_a6(),
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+                ] {
+                    if let Ok(placement) = u.at_opts(cut, &options)
+                        && placement.assumed_observed_arms != AssumedObservedArms::None
+                    {
+                        // The existing combined A5+A6 path can waive a
+                        // scope-changing arm only with the explicit A5 assumption.
+                        assert_eq!(
+                            placement.assumed_external_macros,
+                            AssumedExternalMacros::Known(BTreeSet::from(["LIMIT".to_owned()])),
+                            "{source}"
+                        );
+                    }
+                    let ev =
+                        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &options);
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                        "{compat}\n{source}",
+                    );
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{source}");
+                }
+            });
+        }
+    }
+}
+
 /// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
 /// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
 /// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
@@ -12926,27 +13132,21 @@ int ok = NEUTRAL_NUM;
                     other => panic!("{compat} expected NonNeutral for {cmd_bad}, got {other:?}"),
                 }
             }
-            // Unclosable aliases (undefined target, cycle, paste referent, skipped referent)
+            // Unclosable aliases (undefined target, cycle, skipped referent)
             // stay `Unknown(MacroAlias)`.
-            for alias in [
-                "ALIAS_TO_UNDEF",
-                "ALIAS_FN",
-                "CYC_A",
-                "CYC_B",
-                "ALIAS_TO_PASTE",
-                "ALIAS_TO_SKIPPED",
-            ] {
+            for alias in ["ALIAS_TO_UNDEF", "ALIAS_FN", "CYC_A", "CYC_B", "ALIAS_TO_SKIPPED"] {
                 assert_eq!(
                     external_macro_neutrality(u.ast, u.sm, u.pp, alias),
                     ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
                     "{compat} `{alias}` must be Unknown(MacroAlias)"
                 );
             }
-            // Token paste -> Unknown(TokenPaste).
-            assert_eq!(
-                external_macro_neutrality(u.ast, u.sm, u.pp, "PASTE_M"),
-                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
-            );
+            for name in ["PASTE_M", "ALIAS_TO_PASTE"] {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, name),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
+                );
+            }
             // Skipped `#define` only -> Unknown(SkippedDefine).
             assert_eq!(
                 external_macro_neutrality(u.ast, u.sm, u.pp, "SKIPPED_ONLY"),
