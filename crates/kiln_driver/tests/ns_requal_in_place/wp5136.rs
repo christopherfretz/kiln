@@ -559,15 +559,18 @@ namespace llvm { namespace detail { void c(); } using namespace detail; void u()
 }
 
 /// Regression guard for the session check's cost: only directives whose
-/// original nominee the split renames are candidates, so a session in which
-/// no directive nominates a renamed namespace resolves no directive's
-/// nomination. A nominee that keeps a part on the retained side, or that
-/// the split does not move, is not a candidate.
+/// original nominee is a namespace of a split opening's tree are candidates
+/// (WP-5160: the split renames such a nominee or can divide it), so a session
+/// in which no directive nominates into that tree resolves no directive's
+/// nomination. A directive that nominates a namespace outside the tree is
+/// not a candidate.
 #[test]
-fn only_directives_with_a_renamed_nominee_are_candidates() {
+fn only_directives_that_nominate_into_the_split_tree_are_candidates() {
     use kiln_ast::ns_lookup::SplitSegment;
     use std::collections::HashSet;
-    let sources = Sources::new("", UDIR);
+    // The appended directive nominates a namespace outside `llvm`.
+    let outside = format!("{UDIR}namespace out {{ }}\nusing namespace out;\n");
+    let sources = Sources::new("", &outside);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {
             let ast = fe.ast;
@@ -593,12 +596,13 @@ fn only_directives_with_a_renamed_nominee_are_candidates() {
                     .split_renamed_directive_candidates()
             };
             let ctx = format!("c{compat}");
-            // `llvm::detail` moves whole; `llvm::other` stays.
-            assert_eq!(candidates(&segments("namespace detail", "void c(); }")), [detail], "{ctx}");
+            // `llvm::detail` moves whole; `llvm::other` stays in the tree.
+            let both = [detail, other];
+            assert_eq!(candidates(&segments("namespace detail", "void c(); }")), both, "{ctx}");
             // Only `llvm::other` moves.
-            assert_eq!(candidates(&segments("namespace other", "void o(); }")), [other], "{ctx}");
-            // Neither nominee moves.
-            assert!(candidates(&segments("void u()", "c(); o(); }")).is_empty(), "{ctx}");
+            assert_eq!(candidates(&segments("namespace other", "void o(); }")), both, "{ctx}");
+            // Neither nominee moves, but both are in the divided tree.
+            assert_eq!(candidates(&segments("void u()", "c(); o(); }")), both, "{ctx}");
             // The whole opening moves: both nominees are renamed.
             let whole = NamespaceLookupAt::with_opening_split(
                 ast,

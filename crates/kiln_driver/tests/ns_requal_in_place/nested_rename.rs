@@ -1335,6 +1335,7 @@ fn an_alias_follows_a_top_level_rename() {
                 RequalSession::with_retained_openings(fe.ast, fe.sm, pp, &[op], acme, &[]).unwrap();
             let alias = row_at(fe, src, "L = ^legacy", NamespaceAlias);
             assert_eq!(ask(fe, &s, alias, 1, "*"), "ok acme");
+            assert!(s.respelled_directives().is_empty());
             assert_eq!(ask(fe, &s, row_at(fe, src, "L::f16", Expr), 1, "="), "ok ");
         });
     }
