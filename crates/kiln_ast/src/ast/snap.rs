@@ -24,6 +24,7 @@
 //! | `decl_extents` | state | as data, then checked against the decl arena (spec/ast.md §19.6); the consumer sets recording from its own options, which the PCH identity makes the producer's |
 //! | `availability_target` | transient | configuration: the consumer sets it from its own target |
 //! | `placement_lex_options`, `non_gluing_rparens`, `placement_index` | transient | the parser records its options and non-gluing `)` tokens, and the query lazily builds the source index |
+//! | `textual_observer` | transient | set by the completed frontend observer |
 //! | `fn_names` | transient | not written; read back empty and off: the consumer sets recording from its own options and marks the prefix unrecorded (spec/ast.md §24.6; stage B carries it) |
 //! | `split_greaters` | state | as data (spec/ast.md §21.2) |
 //! | `builtin_literals` | transient | not written; read back empty: a consumer's table holds its own literals only (spec/ast.md §22.4) |
@@ -192,6 +193,7 @@ impl Snap for Ast {
             placement_lex_options: _,
             non_gluing_rparens: _,
             placement_index: _,
+            textual_observer: _,
             clause_extents,
             fn_names: _,
             split_greaters,
@@ -305,6 +307,7 @@ impl Snap for Ast {
             placement_lex_options: None,
             non_gluing_rparens: kiln_source::fx::FxHashSet::default(),
             placement_index: std::sync::OnceLock::new(),
+            textual_observer: std::sync::OnceLock::new(),
             clause_extents,
             fn_names: crate::fn_names::FnNames::default(),
             split_greaters,

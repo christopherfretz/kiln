@@ -2167,6 +2167,20 @@ struct SubstTable {
     /// tried, substituted or reused it (§18.14.12, WP-4790, WP-4981).
     /// Empty (0 bytes allocated) when `-fkiln-written-ref-keys` is off.
     places_by_attempt: FxHashMap<SubstKeyId, SmallIds<SelectionPlace>>,
+    /// Recorded function-template deduction-input provenance entries
+    /// (§18.14.12, WP-5232). Empty (0 bytes allocated) when
+    /// `-fkiln-written-ref-keys` is off.
+    deduction_inputs: Vec<DeductionInput>,
+    /// Per-parameter provenance pool referenced by `deduction_inputs`.
+    deduction_input_params: Vec<DeductionParamInput>,
+    /// Operand `ExprId` pool referenced by `deduction_input_params`.
+    deduction_input_operands: Vec<ExprId>,
+    /// O(1) index from each selection place to its live deduction-input
+    /// provenance records (§18.14.12, WP-5232).
+    deduction_inputs_by_place: FxHashMap<SelectionPlace, SmallIds<DeductionInputId>>,
+    /// O(1) index from each committed `Deduction` key to its live
+    /// deduction-input provenance records (§18.14.12, WP-5232).
+    deduction_inputs_by_key: FxHashMap<SubstKeyId, SmallIds<DeductionInputId>>,
     /// The makers of each template-keyed ordinary row: the committed keys
     /// whose run recorded it (§18.14.12, WP-5087). Empty when keys are off.
     spec_made_by: FxHashMap<SpecRefId, made_by::MadeBy>,
@@ -2773,6 +2787,117 @@ impl PlaceIncomplete {
             Self::ParentOmitted => Some("parent-omitted"),
         }
     }
+}
+
+/// The id of a recorded function-template deduction-input provenance entry
+/// (spec/ast.md §18.14.12, WP-5232; index + 1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct DeductionInputId(NonZeroU32);
+
+impl DeductionInputId {
+    /// Zero-based index in the deduction-input table.
+    #[inline]
+    pub const fn index(self) -> usize {
+        (self.0.get() - 1) as usize
+    }
+
+    pub(crate) fn from_index(i: usize) -> Self {
+        let n = u32::try_from(i + 1).expect("deduction-input table exhausted");
+        DeductionInputId(NonZeroU32::new(n).expect("index + 1 is never 0"))
+    }
+}
+
+/// How one template parameter's argument was obtained during a function
+/// template deduction attempt (spec/ast.md §18.14.12, WP-5232).
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub enum DeductionParamKind {
+    /// Deduced cleanly from one or more call-operand expressions
+    /// (`[temp.deduct.call]`); its operand list is always non-empty.
+    Deduced = 0,
+    /// Fixed by an explicit template argument (no call operand).
+    Explicit = 1,
+    /// Obtained from a default template argument (`template<class U = int>`).
+    Default = 2,
+    /// A template parameter pack (explicit, deduced across operands, or
+    /// empty-deduced).
+    Pack = 3,
+    /// Deduced from a non-operand source (`[temp.deduct.funcaddr]`,
+    /// `[temp.deduct.decl]`, `[temp.deduct.conv]`, an overload-set argument,
+    /// a synthetic expression-less argument, a bound value type, or an
+    /// operand whose expression was not carried by a module declaration image).
+    Other = 4,
+    /// Left undeduced (a non-deduced context, or deduction stopped before
+    /// this parameter was deduced).
+    Undeduced = 5,
+}
+
+impl DeductionParamKind {
+    /// Decodes a wire discriminant (`None` for unknown bytes).
+    #[must_use]
+    pub const fn from_u8(b: u8) -> Option<Self> {
+        match b {
+            0 => Some(Self::Deduced),
+            1 => Some(Self::Explicit),
+            2 => Some(Self::Default),
+            3 => Some(Self::Pack),
+            4 => Some(Self::Other),
+            5 => Some(Self::Undeduced),
+            _ => None,
+        }
+    }
+
+    /// Short human-readable label for dumps and diagnostics.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Deduced => "deduced",
+            Self::Explicit => "explicit",
+            Self::Default => "default",
+            Self::Pack => "pack",
+            Self::Other => "other",
+            Self::Undeduced => "undeduced",
+        }
+    }
+}
+
+/// Per-parameter deduction-input provenance in a [`DeductionInput`] record
+/// (spec/ast.md §18.14.12, WP-5232).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct DeductionParamInput {
+    /// How this template parameter's value was obtained.
+    pub kind: DeductionParamKind,
+    /// Contiguous `(start, len)` span in `SubstTable::deduction_input_operands`.
+    pub(crate) operands: (u32, u32),
+}
+
+/// Deduction-input provenance for one function template deduction attempt
+/// (failed or successful) at a [`SelectionPlace`] (spec/ast.md §18.14.12,
+/// WP-5232).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub struct DeductionInput {
+    /// The selection place where this deduction attempt ran.
+    pub place: SelectionPlace,
+    /// The function template's canonical first declaration.
+    pub template: DeclId,
+    /// The committed `SubstKind::Deduction` attempt key if this attempt
+    /// committed or matched one (`None` on success or on a failure that
+    /// opened no key scope).
+    pub key: Option<SubstKeyId>,
+    /// The formed specialization's canonical first declaration if deduction
+    /// succeeded (`None` on failure).
+    pub spec: Option<DeclId>,
+    /// True iff every template parameter's value came strictly from
+    /// attributed call-operand expression(s) (`Deduced`) or an explicit
+    /// template argument (`Explicit`), with no non-deduced context, default
+    /// template argument, parameter pack, function-type / overload-set
+    /// deduction, synthetic operand, or mid-deduction attribution failure.
+    pub complete: bool,
+    /// False once its place or referenced entity was dropped/rolled back.
+    pub(crate) live: bool,
+    /// Contiguous `(start, len)` span in `SubstTable::deduction_input_params`,
+    /// one entry per template parameter of `template` in parameter order.
+    pub(crate) params: (u32, u32),
 }
 
 /// The id of a named root of a discarded-only mark (spec/ast.md §18.14.14,
@@ -5295,10 +5420,17 @@ impl WrittenRefs {
     /// `id` for candidate `decl` (first declaration), if recorded (§18.16).
     #[inline]
     pub fn pattern_ord_routes(&self, id: WrittenRefId, decl: DeclId) -> Option<&[Route]> {
+        self.pattern_ord_route_set_id(id, decl).map(|s| self.routes_of(s))
+    }
+
+    /// The stored route set for a definition-time ordinary candidate,
+    /// including its completeness flags.
+    #[inline]
+    pub fn pattern_ord_route_set_id(&self, id: WrittenRefId, decl: DeclId) -> Option<RouteSetId> {
         if self.spec_ord_routes.is_empty() {
             return None;
         }
-        self.spec_ord_routes.get(&(id, decl)).map(|&s| self.routes_of(s))
+        self.spec_ord_routes.get(&(id, decl)).copied()
     }
 
     /// Every `(entry, candidate_first_decl)` with its definition-time ordinary
@@ -8267,6 +8399,56 @@ impl crate::Ast {
         &self,
     ) -> impl Iterator<Item = (SelectionPlace, SubstKeyId)> + '_ {
         self.written_refs.selection_attempt_links()
+    }
+
+    /// Deduction-input provenance records for every function template deduction
+    /// attempt (failed or successful) at `place`, in O(1) (spec/ast.md
+    /// §18.14.12, WP-5232).
+    pub fn subst_deduction_inputs_at(&self, place: SelectionPlace) -> &[DeductionInputId] {
+        self.written_refs.subst_deduction_inputs_at(place)
+    }
+
+    /// Deduction-input provenance records linked to committed `Deduction` key
+    /// `key` across all places that tried it, in O(1) (spec/ast.md §18.14.12,
+    /// WP-5232).
+    pub fn subst_deduction_inputs_for_key(&self, key: SubstKeyId) -> &[DeductionInputId] {
+        self.written_refs.subst_deduction_inputs_for_key(key)
+    }
+
+    /// The deduction-input provenance record for committed `Deduction` key
+    /// `key` at `place`, if any (spec/ast.md §18.14.12, WP-5232).
+    pub fn subst_deduction_input_at_key(
+        &self,
+        place: SelectionPlace,
+        key: SubstKeyId,
+    ) -> Option<&DeductionInput> {
+        self.written_refs.subst_deduction_input_at_key(place, key)
+    }
+
+    /// The deduction-input provenance record `id` (spec/ast.md §18.14.12,
+    /// WP-5232).
+    pub fn subst_deduction_input(&self, id: DeductionInputId) -> &DeductionInput {
+        self.written_refs.subst_deduction_input(id)
+    }
+
+    /// Per-parameter provenance entries of `input`, in template parameter
+    /// order (spec/ast.md §18.14.12, WP-5232).
+    pub fn subst_deduction_input_params(&self, input: &DeductionInput) -> &[DeductionParamInput] {
+        self.written_refs.subst_deduction_input_params(input)
+    }
+
+    /// Operand expressions (`ExprId`s, deduplicated in argument order) from
+    /// which `param` was deduced (spec/ast.md §18.14.12, WP-5232).
+    pub fn subst_deduction_param_operands(&self, param: &DeductionParamInput) -> &[ExprId] {
+        self.written_refs.subst_deduction_param_operands(param)
+    }
+
+    /// All live deduction-input provenance records in the table (spec/ast.md
+    /// §18.14.12, WP-5232).
+    pub fn subst_deduction_inputs(
+        &self,
+    ) -> impl Iterator<Item = (DeductionInputId, &DeductionInput)> + '_ {
+        self.written_refs.subst_deduction_inputs()
     }
 
     /// Live token-less selections caused by `cause`, in recording order

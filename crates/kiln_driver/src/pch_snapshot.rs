@@ -491,7 +491,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// parsed template argument-list spans (`arg_lists`), and the
 /// selection-coverage region parts, and adds `Args::dump_selection_coverage`,
 /// excluded from the identity (`spec/ast.md` §18.19).
-pub(crate) const FORMAT_VERSION: u32 = 335;
+/// Version 336 (WP-5232) adds function-template deduction-input provenance
+/// (`subst_deduction_inputs`, `subst_deduction_input_params`,
+/// `subst_deduction_input_operands`) to `WrittenRefsSection`.
+/// Version 337 (WP-5268) describes the transient using-declaration ID
+/// on `Diag`. The ID is skipped by the snapshot encoder.
+pub(crate) const FORMAT_VERSION: u32 = 337;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -532,6 +537,7 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_deduction_inputs: d.dump_deduction_inputs,
         dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
@@ -1911,6 +1917,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
+        (args.dump_deduction_inputs, "-fkiln-dump-deduction-inputs"),
         (args.dump_selection_coverage, "-fkiln-dump-selection-coverage"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
