@@ -2035,7 +2035,12 @@ impl Sema<'_, '_> {
                     // A written type argument can still require substitution
                     // after its canonical type has selected the specialization.
                     if self.has_erased_type_arg_dependence(list) {
-                        self.ast.exprs.mark_instantiation_dependent(e);
+                        if self.ast.types.arg_list_flags(list).contains(TypeFlags::UNEXPANDED_PACK)
+                        {
+                            self.ast.exprs.mark_unexpanded_pack(e);
+                        } else {
+                            self.ast.exprs.mark_instantiation_dependent(e);
+                        }
                     }
                     return Ok(TemplateIdRef::Value(e));
                 }
