@@ -11,7 +11,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};
 use kiln_ast::ids::{ArgListId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ExcSpec, NoexceptValue, TypeView};
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::{DeclHead, DeclId, ExprId};
 use kiln_source::Loc;
 
 use kiln_ast::names::{DeclName, DeclNameKind};
@@ -761,13 +761,20 @@ impl Sema<'_, '_> {
             && self.in_template()
         {
             let found = self.current_scope_with_inline_dn(dname);
-            if self.function_templates_in(&found).is_empty() {
+            let templates = self.function_templates_in(&found);
+            let Some(&template) = templates.first() else {
                 self.dependent_spec_no_candidate(
                     DiagId::sema_dependent_member_spec_no_candidate,
                     &found,
                     name_loc,
                 );
                 return Ok(None);
+            };
+            if let Some(sid) = &d.spec_id {
+                let written = self.ast.types.arg_list(&sid.args);
+                if let Some(args) = self.by_address_fn_args(&templates, written, name_loc) {
+                    return Ok(self.declare_dependent_function_spec(ds, ty, d, template, args));
+                }
             }
         }
         if inst.is_none()
@@ -989,8 +996,38 @@ impl Sema<'_, '_> {
             .as_ref()
             .filter(|s| !s.args.is_empty())
             .map(|s| self.ast.types.arg_list(&s.args));
+        if self.in_template()
+            && let (Some(written), Some(&template)) = (explicit, templates.first())
+            && let Some(args) = self.by_address_fn_args(templates, written, loc)
+        {
+            return self.declare_dependent_function_spec(ds, ty, d, template, args);
+        }
         let m = self.match_function_spec_noted(templates, explicit, name, ty, false, loc, notes)?;
         self.act_on_explicit_function_spec(ds, ty, d, m, loc)
+    }
+
+    /// Keep the written class-scope specialization for substitution.
+    /// The template identifies its member name in the enclosing pattern;
+    /// the declaration is matched against the instantiated overloads.
+    fn declare_dependent_function_spec(
+        &mut self,
+        ds: &DeclSpec,
+        ty: QualType,
+        d: &Declarator,
+        template: DeclId,
+        args: ArgListId,
+    ) -> Option<DeclId> {
+        let mut d = d.clone();
+        d.spec_id.as_mut()?.args = self.ast.types.args(args).to_vec();
+        let pattern = self.pattern_of(template)?;
+        let n = *self.ast.decls.get(pattern);
+        let h = DeclHead::new(self.ctx, n.name(), d.name_loc());
+        let spec = self.explicit_spec_fnspec(ds, ty, pattern);
+        self.mark_pattern_next();
+        let f = self.builder().function(h, n.kind(), ty, spec, None);
+        self.ast.decls.append_member(self.ctx, f);
+        let _ = self.templ.dependent_member_specs.insert(f, template);
+        Some(self.finish_explicit_spec_decl(f, ds, &d, ListId::EMPTY))
     }
 
     /// The function template specialization declarator `d` names

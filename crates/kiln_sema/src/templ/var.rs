@@ -147,18 +147,32 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
         }
+        Ok(self.var_specialization_decl(tmpl, conv, written.len(), loc, ty, vspec))
+    }
+
+    /// Finds or declares a specialization after concrete checking, or
+    /// records an explicit member specialization in a dependent class.
+    fn var_specialization_decl(
+        &mut self,
+        tmpl: DeclId,
+        conv: ConvertedArgs,
+        written: usize,
+        loc: Loc,
+        ty: QualType,
+        vspec: VarSpec,
+    ) -> DeclId {
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
-            return Ok(s);
+            return s;
         }
         let spec = self.builder().var_spec(tmpl, conv.sugared, conv.canonical, ty, vspec);
-        let (print, defaulted) = self.suppress_default_args(tmpl, conv.sugared, written.len(), loc);
+        let (print, defaulted) = self.suppress_default_args(tmpl, conv.sugared, written, loc);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(i, |s| {
                 s.print_args = print;
                 s.defaulted = defaulted;
             });
         }
-        Ok(spec)
+        spec
     }
 
     /// The defining or initialized redeclaration of variable template
@@ -824,6 +838,7 @@ impl Sema<'_, '_> {
         // The arguments as written, beside the converted ones the
         // specialization is keyed by (spec/ast.md §8.3, WP-3016, WP-3766).
         let w = self.resolved_written_arg_list(&sid.args);
+        let w = self.by_address_written_list(w);
         if head.is_none() {
             let first = self.ast.first(v);
             if self.ast.templates.args_as_written(first).is_some()
@@ -941,11 +956,16 @@ impl Sema<'_, '_> {
         if self.spec_args_invalid(&sid.args) {
             return Err(());
         }
-        let spec =
-            self.find_or_create_var_spec(tmpl, &sid.args, &sid.arg_locs, loc, ty, vspec, true)?;
+        let primary = self.ast.first(tmpl);
+        let conv = self.check_template_args(primary, &sid.args, &sid.arg_locs, loc)?;
         if !self.check_spec_scope(tmpl, false, loc) {
             return Err(());
         }
+        if !conv.by_address {
+            self.assert_specialization_args(primary, conv, loc);
+            self.ensure_template_constraints(primary, conv.sugared, 2, loc)?;
+        }
+        let spec = self.var_specialization_decl(primary, conv, sid.args.len(), loc, ty, vspec);
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
         match info.kind {
             SpecKind::Undeclared => {}

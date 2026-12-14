@@ -490,7 +490,17 @@ impl Sema<'_, '_> {
                     }
                     return Ok((None, self.ast.types.elaborated(keyword, None, t)));
                 }
-                let spec = self.get_class_spec(tmpl, args, &locs, name_loc)?;
+                let tmpl = self.ast.first(tmpl);
+                let conv = self.check_template_args(tmpl, args, &locs, name_loc)?;
+                if conv.by_address {
+                    let t = self.by_address_class_type(name, tmpl, args, conv, name_loc);
+                    self.note_written_loc(
+                        crate::templ::written::WrittenKey::Type(t.without_quals()),
+                        name_loc,
+                    );
+                    return Ok((None, self.ast.types.elaborated(keyword, None, t)));
+                }
+                let spec = self.class_spec_for_converted(tmpl, conv, args, name_loc)?;
                 self.diagnose_template_id_use(spec, name_loc);
                 let resolved_list = self.resolved_written_arg_list(args);
                 if !self.tag_matches(spec, keyword) {
@@ -1164,9 +1174,20 @@ impl Sema<'_, '_> {
         if self.spec_args_invalid(args) {
             return Err(());
         }
-        let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
+        let primary = self.ast.first(tmpl);
+        let conv = self.check_template_args(primary, args, locs, name_loc)?;
+        let spec = if conv.by_address {
+            if !self.check_spec_scope(tmpl, false, name_loc) {
+                self.discard_resolved_nttp_exprs(args);
+                return Err(());
+            }
+            self.class_specialization_decl(primary, conv, args.len(), name_loc)
+        } else {
+            self.class_spec_for_converted(primary, conv, args, name_loc)?
+        };
         let w = self.resolved_written_arg_list(args);
-        if !self.check_spec_scope(tmpl, false, name_loc) {
+        let w = if conv.by_address { self.by_address_written_list(w) } else { w };
+        if !conv.by_address && !self.check_spec_scope(tmpl, false, name_loc) {
             return Err(());
         }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
