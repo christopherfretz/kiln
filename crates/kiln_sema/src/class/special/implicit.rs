@@ -728,7 +728,6 @@ impl Sema<'_, '_> {
     /// DAGs stay linear instead of exponential.
     fn subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
         let d = self.class_def(c);
-        self.note_completion_base_read(self.ast.first(d));
         if let Some(&cached) = self.classify_memo.borrow().subobjects_constexpr_dtor.get(&d) {
             return cached;
         }
@@ -740,6 +739,9 @@ impl Sema<'_, '_> {
     }
 
     fn compute_subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
+        // This walk populates completion metadata. Its consumers account
+        // for the base closure through rule B.
+        let _quiet = kiln_ast::ast::base_read_audit_quiet();
         let union = self.is_union(c);
         for b in self.ast.decls.bases(c, &self.ast.lists) {
             if let Some(bc) = self.base_class(b)
