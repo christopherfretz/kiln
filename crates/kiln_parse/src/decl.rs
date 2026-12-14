@@ -969,10 +969,13 @@ impl Parser<'_, '_> {
             let nl = self.bump().span.lo;
             let n_hi = self.prev_end();
             let alias_amark = self.s.ast.clause_extents.attr_mark();
+            let template = self.s.has_open_template_head();
+            let type_reads = self.s.begin_type_decl_reads(template);
             let mut attrs = Vec::new();
             self.parse_attributes(&mut attrs);
             let alias_amark_end = self.s.ast.clause_extents.attr_mark();
             if self.expect(Punct::Equal).is_none() {
+                self.s.end_type_decl_reads(type_reads, &[]);
                 self.skip_to_semi();
                 return Vec::new();
             }
@@ -981,7 +984,6 @@ impl Parser<'_, '_> {
             self.typename_pack_index = None;
             self.type_id_spec_loc = Loc::INVALID;
             let own = attrs.len();
-            let template = self.s.has_open_template_head();
             self.next_tag_site =
                 Some(if template { TagSite::AliasTemplate } else { TagSite::Alias });
             let outer = std::mem::replace(&mut self.parsing_alias_template_rhs, template);
@@ -996,6 +998,7 @@ impl Parser<'_, '_> {
                 self.s.discard_top_delayed_deprecations();
             }
             let Some(parsed) = parsed else {
+                self.s.end_type_decl_reads(type_reads, &[]);
                 self.skip_to_semi();
                 return Vec::new();
             };
@@ -1015,6 +1018,7 @@ impl Parser<'_, '_> {
             } else {
                 Some(self.s.act_on_alias_decl(name, nl, ty, &attrs, own, tl, loc, parsed.anon_tag))
             };
+            self.s.end_type_decl_reads(type_reads, d.as_slice());
             if let Some(d) = d {
                 self.s.ast.clause_extents.bind_attrs_range(
                     alias_amark,
@@ -6489,7 +6493,11 @@ impl Parser<'_, '_> {
                 _ => false,
             };
         self.s.begin_delayed_access_with_fn_depr(delay_in_fn);
+        let local_type_reads = matches!(ctx, DeclaratorContext::Block | DeclaratorContext::ForInit)
+            .then(|| self.s.begin_type_decl_reads(false))
+            .flatten();
         let decls = self.parse_simple_declaration_delayed(ctx, allow_fn_def, level);
+        self.s.end_type_decl_reads(local_type_reads, &decls);
         self.s.end_delayed_access_to(level, None);
         decls
     }

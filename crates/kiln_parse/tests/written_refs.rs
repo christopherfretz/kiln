@@ -43889,6 +43889,57 @@ fn key_verdicts(
     (out, dump, tu.ast.written_refs.subst_late_charges())
 }
 
+/// Rule T (spec/ast.md §18.14.11): each reader charges the changing
+/// declaration fact at both compats. The same readers certify when the
+/// selection that fixes the fact has a complete account.
+#[test]
+fn type_facts_follow_declarations() {
+    let src = include_str!("../../../tests/conformance/written_refs/type-fixing-declarations.cpp");
+    let clean = src.replace("noexcept(Guard<long>())", "sizeof(long) == sizeof(NARROW)");
+    assert_ne!(src, clean);
+    let readers = [
+        "Size",
+        "Align",
+        "MemberSize",
+        "PatternSize",
+        "AliasSize",
+        "ImportedSize",
+        "Promotion",
+        "Underlying",
+        "Deduced",
+        "Block",
+    ];
+    for compat in [19, 22] {
+        for narrow in ["int", "long"] {
+            for (source, charged) in [(src, true), (clean.as_str(), false)] {
+                let twin =
+                    source.replace("#define NARROW int", &format!("#define NARROW {narrow}"));
+                let (keys, dump, late) =
+                    key_verdicts("type_fixing_declarations.cpp", &twin, compat);
+                let context =
+                    || format!("sizeof({narrow}), compat {compat}, charged={charged}:\n{dump}");
+                assert_eq!(late, 0, "{}", context());
+                assert_eq!(keys.get("alias:Clean<int>"), Some(&(false, true)), "{}", context());
+                assert_eq!(
+                    keys.get("alias:LaterSize<Later>"),
+                    Some(&(charged, !charged)),
+                    "{}",
+                    context()
+                );
+                for reader in readers {
+                    let label = format!("alias:{reader}<int>");
+                    assert_eq!(
+                        keys.get(&label),
+                        Some(&(charged, !charged)),
+                        "{label}: {}",
+                        context()
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Runs a holder-charge matrix source (`tests/conformance/written_refs/
 /// holder-charges-*.cpp`, spec/ast.md §18.14.11 "A charge follows its
 /// holder, never its place", WP-5107) in its three twins at compat 19 and

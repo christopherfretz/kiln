@@ -15454,51 +15454,45 @@ Over-reporting is acceptable; under-reporting is a defect.
   constexpr function called by a variable template's initializer outside a construction's run
   (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
-  non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
-  initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
-  The other declaration parts whose non-dependent parts are resolved
-  once where they are written run under the same read scope (WP-5078): a templated function's body
-  (its ctor-initializers included), a default argument, a default member initializer, an
-  enumerator's value, an exception specification (a function's, inline or replayed after its
-  class), the attributes of a class-head or enum-head, before or after its body (`alignas`,
-  whose type-id operand is a layout read as `alignof`'s, and GNU `aligned`), and an enum-base: the
-  head's tag is not declared yet when they are parsed. The head's attributes and an enum-base also
-  run under an extent of no entity, as a class's base clause runs under the class's extent outside
-  a template, so a substitution they miss (a partial selection they do not record, an unproved
-  `noexcept`: `alignas(Pick<noexcept(W<long>()), A8, A16>::type)`, `alignas(alignof(..))`,
-  `alignas(sizeof(..))`, `aligned(alignof(..))`) charges the scope; the extent's miss also charges
-  the holder below, an enclosing class's extent. The extent belongs to no entity, so the members of
-  a class whose head missed (a static data member, a nested class, an enumerator) stay complete.
-  Only the tag head and the enum-base have that extent. The other part read scopes (a default
-  argument, an enumerator's value, a templated function's body (its ctor-initializers included), a
-  default member initializer, a class template's member enumeration) and a variable's
-  initialization read scope see the classes they read, but not a partial selection they do not
-  record nor an unproved `noexcept` they evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
-  ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
-  complete although the value follows the `noexcept`. This is a known limit (WP-5105), pinned
-  open by `extent-part-gaps.cpp`; the member and namespace-scope declaration extents (WP-5068,
-  WP-5062) hold all of these parts but a templated function's body, so only that one stays open. When the scope misses it marks the part's owner: the
-  parameter, the field, the enumerator, or the class or enumeration whose head it is enters
-  `extent_miss`; the function's first declaration enters `body_miss` (its body;
-  its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
-  constructor template whose body missed does not charge a constructor choice that only considers
-  it) or `exc_spec_miss` (an exception specification). PCH snapshots and module images carry
-  `body_miss` (shared with the constexpr body extents, WP-5075) as they carry the other two. Every static proof that reuses the part consults the
-  bit along the instantiated-from chain: `function_body_is_proved`, the constexpr definition and
-  delegation checks (`has_dependent_constexpr_definition`, the constexpr-body delegation, the
-  constructor pattern's member initializers), `default_arg_is_proved`, `field_nsdmi_is_proved` and
-  the default member initializer check, `enum_part_is_proved` and the enumerator initializer check
-  (an enumerator reads every enumerator before it, so one counting up from a missed value is not
-  proved, a sibling before it or in another enumeration is), `exception_spec_is_proved` and
-  `exc_spec_is_fixed`; `type_has_fixed_layout` fails for an enumeration without a fixed underlying
-  type whose values read a missed class (its underlying type, and so its size, follows them; a
-  fixed one does not, though a read of the values still charges), for an enumeration whose
-  enum-base read one (its fixed underlying type is then not proved), for a class or enumeration
-  whose head's requested alignment did, and for a class whose array bound or bit-field width did
-  (link completion already enters such a class). Not covered (known gaps, WP-5105): declarations
-  and keys built from the underlying or promoted type of an enumeration whose values or enum-base
-  missed, without reading its layout: an enum-base of `__underlying_type(Q)` or `decltype(+q)`, a
-  field of such a type, and `__underlying_type(Q)`, `+q` or `q + 0` in a key. A missed part charges every key that
+  non-dependent reads in member and namespace-scope declarations.
+  **Type-fixing declarations (Rule T, WP-5105).** A declaration that fixes a type, layout or
+  value accounts for the reads made in its written parts. A typedef declaration shares a holder
+  across its declarators. An alias uses its declaration holder, including the template head for an
+  alias template. A member's declared type is held by its class, a block variable's by the function
+  body, and a namespace-scope declared type by its declaration extent. A member or block
+  typedef-name records its own bit and charges the enclosing holder when it misses.
+
+  A written function body (including constructor initializers), parameter default argument,
+  enumerator value, default member initializer, exception specification, tag-head attribute,
+  enum-base or variable initialization runs under a read scope. A part's extent also holds
+  substitutions and on-demand reads. It takes the closed evaluation walk in a pattern or under
+  a holder that already walks. Otherwise its read scope proves the evaluations it observes.
+  A tag head can open the holder before the tag is declared. Its miss marks the tag's head and
+  charges the holder below. A member whose declaration does not read that head keeps its own
+  verdict. A write records the owner's declaration bit in `extent_miss`, the body bit in
+  `body_miss` or the exception specification bit in `exc_spec_miss`. PCH snapshots and module
+  images carry these bits.
+
+  A written name referring to a typedef-name, an alias template, a variable or a function reads
+  that declaration's bit and its instantiated-from chain. The layout proofs also follow written
+  typedef and using sugar and the operand of a transform trait. They descend through array and
+  atomic element types, peel a top-level reference for `sizeof` and `alignof`, and stop at
+  indirection, function types and substituted template type parameters. Naming an unproved type
+  still charges even if the computation only measures a pointer to it. An enumeration's underlying
+  or promoted type reads the enumeration bit and, for an enum without a fixed underlying type,
+  the values' bits. This applies to conversions, type transforms, member types, operands in read
+  scopes and layout proofs. The type facts are attached to declarations and never to interned
+  canonical types. A call whose type is deduced reads the function's body bit.
+
+  A holder that is an extent settles an outstanding keyed body or initializer when the extent
+  closes. The key must have a complete account, including its delegated keys. Binding a call to a
+  dependent constexpr definition takes that read even when a previous call already instantiated it.
+  The variable-initializer trait rules still apply to trait-form initializers.
+
+  Every static proof reusing a written part checks the owner's bit along the instantiated-from
+  chain. An enumerator reads the earlier values that determine its initializer. A class or
+  enumeration whose head requested an unproved alignment and a class whose array bound or
+  bit-field width missed also fail the layout proof. A missed part charges every key that
   reaches it, whichever reached it first; a read that does not reach it (the body's declared return
   type, a default argument or member initializer that is replaced, another member) stays complete. A
   scope that closes without a key after it recorded a charge charges its parent. A scope that commits

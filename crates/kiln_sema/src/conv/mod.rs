@@ -253,6 +253,15 @@ pub(crate) fn raw_cast(
     path: Option<kiln_ast::ListId>,
 ) -> ExprId {
     let loc = s.ast.exprs.get(e).loc();
+    if matches!(
+        ck,
+        CastKind::IntegralCast
+            | CastKind::IntegralToBoolean
+            | CastKind::IntegralToFloating
+            | CastKind::IntegralToPointer
+    ) {
+        s.note_enum_fact_read(ty(s, e));
+    }
     let id = s.ast.builder().cast(
         ExprKind::ImplicitCastExpr,
         ck,
