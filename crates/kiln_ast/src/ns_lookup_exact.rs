@@ -1142,11 +1142,31 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let entity = ast.strip_shadow(found);
         if let Some(split) = &self.split {
             let exact = view.exact.as_ref().ok_or(NsViewError::Unanswerable(entity))?;
+            let mut saw_decl = false;
+            let mut all_moved_elaborated = true;
             for d in ast.redecls_of(entity) {
-                if matches!(split.decl_scope(ast, exact.sm, d)?, NsRef::New(_)) {
-                    return Err(NsViewError::Unanswerable(entity));
+                if ast.decls.get(d).has(DeclFlags::INVALID) {
+                    continue;
+                }
+                let scope = split.decl_scope(ast, exact.sm, d)?;
+                if is_friend_decl(ast, d) {
+                    continue;
+                }
+                saw_decl = true;
+                let moved_elab = table.by_name.get(&row.name).into_iter().flatten().any(|&index| {
+                    let decl_site = &table.uses[index as usize];
+                    matches!(
+                        decl_site.outcome,
+                        ElaboratedOutcome::Declared(declared) if declared == d
+                    ) && (matches!(scope, NsRef::New(_))
+                        || split.site_side(ast, exact.sm, decl_site.site, decl_site.context)
+                            == Some(SplitSide::Moved))
+                });
+                if !moved_elab {
+                    all_moved_elaborated = false;
                 }
             }
+            return Ok((saw_decl && all_moved_elaborated).then_some(RequalTag::FindsMovedTag));
         }
         let edits = view.tag_edits(table);
         let moved_elaborated_decl = |d: DeclId| {
@@ -1205,6 +1225,55 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
         self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
+    }
+
+    /// Finds the namespace-scope function candidates contributed by the
+    /// given associated scopes at a call. The inline namespace closure
+    /// participates, independently of using-directives. Each result retains the
+    /// searched namespace for default-argument checks. The caller handles
+    /// hidden friends from the written call's associated classes separately.
+    ///
+    /// # Errors
+    /// A namespace, the call site or a candidate's placement is uncertain.
+    pub fn adl_candidates_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        scopes: &[NsRef],
+        name: DeclName,
+    ) -> Result<Vec<PositionedLookup>, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (_, at) = self.edit_scope(at, enclosing)?;
+        let edges = ExactEdges::for_lookup(self, LookupKind::Ordinary, LookupLimit::Site(at));
+        let mut searched = HashSet::new();
+        let mut results = Vec::new();
+        for &scope in scopes {
+            let mut root = self.namespace(scope)?;
+            while self
+                .split
+                .as_ref()
+                .map_or_else(|| view.is_inline(root), |split| split.is_inline(view.ast, root))
+            {
+                root = self
+                    .parent(root)
+                    .ok_or_else(|| NsViewError::Unanswerable(view.real_above(root)))?;
+            }
+            if searched.insert(root) {
+                let mut candidates = edges.own(root, name);
+                candidates.raw.retain(|&d| {
+                    let kind = view.ast.decls.get(view.ast.strip_shadow(d)).kind();
+                    kind.is_function() || kind == DeclKind::FunctionTemplate
+                });
+                let matches = view.finish(edges.classify(candidates))?;
+                results.push(PositionedLookup {
+                    namespace: Some(root),
+                    found: matches.found,
+                    new_namespaces: matches.new,
+                });
+            }
+        }
+        Ok(results)
     }
 
     /// Unqualified non-member lookup of an operator or literal-operator name

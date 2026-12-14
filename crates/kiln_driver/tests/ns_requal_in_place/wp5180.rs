@@ -1029,3 +1029,49 @@ fn wp5180_non_split_rename_merge_nns_verifies_member_step() {
         clang(&ok_sources, compat, &ok_rooted, None);
     }
 }
+
+/// In a non-split `rename_ns` session, a `RefRole::Nns` prefix of a qualified
+/// direct-call callee delegates to its member step (`[basic.lookup.qual]`,
+/// `[namespace.def]/inline`, `[namespace.udecl]`):
+/// - `legacy::f(0)` where `f` is declared in `legacy::v1` (inline) projects its
+///   `legacy` Nns row to `acme::v1` (`Ok([acme, v1])`), matching the member
+///   step rather than the outer `legacy` namespace alone;
+/// - `legacy::g(0)` where `g` is brought into `legacy` by `using other::g;`
+///   refuses `QualifierUnstable` rather than bypassing member-step checking.
+#[test]
+fn wp5180_non_split_rename_qualified_callee_nns_delegates_to_member_step() {
+    let source = concat!(
+        "namespace other { int g(int) { return 3; } }\n",
+        "namespace legacy {\n",
+        "  inline namespace v1 { int f(int) { return 2; } }\n",
+        "  using other::g;\n",
+        "}\n",
+        "int q = legacy::f(0);\n",
+        "int r = legacy::g(0);\n",
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+
+            let q_nns = ref_in(fe, source, "legacy::f(0);", "", RefRole::Nns);
+            let r_nns = ref_in(fe, source, "legacy::g(0);", "", RefRole::Nns);
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible_projected(&session, q_nns, 1, rooted),
+                    Ok(syms(fe, &["acme", "v1"])),
+                    "c{compat} inline callee Nns must delegate to member step rooted={rooted}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, r_nns, 1, rooted),
+                    Err(R::QualifierUnstable),
+                    "c{compat} using-decl callee Nns must delegate to member step rooted={rooted}"
+                );
+            }
+        });
+    }
+}
