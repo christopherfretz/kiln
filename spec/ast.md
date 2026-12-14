@@ -19973,9 +19973,9 @@ performs lookup or instantiates a declaration.
   ordinary definition-time candidates for dependent operators
   (§18.13.6). If a namespace lookup stored multiple routes to one
   candidate, the query reports that candidate once for each raw origin,
-  including distinct using-shadows. The query uses the routes captured at
-  the definition, so a using-declaration added later cannot supply an
-  origin. A candidate with unavailable evidence has an explicit error
+  including distinct using-shadows. The query starts with the routes
+  captured at the definition, so a using-declaration added later cannot
+  supply an origin. A candidate with unavailable evidence has an explicit error
   of its own. An open lookup can report no definition-time candidates.
   An empty closed set does not give a binding.
 - `Unknown` means there is no usable binding, the origin is missing
@@ -19997,6 +19997,15 @@ origins. A raw template candidate can match the specialization it produced.
 Two distinct concrete specializations do not match. Exact macro-spelled
 tokens use their written-reference IDs and the same evidence as file
 tokens. Inexact or unresolved entries answer `Unknown`.
+
+For an ordinary or qualified function route through a namespace
+using-shadow, earlier using-declarations in that same lexical namespace
+opening can contribute independent chains even if their shadows were
+replaced in lookup (§4.2). Each must bring the same entity and have the
+same module ownership as the recorded introducer and shadow. The member
+order ends the search at the recorded introducer. Earlier shadows from
+other openings, class or block using-declarations, and ADL origins are
+reported only when captured as individual routes.
 
 On a `WrittenRef` to a member brought in by a class-scope using-declaration,
 a class-qualified expression or explicit member access can establish the
