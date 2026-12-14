@@ -3330,6 +3330,32 @@ The position must satisfy each step in order.
      the last shield point the remaining path files have no other way in at
      all.
 
+   **Split-cut paired-macro exemption (in-place split cut validation only):**
+   Public `placement_admissible` enforces rules R1–R4 and Rule E without
+   exception. In-place split cut validation (`RequalSession::with_split_segments`)
+   runs steps 1–6 of `placement_admissible` and `validate_reopen_chain` before
+   step 7 so macro-specific refusals (`QualifierIsMacro`,
+   `InsideMacroInvocation`) report first, and exempts an enclosing nested
+   namespace opener macro invocation `opener_loc` from step 7's R2 and R4(H3)
+   checks only when `validate_reopen_chain` proved a paired
+   `(opener_name, closer_name)` macro rendering and **all** of the following
+   hold across all read text (live and skipped):
+   1. neither `opener_name` nor `closer_name` is open (`-D`/`-U` or tested in a
+      non-guard conditional), platform-defined, defined in a prefix/PCH file,
+      `#undef`'d anywhere, `##`-bearing, function-like, or targeted by
+      `push_macro`/`pop_macro` (and `!all_unstable`);
+   2. every read `#define` of `opener_name` is either empty (0 braces) or one or
+      more pure `[inline] namespace [ident (:: [inline] ident)*] {` openers
+      (`k >= 1` `{` tokens) with no identifier in its body present in the unit's
+      macro table, and every read `#define` of `closer_name` is either empty (0
+      braces) or pure `}+` (`k >= 1` `}` tokens); and
+   3. the read `#define` sites of `opener_name` and `closer_name` are non-empty,
+      all precede `opener_loc` in translation-unit order, and form an exact
+      1-to-1 bijection by `(instance_base, cond_arm_path)` (at most one
+      `#define` of each per enclosing conditional-arm nesting path within each
+      file instance) with equal brace counts (`opener_braces == closer_braces`)
+      in every arm.
+
    **Soundness argument.** All user text `C'` reads before `at` is scanned
    (R1, R3); in `C'`, a user name has a definition from its read set or none
    (A2' i, A3'), while any name A3' lets `C'` define is open (hence Hot and
@@ -4991,8 +5017,19 @@ certified under strict soundness rules (WP-5178):
   every macro in the expansion tree has an unchanged `MacroState::Defined`
   identity at the cut boundary. `SplitReopenChain::render` emits those written
   macro invocations verbatim (rather than hardcoding their expansion text),
-  preserving `#ifdef`-configurable macro builds. When this proof fails, a
-  non-inline, attribute-free chain can use the ordinary file-text form
+  preserving `#ifdef`-configurable macro builds. For step 7 configuration-scope
+  verification (§4.3.1), a cut boundary validates `validate_reopen_chain` before
+  step 7 and exempts such a paired `(opener, closer)` macro invocation from
+  step 7's R2/R4(H3) checks only when neither macro is open, platform-defined,
+  prefix/PCH-defined, `#undef`'d, `##`-bearing, function-like, or
+  `push_macro`/`pop_macro`-tainted, every read definition (live and skipped) of
+  the opener is empty or pure `[inline] namespace ... {` (with no macro-defined
+  body tokens) and every read definition of the closer is empty or pure `}+`,
+  and their `#define` sites all precede the opener invocation in
+  translation-unit order and form a 1-to-1 bijection by `(instance_base,
+  cond_arm_path)` with equal brace counts in every arm (public
+  `placement_admissible` does not apply this exemption). When this proof fails,
+  a non-inline, attribute-free chain can use the ordinary file-text form
   described above (WP-5162). Other root opener macros reopened on
   `SplitSide::Moved` (where rendering the macro cannot rename the root),
   asymmetric macro/file opener-closer pairs, macro-opened inline namespaces

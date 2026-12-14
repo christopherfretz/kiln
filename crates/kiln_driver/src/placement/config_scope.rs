@@ -184,6 +184,26 @@ fn in_counted_group(stack: &[BracketFrame]) -> bool {
     }) == Some(true)
 }
 
+/// Enclosing conditional `(chain, arm)` nesting path within one file instance.
+type CondArmPath = Vec<(CondIx, CondIx)>;
+
+/// Location and enclosing conditional path of a read `#define` directive.
+type DefineSiteInfo = (Loc, Loc, CondArmPath);
+
+/// Borrowed per-configuration arm key: `(instance_base, cond_arm_path)`.
+type ArmKey<'a> = (Loc, &'a [(CondIx, CondIx)]);
+
+/// One read `#define` site of a pure split opener or closer macro, keyed by
+/// `(instance_base, cond_arm_path)` to enforce a 1-to-1 per-configuration arm
+/// bijection with equal brace counts.
+#[derive(Clone)]
+struct SplitMacroDefSite {
+    instance_base: Loc,
+    def_hash: Loc,
+    cond_arm_path: CondArmPath,
+    brace_count: usize,
+}
+
 /// Whole-unit properties of a macro name `n` across all read files.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
@@ -262,6 +282,12 @@ struct NameEntry {
     non_pure_ns_opener_def: bool,
     /// Any read user `#define` of this name was neither empty nor pure `}+`.
     non_pure_rbrace_def: bool,
+    /// All read user `#define` sites of this name while every definition stays
+    /// a pure `[inline] namespace ... {` opener (or empty).
+    pure_opener_defs: Vec<SplitMacroDefSite>,
+    /// All read user `#define` sites of this name while every definition stays
+    /// pure `}+` closing braces (or empty).
+    pure_closer_defs: Vec<SplitMacroDefSite>,
 }
 
 impl NameEntry {
@@ -384,6 +410,7 @@ impl NameTable {
         in_prefix: bool,
         unstable_def: bool,
         witness: Option<CondWitness>,
+        def_site: Option<DefineSiteInfo>,
     ) {
         if parsed.spelled_defined {
             self.note_defined_in_body(witness);
@@ -394,8 +421,8 @@ impl NameTable {
         for &r in &parsed.body_refs {
             self.used_in_body_or_running.insert(r);
         }
-        let is_pure_opener = is_pure_ns_opener_or_empty(interner, &canon);
-        let is_pure_rbrace = is_pure_rbraces_or_empty(&canon);
+        let pure_opener_braces = is_pure_ns_opener_or_empty(interner, &canon);
+        let pure_rbrace_braces = is_pure_rbraces_or_empty(&canon);
         let e = self.entries.entry(name).or_default();
         if e.user_def {
             if e.first_canon.as_ref().is_some_and(|first| *first != canon) {
@@ -410,8 +437,34 @@ impl NameTable {
         }
         e.cmdline |= cmdline;
         e.defined_in_prefix |= in_prefix;
-        e.non_pure_ns_opener_def |= !is_pure_opener;
-        e.non_pure_rbrace_def |= !is_pure_rbrace;
+        if let (Some(brace_count), Some((instance_base, def_hash, cond_arm_path))) =
+            (pure_opener_braces, def_site.clone())
+            && !e.non_pure_ns_opener_def
+        {
+            e.pure_opener_defs.push(SplitMacroDefSite {
+                instance_base,
+                def_hash,
+                cond_arm_path,
+                brace_count,
+            });
+        } else {
+            e.non_pure_ns_opener_def = true;
+            e.pure_opener_defs.clear();
+        }
+        if let (Some(brace_count), Some((instance_base, def_hash, cond_arm_path))) =
+            (pure_rbrace_braces, def_site)
+            && !e.non_pure_rbrace_def
+        {
+            e.pure_closer_defs.push(SplitMacroDefSite {
+                instance_base,
+                def_hash,
+                cond_arm_path,
+                brace_count,
+            });
+        } else {
+            e.non_pure_rbrace_def = true;
+            e.pure_closer_defs.clear();
+        }
         e.any_func_like |= parsed.func_like;
         e.breaks_b1 |= parsed.breaks_b1;
         e.breaks_b2 |= parsed.breaks_b2;
@@ -1153,11 +1206,13 @@ pub(crate) struct ConfigScopeIndex {
     pragma_pushed_or_popped: FxHashSet<Symbol>,
     /// User macro names whose every read definition (live or skipped) is either
     /// empty or a pure `[inline] namespace ... {` opener with no macro/open/
-    /// prefix/undef/push-pop taint (for split-cut paired opener exemption).
-    pure_split_openers: FxHashSet<String>,
+    /// prefix/undef/push-pop taint, mapped to all their read `#define` sites
+    /// (for per-arm split-cut paired opener exemption).
+    pure_split_openers: FxHashMap<String, Vec<SplitMacroDefSite>>,
     /// User macro names whose every read definition (live or skipped) is either
-    /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop taint.
-    pure_split_closers: FxHashSet<String>,
+    /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop
+    /// taint, mapped to all their read `#define` sites.
+    pure_split_closers: FxHashMap<String, Vec<SplitMacroDefSite>>,
 }
 
 impl ConfigScopeIndex {
@@ -1177,8 +1232,8 @@ impl ConfigScopeIndex {
                 file_ends_at_boundary: FxHashMap::default(),
                 all_unstable: true,
                 pragma_pushed_or_popped: FxHashSet::default(),
-                pure_split_openers: FxHashSet::default(),
-                pure_split_closers: FxHashSet::default(),
+                pure_split_openers: FxHashMap::default(),
+                pure_split_closers: FxHashMap::default(),
             };
         };
 
@@ -1598,8 +1653,10 @@ impl ConfigScopeIndex {
             &mut instances,
         );
 
-        let mut pure_split_openers: FxHashSet<String> = FxHashSet::default();
-        let mut pure_split_closers: FxHashSet<String> = FxHashSet::default();
+        let mut pure_split_openers: FxHashMap<String, Vec<SplitMacroDefSite>> =
+            FxHashMap::default();
+        let mut pure_split_closers: FxHashMap<String, Vec<SplitMacroDefSite>> =
+            FxHashMap::default();
         if !table.all_unstable {
             for (&sym, e) in &table.entries {
                 let clean_base = e.user_def
@@ -1613,12 +1670,15 @@ impl ConfigScopeIndex {
                     continue;
                 }
                 if !e.non_pure_ns_opener_def
+                    && !e.pure_opener_defs.is_empty()
                     && e.body_refs.iter().all(|r| !table.entries.contains_key(r))
                 {
-                    pure_split_openers.insert(interner.as_str(sym).to_owned());
+                    pure_split_openers
+                        .insert(interner.as_str(sym).to_owned(), e.pure_opener_defs.clone());
                 }
-                if !e.non_pure_rbrace_def {
-                    pure_split_closers.insert(interner.as_str(sym).to_owned());
+                if !e.non_pure_rbrace_def && !e.pure_closer_defs.is_empty() {
+                    pure_split_closers
+                        .insert(interner.as_str(sym).to_owned(), e.pure_closer_defs.clone());
                 }
             }
         }
@@ -1642,13 +1702,66 @@ impl ConfigScopeIndex {
     }
 }
 
+/// Verifies per-configuration 1-to-1 conditional-arm pairing with identical
+/// brace counts for a split-cut paired opener/closer macro exemption.
+fn split_macro_pair_is_matched(
+    sm: &SourceManager,
+    index: &PlacementIndex,
+    cs: &ConfigScopeIndex,
+    opener_base: Loc,
+    opener_loc: Loc,
+    opener_name: &str,
+    closer_name: &str,
+) -> bool {
+    let (Some(openers), Some(closers)) =
+        (cs.pure_split_openers.get(opener_name), cs.pure_split_closers.get(closer_name))
+    else {
+        return false;
+    };
+    if openers.is_empty() || openers.len() != closers.len() {
+        return false;
+    }
+    let opener_path = tu_path(sm, index, opener_base, opener_loc);
+    let mut opener_by_arm: FxHashMap<ArmKey<'_>, usize> = FxHashMap::default();
+    for def in openers {
+        let def_path = tu_path(sm, index, def.instance_base, def.def_hash);
+        if tu_cmp_paths(cs, &def_path, &opener_path) != std::cmp::Ordering::Less {
+            return false;
+        }
+        if opener_by_arm
+            .insert((def.instance_base, def.cond_arm_path.as_slice()), def.brace_count)
+            .is_some()
+        {
+            return false;
+        }
+    }
+    let mut seen_closer_arms: FxHashSet<ArmKey<'_>> = FxHashSet::default();
+    for def in closers {
+        let def_path = tu_path(sm, index, def.instance_base, def.def_hash);
+        if tu_cmp_paths(cs, &def_path, &opener_path) != std::cmp::Ordering::Less {
+            return false;
+        }
+        let key = (def.instance_base, def.cond_arm_path.as_slice());
+        if !seen_closer_arms.insert(key) {
+            return false;
+        }
+        if opener_by_arm.get(&key) != Some(&def.brace_count) {
+            return false;
+        }
+    }
+    seen_closer_arms.len() == opener_by_arm.len()
+}
+
 /// Entry point called from `placement` after `check_gap`. `exempt_pairs` holds
 /// `(opener_loc, opener_name, closer_name)` tuples for paired macro openers
 /// proved by `validate_reopen_chain` (empty for public `placement_admissible`).
 /// An opener is exempted only if every read definition (live and skipped) of
 /// `opener_name` is empty or a pure `[inline] namespace ... {` opener and every
-/// read definition of `closer_name` is empty or pure `}+`, with neither open,
-/// platform, prefix-defined, `#undef`'d, or `push_macro`/`pop_macro`-tainted.
+/// read definition of `closer_name` is empty or pure `}+`, neither is open,
+/// platform, prefix-defined, `#undef`'d, `##`-bearing, or `push_macro` /
+/// `pop_macro`-tainted, and their read `#define` sites form a 1-to-1 bijection
+/// by `(instance_base, cond_arm_path)` with equal brace counts strictly before
+/// `opener_loc` in TU order.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_config_scope_with_exemptions(
     ast: &Ast,
@@ -1674,8 +1787,10 @@ pub(crate) fn check_config_scope_with_exemptions(
     }
     let exempt_locs: Vec<Loc> = exempt_pairs
         .iter()
-        .filter(|&&(_, opener, closer)| {
-            cs.pure_split_openers.contains(opener) && cs.pure_split_closers.contains(closer)
+        .filter(|&&(loc, opener, closer)| {
+            sm.entry_bounds(loc).is_some_and(|(opener_base, _)| {
+                split_macro_pair_is_matched(sm, index, cs, opener_base, loc, opener, closer)
+            })
         })
         .map(|&(loc, _, _)| loc)
         .collect();
@@ -2570,6 +2685,7 @@ fn lex_builtin_buffer(
                         if in_cmdline {
                             let _ = parse_user_define_into_table(
                                 sm, interner, &mut lexer, opts, table, true, false, true, None,
+                                None,
                             );
                         } else {
                             parse_platform_define_into_table(interner, &mut lexer, table);
@@ -2816,6 +2932,8 @@ fn lex_user_instance(
                                 } else {
                                     None
                                 };
+                                let cond_arm_path: Vec<(CondIx, CondIx)> =
+                                    cond_stack.iter().map(|f| (f.chain, f.cur_arm)).collect();
                                 let defined_name = parse_user_define_into_table(
                                     sm,
                                     interner,
@@ -2826,6 +2944,7 @@ fn lex_user_instance(
                                     in_prefix,
                                     in_prefix || ng.is_some(),
                                     ng,
+                                    Some((base, hash, cond_arm_path)),
                                 );
                                 if let Some(sym) = defined_name {
                                     let (guard_only_cond, in_other_cond) =
@@ -3724,6 +3843,7 @@ fn parse_user_define_into_table(
     in_prefix: bool,
     unstable_def: bool,
     witness: Option<CondWitness>,
+    def_site: Option<DefineSiteInfo>,
 ) -> Option<Symbol> {
     let name_tok = lexer.next();
     let TokKind::Identifier(name) = name_tok.kind else {
@@ -3806,6 +3926,7 @@ fn parse_user_define_into_table(
         in_prefix,
         unstable_def,
         witness,
+        def_site,
     );
     Some(name)
 }
@@ -4933,17 +5054,18 @@ fn is_scope_keyword(s: &str) -> bool {
     matches!(s, "namespace" | "extern" | "inline" | "using" | "export" | "module" | "import")
 }
 
-/// Returns true iff `canon` is an object-like empty definition or one or more
-/// pure `[inline] namespace [ident (:: [inline] ident)*] {` openers (no
-/// declarations, attributes, closing braces, `extern`, or `##`).
-fn is_pure_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) -> bool {
+/// Returns `Some(brace_count)` iff `canon` is an object-like empty definition
+/// (`Some(0)`) or one or more pure `[inline] namespace [ident (:: [inline] ident)*] {`
+/// openers (no declarations, attributes, closing braces, `extern`, or `##`).
+fn is_pure_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) -> Option<usize> {
     if canon.func_like || canon.variadic {
-        return false;
+        return None;
     }
     let toks = &canon.tokens;
     if toks.is_empty() {
-        return true;
+        return Some(0);
     }
+    let mut braces = 0usize;
     let mut i = 0;
     while i < toks.len() {
         if let Some(CanonTok::Ident(s)) = toks.get(i)
@@ -4952,15 +5074,15 @@ fn is_pure_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) -> bool {
             i += 1;
         }
         let Some(CanonTok::Ident(ns)) = toks.get(i) else {
-            return false;
+            return None;
         };
         if interner.as_str(*ns) != "namespace" {
-            return false;
+            return None;
         }
         i += 1;
         if let Some(CanonTok::Ident(name)) = toks.get(i) {
             if is_scope_keyword(interner.as_str(*name)) {
-                return false;
+                return None;
             }
             i += 1;
             while matches!(toks.get(i), Some(CanonTok::Punct(Punct::ColonColon))) {
@@ -4971,27 +5093,34 @@ fn is_pure_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) -> bool {
                     i += 1;
                 }
                 let Some(CanonTok::Ident(seg)) = toks.get(i) else {
-                    return false;
+                    return None;
                 };
                 if is_scope_keyword(interner.as_str(*seg)) {
-                    return false;
+                    return None;
                 }
                 i += 1;
             }
         }
         if !matches!(toks.get(i), Some(CanonTok::Punct(Punct::LBrace))) {
-            return false;
+            return None;
         }
+        braces += 1;
         i += 1;
     }
-    true
+    Some(braces)
 }
 
-/// Returns true iff `canon` is an object-like empty definition or pure `}+`.
-fn is_pure_rbraces_or_empty(canon: &CanonDef) -> bool {
-    !canon.func_like
-        && !canon.variadic
-        && canon.tokens.iter().all(|t| matches!(t, CanonTok::Punct(Punct::RBrace)))
+/// Returns `Some(brace_count)` iff `canon` is an object-like empty definition
+/// (`Some(0)`) or pure `}+`.
+fn is_pure_rbraces_or_empty(canon: &CanonDef) -> Option<usize> {
+    if canon.func_like || canon.variadic {
+        return None;
+    }
+    if canon.tokens.iter().all(|t| matches!(t, CanonTok::Punct(Punct::RBrace))) {
+        Some(canon.tokens.len())
+    } else {
+        None
+    }
 }
 
 fn pasted_result_is_closed(
@@ -5671,8 +5800,8 @@ mod tests {
             file_ends_at_boundary: FxHashMap::default(),
             all_unstable: false,
             pragma_pushed_or_popped: FxHashSet::default(),
-            pure_split_openers: FxHashSet::default(),
-            pure_split_closers: FxHashSet::default(),
+            pure_split_openers: FxHashMap::default(),
+            pure_split_closers: FxHashMap::default(),
         };
         assert_eq!(
             check_instance_before(&cs, base, base),
