@@ -2,9 +2,11 @@
 //! `PlacementAssumptions` through `RequalSession` split-cut and
 //! added-directive placement checks (WP-5275).
 
+use std::collections::BTreeSet;
+
 use kiln_driver::{
-    AddedUsingDirective, BoundarySide, OpeningWrapSegment, PlacementAssumptions, PlacementOptions,
-    RequalReason, RequalSession, SplitSide,
+    AddedUsingDirective, AssumedExternalMacros, BoundarySide, OpeningWrapSegment,
+    PlacementAssumptions, PlacementOptions, RequalReason, RequalSession, SplitSide,
 };
 
 use super::*;
@@ -23,7 +25,8 @@ namespace legacy {
 }
 ";
     let sources = Sources::new("", source);
-    let a5_on = PlacementOptions { a5_external_defs_neutral: true };
+    let a5_on = PlacementOptions::with_a5_discover_all();
+    let expected_path_max = AssumedExternalMacros::Known(BTreeSet::from(["PATH_MAX".to_owned()]));
 
     for compat in ["19", "22"] {
         sources.check_with_args(compat, &["-std=c++17"], |fe| {
@@ -97,10 +100,13 @@ namespace legacy {
                 &split_segments,
                 new_root,
                 &[],
-                a5_on,
+                &a5_on,
             )
             .unwrap_or_else(|e| panic!("{compat} A5-ON split cut failed: {e:?}"));
-            assert_eq!(sess_cut.placement_options(), a5_on);
+            assert_eq!(sess_cut.placement_options(), &a5_on);
+            assert_eq!(sess_cut.split_cut_assumed_external_macros(), &expected_path_max);
+            assert_eq!(sess_cut.assumed_external_macros(), expected_path_max);
+            assert_eq!(sess_cut.directive_assumed_external_macros(), &AssumedExternalMacros::None);
             assert!(
                 sess_cut
                     .split_cut_placement_assumptions()
@@ -142,9 +148,12 @@ namespace legacy {
                 &whole_segments,
                 new_root,
                 &added_at_dir,
-                a5_on,
+                &a5_on,
             )
             .unwrap_or_else(|e| panic!("{compat} A5-ON added directive failed: {e:?}"));
+            assert_eq!(sess_dir.directive_assumed_external_macros(), &expected_path_max);
+            assert_eq!(sess_dir.assumed_external_macros(), expected_path_max);
+            assert_eq!(sess_dir.split_cut_assumed_external_macros(), &AssumedExternalMacros::None);
             assert!(
                 sess_dir
                     .directive_placement_assumptions()
@@ -169,9 +178,12 @@ namespace legacy {
                 &split_segments,
                 new_root,
                 &added_at_cut,
-                a5_on,
+                &a5_on,
             )
             .unwrap_or_else(|e| panic!("{compat} A5-ON split+directive failed: {e:?}"));
+            assert_eq!(sess_both.split_cut_assumed_external_macros(), &expected_path_max);
+            assert_eq!(sess_both.directive_assumed_external_macros(), &expected_path_max);
+            assert_eq!(sess_both.assumed_external_macros(), expected_path_max);
             assert!(
                 sess_both
                     .split_cut_placement_assumptions()
@@ -207,9 +219,10 @@ namespace legacy {
                 &[legacy],
                 new_root,
                 &added_at_dir,
-                a5_on,
+                &a5_on,
             )
             .unwrap_or_else(|e| panic!("{compat} A5-ON with_retained_openings_options: {e:?}"));
+            assert_eq!(sess_ret.directive_assumed_external_macros(), &expected_path_max);
             assert!(
                 sess_ret
                     .directive_placement_assumptions()
@@ -264,7 +277,7 @@ namespace legacy {
                     &split_segments,
                     new_root,
                     &[],
-                    a5_on,
+                    &a5_on,
                 )
                 .is_err(),
                 "{compat} A5-ON must still refuse non-head-neutral in-TU macro"

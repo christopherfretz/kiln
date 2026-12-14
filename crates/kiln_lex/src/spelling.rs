@@ -39,6 +39,19 @@ pub fn clean(text: &str, kind: TokKind, trigraphs: bool) -> String {
     out
 }
 
+/// If a Phase-2 line splice (`\`, or `??/` with `trigraphs`, followed by
+/// optional horizontal whitespace and a line terminator) begins at `offset` in
+/// `text`, returns the byte offset immediately after that line splice.
+pub fn line_splice_end(text: &str, offset: usize, trigraphs: bool) -> Option<usize> {
+    Src::new(text, trigraphs).splice_at(offset).map(|(end, _)| end)
+}
+
+/// Advances `offset` past any consecutive Phase-2 line splices in `text`,
+/// returning the byte offset of the first non-splice byte.
+pub fn skip_line_splices(text: &str, offset: usize, trigraphs: bool) -> usize {
+    Src::new(text, trigraphs).skip_splices(offset)
+}
+
 /// Maps an offset into the [`clean`]ed spelling of a token back to an
 /// offset into its source text `text` (as [`spelling`] would have cleaned
 /// it): the offset of the first source byte of the character there, after
