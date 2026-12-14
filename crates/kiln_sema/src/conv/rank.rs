@@ -67,6 +67,17 @@ pub(crate) fn enum_data<'s>(
     s.ast.decls.enumeration(def).or_else(|| s.ast.decls.enumeration(d))
 }
 
+impl Sema<'_, '_> {
+    /// The concrete underlying type of an enum used by a semantic query.
+    /// Identity checks and speculative conversion ranking use the enum
+    /// data directly; their caller decides whether the answer used it.
+    pub(crate) fn query_enum_underlying_type(&mut self, q: QualType) -> Option<QualType> {
+        let underlying = enum_data(self, q)?.int_type?;
+        self.note_enum_fact_read(q);
+        Some(underlying)
+    }
+}
+
 /// True if `q` is an unscoped enumeration type.
 pub fn is_unscoped_enum(s: &Sema<'_, '_>, q: QualType) -> bool {
     enum_data(s, q).is_some_and(|e| !e.is_scoped())

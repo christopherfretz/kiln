@@ -41116,6 +41116,8 @@ static_assert(!cp1::value && cp1u::value == sizeof(int));
 static_assert(qconvertible::value && q4::value && qfixed::value);
 static_assert(qranked::value == {yes} && qpromoted::value && qnarrow::value == {yes});
 static_assert(!cqranked::value && cqpromoted::value && cqnarrow::value);
+static_assert(enum_r5::value == !{yes} && enum_r9::value == !{yes});
+static_assert(enum_c5::value && enum_c9::value);
 "
             );
             let (tu, _, dump) =
@@ -41161,6 +41163,9 @@ fn assert_enum_fact_key_closures(
         ("alias:QRanked<E9>", 1),
         ("alias:QPromoted<E9>", 1),
         ("alias:QNarrow<E9>", 1),
+        ("alias:R5<E9>", 1),
+        ("alias:R9<E9>", 1),
+        ("partial:EnumBitCastable<E9, void>", 1),
     ] {
         assert_eq!(
             accounts.get(label),
@@ -41184,6 +41189,9 @@ fn assert_enum_fact_key_closures(
         "alias:QRanked<CE9>",
         "alias:QPromoted<CE9>",
         "alias:QNarrow<CleanChar>",
+        "alias:R5<CE9>",
+        "alias:R9<CE9>",
+        "partial:EnumBitCastable<CE9, void>",
     ] {
         assert_eq!(
             accounts.get(label),

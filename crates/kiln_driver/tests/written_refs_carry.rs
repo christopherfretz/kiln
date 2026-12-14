@@ -127,7 +127,7 @@ fn substitution_keys_use_the_same_header_identity_across_working_directories() {
 }
 
 #[test]
-fn libcxx_enum_fact_keys_distinguish_signedness_from_convertibility() {
+fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
     let d = scratch("libcxx-enum-fact-keys");
     let src = include_str!("fixtures/wp5111-enum-facts-libcxx.cpp");
     std::fs::write(d.join("t.cpp"), src).unwrap();
@@ -159,6 +159,8 @@ fn libcxx_enum_fact_keys_distinguish_signedness_from_convertibility() {
                 ("Q1", "E9", 0, 1),
                 ("Q2", "E9", 0, 1),
                 ("Q3", "E9", 0, 1),
+                ("R5s", "E9", 1, 0),
+                ("R5s", "CE9", 0, 1),
             ] {
                 let prefix = format!("keys  key=alias:{alias}@");
                 let argument = format!("<{args}> rows=");

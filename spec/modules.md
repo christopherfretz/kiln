@@ -6229,8 +6229,8 @@ refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
 **Versioning and the fingerprint.** Version 216 (WP-5111) requires
-written-reference evidence for reads of enum underlying and promoted types
-in the existing extent and key records (spec/ast.md §18.14.11).
+written-reference evidence for reads of enum size, alignment, underlying and
+promoted types in the existing extent and key records (spec/ast.md §18.14.11).
 If a declaration image header names a different version, the preprocessor
 replays the source capsule before the parser receives the image.
 Version 215 (WP-5232) carries
