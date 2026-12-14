@@ -661,7 +661,6 @@ impl OpeningSplit {
         ast: &Ast,
         sm: &SourceManager,
     ) -> Result<(), NsViewError> {
-        let split_has_cut = self.openings.values().any(|plan| plan.segments.len() > 1);
         let affected_primaries: Vec<_> = self.affected_primaries.iter().copied().collect();
         for primary in affected_primaries {
             if !ast.decls.namespace(primary).is_some_and(NamespaceData::is_inline) {
@@ -681,13 +680,11 @@ impl OpeningSplit {
                 });
                 // A synthesized reopen of an originally-inline namespace emits
                 // `inline` ([namespace.def.general]/3, /5; WP-5178), so a side
-                // whose first start is a reopen is inline. For any split that
-                // has a cut (whether cutting the inline namespace itself or an
-                // enclosing opening), refuse if either projected side of an
-                // affected inline namespace would start with a non-inline
-                // opening (which would silently drop inline-ness on that side).
-                // For whole-opening splits with no cuts, keep refusing any
-                // later `inline` opening after a non-inline first opening.
+                // whose first start is a reopen is inline. For every split (cut
+                // or whole-opening; WP-5235), refuse if either projected side
+                // of an affected inline namespace would start at a non-inline
+                // opening (which would silently drop inline-ness on that side
+                // under [namespace.def]/5).
                 let first_inline = match ordered[0] {
                     NsStart::Reopen { .. } => true,
                     NsStart::Opening(op) => {
@@ -698,7 +695,7 @@ impl OpeningSplit {
                     // fail closed like a non-inline opening.
                     NsStart::Stub { .. } => false,
                 };
-                if !first_inline && split_has_cut {
+                if !first_inline {
                     return Err(NsViewError::Unanswerable(ordered[0].opening_decl()));
                 }
                 // Clang takes an inline namespace's `abi_tag` only from its
@@ -713,16 +710,7 @@ impl OpeningSplit {
                 {
                     return Err(NsViewError::Unanswerable(op0));
                 }
-                self.inline.insert(ns, first_inline);
-                for start in ordered {
-                    let op = start.opening_decl();
-                    let written_inline =
-                        ast.namespace_def(op).is_some_and(|d| d.inline_kw.is_some());
-                    if !first_inline && (matches!(start, NsStart::Reopen { .. }) || written_inline)
-                    {
-                        return Err(NsViewError::Unanswerable(op));
-                    }
-                }
+                self.inline.insert(ns, true);
             }
         }
         Ok(())
