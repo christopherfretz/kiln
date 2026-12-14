@@ -19575,11 +19575,15 @@ template instantiation frames) produces one `TemplateIdRecognition`:
 | `ErrorRecovery` | ill-formed template-id parsed only for diagnostic recovery |
 
 Capture reuses the parser's already-computed name classification (`NameClass`
-or resolved template `DeclId`) rather than running a second provenance lookup;
-visibility routes (`RouteSetId`) and injected-class-name provenance are
-inherited from the linked written reference (§18.16). Capture suspends
-lookup-time marks (§18.17) so recording never perturbs mark snapshots, and
-`WrittenRefs::truncate` rolls back template-id records along with tentative
+or resolved template `DeclId`) and expression overload sets
+(`UnresolvedLookupExpr` / member overload set) rather than running a second
+provenance lookup, recording the full deduplicated set of found template first
+declarations. Visibility routes (`RouteSetId`) and injected-class-name
+provenance are inherited from the linked written reference (§18.16), with direct
+ordinary (`RouteKind::Ordinary`) and class-member (`RouteKind::Member`) routes
+recorded in O(1) whenever §18.16 intentionally skips a redundant walk. Capture
+suspends lookup-time marks (§18.17) so recording never perturbs mark snapshots,
+and `WrittenRefs::truncate` rolls back template-id records along with tentative
 parse entries.
 
 #### 18.18.3 Carriage in PCH snapshots and module images
@@ -19612,8 +19616,10 @@ in C++20 and later under `[temp.names]/3` / P0846, `read<int>(Tag{})` parses as
 a template-id even when projected ordinary lookup is empty). It does **not** by
 itself certify that ordinary lookup or ADL still binds the call or selects the
 same declaration; binding and resolution must also be certified by
-`respell_admissible_projected`, `eval_projected_lookup`, and
-`selection_coverage`.
+`respell_admissible` (including its as-written check with `replaced = 0`,
+`rooted = false`, and `target = NsRef::Real(tu)` for ordinary lookup and ADL on
+non-dependent calls and operators), `respell_admissible_projected`, or
+`requal_admissible`.
 
 It returns `Ok(())` only when parse soundness is proved and fails closed with
 `TemplateIdParseRefusal` otherwise:
@@ -19623,10 +19629,12 @@ It returns `Ok(())` only when parse soundness is proved and fails closed with
   record exists for `site`, the query fails closed with `NoEvidence` if the
   written reference's resolved entity (or `found`) is a template declaration
   kind or if the file source immediately after the written reference's range
-  (skipping whitespace, line splices, and comments) starts with `<` other than
-  `<<`, `<=`, `<:`, or `<%`; ordinary non-template references not followed by
-  `<` refuse with `NotTemplateId`. `ErrorRecovery` refuses with
-  `ErrorRecovery`; macro-expanded sites refuse with `MacroSite`.
+  (skipping whitespace, line splices, and comments) starts with a `<` token
+  (excluding `<<`, `<=`, `<%`, and digraph `<:` except under `[lex.pptoken]/3.2`
+  where `<::` not followed by `:` or `>` lexes as `<` followed by `::`, e.g.
+  `X<::Y>`); ordinary non-template references not followed by `<` refuse with
+  `NotTemplateId`. `ErrorRecovery` refuses with `ErrorRecovery`; macro-expanded
+  sites refuse with `MacroSite`.
 - **Observer language-mode gating (`UnsupportedLanguageMode`).** Any observer
   below `Std::Cxx11` (`Std::Cxx98`, `Std::Cxx03`, where `>>` splitting and
   modern template rules differ) refuses with `UnsupportedLanguageMode`.
