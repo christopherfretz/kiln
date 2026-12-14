@@ -3272,7 +3272,9 @@ The position must satisfy each step in order.
        **E2 (shield):** `f` has a shield point `σ`: the `#define G` of a
        *sound guard* (the guard is confirmed (A4), `G` is Fixed, and the
        `#define G` stands directly in the guard group), or a `#pragma once`
-       outside every conditional.
+       outside every conditional (except that `#pragma once` in the main file
+       is not a shield unless the main file is compiled as a header, mirroring
+       the preprocessor's `main_is_header` rule).
        **E3 (order):** every member of `K(f)` comes after `σ` in this run's
        translation-unit order.
      - A file that fails refuses with `ConditionalEntry { file: f }`.

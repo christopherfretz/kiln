@@ -1420,6 +1420,8 @@ impl ConfigScopeIndex {
         }
         let pragma_op_sym = interner.intern("_Pragma");
         let va_opt_sym = interner.intern("__VA_OPT__");
+        let effective_onces: FxHashSet<Loc> =
+            pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
         for raw in &raw_instances {
             let base = raw.base;
             let scan = analyze_instance(
@@ -1428,6 +1430,7 @@ impl ConfigScopeIndex {
                 index,
                 &table,
                 &confirmed_guards,
+                &effective_onces,
                 pragma_op_sym,
                 va_opt_sym,
                 &inc_by_hash,
@@ -3687,6 +3690,7 @@ fn analyze_instance(
     index: &PlacementIndex,
     table: &NameTable,
     confirmed_guards: &FxHashSet<CondIx>,
+    effective_onces: &FxHashSet<Loc>,
     pragma_op_sym: Symbol,
     va_opt_sym: Symbol,
     inc_by_hash: &FxHashMap<Loc, usize>,
@@ -3704,7 +3708,10 @@ fn analyze_instance(
     });
     let sound_guard_opener = sound_guard.map(|(opener, _)| opener);
     let guard_shield = sound_guard.and(raw.direct_guard_define_hash);
-    let once_shield = raw.unconditional_pragma_once_hash;
+    // `#pragma once` in the main file is ignored unless the main file is
+    // compiled as a header (`opts.main_is_header`); `pp.onces()` records only
+    // directives that took effect.
+    let once_shield = raw.unconditional_pragma_once_hash.filter(|h| effective_onces.contains(h));
     let shield_at = match (guard_shield, once_shield) {
         (Some(a), Some(b)) => Some(a.min(b)),
         (a, b) => a.or(b),

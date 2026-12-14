@@ -5797,3 +5797,152 @@ fn config_scope_rule_e_certify_and_assumption_pins() {
         }
     }
 }
+
+/// WP-5217: Rule E2 does not treat `#pragma once` in a non-header main file as
+/// a shield (mirroring `kiln_pp` / clang's `main_is_header` rule), while an
+/// included header's `#pragma once`, a sound macro guard, and a `-x c++-header`
+/// main file still shield.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_rule_e_main_file_pragma_once_self_include() {
+    let dir = scratch::scratch("wp5217-main-pragma-once");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let re_hdr = "\
+#if defined(ALT) && !defined(INNER)
+#define INNER
+namespace outer {
+#include \"unit.cpp\"
+}
+#endif
+";
+    std::fs::write(dir.join("re.h"), re_hdr).unwrap();
+
+    let by_name = "\
+#pragma once
+void keep0();
+void x2();
+#if defined(ALT) && !defined(INNER)
+#define INNER
+namespace outer {
+#include \"unit.cpp\"
+}
+#endif
+";
+    let by_file = "\
+#pragma once
+void keep0();
+void x2();
+#if defined(ALT) && !defined(INNER)
+#define INNER
+namespace outer {
+#include __FILE__
+}
+#endif
+";
+    let via_hdr = "\
+#pragma once
+void keep0();
+void x2();
+#include \"re.h\"
+";
+
+    for (label, src) in [
+        ("main_file_pragma_once_self_include_by_name", by_name),
+        ("main_file_pragma_once_self_include_by_file", by_file),
+        ("main_file_pragma_once_self_include_via_header", via_hdr),
+    ] {
+        std::fs::write(dir.join("unit.cpp"), src).unwrap();
+        for alt in ["-UALT", "-DALT"] {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &[alt]);
+            }
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &["-UALT"], src, scope, |u| {
+                    assert_eq!(
+                        u.at(before(src, "void x2();")),
+                        Err(R::ConditionalEntry { file: u.main }),
+                        "{label} -UALT {compat} {scope:?}"
+                    );
+                });
+            }
+        }
+    }
+
+    // Control 1: `#pragma once` in an included header still shields a skipped self-include.
+    let inc_once_hdr = "\
+#pragma once
+void keep0();
+void x2();
+#if defined(ALT) && !defined(INNER)
+#define INNER
+namespace outer {
+#include \"inc_once.h\"
+}
+#endif
+";
+    std::fs::write(dir.join("inc_once.h"), inc_once_hdr).unwrap();
+    let inc_once_main = "#include \"inc_once.h\"\nvoid after_inc();\n";
+    for alt in ["-UALT", "-DALT"] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), inc_once_main, &[alt]);
+        }
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(dir.as_ref(), compat, &["-UALT"], inc_once_main, scope, |u| {
+                let hf = u.file("inc_once.h");
+                let p = u.check(hf, before(inc_once_hdr, "void x2();")).unwrap_or_else(|e| {
+                    panic!("included_header_pragma_once_control {compat} {scope:?}: {e:?}")
+                });
+                assert_eq!(p.opening, u.ast.tu);
+            });
+        }
+    }
+
+    // Control 2: when `PpOptions::main_is_header` is set (header compilation),
+    // `kiln_pp` honors `#pragma once` in the main file and records it in `pp.onces()`.
+    for alt in ["-UALT", "-DALT"] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), by_file, &["-x", "c++-header", alt]);
+        }
+    }
+    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+        let sm = SourceManager::new();
+        let i = Arc::new(Interner::new());
+        let main = sm.add_virtual("main_hdr.hpp", by_file.to_owned()).unwrap();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink);
+        let opts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..Default::default() };
+        let mut po = PpOptions::new(Std::Cxx20);
+        po.pp_record = true;
+        po.pp_record_scope = scope;
+        po.main_is_header = true;
+        let mut pp = Preprocessor::new(&sm, &engine, &i, po);
+        pp.enter_main_file(main);
+        let (tu, pp) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&i),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        let rec = pp.record().unwrap();
+        let p = placement_admissible(
+            &tu.ast,
+            &sm,
+            rec,
+            main,
+            u32::try_from(before(by_file, "void x2();")).unwrap(),
+        )
+        .unwrap_or_else(|e| panic!("main_is_header_pragma_once_positive {scope:?}: {e:?}"));
+        assert_eq!(p.opening, tu.ast.tu);
+    }
+}
