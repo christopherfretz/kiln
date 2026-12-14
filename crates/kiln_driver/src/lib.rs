@@ -51,7 +51,12 @@ mod pch_snapshot;
 /// start and prints the report before it exits.
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
-pub use placement::{Placement, PlacementReason, placement_admissible};
+pub use placement::{
+    Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
+    placement_admissible, placement_admissible_in, placement_admissible_in_with_evidence,
+    placement_admissible_in_with_options, placement_admissible_with_evidence,
+    placement_admissible_with_options,
+};
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
 mod designator;

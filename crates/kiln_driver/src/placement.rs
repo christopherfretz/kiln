@@ -1,6 +1,9 @@
 //! Whether a file offset is between members of a namespace opening
 //! (spec/ast.md §4.3.1, WP-4046).
 
+mod config_scope;
+
+use kiln_ast::decl::DeclKind;
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, PlacementSources};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{LexMode, Lexer, Punct, TokFlags, TokKind};
@@ -16,6 +19,129 @@ pub struct Placement {
     pub prev: Option<DeclId>,
     /// The first lexical member after the paste, including through a header.
     pub next: Option<DeclId>,
+}
+
+/// Certification assumptions relied upon by step 7
+/// (spec/ast.md §4.3.1, WP-5271, WP-5274).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PlacementAssumptions(u16);
+
+impl PlacementAssumptions {
+    /// No optional step-7 certification assumption was relied upon.
+    pub const NONE: Self = Self(0);
+    /// **`A1/A3'-unresolvable`**: a skipped literal `#include` resolved to
+    /// nothing under this run's include search path (A3'), so an arm
+    /// unconditionally executing it is impossible in every well-formed `C'` (A1).
+    pub const A1_A3_UNRESOLVABLE: Self = Self(1 << 0);
+    /// **`A2'-platform`**: a skipped literal angle `#include <...>` resolved to
+    /// a system or toolchain resource-dir header, assumed balanced with no user
+    /// macro effects and no non-system entries under A2'(i).
+    pub const A2_PLATFORM: Self = Self(1 << 1);
+    /// **`R1-transitive-lex`**: a skipped literal `#include` targeting a
+    /// non-platform header was proved inert by bounded transitive lexing.
+    pub const R1_TRANSITIVE_LEX: Self = Self(1 << 2);
+    /// **`A4-guard-reentry`**: a guard-skipped or `#pragma once`-skipped
+    /// re-entry in R4 gap `G` was proved empty/boundary-neutral via a
+    /// dominating prior unconditional entry with a strict A4 guard or
+    /// unconditional `#pragma once`.
+    pub const A4_GUARD_REENTRY: Self = Self(1 << 3);
+    /// **`R2-head-neutral-macro`**: a differing-definition or conditionally
+    /// defined user macro whose read definitions are all head-neutral (balanced
+    /// brackets/braces, no scope/linkage/module keywords, no `##`, and
+    /// head-neutral arguments when function-like) was certified non-`Hot` at a
+    /// mention (WP-5274).
+    pub const R2_HEAD_NEUTRAL_MACRO: Self = Self(1 << 4);
+    /// **`A3'-feature-test-operand`**: an identifier appearing inside the
+    /// parenthesized operand of a preprocessor feature-test operator (such as
+    /// `__has_cpp_attribute`) or a single-definition pure wrapper macro was not
+    /// treated as a definedness test under A3' (WP-5274).
+    pub const A3_FEATURE_TEST_OPERAND: Self = Self(1 << 5);
+    /// **`R1-paired-chains`**: a pair of identical-condition chains in the same
+    /// enclosing conditional context (with invariant dependencies and balanced
+    /// intervening text), or a 1-to-1 arm-matched opener/closer macro pair,
+    /// cancelled its brace/linkage opening strictly before `at` (WP-5274).
+    pub const R1_PAIRED_CHAINS: Self = Self(1 << 6);
+    /// **`A5-external-defs-neutral`**: caller opt-in assumption that external
+    /// (`-D` / platform) definitions of definedness-tested macros are
+    /// head-neutral whenever every read in-TU definition of the macro is itself
+    /// head-neutral (WP-5274).
+    pub const A5_EXTERNAL_DEFS_NEUTRAL: Self = Self(1 << 7);
+
+    /// True when no optional step-7 certification assumptions were used.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// True when `self` includes every assumption bit in `other`.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    /// Combines two assumption bitsets.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Adds every assumption bit in `other` into `self`.
+    pub fn insert(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    /// Spec-defined assumption tags for all bits set in `self`.
+    #[must_use]
+    pub fn tags(self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.contains(Self::A1_A3_UNRESOLVABLE) {
+            out.push("A1/A3'-unresolvable");
+        }
+        if self.contains(Self::A2_PLATFORM) {
+            out.push("A2'-platform");
+        }
+        if self.contains(Self::R1_TRANSITIVE_LEX) {
+            out.push("R1-transitive-lex");
+        }
+        if self.contains(Self::A4_GUARD_REENTRY) {
+            out.push("A4-guard-reentry");
+        }
+        if self.contains(Self::R2_HEAD_NEUTRAL_MACRO) {
+            out.push("R2-head-neutral-macro");
+        }
+        if self.contains(Self::A3_FEATURE_TEST_OPERAND) {
+            out.push("A3'-feature-test-operand");
+        }
+        if self.contains(Self::R1_PAIRED_CHAINS) {
+            out.push("R1-paired-chains");
+        }
+        if self.contains(Self::A5_EXTERNAL_DEFS_NEUTRAL) {
+            out.push("A5-external-defs-neutral");
+        }
+        out
+    }
+}
+
+/// Caller opt-in options for step-7 placement certification
+/// (spec/ast.md §4.3.1, WP-5274).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PlacementOptions {
+    /// **A5 (`A5-external-defs-neutral`, OFF by default):** when `true`,
+    /// external (`-D` / platform) definitions of macros tested for definedness
+    /// are assumed head-neutral so long as every read in-TU `#define` of that
+    /// macro is itself head-neutral. Every certified answer that relies on this
+    /// assumption carries [`PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`].
+    pub a5_external_defs_neutral: bool,
+}
+
+/// A certified paste position together with the step-7 skipped-include
+/// certification assumptions relied upon (spec/ast.md §4.3.1, WP-5271).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacementEvidence {
+    /// The certified opening and adjacent members.
+    pub placement: Placement,
+    /// Step-7 skipped-include and guard-reentry assumptions relied upon.
+    pub assumptions: PlacementAssumptions,
 }
 
 /// Why a file offset cannot be certified as a place for a paste.
@@ -45,6 +171,30 @@ pub enum PlacementReason {
     OpeningSpansFiles,
     /// The source gap has tokens the extent index does not account for.
     UnknownText,
+    /// A conditional chain enclosing or preceding the position has an arm that
+    /// changes (or cannot be proved to preserve) the enclosing namespace or
+    /// linkage-specification scope (WP-5217).
+    ConditionalArmChangesScope {
+        /// The `#if` / `#ifdef` / `#ifndef` opener of the offending chain.
+        chain: CondIx,
+        /// The offending arm directive within `chain`.
+        arm: CondIx,
+    },
+    /// The requested `outer` declaration is neither the translation unit nor a
+    /// namespace opening whose declaration head (keywords, name, and `{`) lies
+    /// as physical file locations in this file instance and whose body encloses
+    /// the position (WP-5224).
+    OuterNotEnclosing,
+    /// A file on the position's includer path has another potential `#include`
+    /// site and entry uniqueness cannot be guaranteed across configurations
+    /// (WP-5217, Rule E).
+    ConditionalEntry {
+        /// The file whose entry site is not proved unique.
+        file: FileId,
+    },
+    /// A translation-unit-scope system header entered before or containing the
+    /// position transitively includes a non-system file (WP-5217).
+    SystemIncludesUserText,
     /// The run has no usable preprocessing record.
     NoRecord,
 }
@@ -63,7 +213,117 @@ pub fn placement_admissible(
     file: FileId,
     offset: u32,
 ) -> Result<Placement, PlacementReason> {
-    placement_admissible_with_base(ast, sm, pp, file, offset).map(|(p, _)| p)
+    placement_admissible_in(ast, sm, pp, file, offset, ast.tu)
+}
+
+/// Like [`placement_admissible`], certifying a cut relative to `outer`
+/// (spec/ast.md §4.3.1, WP-5224): when `outer` is a namespace opening, step 7
+/// floors R1–R3 at the start of R4's gap before `outer`'s declaration (the end
+/// of its previous lexical sibling, else its parent opening's `{`, else the
+/// file start), checks R4 (`H1`–`H4`) from `outer` inwards to the position,
+/// and omits the includer-chain, Rule E, and PCH/`-include`-prefix walks above
+/// `outer`'s file.
+///
+/// `outer` is either the translation unit (`ast.tu`, behaving identically to
+/// [`placement_admissible`]) or a namespace opening (`DeclKind::Namespace`,
+/// including `inline namespace` and nested `namespace a::b {`) whose
+/// declaration head (keywords, name, and `{`) lies as physical file locations
+/// in the live instance of `file` and whose body encloses `(file, offset)`.
+/// Any other `outer` returns [`PlacementReason::OuterNotEnclosing`].
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_in(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+) -> Result<Placement, PlacementReason> {
+    placement_admissible_in_with_evidence_and_base(
+        ast,
+        sm,
+        pp,
+        file,
+        offset,
+        outer,
+        PlacementOptions::default(),
+    )
+    .map(|(ev, _)| ev.placement)
+}
+
+/// Like [`placement_admissible`], also returning the step-7 certification
+/// assumptions relied upon (spec/ast.md §4.3.1, WP-5271, WP-5274).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_with_evidence(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<PlacementEvidence, PlacementReason> {
+    placement_admissible_in_with_evidence(ast, sm, pp, file, offset, ast.tu)
+}
+
+/// Like [`placement_admissible_in`], also returning the step-7 certification
+/// assumptions relied upon (spec/ast.md §4.3.1, WP-5271, WP-5274).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_in_with_evidence(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+) -> Result<PlacementEvidence, PlacementReason> {
+    placement_admissible_in_with_options(
+        ast,
+        sm,
+        pp,
+        file,
+        offset,
+        outer,
+        PlacementOptions::default(),
+    )
+}
+
+/// Like [`placement_admissible_with_evidence`], accepting caller opt-in
+/// [`PlacementOptions`] (spec/ast.md §4.3.1, WP-5274).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_with_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    options: PlacementOptions,
+) -> Result<PlacementEvidence, PlacementReason> {
+    placement_admissible_in_with_options(ast, sm, pp, file, offset, ast.tu, options)
+}
+
+/// Like [`placement_admissible_in_with_evidence`], accepting caller opt-in
+/// [`PlacementOptions`] (spec/ast.md §4.3.1, WP-5274).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_in_with_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+    options: PlacementOptions,
+) -> Result<PlacementEvidence, PlacementReason> {
+    placement_admissible_in_with_evidence_and_base(ast, sm, pp, file, offset, outer, options)
+        .map(|(ev, _)| ev)
 }
 
 /// Like [`placement_admissible`], also returning the base `Loc` of the unique
@@ -75,6 +335,58 @@ pub(crate) fn placement_admissible_with_base(
     file: FileId,
     offset: u32,
 ) -> Result<(Placement, Loc), PlacementReason> {
+    placement_admissible_in_with_evidence_and_base(
+        ast,
+        sm,
+        pp,
+        file,
+        offset,
+        ast.tu,
+        PlacementOptions::default(),
+    )
+    .map(|(ev, base)| (ev.placement, base))
+}
+
+fn placement_admissible_in_with_evidence_and_base(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+    options: PlacementOptions,
+) -> Result<(PlacementEvidence, Loc), PlacementReason> {
+    let (placement, base, at, gap_lo) = placement_admissible_lexical(ast, sm, pp, file, offset)?;
+    let outer_first = outer_first_decl(ast, sm, base, at, placement.opening, outer)?;
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    let assumptions = config_scope::check_config_scope_with_exemptions(
+        ast,
+        sm,
+        pp,
+        index,
+        placement.opening,
+        gap_lo,
+        base,
+        at,
+        outer_first,
+        &[],
+        options,
+    )
+    .map_err(|(reason, _)| reason)?;
+    Ok((PlacementEvidence { placement, assumptions }, base))
+}
+
+/// Steps 1–6 of [`placement_admissible`] (everything preceding step 7
+/// configuration-scope verification), returning `(placement, base, at, gap_lo)`.
+pub(crate) fn placement_admissible_lexical(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<(Placement, Loc, Loc, Loc), PlacementReason> {
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
@@ -141,7 +453,122 @@ pub(crate) fn placement_admissible_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    Ok((Placement { opening, prev, next }, base))
+    Ok((Placement { opening, prev, next }, base, at, gap.lo))
+}
+
+/// Step 7 of [`placement_admissible`], allowing callers (such as in-place split
+/// cut validation) to pass `(opener_loc, opener_name, closer_name)` tuples for
+/// paired macro openers proved by `validate_reopen_chain`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_placement_config_scope_exempt(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    opening: DeclId,
+    gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    exempt_pairs: &[(Loc, &str, &str)],
+) -> Result<(), PlacementReason> {
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    config_scope::check_config_scope_with_exemptions(
+        ast,
+        sm,
+        pp,
+        index,
+        opening,
+        gap_lo,
+        base,
+        at,
+        None,
+        exempt_pairs,
+        PlacementOptions::default(),
+    )
+    .map(|_| ())
+    .map_err(|(reason, _)| reason)
+}
+
+/// Validates `outer` and returns the `DeclId` of its outermost shared
+/// namespace declaration (spec/ast.md §4.3.1, WP-5224):
+/// - `None` when `outer == ast.tu` (identical to [`placement_admissible`]).
+/// - `Some(first_decl)` when `outer` is a namespace opening enclosing `opening`
+///   whose shared declaration head (keywords, component names, and `{`) lies as
+///   physical file locations in the live instance `base` strictly before `at`.
+fn outer_first_decl(
+    ast: &Ast,
+    sm: &SourceManager,
+    base: Loc,
+    at: Loc,
+    opening: DeclId,
+    outer: DeclId,
+) -> Result<Option<DeclId>, PlacementReason> {
+    if outer == ast.tu {
+        return Ok(None);
+    }
+    let Some(def) = ast.namespace_def(outer) else {
+        return Err(PlacementReason::OuterNotEnclosing);
+    };
+    if ast.decls.get(outer).kind() != DeclKind::Namespace
+        || !is_enclosing_opening(ast, opening, outer)
+    {
+        return Err(PlacementReason::OuterNotEnclosing);
+    }
+    let Some(first_def) = ast.namespace_def(def.first_decl) else {
+        return Err(PlacementReason::OuterNotEnclosing);
+    };
+    let head_start = first_def.inline_kw.unwrap_or(first_def.namespace_kw);
+    let in_base = |loc: Loc| loc.is_file() && sm.entry_bounds(loc).is_some_and(|(b, _)| b == base);
+    if !in_base(head_start)
+        || !in_base(def.namespace_kw)
+        || !in_base(def.lbrace)
+        || head_start > def.namespace_kw
+        || def.namespace_kw >= def.lbrace
+        || def.lbrace >= at
+    {
+        return Err(PlacementReason::OuterNotEnclosing);
+    }
+    // Validate every component of the shared nested-namespace-definition head
+    // (for single openings this visits only `outer`).
+    let mut comp = outer;
+    loop {
+        let Some(cdef) = ast.namespace_def(comp) else {
+            return Err(PlacementReason::OuterNotEnclosing);
+        };
+        if let Some(kw) = cdef.inline_kw
+            && (!in_base(kw) || kw < head_start || kw >= def.lbrace)
+        {
+            return Err(PlacementReason::OuterNotEnclosing);
+        }
+        if let Some(name) = cdef.name
+            && (!in_base(name.lo)
+                || !name.hi.is_file()
+                || name.lo <= cdef.namespace_kw
+                || name.hi < name.lo
+                || name.hi > def.lbrace)
+        {
+            return Err(PlacementReason::OuterNotEnclosing);
+        }
+        if comp == def.first_decl {
+            break;
+        }
+        comp = cdef.parent;
+    }
+    Ok(Some(def.first_decl))
+}
+
+fn is_enclosing_opening(ast: &Ast, mut cur: DeclId, outer: DeclId) -> bool {
+    while cur != ast.tu {
+        if cur == outer {
+            return true;
+        }
+        let Some(parent) = ast.decls.lexical_ctx(cur).filter(|&p| p != cur) else {
+            return false;
+        };
+        cur = parent;
+    }
+    false
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
@@ -165,6 +592,90 @@ impl crate::front_end::FrontEnd<'_, '_> {
     ) -> Result<Placement, PlacementReason> {
         let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
         placement_admissible(self.ast, self.sm, pp, file, offset)
+    }
+
+    /// Like [`Self::placement_admissible`], certifying a cut relative to
+    /// `outer` by flooring step 7 at the start of R4's gap before `outer`'s
+    /// declaration (WP-5224). See [`placement_admissible_in`].
+    ///
+    /// # Errors
+    /// A refused position, [`PlacementReason::OuterNotEnclosing`], or
+    /// [`PlacementReason::NoRecord`] when the front-end run did not request
+    /// the preprocessing record.
+    pub fn placement_admissible_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> Result<Placement, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_in(self.ast, self.sm, pp, file, offset, outer)
+    }
+
+    /// Like [`Self::placement_admissible`], also returning the step-7
+    /// skipped-include certification assumptions relied upon (WP-5271).
+    ///
+    /// # Errors
+    /// A refused position, or [`PlacementReason::NoRecord`] when the
+    /// front-end run did not request the preprocessing record.
+    pub fn placement_admissible_with_evidence(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_with_evidence(self.ast, self.sm, pp, file, offset)
+    }
+
+    /// Like [`Self::placement_admissible_in`], also returning the step-7
+    /// certification assumptions relied upon (WP-5271, WP-5274).
+    ///
+    /// # Errors
+    /// A refused position, [`PlacementReason::OuterNotEnclosing`], or
+    /// [`PlacementReason::NoRecord`] when the front-end run did not request
+    /// the preprocessing record.
+    pub fn placement_admissible_in_with_evidence(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_in_with_evidence(self.ast, self.sm, pp, file, offset, outer)
+    }
+
+    /// Like [`Self::placement_admissible_with_evidence`], accepting caller
+    /// opt-in [`PlacementOptions`] (WP-5274).
+    ///
+    /// # Errors
+    /// A refused position, or [`PlacementReason::NoRecord`] when the
+    /// front-end run did not request the preprocessing record.
+    pub fn placement_admissible_with_options(
+        &self,
+        file: FileId,
+        offset: u32,
+        options: PlacementOptions,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_with_options(self.ast, self.sm, pp, file, offset, options)
+    }
+
+    /// Like [`Self::placement_admissible_in_with_evidence`], accepting caller
+    /// opt-in [`PlacementOptions`] (WP-5274).
+    ///
+    /// # Errors
+    /// A refused position, [`PlacementReason::OuterNotEnclosing`], or
+    /// [`PlacementReason::NoRecord`] when the front-end run did not request
+    /// the preprocessing record.
+    pub fn placement_admissible_in_with_options(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+        options: PlacementOptions,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_in_with_options(self.ast, self.sm, pp, file, offset, outer, options)
     }
 }
 

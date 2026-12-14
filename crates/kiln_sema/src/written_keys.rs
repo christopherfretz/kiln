@@ -1633,9 +1633,9 @@ pub(crate) struct KeyScopes {
     /// Active on-demand `constexpr` function body instantiations triggered by
     /// constant evaluation (`oven_bridge.rs`, WP-4996).
     pub(crate) constexpr_eval_instantiations: u32,
-    /// Building an alias root for tooling. Nested aliases can read their
-    /// ordinary cache entries but skip writes without lookup records.
-    pub(crate) replaying_alias_root: bool,
+    /// Declaration count before an alias root replay for tooling. A new
+    /// closure belongs only to this replay; ordinary cache fills still count.
+    pub(crate) replaying_alias_root: Option<u32>,
     /// Active verifier-only shadow re-substitutions of cached dependent alias
     /// expansions (`templ/class.rs`, WP-4815): nested scopes running only for
     /// verification must not commit new keys or bump parse-local census
@@ -1908,7 +1908,7 @@ impl KeyScopes {
             && self.trait_init_outer.visited.is_empty()
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
-            && !self.replaying_alias_root
+            && self.replaying_alias_root.is_none()
     }
 
     /// The scopes below this index are silenced by a suspension.
@@ -2387,6 +2387,8 @@ impl Sema<'_, '_> {
     pub fn set_verify_written_refs(&mut self, verify: bool) {
         self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
         self.key_scopes.unbound_holders = verify.then(Vec::new);
+        self.written_memos.selection_satisfactions = verify.then(FxHashMap::default);
+        self.ast.written_refs.enable_arg_list_verify(verify);
     }
 
     /// Records `(inst -> (pattern, written_spec_key()))` for the written-refs
@@ -17126,7 +17128,7 @@ impl Sema<'_, '_> {
     fn inst_caller_floor_below(&self, limit: usize) -> Option<usize> {
         if !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.image_builds != 0
-            || self.key_scopes.replaying_alias_root
+            || self.key_scopes.replaying_alias_root.is_some()
             || self.key_scopes.shadow_alias_replays != 0
         {
             return None;
@@ -17156,7 +17158,7 @@ impl Sema<'_, '_> {
         };
         if !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.image_builds != 0
-            || self.key_scopes.replaying_alias_root
+            || self.key_scopes.replaying_alias_root.is_some()
             || self.key_scopes.shadow_alias_replays != 0
         {
             return None;
@@ -17206,7 +17208,7 @@ impl Sema<'_, '_> {
         if !self.is_nested_key_scope(caller)
             || !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.image_builds != 0
-            || self.key_scopes.replaying_alias_root
+            || self.key_scopes.replaying_alias_root.is_some()
             || self.key_scopes.shadow_alias_replays != 0
         {
             return None;
@@ -18840,7 +18842,7 @@ impl Sema<'_, '_> {
     /// instantiation, satisfaction check, or nested partial-specialization
     /// deduction outside a non-recording replay still does real work.
     pub(crate) fn in_written_resolution_trial(&self) -> bool {
-        self.key_scopes.replaying_alias_root
+        self.key_scopes.replaying_alias_root.is_some()
             || !self.records_written_refs()
             || self.key_scopes.suspend.last().is_some_and(|&(below, depth, _)| {
                 self.inst.stack.frames.get(depth..).is_some_and(|fs| {
@@ -20735,6 +20737,90 @@ mod tests {
         });
     }
 
+    #[test]
+    fn quiet_class_completion_counts_only_with_keys() {
+        use kiln_ast::decl::DeclKind;
+        use kiln_ast::names::DeclName;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::{DeclHead, QualType};
+
+        for keys in [false, true] {
+            with_sema(|s| {
+                s.ast.written_refs.set_keys_on(keys);
+                let pattern = test_class(s, &[], &[]);
+                let head = DeclHead::new(s.ast.tu, DeclName::EMPTY, Loc::INVALID);
+                let param = s.ast.builder().template_type_parm(head, 0, 0, false, false);
+                let params = s.ast.builder().template_param_list(
+                    Loc::INVALID,
+                    Loc::INVALID,
+                    Loc::INVALID,
+                    0,
+                    &[param],
+                    None,
+                );
+                let template =
+                    s.ast.builder().template_decl(DeclKind::ClassTemplate, pattern, params, None);
+                let class = s
+                    .get_class_spec(template, &[TemplateArg::ty(QualType::INT)], &[], Loc::INVALID)
+                    .expect("class specialization");
+                assert!(s.ast.definition_unaudited(class).is_none());
+
+                let quiet = s.ast.written_refs.enter_quiet();
+                for kind in [
+                    FrameKind::ConstraintSubstitution,
+                    FrameKind::DefaultTemplateArg,
+                    FrameKind::ExplicitArgSubstitution,
+                    FrameKind::DeducedArgSubstitution,
+                ] {
+                    assert!(s.push_inst_frame(kind, class, class, Loc::INVALID));
+                }
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), 0);
+                assert!(s.instantiate_class(class, Loc::INVALID, true));
+                assert!(s.ast.definition_unaudited(class).is_some());
+                for _ in 0..4 {
+                    s.pop_inst_frame();
+                }
+                s.ast.written_refs.leave_quiet(quiet);
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+
+                assert!(s.instantiate_class(class, Loc::INVALID, true));
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+            });
+        }
+    }
+
+    #[test]
+    fn quiet_function_signature_counts_only_on_first_substitution() {
+        use crate::templ::args::ConvertedArgs;
+        use kiln_ast::QualType;
+        use kiln_ast::types::{ExcSpec, FuncInfo, TemplateArg};
+
+        for keys in [false, true] {
+            with_sema(|s| {
+                s.ast.written_refs.set_keys_on(keys);
+                let template = dummy_fn_template(s, 1);
+                let pattern = s.pattern_of(template).expect("function pattern");
+                let ty = s.ast.types.function(QualType::INT, &[], FuncInfo::new(), ExcSpec::None);
+                s.ast.decls.set_ty(pattern, ty);
+                let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
+                let args = ConvertedArgs { sugared: args, canonical: args, by_address: false };
+
+                let quiet = s.ast.written_refs.enter_quiet();
+                // A replay that first calls an existing function template
+                // can populate a real cache entry.
+                s.key_scopes.replaying_alias_root = Some(s.decl_count());
+                let spec = s
+                    .get_function_spec_signature(template, args, Loc::INVALID)
+                    .expect("function specialization");
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+                assert_eq!(s.get_function_spec_signature(template, args, Loc::INVALID), Ok(spec));
+                s.key_scopes.replaying_alias_root = None;
+                s.ast.written_refs.leave_quiet(quiet);
+                assert_eq!(s.ast.written_refs.suspended_instantiations(), u32::from(keys));
+            });
+        }
+    }
+
     /// §18.14.3: the owning frame routes rows to its scope; a real
     /// instantiation frame inside it does not; closing unlinks the frame.
     /// Keys off, nothing opens.
@@ -21060,7 +21146,7 @@ mod tests {
             let pattern_nodes = s.ast.written_refs.set_pattern_nodes(false);
             let was_on = s.ast.written_refs.is_on();
             s.ast.written_refs.set_on(false);
-            s.key_scopes.replaying_alias_root = true;
+            s.key_scopes.replaying_alias_root = Some(s.decl_count());
             assert!(s.push_inst_frame(FrameKind::AliasTemplate, t, t, Loc::INVALID));
 
             assert!(s.in_written_resolution_trial());
@@ -21071,7 +21157,7 @@ mod tests {
             assert!(!s.finish_still_dependent_carry(e, replay_mark));
 
             s.pop_inst_frame();
-            s.key_scopes.replaying_alias_root = false;
+            s.key_scopes.replaying_alias_root = None;
             s.ast.written_refs.set_on(was_on);
             s.ast.written_refs.set_pattern_nodes(pattern_nodes);
             s.key_scope_resume();
