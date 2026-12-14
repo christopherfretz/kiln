@@ -41111,6 +41111,11 @@ static_assert(a8::value == ({yes} ? 44 : 300) && static_cast<int>(a8To::value) =
 static_assert(a8From::value == 0 && c8From::value == 0);
 static_assert(!c2::value && __is_same(c12, int) && !c16::value && c17::value == sizeof(int));
 static_assert(c8::value == 300 && static_cast<int>(c8To::value) == 300);
+static_assert(p1::value == {yes} && p1u::value == ({yes} ? sizeof(char) : sizeof(int)));
+static_assert(!cp1::value && cp1u::value == sizeof(int));
+static_assert(qconvertible::value && q4::value && qfixed::value);
+static_assert(qranked::value == {yes} && qpromoted::value && qnarrow::value == {yes});
+static_assert(!cqranked::value && cqpromoted::value && cqnarrow::value);
 "
             );
             let (tu, _, dump) =
@@ -41138,6 +41143,11 @@ static_assert(c8::value == 300 && static_cast<int>(c8To::value) == 300);
                 ("alias:A8<E9>", 1),
                 ("alias:A8To<E9>", 1),
                 ("alias:A8From<E10>", 1),
+                ("alias:P1<E9>", 1),
+                ("alias:P1u<E9>", 1),
+                ("alias:QRanked<E9>", 1),
+                ("alias:QPromoted<E9>", 1),
+                ("alias:QNarrow<E9>", 1),
             ] {
                 assert_eq!(
                     accounts.get(label),
@@ -41153,6 +41163,14 @@ static_assert(c8::value == 300 && static_cast<int>(c8To::value) == 300);
                 "alias:A8<CE9>",
                 "alias:A8To<CE9>",
                 "alias:A8From<CE10>",
+                "alias:P1<CE9>",
+                "alias:P1u<CE9>",
+                "alias:Q2<E9>",
+                "alias:Q4<E9>",
+                "alias:QFixed<E9>",
+                "alias:QRanked<CE9>",
+                "alias:QPromoted<CE9>",
+                "alias:QNarrow<CleanChar>",
             ] {
                 assert_eq!(
                     accounts.get(label),

@@ -9,7 +9,7 @@ use super::{
     Rewrite, SetKind,
 };
 use crate::Sema;
-use crate::conv::{IcsCompare, compare_standard_conversions};
+use crate::conv::IcsCompare;
 
 impl Sema<'_, '_> {
     /// Whether `f` is a defaulted move constructor or move assignment
@@ -234,7 +234,7 @@ impl Sema<'_, '_> {
 
     /// [over.match.best]: whether viable candidate `c1` is better than
     /// `c2` (C++26 order, spec/sema-overload.md §4.1).
-    pub(crate) fn better(&self, set: &OverloadCandidateSet, c1: u32, c2: u32) -> bool {
+    pub(crate) fn better(&mut self, set: &OverloadCandidateSet, c1: u32, c2: u32) -> bool {
         let (a, b) = (set.ics_of(c1), set.ics_of(c2));
         let (x, y) = (set.cand(c1), set.cand(c2));
         let mut has_better = false;
@@ -282,7 +282,7 @@ impl Sema<'_, '_> {
         // /2.2: in a user-defined conversion, the better second standard
         // conversion.
         if let (Some(f1), Some(f2)) = (&x.final_conv, &y.final_conv) {
-            match compare_standard_conversions(self, f1, f2) {
+            match self.compare_observed_scs(f1, f2) {
                 IcsCompare::Better => return true,
                 IcsCompare::Worse => return false,
                 IcsCompare::Indistinguishable => {}
@@ -521,7 +521,7 @@ impl Sema<'_, '_> {
     /// [over.match.best]/2-3: the best viable function of `set` (clang
     /// `BestViableFunction`'s two passes); marks the candidates of an
     /// ambiguity.
-    pub(crate) fn best_viable(&self, set: &mut OverloadCandidateSet) -> OvlOutcome {
+    pub(crate) fn best_viable(&mut self, set: &mut OverloadCandidateSet) -> OvlOutcome {
         Self::dm_check_selection(set);
         let r = self.best_viable_of(set);
         #[cfg(feature = "op-stats")]
@@ -543,7 +543,7 @@ impl Sema<'_, '_> {
         r
     }
 
-    fn best_viable_of(&self, set: &mut OverloadCandidateSet) -> OvlOutcome {
+    fn best_viable_of(&mut self, set: &mut OverloadCandidateSet) -> OvlOutcome {
         let mut best: Option<u32> = None;
         for c in set.viable() {
             best = match best {

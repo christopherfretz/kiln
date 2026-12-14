@@ -763,7 +763,7 @@ const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
 
 /// The producer accounted for enum representation reads in stored keys (WP-5111).
 const ENUM_FACT_EVIDENCE: &str = "written-reference enum fact evidence";
-const ENUM_FACT_EVIDENCE_POLICY: &str = "1";
+const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
@@ -2525,6 +2525,12 @@ mod tests {
         let std = crate::toolchain::LangStd::parse("c++20").unwrap();
         let mut current = id(BASE);
         assert_eq!(cxx_policy_difference(&current, std), None);
+        let (_, value) = current.iter_mut().find(|(name, _)| name == ENUM_FACT_EVIDENCE).unwrap();
+        *value = "1".into();
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
+        );
         current.retain(|(name, _)| name != ENUM_FACT_EVIDENCE);
         assert_eq!(
             cxx_policy_difference(&current, std),
