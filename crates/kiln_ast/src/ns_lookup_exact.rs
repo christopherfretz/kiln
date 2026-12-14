@@ -1,6 +1,6 @@
 //! Namespace spelling and lookup at the point of a written reference.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell, RefMut};
 use std::collections::{HashMap, HashSet};
 
 use kiln_source::symbol::Symbol;
@@ -182,6 +182,7 @@ pub(super) struct ExactPositions<'a> {
     module_visibility: ModuleVisibility,
     source_index: OnceCell<SourceIndex>,
     namespace_openings: RefCell<HashMap<DeclId, Option<NamespaceOpenings>>>,
+    last_source_order: RefCell<SiteSourceOrder>,
     verified_written: RefCell<HashMap<(DeclId, Option<NsRef>), bool>>,
     verifying_written: RefCell<HashSet<(DeclId, Option<NsRef>)>>,
 }
@@ -194,6 +195,26 @@ impl ExactPositions<'_> {
     fn source_index(&self, ast: &Ast) -> &SourceIndex {
         self.source_index.get_or_init(|| SourceIndex::build(ast))
     }
+
+    fn source_order_at(&self, at: Loc) -> RefMut<'_, SiteSourceOrder> {
+        let mut order = self.last_source_order.borrow_mut();
+        if order.at != at {
+            order.at = at;
+            order.position = ExactTuPosition::new(self.sm, at);
+            order.before.clear();
+        }
+        order
+    }
+}
+
+/// Source comparisons shared by the reads at the current exact site.
+/// Only comparisons with known declaration source are cached, so an
+/// unavailable source location still produces a refusal on every read.
+#[derive(Default)]
+struct SiteSourceOrder {
+    at: Loc,
+    position: Option<ExactTuPosition>,
+    before: HashMap<DeclId, bool>,
 }
 
 #[cfg(test)]
@@ -208,6 +229,7 @@ impl<'a> ExactPositions<'a> {
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
             namespace_openings: RefCell::new(HashMap::new()),
+            last_source_order: RefCell::default(),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
         }
@@ -445,6 +467,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
             namespace_openings: RefCell::new(HashMap::new()),
+            last_source_order: RefCell::default(),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
         });
@@ -3348,6 +3371,10 @@ impl View<'_, '_> {
 
     fn before_site(&self, d: DeclId, at: Loc) -> bool {
         let Some(exact) = self.exact.as_ref() else { return false };
+        let mut order = exact.source_order_at(at);
+        if let Some(&before) = order.before.get(&d) {
+            return before;
+        }
         let ast = self.ast;
         let written = self.using_of(d).unwrap_or(d);
         let row = ast.decls.get(written);
@@ -3375,7 +3402,12 @@ impl View<'_, '_> {
             self.refuse(NsViewError::Unanswerable(d));
             return false;
         }
-        (at_end && loc == exact.sm.expansion_loc(at)) || is_before_in_tu(exact.sm, loc, at)
+        let before = (at_end && loc == exact.sm.expansion_loc(at))
+            || order.position.as_ref().is_some_and(|at| {
+                ExactTuPosition::new(exact.sm, loc).is_some_and(|position| position < *at)
+            });
+        order.before.insert(d, before);
+        before
     }
 
     fn known_site_source(&self, exact: &ExactPositions<'_>, d: DeclId, loc: Loc) -> bool {
@@ -3390,6 +3422,7 @@ impl View<'_, '_> {
     /// refusal depends on whether it encounters an earlier eligible opening
     /// first. With active module visibility the two callers may also
     /// consider different sets of reopenings.
+    #[expect(clippy::option_option, reason = "distinguish a missing index from no earlier opening")]
     pub(super) fn namespace_opening_before(
         &self,
         d: DeclId,
@@ -3408,8 +3441,9 @@ impl View<'_, '_> {
         let mut cache = exact.namespace_openings.borrow_mut();
         let openings =
             cache.entry(d).or_insert_with(|| self.index_namespace_openings(exact, d)).as_ref()?;
-        let found = ExactTuPosition::new(exact.sm, site.at).and_then(|at| {
-            let end = openings.0.partition_point(|(position, _)| *position < at);
+        let order = exact.source_order_at(site.at);
+        let found = order.position.as_ref().and_then(|at| {
+            let end = openings.0.partition_point(|(position, _)| position < at);
             end.checked_sub(1).map(|last| openings.0[last].1)
         });
         Some(found)
