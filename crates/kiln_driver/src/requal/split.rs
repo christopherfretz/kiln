@@ -1430,12 +1430,7 @@ fn validate_renamed_root_header(
     let refuse =
         |at, decl, reason| SplitSegmentRefusal::new(seg_idx, Some(root.decl), at, decl, reason);
     let name = root.name.ok_or_else(|| refuse(None, None, R::UnsupportedForm))?;
-    // Rule H (WP-5176) certifies a macro-delivered header of a top-level root
-    // only. A root below the top level (WP-5164) whose header comes from a
-    // macro falls through to `lex_written_name`, which refuses it.
-    if (name.lo.is_macro() || name.hi.is_macro())
-        && skip_cxx_linkage(session.ast, root.parent) == session.ast.tu
-    {
+    if name.lo.is_macro() || name.hi.is_macro() {
         return headers.certify_name(session, name).map_err(|failure| {
             let boundary = failure.at.or_else(|| Some(session.sm.expansion_loc(name.lo)));
             refuse(boundary, failure.opening, failure.reason)
