@@ -476,7 +476,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `LookupLog` so PCH snapshot restore re-checks skipped-group probes
 /// (`stat`-only) even in producer-searched directories and on the same
 /// search list.
-pub(crate) const FORMAT_VERSION: u32 = 330;
+/// Version 331 (WP-5249) gives written-reference entries an ADL reach
+/// in the keys-enabled pattern metadata.
+pub(crate) const FORMAT_VERSION: u32 = 331;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
