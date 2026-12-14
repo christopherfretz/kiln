@@ -7,10 +7,13 @@
 //! chain a tooling client walks to rename through using-declarations.
 //! Each test parses a TU, drops sema, and reads the `Ast` alone.
 
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::diag_names::DiagNames;
+use kiln_ast::lookup::LookupKind;
+use kiln_ast::names::DeclName;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_file};
@@ -113,14 +116,9 @@ fn report(ast: &Ast) -> Vec<String> {
 /// The chain a client walks from shadow `s`: each link's owner, first
 /// link first, until a shadow whose lookup found its target directly.
 fn chain(ast: &Ast, s: DeclId) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut at = ast.shadow_named(s);
-    while let Some(n) = at {
-        out.push(owner(ast, n));
-        at = ast.shadow_named(n);
-        assert!(out.len() < 16, "a chain of shadows ends");
-    }
-    out
+    let (terminal, steps) = ast.using_terminal(s);
+    assert_eq!(ast.first(terminal), ast.first(ast.strip_shadow(s)));
+    steps.into_iter().map(|step| owner(ast, step)).collect()
 }
 
 /// The shadows (of any kind) declared directly in context `c`.
@@ -229,6 +227,56 @@ fn overload_set_one_record_per_shadow() {
     // Zero cost for the rest: only the shadows that found a shadow have a
     // row (acme2's, the global one, both's four).
     assert_eq!(ast.decls.cold.shadow_named.len(), 6);
+}
+
+#[test]
+fn namespace_using_terminal_can_be_its_own_function() {
+    let ast = parse(include_str!(
+        "../../../tests/conformance/namespace.udecl/using-shadow-round-trip.cpp"
+    ));
+    let scope = decl(&ast, "llvm::support::endian", DeclKind::Namespace);
+    let using = decl(&ast, "llvm::support::endian::byte_swap", DeclKind::Using);
+    let llvm = decl(&ast, "llvm::support::endian::byte_swap", DeclKind::FunctionTemplate);
+    let mason = decl(&ast, "mason::support::endian::byte_swap", DeclKind::FunctionTemplate);
+    let source_using = decl(&ast, "mason::support::endian::byte_swap", DeclKind::Using);
+    let source_shadow = ast.using_shadows(source_using).next().unwrap();
+
+    let shadows: Vec<_> = ast.using_shadows(using).collect();
+    assert_eq!(shadows.len(), 2);
+    let returned = shadows.iter().copied().find(|&s| ast.strip_shadow(s) == llvm).unwrap();
+    let added = shadows.iter().copied().find(|&s| ast.strip_shadow(s) == mason).unwrap();
+    assert_eq!(ast.using_terminal(returned), (llvm, vec![source_shadow]));
+    assert_eq!(ast.using_terminal(source_shadow), (llvm, vec![]));
+    assert_eq!(ast.using_terminal(added), (mason, vec![]));
+
+    let name = DeclName::ident(ast.symbols().intern("byte_swap"));
+    let lookup = ast.lookup_ns_qualified(scope, name, LookupKind::Ordinary);
+    assert!(lookup.is_found(), "{lookup:?}");
+    let mut found: Vec<_> = lookup.entries().iter().map(|entry| entry.decl).collect();
+    found.sort_unstable_by_key(|d| d.index());
+    assert_eq!(found, [llvm, mason]);
+}
+
+#[test]
+fn using_terminal_visits_long_chains_and_stops_at_a_cycle() {
+    let mut source = String::from("namespace base { void f(); } namespace n0 { using base::f; }");
+    for i in 1..=384 {
+        write!(source, "namespace n{i} {{ using n{}::f; }}", i - 1).unwrap();
+    }
+    let mut ast = parse(&source);
+    let terminal = decl(&ast, "base::f", DeclKind::Function);
+    let mut shadows: Vec<_> =
+        ast.decls.ids().filter(|&s| ast.decls.get(s).kind() == DeclKind::UsingShadow).collect();
+    shadows.reverse();
+    let (&start, steps) = shadows.split_first().unwrap();
+    assert_eq!(steps.len(), 384);
+    assert_eq!(ast.using_terminal(terminal), (terminal, vec![]));
+    assert_eq!(ast.using_terminal(start), (terminal, steps.to_vec()));
+
+    let first_shadow = *steps.last().unwrap();
+    let repeated = steps[steps.len() / 2];
+    ast.decls.set_shadow_named(first_shadow, repeated).unwrap();
+    assert_eq!(ast.using_terminal(start), (terminal, steps.to_vec()));
 }
 
 /// A function-local using-declaration ([namespace.udecl]/2, block scope)

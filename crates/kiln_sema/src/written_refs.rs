@@ -2429,6 +2429,105 @@ impl Sema<'_, '_> {
             }
         }
 
+        // Deduction-input provenance invariants (§18.14.12, WP-5232).
+        for (did, d) in wr.subst_deduction_inputs() {
+            let at = sm.spelling_loc(self.ast.decls.get(d.template).loc());
+            if !wr.is_selection_place_live(d.place) {
+                emit_err(
+                    at,
+                    format!(
+                        "deduction-input {} links to dead or out-of-range selection place {:?}",
+                        did.index(),
+                        d.place
+                    ),
+                );
+            }
+            if !wr.subst_deduction_inputs_at(d.place).contains(&did) {
+                emit_err(
+                    at,
+                    format!(
+                        "deduction-input {} missing from place index {:?}",
+                        did.index(),
+                        d.place
+                    ),
+                );
+            }
+            if let Some(k) = d.key {
+                if k.index() >= wr.subst_key_len() {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} references out-of-range key {}",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                } else if !wr.subst_deduction_inputs_for_key(k).contains(&did) {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} missing from key index {}",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                }
+                if d.place == kiln_ast::written_refs::SelectionPlace::Subst(k) {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} has self-link to Subst({})",
+                            did.index(),
+                            k.index()
+                        ),
+                    );
+                }
+            }
+            for (pi, p) in wr.subst_deduction_input_params(d).iter().enumerate() {
+                let ops = wr.subst_deduction_param_operands(p);
+                if p.kind == kiln_ast::written_refs::DeductionParamKind::Deduced && ops.is_empty() {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} param {} is Deduced with no operands",
+                            did.index(),
+                            pi
+                        ),
+                    );
+                }
+                if d.complete
+                    && !matches!(
+                        p.kind,
+                        kiln_ast::written_refs::DeductionParamKind::Deduced
+                            | kiln_ast::written_refs::DeductionParamKind::Explicit
+                    )
+                {
+                    emit_err(
+                        at,
+                        format!(
+                            "deduction-input {} is marked complete but param {} has kind {:?}",
+                            did.index(),
+                            pi,
+                            p.kind
+                        ),
+                    );
+                }
+                for &e in ops {
+                    if e.index() == 0 || (e.index() as usize) > self.ast.exprs.len() {
+                        emit_err(
+                            at,
+                            format!(
+                                "deduction-input {} param {} operand {:?} out of range",
+                                did.index(),
+                                pi,
+                                e
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+
         for (id, k) in wr.subst_keys() {
             let at = sm.spelling_loc(self.ast.decls.get(k.template).loc());
             let region_decl = wr.subst_region_decl(&self.ast, id);
