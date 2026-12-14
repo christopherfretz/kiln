@@ -1244,7 +1244,7 @@ impl Sema<'_, '_> {
     /// without a specialization-row owner only needs the keyed count.
     /// A guide transform can record a miss before a specialization forms.
     pub(crate) fn note_written_spec_miss(&mut self, at: Loc, concrete: bool) {
-        if !self.records_written_refs() || self.key_scopes.replaying_alias_root {
+        if !self.records_written_refs() || self.key_scopes.replaying_alias_root.is_some() {
             return;
         }
         let key = concrete.then(|| self.note_key_scope_miss()).flatten();
@@ -1685,7 +1685,7 @@ impl Sema<'_, '_> {
     /// outside any attempt).
     #[inline]
     pub(crate) fn attempt_carry_mark(&self) -> CarryLookupMark {
-        if !self.records_written_refs() || self.key_scopes.replaying_alias_root {
+        if !self.records_written_refs() || self.key_scopes.replaying_alias_root.is_some() {
             return CarryLookupMark::default();
         }
         let len = self.key_scopes.substitution_attempts.len();

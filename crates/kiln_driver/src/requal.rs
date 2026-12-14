@@ -44,6 +44,7 @@ use crate::placement::{
 mod adl_call;
 mod default_args;
 mod in_place;
+mod introductions;
 mod landing;
 mod member;
 mod namespace_declarator;
@@ -57,6 +58,10 @@ mod template_id;
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, MacroArgumentEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
+};
+pub use introductions::{
+    NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
+    NamespaceIntroductionsError, NamespacePrimaryVisibility, namespace_introductions,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
@@ -1470,7 +1475,7 @@ pub enum RequalReason {
     FriendMemberDeclarator,
     /// Another declaration of the moved class stays in its old namespace.
     KeptClassRedeclaration,
-    /// The class move lacks exact evidence for a member specialization.
+    /// The class move or split lacks exact evidence for a member's specialization.
     MemberSpecialization,
     /// The class move cannot certify lookup within a conversion type-id.
     ConversionTypeLookup,
@@ -2936,9 +2941,9 @@ fn member_declarator_class(
         }
         _ => return Ok(None),
     };
-    let Some(owner) = ast.decls.get(member).ctx().filter(|&d| ast.decls.record(d).is_some()) else {
+    if ast.decls.get(member).ctx().is_none_or(|d| ast.decls.record(d).is_none()) {
         return Ok(None);
-    };
+    }
     let QualLink::Entry(mut class) = row.qualifier.link() else { return Ok(None) };
     if row.entity.is_none() || row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
         return Err(R::NoEvidence);
@@ -2964,7 +2969,7 @@ fn member_declarator_class(
     }
     if session.opening_split || !session.cf.is_empty() {
         let at = session.sm.expansion_loc(at);
-        check_member_class_placement(session, owner, at, friend)?;
+        check_member_class_placement(session, (member, class), at, friend)?;
     }
     Ok(Some(class))
 }
@@ -2973,6 +2978,7 @@ fn check_split_member_class_placement(
     session: &RequalSession<'_, '_>,
     lookup: &NamespaceLookupAt<'_, '_>,
     owner: DeclId,
+    member_and_class: (DeclId, WrittenRefId),
     at: Loc,
     friend: bool,
 ) -> Result<NsRef, RequalReason> {
@@ -2981,7 +2987,7 @@ fn check_split_member_class_placement(
     if friend {
         return Err(R::FriendMemberDeclarator);
     }
-    let record = in_place::owning_class(session, owner, at)?;
+    let record = in_place::owning_class(session, owner, at, true)?;
     let mut any_carried = false;
     let mut any_retained = false;
     for d in ast.redecls_of(record.declaration) {
@@ -3005,6 +3011,17 @@ fn check_split_member_class_placement(
         .projected_owner(record.declaration)
         .map_err(lookup_refusal)?
         .ok_or(R::QualifierUnstable)?;
+    if let Some((_, spec)) = ast.spec_info(record.declaration) {
+        if namespace != NsRef::Real(record.namespace) {
+            return Err(R::MemberSpecialization);
+        }
+        member::check_retained_specialized_owner(
+            session,
+            member_and_class,
+            record.declaration,
+            spec,
+        )?;
+    }
     for &d in &record.definitions {
         let def_start = session.sm.expansion_loc(ast.decl_extent(d).ok_or(R::NoEvidence)?.full.lo);
         let def_lex = lexical_opening(session, def_start)?;
@@ -3024,15 +3041,23 @@ fn check_split_member_class_placement(
 
 fn check_member_class_placement(
     session: &RequalSession<'_, '_>,
-    owner: DeclId,
+    member_and_class: (DeclId, WrittenRefId),
     at: Loc,
     friend: bool,
 ) -> Result<NsRef, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
+    let owner = ast.decls.get(member_and_class.0).ctx().ok_or(R::DeclaratorId)?;
     let lookup = session.edited_lookup()?;
     if session.opening_split {
-        return check_split_member_class_placement(session, lookup, owner, at, friend);
+        return check_split_member_class_placement(
+            session,
+            lookup,
+            owner,
+            member_and_class,
+            at,
+            friend,
+        );
     }
     let mut owner_ns = NsRef::Real(ast.enclosing_namespace_by_ctx(owner));
     let mut scope = Some(owner);

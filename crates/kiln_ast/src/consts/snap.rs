@@ -36,7 +36,7 @@ impl ConstStore {
             if n.b != 0 {
                 let id = ReflectionId::new(n.a);
                 match reflections.get(id) {
-                    Reflectee::Type(_) => {}
+                    Reflectee::Type(_) | Reflectee::DataMemberSpec(_) => {}
                     Reflectee::Value(c)
                         if c.index() as usize <= self.len()
                             && self.node(c).kind() == kind::REFL => {}
