@@ -1667,3 +1667,123 @@ fn wp5242_inherited_constructors_and_class_scope_using_stay_refused() {
         clang(&sources, compat, &edited_rooted, None);
     }
 }
+
+/// Re-homed namespace (`rehome_ns: &[(legacy, NsRef::Real(outer))]`) coverage
+/// for moving and unmoved `using`-declarations (`[namespace.udecl]`,
+/// `[basic.lookup.qual]`, `[namespace.def]/inline`):
+/// - `legacy::g(0)` (via `using other::g;`), `legacy::h(0)` (via
+///   `using ::other::h;`), and `legacy::h2(0)` (via
+///   `inline namespace v1 { using ::other::h2; }`) inside re-homed `legacy`
+///   project `projected_ref_owner` to `Real(legacy)` / `Real(v1)` (matching
+///   plain member `legacy::f(0)`), and `respell_admissible_projected` pins the
+///   exact `Err(NoEvidence)` refusal alongside `legacy::f(0)` (re-homed
+///   namespaces carry no exact file-text opening position under
+///   `LookupLimit::Site`).
+/// - Unmoved `using`-declarations outside `legacy` (`stay::g(0)`, `stay::h(0)`)
+///   keep their underlying target's `projected_ref_owner` (`Real(other)`) and
+///   refuse `QualifierUnstable` on `respell_admissible_projected`, while
+///   unmoved `keep::f(0)` (`using legacy::f;`) keeps `Real(legacy)` and
+///   refuses `NoEvidence` alongside `legacy::f(0)`.
+#[test]
+fn wp5242_rehome_ns_moving_and_unmoved_using_decls() {
+    let source = concat!(
+        "namespace other {\n",
+        "  int g(int) { return 3; }\n",
+        "  int h(int) { return 4; }\n",
+        "  int h2(int) { return 5; }\n",
+        "}\n",
+        "namespace outer {}\n",
+        "namespace legacy {\n",
+        "  int f(int) { return 2; }\n",
+        "  using other::g;\n",
+        "  using ::other::h;\n",
+        "  inline namespace v1 { using ::other::h2; }\n",
+        "}\n",
+        "namespace stay {\n",
+        "  using other::g;\n",
+        "  using ::other::h;\n",
+        "}\n",
+        "namespace keep { using legacy::f; }\n",
+        "int q = legacy::f(0);\n",
+        "int r = legacy::g(0);\n",
+        "int rh = legacy::h(0);\n",
+        "int rh2 = legacy::h2(0);\n",
+        "int sg = stay::g(0);\n",
+        "int sh = stay::h(0);\n",
+        "int kf = keep::f(0);\n",
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let other = ast.primary_context(opening(fe, "main.cpp", "other"));
+            let outer = ast.primary_context(opening(fe, "main.cpp", "outer"));
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let v1 = ast.primary_context(opening_nth(fe, "v1", 0));
+            let cf = NsCounterfactual {
+                rehome_ns: &[(legacy, NsRef::Real(outer))],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+
+            let pair = |needle: &str, prefix: &str| {
+                (
+                    ref_in(fe, source, needle, "", RefRole::Nns),
+                    ref_in(fe, source, needle, prefix, RefRole::Expr),
+                )
+            };
+            let (plain_nns, plain_expr) = pair("legacy::f(0);", "legacy::");
+            let (unrooted_nns, unrooted_expr) = pair("legacy::g(0);", "legacy::");
+            let (global_nns, global_expr) = pair("legacy::h(0);", "legacy::");
+            let (inline_nns, inline_expr) = pair("legacy::h2(0);", "legacy::");
+            let (stay_rel_nns, stay_rel_expr) = pair("stay::g(0);", "stay::");
+            let (stay_abs_nns, stay_abs_expr) = pair("stay::h(0);", "stay::");
+            let (keep_nns, keep_expr) = pair("keep::f(0);", "keep::");
+
+            let rehome_rows = [
+                ("plain_nns", plain_nns, legacy),
+                ("plain_expr", plain_expr, legacy),
+                ("unrooted_nns", unrooted_nns, legacy),
+                ("unrooted_expr", unrooted_expr, legacy),
+                ("global_nns", global_nns, legacy),
+                ("global_expr", global_expr, legacy),
+                ("inline_nns", inline_nns, v1),
+                ("inline_expr", inline_expr, v1),
+                ("keep_nns", keep_nns, legacy),
+                ("keep_expr", keep_expr, legacy),
+            ];
+            let stay_rows = [
+                ("stay_rel_nns", stay_rel_nns),
+                ("stay_rel_expr", stay_rel_expr),
+                ("stay_abs_nns", stay_abs_nns),
+                ("stay_abs_expr", stay_abs_expr),
+            ];
+
+            // Moving `using`-decls in re-homed `legacy` / `legacy::v1` project to
+            // `Real(legacy)` / `Real(v1)`; unmoved `stay` / `keep` keep their target.
+            for (_, row_id, expected) in rehome_rows {
+                assert_eq!(session.projected_ref_owner(row_id), Ok(NsRef::Real(expected)));
+            }
+            for (_, row_id) in stay_rows {
+                assert_eq!(session.projected_ref_owner(row_id), Ok(NsRef::Real(other)));
+            }
+
+            for rooted in [false, true] {
+                for (label, row_id, _) in rehome_rows {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::NoEvidence),
+                        "c{compat} rehome {label} pins NoEvidence rooted={rooted}"
+                    );
+                }
+                for (label, row_id) in stay_rows {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} rehome unmoved {label} must refuse rooted={rooted}"
+                    );
+                }
+            }
+        });
+    }
+}
