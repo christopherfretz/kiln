@@ -13401,6 +13401,8 @@ HIDDEN_VISIBILITY int verify;
 ";
     let body = "namespace legacy {\nint stay();\n}\n";
     let a6 = PlacementOptions::with_a6();
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
     let header_path = dir.join("visibility.h");
     std::fs::write(&header_path, header).unwrap();
     let included = format!("#include \"visibility.h\"\n{body}");
@@ -13427,6 +13429,7 @@ HIDDEN_VISIBILITY int verify;
                     let ev = u
                         .at_opts(at, &a6)
                         .unwrap_or_else(|err| panic!("{compat} {flag} {file_suffix}: {err:?}"));
+                    assert_eq!(u.at_opts(at, &discover_a6).unwrap(), ev);
                     assert!(
                         ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
                     );

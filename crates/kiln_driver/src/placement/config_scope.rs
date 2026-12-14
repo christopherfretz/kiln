@@ -2535,6 +2535,17 @@ impl InstanceScan {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
             return true;
         }
+        // In discovery, report a complete observed-arm proof when this
+        // hazard has one. An A5 waiver can hide that proof, especially when
+        // its external macro set is unknown and the caller cannot close it.
+        if options.a6_observed_configurations
+            && matches!(options.a5, A5ExternalMacroPolicy::DiscoverAll)
+            && let Some(deps @ A6Deps::Known(arms)) = h.waived_by_a6.as_deref()
+            && !arms.is_empty()
+        {
+            ev.record_a6(deps);
+            return true;
+        }
         if let Some((until, deps)) = &h.cancelled_after_a5
             && *until < at
             && a5_policy_admits(&options.a5, deps)
