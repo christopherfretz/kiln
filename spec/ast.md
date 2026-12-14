@@ -3679,7 +3679,13 @@ cannot prove gives `TrailingReturnLookup`.
 
 The ordinary namespace query needs editable file text for the selected
 opening names and the written declarator-id. The member query also checks
-the boundaries and return-type text of its additional edits. Directives
+the boundaries and return-type text of its additional edits. For a selected
+macro-delivered root opening, `respell_member_declarator_in_place` applies the
+Rule H header certificate (`[cpp.replace]`, `[cpp.subst]`, `[cpp.rescan]`,
+`[namespace.def]`), certifies macro-argument qualifier respellings through
+placement certificates and verifies macro-body references as written, returning
+the header sites (`renamed_headers`) and argument edits
+(`macro_argument_edits`) alongside the declarator edit. Directives
 and macro expansions in an opening's body, including an unrelated
 reopening, do not invoke the cut-and-paste rules. The queries use the
 unit's declaration identities and types to certify the definition's

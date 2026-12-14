@@ -65,7 +65,7 @@ mod requal;
 pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use requal::{
     AddedUsingDirective, Before, BoundarySide, InPlaceMemberDeclaratorEdit, Landing, LandingReason,
-    LanguageLinkage, LanguageLinkageRecord, LinkageLang, MemberDeclaratorEdit,
+    LanguageLinkage, LanguageLinkageRecord, LinkageLang, MacroArgumentEdit, MemberDeclaratorEdit,
     MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, ProjectedNamespace,
     RenamedHeader, RequalReason, RequalSession, RetainedNamespaceLookup, SplitDirectiveId,
     SplitDirectivePair, SplitGuardedImport, SplitNamespaceBinding, SplitNomination,

@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, NamespaceData};
 use kiln_ast::decl_order::token_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
@@ -238,7 +238,7 @@ impl LandingState {
 pub(super) struct MacroMode<'s>(&'s Cell<u32>);
 
 impl<'s> MacroMode<'s> {
-    fn enter(session: &'s RequalSession<'_, '_>) -> Self {
+    pub(super) fn enter(session: &'s RequalSession<'_, '_>) -> Self {
         let depth = &session.landing.depth;
         depth.set(depth.get() + 1);
         Self(depth)
@@ -671,10 +671,18 @@ fn redefined_defs(session: &RequalSession<'_, '_>) -> HashSet<DefIx> {
 /// or a namespace opened there and still open at `written` (lexical
 /// openings are found by file position, at the invocation) refuses:
 /// `EarlierInExpansion`. Later ones are correctly invisible.
+///
+/// In a split session with a certified header plan, an enclosing non-inline
+/// named namespace opening that belongs to a renamed root opening is part of
+/// the already-projected scope chain rather than an unmodelled declaration,
+/// provided a nested opening's own name cannot shadow `name` or an unrooted
+/// qualifier leader.
 pub(super) fn check_expansion_order(
     session: &RequalSession<'_, '_>,
     written: Loc,
+    enclosing: Option<DeclId>,
     components: &[Symbol],
+    unrooted_leaders: &[Option<Symbol>],
     name: DeclName,
 ) -> Result<(), RequalReason> {
     let sm = session.sm;
@@ -690,7 +698,43 @@ pub(super) fn check_expansion_order(
         map
     });
     let Some(decls) = by_exp.get(&sm.expansion_loc(written)) else { return Ok(()) };
+    let is_enclosing = |target: DeclId| {
+        let mut cur = enclosing;
+        while let Some(c) = cur {
+            if c == target {
+                return true;
+            }
+            cur = ast.decls.lexical_ctx(c);
+        }
+        false
+    };
+    let harmless_renamed_enclosing_ns = |d: DeclId| {
+        let Some(plan) = session.header_plan.as_deref() else { return false };
+        if ast.decls.get(d).kind() != DeclKind::Namespace || !is_enclosing(d) {
+            return false;
+        }
+        if !ast
+            .namespace_def(d)
+            .is_some_and(|ns| ns.rbrace.is_some_and(|r| token_cmp(sm, written, r).is_lt()))
+        {
+            return false;
+        }
+        if ast.decls.namespace(ast.primary_context(d)).is_some_and(NamespaceData::is_inline) {
+            return false;
+        }
+        let Some(ns_name) = ast.decls.get(d).name().as_ident() else { return false };
+        let Ok(root) = super::in_place::outer_opening(ast, d) else { return false };
+        if !plan.renames(root.decl) {
+            return false;
+        }
+        d == root.decl
+            || (DeclName::ident(ns_name) != name
+                && !unrooted_leaders.iter().flatten().any(|&leader| leader == ns_name))
+    };
     let relevant = |d: DeclId| {
+        if harmless_renamed_enclosing_ns(d) {
+            return false;
+        }
         let node = ast.decls.get(d);
         matches!(node.kind(), DeclKind::UsingDirective | DeclKind::UsingEnum)
             || node.name() == name

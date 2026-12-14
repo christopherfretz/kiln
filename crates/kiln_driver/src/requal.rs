@@ -52,7 +52,7 @@ mod signature;
 mod split;
 mod split_reopen;
 pub use in_place::{
-    InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
+    InPlaceMemberDeclaratorEdit, MacroArgumentEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
@@ -1512,7 +1512,7 @@ fn check_namespace_spelling_impl(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
-    check_in_expansion(session, &original, target)?;
+    check_in_expansion(session, &original, row.enclosing, replaced, target, rooted)?;
     if matches!(session.ast.names.view(original.name), DeclNameView::Conversion(_)) {
         if !declarative {
             return Err(R::DeclarativeRow);
@@ -1568,7 +1568,16 @@ fn check_namespace_spelling_impl(
         (path.iter().chain(suffix).copied().collect(), original.name)
     };
     if whole_nns && original.in_macro {
-        landing::check_expansion_order(session, original.written, &qualifier, name)?;
+        let orig_leader = (!original.rooted).then(|| original.qualifier.first().copied()).flatten();
+        let new_leader = (!rooted).then(|| qualifier.first().copied()).flatten();
+        landing::check_expansion_order(
+            session,
+            original.written,
+            row.enclosing,
+            &qualifier,
+            &[orig_leader, new_leader],
+            name,
+        )?;
     }
     if !rooted && qualifier.is_empty() && closed_qualified_call(session.ast, id, row) {
         // Unqualified, the callee becomes a dependent name: lookup at each
@@ -1853,14 +1862,27 @@ fn is_local_or_class_scoped_ref(ast: &Ast, row: &WrittenRef) -> bool {
 fn check_in_expansion(
     session: &RequalSession<'_, '_>,
     original: &WrittenName,
+    enclosing: Option<DeclId>,
+    replaced: u8,
     target: NsRef,
+    rooted: bool,
 ) -> Result<(), RequalReason> {
     if !original.in_macro {
         return Ok(());
     }
     let added = session.edited_lookup()?.path(target).ok().flatten().unwrap_or_default();
+    let suffix = original.qualifier.get(usize::from(replaced)..).unwrap_or_default();
     let components: Vec<_> = original.qualifier.iter().chain(&added).copied().collect();
-    landing::check_expansion_order(session, original.written, &components, original.name)
+    let orig_leader = (!original.rooted).then(|| original.qualifier.first().copied()).flatten();
+    let new_leader = (!rooted).then(|| added.first().or_else(|| suffix.first()).copied()).flatten();
+    landing::check_expansion_order(
+        session,
+        original.written,
+        enclosing,
+        &components,
+        &[orig_leader, new_leader],
+        original.name,
+    )
 }
 
 /// Checks that `after` matches `expected` (or satisfies
