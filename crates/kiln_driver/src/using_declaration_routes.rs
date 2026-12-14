@@ -2,11 +2,11 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::written_refs::{
-    REF_INEXACT, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RouteKind,
+    FoundSet, REF_INEXACT, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RouteKind,
     RouteSetId, SpecRefId, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_source::SourceManager;
+use kiln_source::{SourceManager, fx::FxHashSet};
 
 use crate::{NamespaceRename, OpenDefinitionLookup, decl_identity_key};
 
@@ -79,8 +79,8 @@ pub enum UsingDeclarationRoutes {
     },
     /// Definition-time candidates of a name that has no selected binding.
     Definition {
-        /// Each recorded candidate's own route. An unavailable route for
-        /// one candidate does not erase the others.
+        /// Each recorded candidate's distinct origin routes. An unavailable
+        /// route for one candidate does not erase the others.
         candidates: Vec<Result<UsingDeclarationBinding, UsingRouteUnknown>>,
         /// Which kinds of lookup can add candidates during instantiation.
         open: OpenDefinitionLookup,
@@ -118,7 +118,7 @@ pub fn using_declaration_routes(
             return UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding);
         }
         return UsingDeclarationRoutes::Definition {
-            candidates: set.decls.iter().map(|d| query.binding(d.decl, d.found, set.how)).collect(),
+            candidates: query.definition_bindings(id, set, routes),
             open: OpenDefinitionLookup {
                 adl: set.adl(),
                 dependent_base: set.dependent_base(),
@@ -195,6 +195,46 @@ impl RouteQuery<'_> {
 
     fn ambiguous(&self, routes: Option<RouteSetId>) -> bool {
         routes.is_some_and(|s| self.ast.written_refs.route_flags_of(s) & ROUTES_AMBIGUOUS != 0)
+    }
+
+    fn definition_bindings(
+        &self,
+        id: WrittenRefId,
+        set: FoundSet<'_>,
+        routes: Option<RouteSetId>,
+    ) -> Vec<Result<UsingDeclarationBinding, UsingRouteUnknown>> {
+        let refs = &self.ast.written_refs;
+        let qualified = routes.filter(|&rs| {
+            set.how == RefLookup::Qualified
+                && refs.routes_of(rs).iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
+        });
+        let mut candidates = Vec::new();
+        let mut seen = FxHashSet::default();
+        for d in set.decls {
+            let routes = refs.pattern_ord_route_set_id(id, d.decl).or(qualified);
+            let Some(routes) = routes else {
+                if seen.insert((d.decl, d.found)) {
+                    candidates.push(self.binding(d.decl, d.found, set.how));
+                }
+                continue;
+            };
+            // The found set may coalesce multiple ways of reaching one
+            // candidate. Its representative must not hide other raw origins.
+            let raws: Vec<_> =
+                self.winner_routes(d.decl, Some(routes), false).into_iter().flatten().collect();
+            if raws.is_empty() || (self.is_shadow(d.found) && !raws.contains(&d.found)) {
+                if seen.insert((d.decl, d.found)) {
+                    candidates.push(Err(UsingRouteUnknown::MissingOrigin));
+                }
+                continue;
+            }
+            for raw in raws {
+                if seen.insert((d.decl, raw)) {
+                    candidates.push(self.binding(d.decl, raw, set.how));
+                }
+            }
+        }
+        candidates
     }
 
     fn selected(

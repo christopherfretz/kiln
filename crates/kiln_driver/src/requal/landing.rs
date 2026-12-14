@@ -147,6 +147,7 @@ pub fn placement_certificate(
     target: NsRef,
     rooted: bool,
 ) -> Result<PlacementCertificate, RequalReason> {
+    session.require_forwarder_admission()?;
     let edit = edit_extent(session, row, replaced).ok_or(RequalReason::UnsupportedForm)?;
     let range = session.ast.written_refs.get(row).range;
     if edit.span.lo.is_file() || range.lo.is_file() || range.hi.is_file() {
@@ -231,6 +232,11 @@ type QueryResult = Result<Vec<Symbol>, RequalReason>;
 type QueryKey = (WrittenRefId, u8, NsRef, bool, bool, Option<Vec<Symbol>>);
 
 impl LandingState {
+    pub(super) fn reset_lookup_memos(&mut self) {
+        self.certificates.get_mut().clear();
+        self.queries.get_mut().clear();
+    }
+
     pub(super) fn active(&self) -> bool {
         self.depth.get() > 0
     }
