@@ -1526,6 +1526,9 @@ impl Sema<'_, '_> {
                 if self.is_pack_decl(d) && !out.contains(&d) {
                     out.push(d);
                 }
+                if let Some((_, args)) = self.var_ref_args_to_substitute(e) {
+                    self.arg_list_packs(args, out, depth + 1);
+                }
                 return;
             }
             // `Cs<T>` / `Vs<T>` naming a concept or variable template

@@ -269,12 +269,15 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
 /// Version 212 (WP-5249) carries the ADL reach of a dependent pattern entry
 /// in the written-reference section.
-/// Version 213 (WP-5165) carries the unit's quiet-window count and parsed
+/// Version 213 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids`) in the written-reference section (`spec/ast.md`
+/// §18.18).
+/// Version 214 (WP-5165) carries the unit's quiet-window count and parsed
 /// template argument-list spans (`arg_lists`) in `refs`, after
 /// `keys_left_out`, and the selection-coverage region parts (`DeclType`,
 /// `EnumBase`, `Contract`, `Body`, `Members`, `FunctionDefault`) in its
-/// regions.
-pub(crate) const IMAGE_VERSION: u32 = 213;
+/// regions (`spec/ast.md` §18.19).
+pub(crate) const IMAGE_VERSION: u32 = 214;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

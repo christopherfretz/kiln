@@ -1703,6 +1703,12 @@ asks exactly one of:
     the written argument list during substitution. A missing member can
     therefore cause deduction failure in the immediate context
     (`tests/conformance/temp.alias/variable-template-type-argument-sfinae.cpp`).
+    A pack in the written list also supplies the reference's
+    `UNEXPANDED_PACK` bit (WP-5256). A fold over
+    `value<void_t<typename Ts::member>>` therefore expands the written
+    operand and checks its arguments for each element, even though the
+    variable template specialization is already known
+    (`tests/conformance/temp.variadic/variable-template-discarded-argument-fold.cpp`).
     Function template signature mangling keeps the reference to the
     selected variable template specialization in the surrounding expression
     (`tests/mangle/variable_template_discarded_type_arg.cpp`);

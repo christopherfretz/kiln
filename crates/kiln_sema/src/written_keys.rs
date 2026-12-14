@@ -20778,7 +20778,7 @@ mod tests {
                 let ty = s.ast.types.function(QualType::INT, &[], FuncInfo::new(), ExcSpec::None);
                 s.ast.decls.set_ty(pattern, ty);
                 let args = s.ast.types.arg_list(&[TemplateArg::ty(QualType::INT)]);
-                let args = ConvertedArgs { sugared: args, canonical: args };
+                let args = ConvertedArgs { sugared: args, canonical: args, by_address: false };
 
                 let quiet = s.ast.written_refs.enter_quiet();
                 // A replay that first calls an existing function template

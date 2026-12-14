@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 332)
+u32 FORMAT_VERSION                      little-endian (now 333)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -524,11 +524,15 @@ pattern entry in two bits of `WrittenRef::extra_flags` and validates
 the entry's reach and lookup state when restoring the written-reference
 section (spec/ast.md §18.12.8).
 
-Version 332 (WP-5165) carries the quiet-window count of written
+Version 332 (WP-5243) carries keys-only written template-id recognition
+records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
+(spec/ast.md §18.18).
+
+Version 333 (WP-5165) carries the quiet-window count of written
 references (`suspended_instantiations`), module-image entry ranges,
 parsed template argument-list spans (`arg_lists`), and the
 selection-coverage region parts, and adds `Args::dump_selection_coverage`,
-excluded from the identity (spec/ast.md §18.18).
+excluded from the identity (spec/ast.md §18.19).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

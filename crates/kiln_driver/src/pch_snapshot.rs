@@ -478,12 +478,15 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// search list.
 /// Version 331 (WP-5249) gives written-reference entries an ADL reach
 /// in the keys-enabled pattern metadata.
-/// Version 332 (WP-5165) carries the quiet-window count of written
+/// Version 332 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
+/// (`spec/ast.md` §18.18).
+/// Version 333 (WP-5165) carries the quiet-window count of written
 /// references (`suspended_instantiations`), module-image entry ranges,
 /// parsed template argument-list spans (`arg_lists`), and the
 /// selection-coverage region parts, and adds `Args::dump_selection_coverage`,
-/// excluded from the identity.
-pub(crate) const FORMAT_VERSION: u32 = 332;
+/// excluded from the identity (`spec/ast.md` §18.19).
+pub(crate) const FORMAT_VERSION: u32 = 333;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
