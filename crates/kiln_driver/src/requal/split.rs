@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::decl::{DeclFlags, DeclKind, NamespaceData};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
@@ -889,10 +889,69 @@ fn validate_new_root(
     {
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::UnsupportedForm));
     }
-    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_some() {
+    // The new root must be fresh at TU scope, including its inline namespace
+    // set, hidden friends ([namespace.memdef]/3, [temp.friend]/1), and
+    // block-scope `extern` variable or function declarations targeting that
+    // scope ([basic.link]/6, [dcl.meaning.general]/3.5, [namespace.def.general]/2).
+    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_some()
+        || has_block_scope_extern_collision(ast, ast.tu, new_root)
+    {
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::QualifierUnstable));
     }
     Ok(())
+}
+
+pub(super) fn has_block_scope_extern_collision(
+    ast: &Ast,
+    enclosing: DeclId,
+    new_root: Symbol,
+) -> bool {
+    let mut enclosing_set = HashSet::new();
+    let mut work = vec![ast.primary_context(enclosing)];
+    while let Some(ns) = work.pop() {
+        let ns = ast.primary_context(ns);
+        if enclosing_set.insert(ns) {
+            for &child in ast.lookup.inline_children(ns) {
+                work.push(ast.primary_context(child));
+            }
+        }
+    }
+    let target_name = DeclName::ident(new_root);
+    ast.decls.ids().any(|d| {
+        let decl = ast.decls.get(d);
+        if decl.name() != target_name || decl.has(DeclFlags::INVALID) {
+            return false;
+        }
+        if ast.is_block_scope_extern(d) {
+            return enclosing_set.contains(&block_scope_extern_target_namespace(ast, d));
+        }
+        // A friend class template declared in a dependent class is left out of
+        // its enclosing namespace's lookup table until instantiation
+        // ([temp.friend]/1), yet introducing a namespace of the same name in
+        // that scope still collides with it.
+        decl.kind() == DeclKind::ClassTemplate
+            && decl.misc().friend() == FriendKind::Undeclared
+            && decl.ctx().is_some_and(|c| {
+                enclosing_set.contains(&ast.primary_context(ast.redecl_context(c)))
+            })
+    })
+}
+
+fn block_scope_extern_target_namespace(ast: &Ast, mut cur: DeclId) -> DeclId {
+    for _ in 0..10_000 {
+        if matches!(ast.decls.get(cur).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
+            return ast.primary_context(cur);
+        }
+        if let Some(owner) = ast.closure_owner(cur) {
+            cur = owner;
+            continue;
+        }
+        match ast.decls.get(cur).ctx() {
+            Some(c) => cur = c,
+            None => return ast.tu,
+        }
+    }
+    ast.tu
 }
 
 fn validate_opening_tiling(

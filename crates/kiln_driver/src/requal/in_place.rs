@@ -452,7 +452,14 @@ pub(super) fn selected_openings(
     {
         return Err(R::UnsupportedForm);
     }
-    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_some() {
+    // The destination root must be fresh at TU scope, including its inline
+    // namespace set, hidden friends ([namespace.memdef]/3, [temp.friend]/1),
+    // and block-scope `extern` variable or function declarations targeting
+    // that scope ([basic.link]/6, [dcl.meaning.general]/3.5,
+    // [namespace.def.general]/2).
+    if ast.lookup_local(ast.tu, DeclName::ident(new_root)).iter().next().is_some()
+        || super::split::has_block_scope_extern_collision(ast, ast.tu, new_root)
+    {
         return Err(R::QualifierUnstable);
     }
     let mut selected = HashSet::new();

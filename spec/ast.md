@@ -3522,7 +3522,13 @@ the definition, and the complete set found by the proposed spelling
 must match the original set (`[namespace.memdef]/2-3`). A redeclaration
 of a carried candidate left in an unselected opening, a missing earlier
 overload or a destination root already present in the unit gives
-`QualifierUnstable`. The query refuses inline lookup contributions
+`QualifierUnstable`. Destination-root freshness checks translation-unit
+scope including its inline namespace set, hidden friend declarations
+(`[namespace.memdef]/3`, including dependent friend class templates
+`[temp.friend]/1`), and block-scope `extern` variable and function
+declarations whose target scope is the translation unit or one of its
+inline namespaces (`[basic.link]/6`, `[dcl.meaning.general]/3.5`,
+`[namespace.def.general]/2`). The query refuses inline lookup contributions
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive. When the outermost namespace being renamed also has
