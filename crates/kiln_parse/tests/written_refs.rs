@@ -43920,6 +43920,7 @@ fn type_facts_follow_declarations() {
                     || format!("sizeof({narrow}), compat {compat}, charged={charged}:\n{dump}");
                 assert_eq!(late, 0, "{}", context());
                 assert_eq!(keys.get("alias:Clean<int>"), Some(&(false, true)), "{}", context());
+                assert_eq!(keys.get("alias:Wrapped<int>"), Some(&(false, true)), "{}", context());
                 assert_eq!(
                     keys.get("alias:LaterSize<Later>"),
                     Some(&(charged, !charged)),

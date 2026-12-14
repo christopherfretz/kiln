@@ -74,3 +74,16 @@ static_assert(check_deduced::value == promoted_size);
 static_assert(check_block::value == selected_size);
 static_assert(check_later::value == 2 * selected_size);
 static_assert(check_clean::value == sizeof(int));
+
+template<class T> constexpr bool same(T x, T y) { return x == y; }
+template<class T> constexpr int count(T x) {
+  int i = 0;
+  while (!same(x, T{})) {
+    --x;
+    ++i;
+  }
+  return i;
+}
+constexpr int wrapped() { return count<int>(3); }
+template<class T> using Wrapped = Result<wrapped() + 0 * sizeof(T)>;
+static_assert(Wrapped<int>::value == 3);

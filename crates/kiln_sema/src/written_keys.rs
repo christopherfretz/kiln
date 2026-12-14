@@ -9766,11 +9766,20 @@ impl Sema<'_, '_> {
         while self.ast.exprs.get(call).kind() == ExprKind::CXXBindTemporaryExpr {
             call = self.ast.exprs.operand(call);
         }
-        if matches!(
+        if !matches!(
             self.ast.exprs.get(call).kind(),
             ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr
-        ) && let Some(function) = self.callee_decl(call)
-            && self.has_dependent_constexpr_definition(function)
+        ) {
+            return;
+        }
+        let Some(function) = self.callee_decl(call) else { return };
+        // A constexpr body's extent holds its written reads. Its
+        // actual calls are checked by the evaluation's body walk.
+        // Keep a miss known at the call, but leave a missing callee
+        // key to that walk, which can prove the concrete body.
+        if self.has_dependent_constexpr_definition(function)
+            && (!self.key_scopes.extents.last().is_some_and(|extent| extent.body)
+                || self.body_missed(function))
         {
             self.reach_part(OnDemandPart::Body, function);
         }
