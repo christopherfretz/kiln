@@ -269,7 +269,10 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
 /// Version 212 (WP-5249) carries the ADL reach of a dependent pattern entry
 /// in the written-reference section.
-pub(crate) const IMAGE_VERSION: u32 = 212;
+/// Version 213 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids`) in the written-reference section (`spec/ast.md`
+/// §18.18).
+pub(crate) const IMAGE_VERSION: u32 = 213;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

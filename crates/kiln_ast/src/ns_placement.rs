@@ -1,7 +1,9 @@
 //! Source and declaration indexes shared by the driver's placement queries.
 
+use std::any::Any;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use kiln_lex::LexOptions;
 use kiln_source::fx::FxHashMap;
@@ -76,6 +78,16 @@ struct Macro {
     empty: bool,
 }
 
+/// Lazily initialized driver-owned cache slot attached to [`PlacementIndex`].
+#[derive(Default)]
+struct AnyCache(OnceLock<Box<dyn Any + Send + Sync>>);
+
+impl std::fmt::Debug for AnyCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.get().is_some() { "AnyCache(Init)" } else { "AnyCache(Empty)" })
+    }
+}
+
 /// Read-only unit index, built lazily from §19 and the source manager.
 #[derive(Debug)]
 pub struct PlacementIndex {
@@ -91,6 +103,8 @@ pub struct PlacementIndex {
     /// Changes to the innermost containing scope in raw location order.
     scopes: Vec<ScopeChange>,
     macros: Vec<Macro>,
+    /// Lazy query-time configuration-scope table cached beside the index.
+    config_scope: AnyCache,
 }
 
 impl Ast {
@@ -172,7 +186,25 @@ impl PlacementIndex {
         let included = included_members(ast, sm, &sources, &members);
         let scopes = scope_changes(ast, &scopes);
         let macros = macro_spans(sm, &sources);
-        Self { stamp, sources, members, included, scopes, macros }
+        Self {
+            stamp,
+            sources,
+            members,
+            included,
+            scopes,
+            macros,
+            config_scope: AnyCache::default(),
+        }
+    }
+
+    /// Returns the lazily initialized query-time configuration-scope cache
+    /// attached to this placement index.
+    pub fn config_scope<T: Send + Sync + 'static>(&self, init: impl FnOnce() -> T) -> &T {
+        self.config_scope
+            .0
+            .get_or_init(|| Box::new(init()))
+            .downcast_ref::<T>()
+            .expect("PlacementIndex::config_scope called with inconsistent cache type")
     }
 
     /// Innermost scope at the file position.

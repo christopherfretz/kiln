@@ -1260,7 +1260,7 @@ impl Sema<'_, '_> {
     /// assumed a template ([temp.names]/3): a non-member function, or
     /// from C++20 a member function too (clang 22; the template-id is then
     /// diagnosed as not referring to a template).
-    fn is_assumable_function(&self, d: DeclId) -> bool {
+    pub(crate) fn is_assumable_function(&self, d: DeclId) -> bool {
         match self.kind_of(d) {
             DeclKind::Function => true,
             DeclKind::CXXMethod => self.std >= kiln_lex::Std::Cxx20,
@@ -2046,7 +2046,16 @@ impl Sema<'_, '_> {
                             // A written type argument can still require substitution
                             // after its canonical type has selected the specialization.
                             if self.has_erased_type_arg_dependence(list) {
-                                self.ast.exprs.mark_instantiation_dependent(e);
+                                if self
+                                    .ast
+                                    .types
+                                    .arg_list_flags(list)
+                                    .contains(TypeFlags::UNEXPANDED_PACK)
+                                {
+                                    self.ast.exprs.mark_unexpanded_pack(e);
+                                } else {
+                                    self.ast.exprs.mark_instantiation_dependent(e);
+                                }
                             }
                             return Ok(TemplateIdRef::Value(e));
                         }

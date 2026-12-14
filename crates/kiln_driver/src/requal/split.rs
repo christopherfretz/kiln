@@ -23,7 +23,10 @@ use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
-use crate::placement::{PlacementReason, placement_admissible};
+use crate::placement::{
+    PlacementReason, check_placement_config_scope_exempt, placement_admissible,
+    placement_admissible_lexical,
+};
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
 use super::landing::{HeaderPlan, RenamedHeader};
@@ -1571,12 +1574,9 @@ fn validate_cut_boundary(
     let (base, _) = sm.entry_bounds(b).ok_or_else(|| refuse(None, R::NoEvidence))?;
     check_source_site(session, Span::new(b, b), base).map_err(|reason| refuse(None, reason))?;
 
-    let placement = match placement_admissible(ast, sm, pp, file, offset) {
-        Ok(p) => p,
-        Err(PlacementReason::InsideMacroInvocation) => {
-            return Err(refuse(None, R::InsideMacroInvocation));
-        }
-        Err(PlacementReason::NotMemberBoundary) => {
+    let map_placement_err = |err: PlacementReason| match err {
+        PlacementReason::InsideMacroInvocation => refuse(None, R::InsideMacroInvocation),
+        PlacementReason::NotMemberBoundary => {
             let decl = session.source_index().ok().and_then(|index| {
                 let actual = match index.scope_at(b) {
                     Some(PlacementScope::Namespace(opening, _)) => opening,
@@ -1584,42 +1584,72 @@ fn validate_cut_boundary(
                 };
                 index.neighbours(actual, base, b).0.map(|m| m.decl)
             });
-            return Err(refuse(decl, R::UnsupportedForm));
+            refuse(decl, R::UnsupportedForm)
         }
-        Err(PlacementReason::InsideLinkageOrExport) => {
+        PlacementReason::InsideLinkageOrExport => {
             let decl = session.source_index().ok().and_then(|index| {
                 let lexical = index.lexical_opening_at(b)?;
                 enclosing_linkage_or_export(ast, lexical).or(Some(lexical))
             });
-            return Err(refuse(decl, R::UnsupportedForm));
+            refuse(decl, R::UnsupportedForm)
         }
-        Err(
-            PlacementReason::OpeningSpansFiles
-            | PlacementReason::InsideDirective
-            | PlacementReason::InsideComment
-            | PlacementReason::UnknownText,
-        ) => return Err(refuse(None, R::UnsupportedForm)),
-        Err(
-            PlacementReason::NotInUnit
-            | PlacementReason::NotEditable
-            | PlacementReason::MultipleInstances
-            | PlacementReason::OutsideIncludeGuard
-            | PlacementReason::SkippedGroup
-            | PlacementReason::NoRecord,
-        ) => return Err(refuse(None, R::NoEvidence)),
+        PlacementReason::OpeningSpansFiles
+        | PlacementReason::InsideDirective
+        | PlacementReason::InsideComment
+        | PlacementReason::UnknownText
+        | PlacementReason::ConditionalArmChangesScope { .. }
+        | PlacementReason::OuterNotEnclosing
+        | PlacementReason::ConditionalEntry { .. }
+        | PlacementReason::SystemIncludesUserText => refuse(None, R::UnsupportedForm),
+        PlacementReason::NotInUnit
+        | PlacementReason::NotEditable
+        | PlacementReason::MultipleInstances
+        | PlacementReason::OutsideIncludeGuard
+        | PlacementReason::SkippedGroup
+        | PlacementReason::NoRecord => refuse(None, R::NoEvidence),
     };
+
+    let (placement, live_base, live_at, gap_lo) =
+        placement_admissible_lexical(ast, sm, pp, file, offset).map_err(&map_placement_err)?;
 
     if !is_opening_or_descendant(ast, placement.opening, op) {
         return Err(refuse(None, R::UnsupportedForm));
     }
-    validate_reopen_chain(
+    let chain = validate_reopen_chain(
         session,
         opts,
         (op, placement.opening),
         (b, next_side),
         (root, old_root, new_root),
         seg_idx,
+    )?;
+    // Enclosing nested namespace openings proved by `validate_reopen_chain` to
+    // close and reopen via a pure paired opener/closer macro are re-emitted as
+    // written (preserving conditional macro configurations across splits),
+    // provided every read definition (live and skipped) of both macros is pure
+    // opener/rbrace or empty and untainted by open/prefix/undef/push-pop.
+    let exempt_pairs: Vec<(Loc, &str, &str)> = chain
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let opener = g.opener_macro.as_deref()?;
+            let closer = g.closer_macro.as_deref()?;
+            let loc = g.opener_macro_span?.lo;
+            Some((loc, opener, closer))
+        })
+        .collect();
+    check_placement_config_scope_exempt(
+        ast,
+        sm,
+        pp,
+        placement.opening,
+        gap_lo,
+        live_base,
+        live_at,
+        &exempt_pairs,
     )
+    .map_err(map_placement_err)?;
+    Ok(chain)
 }
 
 fn validate_child_alignment(

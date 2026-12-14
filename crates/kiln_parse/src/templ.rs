@@ -1285,12 +1285,28 @@ impl Parser<'_, '_> {
         };
         let name_span = self.bump().span;
         let mut args = Vec::new();
+        let mut tid = None;
         if self.at(Punct::Less) {
-            args = self.parse_template_arg_list()?.0;
+            let cap = self.s.capture_template_id_from_class(NameClass::Concept(c), qual, None);
+            let (parsed_args, langle, rangle) = self.parse_template_arg_list()?;
+            tid = self.record_template_id(
+                cap,
+                Some(DeclName::ident(name)),
+                name_span,
+                (langle, rangle),
+                kiln_ast::written_refs::TemplateIdContext::TypeConstraint,
+                qual.is_some(),
+                false,
+            );
+            args = parsed_args;
         }
         // A type-constraint's concept name (spec/ast.md §18.4), after its
         // arguments' names.
-        self.s.note_written_decl_name(name_span, Some(c), RefRole::Concept, link, false);
+        if let Some(id) =
+            self.s.note_written_decl_name(name_span, Some(c), RefRole::Concept, link, false)
+        {
+            self.s.link_template_id_entry(tid, id);
+        }
         Some((c, args))
     }
 
@@ -2054,34 +2070,17 @@ impl Parser<'_, '_> {
     }
 
     /// The template-id `name < args >` with `name` (already classified as
-    /// `class`, at `name_loc`) at the current `<`. `Err` after an error.
-    pub(crate) fn parse_template_id_rest(
+    /// `class`, at `name_loc`) at the current `<`, returning the selection
+    /// attempts raised ONLY by this template-id's own `act_template_id_in_parse`
+    /// and the `<`/`>` source locations of the parsed template-argument-list.
+    pub(crate) fn parse_template_id_rest_with_angles(
         &mut self,
         class: NameClass,
         name: Symbol,
         name_loc: Loc,
-    ) -> Result<TemplateIdRef, ()> {
-        let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, name_loc);
-        if !attempts.is_empty() {
-            match res {
-                Ok(TemplateIdRef::Value(e)) => self.s.stash_expr_attempts(e, attempts),
-                _ => self.s.propagate_selection_attempts(attempts),
-            }
-        }
-        res
-    }
-
-    /// Like [`Self::parse_template_id_rest`], returning the selection attempts
-    /// raised ONLY by this template-id's own `act_template_id_in_parse` (never
-    /// attempts from parsing its template argument list).
-    pub(crate) fn parse_template_id_rest_with_attempts(
-        &mut self,
-        class: NameClass,
-        name: Symbol,
-        name_loc: Loc,
-    ) -> (Result<TemplateIdRef, ()>, kiln_sema::AttemptBuf) {
-        let Some((args, _, _)) = self.parse_template_arg_list() else {
-            return (Err(()), kiln_sema::AttemptBuf::new());
+    ) -> (Result<TemplateIdRef, ()>, kiln_sema::AttemptBuf, Option<(Loc, Loc)>) {
+        let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
+            return (Err(()), kiln_sema::AttemptBuf::new(), None);
         };
         let (NameClass::TypeTemplate(d)
         | NameClass::VarTemplate(d)
@@ -2091,7 +2090,7 @@ impl Parser<'_, '_> {
             let text = self.s.ast.symbols().as_str(name).to_owned();
             let msg = self.s.diag(DiagId::sema_no_template_named, name_loc).arg(text);
             self.emit(msg);
-            return (Err(()), kiln_sema::AttemptBuf::new());
+            return (Err(()), kiln_sema::AttemptBuf::new(), Some((langle, rangle)));
         };
         let tn = self.s.template_name_for(d);
         let collecting = self.s.push_attempt_collector();
@@ -2099,7 +2098,7 @@ impl Parser<'_, '_> {
             self.s.act_template_id_in_parse(tn, &args, name_loc, self.parsing_alias_template_rhs);
         let attempts =
             if collecting { self.s.pop_attempt_collector() } else { kiln_sema::AttemptBuf::new() };
-        (res, attempts)
+        (res, attempts, Some((langle, rangle)))
     }
 
     /// At `typename name ;` or `typename name<args> ;` in a
@@ -2177,10 +2176,22 @@ impl Parser<'_, '_> {
             // without `template`, and the specialization is the scope
             // of the qualified name (the pending first component).
             let loc = self.loc();
-            let (e, _) = self.parse_splice_specifier().unzip();
+            let (e, close) = self.parse_splice_specifier().unzip();
             let ty = e.and_then(|e| {
-                self.parse_template_arg_list()
-                    .and_then(|(args, _, r)| self.s.act_on_splice_template_type(e, &args, loc, r))
+                let cap = self.s.capture_template_id_fixed(
+                    kiln_ast::written_refs::TemplateIdRecognitionBasis::SpliceTemplate,
+                );
+                let (args, l, r) = self.parse_template_arg_list()?;
+                let _ = self.record_template_id(
+                    cap,
+                    None,
+                    kiln_source::Span::new(loc, close.unwrap_or(loc)),
+                    (l, r),
+                    kiln_ast::written_refs::TemplateIdContext::Reflection,
+                    false,
+                    false,
+                );
+                self.s.act_on_splice_template_type(e, &args, loc, r)
             });
             if self.at(Punct::ColonColon) {
                 let qual = ty.and_then(|t| self.s.act_on_nested_name_decltype(t, loc, true));
@@ -2276,7 +2287,17 @@ impl Parser<'_, '_> {
     ) -> (Option<QualType>, Option<kiln_sema::performer::TypeHead>) {
         if !self.s.records_written_refs() {
             let mut unused = kiln_sema::AttemptBuf::new();
-            return (self.parse_qualified_type_rest_inner(q, kw, friend_via, &mut unused), None);
+            let mut unused_tid = None;
+            return (
+                self.parse_qualified_type_rest_inner(
+                    q,
+                    kw,
+                    friend_via,
+                    &mut unused,
+                    &mut unused_tid,
+                ),
+                None,
+            );
         }
         // The name after the qualifier, and its qualifier link (the
         // qualifier was parsed just before; spec/ast.md §18.4).
@@ -2288,7 +2309,8 @@ impl Parser<'_, '_> {
         let span = self.tok_at(at).span;
         let less = self.next_is_less(at + 1);
         let mut attempts = kiln_sema::AttemptBuf::new();
-        let ty = self.parse_qualified_type_rest_inner(q, kw, friend_via, &mut attempts);
+        let mut tid = None;
+        let ty = self.parse_qualified_type_rest_inner(q, kw, friend_via, &mut attempts, &mut tid);
         let mut head = None;
         let mut place = None;
         if self.pos() > at
@@ -2299,6 +2321,7 @@ impl Parser<'_, '_> {
             let role = if template_id || ctad { RefRole::Template } else { RefRole::Type };
             let lookup = Some((name, Some(q.ctx)));
             if let Some(id) = self.s.note_written_type_found(span, ty, None, role, link, lookup) {
+                self.s.link_template_id_entry(tid, id);
                 self.last_tname = Some(id);
                 head = Some(kiln_sema::performer::TypeHead::written(id, span.lo));
                 place = Some(kiln_sema::performer::Performer::written_type(id, span.lo));
@@ -2321,9 +2344,11 @@ impl Parser<'_, '_> {
         kw: TagKeyword,
         friend_via: Option<&mut Option<DeclId>>,
         attempts_out: &mut kiln_sema::AttemptBuf,
+        tid_out: &mut Option<kiln_ast::written_refs::TemplateIdRecognitionId>,
     ) -> Option<QualType> {
         let nns_end = self.prev_end();
-        let template_kw = self.eat_kw(Kw::Template).is_some();
+        let template_loc = self.eat_kw(Kw::Template);
+        let template_kw = template_loc.is_some();
         let Some(name) = self.ident() else {
             self.error_here(DiagId::parse_expected_unqualified_id);
             return None;
@@ -2338,10 +2363,31 @@ impl Parser<'_, '_> {
             self.s.diag_missing_template_arg_list(self.loc());
             return None;
         }
-        let name_loc = self.bump().span.lo;
+        let name_span = self.bump().span;
+        let name_loc = name_span.lo;
         if self.s.is_dependent_ctx(q.ctx) || self.s.is_unentered_dependent_member_qualifier(q.ctx) {
             let targs = if self.at(Punct::Less) {
-                let (args, _, _) = self.parse_template_arg_list()?;
+                let cap = if let Some(keyword_loc) = template_loc {
+                    self.s.capture_template_id_fixed(
+                        kiln_ast::written_refs::TemplateIdRecognitionBasis::ExplicitTemplateKeyword {
+                            keyword_loc,
+                        },
+                    )
+                } else {
+                    self.s.capture_template_id_fixed(
+                        kiln_ast::written_refs::TemplateIdRecognitionBasis::DependentMember,
+                    )
+                };
+                let (args, langle, rangle) = self.parse_template_arg_list()?;
+                *tid_out = self.record_template_id(
+                    cap,
+                    Some(DeclName::ident(name)),
+                    name_span,
+                    (langle, rangle),
+                    kiln_ast::written_refs::TemplateIdContext::Type,
+                    true,
+                    false,
+                );
                 Some(self.s.ast.types.arg_list(&args))
             } else {
                 None
@@ -2379,11 +2425,26 @@ impl Parser<'_, '_> {
         // member of an unknown specialization ([temp.dep.type]/6),
         // looked up at instantiation.
         if template_kw && class == NameClass::Dependent && self.at(Punct::Less) {
-            let (args, _, _) = self.parse_template_arg_list()?;
+            let cap = self.s.capture_template_id_fixed(
+                kiln_ast::written_refs::TemplateIdRecognitionBasis::ExplicitTemplateKeyword {
+                    keyword_loc: template_loc.unwrap_or(name_loc),
+                },
+            );
+            let (args, langle, rangle) = self.parse_template_arg_list()?;
+            *tid_out = self.record_template_id(
+                cap,
+                Some(DeclName::ident(name)),
+                name_span,
+                (langle, rangle),
+                kiln_ast::written_refs::TemplateIdContext::Type,
+                true,
+                false,
+            );
             let targs = Some(self.s.ast.types.arg_list(&args));
             return Some(self.s.act_dependent_name_at(q.nns, name, targs, kw, name_loc));
         }
         if self.at(Punct::Less) && (template_kw || is_template_class(class)) {
+            let cap = self.s.capture_template_id_from_class(class, Some(q.ctx), template_loc);
             if let NameClass::TypeTemplate(d) = class {
                 // Ambiguous template-name lookup across namespaces
                 // (`W::S<int>` with an `S` in `W` and in an inline
@@ -2408,7 +2469,19 @@ impl Parser<'_, '_> {
                 self.s.check_type_name_access(name, Some(q.ctx), d, name_loc);
                 self.ctor_template_name(q, name, kw, template_kw, name_loc);
             }
-            let (res, attempts) = self.parse_template_id_rest_with_attempts(class, name, name_loc);
+            let (res, attempts, angles) =
+                self.parse_template_id_rest_with_angles(class, name, name_loc);
+            if let Some(angles) = angles {
+                *tid_out = self.record_template_id(
+                    cap,
+                    Some(DeclName::ident(name)),
+                    name_span,
+                    angles,
+                    kiln_ast::written_refs::TemplateIdContext::Type,
+                    true,
+                    false,
+                );
+            }
             *attempts_out = attempts;
             return match res {
                 // The qualifier as written is sugar: `'O::I<int>'`.
@@ -2718,11 +2791,23 @@ impl Parser<'_, '_> {
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
                 let class = self.s.classify_name(name, None);
+                let cap = self.s.capture_template_id_from_class(class, None, None);
                 if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
                     *via = self.s.friend_type_name_via(name, None, d);
                 }
-                let (res, attempts) =
-                    self.parse_template_id_rest_with_attempts(class, name, name_loc);
+                let (res, attempts, angles) =
+                    self.parse_template_id_rest_with_angles(class, name, name_loc);
+                let tid = angles.and_then(|angles| {
+                    self.record_template_id(
+                        cap,
+                        Some(DeclName::ident(name)),
+                        name_span,
+                        angles,
+                        kiln_ast::written_refs::TemplateIdContext::Type,
+                        false,
+                        false,
+                    )
+                });
                 let ty = match res {
                     Ok(TemplateIdRef::Type(t)) => Some(t),
                     _ => None,
@@ -2742,6 +2827,7 @@ impl Parser<'_, '_> {
                         RefQualifier::NONE,
                         Some((name, None)),
                     ) {
+                        self.s.link_template_id_entry(tid, id);
                         self.last_tname = Some(id);
                         head = Some(kiln_sema::performer::TypeHead::written(id, name_span.lo));
                         place =
