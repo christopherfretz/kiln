@@ -16626,8 +16626,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   opens a per-parameter extent (`Sema::begin_part_extent_reads`, WP-5095): a missed base choice,
   alias, variable or specialization it reads sets the parameter's own bit in `extent_miss` (without
   charging an enclosing function or class template), which every call using that default argument
-  reads (`Sema::probe_default_part_extent`, `Sema::default_arg_is_proved`), while calls supplying an
-  explicit argument and unrelated members stay complete.
+  reads (`Sema::probe_default_part_extent`, `Sema::default_arg_is_proved`). For unevaluated or
+  overload-resolution uses of a templated function (`decltype(...)`), calls supplying an explicit
+  argument and unrelated class-template members stay complete. Known fail-closed over-charges:
+  constant-evaluated calls to a templated function with an explicit argument (where referencing the
+  defaulted parameter in the `constexpr` body reads its `extent_miss` bit onto the body extent),
+  `noexcept(...)` calls to such a function (charged by the unproved `noexcept` operand rule), and
+  member functions of a non-template class whose default argument missed (both explicit-argument
+  calls and unrelated members charge conservatively because the non-template class's extent observes
+  its delayed member default arguments).
 
   **Rule O, narrowed.** Only a use that caused an implicit instantiation fixes an answer. A class
   specialization instantiated before a partial specialization was declared keeps its certificate: a
@@ -16750,7 +16757,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   and member templates), function-template and member-function default arguments (per-parameter
   extents, read at every default-argument use), requires-clauses (head and trailing, walking every
   non-dependent operand under the enclosing declaration's extent), template-head default arguments
-  across class, alias, function and variable templates (including lambdas in them), and concept
+  across class, alias, function and variable templates (including lambdas in them; known fail-closed
+  over-charge: because the template's head extent bit is shared with specialization-head selection,
+  WP-5106, supplying an explicit template argument that replaces a missed template-head default
+  still charges conservatively), and concept
   definitions. The body of a call operator that is
   specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
   wherever the lambda is written) is not held by that declaration either, but it is no gap: every
@@ -16848,17 +16858,30 @@ Over-reporting is acceptable; under-reporting is a defect.
     (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice
     reads and pending rule K edges so misses and pending late waits land on the parameter, field or
     enumerator in `extent_miss` (or the function in `exc_spec_miss`). For a templated function's
-    default argument, the extent is unobserved by the enclosing function or class template so calls
-    passing an explicit argument and unrelated class-template members are not over-charged; every use
-    of a default argument or default member initializer (`Sema::note_default_use`,
-    `Sema::enable_if_default_arg`, and the constant-evaluation / trait proofs) probes the parameter's
-    or field's bit (including matching pattern parameters across redeclarations).
-  - *Hidden friends and member templates*: a missed hidden friend of a non-template class (which ADL
-    may find without reading the class's bit when the class has no bases) and a missed instantiated
-    member function, variable or class template enter `extent_miss` (carried through PCH snapshots and
-    `member_extent_miss` in module images), and template-head and template-extent readers
-    (`Sema::note_template_head_bit`, `Sema::link_template_extent`,
+    default argument, the extent is unobserved by the enclosing function or class template so
+    unevaluated and overload-resolution uses (`decltype(...)`) passing an explicit argument and
+    unrelated class-template members stay complete; every use of a default argument or default member
+    initializer (`Sema::note_default_use`, `Sema::enable_if_default_arg`, and the constant-evaluation
+    / trait proofs) probes the parameter's or field's bit (including matching pattern parameters
+    across redeclarations). Known fail-closed over-charges: constant-evaluated calls to a templated
+    function with an explicit argument (where the `constexpr` body names the defaulted parameter and
+    reads its `extent_miss` bit onto the body extent), `noexcept(...)` calls to such a function, and
+    member functions of a non-template class whose default argument missed (both explicit-argument
+    calls and unrelated members charge through the non-template class's own extent).
+  - *Hidden friends, member templates, and template heads*: a missed hidden friend of a non-template
+    class (which ADL may find without reading the class's bit when the class has no bases) and a
+    missed instantiated member function, variable or class template enter `extent_miss` (carried
+    through PCH snapshots and `member_extent_miss` in module images), and template-head and
+    template-extent readers (`Sema::note_template_head_bit`, `Sema::link_template_extent`,
     `Sema::charge_key_for_template_extent`) walk `instantiated_from` across all four template kinds.
+    Known fail-closed over-charges: (1) because a template's head extent bit is shared with
+    specialization-head selection (WP-5106), supplying an explicit template argument that replaces a
+    missed template-head default still charges conservatively; and (2) for class-template members
+    whose misses land on the class-template pattern bit (member signatures, static member
+    initializers, nested types, member templates), a clean sibling member of the same class template
+    still charges conservatively (unlike an unrelated member beside a missed member-function default
+    argument in an unevaluated/overload-resolution use, or a clean hidden friend beside a missed
+    static member, which stay complete).
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an

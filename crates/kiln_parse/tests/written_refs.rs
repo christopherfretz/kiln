@@ -47327,3 +47327,106 @@ static_assert(__is_same(u7, Other) && __is_same(u8, Meta));
         }
     }
 }
+
+/// WP-5095 (spec/ast.md §18.14.11): pins the documented fail-closed
+/// over-charges alongside their complete unevaluated (`decltype`) controls at
+/// compat 19 and 22 (`verify_written_refs: true`), across cold, warm, and
+/// pre-instantiated orders and both value worlds:
+/// - constant-evaluated explicit-argument calls and `noexcept(...)` calls to a
+///   templated function with a missed default argument;
+/// - explicit-argument calls and unrelated members of a non-template class
+///   whose member default argument missed;
+/// - explicit template arguments replacing a missed template-head default
+///   argument (class and variable templates);
+/// - a clean sibling member of a class template whose other member signature
+///   missed (including when the specialization is already pre-instantiated).
+#[test]
+fn wp5095_known_fail_closed_over_charges() {
+    use std::fmt::Write as _;
+
+    let charged = [
+        "alias:ConstexprExplicitFnDefaultKey<int>",
+        "alias:ConstexprExplicitMemberDefaultKey<int>",
+        "alias:NoexceptExplicitFnDefaultKey<int>",
+        "alias:NonTemplateClassExplicitDefaultKey<int>",
+        "alias:NonTemplateClassUnrelatedMemberKey<int>",
+        "alias:ClassHeadExplicitArgKey<int>",
+        "alias:VarHeadExplicitArgKey<int>",
+        "alias:SiblingMemberCleanKey<int>",
+    ];
+    let complete =
+        ["alias:DecltypeExplicitFnDefaultKey<int>", "alias:DecltypeExplicitMemberDefaultKey<int>"];
+    for compat in [19u32, 22u32] {
+        for (warm, pre_inst) in [(false, false), (true, false), (true, true)] {
+            for size in ["int", "long"] {
+                let mut src = wp5095_prelude(size, warm);
+                let pre = if pre_inst {
+                    "using pre_sib = SiblingMemHost<int>; static_assert(pre_sib::z == 3);\n"
+                } else {
+                    ""
+                };
+                let _ = write!(
+                    src,
+                    "\
+extern W<long> wl_obj;
+template <class T> constexpr bool fn_ce_def_exp(T, bool b = vb) {{ return b; }}
+template <class T> void fn_ne_def_exp(T, const W<long> & = W<long>{{}}) noexcept;
+template <class T> struct MemCeDefExpHost {{
+  static constexpr int f(int x = BaseSel<long>::pick) {{ return x; }}
+}};
+struct NonTmplDefHost {{
+  static int f(int x = BaseSel<long>::pick);
+  static int ok();
+}};
+template <class T, int N = X(S{{}}).v> struct ClassHeadExpHost {{ static constexpr int k = N; }};
+template <class T, bool B = vb> constexpr bool var_head_exp = B;
+template <class T> struct SiblingMemHost {{
+  static Meta f(TrB<long>::type *);
+  static Other f(...);
+  static constexpr int z = 3;
+}};
+{pre}\
+template <class T> using ConstexprExplicitFnDefaultKey = IC<bool, fn_ce_def_exp(T{{}}, true)>;
+template <class T> using DecltypeExplicitFnDefaultKey = decltype(fn_ce_def_exp(T{{}}, true));
+template <class T> using ConstexprExplicitMemberDefaultKey = IC<int, MemCeDefExpHost<T>::f(7)>;
+template <class T> using DecltypeExplicitMemberDefaultKey = decltype(MemCeDefExpHost<T>::f(7));
+template <class T> using NoexceptExplicitFnDefaultKey = IC<bool, noexcept(fn_ne_def_exp(T{{}}, wl_obj))>;
+template <class T> using NonTemplateClassExplicitDefaultKey = decltype(NonTmplDefHost::f(sizeof(T)));
+template <class T> using NonTemplateClassUnrelatedMemberKey = decltype(NonTmplDefHost::ok(), T{{}});
+template <class T> using ClassHeadExplicitArgKey = IC<int, ClassHeadExpHost<T, 7>::k>;
+template <class T> using VarHeadExplicitArgKey = IC<bool, var_head_exp<T, true>>;
+template <class T> using SiblingMemberCleanKey = IC<int, SiblingMemHost<T>::z>;
+using u_ce_fn = ConstexprExplicitFnDefaultKey<int>;
+using u_dt_fn = DecltypeExplicitFnDefaultKey<int>;
+using u_ce_mem = ConstexprExplicitMemberDefaultKey<int>;
+using u_dt_mem = DecltypeExplicitMemberDefaultKey<int>;
+using u_ne_fn = NoexceptExplicitFnDefaultKey<int>;
+using u_nt_exp = NonTemplateClassExplicitDefaultKey<int>;
+using u_nt_ok = NonTemplateClassUnrelatedMemberKey<int>;
+using u_ch_exp = ClassHeadExplicitArgKey<int>;
+using u_vh_exp = VarHeadExplicitArgKey<int>;
+using u_sib = SiblingMemberCleanKey<int>;
+static_assert(u_ce_fn::value && __is_same(u_dt_fn, bool));
+static_assert(u_ce_mem::value == 7 && __is_same(u_dt_mem, int));
+static_assert(u_ne_fn::value && __is_same(u_nt_exp, int) && __is_same(u_nt_ok, int));
+static_assert(u_ch_exp::value == 7 && u_vh_exp::value && u_sib::value == 3);
+"
+                );
+                let (accounts, dump) = key_accounts("wp5095_over_charges.cpp", &src, compat);
+                for label in charged {
+                    assert!(
+                        accounts.get(label).copied().flatten().is_some_and(|n| n >= 1),
+                        "{label} warm={warm} pre={pre_inst} sizeof({size}) compat={compat}:\n{dump}"
+                    );
+                }
+                for label in complete {
+                    assert_eq!(
+                        accounts.get(label),
+                        Some(&Some(0)),
+                        "{label} warm={warm} pre={pre_inst} sizeof({size}) compat={compat}:\n{dump}"
+                    );
+                }
+            }
+        }
+    }
+}
