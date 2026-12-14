@@ -1235,18 +1235,11 @@ impl Sema<'_, '_> {
                 return;
             }
             let primary = self.ast.first(sid.template);
-            let Ok(conv) = self.check_template_args(primary, &sid.args, &sid.arg_locs, sid.loc)
+            let Ok(conv) =
+                self.explicit_inst_arguments(primary, &sid.args, &sid.arg_locs, sid.loc, name_loc)
             else {
                 return;
             };
-            if conv.by_address {
-                self.discard_resolved_nttp_exprs(&sid.args);
-                let d = self
-                    .diag(DiagId::sema_explicit_inst_not_known, name_loc)
-                    .arg(self.decl_name(sid.template));
-                self.emit(d);
-                return;
-            }
             let Ok(v) = self.var_spec_for_converted(primary, conv, &sid.args, sid.loc) else {
                 return;
             };
