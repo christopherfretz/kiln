@@ -2696,14 +2696,16 @@ impl Oven {
             std::mem::take(&mut self.run.thaw_lets),
             std::mem::take(&mut self.run.thaw_consts),
         );
-        let var_reads0 = self.mem.var_reads_len();
-        let saved_read_floor = self.mem.set_read_vars_floor(var_reads0);
+        let tracked0 = if self.mem.track_var_reads {
+            self.mem.flush_tracked_reads(|x| b.var_extent_tracked(x))
+        } else {
+            0
+        };
         let host = self.host_enter(mode);
         let r = self.unbound(|o| o.eval_at(b, init, Some(d), top));
         self.host_leave(host);
-        self.mem.set_read_vars_floor(saved_read_floor);
         let init_read_tracked = self.mem.track_var_reads
-            && self.mem.any_read_var_since(var_reads0, |x| b.var_extent_tracked(x));
+            && self.mem.flush_tracked_reads(|x| b.var_extent_tracked(x)) != tracked0;
         (
             self.run.thaw_depth,
             self.run.thaw_ephemeral,
@@ -2805,11 +2807,13 @@ impl Oven {
             if init_read_tracked && !b.var_extent_tracked(d) {
                 // This variable carries no extent bit of its own yet its lazy
                 // initializer read a tracked variable: keep the resolution
-                // provisional so later evaluations re-observe that read
+                // provisional and skip memoization (without bumping `impure`,
+                // which sema consults for immediate-invocation point
+                // dependence) so later evaluations re-observe that read
                 // (WP-5096).
                 self.mark_provisional(g);
                 self.note_thaw_ephemeral(false);
-                self.run.impure += 1;
+                self.run.no_memo += 1;
             }
             Ok(p)
         } else {

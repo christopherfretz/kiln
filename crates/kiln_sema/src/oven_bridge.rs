@@ -634,14 +634,15 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std::mem::swap(oven, &mut *o);
             self.spare_oven = Some(o);
         }
-        // Re-sync variable-read tracking in case nested sema work introduced
-        // the unit's first extent bit or selection fact while the Oven was
-        // lent out (WP-5096).
+        // Re-sync variable-read tracking and drop cached per-eval clean/tracked
+        // classifications in case nested sema work introduced new extent bits
+        // or selection facts while the Oven was lent out (WP-5096).
         if self.records_written_refs()
             && self.ast.written_refs.subst_keys_on()
             && !(self.no_extent_bits() && self.no_selection_facts())
         {
             oven.set_track_var_reads(true);
+            oven.invalidate_var_read_cache();
         }
         r
     }
@@ -689,13 +690,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             && self.ast.written_refs.subst_keys_on()
             && !(self.no_extent_bits() && self.no_selection_facts());
         let saved_track = oven.set_track_var_reads(track_reads);
-        let saved_read_vars = oven.take_read_vars();
-        let saved_read_floor = oven.set_read_vars_floor(0);
+        let saved_var_reads = oven.take_var_reads();
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
         let r = self.with_sub_engine_frame(|s| f(&mut oven, &mut Bridge { sema: s, run: None }));
-        let read_vars = oven.take_read_vars();
-        oven.restore_read_vars(saved_read_vars);
-        oven.set_read_vars_floor(saved_read_floor);
+        let read_vars = oven.finish_var_reads(saved_var_reads);
         oven.set_track_var_reads(saved_track);
         self.inst.eval_loc = saved;
         self.oven = Some(oven);

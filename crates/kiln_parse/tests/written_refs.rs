@@ -46846,15 +46846,15 @@ static_assert(c_sspec_direct::value && c_sspec_ptr::value && c_sspec_fn::value);
 static_assert(c_spec_direct::value && c_spec_ptr::value && c_spec_fn::value && c_vt::value);
 "#;
 
-/// WP-5096: probing a variable's declaration-extent bit where constant
-/// evaluation reads its value catches variables whose name was bound before
-/// the bit existed — forward-declared namespace-scope variables, out-of-line
-/// static data members, explicit specializations of variable templates, and
-/// indirect reads via pointers, references, aggregates, structured bindings
-/// and `constexpr` functions (including warm `Oven::memo` hits and local
-/// `constexpr` variables), at compat 19 and 22 under both value-flip worlds,
-/// while clean twins and address-only non-reads stay complete
-/// (`unaccounted=0`).
+/// WP-5096 (spec/ast.md §18.14.11): probing a variable's declaration-extent
+/// bit where constant evaluation reads its value catches variables whose name
+/// was bound before the bit existed — forward-declared namespace-scope
+/// variables, out-of-line static data members, explicit specializations of
+/// variable templates, and indirect reads via pointers, references,
+/// aggregates, structured bindings and `constexpr` functions (including warm
+/// `Oven::memo` hits and local `constexpr` variables), at compat 19 and 22
+/// under both value-flip worlds, while clean twins and address-only non-reads
+/// stay complete (`unaccounted=0`).
 #[test]
 fn wp5096_eval_time_var_extent_probe_twins() {
     const CHARGED: &[&str] = &[
@@ -46918,6 +46918,105 @@ fn wp5096_eval_time_var_extent_probe_twins() {
                     "{label} sizeof({size}) compat {compat} expected unaccounted=0:\n{dump}",
                 );
             }
+        }
+    }
+}
+
+/// WP-5096 (spec/ast.md §18.14.11): keeping a lazily-evaluated variable's
+/// resolution provisional when its initializer reads a tracked variable must
+/// not bump `Oven::impure_count` (which sema consults for immediate-invocation
+/// point dependence). At compat 19 and 22 under both value-flip worlds, the
+/// AST dump (including the folded `ConstantExpr` value) and `impure_count`
+/// must stay identical with `-fkiln-written-ref-keys` off vs on.
+#[test]
+fn wp5096_eval_var_init_provisional_preserves_ast_and_impure_count() {
+    let run = |src: &str, compat: u32, keys: bool| -> (String, u64) {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("eval_var_init_impure.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat: compat,
+            written_refs: keys,
+            written_ref_keys: keys,
+            verify_written_refs: keys,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let diags = sink.take();
+        assert!(diags.is_empty(), "compat={compat} keys={keys} diags: {diags:?}");
+        let ast_dump =
+            kiln_ast::dump::dump_to_string(&tu.ast, &kiln_ast::dump::DumpOptions::default());
+        (ast_dump, tu.oven.impure_count())
+    };
+
+    for compat in [19u32, 22u32] {
+        for (size, want_val) in [("int", "false"), ("long", "true")] {
+            let src = format!(
+                r"
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+extern const bool eb;
+constexpr const bool *peb = &eb;
+constexpr bool eb = noexcept(W<long>());
+consteval bool id(bool x) {{ return x; }}
+template <class T> bool tf() {{ const bool l = *peb; return id(l); }}
+"
+            );
+            let (dump_off, impure_off) = run(&src, compat, false);
+            let (dump_on, impure_on) = run(&src, compat, true);
+            let expected_ce = format!("ConstantExpr 'bool' value={want_val}");
+            assert!(
+                dump_off.contains(&expected_ce),
+                "compat={compat} size={size}: expected `{expected_ce}` in AST dump:\n{dump_off}"
+            );
+            assert_eq!(
+                impure_on, impure_off,
+                "compat={compat} size={size}: impure_count changed under written-ref keys"
+            );
+            assert_eq!(
+                dump_on, dump_off,
+                "compat={compat} size={size}: AST dump diverged under written-ref keys"
+            );
+        }
+    }
+}
+
+/// WP-5096 (spec/ast.md §18.14.11): deep recursive constant evaluation
+/// reading alternating clean globals (`A[i] + B[i]`) while an unrelated
+/// declaration carries an extent bit (so variable-read tracking is active)
+/// scales linearly across recursion depths (`DEPTH = 200` and `400`) and
+/// leaves the clean reader key complete (`unaccounted=0`) at compat 19 and 22.
+#[test]
+fn wp5096_alternating_clean_globals_deep_recursion_scales_linearly() {
+    const SRC: &str = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+constexpr bool eb = noexcept(W<long>());
+constexpr int A[64] = {1, 2, 3, 4, 5, 6, 7, 8};
+constexpr int B[64] = {8, 7, 6, 5, 4, 3, 2, 1};
+constexpr int walk(int d) {
+    if (d == 0) return 0;
+    int s = 0;
+    for (int i = 0; i < 64; ++i) s += A[i] + B[i];
+    return s + walk(d - 1);
+}
+template <class T> using Sum = IC<int, walk(__DEPTH__) + 0 * sizeof(T)>;
+using k = Sum<int>;
+static_assert(k::value == __DEPTH__ * 72);
+";
+
+    for compat in [19u32, 22u32] {
+        for depth in [200u32, 400u32] {
+            let src = SRC.replace("__DEPTH__", &depth.to_string());
+            let (accounts, dump) = key_accounts("alt_clean_globals.cpp", &src, compat);
+            assert_eq!(
+                accounts.get("alias:Sum<int>"),
+                Some(&Some(0)),
+                "compat={compat} depth={depth} expected unaccounted=0:\n{dump}",
+            );
         }
     }
 }

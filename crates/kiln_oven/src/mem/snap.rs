@@ -88,8 +88,7 @@ impl Memory {
             check_mask: _,
             rejected_hit: _,
             track_var_reads: _,
-            read_vars: _,
-            read_vars_floor: _,
+            var_reads: _,
             unconstructed,
             trial,
         } = self;
@@ -165,8 +164,7 @@ impl Memory {
             check_mask: _,
             rejected_hit: _,
             track_var_reads: _,
-            read_vars: _,
-            read_vars_floor: _,
+            var_reads: _,
             unconstructed: _,
             trial: _,
         } = self;
@@ -275,8 +273,7 @@ impl Memory {
             check_mask: super::flags::EXTERNAL,
             rejected_hit: Cell::new(0),
             track_var_reads: false,
-            read_vars: RefCell::new(Vec::new()),
-            read_vars_floor: Cell::new(0),
+            var_reads: RefCell::new(super::VarReadState::default()),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         })

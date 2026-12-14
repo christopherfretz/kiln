@@ -798,6 +798,29 @@ pub(crate) enum MemFault {
 /// a stale slot (clang's notes; spec/oven.md "Exceptions").
 const FRAME_QUARANTINE: usize = 16;
 
+/// Per-variable status in [`VarReadState::states`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrackedState {
+    /// Queued in `pending`; the bridge has not been queried yet.
+    Pending,
+    /// The bridge answered `false` (no set or pending extent/selection bit).
+    Clean,
+    /// The bridge answered `true` (set or pending extent/selection bit).
+    Tracked,
+}
+
+/// Transient per-evaluation tracking state for static/global variable reads
+/// (spec/ast.md §18.14.11, WP-5096; not snapshotted). Keeps memo and
+/// initializer checks O(1) while querying `SemaBridge::var_extent_tracked`
+/// at most once per distinct variable per evaluation.
+#[derive(Debug, Default)]
+pub struct VarReadState {
+    vars: Vec<DeclId>,
+    pending: Vec<DeclId>,
+    states: FxHashMap<DeclId, TrackedState>,
+    tracked_hits: u64,
+}
+
 #[derive(Debug)]
 pub(crate) struct Memory {
     pub frame: Space,
@@ -929,18 +952,14 @@ pub(crate) struct Memory {
     /// the running evaluation (WP-3772).
     pub rejected_hit: Cell<u8>,
     /// Record reads of static/global variable objects (`Origin::Global` /
-    /// `Origin::External`) into [`Memory::read_vars`] so sema can probe their
+    /// `Origin::External`) into [`Memory::var_reads`] so sema can probe their
     /// declaration-extent bits at value-read time (WP-5096). When true,
     /// [`flags::CONST`] is set in [`Memory::check_mask`] so static reads route
     /// through [`Memory::check_ordered`] with zero cost when false.
     pub track_var_reads: bool,
-    /// Static/global variables read while [`Memory::track_var_reads`] was true
-    /// (transient; not snapshotted).
-    pub read_vars: RefCell<Vec<DeclId>>,
-    /// Index in [`Memory::read_vars`] below which consecutive-duplicate
-    /// suppression does not fold, so nested memo frames and `eval_var_init`
-    /// observe every variable read within their own span.
-    pub read_vars_floor: Cell<usize>,
+    /// Transient per-evaluation variable-read cache and monotonic tracked-hit
+    /// counter (not snapshotted; WP-5096).
+    pub var_reads: RefCell<VarReadState>,
     /// The base subobjects a constructor did not construct
     /// ([`Memory::set_unconstructed`]) in this evaluation, by pointer:
     /// their bytes are outside their lifetime while their derived object
@@ -1008,8 +1027,7 @@ impl Memory {
             check_mask: flags::EXTERNAL,
             rejected_hit: Cell::new(0),
             track_var_reads: false,
-            read_vars: RefCell::new(Vec::new()),
-            read_vars_floor: Cell::new(0),
+            var_reads: RefCell::new(VarReadState::default()),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         }
@@ -1047,46 +1065,73 @@ impl Memory {
     }
 
     /// Notes that static/global variable `d` had its value read during
-    /// constant evaluation (WP-5096).
+    /// constant evaluation (WP-5096). O(1): already-clean or already-pending
+    /// variables return immediately; already-tracked variables increment the
+    /// monotonic tracked-hit counter without re-querying the bridge.
     #[inline]
     pub fn note_var_read(&self, d: DeclId) {
-        let mut vars = self.read_vars.borrow_mut();
-        if vars.len() > self.read_vars_floor.get() && vars.last() == Some(&d) {
-            return;
+        let mut st = self.var_reads.borrow_mut();
+        match st.states.get(&d) {
+            Some(TrackedState::Clean | TrackedState::Pending) => return,
+            Some(TrackedState::Tracked) => {
+                st.tracked_hits += 1;
+                return;
+            }
+            None => {}
         }
-        vars.push(d);
+        st.states.insert(d, TrackedState::Pending);
+        st.vars.push(d);
+        st.pending.push(d);
     }
 
-    /// Current length of [`Memory::read_vars`].
+    /// Classifies any newly read variables since the last flush via `pred`
+    /// (at most once per distinct variable per evaluation) and returns the
+    /// monotonic tracked-read count. O(1) when no new distinct variable was
+    /// read since the last flush (WP-5096).
     #[inline]
-    pub fn var_reads_len(&self) -> usize {
-        self.read_vars.borrow().len()
+    pub fn flush_tracked_reads(&self, mut pred: impl FnMut(DeclId) -> bool) -> u64 {
+        let pending = {
+            let mut st = self.var_reads.borrow_mut();
+            if st.pending.is_empty() {
+                return st.tracked_hits;
+            }
+            std::mem::take(&mut st.pending)
+        };
+        let mut results = Vec::with_capacity(pending.len());
+        for d in pending {
+            results.push((d, pred(d)));
+        }
+        let mut st = self.var_reads.borrow_mut();
+        for (d, tracked) in results {
+            st.states.insert(d, if tracked { TrackedState::Tracked } else { TrackedState::Clean });
+            if tracked {
+                st.tracked_hits += 1;
+            }
+        }
+        st.tracked_hits
     }
 
-    /// Sets [`Memory::read_vars_floor`], returning the previous value.
+    /// Takes the current evaluation's variable-read state, installing a fresh
+    /// empty state for a nested evaluation (WP-5096).
     #[inline]
-    pub fn set_read_vars_floor(&self, floor: usize) -> usize {
-        self.read_vars_floor.replace(floor)
+    pub fn take_var_reads(&mut self) -> VarReadState {
+        std::mem::take(self.var_reads.get_mut())
     }
 
-    /// Whether any variable recorded in [`Memory::read_vars`] at or after
-    /// `since` satisfies `pred`.
+    /// Restores a saved outer variable-read state and returns the distinct
+    /// variables read during the finished evaluation (WP-5096).
     #[inline]
-    pub fn any_read_var_since(&self, since: usize, mut pred: impl FnMut(DeclId) -> bool) -> bool {
-        let vars = self.read_vars.borrow();
-        vars.get(since..).is_some_and(|slice| slice.iter().copied().any(&mut pred))
+    pub fn finish_var_reads(&mut self, saved: VarReadState) -> Vec<DeclId> {
+        let cur = std::mem::replace(self.var_reads.get_mut(), saved);
+        cur.vars
     }
 
-    /// Takes the variables recorded in [`Memory::read_vars`].
+    /// Drops cached clean/tracked classifications after nested sema work
+    /// (`lend_oven`) that may have added new extent or selection bits, while
+    /// keeping pending reads and the accumulated `vars` list intact (WP-5096).
     #[inline]
-    pub fn take_read_vars(&mut self) -> Vec<DeclId> {
-        std::mem::take(self.read_vars.get_mut())
-    }
-
-    /// Restores a saved variable-read list across a nested evaluation.
-    #[inline]
-    pub fn restore_read_vars(&mut self, vars: Vec<DeclId>) {
-        *self.read_vars.get_mut() = vars;
+    pub fn invalidate_var_read_cache(&mut self) {
+        self.var_reads.get_mut().states.retain(|_, v| *v == TrackedState::Pending);
     }
 
     /// Records rejected-behaviour reliance observed through [`Memory`].
@@ -3969,5 +4014,100 @@ mod tests {
         for f in all {
             assert!(seen.contains(f), "no access faults {f}: {seen:?}");
         }
+    }
+
+    /// WP-5096 (spec/ast.md §18.14.11): alternating reads of clean globals
+    /// across deep nested memo frames query the tracked predicate at most once
+    /// per distinct variable (`O(distinct vars)`, not `O(D^2 * R)`), while
+    /// tracked-variable reads bump `tracked_hits` in every frame that reads
+    /// them and cache invalidation re-queries previously clean variables.
+    #[test]
+    fn var_read_tracking_is_o_distinct_and_tracks_nested_frames() {
+        let mut m = Memory::new(1 << 20);
+        let a = DeclId::new(1);
+        let b = DeclId::new(2);
+        let dirty = DeclId::new(3);
+        m.set_track_var_reads(true);
+
+        // 400 nested frames each reading alternating clean globals `a` and `b`
+        // 256 times (204,800 reads): predicate must be called exactly twice.
+        let mut calls = 0usize;
+        let mut marks = Vec::with_capacity(400);
+        for _ in 0..400 {
+            let h0 = m.flush_tracked_reads(|d| {
+                calls += 1;
+                d == dirty
+            });
+            marks.push(h0);
+            for _ in 0..256 {
+                m.note_var_read(a);
+                m.note_var_read(b);
+            }
+        }
+        for h0 in marks.into_iter().rev() {
+            let h1 = m.flush_tracked_reads(|d| {
+                calls += 1;
+                d == dirty
+            });
+            assert_eq!(h1, h0, "clean alternating reads must not bump tracked_hits");
+        }
+        assert_eq!(calls, 2, "predicate must run once per distinct clean variable");
+        let vars = m.finish_var_reads(VarReadState::default());
+        assert_eq!(vars, vec![a, b]);
+
+        // Tracked variable read in outer + inner frame, plus clean child frame:
+        // predicate runs once for `dirty` and once for `a`, yet both outer and
+        // inner frames observe `tracked_hits != mark` while clean child does not.
+        calls = 0;
+        let outer0 = m.flush_tracked_reads(|d| {
+            calls += 1;
+            d == dirty
+        });
+        m.note_var_read(dirty);
+        let inner_dirty0 = m.flush_tracked_reads(|d| {
+            calls += 1;
+            d == dirty
+        });
+        m.note_var_read(dirty);
+        let inner_dirty1 = m.flush_tracked_reads(|d| {
+            calls += 1;
+            d == dirty
+        });
+        assert_ne!(inner_dirty1, inner_dirty0, "inner frame reading cached dirty var must see hit");
+
+        let inner_clean0 = m.flush_tracked_reads(|d| {
+            calls += 1;
+            d == dirty
+        });
+        m.note_var_read(a);
+        let inner_clean1 = m.flush_tracked_reads(|d| {
+            calls += 1;
+            d == dirty
+        });
+        assert_eq!(
+            inner_clean1, inner_clean0,
+            "clean child frame must not inherit outer dirty hit"
+        );
+
+        let outer1 = m.flush_tracked_reads(|d| {
+            calls += 1;
+            d == dirty
+        });
+        assert_ne!(outer1, outer0, "outer frame must see dirty hit");
+        assert_eq!(calls, 2, "predicate must run once per distinct variable across nested frames");
+
+        // Cache invalidation after nested sema work forces re-querying `a`.
+        m.invalidate_var_read_cache();
+        let before_inv = m.flush_tracked_reads(|_| {
+            calls += 1;
+            true
+        });
+        m.note_var_read(a);
+        let after_inv = m.flush_tracked_reads(|d| {
+            calls += 1;
+            d == a
+        });
+        assert_ne!(after_inv, before_inv, "invalidated variable must be re-queried");
+        assert_eq!(calls, 3);
     }
 }

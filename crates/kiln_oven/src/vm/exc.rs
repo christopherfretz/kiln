@@ -273,7 +273,6 @@ impl Oven {
                 if fr.memo
                     && let Some(p) = self.run.pending.pop()
                 {
-                    self.mem.set_read_vars_floor(p.var_reads_floor);
                     if self.run.checking
                         && let Some(outer) = self.run.pending_rej.pop()
                     {

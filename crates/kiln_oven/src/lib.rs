@@ -235,6 +235,7 @@ pub enum StaticInitEval {
 pub use frame::{FrameEval, FrameObject};
 use host::HostMode;
 pub use host::{HostCalls, HostError, HostOut};
+pub use mem::VarReadState;
 pub use meta::materialize::{ExcCtor, MetaThrow, Shape};
 pub use meta::member_cache::{
     CachedList, MemberCache, MemberEntry, MemberList, filter_members, member_kind,
@@ -1386,24 +1387,25 @@ impl Oven {
         self.mem.set_track_var_reads(track)
     }
 
-    /// Takes the variables read from static/global storage since the last
-    /// [`Oven::take_read_vars`] call.
+    /// Takes the current evaluation's variable-read state, installing a fresh
+    /// empty state for a nested evaluation (WP-5096).
     #[inline]
-    pub fn take_read_vars(&mut self) -> Vec<DeclId> {
-        self.mem.take_read_vars()
+    pub fn take_var_reads(&mut self) -> VarReadState {
+        self.mem.take_var_reads()
     }
 
-    /// Restores a saved variable-read list across a nested evaluation.
+    /// Restores a saved outer variable-read state and returns the distinct
+    /// variables read during the finished evaluation (WP-5096).
     #[inline]
-    pub fn restore_read_vars(&mut self, vars: Vec<DeclId>) {
-        self.mem.restore_read_vars(vars);
+    pub fn finish_var_reads(&mut self, saved: VarReadState) -> Vec<DeclId> {
+        self.mem.finish_var_reads(saved)
     }
 
-    /// Sets the variable-read deduplication floor across a nested evaluation,
-    /// returning the previous floor.
+    /// Drops cached clean/tracked variable classifications after nested sema
+    /// work that may have added new extent or selection bits (WP-5096).
     #[inline]
-    pub fn set_read_vars_floor(&mut self, floor: usize) -> usize {
-        self.mem.set_read_vars_floor(floor)
+    pub fn invalidate_var_read_cache(&mut self) {
+        self.mem.invalidate_var_read_cache();
     }
 
     /// Opens a transactional trial (spec/oven.md "Trial evaluation",
