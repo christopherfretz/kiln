@@ -16206,6 +16206,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   the trait or during it, and whether or not the conversion succeeds. A pure base
   choice stays certified in the corresponding one-file cases, and
   `__is_convertible(D6 *, D6 *)` needs no base choice and stays certified.
+  A declaration image carrying a non-template class with a pure dependent base choice can
+  conservatively charge conversion traits for that class and for fresh consumer specializations
+  that use the same base template (known precision gap, WP-5272).
   Two completions
   are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, which
   rule L charges exactly where the search enters the bases (a nested-name-specifier, both
