@@ -1819,6 +1819,10 @@ pub struct WrittenRefs {
     /// when they were collected: collected on the first use by a split
     /// projection's directive check (WP-5136). Never carried.
     udir_rows: std::sync::OnceLock<(usize, Vec<WrittenRefId>)>,
+    /// The `NamespaceAlias` entries in table order, with the table's length
+    /// when they were collected: collected on the first use by a split
+    /// projection's alias check. Never carried.
+    ns_alias_rows: std::sync::OnceLock<(usize, Vec<WrittenRefId>)>,
     /// Source evidence for namespace views. Never carried.
     pub(crate) ns_layout: Option<Box<NsLayout>>,
     /// The lookup-time marks and the directive index (§18.17, WP-3918):
@@ -3983,6 +3987,24 @@ impl WrittenRefs {
                 .collect::<Vec<_>>()
         };
         let (len, rows) = self.udir_rows.get_or_init(|| (self.len(), collect()));
+        if *len == self.len() {
+            std::borrow::Cow::Borrowed(rows)
+        } else {
+            std::borrow::Cow::Owned(collect())
+        }
+    }
+
+    /// The `NamespaceAlias` entries, in table order. Collected by one pass on
+    /// first use and shared by later calls; collected again, uncached, when
+    /// the table has grown since.
+    pub(crate) fn namespace_alias_rows(&self) -> std::borrow::Cow<'_, [WrittenRefId]> {
+        let collect = || {
+            self.iter()
+                .filter(|(_, r)| r.role == RefRole::NamespaceAlias)
+                .map(|(id, _)| id)
+                .collect::<Vec<_>>()
+        };
+        let (len, rows) = self.ns_alias_rows.get_or_init(|| (self.len(), collect()));
         if *len == self.len() {
             std::borrow::Cow::Borrowed(rows)
         } else {
