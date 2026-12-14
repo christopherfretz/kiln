@@ -3463,15 +3463,27 @@ impl Sema<'_, '_> {
         );
     }
 
-    /// Records the written member-specification of a templated class
-    /// definition as a selection-coverage part (spec/ast.md §18.18).
+    /// Records the written member-specification of a class definition as a
+    /// selection-coverage part (spec/ast.md §18.18) when the class is
+    /// templated or its member-specification recorded a dependent entry
+    /// (e.g. a templated friend declaration).
     pub fn note_member_spec_region(&mut self, record: DeclId, lo: u32) {
-        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+        use kiln_ast::written_refs::{REF_DEPENDENT, RegionPart, RegionSpan};
 
-        if !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX) {
+        if !self.ast.written_refs.subst_keys_on() {
             return;
         }
         let hi = self.ast.written_refs.len() as u32;
+        if !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
+            && !self
+                .ast
+                .written_refs
+                .slice(lo as usize..hi as usize)
+                .iter()
+                .any(|e| e.flags & REF_DEPENDENT != 0)
+        {
+            return;
+        }
         self.append_coverage_spans(
             record,
             &[RegionSpan { lo, hi, part: RegionPart::Members, index: 0 }],

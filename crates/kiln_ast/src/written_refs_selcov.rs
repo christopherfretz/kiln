@@ -19,10 +19,13 @@ use super::{
     SubstKeyId, SubstKind, Unrecorded, WrittenRefId, WrittenRefs, dump_position,
 };
 use crate::Ast;
+use crate::attr::{AttrKind, AttrNode};
 use crate::decl::{DeclFlags, DeclKind, FriendKind};
 use crate::expr::ExprKind;
-use crate::ids::{ArgListId, DeclId, ExprId, QualType, StmtId, TemplateParamListId};
-use crate::types::ExcSpec;
+use crate::ids::{
+    ArgListId, AttrId, DeclId, ExprId, NnsId, QualType, StmtId, TemplateNameId, TemplateParamListId,
+};
+use crate::types::{ArgView, ExcSpec, Nns, TemplateName, TypeView};
 
 /// A part of one written declaration: a run of main-table entries that a
 /// substitution reads as a unit (§18.18 "Parts").
@@ -95,6 +98,9 @@ pub enum Uncovered {
     /// template parameter's default argument, or a non-type template
     /// parameter's declared type (§18.18 "Clause B, `spliced-pattern`").
     SplicedPattern,
+    /// A dependent entry in a declaration attribute or alignment specifier
+    /// (`alignas`, `enable_if`, etc.) of a redeclared entity (§18.18).
+    DeclAttribute,
     /// A dependent entry inside a folded operand omitted from substitution
     /// (§18.18 "Clause C, `folded-operand`").
     FoldedOperand,
@@ -179,6 +185,9 @@ impl CoverageGap {
             CoverageGap::Uncovered { kind: Uncovered::SplicedPattern } => {
                 "uncovered(spliced-pattern)"
             }
+            CoverageGap::Uncovered { kind: Uncovered::DeclAttribute } => {
+                "uncovered(decl-attribute)"
+            }
             CoverageGap::Uncovered { kind: Uncovered::FoldedOperand } => {
                 "uncovered(folded-operand)"
             }
@@ -262,6 +271,9 @@ pub struct SelectionCoverageIndex {
     /// Per entry: lies in an alias type-id, template parameter default
     /// argument, or NTTP declared type (Clause B, `spliced-pattern`).
     spliced_pattern: Vec<bool>,
+    /// Per entry: dependent entry in a declaration attribute or alignment
+    /// specifier of a redeclared entity (`decl-attribute`).
+    decl_attr: Vec<bool>,
     /// Per entry: 1-based index into `name_pool` for `REF_DEPENDENT` and
     /// opaque-list entries' written spelling, or 0 when unavailable.
     entry_names: Vec<u32>,
@@ -454,6 +466,272 @@ fn written_partial(ast: &Ast, d: DeclId) -> Option<DeclId> {
     let member = ast.template_info(d).and_then(|info| info.pattern).unwrap_or(d);
     let owner = ast.decls.get(member).ctx()?;
     ast.partial_spec_info(owner).map(|_| owner)
+}
+
+/// The first declaration of a template name, unwrapping qualified sugar.
+fn template_name_decl(ast: &Ast, mut name: TemplateNameId) -> Option<DeclId> {
+    for _ in 0..8 {
+        match ast.types.template_name_view(name) {
+            TemplateName::Template(d) => return Some(ast.first(d)),
+            TemplateName::Qualified { underlying, .. } => name = underlying,
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// The written template arguments of an out-of-line member's declarator
+/// qualifier component naming `template`, or `None` if absent or ambiguous.
+fn member_partial_qualifier_args(ast: &Ast, decl: DeclId, template: DeclId) -> Option<ArgListId> {
+    let target = ast.first(template);
+    let member = ast.template_info(decl).and_then(|info| info.pattern).unwrap_or(decl);
+    let mut cur = ast.decl_qualifier(member).or_else(|| ast.decl_qualifier(decl));
+    let mut found = None;
+    while let Some(id) = cur {
+        let (prefix, ty) = match ast.types.nns_view(id) {
+            Nns::Type { prefix, ty, .. } => (prefix, Some(ty)),
+            Nns::Namespace { prefix, .. }
+            | Nns::NamespaceAlias { prefix, .. }
+            | Nns::Identifier { prefix, .. } => (prefix, None),
+            Nns::Global | Nns::Splice(_) => (None, None),
+        };
+        if let Some(mut t) = ty {
+            if let TypeView::Elaborated { named, .. } = ast.types.view(t.ty()) {
+                t = named;
+            }
+            if let TypeView::TemplateSpecialization { name, args, alias: false, .. } =
+                ast.types.view(t.ty())
+                && template_name_decl(ast, name) == Some(target)
+            {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(args);
+            }
+        }
+        cur = prefix;
+    }
+    found
+}
+
+fn nns_contains_pattern(
+    ast: &Ast,
+    nns: NnsId,
+    target_ty: Option<QualType>,
+    target_tmpl: Option<TemplateNameId>,
+    depth: u32,
+) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    match ast.types.nns_view(nns) {
+        Nns::Type { prefix, ty, .. } => {
+            type_contains_pattern(ast, ty, target_ty, target_tmpl, depth - 1)
+                || prefix.is_some_and(|p| {
+                    nns_contains_pattern(ast, p, target_ty, target_tmpl, depth - 1)
+                })
+        }
+        Nns::Namespace { prefix, .. }
+        | Nns::NamespaceAlias { prefix, .. }
+        | Nns::Identifier { prefix, .. } => {
+            prefix.is_some_and(|p| nns_contains_pattern(ast, p, target_ty, target_tmpl, depth - 1))
+        }
+        Nns::Global | Nns::Splice(_) => false,
+    }
+}
+
+fn args_contains_pattern(
+    ast: &Ast,
+    args: ArgListId,
+    target_ty: Option<QualType>,
+    target_tmpl: Option<TemplateNameId>,
+    depth: u32,
+) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    ast.types.args(args).iter().any(|arg| match arg.view() {
+        ArgView::Type(t) => type_contains_pattern(ast, t, target_ty, target_tmpl, depth - 1),
+        ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
+            target_tmpl == Some(n)
+                || match ast.types.template_name_view(n) {
+                    TemplateName::Qualified { nns, .. }
+                    | TemplateName::DependentIdentifier { nns, .. } => {
+                        nns_contains_pattern(ast, nns, target_ty, target_tmpl, depth - 1)
+                    }
+                    _ => false,
+                }
+        }
+        ArgView::Pack(p) => args_contains_pattern(ast, p, target_ty, target_tmpl, depth - 1),
+        _ => false,
+    })
+}
+
+fn type_contains_pattern(
+    ast: &Ast,
+    ty: QualType,
+    target_ty: Option<QualType>,
+    target_tmpl: Option<TemplateNameId>,
+    depth: u32,
+) -> bool {
+    if depth == 0 {
+        return false;
+    }
+    if target_ty.is_some_and(|t| t.without_quals() == ty.without_quals()) {
+        return true;
+    }
+    let next = depth - 1;
+    match ast.types.view(ty.ty()) {
+        TypeView::Pointer(t)
+        | TypeView::LValueRef(t)
+        | TypeView::RValueRef(t)
+        | TypeView::IncompleteArray(t)
+        | TypeView::VariableArray { elem: t, .. }
+        | TypeView::DependentSizedArray { elem: t, .. }
+        | TypeView::Paren(t)
+        | TypeView::Complex(t)
+        | TypeView::Atomic(t)
+        | TypeView::Vector { elem: t, .. }
+        | TypeView::DependentVector { elem: t, .. }
+        | TypeView::ExtQual { base: t, .. }
+        | TypeView::DependentAddrSpace { pointee: t, .. }
+        | TypeView::PackExpansion { pattern: t, .. }
+        | TypeView::PackIndexing { pattern: t, .. }
+        | TypeView::UnaryTransform { base: t, .. }
+        | TypeView::Attributed { modified: t, .. }
+        | TypeView::Decayed { original: t, .. } => {
+            type_contains_pattern(ast, t, target_ty, target_tmpl, next)
+        }
+        TypeView::ConstantArray(a) => {
+            type_contains_pattern(ast, a.elem, target_ty, target_tmpl, next)
+        }
+        TypeView::MemberPointer { pointee, class } => {
+            type_contains_pattern(ast, pointee, target_ty, target_tmpl, next)
+                || type_contains_pattern(ast, QualType::unqual(class), target_ty, target_tmpl, next)
+        }
+        TypeView::Function(p) => {
+            type_contains_pattern(ast, p.ret(), target_ty, target_tmpl, next)
+                || ast
+                    .types
+                    .params(&p)
+                    .iter()
+                    .any(|&pt| type_contains_pattern(ast, pt, target_ty, target_tmpl, next))
+        }
+        TypeView::Elaborated { nns, named, .. } => {
+            type_contains_pattern(ast, named, target_ty, target_tmpl, next)
+                || nns.is_some_and(|n| nns_contains_pattern(ast, n, target_ty, target_tmpl, next))
+        }
+        TypeView::QualifiedArray { base, .. } => {
+            type_contains_pattern(ast, QualType::unqual(base), target_ty, target_tmpl, next)
+        }
+        TypeView::TemplateSpecialization { name, args, .. } => {
+            target_tmpl == Some(name)
+                || args_contains_pattern(ast, args, target_ty, target_tmpl, next)
+                || match ast.types.template_name_view(name) {
+                    TemplateName::Qualified { nns, .. }
+                    | TemplateName::DependentIdentifier { nns, .. } => {
+                        nns_contains_pattern(ast, nns, target_ty, target_tmpl, next)
+                    }
+                    _ => false,
+                }
+        }
+        TypeView::DependentName { nns, .. } => {
+            nns_contains_pattern(ast, nns, target_ty, target_tmpl, next)
+        }
+        TypeView::DependentTemplateSpecialization { nns, args, .. } => {
+            nns_contains_pattern(ast, nns, target_ty, target_tmpl, next)
+                || args_contains_pattern(ast, args, target_ty, target_tmpl, next)
+        }
+        TypeView::Auto { args: Some(args), .. } => {
+            args_contains_pattern(ast, args, target_ty, target_tmpl, next)
+        }
+        _ => false,
+    }
+}
+
+/// Whether dependent entry `id` (with no covering part of its redeclared
+/// `owner`) lies inside a declaration attribute, alignment specifier, or
+/// annotation operand written on `owner`.
+fn is_decl_attr_site(
+    refs: &WrittenRefs,
+    ast: &Ast,
+    sm: &SourceManager,
+    owner: DeclId,
+    id: WrittenRefId,
+) -> bool {
+    let entry_pos = sm.offset_of(sm.expansion_loc(refs.get(id).range.lo));
+    let mut decls = [None; 3];
+    decls[0] = Some(owner);
+    if let Some(t) = ast.described_template(owner) {
+        decls[1] = Some(t);
+    }
+    if let Some(p) = ast.template_info(owner).and_then(|i| i.pattern) {
+        decls[2] = Some(p);
+    }
+    let mut exprs = Vec::new();
+    let mut types = Vec::new();
+    for d in decls.into_iter().flatten() {
+        if ast.decls.get(d).has(DeclFlags::HAS_ATTRS) {
+            for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
+                let n = ast.attrs.get(a);
+                if n.flags & AttrNode::INHERITED != 0 {
+                    continue;
+                }
+                ast.attr_written_exprs(a, &mut exprs);
+                match n.kind {
+                    AttrKind::ALIGNED | AttrKind::PREFERRED_NAME => {
+                        if let Some(t) = QualType::from_raw(n.b) {
+                            types.push(t);
+                        }
+                    }
+                    AttrKind::GSL_OWNER | AttrKind::GSL_POINTER
+                        if n.flags & AttrNode::GSL_HAS_TYPE != 0 =>
+                    {
+                        if let Some(t) = QualType::from_raw(n.b) {
+                            types.push(t);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if let Some(&e) = ast.decls.cold.alignment.get(d) {
+            exprs.push(e);
+        }
+        for ann in ast.lists.iter::<crate::annot::AnnId>(ast.annots.of_decl(d)) {
+            exprs.push(ast.annots.get(ann).expr);
+        }
+    }
+    if let Some((file, off)) = entry_pos {
+        for e in exprs {
+            if let (Some((bf, bo)), Some((ef, eo))) = (
+                sm.offset_of(sm.expansion_loc(ast.begin_loc(e))),
+                sm.offset_of(sm.expansion_loc(ast.end_loc(e))),
+            ) && bf == file
+                && ef == file
+                && bo <= off
+                && off <= eo
+            {
+                return true;
+            }
+        }
+    }
+    if !types.is_empty() {
+        for (node, nid) in refs.pattern_nodes() {
+            if nid != id {
+                continue;
+            }
+            let (target_ty, target_tmpl) = match node {
+                PatternNode::Type(t, _) => (Some(t), None),
+                PatternNode::Template(n, _) => (None, Some(n)),
+                _ => continue,
+            };
+            if types.iter().any(|&t| type_contains_pattern(ast, t, target_ty, target_tmpl, 16)) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Both absent, or both present and equivalent.
@@ -766,6 +1044,7 @@ impl WrittenRefs {
             opaque_lists,
             discarded_alias_arg,
             spliced_pattern,
+            decl_attr: vec![false; self.len()],
             entry_names,
             name_pool,
             unclassified_holders: FxHashMap::default(),
@@ -819,10 +1098,19 @@ impl WrittenRefs {
             }
             let Some(owner) = self.site_owner(ast, id) else { continue };
             let entity = entity_of(ast, owner);
+            let lacks_part = Self::redeclared(ast, owner)
+                && self
+                    .pattern_part_of(&index, id)
+                    .is_none_or(|p| !Self::part_covers_owner(ast, p, owner));
+            if lacks_part && is_decl_attr_site(self, ast, sm, owner, id) {
+                index.decl_attr[id.index()] = true;
+            }
             if !index.nodes[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::NoPatternNode);
             } else if index.is_image_type_site(self, id) {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::ModuleImagePattern);
+            } else if index.decl_attr[id.index()] {
+                index.uncovered_holders.entry(entity).or_insert(Uncovered::DeclAttribute);
             } else if index.discarded_alias_arg[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::DiscardedAliasArg);
             } else if index.spliced_pattern[id.index()] {
@@ -830,11 +1118,7 @@ impl WrittenRefs {
             } else if entry.extra_flags & REF_FOLDED_OPERAND != 0 {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::FoldedOperand);
             }
-            if Self::redeclared(ast, owner)
-                && self
-                    .pattern_part_of(&index, id)
-                    .is_none_or(|p| !Self::part_covers_owner(ast, p, owner))
-            {
+            if lacks_part && !index.decl_attr[id.index()] {
                 index.unclassified_holders.entry(entity).or_insert(owner);
             }
         }
@@ -931,7 +1215,23 @@ impl WrittenRefs {
                 PatternRoot::Type(ast.decls.typedef(alias)?.underlying)
             }
             RegionPart::ReturnType => PatternRoot::Type(prototype()?.ret()),
-            RegionPart::ParamType => PatternRoot::Type(*ast.types.params(prototype()?).get(index)?),
+            RegionPart::ParamType => {
+                let f = fn_of(ast, decl)?;
+                let ty = ast
+                    .decls
+                    .function(f)
+                    .and_then(|fd| ast.lists.iter::<DeclId>(fd.params).nth(index))
+                    .and_then(|p| {
+                        ast.decls
+                            .param(p)
+                            .and_then(|pd| pd.original_ty)
+                            .or_else(|| declared_type(p))
+                    })
+                    .or_else(|| {
+                        prototype().and_then(|p| ast.types.params(p).get(index).copied())
+                    })?;
+                PatternRoot::Type(ty)
+            }
             RegionPart::Noexcept => {
                 let spec = ast.types.exc_spec(prototype()?);
                 if spec == ExcSpec::None || matches!(spec, ExcSpec::Deferred(_)) {
@@ -946,8 +1246,13 @@ impl WrittenRefs {
                 PatternRoot::Contract(ast.lists.iter::<StmtId>(list).nth(index)?)
             }
             RegionPart::Args => {
-                let (_, partial) = ast.partial_spec_info(written_partial(ast, decl)?)?;
-                PatternRoot::Arguments(partial.template, partial.args)
+                if let Some((_, partial)) = ast.partial_spec_info(decl) {
+                    PatternRoot::Arguments(partial.template, partial.args)
+                } else {
+                    let (_, partial) = ast.partial_spec_info(written_partial(ast, decl)?)?;
+                    let args = member_partial_qualifier_args(ast, decl, partial.template)?;
+                    PatternRoot::Arguments(partial.template, args)
+                }
             }
             _ => return None,
         })
@@ -1192,6 +1497,9 @@ impl WrittenRefs {
         if ix.is_image_type_site(self, id) {
             return Some(Uncovered::ModuleImagePattern);
         }
+        if ix.decl_attr.get(id.index()).copied().unwrap_or(false) {
+            return Some(Uncovered::DeclAttribute);
+        }
         if let Some(kind) = self
             .site_owner(ast, id)
             .into_iter()
@@ -1248,6 +1556,14 @@ impl WrittenRefs {
         }
         let group = match group {
             Ok(g) => g,
+            Err(CoverageGap::UnclassifiedPosition { .. }) => {
+                if let Some(kind) = self.uncovered_kind(ast, ix, id, None, true) {
+                    return incomplete(CoverageGap::Uncovered { kind });
+                }
+                return incomplete(CoverageGap::UnclassifiedPosition {
+                    owner: self.site_owner(ast, id).unwrap_or(ast.tu),
+                });
+            }
             Err(gap) => return incomplete(gap),
         };
         let parts: Vec<&PatternPart> = group.part.iter().chain(&group.parts).collect();

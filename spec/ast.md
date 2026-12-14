@@ -8487,8 +8487,9 @@ onto its directive declaration (`take_explicit_inst_named()`, falling
 back to `self.s.context()` when ill-formed and unmatched; WP-5011). A template head's mark is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
-pattern of the template whose parameter list the head is, else
-`parsed`, the last declaration the head's simple-declaration declared).
+pattern of the template or the partial specialization whose parameter
+list the head is, else `parsed`, the last declaration the head's
+simple-declaration declared).
 An enumerator, a `static_assert` and a using-directive (its mark taken
 before its qualifier, WP-3901) claim with `claim_written_names`, names
 only: their closures keep the lexical context (§5.9). A using-directive
@@ -19364,7 +19365,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `SuspendedInstantiation` | `suspended_instantiations() != 0` |
 | `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
-| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.18 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution) |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.18 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
 | `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 

@@ -1722,3 +1722,196 @@ fn complete_twin_group_rows_carry_complete_ordinary_and_adl_routes() {
         assert!(out.value.is_some(), "{out:?}");
     }
 }
+
+#[test]
+fn verify_selection_twins_with_decl_extents_active() {
+    let dir = scratch("selection-coverage-verify-decl-extents");
+    let source = "struct Box {\n\
+                  using Elem = long long;\n\
+                  static constexpr bool ready() { return true; }\n\
+                  };\n\
+                  template<class T> requires (sizeof(typename T::Elem) >= 4 && T::ready())\n\
+                  void check_constraint(T);\n\
+                  template<class T> requires (sizeof(typename T::Elem) >= 4 && T::ready())\n\
+                  void check_constraint(T) {}\n\
+                  template<class T> void check_noexcept(T)\n\
+                      noexcept(sizeof(typename T::Elem) >= 4 && T::ready());\n\
+                  template<class T> void check_noexcept(T)\n\
+                      noexcept(sizeof(typename T::Elem) >= 4 && T::ready()) {}\n\
+                  void use() {\n\
+                      check_constraint(Box{});\n\
+                      check_noexcept(Box{});\n\
+                  }\n";
+    let file = dir.join("twins_extents.cpp");
+    std::fs::write(&file, source).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "twins_extents.cpp",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success(),
+            "{compat}: verify with -fkiln-decl-extents failed:\n{stderr}"
+        );
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for name in ["Elem", "ready"] {
+            let locs = positions(source, name);
+            assert!(locs.len() >= 4, "{compat}: expected paired {name} sites");
+            for pos in &locs[locs.len() - 4..] {
+                let rows = section(&stdout, pos);
+                assert!(
+                    rows.iter().any(|r| r.starts_with("complete ")),
+                    "{compat}: {name} at {pos} should be complete:\n{stdout}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn out_of_line_ctor_param_twins_verify_cleanly() {
+    let dir = scratch("selection-coverage-out-of-line-ctor");
+    let source = "template<class T> struct Z {\n\
+                  Z(typename T::t);\n\
+                  };\n\
+                  struct P { using t = int; };\n\
+                  template<class T> Z<T>::Z(typename T::t) {}\n\
+                  void use() { Z<P> z(1); (void)z; }\n";
+    let file = dir.join("ctor.cpp");
+    std::fs::write(&file, source).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "ctor.cpp",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}: ctor verify failed:\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for pos in ["2:15", "5:39"] {
+            let rows = section(&stdout, pos);
+            assert!(
+                rows.iter().any(|r| r.starts_with("complete part=ParamType[0] twins=")),
+                "{compat}: {pos} should be a complete ParamType twin:\n{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn out_of_line_partial_spec_member_args_verify_cleanly() {
+    let dir = scratch("selection-coverage-partial-member-args");
+    let source = "template<class T> struct X { using type = void; };\n\
+                  template<class T, class E = void> struct F;\n\
+                  template<class T> struct F<T, typename X<T>::type> {\n\
+                    int g() const;\n\
+                    template<class C> int f(C) const;\n\
+                  };\n\
+                  template<class T> int F<T, typename X<T>::type>::g() const { return 1; }\n\
+                  template<class T> template<class C>\n\
+                  int F<T, typename X<T>::type>::f(C c) const { return c; }\n\
+                  int use() { return F<int>().g() + F<long>().f(2); }\n";
+    let file = dir.join("partial_member.cpp");
+    std::fs::write(&file, source).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "partial_member.cpp",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}: partial member verify failed:\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for pos in ["3:46", "7:43", "9:25"] {
+            let rows = section(&stdout, pos);
+            assert!(
+                rows.iter().any(|r| r.starts_with("complete part=Args[0] twins=")),
+                "{compat}: {pos} should be a complete Args twin:\n{stdout}"
+            );
+        }
+    }
+}
+
+#[test]
+fn redeclared_attributes_and_non_template_friends_partition_cleanly() {
+    let dir = scratch("selection-coverage-redecl-attrs-friends");
+    let source = "struct alignas(32) Wide { char c; };\n\
+                  template<class T> struct C {\n\
+                    using Type = Wide;\n\
+                    static constexpr int Boundary = 32;\n\
+                    static int size, type, expr;\n\
+                  };\n\
+                  template<class T> alignas(sizeof(typename C<T>::Type)) int C<T>::size;\n\
+                  template<class T> alignas(typename C<T>::Type) int C<T>::type;\n\
+                  template<class T> alignas(C<T>::Boundary) int C<T>::expr;\n\
+                  struct W {\n\
+                    template<class T> int m(T t) __attribute__((enable_if(t < 0, \"neg\")));\n\
+                  };\n\
+                  template<class T> int W::m(T t) __attribute__((enable_if(t < 0, \"neg\"))) {\n\
+                    return 7;\n\
+                  }\n\
+                  class B;\n\
+                  template<class T> struct A { struct Member { static int get(const B &b); }; };\n\
+                  class B {\n\
+                    template<class T> friend class A<T>::Member;\n\
+                    int n = 1;\n\
+                  };\n\
+                  int use() {\n\
+                    W w;\n\
+                    return C<int>::size + C<int>::type + C<int>::expr + w.m(-1);\n\
+                  }\n";
+    let file = dir.join("attrs_friends.cpp");
+    std::fs::write(&file, source).unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                compat,
+                "-Wno-unsupported-friend",
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "attrs_friends.cpp",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}: attrs/friends verify failed:\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for pos in ["7:49", "8:42", "9:33", "11:57", "13:60"] {
+            let rows = section(&stdout, pos);
+            assert!(
+                rows.iter().any(|r| r.contains("incomplete(uncovered(decl-attribute))")),
+                "{compat}: {pos} should report uncovered(decl-attribute):\n{stdout}"
+            );
+        }
+    }
+}
