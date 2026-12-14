@@ -16133,9 +16133,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   closes, each class with a missed base choice must have a base-choice read recorded by the holder
   (rules B and L), an edge to its `BaseClause` key, or a charge on the holder. The class's own extent
   and bookkeeping that cannot change the result are exempt. If the read computes a completion fact
-  over the base closure, the fact's consumer accounts for that closure through rule B. A read with no
-  such evidence is a verifier error and counts in `census-unaccounted-base-reads`, with a ceiling of
-  zero. A child key relied on while it is still open (a cycle) is charged conservatively. The account
+  over the base closure, the fact's consumer accounts for that closure through rule B. A deleting
+  destructor's alignment query also accounts for the base choices of classes contained by value,
+  whether the layout was computed or cached. A read with no such evidence is a verifier error and
+  counts in `census-unaccounted-base-reads`, with a ceiling of zero. A child key relied on while it is
+  still open (a cycle) is charged conservatively. The account
   never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it

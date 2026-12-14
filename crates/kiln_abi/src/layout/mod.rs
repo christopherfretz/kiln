@@ -16,7 +16,7 @@ pub(crate) mod props;
 mod record;
 mod subobject;
 
-use kiln_ast::decl::DeclFlags;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::types::{BuiltinType, RecordLayout, TargetTypes, TypeView, VectorKind};
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_source::fx::{FxHashMap, FxHashSet};
@@ -312,24 +312,7 @@ impl<'a> Layouter<'a> {
     /// Classes `first` contains by value (fields through arrays and
     /// `_Atomic`, and bases).
     fn deps(&self, first: DeclId) -> Vec<DeclId> {
-        let ast = self.ast;
-        let Some(def) = ast.definition(first) else { return Vec::new() };
-        let mut out = Vec::new();
-        for f in props::fields(ast, def) {
-            let mut v = props::strip_arrays(ast, f.ty);
-            if let TypeView::Atomic(inner) = v {
-                v = props::strip_arrays(ast, inner);
-            }
-            if let TypeView::Record(r) = v {
-                out.push(ast.first(r));
-            }
-        }
-        for b in ast.decls.bases(def, &ast.lists) {
-            if let Some(r) = props::as_record(ast, b.ty) {
-                out.push(r);
-            }
-        }
-        out
+        self.ast.definition(first).map_or_else(Vec::new, |def| record_dependencies(self.ast, def))
     }
 
     fn compute(&mut self, first: DeclId) -> RecordFacts {
@@ -500,6 +483,32 @@ impl<'a> Layouter<'a> {
 /// Rounds `v` up to a multiple of `a` (`a` = 0 or 1 leaves it).
 pub(crate) fn align_to(v: u64, a: u64) -> u64 {
     if a <= 1 { v } else { v.div_ceil(a).saturating_mul(a) }
+}
+
+/// The records whose layout `def` contains by value, including bases and
+/// fields through arrays and atomic types. These dependencies also apply
+/// when a layout query reuses a cached result.
+pub fn record_dependencies(ast: &Ast, def: DeclId) -> Vec<DeclId> {
+    let mut out = Vec::new();
+    for member in ast.members(def) {
+        let field = ast.decls.get(member);
+        let Some(field_ty) = field.ty().filter(|_| field.kind() == DeclKind::Field) else {
+            continue;
+        };
+        let mut ty = props::strip_arrays(ast, field_ty);
+        if let TypeView::Atomic(inner) = ty {
+            ty = props::strip_arrays(ast, inner);
+        }
+        if let TypeView::Record(record) = ty {
+            out.push(ast.first(record));
+        }
+    }
+    for base in ast.decls.bases(def, &ast.lists) {
+        if let Some(record) = props::as_record(ast, base.ty) {
+            out.push(record);
+        }
+    }
+    out
 }
 
 /// `sizeof`/`alignof` of `q` on `target` (spec/types.md §11

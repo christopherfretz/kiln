@@ -15,6 +15,7 @@ use kiln_ast::exact_map::DeclAnswers;
 use kiln_ast::types::RecordLayout;
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_snap::{Reader, Schema, Snap, SnapError, Writer};
+use kiln_source::fx::FxHashSet;
 
 use crate::Sema;
 
@@ -41,6 +42,25 @@ pub fn size_align(ast: &Ast, ty: QualType, target: &Target) -> Option<(u64, u64)
 /// other file in `kiln_sema` reads `Ast::layouts` directly.
 pub(crate) fn cached_record_layout_for_decode(ast: &Ast, def: DeclId) -> Option<&RecordLayout> {
     ast.layouts.get(ast.first(def))
+}
+
+/// The complete records whose layout the query uses, including the root,
+/// its bases, and its by-value fields. Walk the same graph on cache hits.
+pub(crate) fn layout_dependencies(ast: &Ast, record: DeclId) -> Vec<DeclId> {
+    let _quiet = kiln_ast::ast::audit_quiet();
+    let mut seen = FxHashSet::default();
+    let mut next = vec![ast.first(record)];
+    let mut records = Vec::new();
+    while let Some(class) = next.pop() {
+        if !seen.insert(class) {
+            continue;
+        }
+        if let Some(def) = ast.definition_unaudited(class) {
+            records.push(class);
+            next.extend(kiln_abi::layout::record_dependencies(ast, def));
+        }
+    }
+    records
 }
 
 /// Private wrapper around [`kiln_abi::LayoutCache`] so only this module can
@@ -231,6 +251,9 @@ impl Sema<'_, '_> {
     /// [`SealedLayoutCache`]: records the class's `(size, align, offsets)`
     /// into `layout_digest` on EVERY call (hit or miss).
     pub(crate) fn query_complete_class_align(&mut self, ty: QualType) -> u64 {
+        if let Some(record) = self.ast.types.as_record(ty) {
+            self.note_layout_base_reads(record);
+        }
         let cache = std::mem::take(&mut self.layout_cache.0);
         let mut lay = kiln_abi::Layouter::with_cache(&self.ast, &self.abi, cache);
         let tl = lay.type_layout(ty);

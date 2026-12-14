@@ -5175,6 +5175,31 @@ impl Sema<'_, '_> {
         self.note_base_choice_reads(&closure);
     }
 
+    /// Layout also depends on the base choices of embedded member types.
+    /// Read the same dependencies on a layout cache hit as on formation.
+    pub(crate) fn note_layout_base_reads(&self, record: DeclId) {
+        if self.key_scopes.reads_muted.get() != 0
+            || !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+        {
+            return;
+        }
+        let (holder, tees) = self.extent_holder_tees();
+        if !matches!(holder, ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt)
+            && tees.is_empty()
+        {
+            return;
+        }
+        let own_extent = (holder == ExtentHolder::Extent)
+            .then(|| self.key_scopes.extents.last().map(|extent| self.ast.first(extent.entity)))
+            .flatten();
+        let mut through = crate::layout::layout_dependencies(&self.ast, record);
+        if let Some(class) = own_extent {
+            through.retain(|&dep| dep != class);
+        }
+        self.note_base_choice_reads(&through);
+    }
+
     /// Rule B for argument-dependent lookup (spec/ast.md §18.14.11): it
     /// entered the bases of each class in `classes` (first declarations)
     /// without a completion request, so it reads their base-specifier
