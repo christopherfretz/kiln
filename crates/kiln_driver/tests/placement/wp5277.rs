@@ -207,7 +207,12 @@ fn wp5277_native_arms_confirm_the_boundary() {
     let dir = scratch::scratch("wp5277-native");
     let positive = format!("{DEFINITIONS}{MEMBER}");
     let pasted = |source: &str| source.replace(" /*edge*/", "\nint m;\n");
-    for clang in ["clang++-19", "clang++-22"] {
+    let clangs: Vec<_> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|clang| Command::new(clang).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+    for clang in clangs {
         for arm in ["-UALT", "-DALT"] {
             let flags = [arm, "-Werror=ignored-attributes"];
             compile_with_clang(clang, &dir, &pasted(&positive), &flags);

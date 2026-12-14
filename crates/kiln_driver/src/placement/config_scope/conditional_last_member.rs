@@ -26,6 +26,8 @@ impl Definition {
         canon: &CanonDef,
         site: Option<&DefineSiteInfo>,
     ) -> Option<Self> {
+        use CanonTok::{Ident, Punct as TokenPunct};
+
         let &(base, hash, ref path) = site?;
         let (guard, chain, arm) = match path.as_slice() {
             [(chain, arm)] => (None, *chain, *arm),
@@ -37,12 +39,15 @@ impl Definition {
         if canon.func_like {
             return None;
         }
-        use CanonTok::{Ident, Punct as P};
         let (&ty, &name, function) = match canon.tokens.as_slice() {
-            [Ident(ty), Ident(name), P(Punct::Semi)] => (ty, name, false),
-            [Ident(ty), Ident(name), P(Punct::LParen), P(Punct::RParen), P(Punct::Semi)] => {
-                (ty, name, true)
-            }
+            [Ident(ty), Ident(name), TokenPunct(Punct::Semi)] => (ty, name, false),
+            [
+                Ident(ty),
+                Ident(name),
+                TokenPunct(Punct::LParen),
+                TokenPunct(Punct::RParen),
+                TokenPunct(Punct::Semi),
+            ] => (ty, name, true),
             _ => return None,
         };
         match interner.as_str(ty) {
