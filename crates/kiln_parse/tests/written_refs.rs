@@ -41016,6 +41016,23 @@ fn constexpr_bodies_memoizes_ast_work_and_preserves_budget() {
             }),
             "compat {compat}:\n{dump}"
         );
+
+        let mixed = constexpr_body_dag(44, 1)
+            + &format!(
+                "constexpr int extra(int x) {{ return x{}; }}\n\
+                 template<int N> using Extra = Value<extra(N)>;\nusing E = Extra<0>;\n\
+                 template<int N> using Both = Value<g43(N) + extra(N)>;\nusing B = Both<0>;\n",
+                " + (x & 0)".repeat(60)
+            );
+        let (accounts, dump) = key_accounts("constexpr_body_dag_mixed.cpp", &mixed, compat);
+        for (name, expected) in [("alias:Probe<", 0), ("alias:Extra<", 0), ("alias:Both<", 1)] {
+            assert!(
+                accounts
+                    .iter()
+                    .any(|(label, &account)| label.starts_with(name) && account == Some(expected)),
+                "{name} compat {compat}:\n{dump}"
+            );
+        }
     }
 }
 

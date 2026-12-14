@@ -288,6 +288,9 @@ struct BodyClosureMemo {
     /// Absent when the walk reached its budget within the body. Then
     /// `nodes` is a lower bound, usable only to prove exhaustion again.
     callees: Option<Box<[DeclId]>>,
+    /// A walk from just this function exhausted its worklist with every
+    /// reachable body formed and accounted for by a completed local walk.
+    whole_closure_proved: bool,
 }
 
 #[cfg(any(test, feature = "inst-work-counter"))]
@@ -8472,6 +8475,14 @@ impl Sema<'_, '_> {
             self.key_scopes.body_closure_memo_gen = self.key_scopes.miss_gen;
         }
         let generation = self.key_scopes.miss_gen;
+        let mut whole_root = seeds.first().map(|&f| self.ast.first(f)).filter(|&first| {
+            seed_exprs.is_empty() && seeds.iter().all(|&f| self.ast.first(f) == first)
+        });
+        if whole_root.is_some_and(|root| {
+            self.key_scopes.body_closure_memo.get(&root).is_some_and(|m| m.whole_closure_proved)
+        }) {
+            return None;
+        }
         let mut seen: FxHashSet<DeclId> = FxHashSet::default();
         let mut work: Vec<DeclId> = Vec::new();
         let mut nodes = 0usize;
@@ -8494,6 +8505,7 @@ impl Sema<'_, '_> {
         let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
         let mut memo = None;
         let mut memo_callees = Vec::new();
+        let mut walked_body = false;
         // The seed expressions are walked first, as a body without a
         // function.
         'walk: loop {
@@ -8680,11 +8692,23 @@ impl Sema<'_, '_> {
                     body,
                     nodes: nodes - start,
                     callees: Some(std::mem::take(&mut memo_callees).into_boxed_slice()),
+                    whole_closure_proved: false,
                 };
                 let _ = self.key_scopes.body_closure_memo.insert(first, completed);
+            } else if walked_body {
+                whole_root = None;
             }
+            walked_body = false;
             memo_callees.clear();
-            let f = work.pop()?;
+            let Some(f) = work.pop() else {
+                if let Some(root) = whole_root
+                    && self.key_scopes.miss_gen == generation
+                    && let Some(cached) = self.key_scopes.body_closure_memo.get_mut(&root)
+                {
+                    cached.whole_closure_proved = true;
+                }
+                return None;
+            };
             if self.body_missed(f) {
                 return Some(ExtentChargeEvent::FunctionBody);
             }
@@ -8722,6 +8746,7 @@ impl Sema<'_, '_> {
                 }
                 memo = Some((first, body, nodes));
             }
+            walked_body = true;
             // An implicitly destroyed subobject's destructor runs too.
             if self.kind_of(def) == DeclKind::CXXDestructor
                 && let Some(class) = self.ast.decls.get(def).ctx()
@@ -8769,7 +8794,12 @@ impl Sema<'_, '_> {
         if let Some((first, body, start)) = memo
             && self.key_scopes.miss_gen == generation
         {
-            let exhausted = BodyClosureMemo { body, nodes: nodes - start, callees: None };
+            let exhausted = BodyClosureMemo {
+                body,
+                nodes: nodes - start,
+                callees: None,
+                whole_closure_proved: false,
+            };
             let _ = self.key_scopes.body_closure_memo.insert(first, exhausted);
         }
         Some(ExtentChargeEvent::NodeKind)
