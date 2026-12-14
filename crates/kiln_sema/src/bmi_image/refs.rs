@@ -344,6 +344,9 @@ pub(super) struct RefsRec {
     /// The unit's instantiations and cache fills in quiet windows
     /// (spec/ast.md §18.18), which the importer adds to its own.
     suspended: u32,
+    /// Parsed template argument list spans `[head_loc, lo, hi]` (spec/ast.md
+    /// §18.18 "Argument-list spans").
+    arg_lists: Vec<[u32; 3]>,
     /// Carried parse-time region spans per written declaration (WP-4245).
     key_regions: Vec<RegionRec>,
     /// Carried explicit outer-bound records per member partial (WP-4245 D7).
@@ -1107,6 +1110,22 @@ impl Writer<'_, '_, '_> {
                 (NONE, NONE) => {}
                 (c, p) if c != NONE && p != NONE => out.dtor_companions.push([c, p]),
                 _ => return Err("a written destructor companion crossing the preamble boundary"),
+            }
+        }
+        for &(head, lo, hi) in t.arg_lists() {
+            let mut img_lo = NONE;
+            let mut img_hi = 0u32;
+            for &mapped in &map[lo as usize..hi as usize] {
+                if mapped != NONE {
+                    if img_lo == NONE {
+                        img_lo = mapped;
+                    }
+                    img_hi = mapped + 1;
+                }
+            }
+            if img_lo != NONE && img_lo < img_hi {
+                let h = self.ref_loc(head).unwrap_or(NONE);
+                out.arg_lists.push([h, img_lo, img_hi]);
             }
         }
         self.ref_inst_caller_events(&mut out);
@@ -2862,6 +2881,12 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
     b.u32(t.keys_left_out[0]);
     b.u32(t.keys_left_out[1]);
     b.u32(t.suspended);
+    b.len(t.arg_lists.len());
+    for &[h, lo, hi] in &t.arg_lists {
+        b.u32(h);
+        b.u32(lo);
+        b.u32(hi);
+    }
     b.len(t.key_regions.len());
     for reg in &t.key_regions {
         b.u32(reg.decl);
@@ -3328,6 +3353,9 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     }
     t.keys_left_out = [r.u32()?, r.u32()?];
     t.suspended = r.u32()?;
+    for _ in 0..r.count(12)? {
+        t.arg_lists.push([r.u32()?, r.u32()?, r.u32()?]);
+    }
     for _ in 0..r.count(8)? {
         let decl = r.u32()?;
         let mut spans = Vec::new();
@@ -4346,6 +4374,21 @@ impl Sema<'_, '_> {
         }
         if let (Some(&first), Some(&last)) = (pushed.first(), pushed.last()) {
             self.ast.written_refs.note_image_entries(first.index() as u32, last.index() as u32 + 1);
+        }
+        for &[h, lo, hi] in &t.arg_lists {
+            let (lo, hi) = (lo as usize, hi as usize);
+            if lo < hi && hi <= pushed.len() {
+                let base = pushed[lo].index();
+                if (lo..hi).all(|i| pushed[i].index() == base + (i - lo)) {
+                    self.ast.written_refs.note_arg_list(
+                        loc(h),
+                        base as u32,
+                        (base + (hi - lo)) as u32,
+                        Loc::INVALID,
+                        Loc::INVALID,
+                    );
+                }
+            }
         }
         for &[entry, decl] in &t.declared {
             self.ast.written_refs.set_declared(pushed[entry as usize], cx.ids[decl as usize]);

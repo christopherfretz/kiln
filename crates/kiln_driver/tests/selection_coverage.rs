@@ -223,9 +223,15 @@ fn written_parts_pair_by_their_individual_roots() {
                 String::from_utf8_lossy(&out.stderr)
             );
             let dump = String::from_utf8(out.stdout).unwrap();
+            let spliced = matches!(
+                case,
+                "nttp_type" | "class_nttp_type" | "var_nttp_type" | "class_ttp_params"
+            );
+            let status =
+                if spliced { "incomplete(uncovered(spliced-pattern))" } else { "complete" };
             for site in &sites {
                 let lines = section(&dump, site);
-                let expected = format!("complete part={part} twins=");
+                let expected = format!("{status} part={part} twins=");
                 let [line] = lines.as_slice() else { panic!("{compat} {case} {site}\n{dump}") };
                 let (twins, rows) = line
                     .strip_prefix(&expected)
@@ -268,9 +274,31 @@ fn nttp_twins_keep_open_accounts_of_the_writing_parameter() {
         for site in &sites {
             let lines = section(&dump, site);
             let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
-            assert!(line.starts_with("incomplete(key-account#"), "{line}");
-            assert!(line.contains(" part=NttpType[1] twins="), "{line}");
+            assert!(
+                line.starts_with("incomplete(uncovered(spliced-pattern)) part=NttpType[1] twins="),
+                "{line}"
+            );
         }
+        let refs_out = kiln(
+            &dir,
+            &[
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "nttp.cpp",
+            ],
+        );
+        assert!(
+            refs_out.status.success(),
+            "{compat}\n{}",
+            String::from_utf8_lossy(&refs_out.stderr)
+        );
+        let refs_dump = String::from_utf8(refs_out.stdout).unwrap();
+        assert!(
+            refs_dump.contains("key=nttp-type:") && refs_dump.contains("unaccounted=1"),
+            "{refs_dump}"
+        );
     }
 }
 
@@ -292,7 +320,9 @@ fn alias_redeclarations_share_the_first_type_ids_rows() {
         for (site, twin) in [(&sites[0], &sites[1]), (&sites[1], &sites[0])] {
             let lines = section(&dump, site);
             let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
-            let prefix = format!("complete part=AliasType[0] twins={twin} rows=");
+            let prefix = format!(
+                "incomplete(uncovered(spliced-pattern)) part=AliasType[0] twins={twin} rows="
+            );
             let rows = line.strip_prefix(&prefix).and_then(|r| r.parse::<usize>().ok());
             assert!(rows.is_some_and(|r| r > 0), "{compat} {site}\n{dump}");
         }
@@ -480,6 +510,15 @@ fn changed_part_shape_and_friend_declaration_refuse() {
              template<class T> typename T::result C<T>::f() { return 0; }\n\
              struct X { using result = int; };\n\
              int use() { return C<X>{}.f(); }\n",
+            "open-group(not-equivalent)",
+        ),
+        (
+            "shape.cpp",
+            "template<class T> struct C {\n\
+             using Ptr = int*;\n\
+             void f(typename T::result (*)(Ptr));\n\
+             };\n\
+             template<class T> void C<T>::f(typename T::result (*)(int*)) {}\n",
             "open-group(shape)",
         ),
         (
@@ -680,7 +719,10 @@ fn defaults_remain_their_writing_declarations_parts() {
         );
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
         let dump = String::from_utf8(output.stdout).unwrap();
-        assert!(dump.contains("complete part=DefaultArg[0]"), "{dump}");
+        assert!(
+            dump.contains("incomplete(uncovered(spliced-pattern)) part=DefaultArg[0]"),
+            "{dump}"
+        );
         assert_eq!(dump.matches("complete part=FunctionDefault[0]").count(), 2, "{dump}");
     }
 }
@@ -1071,7 +1113,6 @@ fn discarded_alias_arguments_without_rows_refuse() {
         })
         .collect();
     assert_eq!(sites.len(), 9);
-    let c7_line = source.lines().position(|l| l.contains("struct C7")).unwrap() + 1;
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let out = kiln(
             &dir,
@@ -1079,20 +1120,13 @@ fn discarded_alias_arguments_without_rows_refuse() {
         );
         assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
         let dump = String::from_utf8(out.stdout).unwrap();
-        for (line_num, site) in &sites {
+        for (_, site) in &sites {
             let lines = section(&dump, site);
             let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
-            if *line_num == c7_line {
-                assert!(
-                    line.starts_with("complete ") && !line.ends_with(" rows=0"),
-                    "{compat} C7 {site}: {line}\n{dump}"
-                );
-            } else {
-                assert!(
-                    line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
-                    "{compat} {site}: {line}\n{dump}"
-                );
-            }
+            assert!(
+                line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+                "{compat} {site}: {line}\n{dump}"
+            );
         }
     }
 }
@@ -1103,20 +1137,14 @@ fn partially_discarding_alias_declaration_nodes_refuse() {
     let source = "template<class A, class B> using First = A;\n\
                   template<class> constexpr bool T1 = false;\n\
                   template<class> struct Box {};\n\
-                  struct X { using a = int; using kept = int; };\n\
+                  struct X { using a = int; };\n\
                   template<class T> void h1(T) noexcept(T1<First<int, void(typename T::a)>>) {}\n\
                   template<class T> void h2(T) noexcept(T1<First<int, int (*)(typename T::a)>>) {}\n\
                   template<class T> void h3(T) noexcept(T1<First<int, Box<void(typename T::a)>>>) {}\n\
                   template<class T> void h4(T) { static_assert(!T1<First<int, void(typename T::a)>>); }\n\
                   template<class T> constexpr bool v5 = T1<First<int, void(typename T::a)>>;\n\
                   template<class T> void h6(T) noexcept(T1<First<int, typename T::a*>>) {}\n\
-                  template<class T> void h7(T) noexcept(T1<First<typename T::kept, void(typename T::a)>>) {}\n\
-                  #define WRAP_FIRST(D) T1<First<int, D>>\n\
-                  template<class T> void h8(T) noexcept(WRAP_FIRST(void(typename T::a))) {}\n\
-                  void u() {\n\
-                      h1(X{}); h2(X{}); h3(X{}); h4(X{}); (void)v5<X>;\n\
-                      h6(X{}); h8(X{});\n\
-                  }\n";
+                  void u() { h1(X{}); h2(X{}); h3(X{}); h4(X{}); (void)v5<X>; h6(X{}); }\n";
     std::fs::write(dir.join("first.cpp"), source).unwrap();
     let discarded_sites: Vec<String> = positions(source, "T::a")
         .into_iter()
@@ -1125,15 +1153,7 @@ fn partially_discarding_alias_declaration_nodes_refuse() {
             format!("{line}:{}", col.parse::<usize>().unwrap() + 3)
         })
         .collect();
-    assert_eq!(discarded_sites.len(), 8);
-    let kept_sites: Vec<String> = positions(source, "T::kept")
-        .into_iter()
-        .map(|pos| {
-            let (line, col) = pos.split_once(':').unwrap();
-            format!("{line}:{}", col.parse::<usize>().unwrap() + 3)
-        })
-        .collect();
-    assert_eq!(kept_sites.len(), 1);
+    assert_eq!(discarded_sites.len(), 6);
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let out =
             kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "first.cpp"]);
@@ -1147,11 +1167,332 @@ fn partially_discarding_alias_declaration_nodes_refuse() {
                 "{compat} {site}: {line}\n{dump}"
             );
         }
-        for site in &kept_sites {
+    }
+}
+
+#[test]
+fn opaque_arg_lists_with_comparisons_and_macros_refuse() {
+    let dir = scratch("selection-coverage-opaque-lt-macro");
+    let cmp_src = "template<bool> struct Sel {};\n\
+                   template<bool C, class B = void> using G = Sel<C>;\n\
+                   template<bool C, class... B> using GP = Sel<C>;\n\
+                   template<class> constexpr bool T1 = false;\n\
+                   struct X { using a = int; };\n\
+                   template<class T> void l1(T) noexcept(T1<G<1 < 2, void(typename T::a)>>) {}\n\
+                   template<class T> void l2(T) noexcept(T1<G<1 < 2, typename T::a*>>) {}\n\
+                   template<class T> void l3(T) noexcept(T1<GP<1 < 2, typename T::a*>>) {}\n\
+                   template<class T> void l4(T) { static_assert(!T1<G<1 < 2, typename T::a>>); }\n\
+                   void u() { l1(X{}); l2(X{}); l3(X{}); l4(X{}); }\n";
+    let mac_src = "template<class A, class B> using First = A;\n\
+                   template<class> constexpr bool T1 = false;\n\
+                   struct X { using a = int; };\n\
+                   #define APPLY(F) T1<F<int, void(typename T::a)>>\n\
+                   #define APPLY2(F) T1<F<int, typename T::a*>>\n\
+                   template<class T> void m1(T) noexcept(APPLY(First)) {}\n\
+                   template<class T> void m2(T) noexcept(APPLY2(First)) {}\n\
+                   void u() { m1(X{}); m2(X{}); }\n";
+    std::fs::write(dir.join("cmp.cpp"), cmp_src).unwrap();
+    std::fs::write(dir.join("macro.cpp"), mac_src).unwrap();
+    let cmp_sites: Vec<String> = positions(cmp_src, "T::a")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("{line}:{}", col.parse::<usize>().unwrap() + 3)
+        })
+        .collect();
+    assert_eq!(cmp_sites.len(), 4);
+    let mac_sites: Vec<String> = positions(mac_src, "T::a")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("{line}:{}", col.parse::<usize>().unwrap() + 3)
+        })
+        .collect();
+    assert_eq!(mac_sites.len(), 2);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (file, sites) in [("cmp.cpp", &cmp_sites), ("macro.cpp", &mac_sites)] {
+            let out =
+                kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", file]);
+            assert!(
+                out.status.success(),
+                "{compat} {file}\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let dump = String::from_utf8(out.stdout).unwrap();
+            for site in sites {
+                let lines = section(&dump, site);
+                let [line] = lines.as_slice() else { panic!("{compat} {file} {site}\n{dump}") };
+                assert!(
+                    line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+                    "{compat} {file} {site}: {line}\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn opaque_alias_and_staged_heads_refuse_without_row_exemption() {
+    let dir = scratch("selection-coverage-opaque-staged");
+    let source = "template<bool> struct Sel {};\n\
+                  template<class> constexpr bool T1 = false;\n\
+                  template<class...> struct Box {};\n\
+                  template<class A, class B> using First = A;\n\
+                  template<class A, class B> using Fwd = First<A, B>;\n\
+                  struct X { using a = int; };\n\
+                  struct Y { template<class A, class B> using Mem = A; };\n\
+                  template<bool> struct Cond { template<class I, class E> using type = I; };\n\
+                  template<> struct Cond<false> { template<class I, class E> using type = E; };\n\
+                  template<bool C, class I, class E> using CondT = typename Cond<C>::template type<I, E>;\n\
+                  template<class... Ts> using Count = Sel<sizeof...(Ts) == 0>;\n\
+                  template<template<class...> class TT, class... Ts> using Ap = TT<Ts...>;\n\
+                  template<int N> using SzN = Sel<sizeof(N) == 0>;\n\
+                  template<class T> void c1(T) noexcept(T1<CondT<true, int, typename T::a*>>) {}\n\
+                  template<class T> void c2(T) noexcept(T1<Count<int, typename T::a*>>) {}\n\
+                  template<class T> void c3(T) noexcept(T1<Ap<First, int, typename T::a*>>) {}\n\
+                  template<class T> void c4(T) noexcept(T1<SzN<sizeof(typename T::a)>>) {}\n\
+                  template<class T> void c5(T) noexcept(T1<Fwd<int, typename T::a*>>) {}\n\
+                  template<bool B> struct K {\n\
+                      template<class T, class = Sel<T1<CondT<B, int, typename T::a*>>>> void d(T) {}\n\
+                  };\n\
+                  template<template<class...> class TT> struct Z {\n\
+                      template<class T, class = Sel<T1<TT<int, typename T::a>>>> void d(T) {}\n\
+                  };\n\
+                  template<class U> struct Q {\n\
+                      template<class T, class = Sel<T1<typename U::template Mem<int, typename T::a>>>> void d(T) {}\n\
+                  };\n\
+                  void u() {\n\
+                      c1(X{}); c2(X{}); c3(X{}); c4(X{}); c5(X{});\n\
+                      K<false> kf; kf.d(X{});\n\
+                      K<true> kt; kt.d(X{});\n\
+                      Z<Box> zb; zb.d(X{});\n\
+                      Z<First> zf; zf.d(X{});\n\
+                      Q<Y> q; q.d(X{});\n\
+                  }\n";
+    let lam_source = "template<bool> struct Sel {};\n\
+                      template<class> constexpr bool T1 = false;\n\
+                      template<class A, class B> using First = A;\n\
+                      struct X { using a = int; };\n\
+                      template<template<class...> class TT> void lam() {\n\
+                          auto l = [](auto x, Sel<T1<TT<int, typename decltype(x)::a>>>* = nullptr) {};\n\
+                          l(X{});\n\
+                      }\n\
+                      void u() { lam<First>(); }\n";
+    std::fs::write(dir.join("staged.cpp"), source).unwrap();
+    std::fs::write(dir.join("staged_lam.cpp"), lam_source).unwrap();
+    let sites: Vec<String> = positions(source, "::a")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("{line}:{}", col.parse::<usize>().unwrap() + 2)
+        })
+        .collect();
+    assert_eq!(sites.len(), 8);
+    let lam_sites: Vec<String> = positions(lam_source, "::a")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            format!("{line}:{}", col.parse::<usize>().unwrap() + 2)
+        })
+        .collect();
+    assert_eq!(lam_sites.len(), 1);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "staged.cpp"]);
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for site in &sites {
             let lines = section(&dump, site);
             let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
-            assert!(line.starts_with("complete "), "{compat} kept {site}: {line}\n{dump}");
+            assert!(
+                line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+                "{compat} {site}: {line}\n{dump}"
+            );
         }
+        let lam_out = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
+            .current_dir(&dir)
+            .arg("-std=c++20")
+            .args([compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "staged_lam.cpp"])
+            .output()
+            .unwrap();
+        assert!(lam_out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&lam_out.stderr));
+        let lam_dump = String::from_utf8(lam_out.stdout).unwrap();
+        for site in &lam_sites {
+            let lines = section(&lam_dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} lam {site}\n{lam_dump}") };
+            assert!(
+                line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+                "{compat} lam {site}: {line}\n{lam_dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn spliced_patterns_and_clear_controls() {
+    let dir = scratch("selection-coverage-spliced-and-clear");
+    let source = "template<bool> struct Sel {};\n\
+                  template<class> constexpr bool T1 = false;\n\
+                  template<class...> struct Box {};\n\
+                  template<class A, class B> using First = A;\n\
+                  struct X { using a = int; };\n\
+                  struct Y { template<class V> using MA = typename V::a; };\n\
+                  template<class T> using A2 = typename T::a;\n\
+                  template<class T> using A5 = typename T::a;\n\
+                  template<class U> using A8 = Box<A5<U>>;\n\
+                  template<class T> using A9 = typename T::a;\n\
+                  template<template<class> class TT, class T> using Ap1 = TT<T>;\n\
+                  template<class T, class = typename T::a> struct D2 {};\n\
+                  template<class T, typename T::a = 0> struct D3 {};\n\
+                  template<class T> using AL = decltype([] { return typename T::a{}; });\n\
+                  template<class U> void p1(U) noexcept(T1<First<int, A2<U>>>) {}\n\
+                  template<class V> void p2(V) noexcept(T1<First<int, A8<V>>>) {}\n\
+                  template<class V> void p3(V) noexcept(T1<First<int, Ap1<A9, V>>>) {}\n\
+                  template<class U> struct QM {\n\
+                      template<class T, class = Sel<T1<First<int, typename U::template MA<T>>>>> void d(T) {}\n\
+                  };\n\
+                  template<class U> void p4(U) noexcept(T1<First<int, D2<U>>>) {}\n\
+                  template<class U> void p5(U) noexcept(T1<First<int, D3<U>>>) {}\n\
+                  template<class T> Box<typename T::a> clear1(T) { return {}; }\n\
+                  template<class T> void clear2(T) noexcept(T1<typename T::a*>) {}\n\
+                  template<class T> Sel<sizeof(typename T::a) == 4> clear3(T) { return {}; }\n\
+                  void u() {\n\
+                      p1(X{}); p2(X{}); p3(X{}); QM<Y>{}.d(X{}); p4(X{}); p5(X{});\n\
+                      AL<X> al; (void)al;\n\
+                      (void)clear1(X{}); clear2(X{}); (void)clear3(X{});\n\
+                  }\n";
+    std::fs::write(dir.join("spliced.cpp"), source).unwrap();
+    let clear_start = source.lines().position(|l| l.contains("clear1")).unwrap() + 1;
+    let sites: Vec<(usize, String)> = positions(source, "::a")
+        .into_iter()
+        .map(|pos| {
+            let (line, col) = pos.split_once(':').unwrap();
+            let line_num = line.parse::<usize>().unwrap();
+            (line_num, format!("{line_num}:{}", col.parse::<usize>().unwrap() + 2))
+        })
+        .collect();
+    assert_eq!(sites.len(), 10);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "spliced.cpp"]);
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for (line_num, site) in &sites {
+            let lines = section(&dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
+            if *line_num >= clear_start {
+                assert!(
+                    line.starts_with("complete ") && !line.ends_with(" rows=0"),
+                    "{compat} clear {site}: {line}\n{dump}"
+                );
+            } else {
+                assert!(
+                    line.starts_with("incomplete(uncovered(spliced-pattern))"),
+                    "{compat} spliced {site}: {line}\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn arg_lists_carry_through_pch_and_module_image() {
+    let dir = scratch("selection-coverage-arg-list-carry");
+    let hdr = "template<class A, class B> using First = A;\n\
+               template<class> constexpr bool T1 = false;\n\
+               struct X { using a = int; };\n\
+               constexpr bool operator==(X, X) { return true; }\n\
+               template<class T> void hp(T) noexcept(T1<First<int, void(typename T::a)>>) {}\n";
+    let pch_use = "void run() { hp(X{}); }\n";
+    let mod_src = "export module opaque_mod;\n\
+                   export struct X {\n\
+                       template<int N> static constexpr int f() { return N; }\n\
+                       static constexpr int v = 1;\n\
+                   };\n\
+                   export template<class T> int hm(T) { return T::template f<T::v>(); }\n";
+    let mod_use = "import opaque_mod;\nint run() { return hm(X{}); }\n";
+    std::fs::write(dir.join("h.hpp"), hdr).unwrap();
+    std::fs::write(dir.join("pch_use.cpp"), pch_use).unwrap();
+    std::fs::write(dir.join("opaque_mod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("mod_use.cpp"), mod_use).unwrap();
+
+    let hdr_site = {
+        let pos = &positions(hdr, "T::a")[0];
+        let (l, c) = pos.split_once(':').unwrap();
+        format!("h.hpp:{l}:{}", c.parse::<usize>().unwrap() + 3)
+    };
+    let mod_site = {
+        let pos = &positions(mod_src, "T::v")[0];
+        let (l, c) = pos.split_once(':').unwrap();
+        format!("opaque_mod.cppm:{l}:{}", c.parse::<usize>().unwrap() + 3)
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let made_pch = kiln(
+            &dir,
+            &[compat, "-fkiln-written-ref-keys", "-x", "c++-header", "h.hpp", "-o", "h.pch"],
+        );
+        assert!(made_pch.status.success(), "{}", String::from_utf8_lossy(&made_pch.stderr));
+        let used_pch = kiln(
+            &dir,
+            &[
+                compat,
+                "-fsyntax-only",
+                "-fkiln-dump-selection-coverage",
+                "-include-pch",
+                "h.pch",
+                "pch_use.cpp",
+            ],
+        );
+        assert!(used_pch.status.success(), "{}", String::from_utf8_lossy(&used_pch.stderr));
+        let pch_dump = String::from_utf8(used_pch.stdout).unwrap();
+        let pch_lines = section(&pch_dump, &hdr_site);
+        let [pch_line] = pch_lines.as_slice() else { panic!("{compat} {hdr_site}\n{pch_dump}") };
+        assert!(
+            pch_line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+            "{compat} pch {hdr_site}: {pch_line}\n{pch_dump}"
+        );
+
+        let made_mod = kiln(
+            &dir,
+            &[
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "--precompile",
+                "-x",
+                "c++-module",
+                "opaque_mod.cppm",
+                "-o",
+                "opaque_mod.pcm",
+            ],
+        );
+        assert!(made_mod.status.success(), "{}", String::from_utf8_lossy(&made_mod.stderr));
+        let used_mod = kiln(
+            &dir,
+            &[
+                compat,
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-selection-coverage",
+                "-fkiln-bmi-image",
+                "-fmodule-file=opaque_mod=opaque_mod.pcm",
+                "mod_use.cpp",
+            ],
+        );
+        let diag = String::from_utf8(used_mod.stderr).unwrap();
+        assert!(used_mod.status.success(), "{compat}\n{diag}");
+        assert!(
+            diag.contains("imported 'opaque_mod' from its declaration image"),
+            "{compat}\n{diag}"
+        );
+        let mod_dump = String::from_utf8(used_mod.stdout).unwrap();
+        let mod_lines = section(&mod_dump, &mod_site);
+        let [mod_line] = mod_lines.as_slice() else { panic!("{compat} {mod_site}\n{mod_dump}") };
+        assert!(
+            mod_line.starts_with("incomplete(uncovered(discarded-alias-arg))"),
+            "{compat} bmi {mod_site}: {mod_line}\n{mod_dump}"
+        );
     }
 }
 

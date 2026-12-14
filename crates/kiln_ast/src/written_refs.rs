@@ -1562,6 +1562,12 @@ struct SelectionCoverageState {
     /// Entry index runs `[lo, hi)` imported from module declaration images
     /// (§18.18 `ModuleImagePattern`). Carried by PCH snapshots.
     image_entries: Vec<(u32, u32)>,
+    /// Parsed template argument lists `(head token, lo, hi)` with `lo < hi`
+    /// (§18.18 "Argument-list spans"). Carried by snapshots and module images.
+    arg_lists: Vec<(Loc, u32, u32)>,
+    /// Verifier-only angle-bracket bounds `(l, r, lo, hi)` for
+    /// `KILN_VERIFY_WRITTEN_REFS` (§18.18 "Verify"). Never carried.
+    arg_list_angles: Option<Vec<(Loc, Loc, u32, u32)>>,
 }
 
 /// The table (spec/ast.md §18). Transient in snapshots (§17).
@@ -5231,6 +5237,37 @@ impl WrittenRefs {
         &self.selection.image_entries
     }
 
+    /// Enables or disables verifier-only recording of template argument list
+    /// angle-bracket locations (`KILN_VERIFY_WRITTEN_REFS`, §18.18).
+    pub fn enable_arg_list_verify(&mut self, verify: bool) {
+        self.selection.arg_list_angles = verify.then(Vec::new);
+    }
+
+    /// Records a non-empty parsed template argument list `(head, lo, hi)`
+    /// (§18.18 "Argument-list spans"). `l` and `r` are the `<` and `>` token
+    /// locations, kept only when verification is enabled.
+    pub fn note_arg_list(&mut self, head: Loc, lo: u32, hi: u32, l: Loc, r: Loc) {
+        if self.on && lo < hi {
+            self.selection.arg_lists.push((head, lo, hi));
+            if let Some(angles) = &mut self.selection.arg_list_angles
+                && l.is_valid()
+                && r.is_valid()
+            {
+                angles.push((l, r, lo, hi));
+            }
+        }
+    }
+
+    /// The recorded non-empty template argument lists `(head, lo, hi)` (§18.18).
+    pub fn arg_lists(&self) -> &[(Loc, u32, u32)] {
+        &self.selection.arg_lists
+    }
+
+    /// Verifier-only angle-bracket bounds `(l, r, lo, hi)` of recorded lists.
+    pub fn arg_list_angles(&self) -> &[(Loc, Loc, u32, u32)] {
+        self.selection.arg_list_angles.as_deref().unwrap_or(&[])
+    }
+
     /// True when recording is on and pattern nodes are not suspended (§18.8).
     #[inline]
     pub fn records_pattern_nodes(&self) -> bool {
@@ -6765,6 +6802,12 @@ impl WrittenRefs {
             self.friend_head_refs.retain(|&(_, start, len)| {
                 start <= m.entries && start.saturating_add(len) <= m.entries
             });
+        }
+        if !self.selection.arg_lists.is_empty() {
+            self.selection.arg_lists.retain(|&(_, _, hi)| hi <= m.entries);
+        }
+        if let Some(angles) = &mut self.selection.arg_list_angles {
+            angles.retain(|&(_, _, _, hi)| hi <= m.entries);
         }
         if !self.selection.image_entries.is_empty() {
             self.selection.image_entries.retain_mut(|(lo, hi)| {

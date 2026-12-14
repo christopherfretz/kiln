@@ -1647,12 +1647,15 @@ impl Parser<'_, '_> {
         }
         let record_clauses = self.s.ast.clause_extents.is_on();
         let tmpl_name_loc = if record_clauses { self.prev_lo() } else { Loc::INVALID };
+        let arg_head = self.prev_lo();
+        let arg_lo = self.s.written_ref_len();
         let end = self.skip_template_args(self.pos());
         let l = self.bump().span.lo;
         let mut args = Vec::new();
         let mut locs = Vec::new();
         let mut clause_items = Vec::new();
         let mut ok = true;
+        self.template_arg_list_depth += 1;
         if !self.at_greater() {
             loop {
                 let item_first = self.loc();
@@ -1699,12 +1702,15 @@ impl Parser<'_, '_> {
                 }
             }
         }
+        self.template_arg_list_depth -= 1;
         if ok && self.at_greater() {
             let r = self.close_angle_list();
             if record_clauses {
                 self.s.ast.clause_extents.record_template_args(tmpl_name_loc, l, r, clause_items);
             }
             self.s.set_template_arg_locs(locs, r);
+            let arg_hi = self.s.written_ref_len();
+            self.s.ast.written_refs.note_arg_list(arg_head, arg_lo, arg_hi, l, r);
             return Some((args, l, r));
         }
         if ok {
@@ -1725,6 +1731,10 @@ impl Parser<'_, '_> {
     /// One template-argument, with a trailing `...` ([temp.names]/1,
     /// [temp.arg]/2: a type-id wins an ambiguity).
     fn parse_template_argument(&mut self) -> Option<TemplateArg> {
+        debug_assert!(
+            self.template_arg_list_depth > 0,
+            "parse_template_argument called outside parse_template_arg_list_in"
+        );
         // `decltype(e)::name` (WP-119): the parenthesized operand is
         // parsed with `>` as an operator.
         self.with_greater_op(true, Self::annotate_decltype_scope_here);

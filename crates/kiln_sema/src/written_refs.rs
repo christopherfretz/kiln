@@ -1847,6 +1847,7 @@ impl Sema<'_, '_> {
         self.report_declarative_ref_faults();
         self.report_route_presence_faults();
         self.report_unrowed_instantiated_dependent_type_faults();
+        self.report_arg_list_span_faults();
         if self.ast.written_refs.subst_keys_on() {
             self.report_selection_partition_faults();
             self.verify_written_subst_accounts();
@@ -1866,6 +1867,55 @@ impl Sema<'_, '_> {
             // The discarded-only marks (spec/ast.md §18.14.14).
             for msg in self.ast.written_refs.discard_mark_faults(self.ast.decls.len()) {
                 self.diag(DiagId::drv_verify_written_refs, Loc::INVALID).arg(msg).emit(self.diags);
+            }
+        }
+    }
+
+    fn report_arg_list_span_faults(&self) {
+        let refs = &self.ast.written_refs;
+        if refs.unit_errors() || self.is_c() {
+            return;
+        }
+        let angles = refs.arg_list_angles();
+        if angles.is_empty() {
+            return;
+        }
+        let sm = self.diags.sm();
+        let mut dep_by_file: FxHashMap<FileId, Vec<(u32, u32, Loc)>> = FxHashMap::default();
+        for (id, entry) in refs.iter() {
+            if entry.flags & REF_DEPENDENT == 0 || !entry.range.lo.is_file() {
+                continue;
+            }
+            if let Some((file, off)) = sm.offset_of(entry.range.lo) {
+                dep_by_file.entry(file).or_default().push((off, id.index() as u32, entry.range.lo));
+            }
+        }
+        for list in dep_by_file.values_mut() {
+            list.sort_unstable_by_key(|&(off, idx, _)| (off, idx));
+        }
+        for &(l, r, lo, hi) in angles {
+            if !l.is_file() || !r.is_file() {
+                continue;
+            }
+            let (Some((lf, l_off)), Some((rf, r_off))) = (sm.offset_of(l), sm.offset_of(r)) else {
+                continue;
+            };
+            if lf != rf || l_off >= r_off {
+                continue;
+            }
+            let Some(entries) = dep_by_file.get(&lf) else { continue };
+            let start = entries.partition_point(|&(off, _, _)| off <= l_off);
+            for &(off, idx, at) in &entries[start..] {
+                if off >= r_off {
+                    break;
+                }
+                if !(lo <= idx && idx < hi) {
+                    self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                        .arg(
+                            "dependent entry inside template argument list lies outside recorded arg-list span",
+                        )
+                        .emit(self.diags);
+                }
             }
         }
     }

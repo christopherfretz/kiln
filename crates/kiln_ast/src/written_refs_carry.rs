@@ -18,6 +18,7 @@
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
 //! | `selection.suspended_instantiations` | state: the instantiations and cache fills made in quiet windows (§18.18, WP-5165), added to by the consumer |
 //! | `selection.image_entries` | state: entry runs imported from module declaration images (§18.18, WP-5165) |
+//! | `selection.arg_lists` | state: parsed template argument list spans `(head, lo, hi)` (§18.18, WP-5165) |
 //! | `selection.quiet_depth` | transient: the open quiet windows, none at rest |
 //! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.18) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
@@ -217,6 +218,8 @@ pub struct WrittenRefsSection {
     suspended_instantiations: u32,
     /// Entry index runs imported from module declaration images (§18.18).
     image_entries: Vec<(u32, u32)>,
+    /// Parsed template argument list spans `(head, lo, hi)` (§18.18).
+    arg_lists: Vec<(Loc, u32, u32)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -380,6 +383,7 @@ impl WrittenRefs {
             inst_decls,
             suspended_instantiations: self.suspended_instantiations(),
             image_entries: self.image_entry_ranges().to_vec(),
+            arg_lists: self.arg_lists().to_vec(),
         }
     }
 
@@ -498,6 +502,9 @@ impl WrittenRefs {
         }
         if !s.image_entries.iter().all(|&(lo, hi)| lo < hi && hi as usize <= n) {
             return Err("an imported module-image entry run out of range");
+        }
+        if !s.arg_lists.iter().all(|&(_, lo, hi)| lo < hi && hi as usize <= n) {
+            return Err("a template argument-list span out of range");
         }
         // Outer-bound records (WP-4245 D7): sorted by DeclId, non-empty runs
         // within `subst_outer_bound_entries`, every entry in range.
@@ -1061,6 +1068,7 @@ impl WrittenRefs {
             selection: SelectionCoverageState {
                 suspended_instantiations: s.suspended_instantiations,
                 image_entries: s.image_entries,
+                arg_lists: s.arg_lists,
                 ..SelectionCoverageState::default()
             },
             ..WrittenRefs::default()
@@ -4343,6 +4351,30 @@ mod tests {
 
         let mut bad_oob = ast.written_refs.section();
         bad_oob.image_entries = vec![(0, 3)];
+        assert!(WrittenRefs::from_section(bad_oob, true).is_err());
+    }
+
+    #[test]
+    fn arg_lists_round_trip_and_reject_out_of_bounds() {
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let head = Loc::INVALID;
+        ast.written_refs.note_arg_list(head, 0, 2, Loc::INVALID, Loc::INVALID);
+
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, false), 0).expect("restore");
+        assert_eq!(restored.written_refs.arg_lists(), &[(head, 0, 2)]);
+
+        let mut bad_empty = ast.written_refs.section();
+        bad_empty.arg_lists = vec![(head, 1, 1)];
+        assert!(WrittenRefs::from_section(bad_empty, true).is_err());
+
+        let mut bad_oob = ast.written_refs.section();
+        bad_oob.arg_lists = vec![(head, 0, 3)];
         assert!(WrittenRefs::from_section(bad_oob, true).is_err());
     }
 }

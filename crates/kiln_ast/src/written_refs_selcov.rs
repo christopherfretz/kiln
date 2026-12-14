@@ -90,9 +90,13 @@ pub enum Uncovered {
     /// A dependent type, template, or qualifier entry loaded from an imported
     /// module declaration image (§18.9.4).
     ModuleImagePattern,
-    /// A dependent entry written inside an alias template argument that the
-    /// alias discards, with no specialization row in its group.
+    /// A dependent entry inside an opaque template argument list
+    /// (§18.18 "Clause A, `discarded-alias-arg`").
     DiscardedAliasArg,
+    /// A dependent entry in a spliced pattern: an alias template's type-id, a
+    /// template parameter's default argument, or a non-type template
+    /// parameter's declared type (§18.18 "Clause B, `spliced-pattern`").
+    SplicedPattern,
 }
 
 /// Why a pattern site's selections may be missing from the rows of its
@@ -171,6 +175,9 @@ impl CoverageGap {
             CoverageGap::Uncovered { kind: Uncovered::DiscardedAliasArg } => {
                 "uncovered(discarded-alias-arg)"
             }
+            CoverageGap::Uncovered { kind: Uncovered::SplicedPattern } => {
+                "uncovered(spliced-pattern)"
+            }
             CoverageGap::Miss { .. } => "miss",
             CoverageGap::KeyAccount { .. } => "key-account",
         }
@@ -243,15 +250,18 @@ pub struct SelectionCoverageIndex {
     /// Per entry: loaded from an imported module declaration image; empty
     /// when no image entries exist.
     image_entry: Vec<bool>,
-    /// Per entry: at least one live specialization or substitution-key row
-    /// targets it.
-    has_row: Vec<bool>,
-    /// Per entry: dependent entry inside a discarded alias template argument.
+    /// Opaque template argument lists `(lo, hi)` in parse order.
+    opaque_lists: Vec<(u32, u32)>,
+    /// Per entry: dependent entry inside an opaque template argument list
+    /// (Clause A, `discarded-alias-arg`).
     discarded_alias_arg: Vec<bool>,
-    /// Per entry: 1-based index into `name_pool` for `REF_DEPENDENT` entries'
-    /// written spelling, or 0 when non-dependent / unavailable.
-    dep_names: Vec<u32>,
-    /// Interned written spellings for `dep_names`.
+    /// Per entry: lies in an alias type-id, template parameter default
+    /// argument, or NTTP declared type (Clause B, `spliced-pattern`).
+    spliced_pattern: Vec<bool>,
+    /// Per entry: 1-based index into `name_pool` for `REF_DEPENDENT` and
+    /// opaque-list entries' written spelling, or 0 when unavailable.
+    entry_names: Vec<u32>,
+    /// Interned written spellings for `entry_names`.
     name_pool: Vec<Box<str>>,
     /// Redeclared entities with an unclassified dependent site.
     unclassified_holders: FxHashMap<DeclId, DeclId>,
@@ -286,9 +296,10 @@ impl SelectionCoverageIndex {
             + self.nodes.capacity()
             + self.type_or_template_node.capacity()
             + self.image_entry.capacity()
-            + self.has_row.capacity()
+            + self.opaque_lists.capacity() * size_of::<(u32, u32)>()
             + self.discarded_alias_arg.capacity()
-            + self.dep_names.capacity() * 4
+            + self.spliced_pattern.capacity()
+            + self.entry_names.capacity() * 4
             + self.name_pool.capacity() * size_of::<Box<str>>()
             + self.name_pool.iter().map(|s| s.len()).sum::<usize>()
             + self.unrecorded.capacity()
@@ -584,10 +595,9 @@ fn written_dep_name(sm: &SourceManager, entry: &super::WrittenRef) -> Option<Str
 }
 
 /// Leg 1 of the pairing (§18.18 "Twins"): compare the roots of the two
-/// written parts with the same equivalence rules as redeclaration matching,
-/// and require written discarded dependent alias arguments to match as well.
+/// written parts with the same equivalence rules as redeclaration matching.
 fn roots_equivalent(ast: &Ast, a: PatternRoot, b: PatternRoot) -> bool {
-    let equiv = match (a, b) {
+    match (a, b) {
         (PatternRoot::Type(a), PatternRoot::Type(b)) => {
             ast.types.canonical(a) == ast.types.canonical(b)
         }
@@ -606,8 +616,29 @@ fn roots_equivalent(ast: &Ast, a: PatternRoot, b: PatternRoot) -> bool {
             ast.first(ta) == ast.first(tb) && (a == b || ast.types.args(a) == ast.types.args(b))
         }
         _ => false,
-    };
-    equiv && alias::roots_discarded_aliases_match(ast, a, b)
+    }
+}
+
+/// Whether `d` or any declaration lexically enclosing it is a `TypeAlias`
+/// pattern of a `TypeAliasTemplate`.
+fn enclosed_in_alias_template_pattern(ast: &Ast, mut d: DeclId) -> bool {
+    for _ in 0..32 {
+        if ast.decls.get(d).kind() == DeclKind::TypeAlias
+            && ast
+                .described_template(d)
+                .is_some_and(|t| ast.decls.get(t).kind() == DeclKind::TypeAliasTemplate)
+        {
+            return true;
+        }
+        let Some(next) = ast.decls.lexical_ctx(d).or_else(|| ast.decls.get(d).ctx()) else {
+            break;
+        };
+        if next == d {
+            break;
+        }
+        d = next;
+    }
+    false
 }
 
 /// The position of function parameter `p` in its function's parameter
@@ -672,25 +703,24 @@ impl WrittenRefs {
             }
             v
         };
-        let mut has_row = vec![false; self.len()];
-        for (key, _) in self.subst_keys() {
-            for r in self.subst_rows(key) {
-                if let Some(slot) = has_row.get_mut(r.entry.index()) {
-                    *slot = true;
-                }
+        let (opaque_lists, in_opaque, discarded_alias_arg) = alias::classify_arg_lists(self, ast);
+        let mut spliced_pattern = vec![false; self.len()];
+        for &PatternPart { span, .. } in &spans {
+            if matches!(
+                span.part,
+                RegionPart::AliasType | RegionPart::DefaultArg | RegionPart::NttpType
+            ) {
+                let hi = (span.hi as usize).min(spliced_pattern.len());
+                let lo = (span.lo as usize).min(hi);
+                spliced_pattern[lo..hi].fill(true);
             }
         }
-        for (_, r) in self.specs() {
-            if let Some(slot) = has_row.get_mut(r.entry.index()) {
-                *slot = true;
-            }
-        }
-        let discarded_alias_arg = alias::collect_discarded_alias_entries(self, ast, sm);
-        let mut dep_names = vec![0u32; self.len()];
+        let mut entry_names = vec![0u32; self.len()];
         let mut name_pool: Vec<Box<str>> = Vec::new();
         let mut name_ids: FxHashMap<String, u32> = FxHashMap::default();
         for (id, entry) in self.iter() {
-            if entry.flags & REF_DEPENDENT == 0 {
+            let idx = id.index();
+            if entry.flags & REF_DEPENDENT == 0 && !in_opaque.get(idx).copied().unwrap_or(false) {
                 continue;
             }
             if let Some(name) = written_dep_name(sm, entry) {
@@ -698,7 +728,7 @@ impl WrittenRefs {
                     name_pool.push(name.into_boxed_str());
                     name_pool.len() as u32
                 });
-                dep_names[id.index()] = interned;
+                entry_names[idx] = interned;
             }
         }
         let (unrecorded, unrecorded_all) = self.unrecorded_entries(sm);
@@ -729,9 +759,10 @@ impl WrittenRefs {
             nodes,
             type_or_template_node,
             image_entry,
-            has_row,
+            opaque_lists,
             discarded_alias_arg,
-            dep_names,
+            spliced_pattern,
+            entry_names,
             name_pool,
             unclassified_holders: FxHashMap::default(),
             uncovered_holders: FxHashMap::default(),
@@ -777,19 +808,21 @@ impl WrittenRefs {
             if entry.flags & REF_DEPENDENT == 0 {
                 continue;
             }
+            if !index.spliced_pattern[id.index()]
+                && entry.enclosing.is_some_and(|enc| enclosed_in_alias_template_pattern(ast, enc))
+            {
+                index.spliced_pattern[id.index()] = true;
+            }
             let Some(owner) = self.site_owner(ast, id) else { continue };
             let entity = entity_of(ast, owner);
             if !index.nodes[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::NoPatternNode);
             } else if index.is_image_type_site(self, id) {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::ModuleImagePattern);
-            } else if index.discarded_alias_arg[id.index()] && !index.has_row[id.index()] {
-                let twin_has_row = self
-                    .selection_group(ast, &index, id)
-                    .is_ok_and(|g| g.twins.iter().any(|t| index.has_row[t.index()]));
-                if !twin_has_row {
-                    index.uncovered_holders.entry(entity).or_insert(Uncovered::DiscardedAliasArg);
-                }
+            } else if index.discarded_alias_arg[id.index()] {
+                index.uncovered_holders.entry(entity).or_insert(Uncovered::DiscardedAliasArg);
+            } else if index.spliced_pattern[id.index()] {
+                index.uncovered_holders.entry(entity).or_insert(Uncovered::SplicedPattern);
             }
             if Self::redeclared(ast, owner)
                 && self
@@ -982,8 +1015,8 @@ impl WrittenRefs {
             }
             if ea.flags & REF_DEPENDENT != 0 {
                 let (na, nb) = (
-                    ix.dep_names.get(ia).copied().unwrap_or(0),
-                    ix.dep_names.get(ib).copied().unwrap_or(0),
+                    ix.entry_names.get(ia).copied().unwrap_or(0),
+                    ix.entry_names.get(ib).copied().unwrap_or(0),
                 );
                 if na == 0 || na != nb {
                     return Ok(false);
@@ -1068,7 +1101,9 @@ impl WrittenRefs {
             };
             let roots =
                 self.pattern_part_root(ast, ix, part).zip(self.pattern_part_root(ast, ix, &twin));
-            if !roots.is_some_and(|(root, other)| roots_equivalent(ast, root, other)) {
+            if !roots.is_some_and(|(root, other)| roots_equivalent(ast, root, other))
+                || !alias::opaque_lists_match(self, ix, part.span, twin.span)
+            {
                 return Err((other, OpenWhy::NotEquivalent));
             }
             match self.parts_align(ast, ix, part.span, twin.span) {
@@ -1136,14 +1171,14 @@ impl WrittenRefs {
         out
     }
 
-    /// The not-covered kind of site `id` (§18.9.1), if it is one.
+    /// The not-covered kind of site `id` (§18.9.1, §18.18), if it is one.
     fn uncovered_kind(
         &self,
         ast: &Ast,
         ix: &SelectionCoverageIndex,
         id: WrittenRefId,
         part: Option<&PatternPart>,
-        group_has_row: bool,
+        check_clauses: bool,
     ) -> Option<Uncovered> {
         if !ix.nodes.get(id.index()).copied().unwrap_or(false) {
             return Some(Uncovered::NoPatternNode);
@@ -1159,8 +1194,13 @@ impl WrittenRefs {
         {
             return Some(kind);
         }
-        if !group_has_row && ix.discarded_alias_arg.get(id.index()).copied().unwrap_or(false) {
-            return Some(Uncovered::DiscardedAliasArg);
+        if check_clauses {
+            if ix.discarded_alias_arg.get(id.index()).copied().unwrap_or(false) {
+                return Some(Uncovered::DiscardedAliasArg);
+            }
+            if ix.spliced_pattern.get(id.index()).copied().unwrap_or(false) {
+                return Some(Uncovered::SplicedPattern);
+            }
         }
         None
     }
@@ -1202,11 +1242,9 @@ impl WrittenRefs {
             Err(gap) => return incomplete(gap),
         };
         let parts: Vec<&PatternPart> = group.part.iter().chain(&group.parts).collect();
-        let group_has_row =
-            members.iter().any(|m| ix.has_row.get(m.index()).copied().unwrap_or(false));
         for (n, &m) in members.iter().enumerate() {
             let part = if n == 0 { group.part.as_ref() } else { group.parts.get(n - 1) };
-            if let Some(kind) = self.uncovered_kind(ast, ix, m, part, group_has_row) {
+            if let Some(kind) = self.uncovered_kind(ast, ix, m, part, true) {
                 return incomplete(CoverageGap::Uncovered { kind });
             }
         }
@@ -1401,7 +1439,7 @@ impl WrittenRefs {
             }
             let Some(owner) = self.site_owner(ast, id) else { continue };
             if !Self::redeclared(ast, owner)
-                || self.uncovered_kind(ast, ix, id, None, true).is_some()
+                || self.uncovered_kind(ast, ix, id, None, false).is_some()
             {
                 continue;
             }

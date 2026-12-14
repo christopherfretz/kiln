@@ -19220,11 +19220,9 @@ parts also pair with the copies in its out-of-line member declarations.
    rules ([temp.over.link]/6). A type root uses canonical identity.
    `Contract(i)` requires the same kind and an equivalent predicate.
    `Args` requires the same canonical argument list of the same template.
-   In addition, the written discarded dependent arguments of any alias
-   template appearing in the root must match structurally, so an alias
-   template that drops a dependent argument (such as `Void<typename T::a>`
-   versus `Void<typename T::b>`) cannot collapse distinct written parts to
-   twins. A part with no established root cannot pair.
+   Two roots pair only if their opaque lists (below) correspond in order
+   and each pair holds the same number of entries with equal spelled names
+   and flags. A part with no established root cannot pair.
 2. *Alignment.* The spans have the same length, and per offset the entries
    agree in role, flags, lookup kind and qualifier shape (a qualifier
    inside the span at the same offset, one outside it the same entry); a
@@ -19232,6 +19230,40 @@ parts also pair with the copies in its out-of-line member declarations.
    template parameters of one depth, index and packness, or function
    parameters at one position; a dependent pair has the same written name
    spelling (unavailable spelling fails closed) and one `found_set_id`.
+
+**Argument-list spans.** While the table is on, the parser records for
+every template argument list it parses the triple (*head*, *lo*, *hi*):
+*head* is the location of the token before `<`, *lo* and *hi* are the
+table length before `<` is consumed and after the closing `>`. A triple
+with *lo* = *hi* is dropped. Rolling back a tentative parse drops every
+triple with *hi* above the restored length. Triples travel in snapshot and
+module images with the entries they index.
+
+**Clear and opaque lists.** A list is *clear* when at least one entry
+starts at *head* and every entry that starts at *head* is resolved, not
+dependent, and names a class template (or its injected-class-name), a
+variable template, a function template or a concept. Every other list is
+*opaque*: the head is an alias template, a template template parameter, a
+dependent template name (`T::template M<...>`), a builtin template, a
+using-declaration, unresolved, or has no entry.
+
+**Clause A, `discarded-alias-arg`.** A dependent entry whose id lies in
+[*lo*, *hi*) of at least one opaque list answers
+`Incomplete(Uncovered(discarded-alias-arg))`. Nesting follows from
+containment: one opaque list around the entry is enough, at any depth.
+
+**Clause B, `spliced-pattern`.** A dependent entry that lies in the
+type-id of an alias template, in the default argument of a template
+parameter, or in the declared type of a non-type template parameter
+(including declarations nested in those, such as a lambda) answers
+`Incomplete(Uncovered(spliced-pattern))`. These are the patterns kiln
+substitutes with arguments that are still dependent and splices into the
+place of use; if that place is in an opaque list the result is dropped,
+and the site was substituted without a row.
+
+**No exemption.** Rows of the entry's group or of a twin do not clear
+either clause. The clauses are tested after the existing `Uncovered`
+kinds; the first kind that applies is reported.
 
 The twins of an entry are the entries at its offset in the paired parts.
 `selection_group(ast, ix, id)` returns them with the parts, or the gap that
@@ -19261,7 +19293,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `SuspendedInstantiation` | `suspended_instantiations() != 0` |
 | `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
-| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DiscardedAliasArg` (a dependent entry inside a discarded alias template argument with no specialization row in its group) |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.18 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
 | `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
@@ -19304,8 +19336,10 @@ complete|incomplete(<gap>) part=<part>[<index>] twins=<pos,...> rows=<n>`
 (`part`, `twins` and `rows`, the rows of the group, when the group is
 known), then `coverage-census  <class>  <count>` lines.
 
-**Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1` with keys on, the end of
-the unit adds three checks, each fault a `drv_verify_written_refs`:
+**Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1`, a dependent entry located
+between the `<` and `>` of a recorded argument list written in the same
+file must have its id in [*lo*, *hi*); with keys on, the end of the unit
+adds three further checks, each fault a `drv_verify_written_refs`:
 
 1. *Partition.* No two spans of one declaration overlap without nesting,
    and every covered `DEPENDENT` entry whose owner has more than one

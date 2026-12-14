@@ -227,6 +227,9 @@ pub struct Parser<'a, 'sm> {
     /// [`Parser::parse_rhs`] (taken at its entry): its top-level commas
     /// are [`Parser::parse_paren_list_rest`]'s.
     pub(crate) comma_loc: Option<Loc>,
+    /// Nesting depth of active `parse_template_arg_list_in` calls; asserted
+    /// positive in `parse_template_argument` so every parsed list is recorded.
+    pub(crate) template_arg_list_depth: u32,
     /// False while parsing a template argument: a `>` or `>>` ends the
     /// argument instead of being an operator ([temp.names]/4, clang's
     /// `GreaterThanIsOperator`). Brackets restore it: see
@@ -603,6 +606,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             cast_paren_list: None,
             paren_callee: None,
             comma_loc: None,
+            template_arg_list_depth: 0,
             greater_is_op: true,
             greater_off_depth: 0,
             pack_hint: false,
@@ -1022,6 +1026,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             cast_paren_list: _,
             paren_callee: _,
             comma_loc: _,
+            template_arg_list_depth: _,
             greater_is_op: _,
             greater_off_depth: _,
             pack_hint: _,
