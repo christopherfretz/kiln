@@ -36,8 +36,8 @@ use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
     AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
-    FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch,
-    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
+    DeductionParamKind, FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind,
+    OperSearch, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
     REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
     REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED,
     REF_REWRITTEN, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup,
@@ -51,7 +51,7 @@ use kiln_ast::written_refs::{
     WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED};
-use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
+use kiln_ast::{ArgListId, DeclId, ExprId, QualType, RawId as _};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, Span};
@@ -343,6 +343,12 @@ pub(super) struct RefsRec {
     key_rows: Vec<KeyRowRec>,
     /// The keys left out and their rows.
     keys_left_out: [u32; 2],
+    /// The unit's instantiations and cache fills in quiet windows
+    /// (spec/ast.md §18.19), which the importer adds to its own.
+    suspended: u32,
+    /// Parsed template argument list spans `[head_loc, lo, hi]` (spec/ast.md
+    /// §18.19 "Argument-list spans").
+    arg_lists: Vec<[u32; 3]>,
     /// Carried parse-time region spans per written declaration (WP-4245).
     key_regions: Vec<RegionRec>,
     /// Carried explicit outer-bound records per member partial (WP-4245 D7).
@@ -405,6 +411,9 @@ pub(super) struct RefsRec {
     /// 2=TokenLess, 3=Subst, 4=SpecEntry` (`extra` is `spec` word for tag 4,
     /// 0 otherwise), strictly sorted (§18.14.12, WP-4790).
     place_attempts: Vec<(u8, u32, u32, u32)>,
+    /// Carried function-template deduction-input provenance records
+    /// (§18.14.12, WP-5232).
+    deduction_inputs: Vec<DeductionInputRec>,
     /// Carried `PLACE_INCOMPLETE` flags: `(key_idx, reason_u8)`, strictly
     /// sorted by `key_idx` (§18.14.12, WP-4790 D2–D4).
     place_incomplete: Vec<(u32, u8)>,
@@ -523,6 +532,28 @@ pub(super) struct InstCallerRec {
     entity: u32,
     reach: u8,
     events: Vec<InstCallerEvent>,
+}
+
+/// One carried function-template deduction-input provenance record
+/// (§18.14.12, WP-5232).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DeductionInputRec {
+    /// Place tag: `0=Written, 1=Spec, 2=TokenLess, 3=Subst, 4=SpecEntry`.
+    place_tag: u8,
+    /// Place index in the corresponding table.
+    place: u32,
+    /// Specialization decl word for `place_tag == 4`, else `0`.
+    place_extra: u32,
+    /// Function template's canonical first declaration word.
+    template: u32,
+    /// Key index in `RefsRec::keys`, or `NONE`.
+    key: u32,
+    /// Formed specialization declaration word, or `NONE`.
+    spec: u32,
+    /// Completeness flag (`0` or `1`).
+    complete: u8,
+    /// Per-parameter provenance: `(DeductionParamKind as u8, operand expr words)`.
+    params: Vec<(u8, Vec<u32>)>,
 }
 
 /// One token-less selection: `cause_kind` (0 = None, 1 = Expr, 2 = Stmt,
@@ -1131,6 +1162,22 @@ impl Writer<'_, '_, '_> {
                 _ => return Err("a written destructor companion crossing the preamble boundary"),
             }
         }
+        for &(head, lo, hi) in t.arg_lists() {
+            let mut img_lo = NONE;
+            let mut img_hi = 0u32;
+            for &mapped in &map[lo as usize..hi as usize] {
+                if mapped != NONE {
+                    if img_lo == NONE {
+                        img_lo = mapped;
+                    }
+                    img_hi = mapped + 1;
+                }
+            }
+            if img_lo != NONE && img_lo < img_hi {
+                let h = self.ref_loc(head).unwrap_or(NONE);
+                out.arg_lists.push([h, img_lo, img_hi]);
+            }
+        }
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
@@ -1471,6 +1518,104 @@ impl Writer<'_, '_, '_> {
         merged
     }
 
+    /// Encodes live deduction-input provenance records whose selection place,
+    /// template, and (if present) key are carried by the image (§18.14.12,
+    /// WP-5232). Operands from uncarried bodies fail closed: the parameter
+    /// degrades from `Deduced` to `Other` and `complete` becomes `0`.
+    fn ref_deduction_inputs(
+        &self,
+        map: &[u32],
+        spec_map: &FxHashMap<SpecRefId, u32>,
+        tl_map: &FxHashMap<TokenLessId, u32>,
+        key_map: &FxHashMap<SubstKeyId, u32>,
+        out: &mut RefsRec,
+    ) {
+        if !out.keys_on {
+            return;
+        }
+        let t = &self.s.ast.written_refs;
+        let mut recs: Vec<DeductionInputRec> = Vec::new();
+        for (_, d) in t.subst_deduction_inputs() {
+            let mapped_place = match d.place {
+                SelectionPlace::Written(id) => {
+                    let e = map.get(id.index()).copied().unwrap_or(NONE);
+                    (e != NONE).then_some((0u8, e, 0u32))
+                }
+                SelectionPlace::Spec(id) => spec_map.get(&id).copied().map(|s| (1u8, s, 0u32)),
+                SelectionPlace::TokenLess(id) => tl_map.get(&id).copied().map(|tl| (2u8, tl, 0u32)),
+                SelectionPlace::Subst(parent) => {
+                    key_map.get(&parent).copied().map(|p| (3u8, p, 0u32))
+                }
+                SelectionPlace::SpecEntry { spec, entry } => {
+                    let e = map.get(entry.index()).copied().unwrap_or(NONE);
+                    if e != NONE
+                        && let Some(sw) = self.ref_word(spec).filter(|&w| w != LEX_TU)
+                    {
+                        Some((4u8, e, sw))
+                    } else {
+                        None
+                    }
+                }
+            };
+            let Some((place_tag, place, place_extra)) = mapped_place else { continue };
+            let Some(template) = self.ref_word(d.template).filter(|&w| w != LEX_TU) else {
+                continue;
+            };
+            let key = match d.key {
+                None => NONE,
+                Some(k) => match key_map.get(&k).copied() {
+                    Some(kidx) => kidx,
+                    None => continue,
+                },
+            };
+            if place_tag == 3 && key != NONE && place == key {
+                continue;
+            }
+            let spec =
+                d.spec.and_then(|s| self.ref_word(s).filter(|&w| w != LEX_TU)).unwrap_or(NONE);
+            let mut complete = d.complete;
+            let mut params = Vec::new();
+            for p in t.subst_deduction_input_params(d) {
+                let src_ops = t.subst_deduction_param_operands(p);
+                let mut ops = Vec::with_capacity(src_ops.len());
+                let mut lost_operand = false;
+                for &e in src_ops {
+                    if let Ok(w) = self.expr_word(e) {
+                        ops.push(w);
+                    } else {
+                        lost_operand = true;
+                    }
+                }
+                let mut kind = p.kind;
+                if lost_operand {
+                    complete = false;
+                    if kind == DeductionParamKind::Deduced {
+                        kind = DeductionParamKind::Other;
+                    }
+                }
+                if kind == DeductionParamKind::Deduced && ops.is_empty() {
+                    complete = false;
+                    kind = DeductionParamKind::Other;
+                }
+                params.push((kind as u8, ops));
+            }
+            let rec = DeductionInputRec {
+                place_tag,
+                place,
+                place_extra,
+                template,
+                key,
+                spec,
+                complete: u8::from(complete),
+                params,
+            };
+            if !recs.contains(&rec) {
+                recs.push(rec);
+            }
+        }
+        out.deduction_inputs = recs;
+    }
+
     fn ref_place_attempts(
         &self,
         map: &[u32],
@@ -1521,6 +1666,7 @@ impl Writer<'_, '_, '_> {
         links.sort_unstable();
         links.dedup();
         out.place_attempts = links;
+        self.ref_deduction_inputs(map, spec_map, tl_map, key_map, out);
         let mut incomplete: FxHashMap<u32, u8> = FxHashMap::default();
         for (key, reason) in t.sorted_place_incomplete() {
             if let Some(&kidx) = key_map.get(&key) {
@@ -1789,6 +1935,7 @@ impl Writer<'_, '_, '_> {
         let t = &s.ast.written_refs;
         let mut key_map = FxHashMap::default();
         out.keys_on = t.subst_keys_on() && t.unrecorded().is_empty();
+        out.suspended = t.suspended_instantiations();
         if !out.keys_on {
             return key_map;
         }
@@ -2662,6 +2809,7 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
         }
         b.u32(key);
     }
+    encode_deduction_inputs(b, &t.deduction_inputs);
     b.len(t.place_incomplete.len());
     for &(key, reason) in &t.place_incomplete {
         b.u32(key);
@@ -2701,6 +2849,30 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     encode_late(b, t);
     encode_words(b, &t.selection_miss);
     encode_template_ids(b, &t.template_ids);
+}
+
+/// Carried deduction-input provenance records (WP-5232).
+fn encode_deduction_inputs(b: &mut Wr, recs: &[DeductionInputRec]) {
+    b.len(recs.len());
+    for rec in recs {
+        b.u8(rec.place_tag);
+        b.u32(rec.place);
+        if rec.place_tag == 4 {
+            b.u32(rec.place_extra);
+        }
+        b.u32(rec.template);
+        b.u32(rec.key);
+        b.u32(rec.spec);
+        b.u8(rec.complete);
+        b.len(rec.params.len());
+        for (kind, ops) in &rec.params {
+            b.u8(*kind);
+            b.len(ops.len());
+            for &op in ops {
+                b.u32(op);
+            }
+        }
+    }
 }
 
 /// Carried written template-id recognition records (§18.18).
@@ -2999,6 +3171,13 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
     }
     b.u32(t.keys_left_out[0]);
     b.u32(t.keys_left_out[1]);
+    b.u32(t.suspended);
+    b.len(t.arg_lists.len());
+    for &[h, lo, hi] in &t.arg_lists {
+        b.u32(h);
+        b.u32(lo);
+        b.u32(hi);
+    }
     b.len(t.key_regions.len());
     for reg in &t.key_regions {
         b.u32(reg.decl);
@@ -3257,6 +3436,7 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         let key = r.u32()?;
         t.place_attempts.push((tag, place, extra, key));
     }
+    decode_deduction_inputs(r, &mut t.deduction_inputs)?;
     for _ in 0..r.count(5)? {
         t.place_incomplete.push((r.u32()?, r.u8()?));
     }
@@ -3310,6 +3490,39 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.selection_miss.push(r.u32()?);
     }
     decode_template_ids(r, &mut t.template_ids)
+}
+
+/// Inverse of [`encode_deduction_inputs`].
+fn decode_deduction_inputs(r: &mut Rd<'_>, out: &mut Vec<DeductionInputRec>) -> Res<()> {
+    for _ in 0..r.count(19)? {
+        let place_tag = r.u8()?;
+        let place = r.u32()?;
+        let place_extra = if place_tag == 4 { r.u32()? } else { 0 };
+        let template = r.u32()?;
+        let key = r.u32()?;
+        let spec = r.u32()?;
+        let complete = r.u8()?;
+        let mut params = Vec::new();
+        for _ in 0..r.count(2)? {
+            let kind = r.u8()?;
+            let mut ops = Vec::new();
+            for _ in 0..r.count(4)? {
+                ops.push(r.u32()?);
+            }
+            params.push((kind, ops));
+        }
+        out.push(DeductionInputRec {
+            place_tag,
+            place,
+            place_extra,
+            template,
+            key,
+            spec,
+            complete,
+            params,
+        });
+    }
+    Ok(())
 }
 
 /// Inverse of [`encode_template_ids`].
@@ -3504,6 +3717,10 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.key_rows.push(KeyRowRec { words, flags: r.u8()?, how: r.u8()? });
     }
     t.keys_left_out = [r.u32()?, r.u32()?];
+    t.suspended = r.u32()?;
+    for _ in 0..r.count(12)? {
+        t.arg_lists.push([r.u32()?, r.u32()?, r.u32()?]);
+    }
     for _ in 0..r.count(8)? {
         let decl = r.u32()?;
         let mut spans = Vec::new();
@@ -3864,6 +4081,37 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             };
             kind_ok && place_ok
         });
+    let ok_deduction_inputs = (t.keys_on || t.deduction_inputs.is_empty())
+        && t.deduction_inputs.iter().all(|rec| {
+            let place_ok = match rec.place_tag {
+                0 => rec.place < ne && rec.place_extra == 0,
+                1 => (rec.place as usize) < t.specs.len() && rec.place_extra == 0,
+                2 => (rec.place as usize) < t.token_less.len() && rec.place_extra == 0,
+                3 => {
+                    (rec.place as usize) < t.keys.len()
+                        && rec.place_extra == 0
+                        && (rec.key == NONE || rec.place != rec.key)
+                }
+                4 => rec.place < ne && rec.place_extra != LEX_TU && word_ok(rec.place_extra),
+                _ => false,
+            };
+            let key_ok = rec.key == NONE || (rec.key as usize) < t.keys.len();
+            let tmpl_ok = rec.template != LEX_TU && word_ok(rec.template);
+            let spec_ok = rec.spec == NONE || (rec.spec != LEX_TU && word_ok(rec.spec));
+            let complete_ok = rec.complete <= 1;
+            let params_ok = rec.params.iter().all(|(kind, ops)| {
+                DeductionParamKind::from_u8(*kind).is_some_and(|k| {
+                    ops.iter().all(|&op| op < nx)
+                        && (k != DeductionParamKind::Deduced || !ops.is_empty())
+                        && (rec.complete == 0
+                            || matches!(
+                                k,
+                                DeductionParamKind::Deduced | DeductionParamKind::Explicit
+                            ))
+                })
+            });
+            place_ok && key_ok && tmpl_ok && spec_ok && complete_ok && params_ok
+        });
     let mask = kiln_ast::written_refs::SPEC_UNKEYED_MASK;
     let ok_made_by = (t.keys_on || t.made_by.is_empty())
         && t.made_by.windows(2).all(|w| (w[0].tag, w[0].row) < (w[1].tag, w[1].row))
@@ -3969,6 +4217,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_declared
         && ok_dtor_companions
         && ok_place_attempts
+        && ok_deduction_inputs
         && ok_place_incomplete
         && ok_made_by
         && ok_extent_miss
@@ -4569,6 +4818,24 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.set_routes(id, *rs);
             }
         }
+        if let (Some(&first), Some(&last)) = (pushed.first(), pushed.last()) {
+            self.ast.written_refs.note_image_entries(first.index() as u32, last.index() as u32 + 1);
+        }
+        for &[h, lo, hi] in &t.arg_lists {
+            let (lo, hi) = (lo as usize, hi as usize);
+            if lo < hi && hi <= pushed.len() {
+                let base = pushed[lo].index();
+                if (lo..hi).all(|i| pushed[i].index() == base + (i - lo)) {
+                    self.ast.written_refs.note_arg_list(
+                        loc(h),
+                        base as u32,
+                        (base + (hi - lo)) as u32,
+                        Loc::INVALID,
+                        Loc::INVALID,
+                    );
+                }
+            }
+        }
         for &[entry, decl] in &t.declared {
             self.ast.written_refs.set_declared(pushed[entry as usize], cx.ids[decl as usize]);
         }
@@ -4628,6 +4895,54 @@ impl Sema<'_, '_> {
                 // The enclosing attempt did not import (§18.14.12).
                 self.ast.written_refs.note_place_incomplete(kid, PlaceIncomplete::ParentOmitted);
             }
+        }
+        for rec in &t.deduction_inputs {
+            let key = if rec.key == NONE {
+                None
+            } else {
+                match key_ids.get(rec.key as usize).copied().flatten() {
+                    Some(kid) => Some(kid),
+                    None => continue,
+                }
+            };
+            let mapped = match rec.place_tag {
+                0 => pushed.get(rec.place as usize).copied().map(SelectionPlace::Written),
+                1 => spec_ids.get(rec.place as usize).copied().flatten().map(SelectionPlace::Spec),
+                2 => {
+                    tl_ids.get(rec.place as usize).copied().flatten().map(SelectionPlace::TokenLess)
+                }
+                3 => key_ids.get(rec.place as usize).copied().flatten().map(SelectionPlace::Subst),
+                4 => pushed.get(rec.place as usize).copied().zip(dec(rec.place_extra)).map(
+                    |(entry, spec)| SelectionPlace::SpecEntry { spec: self.ast.first(spec), entry },
+                ),
+                _ => None,
+            };
+            let Some(place) = mapped else { continue };
+            let Some(template) = dec(rec.template).map(|d| self.ast.first(d)) else { continue };
+            if key.is_some_and(|k| place == SelectionPlace::Subst(k)) {
+                continue;
+            }
+            let spec =
+                if rec.spec == NONE { None } else { dec(rec.spec).map(|d| self.ast.first(d)) };
+            let owned: Vec<(DeductionParamKind, Vec<ExprId>)> = rec
+                .params
+                .iter()
+                .map(|(k, ops)| {
+                    let kind = DeductionParamKind::from_u8(*k).unwrap_or(DeductionParamKind::Other);
+                    let exprs = ops.iter().map(|&w| cx.built.expr(w)).collect();
+                    (kind, exprs)
+                })
+                .collect();
+            let borrowed: Vec<(DeductionParamKind, &[ExprId])> =
+                owned.iter().map(|(k, ops)| (*k, ops.as_slice())).collect();
+            self.ast.written_refs.record_deduction_input(
+                place,
+                template,
+                key,
+                spec,
+                rec.complete != 0,
+                &borrowed,
+            );
         }
         for &(key, reason) in &t.place_incomplete {
             if let Some(kid) = key_ids.get(key as usize).copied().flatten() {
@@ -5339,6 +5654,9 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_unrecorded_keys(u);
             return Vec::new();
         }
+        // A quiet instantiation of the unit leaves rows out of the image
+        // too (spec/ast.md §18.19).
+        self.ast.written_refs.add_suspended_instantiations(t.suspended);
         // Restore regions with contiguity validation (WP-4245 §5.6): if the
         // importer's merge did not preserve a contiguous entry run, drop the
         // region so importer-side matches of that partial fail closed (`?`).
@@ -8398,5 +8716,135 @@ mod tests {
             .subst_key_of(SubstKind::DefaultArg, ptu, pargs, ptu.raw())
             .unwrap();
         assert_eq!(consumer_pre.ast.written_refs.subst_key(pcaller).unaccounted(), Some(0));
+    }
+
+    #[test]
+    fn deduction_inputs_round_trip_and_validation() {
+        let mut img = with_attempt_keys();
+        let tmpl = u32::try_from(img.decls.len() - 1).unwrap();
+        let valid_expr = 0u32;
+        assert!(
+            !img.bodies.exprs.is_empty(),
+            "with_attempt_keys must include at least one body expression"
+        );
+        table(&mut img).deduction_inputs = vec![
+            DeductionInputRec {
+                place_tag: 0,
+                place: 0,
+                place_extra: 0,
+                template: tmpl,
+                key: 3,
+                spec: NONE,
+                complete: 1,
+                params: vec![
+                    (DeductionParamKind::Explicit as u8, vec![]),
+                    (DeductionParamKind::Deduced as u8, vec![valid_expr]),
+                ],
+            },
+            DeductionInputRec {
+                place_tag: 4,
+                place: 0,
+                place_extra: 0,
+                template: tmpl,
+                key: NONE,
+                spec: 0,
+                complete: 0,
+                params: vec![
+                    (DeductionParamKind::Default as u8, vec![]),
+                    (DeductionParamKind::Pack as u8, vec![valid_expr]),
+                ],
+            },
+        ];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+
+        let check_bad = |why: &str, bad: Image| {
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected rejection for: {why}");
+            assert!(decode_with(&bytes, false).is_ok(), "skip must still pass for: {why}");
+        };
+
+        let mut bad = img.clone();
+        table(&mut bad).keys_on = false;
+        table(&mut bad).keys.clear();
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        check_bad("deduction_inputs present with keys_on=false", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].place_tag = 9;
+        check_bad("bad place tag", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].place = 999;
+        check_bad("place out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].place_tag = 3;
+        table(&mut bad).deduction_inputs[0].place = 3;
+        table(&mut bad).deduction_inputs[0].key = 3;
+        check_bad("self-link Subst(3) -> key 3", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].key = 999;
+        check_bad("key out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].template = LEX_TU;
+        check_bad("template is LEX_TU", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].complete = 2;
+        check_bad("complete > 1", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].params[1].0 = 99;
+        check_bad("unknown DeductionParamKind", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].params[1].1 = vec![9999];
+        check_bad("operand expr out of range", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].params[1].1.clear();
+        check_bad("Deduced with empty operands", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).deduction_inputs[0].params[0].0 = DeductionParamKind::Default as u8;
+        check_bad("complete=1 with Default param", bad);
+    }
+
+    #[test]
+    fn quiet_selection_gaps_survive_bmi_import() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("quiet_gap.cppm", "\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+
+        let mut producer = sema();
+        producer.ast.written_refs.add_suspended_instantiations(2);
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        writer.refs_section().unwrap();
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok());
+
+        let mut consumer = sema();
+        consumer.ast.written_refs.add_suspended_instantiations(1);
+        consumer.load_module_image("quiet_gap.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        assert_eq!(consumer.ast.written_refs.suspended_instantiations(), 3);
     }
 }

@@ -1,0 +1,197 @@
+11:63-11:64  expr  'B' -> B@11:16 in=Flag::value@11:55
+12:51-12:52  type  'T' -> T@12:17 in=W::W<T>@12:31
+13:64-13:65  type  'A' -> A@13:25 in=Pick::type@13:57
+14:48-14:49  type  'A' -> A@14:17 in=Pick@14:36
+14:51-14:52  type  'C' -> C@14:26 in=Pick@14:36
+14:36-14:40  spec-target  'Pick' -> Pick@13:44 in=Pick@14:36
+14:69-14:70  type  'C' -> C@14:26 in=Pick::type@14:62
+17:54-17:55  type  'T' -> T@17:17 in=H@17:34
+17:52-17:53  template  'W' -> W@12:27 in=H@17:34
+17:61-17:65  type  'Meta' -> Meta@15:8 in=H@17:34
+17:67-17:72  type  'Other' -> Other@16:8 in=H@17:34
+17:38-17:42  nns  'Pick' -> Pick@13:44 in=H@17:34
+17:75-17:79  base  'type' -> (dependent) q=17:38 in=H@17:34 dep-lookup=type-member
+17:75-17:79  base  'type' -> Pick<false, Meta, Other>::type@14:62 spec=H<char, 0>@17:34
+17:75-17:79  base  'type' -> Pick<false, Meta, Other>::type@14:62 spec=H<char, 1>@17:34
+17:75-17:79  base  'type' -> Pick<false, Meta, Other>::type@14:62 spec=H<char, 2>@17:34
+17:75-17:79  base  'type' -> Pick<true, Meta, Other>::type@13:57 spec=H<long long, 0>@17:34
+17:75-17:79  base  'type' -> Pick<true, Meta, Other>::type@13:57 spec=H<long long, 1>@17:34
+17:75-17:79  base  'type' -> Pick<true, Meta, Other>::type@13:57 spec=H<long long, 2>@17:34
+17:75-17:79  base  'type' -> Pick<false, Meta, Other>::type@14:62 key=base-clause:H@17:34<char, 0>
+17:75-17:79  base  'type' -> Pick<false, Meta, Other>::type@14:62 key=base-clause:H@17:34<char, 1>
+17:75-17:79  base  'type' -> Pick<false, Meta, Other>::type@14:62 key=base-clause:H@17:34<char, 2>
+17:75-17:79  base  'type' -> Pick<true, Meta, Other>::type@13:57 key=base-clause:H@17:34<long long, 0>
+17:75-17:79  base  'type' -> Pick<true, Meta, Other>::type@13:57 key=base-clause:H@17:34<long long, 1>
+17:75-17:79  base  'type' -> Pick<true, Meta, Other>::type@13:57 key=base-clause:H@17:34<long long, 2>
+18:42-18:43  type  'T' -> T@18:17 in=Mid@18:34
+18:45-18:46  expr  'N' -> N@18:24 in=Mid@18:34
+18:40-18:41  base  'H' -> H@17:34 in=Mid@18:34
+19:49-19:50  type  'T' -> T@19:17 in=Indirect@19:34
+19:52-19:53  expr  'N' -> N@19:24 in=Indirect@19:34
+19:45-19:48  base  'Mid' -> Mid@18:34 in=Indirect@19:34
+20:57-20:58  type  'D' -> D@20:17 in=ToMeta@20:26
+20:61-20:65  type  'Meta' -> Meta@15:8 in=ToMeta@20:26
+20:35-20:39  template  'Flag' -> Flag@11:26 in=ToMeta@20:26
+22:26-22:34  template  'Indirect' -> Indirect@19:34 in=ColdFalse@22:7
+22:19-22:25  template  'ToMeta' -> ToMeta@20:26 in=ColdFalse@22:7
+23:25-23:33  template  'Indirect' -> Indirect@19:34 in=ColdTrue@23:7
+23:18-23:24  template  'ToMeta' -> ToMeta@20:26 in=ColdTrue@23:7
+24:22-24:30  template  'Indirect' -> Indirect@19:34 in=static_assert@24:1
+24:55-24:63  template  'Indirect' -> Indirect@19:34 in=static_assert@24:1
+25:26-25:34  template  'Indirect' -> Indirect@19:34 in=WarmFalse@25:7
+25:19-25:25  template  'ToMeta' -> ToMeta@20:26 in=WarmFalse@25:7
+26:25-26:33  template  'Indirect' -> Indirect@19:34 in=WarmTrue@26:7
+26:18-26:24  template  'ToMeta' -> ToMeta@20:26 in=WarmTrue@26:7
+28:13-28:14  base  'H' -> H@17:34 in=D6@28:8
+29:17-29:18  base  'H' -> H@17:34 in=D6Flip@29:8
+30:28-30:30  type  'D6' -> D6@28:8 in=DirectFalse@30:7
+30:21-30:27  template  'ToMeta' -> ToMeta@20:26 in=DirectFalse@30:7
+31:27-31:33  type  'D6Flip' -> D6Flip@29:8 in=DirectTrue@31:7
+31:20-31:26  template  'ToMeta' -> ToMeta@20:26 in=DirectTrue@31:7
+33:58-33:59  type  'T' -> T@33:17 in=CleanH@33:34
+33:73-33:77  type  'Meta' -> Meta@15:8 in=CleanH@33:34
+33:79-33:84  type  'Other' -> Other@16:8 in=CleanH@33:34
+33:43-33:47  nns  'Pick' -> Pick@13:44 in=CleanH@33:34
+33:87-33:91  base  'type' -> (dependent) q=33:43 in=CleanH@33:34 dep-lookup=type-member
+33:87-33:91  base  'type' -> Pick<false, Meta, Other>::type@14:62 spec=CleanH<char, 0>@33:34
+33:87-33:91  base  'type' -> Pick<false, Meta, Other>::type@14:62 spec=CleanH<char, 1>@33:34
+33:87-33:91  base  'type' -> Pick<true, Meta, Other>::type@13:57 spec=CleanH<long long, 0>@33:34
+33:87-33:91  base  'type' -> Pick<true, Meta, Other>::type@13:57 spec=CleanH<long long, 1>@33:34
+33:87-33:91  base  'type' -> Pick<false, Meta, Other>::type@14:62 key=base-clause:CleanH@33:34<char, 0>
+33:87-33:91  base  'type' -> Pick<false, Meta, Other>::type@14:62 key=base-clause:CleanH@33:34<char, 1>
+33:87-33:91  base  'type' -> Pick<true, Meta, Other>::type@13:57 key=base-clause:CleanH@33:34<long long, 0>
+33:87-33:91  base  'type' -> Pick<true, Meta, Other>::type@13:57 key=base-clause:CleanH@33:34<long long, 1>
+34:52-34:53  type  'T' -> T@34:17 in=CleanMid@34:34
+34:55-34:56  expr  'N' -> N@34:24 in=CleanMid@34:34
+34:45-34:51  base  'CleanH' -> CleanH@33:34 in=CleanMid@34:34
+35:59-35:60  type  'T' -> T@35:17 in=CleanIndirect@35:34
+35:62-35:63  expr  'N' -> N@35:24 in=CleanIndirect@35:34
+35:50-35:58  base  'CleanMid' -> CleanMid@34:34 in=CleanIndirect@35:34
+36:31-36:44  template  'CleanIndirect' -> CleanIndirect@35:34 in=CleanColdFalse@36:7
+36:24-36:30  template  'ToMeta' -> ToMeta@20:26 in=CleanColdFalse@36:7
+37:30-37:43  template  'CleanIndirect' -> CleanIndirect@35:34 in=CleanColdTrue@37:7
+37:23-37:29  template  'ToMeta' -> ToMeta@20:26 in=CleanColdTrue@37:7
+38:22-38:35  template  'CleanIndirect' -> CleanIndirect@35:34 in=static_assert@38:1
+38:60-38:73  template  'CleanIndirect' -> CleanIndirect@35:34 in=static_assert@38:1
+39:31-39:44  template  'CleanIndirect' -> CleanIndirect@35:34 in=CleanWarmFalse@39:7
+39:24-39:30  template  'ToMeta' -> ToMeta@20:26 in=CleanWarmFalse@39:7
+40:30-40:43  template  'CleanIndirect' -> CleanIndirect@35:34 in=CleanWarmTrue@40:7
+40:23-40:29  template  'ToMeta' -> ToMeta@20:26 in=CleanWarmTrue@40:7
+42:59-42:60  type  'D' -> D@42:17 in=Identity@42:26
+42:63-42:64  type  'D' -> D@42:17 in=Identity@42:26
+42:37-42:41  template  'Flag' -> Flag@11:26 in=Identity@42:26
+43:31-43:33  type  'D6' -> D6@28:8 in=IdentityOnly@43:7
+43:22-43:30  template  'Identity' -> Identity@42:26 in=IdentityOnly@43:7
+45:16-45:25  nns  'ColdFalse' -> ColdFalse@22:7 in=static_assert@45:1
+45:27-45:32  expr  'value' -> Flag<false>::value@11:55 q=45:16 in=static_assert@45:1
+45:36-45:44  nns  'ColdTrue' -> ColdTrue@23:7 in=static_assert@45:1
+45:46-45:51  expr  'value' -> Flag<true>::value@11:55 q=45:36 in=static_assert@45:1
+46:16-46:25  nns  'WarmFalse' -> WarmFalse@25:7 in=static_assert@46:1
+46:27-46:32  expr  'value' -> Flag<false>::value@11:55 q=46:16 in=static_assert@46:1
+46:36-46:44  nns  'WarmTrue' -> WarmTrue@26:7 in=static_assert@46:1
+46:46-46:51  expr  'value' -> Flag<true>::value@11:55 q=46:36 in=static_assert@46:1
+47:16-47:27  nns  'DirectFalse' -> DirectFalse@30:7 in=static_assert@47:1
+47:29-47:34  expr  'value' -> Flag<false>::value@11:55 q=47:16 in=static_assert@47:1
+47:38-47:48  nns  'DirectTrue' -> DirectTrue@31:7 in=static_assert@47:1
+47:50-47:55  expr  'value' -> Flag<true>::value@11:55 q=47:38 in=static_assert@47:1
+48:16-48:30  nns  'CleanColdFalse' -> CleanColdFalse@36:7 in=static_assert@48:1
+48:32-48:37  expr  'value' -> Flag<false>::value@11:55 q=48:16 in=static_assert@48:1
+48:41-48:54  nns  'CleanColdTrue' -> CleanColdTrue@37:7 in=static_assert@48:1
+48:56-48:61  expr  'value' -> Flag<true>::value@11:55 q=48:41 in=static_assert@48:1
+49:16-49:30  nns  'CleanWarmFalse' -> CleanWarmFalse@39:7 in=static_assert@49:1
+49:32-49:37  expr  'value' -> Flag<false>::value@11:55 q=49:16 in=static_assert@49:1
+49:41-49:54  nns  'CleanWarmTrue' -> CleanWarmTrue@40:7 in=static_assert@49:1
+49:56-49:61  expr  'value' -> Flag<true>::value@11:55 q=49:41 in=static_assert@49:1
+50:15-50:27  nns  'IdentityOnly' -> IdentityOnly@43:7 in=static_assert@50:1
+50:29-50:34  expr  'value' -> Flag<true>::value@11:55 q=50:15 in=static_assert@50:1
+keys  key=alias:Identity@42:26<D6> rows=0 unaccounted=0 cert=1
+keys  key=alias:Identity@42:26<D6> place=written:template@43:22
+keys  key=alias:Identity@42:26<D6> root[0]=Flag<__is_convertible(D6 *, D6 *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> rows=0 unaccounted=0 cert=1
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> place=written:template@36:24
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 0>> root[0]=Flag<__is_convertible(CleanIndirect<char, 0> *, Meta *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> rows=0 unaccounted=0 cert=1
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> place=written:template@39:24
+keys  key=alias:ToMeta@20:26<CleanIndirect<char, 1>> root[0]=Flag<__is_convertible(CleanIndirect<char, 1> *, Meta *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> rows=0 unaccounted=0 cert=1
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> place=written:template@37:23
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 0>> root[0]=Flag<__is_convertible(CleanIndirect<long long, 0> *, Meta *)>
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> rows=0 unaccounted=0 cert=1
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> place=written:template@40:23
+keys  key=alias:ToMeta@20:26<CleanIndirect<long long, 1>> root[0]=Flag<__is_convertible(CleanIndirect<long long, 1> *, Meta *)>
+keys  key=alias:ToMeta@20:26<D6> rows=0 unaccounted=1 cert=0
+keys  key=alias:ToMeta@20:26<D6> place=written:template@30:21
+keys  key=alias:ToMeta@20:26<D6> root[0]=Flag<__is_convertible(D6 *, Meta *)>
+keys  key=alias:ToMeta@20:26<D6> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<D6Flip> rows=0 unaccounted=1 cert=0
+keys  key=alias:ToMeta@20:26<D6Flip> place=written:template@31:20
+keys  key=alias:ToMeta@20:26<D6Flip> root[0]=Flag<__is_convertible(D6Flip *, Meta *)>
+keys  key=alias:ToMeta@20:26<D6Flip> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> rows=0 unaccounted=1 cert=0
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> place=written:template@22:19
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> root[0]=Flag<__is_convertible(Indirect<char, 0> *, Meta *)>
+keys  key=alias:ToMeta@20:26<Indirect<char, 0>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> rows=0 unaccounted=1 cert=0
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> place=written:template@25:19
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> root[0]=Flag<__is_convertible(Indirect<char, 1> *, Meta *)>
+keys  key=alias:ToMeta@20:26<Indirect<char, 1>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> rows=0 unaccounted=1 cert=0
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> place=written:template@23:18
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> root[0]=Flag<__is_convertible(Indirect<long long, 0> *, Meta *)>
+keys  key=alias:ToMeta@20:26<Indirect<long long, 0>> unaccounted-misses=1
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> rows=0 unaccounted=1 cert=0
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> place=written:template@26:18
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> root[0]=Flag<__is_convertible(Indirect<long long, 1> *, Meta *)>
+keys  key=alias:ToMeta@20:26<Indirect<long long, 1>> unaccounted-misses=1
+keys  key=base-clause:CleanH@33:34<char, 0> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:CleanH@33:34<char, 0> place=unplaced reason=class-definition
+keys  key=base-clause:CleanH@33:34<char, 0> root[0]=Pick<__is_same(char, long long), Meta, Other>::type
+keys  key=base-clause:CleanH@33:34<char, 1> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:CleanH@33:34<char, 1> place=unplaced reason=class-definition
+keys  key=base-clause:CleanH@33:34<char, 1> root[0]=Pick<__is_same(char, long long), Meta, Other>::type
+keys  key=base-clause:CleanH@33:34<long long, 0> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:CleanH@33:34<long long, 0> place=unplaced reason=class-definition
+keys  key=base-clause:CleanH@33:34<long long, 0> root[0]=Pick<__is_same(long long, long long), Meta, Other>::type
+keys  key=base-clause:CleanH@33:34<long long, 1> rows=1 unaccounted=0 cert=1
+keys  key=base-clause:CleanH@33:34<long long, 1> place=unplaced reason=class-definition
+keys  key=base-clause:CleanH@33:34<long long, 1> root[0]=Pick<__is_same(long long, long long), Meta, Other>::type
+keys  key=base-clause:H@17:34<char, 0> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@17:34<char, 0> place=unplaced reason=class-definition
+keys  key=base-clause:H@17:34<char, 0> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
+keys  key=base-clause:H@17:34<char, 0> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 1> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@17:34<char, 1> place=unplaced reason=class-definition
+keys  key=base-clause:H@17:34<char, 1> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
+keys  key=base-clause:H@17:34<char, 1> unaccounted-misses=1
+keys  key=base-clause:H@17:34<char, 2> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@17:34<char, 2> place=unplaced reason=class-definition
+keys  key=base-clause:H@17:34<char, 2> root[0]=Pick<noexcept(W<char>()), Meta, Other>::type
+keys  key=base-clause:H@17:34<char, 2> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 0> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@17:34<long long, 0> place=unplaced reason=class-definition
+keys  key=base-clause:H@17:34<long long, 0> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
+keys  key=base-clause:H@17:34<long long, 0> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 1> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@17:34<long long, 1> place=unplaced reason=class-definition
+keys  key=base-clause:H@17:34<long long, 1> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
+keys  key=base-clause:H@17:34<long long, 1> unaccounted-misses=1
+keys  key=base-clause:H@17:34<long long, 2> rows=1 unaccounted=1 cert=0
+keys  key=base-clause:H@17:34<long long, 2> place=unplaced reason=class-definition
+keys  key=base-clause:H@17:34<long long, 2> root[0]=Pick<noexcept(W<long long>()), Meta, Other>::type
+keys  key=base-clause:H@17:34<long long, 2> unaccounted-misses=1
+keys  key=partial:Pick@14:36<false, Meta, Other> rows=0 unaccounted=0 cert=1
+keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:alias:ToMeta@20:26<CleanIndirect<char, 0>>
+keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:base-clause:CleanH@33:34<char, 0>
+keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:base-clause:CleanH@33:34<char, 1>
+keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:base-clause:H@17:34<char, 0>
+keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:base-clause:H@17:34<char, 1>
+keys  key=partial:Pick@14:36<false, Meta, Other> place=subst:base-clause:H@17:34<char, 2>
+keys  key=partial:Pick@14:36<false, Meta, Other> place=tokenless:type-query@20:40 in=ToMeta@20:26
+keys  key=partial:Pick@14:36<false, Meta, Other> root[0]=false
+keys  key=partial:Pick@14:36<false, Meta, Other> root[1]=Meta
+keys  key=partial:Pick@14:36<false, Meta, Other> root[2]=Other
+token-less  20:40  type-query -> (none) in=ToMeta@20:26 spec=ToMeta@20:26
+token-less  24:43  builtin-conversion -> (builtin) in=static_assert@24:1 how=builtin
+token-less  24:81  builtin-conversion -> (builtin) in=static_assert@24:1 how=builtin
+token-less  38:48  builtin-conversion -> (builtin) in=static_assert@38:1 how=builtin
+token-less  38:91  builtin-conversion -> (builtin) in=static_assert@38:1 how=builtin

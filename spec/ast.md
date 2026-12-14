@@ -2994,6 +2994,26 @@ is equivalent to passing `outer = ast.tu`.
 `FrontEnd::placement_admissible(file, offset)` and
 `FrontEnd::placement_admissible_in(file, offset, outer)` read the same
 evidence from the run and return `NoRecord` when the run omitted the record.
+`placement_admissible_with_evidence`, `placement_admissible_in_with_evidence`,
+`FrontEnd::placement_admissible_with_evidence`, and
+`FrontEnd::placement_admissible_in_with_evidence` return a `PlacementEvidence`
+pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptions
+(`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
+`A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
+`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`) were
+relied upon (WP-5271, WP-5274, WP-5275). `placement_admissible_with_options`,
+`placement_admissible_in_with_options`,
+`FrontEnd::placement_admissible_with_options`, and
+`FrontEnd::placement_admissible_in_with_options` accept a `PlacementOptions`
+struct whose `a5_external_defs_neutral` field (default `false`) opts into
+assumption A5 (WP-5274). `RequalSession` likewise accepts `PlacementOptions`
+via `with_placement_options`, `with_placements_options`,
+`with_retained_openings_options`, `with_split_segments_options`,
+`with_nested_split_segments_options`, and `with_split_directive_pair_options`
+(defaulting to `PlacementOptions::default()` with A5 OFF) and exposes the
+relied-upon assumptions through `RequalSession::placement_assumptions`,
+`RequalSession::split_cut_placement_assumptions`, and
+`RequalSession::directive_placement_assumptions` (WP-5275).
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3104,6 +3124,21 @@ The position must satisfy each step in order.
      its own `#define`, and text this run did not read neither `#undef`s nor
      `pop_macro`s it. `#pragma once` is keyed by the file's canonical
      identity.
+   - **A5 (`A5-external-defs-neutral`, caller opt-in, OFF by default; WP-5274, WP-5275).**
+     When `PlacementOptions::a5_external_defs_neutral` is `true` and the unit
+     has no unread skipped `#include` (`Opaque` or exceeded lexing budget),
+     external (`-D` / platform) definitions in *other* configurations `C'` that
+     this run did not read are assumed head-neutral for an *open* macro `n`
+     (tested for definedness in a non-guard conditional or named on the command
+     line), provided every *read* definition of `n` (including both in-TU
+     `#define`s and this run's own active `-D` command-line definitions, as
+     well as its transitive body closure) is itself head-neutral, Rule-B-clean,
+     paste-free, and free of `push_macro`/`pop_macro` taint. Only definitions
+     this run did not observe are assumed head-neutral under A5; any read
+     in-TU or active `-D` definition containing unbalanced braces/brackets or a
+     scope/linkage/module keyword still refuses even with A5 enabled. Every
+     certified answer that relies on A5 records `A5-external-defs-neutral` in
+     `PlacementEvidence::assumptions` (and in `RequalSession::placement_assumptions`).
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
@@ -3128,6 +3163,31 @@ The position must satisfy each step in order.
      non-guard `#if`/`#elif` expression of user text that has no read
      definition anywhere in the unit, and the controlling macro of any
      unconfirmed include guard. Tests in platform text are not evidence.
+     **Feature-test operand exemption (`A3'-feature-test-operand`, WP-5274):**
+     identifiers appearing inside the balanced parenthesized operand `(...)` of
+     a preprocessor feature-test operator (`__has_cpp_attribute`,
+     `__has_attribute`, `__has_c_attribute`, `__has_builtin`,
+     `__has_constexpr_builtin`, `__has_feature`, `__has_extension`,
+     `__has_include`, `__has_include_next`, `__has_embed`, `__has_warning`,
+     `__has_declspec_attribute`, `__is_identifier`), or inside a matching-arity
+     call to a single-definition unconditional non-variadic user wrapper macro
+     whose parameters appear solely inside such feature-test operator operands
+     (with no `defined`, `#`, `##`, `#undef`, `push_macro`/`pop_macro`, or
+     arbitrary macro calls outside those operands), are not definedness tests
+     and do not enter **E** (though any separate `#ifdef`/`defined(...)` test
+     or `-D` of the same identifier still marks it *open*). Relying on this
+     exemption records `A3'-feature-test-operand` in
+     `PlacementEvidence::assumptions`. *Soundness:* Although `[cpp.cond]`
+     macro-expands operands of operators such as `__has_cpp_attribute`, A3'
+     grants external definitions only to names on this run's command line or
+     tested for definedness in user text; a feature-test operator queries
+     compiler support for an attribute, builtin, or header name rather than
+     macro definedness, so its operand is not a definedness test under A3' and
+     cannot be externally redefined in `C'` unless separately tested or named
+     by `-D`/`-U`. For a single-definition unconditional wrapper macro, every
+     configuration `C'` expands the wrapper identically to the underlying
+     feature-test operator, preserving the same guarantee; if the wrapper
+     itself is `#ifndef`-tested (open), the exemption does not apply without A5.
    - *platform*: has a read definition, all in platform text (TU-scope system
      headers and `<built-in>` before `<command line>`), and is not open; a
      name defined in both platform and user text is a user name.
@@ -3193,10 +3253,55 @@ The position must satisfy each step in order.
    conditional test, or `push_macro`/`pop_macro`). By A3' such a pasted token
    cannot expand as a macro or alter enclosing scope in any `C'`.
 
-   - `hot(n)` holds if `open(n)`, or a read definition of `n` breaks B, or
-     `n` is not platform (per name) and a read definition has `##` or an
-     unclosed reference to a `paste*` name; `hot*` closes over body
-     identifiers.
+   - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
+     definition of `n` is head-neutral), or a read definition of `n` breaks B,
+     or `n` is not platform (per name) and a read definition has `##` or an
+     unclosed reference to a `paste*` name, or `n` is a non-platform *locally
+     unstable* user macro whose read definitions fail **head-neutrality**
+     (WP-5274, WP-5275): every read definition of a head-neutral unstable user
+     macro must satisfy Rule B (balanced `{...}` and `(...)` with non-negative
+     prefix depth, admitting ordinary expression/statement forms such as
+     `do { ... } while (0)` and attributes such as `[[nodiscard]]` or
+     `__attribute__((visibility("hidden")))`), have balanced `[...]` not
+     crossing braces/parens, contain no scope/linkage/module keyword
+     (`namespace`, `extern`, `inline`, `using`, `export`, `module`, `import`)
+     directly or transitively, have no `##` or non-allowlisted `_Pragma`
+     (WP-5275 strictly allowlists only `clang diagnostic push|pop`,
+     `clang diagnostic ignored|warning|error "..."`, `GCC diagnostic push|pop`,
+     and `GCC diagnostic ignored|warning|error "..."`, rejecting `push_macro`,
+     `pop_macro`, `once`, and any unrecognized `_Pragma`), not mix object-like
+     and function-like definitions, have no `push_macro`/`pop_macro` taint,
+     and have no unread skipped `#include` in the unit; `hot*` closes over
+     body identifiers. When a non-platform unstable user macro satisfies
+     head-neutrality, it is not `Hot` at a mention (even though `Unstable`),
+     recording `R2-head-neutral-macro` in `PlacementEvidence::assumptions`;
+     for a function-like head-neutral unstable macro, every mention must
+     supply a balanced `(...)` argument list whose arguments contain no
+     unbalanced brackets/braces, no scope/linkage/module keywords (directly or
+     via Fixed macros), and no `Hot` mentions. *Soundness:* Because no read
+     definition (and no unseen definition, given no unread skipped includes
+     and A3' for non-open names, or A5 when opted in) can emit unbalanced
+     braces/parens/brackets, scope/linkage/module keywords, `##`, or
+     macro-stack pragmas—and function-like arguments are checked to the same
+     invariant—every configuration `C'` expands the mention with net brace
+     delta 0 and non-negative prefix depth, without opening or closing any
+     namespace, linkage, or export scope; meanwhile the name stays `Unstable`,
+     so R4 H3 still refuses it in any enclosing namespace opening's head gap
+     where a non-empty expansion could alter the declaration head.
+     *Locally-Fixed boundary-ending macros (WP-5275):* A user macro `n` that
+     is *locally Fixed* (single unconditional non-open, non-platform,
+     non-prefix, non-`#undef`, non-paste, Rule-B-clean definition with no
+     non-allowlisted `_Pragma`) does not become `hot` merely because its body
+     mentions a non-`hot` transparent platform or head-neutral macro (such as
+     `static_assert` defined in `<assert.h>` for C mode); in every `C'`, `n`'s
+     own balanced brace/head structure is identical and its non-`hot` callees
+     cannot unbalance braces or alter enclosing scope. When `n`'s body (and
+     any nested locally-Fixed function-like calls) is guaranteed to terminate
+     at a declaration boundary (`;` or `}`) after all parameters and non-Fixed
+     callees, and the mention's argument group is balanced and free of `Hot`
+     mentions and scope keywords, R4 H3 admits the mention at the preceding
+     member boundary (`m.hi == g_lo`) because every `C'` finishes `n` at `;`
+     or `}` and cannot bleed tokens into the following opening head.
    - `unstable(n)` holds if `open(n)`, or `n` has a platform definition, a
      read definition whose `(`/`)` do not balance on their own (ignoring
      braces), or a non-platform `##`, or two differing definitions, a
@@ -3232,12 +3337,146 @@ The position must satisfy each step in order.
      with fixed balanced braces inside a live `Taken` arm whose parsed
      enclosing opening is unchanged), no lexer error, and only inert
      directives (conditionals, `#define`, `#undef`, `#error`, `#warning`,
-     `#line`/linemarkers, null `#`, known scope-free `#pragma`s, or a live
-     balanced hazard-free `#include` with a stable operand). A skipped
-     `#include`/`#include_next`/`#import`/`#embed`, unknown directive, or
-     unterminated chain is non-inert, placing a hazard at `#endif` (or the
-     opener if unterminated) for every later `at` in that instance (`at`
-     inside the chain's own live arm remains admissible).
+     `#line`/linemarkers, null `#`, known scope-free `#pragma`s, a live
+     balanced hazard-free `#include` with a stable operand, or a certified
+     skipped literal `#include`). A skipped `#include` (literal `"..."` or
+     `<...>` header-name only — `#include_next`, `#import`, `#embed`, and
+     macro-form `#include` remain non-inert) is certified inert without
+     preprocessing the alternative configuration under three rules (WP-5271),
+     using the unit's read-only include-search snapshot (no resolver fails
+     closed):
+     1. **`A1/A3'-unresolvable`:** A literal `#include` (quoted or angle)
+        that definitively resolves to no file on this run's include search
+        path (A3') cannot succeed in any well-formed `C'` (A1). An inactive
+        arm (without lex errors) that unconditionally executes such an
+        unresolvable `#include` — directly or at top level of an
+        unconditionally included skipped user header — is impossible/inert
+        and boundary-neutral (`Transparent`).
+     2. **`A2'-platform`:** A literal angle `#include <...>` (not quoted
+        `"..."`) resolving to a system or toolchain resource-dir header
+        (`Characteristic::is_system()` or toolchain origin) is platform text
+        under A2'(i), assumed balanced with no user macro effects and no
+        non-system entries without reading or lexing the file, and is
+        boundary-neutral (`Transparent`).
+     3. **`R1-transitive-lex`:** Any other literal `#include` resolving to a
+        readable non-platform UTF-8 regular file is verified by cycle-safe,
+        bounded (depth, file count, byte, and token budgets; any bound hit
+        fails closed), per-file memoized transitive lexing. Every `#define`,
+        `#undef`, `push_macro`/`pop_macro`, and non-guard tested identifier
+        in the transitive closure feeds the unit's `NameTable` as a
+        conditional non-guard definition/undef before `finalize` (preserving
+        a live guarded file's own include guard), and the target and all its
+        reachable children must satisfy R1's exact inertness rules (brace
+        balance with non-negative prefix depth across every arm and top
+        level, no `Hot` mention including macros defined inside the skipped
+        closure, no lex error, and only inert directives, applying rules
+        (1)–(3) recursively), with its exact cycle-safe `BoundaryEffect`
+        updating declaration-boundary tracking for H2.
+     Any other skipped inclusion (`#include_next`, `#import`, `#embed`,
+     macro-form `#include`, unreadable/opaque target, or exceeded budget),
+     unknown directive, or unterminated chain is non-inert, placing a hazard
+     at `#endif` (or the opener if unterminated) for every later `at` in
+     that instance (`at` inside the chain's own live arm remains admissible).
+     **Paired identical-condition chains, paired linkage macros with nested
+     helpers, and equal-delta chains (`R1-paired-chains`, `R1-equal-delta-chain`;
+     WP-5274, WP-5275):**
+     - Two conditional chains `C1` and `C2` in the same enclosing conditional
+       context (same file instance and same enclosing non-guard conditional arm
+       stack, including inside live or skipped outer arms and skipped user
+       headers) with the same arm count and token-identical normalized arm
+       conditions (`#ifdef X` ≡ `#if defined(X)` ≡ `#if defined X`, `#ifndef X`
+       ≡ `#if !defined(X)` ≡ `#if !defined X`, `#else` matching `#else`) cancel
+       for every query `at` strictly after `C2`'s `#endif` (while still refusing
+       any `at` between `C1` and `C2`) if: (i) every condition's transitive
+       dependency closure over `body_refs` is free of context-sensitive
+       built-ins (`__LINE__`, `__COUNTER__`, `__INCLUDE_LEVEL__`, `__FILE__`,
+       `__BASE_FILE__`, `__FILE_NAME__`, `__TIME__`, `__DATE__`,
+       `__TIMESTAMP__`) and `push_macro`/`pop_macro` taint; (ii) no `#define`,
+       `#undef`, or opaque `#include` inside `C1` or between `C1` and `C2`
+       (live or skipped) can mutate any dependency of the condition; (iii) for
+       every arm `k`, `C1[k]` and `C2[k]` have no non-brace hazards (balanced
+       parens/brackets, no `Hot` mention, no lex error, no non-inert directive),
+       `C1[k]` opens `d_k >= 0` braces (`min >= 0`, ending at a declaration
+       boundary when `d_k > 0`), `C2[k]` closes exactly `d_k` braces (`delta =
+       -d_k`, `min >= -d_k`, ending at a declaration boundary when `d_k > 0`),
+       and at least one arm has `d_k > 0`; and (iv) the intervening region
+       between `C1` and `C2` is brace-balanced with non-negative prefix depth
+       and free of non-inert hazards. *Soundness:* Because `C1` and `C2` have
+       token-identical normalized conditions with no intervening mutation of
+       any dependency in their transitive closure and no context-sensitive
+       built-ins, every configuration `C'` selects the same arm index `k` in
+       both `C1` and `C2`; thus the `d_k` braces opened by `C1[k]` are balanced
+       by the intervening region and closed identically by `C2[k]` strictly
+       before `at`.
+     - Likewise, two unstable object-like user macros `(C_BEGIN, C_END)` whose
+       read `#define`s across the entire unit lie 1-to-1 in the arms of a single
+       conditional chain with equal brace counts (every `C_BEGIN` definition
+       empty or a sequence of `extern "..." {` / `[inline] namespace ... {` /
+       `{`, allowlisted scope-free diagnostic `_Pragma("...")`, and object-like
+       head-neutral helper macros; every `C_END` definition empty or a sequence
+       of `}`, allowlisted diagnostic `_Pragma("...")`, and object-like
+       head-neutral helper macros; neither `C_BEGIN` nor `C_END` open,
+       platform, prefix-defined, `#undef`'d, `##`-bearing, or
+       `push_macro`/`pop_macro`-tainted, with no unread skipped `#include` in
+       the unit, and every `#define` strictly preceding the use site in TU
+       order) cancel in LIFO nesting order when matched in the same enclosing
+       conditional context across brace-balanced, hazard-free intervening text
+       for every query `at` strictly after `C_END` (still refusing any `at`
+       between `C_BEGIN` and `C_END`). Every nested helper macro must satisfy
+       Rule 1 head-neutrality in every read definition (and have no `#undef`
+       or `push_macro`/`pop_macro` taint); if a helper is open and certified
+       only under A5, the pair cancels only when A5 is enabled and records
+       `A5-external-defs-neutral` alongside `R1-paired-chains` and
+       `R2-head-neutral-macro`. When `C_END` stands at a declaration boundary
+       and any trailing helper after its last `}` (or in a 0-brace arm)
+       produces zero C++ tokens (empty or allowlisted diagnostic `_Pragma`),
+       R4 H3 admits it as a boundary-preserving closer. *Soundness:* Because
+       `C_BEGIN` and `C_END` are defined 1-to-1 in the same conditional chain
+       with equal brace counts before use and never `#undef`'d, every `C'`
+       expands the matching arm of both macros; the allowlisted diagnostic
+       `_Pragma`s and head-neutral helpers contribute net brace delta 0 and
+       cannot open or alter any scope, so every brace opened by `C_BEGIN` is
+       closed by `C_END` strictly before `at`.
+     - **Equal-delta chains (`R1-equal-delta-chain`, WP-5275):** A non-guard
+       conditional chain with an explicit `#else` (at least 2 arms) whose
+       *every* arm has the exact same positive net brace delta `d > 0` with
+       non-negative prefix depth (`min >= 0`), balanced `()`/`[]`, no `Hot`
+       mention, no lex error, no non-inert directive, no `#include`, and NO
+       declaration-context head keyword (`namespace`, `extern`, `export`,
+       `class`, `struct`, `union`, `enum`, `module`, `import`, `template`)
+       directly or transitively via any mentioned macro, contributes `+d`
+       statement/block braces to its enclosing context and certifies for every
+       query `at` strictly after the matching `d` closing `}`s arrive in the
+       same enclosing context (with no tainting hazard between `#endif` and
+       the closing `}`), working both in live chains and nested inside outer
+       conditional arms or skipped user headers. *Soundness:* Because an
+       explicit `#else` covers every configuration `C'` and every arm opens
+       exact positive brace depth `d` with non-negative prefix depth and no
+       namespace/linkage/export/type/template/module head keyword (directly or
+       through macros), every `C'` enters exactly `d` non-scope block braces
+       at `#endif`, and requiring all `d` braces to close before `at` (and
+       before any enclosing conditional arm ends) guarantees the enclosing
+       namespace/linkage/export stack at `at` is invariant across all `C'`.
+     - **Local unconditional `#undef` and skipped-header A5/read separation
+       (WP-5275):** Within a file instance or skipped user header (with no
+       `push_macro`/`pop_macro` taint on `M`), an unconditional `#undef M` or
+       a single-arm `#ifdef M` / `#if defined(M)` / `#if defined M` chain
+       (no `#elif*`/`#else`) whose sole effect is `#undef M` proves `M` is
+       undefined in every `C'` at subsequent occurrences of `M` until any
+       `#define M`, non-unresolvable `#include`, non-inert directive, or lex
+       error. *Soundness:* Under `[cpp.undef]`, whether `M` was defined or
+       undefined entering `#ifdef M`, executing `#undef M` when defined and
+       doing nothing when undefined leaves `M` unconditionally undefined at
+       `#endif`, so `M` cannot expand as a macro at subsequent mentions in any
+       `C'`. Separately, Rule 1 head-neutrality, Rule 3 paired macros, and A5
+       fail closed only when an *unread* skipped `#include` (`Opaque` or
+       exceeded lexing budget) could hide unseen `#define`s—not when a
+       completely lexed skipped user header has a local non-inert hazard
+       (which still places a hazard at its own `#include` site)—and a skipped
+       user header whose only hazards are A5-waivable open head-neutral
+       mentions certifies under opt-in A5 with `A5-external-defs-neutral`.
+     Both paired-chain forms record `R1-paired-chains`, and equal-delta chains
+     record `R1-equal-delta-chain`, in `PlacementEvidence::assumptions`.
    - **R2 (Shared text):** A live mention `m` before `at` not inside a chain
      closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
    - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
@@ -3258,9 +3497,18 @@ The position must satisfy each step in order.
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
      platform and open names); and (**H4**) every entered user `#include` in
-     `G` (and any PCH / `-include` prefix), as well as the entered instance
-     of any guard- or once-skipped `#include` in `G`, ends at a declaration
-     boundary or is empty.
+     `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
+     is empty, and every guard- or once-skipped `#include` of file `f` in `G`
+     either has every entered instance of `f` ending at a declaration
+     boundary or is dominated by an earlier non-prefix live entry of `f`
+     (same root, strictly earlier in their lowest common ancestor instance
+     under a prefix of `s`'s non-guard conditional stack, with every step
+     below the LCA a known non-prefix site outside non-guard conditionals)
+     that established a strict A4 include guard (empty replacement, single
+     physical `#define` site, unused in bodies/running text, never
+     `#undef`'d or conditionally defined, whole file wrapped by the guard)
+     or an effective unconditional `#pragma once` (`A4-guard-reentry`,
+     WP-5271).
    - **Rule E (single entry):** The *path* of `at` is the chain of file
      instances from the main file to `at`'s file. A path file `f` has an
      *entry* `e(f)`: the start of the translation unit for the main file,
@@ -3279,9 +3527,16 @@ The position must satisfy each step in order.
        by guard or once, and its operand is a header-name, or a macro form
        whose identifiers, closing over read definitions, are all Fixed and
        include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
-       `__INCLUDE_LEVEL__`, ...). Every other site is *open*: skipped by a
-       conditional, `#include_next`, any other operand, or no entered or
-       skipped file. An open site may enter any file in `C'`, and any text
+       `__INCLUDE_LEVEL__`, ...). A skipped literal `#include` certified
+       under R1 (WP-5271) is likewise not *open*: an `A1/A3'-unresolvable`
+       site enters no file; an `A2'-platform` site enters at most its
+       resolved `SourceManager` file (if any, by A2'(i)); and an
+       `R1-transitive-lex` site is *known* for every `SourceManager` file
+       `g` in its reachable transitive closure (preserving `ConditionalEntry`
+       whenever a skipped `#include` directly or transitively reaches a path
+       file before its shield). Every other site is *open*: uncertified
+       skipped inclusion, `#include_next`, any other operand, or no entered
+       or skipped file. An open site may enter any file in `C'`, and any text
        this run did not read.
      - **E0:** every path directive is a known site.
      - Walk the path from `at`'s file up to the main file with a *horizon*
@@ -3442,13 +3697,16 @@ The position must satisfy each step in order.
      **H1** forbids directives inside `outer`'s head, **H2** requires every
      conditional directive in `G(outer)` to sit at a declaration boundary
      (catching braceless `extern "C"` / `extern "C++"` / `export` arms,
-     `struct`-or-`namespace` heads, and unread `#include`s directly preceding
-     `outer` without a separating declaration), **H3** requires every mention
-     in `G(outer)` outside a closed chain (and any mention supplying the last
-     token of the previous lexical sibling) to be stable (catching unstable
-     prefix macros such as `PFX namespace legacy {`), and **H4** requires
-     every entered or guard-/once-skipped user `#include` in `G(outer)` to end
-     at a declaration boundary or be empty.
+     `struct`-or-`namespace` heads, and uncertified or non-boundary skipped
+     `#include`s directly preceding `outer` without a separating declaration),
+     **H3** requires every mention in `G(outer)` outside a closed chain (and
+     any mention supplying the last token of the previous lexical sibling) to
+     be stable (catching unstable prefix macros such as
+     `PFX namespace legacy {`), and **H4** requires every entered user
+     `#include` in `G(outer)` to end at a declaration boundary or be empty,
+     and every guard- or once-skipped `#include` in `G(outer)` to either end
+     at a declaration boundary or be dominated by an earlier non-prefix live
+     entry establishing a strict A4 guard or unconditional `#pragma once`.
    Because edits within `outer` close and reopen only the openings from `outer`
    inwards, text strictly before `G(outer)` shifts `outer` and its halves
    alike, while anything in `G(outer)`, `outer`'s head, or `outer`'s body
@@ -3641,6 +3899,19 @@ as separately editable when the class comes from the moved primary.
 A kept class redeclaration, class specialization, or explicit instantiation
 still blocks the class move. Member friend declarations require separate
 evidence.
+In a split session a retained static data member or member function of a
+namespace-scope explicit class specialization can respell the namespace
+components of its out-of-line declarator (`[temp.expl.spec]`,
+`[basic.lookup.qual]`, WP-5273). The written template-id and any nested
+class components stay intact. The original qualifier type must identify
+the concrete specialization, projected lookup must find its same primary
+template, and both the member's template arguments and the specialization's
+definition head must keep their bindings. The specialization and its primary
+must stay in their original namespace. The parenthesized rooted form leaves
+plain pointer or reference operators before the new parentheses.
+An unrooted ambiguity still gives `QualifierUnstable`. An alias or
+dependent class qualifier and an owner instantiated from a partial
+specialization cannot supply this proof.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 
@@ -9171,8 +9442,9 @@ onto its directive declaration (`take_explicit_inst_named()`, falling
 back to `self.s.context()` when ill-formed and unmatched; WP-5011). A template head's mark is taken at `template`; when the
 templated declaration is parsed, `claim_template_head(mark, parsed)`
 gives the head's remaining entries to the templated declaration (the
-pattern of the template whose parameter list the head is, else
-`parsed`, the last declaration the head's simple-declaration declared).
+pattern of the template or the partial specialization whose parameter
+list the head is, else `parsed`, the last declaration the head's
+simple-declaration declared).
 An enumerator, a `static_assert` and a using-directive (its mark taken
 before its qualifier, WP-3901) claim with `claim_written_names`, names
 only: their closures keep the lexical context (§5.9). A using-directive
@@ -10478,7 +10750,7 @@ Nothing is silently omitted, **except**:
    where kiln intentionally emits neither a `SpecRef`/`SubstRef` row nor
    a `spec_misses()` entry even at covered recording sites — including a
    non-first redeclaration's template-head and trailing `requires`-clause
-   (which a consumer must map by position to the first declaration),
+   (whose twins in the first declaration have the rows, §18.19),
    friends naming a member of a class template in a non-template class,
    dependent qualifier components of a friend function template
    specialization, failed SFINAE substitutions, and discarded
@@ -10510,14 +10782,15 @@ Nothing is silently omitted, **except**:
   gets no specialization rows and no miss: instantiation substitutes the
   first declaration's template-head, whose entries get the rows. A
   fail-closed consumer cannot read "no rows, no miss" on a later
-  redeclaration's template-head as "never substituted" and must map each
-  entry to the first declaration's template-head by parameter position.
+  redeclaration's template-head as "never substituted": the rows are
+  those of each entry's group (`selection_group`, §18.19), which
+  `selection_coverage` answers for.
 - **Redeclaration's trailing `requires`-clause (by design: no `SpecRef`,
   no `spec_misses()`; §18.9.1 "Completeness").** A redeclaration's
   trailing `requires`-clause gets no specialization rows and no miss: it
   is equivalent to the first declaration's (`[temp.over.link]/7`), whose
-  check records the rows. As with the template-head, a consumer must map
-  it to the first declaration by position.
+  check records the rows. As with the template-head, the rows are those
+  of each entry's group (§18.19).
 - **Friend naming a member of a class template in a non-template class
   (no `SpecRef`, no `spec_misses()`; §18.9.1 "Completeness").** A friend
   declaration such as `template<class T> friend typename T::Y C<T>::m();`
@@ -10881,7 +11154,8 @@ classification for the supported patterns.
   that wrote it. A redeclaration's trailing
   requires-clause gets no rows by design: it is equivalent to the
   first declaration's ([temp.over.link]/7), whose check records the
-  rows, and a client maps it by position, as for the template-head. A
+  rows; the twins of its entries (§18.19) are the first declaration's, as
+  for the template-head. A
   covered recording site accounts for every concrete resolution (WP-4192).
   Its primary outcome is a `specs()` row, a substitution-key row when
   there is no specialization row, or a miss when neither row can be
@@ -10993,7 +11267,8 @@ classification for the supported patterns.
   redeclaration that is not the first declaration (an out-of-line
   member function's, a function template declared and then defined):
   the instantiation substitutes the first declaration's, so the types
-  written in the redeclaration's get no rows and no miss; and a friend
+  written in the redeclaration's get no rows and no miss (their twins
+  have them: §18.19); and a friend
   declaration of a function template written in a class template (or in
   a member class of one): its types are substituted with the class's
   arguments when the class is instantiated, and an instantiation of the
@@ -16661,7 +16936,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),
-  `__is_base_of` and an inherited conversion function all come from those choices. Two completions
+  `__is_base_of` and an inherited conversion function all come from those choices.
+  In `extent-trait-base-choice.cpp` (WP-5079), `__is_convertible(D6 *, Meta *)` reads the
+  missed `BaseClause` key of `D6`'s base even though that base declares no members. An
+  indirect base's missed choice charges the trait whether it was instantiated before
+  the trait or during it, and whether or not the conversion succeeds. A pure base
+  choice stays certified in the corresponding one-file cases, and
+  `__is_convertible(D6 *, D6 *)` needs no base choice and stays certified.
+  A declaration image carrying a non-template class with a pure dependent base choice can
+  conservatively charge conversion traits for that class and for fresh consumer specializations
+  that use the same base template (known precision gap, WP-5272).
+  Two completions
   are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, which
   rule L charges exactly where the search enters the bases (a nested-name-specifier, both
   completion checks of a member access, and an instantiation mapping a member of the pattern to the
@@ -18110,6 +18395,72 @@ special-member, type-trait, and partial-specialization match attempts:
   tag `9` (`ParentOmitted`). Since WP-5013 (PCH `FORMAT_VERSION = 327`,
   `IMAGE_VERSION = 207`), `TokenLessRole::SelectedCtor` (tag `36`) is carried
   for on-demand selected-constructor rows.
+- **Deduction-input provenance (WP-5232):** for every function template
+  deduction attempt (failed or successful) linked to a `SelectionPlace`, when
+  `-fkiln-written-ref-keys` is on (zero allocation and zero work when off),
+  `SubstTable` records a `DeductionInput` linking `(place, template, key, spec,
+  complete, params)`:
+  - `place: SelectionPlace`: the live selection place where the attempt ran
+    (so two calls sharing one canonical `SubstKeyId` each retain their own
+    operand expressions).
+  - `template: DeclId`: canonical first declaration of the function template.
+  - `key: Option<SubstKeyId>`: the committed `Deduction` key if the attempt
+    committed or matched one (`None` on success or on a failure that opened no
+    key scope).
+  - `spec: Option<DeclId>`: canonical first declaration of the formed
+    specialization on success (`None` on failure).
+  - Per-parameter provenance (`DeductionParamInput`, one per template parameter
+    in declaration order) with `kind: DeductionParamKind`:
+    - `Deduced` (tag `0`): deduced cleanly from one or more call-operand
+      expressions (`[temp.deduct.call]`, including operator operands and
+      explicit-object arguments under `[dcl.fct]`); its operand `ExprId` slice
+      is always non-empty, deduplicated, and in argument order. A parameter
+      deduced from multiple operands (e.g. `template<class T> void f(T, T);
+      f(a, b);`) lists every contributing operand expression. For an
+      explicit-object member call, the object operand is the member access base
+      expression: the object expression for `s.f()` and `(s).f()`, the pointer
+      operand expression for `p->f()` (or the `operator->` result expression),
+      and the implicit `CXXThisExpr` for an implicit member call inside a
+      member function.
+    - `Explicit` (tag `1`): fixed by an explicit template argument (no operand).
+    - `Default` (tag `2`): obtained from a default template argument.
+    - `Pack` (tag `3`): a template parameter pack (explicit, deduced across
+      operands, or empty-deduced).
+    - `Other` (tag `4`): deduced from a non-operand source
+      (`[temp.deduct.funcaddr]`, `[temp.deduct.decl]`, `[temp.deduct.conv]`,
+      an overload-set argument under `[temp.deduct.call]/6`, a synthetic
+      expression-less argument, a deduced bound value type, or an operand whose
+      expression was not carried by a module declaration image).
+    - `Undeduced` (tag `5`): left undeduced (non-deduced context, or deduction
+      stopped at an earlier failure; failed SFINAE and mid-call deduction
+      failures keep provenance recorded up to the failure point).
+  - `complete: bool`: `true` iff every template parameter's value came strictly
+    from attributed call-operand expression(s) (`Deduced`) or an explicit
+    template argument (`Explicit`), with no non-deduced context, default
+    template argument, parameter pack, function-type or overload-set deduction,
+    synthetic operand, or mid-deduction failure.
+  - *Queries:* exposed on both `Ast` and `WrittenRefs` alongside
+    `subst_attempt_places`:
+    `subst_deduction_inputs_at(place) -> &[DeductionInputId]`,
+    `subst_deduction_inputs_for_key(key) -> &[DeductionInputId]`,
+    `subst_deduction_input_at_key(place, key) -> Option<&DeductionInput>`,
+    `subst_deduction_input(id) -> &DeductionInput`,
+    `subst_deduction_input_params(input) -> &[DeductionParamInput]`,
+    `subst_deduction_param_operands(param) -> &[ExprId]`, and
+    `subst_deduction_inputs()`.
+  - *Rollback, rekeying, verifier, and carriage:* `truncate`,
+    `drop_selection_place`, and `rekey_selection_place` drop, merge, or remap
+    deduction-input records together with selection-place links.
+    `KILN_VERIFY_WRITTEN_REFS=1` verifies place liveness, index consistency,
+    absence of self-links, `ExprId` bounds, non-empty operands on `Deduced`,
+    and `complete` consistency. Carried in PCH snapshots (`FORMAT_VERSION =
+    335`: `subst_deduction_inputs`, `subst_deduction_input_params`,
+    `subst_deduction_input_operands`) and native module declaration images
+    (`IMAGE_VERSION = 214`: `deduction_inputs` in `refs`, failing closed when
+    an operand expression lives in an uncarried body). `-fkiln-dump-deduction-inputs`
+    prints one deterministic line per live `DeductionInput` record (with place,
+    template, optional key/spec, completeness bit, and per-parameter operand
+    `ExprId`s) without altering `-fkiln-dump-written-refs` output.
 
 #### 18.14.13 Spellings (WP-5118)
 
@@ -20113,6 +20464,273 @@ Tests: `crates/kiln_ast/src/written_refs_carry.rs`
 (`template_ids_round_trip_and_are_validated`) and
 `crates/kiln_driver/tests/template_id_parse.rs` (compat 19 and 22, with
 `clang++-19` and `clang++-22` compile+run and compile-error oracles).
+
+### 18.19 Selection coverage of pattern sites (WP-5165)
+
+With `-fkiln-written-ref-keys`, `WrittenRefs::selection_coverage(ast, ix,
+id)` says whether the rows of a `DEPENDENT` entry account for every
+resolution made at the name it writes. A client builds the index once
+(`selection_coverage_index(ast, sm)`) and asks per site. Nothing is
+recorded for the query beyond the region spans (§18.14.11); without keys
+every site answers `Incomplete(KeysOff)`.
+
+**Parts.** Every non-empty region span of a written declaration is a part
+`(decl, part, index, ordinal)`; `ordinal` counts the declaration's spans of
+the same `part` and `index` in source order (a head with a type-constraint
+and a requires-clause, then a trailing requires-clause: `Constraint`
+ordinals 0, 1, 2). Twin kinds, which several declarations of an entity may
+write: `NttpType`, `TtpParams`, `Constraint`, `ReturnType`, `ParamType`,
+`Noexcept`, `Args`, `AliasType`, `DeclType`, `EnumBase`, `Contract`. Alias
+expansion still reads only the first declaration's type-id. Unique kinds,
+written by one declaration by rule: `DefaultArg`, `Explicit`,
+`BaseClause`, `VarInit`, `ConstexprBody`, `Body`, `Members`,
+`FunctionDefault`. Besides the spans the
+keys read, keys on records (on the declaration itself, never read by a key:
+`RegionPart::belongs_to` is false for the new parts, so no account changes):
+
+- the signature parts (`ReturnType`, `ParamType`, `Noexcept`, a late-parsed
+  `noexcept` included, `Explicit`) of a
+  function of a class template that is not a template, as a function
+  template's (§18.14.11);
+- `FunctionDefault`, a written function default argument on its parameter,
+  including one parsed after the enclosing class definition. A default
+  template argument stays on its writing template parameter.
+- `DeclType`, the decl-specifier-seq's type entries of a templated
+  variable at namespace or class scope (a static data member, a variable
+  template);
+- `EnumBase`, the enum-base of a templated enumeration;
+- `Contract(i)`, the predicate of the `i`th function contract specifier of
+  a templated function, on the function template it describes;
+- `Body`, the body of a templated function definition, mem-initializers
+  included (the `ConstexprBody` of the same body is the inner part);
+- `Members`, the member-specification of a templated class definition
+  (recorded only when written-ref keys are enabled; non-template class
+  definitions receive no `Members` part);
+- `Args` on an out-of-line member declarator that repeats its class
+  partial's template argument list. This span belongs to the member and
+  does not participate in the partial's key account.
+
+A declaration of a templated function with no such span gets an empty
+`ReturnType` span, which marks its region as recorded. The index paints
+each entry with its innermost span; a span of the same extent on two
+entities (a decl-specifier-seq shared by two declarators) classifies none
+of its entries.
+
+**Twins.** Two parts of a twin kind in two declarations of one entity
+(`Ast::redecls_of`, explicit-instantiation directives left out) pair when
+their `(part, index, ordinal)` agree and both legs hold. A partial's `Args`
+parts also pair with the copies in its out-of-line member declarations.
+
+1. *Equivalence.* `pattern_part_root(ast, ix, part)` gives the written
+   AST root of a twin part. A constraint's span must identify one
+   expression whose extent contains its entries. Expressions use
+   `Ast::exprs_equivalent`, including the operand of `noexcept(expr)`.
+   A template template parameter's head uses the template-head equivalence
+   rules ([temp.over.link]/6). A type root uses canonical identity.
+   `Contract(i)` requires the same kind and an equivalent predicate.
+   `Args` requires the same canonical argument list of the same template.
+   Two roots pair only if their opaque lists (below) correspond in order
+   and each pair holds the same number of entries with equal spelled names
+   and flags. A part with no established root cannot pair.
+2. *Alignment.* The spans have the same length, and per offset the entries
+   agree in role, flags, lookup kind and qualifier shape (a qualifier
+   inside the span at the same offset, one outside it the same entry); a
+   non-dependent pair names the same declaration after `Ast::first`,
+   template parameters of one depth, index and packness, or function
+   parameters at one position; a dependent pair has the same written name
+   spelling (unavailable spelling fails closed) and one `found_set_id`.
+
+**Argument-list spans.** While the table is on, the parser records for
+every template argument list it parses the triple (*head*, *lo*, *hi*):
+*head* is the location of the token before `<`, *lo* and *hi* are the
+table length before `<` is consumed and after the closing `>`. A triple
+with *lo* = *hi* is dropped. Rolling back a tentative parse drops every
+triple with *hi* above the restored length. Triples travel in snapshot and
+module images with the entries they index.
+
+**Clear and opaque lists.** A list is *clear* when at least one entry
+starts at *head* and every entry that starts at *head* is resolved, not
+dependent, and names a class template (or its injected-class-name), a
+variable template, a function template or a concept. Every other list is
+*opaque*: the head is an alias template, a template template parameter, a
+dependent template name (`T::template M<...>`), a builtin template, a
+using-declaration, unresolved, or has no entry.
+
+**Clause A, `discarded-alias-arg`.** A dependent entry whose id lies in
+[*lo*, *hi*) of at least one opaque list answers
+`Incomplete(Uncovered(discarded-alias-arg))`. Nesting follows from
+containment: one opaque list around the entry is enough, at any depth.
+
+**Clause B, `spliced-pattern`.** A dependent entry that lies in the
+type-id of an alias template, in the default argument of a template
+parameter, or in the declared type of a non-type template parameter
+(including declarations nested in those, such as a lambda) answers
+`Incomplete(Uncovered(spliced-pattern))`. These are the patterns kiln
+substitutes with arguments that are still dependent and splices into the
+place of use; if that place is in an opaque list the result is dropped,
+and the site was substituted without a row.
+
+**No exemption.** Rows of the entry's group or of a twin do not clear
+either clause. The clauses are tested after the existing `Uncovered`
+kinds; the first kind that applies is reported.
+
+The twins of an entry are the entries at its offset in the paired parts.
+`selection_group(ast, ix, id)` returns them with the parts, or the gap that
+leaves the group unknown. A group is closed when every other declaration of
+the entity pairs or does not write the part, and open when one has no
+region table (`NoRegion`) or fails a leg (`NotEquivalent`, `Shape`,
+`Found{at}`). A site in a unique part, or whose owner (its `enclosing`,
+lifted from a parameter) has one declaration, is a closed group of one.
+Kiln substitutes one copy of a part per specialization or key and does not
+say which (the first declaration's head and trailing requires-clause, the
+named declaration's class template head, the definition's partial
+specialization, the in-class `noexcept`; spec/sema-templates.md): the rows
+of a name are the rows of its group.
+
+**Complete.** `Complete` means: for every substitution of a part of the
+group that the unit, a carried prefix or an image completed, each
+resolution at the name is a row (`specs_of` or keyed, any outcome) of a
+member of the group. No rows: none resolved it. Otherwise the answer is
+`Incomplete(gap)`, the first that holds, in this order:
+
+| gap | when |
+|---|---|
+| `NotPattern` | the entry is not `DEPENDENT` |
+| `KeysOff` | keys were off |
+| `UnitErrors` | the unit had an error (declarations that failed to match are not chained) |
+| `Unrecorded` | an `unrecorded()` source covers a member: a prefix's or module's file holds it, or a module left keys out |
+| `SuspendedInstantiation` | `suspended_instantiations() != 0` |
+| `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
+| `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity) |
+| `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
+| `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
+
+The index is reported so that a client applies its own `SpecMissFrame`
+filter.
+
+**Substitution evidence.** `Complete` is never the answer to missing
+evidence. Each member entry of the group is classified by its innermost
+part (with no part: by its site owner) into one evidence class:
+
+1. *Keyed.* The part belongs to a substitution kind (§18.14.11) of its
+   owner. Evidence is the closed key account (clauses A and B).
+2. *Eager.* The part is `Members`, or the entry has no part and its site
+   owner is a class. Evidence: for every complete concrete instantiation S
+   of the owning class pattern in the unit (implicit instantiation,
+   explicit instantiation declaration, explicit instantiation definition,
+   or instantiated class-scope explicit specialization: a class that is not
+   itself a pattern or user-written explicit specialization and whose
+   instantiation chain reaches the pattern), the entry (or a twin in its
+   closed group) has a row whose specialization is S or a member of S. A
+   missing S—or any unclassifiable specialization state—answers
+   `Incomplete(Uncovered(UnsubstitutedPart))`, or `FriendTemplateDecl`
+   inside a friend declaration. No such S is evidence that nothing was
+   selected.
+3. *Lazy, trusted.* The `(owner, part)` pair is in the table below. Kiln
+   substitutes the whole part whenever an instantiation needs it and
+   records a row or a miss; zero rows stand.
+4. *Lazy, untrusted.* Every other pair, and every no-part entry whose site
+   owner is neither a class nor a non-static data member. Evidence as in 2,
+   against the nearest enclosing instantiable pattern E: the class holding
+   a friend declaration; the function (or class/variable) holding a
+   block-scope declaration or a lambda; the function itself when it has no
+   definition in the unit. A row is required for every complete
+   instantiation (class) or instantiated definition (function) of E across
+   all instantiation kinds (implicit, explicit instantiation declaration,
+   explicit instantiation definition); for a declared-only function, for
+   every specialization of it. Any unclassifiable specialization state
+   fails closed as in 2.
+
+Owners: F = function (template) at namespace or class scope, or member
+function, constructor, destructor or conversion function (template) of a
+templated class; H = friend function (template) *defined* in the class;
+L = lambda; K = member function of a local class; V = variable template or
+static data member; D = non-static data member.
+
+| part | trusted owners |
+|---|---|
+| `Body`, `ConstexprBody`, `FunctionDefault`, `DefaultArg` | F, H, L, K |
+| `Noexcept`, `Constraint`, `Explicit` | F, H, L, K |
+| `Contract` | F with a definition in the unit, H, K |
+| `VarInit` | V |
+| no part | D (default member initializer) |
+
+Not trusted, for example: any part of a friend declaration that is not a
+definition; `Noexcept` and `Contract` of a block-scope function
+declaration; `Contract` of a lambda or of a function with no definition in
+the unit; a no-part entry owned by a function. The friend predicates of
+the gap table stay; they add `FriendTemplateDecl` and are checked first.
+
+**Quiet windows.** Four places switch a recording table off for a
+comparison, a probe or a replay (`WrittenRefs::enter_quiet` /
+`leave_quiet`): the comparison of a member template redeclaration's
+constraints, the alias key root replay, the retyping of an instantiated
+body's parameters, and the operator-lookup
+probe of the known-divergence check. A frame that begins to define a
+specialization, member or part of its signature or definition inside a
+quiet window adds one to `suspended_instantiations`. Substituting default,
+explicit or deduced template arguments computes inputs. The frame that
+uses them to instantiate a specialization counts separately. A quiet
+alias expansion leaves no cache entry. Creating a cached function
+specialization signature, completing its deferred explicit-specifier,
+or filling the satisfaction or atomic-constraint cache in a quiet
+window adds one to the count. A later hit could reuse each result
+without written facts. A specialization owned by a closure allocated
+solely for canonical-root replay cannot be used by ordinary substitution:
+that replay creates a distinct closure and call-operator template.
+Snapshots and module images carry the count and the consumer adds it.
+
+**Token-less selections.** `holder_coverage(ast, ix, d)` answers for the
+token-less rows (§18.15) whose holder is a declaration or specialization of
+`d`'s entity (lifting function and template parameters to their declaring
+entity): `Complete` when every part of every declaration of the entity is
+in a closed group and no unit-wide gap (any `unrecorded()` source),
+uncovered kind, applicable miss (including any `spec_misses()` element
+whose `at` is a site owned by or inside the entity's parts), or open
+account exists for the entity.
+
+**Census and dump.** `coverage_census(ast, ix)` counts the answers of the
+dependent entries by class (`complete`, `complete-twins`, each gap's
+class). `-fkiln-dump-selection-coverage` (spec/driver.md) prints one line
+per dependent entry of the table, `coverage  <pos>
+complete|incomplete(<gap>) part=<part>[<index>] twins=<pos,...> rows=<n>`
+(`part`, `twins` and `rows`, the rows of the group, when the group is
+known), then `coverage-census  <class>  <count>` lines.
+
+**Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1`, a dependent entry located
+between the `<` and `>` of a recorded argument list written in the same
+file must have its id in [*lo*, *hi*); with keys on, the end of the unit
+adds four further checks, each fault a `drv_verify_written_refs`:
+
+1. *Partition.* No two spans of one declaration overlap without nesting,
+   and every covered `DEPENDENT` entry whose owner has more than one
+   written declaration lies in an innermost span covering its owner (or a
+   shared decl-specifier-seq span covering its owner, which fails closed as
+   `UnclassifiedPosition`).
+2. *Evidence enumeration.* Every concrete class, function, and variable
+   specialization in `ast.decls` that instantiates a pattern is present in
+   the substitution-evidence index (or its pattern is marked fail-closed).
+3. *Twin sweep.* For each closed group with a recorded resolution, replay
+   its reached part and the unread twins for the same specialization or
+   key arguments in a private semantic state. Local satisfaction replay
+   uses the original argument levels and point of instantiation. Carried
+   keys obtain a point from their recorded selection places. A replay that
+   reproduces the recorded choices checks each twin's result and
+   normalized selection rows. Different selections or a substitution
+   failure on one copy refute the pairing. The verifier copy leaves the
+   compiled unit's declarations, keys, and caches untouched. Replays that
+   cannot recover the original context do not establish a mismatch.
+4. *Quiet windows.* `suspended_instantiations() == 0`.
+
+**Cost and carriage.** Keys off, nothing is recorded; the one new branch
+is the quiet-window test on an instantiation frame push and a cache fill.
+Keys on, the new spans cost 12 bytes each. The index (about 6 bytes per
+entry plus the spans) is the client's. Snapshots and module images carry
+the new parts with the regions and the count; a restore rejects an unknown
+part as before, and a module image withholds a region whose spans are not
+contiguous, which opens the groups of that declaration (`NoRegion`).
+Pairing is computed by the consumer and never carried.
 
 ## 19. The declaration-extent table (WP-2090)
 
