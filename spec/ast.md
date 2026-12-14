@@ -3767,7 +3767,12 @@ Admission reports the first failed check in this order.
    check.
 10. Refuse an overlapping redeclaration, unqualified friend, block-scope
     declaration, or unqualified explicit specialization or instantiation.
-    The first conflict in translation-unit order is reported. A placement
+    For friends, use the recorded entity binding or the selected
+    template-id's primary. This includes written friends in uninstantiated
+    class templates and in out-of-line class definitions. The friend
+    declaration must belong to the receiving namespace after the edit.
+    Report the written friend declaration as the conflict. The first
+    conflict in translation-unit order is reported. A placement
     that inserts an unrelated same-name function in the destination also
     refuses admission.
 11. Refuse a redeclaration that adds a function or template default

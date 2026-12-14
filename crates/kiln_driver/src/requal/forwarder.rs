@@ -4,8 +4,9 @@ use std::cmp::Ordering;
 use std::slice;
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::{DeclKind, ParamData};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendTarget, ParamData};
 use kiln_ast::decl_order::tu_cmp;
+use kiln_ast::friend_form::{FriendBindingRule, FriendEntity, FriendFormKind};
 use kiln_ast::lookup::{LookupKind, NsLookupEntry, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{
@@ -507,6 +508,7 @@ impl Admission<'_, '_, '_> {
                 }
             }
         }
+        self.find_friend_conflicts(brought, &mut conflicting)?;
         if let Some(with) = conflicting.into_iter().min_by(|&a, &b| self.decl_cmp(a, b)) {
             return Err(Failure::Conflict { with });
         }
@@ -523,6 +525,74 @@ impl Admission<'_, '_, '_> {
             }
         }
         Ok(())
+    }
+
+    fn find_friend_conflicts(
+        &self,
+        brought: &[(DeclId, Vec<UsingDeclarationStep>)],
+        conflicting: &mut Vec<DeclId>,
+    ) -> Result<(), Failure> {
+        let ast = self.session.ast;
+        let entity = |d| ast.entity_key(ast.described_template(d).unwrap_or(d));
+        for (friend, binding) in ast.friend_bindings() {
+            let node = ast.decls.get(friend);
+            if node.has(DeclFlags::INVALID) || node.has(DeclFlags::IMPLICIT) {
+                continue;
+            }
+            // A pattern friend can identify its entity without belonging
+            // to the redeclaration chain. A template-id instead identifies
+            // its selected specialization (or its known primary in a pattern).
+            let target = match binding.rule {
+                FriendBindingRule::InnermostNamespace => match ast.friend_entity(friend) {
+                    FriendEntity::Redeclares(decl) | FriendEntity::NewFriendOnly(decl) => decl,
+                    _ => continue,
+                },
+                FriendBindingRule::Ordinary
+                    if ast
+                        .decls
+                        .friend_form_row(friend)
+                        .is_some_and(|row| row.kind == FriendFormKind::Specialization) =>
+                {
+                    let Some(decl) = binding.bound else { continue };
+                    ast.spec_info(decl).map_or(decl, |(_, spec)| spec.template)
+                }
+                _ => continue,
+            };
+            if !brought.iter().any(|&(decl, _)| entity(decl) == entity(target))
+                || self.friend_scope(friend)? != Some(self.scope)
+            {
+                continue;
+            }
+            if let FriendTarget::Decl(decl) = ast.decls.friend_target(friend)
+                && ast.decls.get(decl).loc() == node.loc()
+                && ast.decls.lexical_ctx(decl) == ast.decls.lexical_ctx(friend)
+                && let Some(existing) = conflicting.iter_mut().find(|d| **d == decl)
+            {
+                *existing = friend;
+            } else {
+                conflicting.push(friend);
+            }
+        }
+        Ok(())
+    }
+
+    fn friend_scope(&self, friend: DeclId) -> Result<Option<NsRef>, Failure> {
+        if self.session.opening_split
+            && let Some(scope) =
+                self.lookup.namespace_of_declaration(friend).map_err(lookup_error)?
+        {
+            return Ok(Some(scope));
+        }
+        let ast = self.session.ast;
+        let Some(mut class) = ast.decls.lexical_ctx(friend) else { return Ok(None) };
+        // In a placement session the containing class moves as a unit. In a
+        // split, an out-of-line class may be defined outside its namespace.
+        while let Some(parent) =
+            ast.semantic_parent(class).filter(|&d| ast.decls.record(d).is_some())
+        {
+            class = parent;
+        }
+        self.lookup.projected_owner(class).map_err(lookup_error)
     }
 
     fn check_later_defaults(

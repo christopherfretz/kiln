@@ -1092,6 +1092,236 @@ fn driver_forwarder_reports_retained_participants_from_every_opening() {
     }
 }
 
+fn driver_split_forwarder(
+    fe: &FrontEnd<'_, '_>,
+    source: &str,
+    name: &str,
+) -> Result<kiln_driver::ForwarderPreview, kiln_driver::ForwarderReason> {
+    let legacy = opening(fe, "main.cpp", "legacy");
+    let path = symbols(fe, ["dest"]);
+    let base = RequalSession::with_retained_openings(
+        fe.ast,
+        fe.sm,
+        fe.pp.record().unwrap(),
+        &[legacy],
+        path[0],
+        &[],
+    )
+    .unwrap();
+    let proposed = forwarder(fe, source, "/*paste*/", NsRef::Real(legacy), &path, ident(fe, name));
+    let preview = kiln_driver::forwarder_admissible(&base, &proposed);
+    if let Err(reason) = &preview {
+        let refusal = base.with_forwarders(&[proposed]).unwrap_err();
+        assert_eq!(&refusal.reason, reason);
+    }
+    preview
+}
+
+fn replay_split_forwarder(
+    sources: &Sources,
+    compat: &str,
+    source: &str,
+    name: &str,
+    error: Option<&str>,
+) {
+    let edited = source
+        .replacen("namespace legacy", "namespace dest", 1)
+        .replace("/*paste*/", &format!("using ::dest::{name};"));
+    clang(sources, compat, &(edited + "\nint main() {}"), error);
+}
+
+#[test]
+fn driver_forwarder_reports_the_written_retained_friend() {
+    use kiln_driver::ForwarderReason::Conflict;
+    const FRIEND_ERROR: &str = "cannot befriend target of using declaration";
+    const SPECIALIZATION_ERROR: &str =
+        "no function template matches function template specialization";
+    let first = "int f(int) { return 1; }";
+    let primary = "template<class T> int t(T) { return 1; }";
+    for (moved, retained, tail, name, written, error) in [
+        (
+            first,
+            "template<class T> struct C { friend int f(int); };",
+            "",
+            "f",
+            "f(int);",
+            FRIEND_ERROR,
+        ),
+        (
+            "int f(int);",
+            "template<class T> struct C { friend int f(int) { return 2; } };",
+            "",
+            "f",
+            "f(int) {",
+            FRIEND_ERROR,
+        ),
+        (first, "struct C { friend int f(int); };", "", "f", "f(int);", FRIEND_ERROR),
+        (
+            "int f(int);",
+            "struct C { friend int f(int) { return 2; } };",
+            "",
+            "f",
+            "f(int) {",
+            FRIEND_ERROR,
+        ),
+        (primary, "struct C { friend int t<>(int); };", "", "t", "t<>(int);", SPECIALIZATION_ERROR),
+        (
+            primary,
+            "struct C { friend int t<int>(int); };",
+            "",
+            "t",
+            "t<int>(int);",
+            SPECIALIZATION_ERROR,
+        ),
+        (
+            primary,
+            "template<class T> struct C { friend int t<>(T); };",
+            "",
+            "t",
+            "t<>(T);",
+            "no candidate function template was found for dependent friend function template specialization",
+        ),
+        (
+            first,
+            "template<class T> struct C;",
+            "template<class T> struct legacy::C { friend int f(int); };",
+            "f",
+            "f(int);",
+            FRIEND_ERROR,
+        ),
+        (
+            first,
+            "template<class T> struct C { struct Inner; };",
+            "template<class T> struct legacy::C<T>::Inner { friend int f(int); };",
+            "f",
+            "f(int);",
+            FRIEND_ERROR,
+        ),
+    ] {
+        let source = format!(
+            "namespace legacy {{ {moved} }}\nnamespace legacy {{ /*paste*/ {retained} }}\n{tail}"
+        );
+        for compat in ["19", "22"] {
+            let sources = Sources::new("", &source);
+            sources.check(compat, |fe| {
+                let preview = driver_split_forwarder(fe, &source, name);
+                let Err(Conflict { with }) = preview else { panic!("{preview:?}\n{source}") };
+                assert_eq!(fe.ast.decls.get(with).kind(), DeclKind::Friend);
+                assert_eq!(fe.ast.decls.get(with).loc(), at(fe, &source, written));
+            });
+            replay_split_forwarder(&sources, compat, &source, name, Some(error));
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_preserves_unrelated_friend_bindings() {
+    let first = "int f(int) { return 1; }";
+    let primary = "template<class T> int t(T) { return 1; }";
+    for (moved, retained, name) in [
+        (first, "", "f"),
+        (first, "template<class T> struct C { friend int f(char); };", "f"),
+        (first, "template<class T> struct C { friend int f(T); };", "f"),
+        (first, "namespace nested { template<class T> struct C { friend int f(int); }; }", "f"),
+        (first, "template<class T> struct C { friend int ::other::f(int); };", "f"),
+        ("int f(int) { return 1; } template<class T> struct C { friend int f(int); };", "", "f"),
+        (
+            primary,
+            "template<class T> int t(T*) { return 2; } struct C { friend int t<>(int*); };",
+            "t",
+        ),
+        (
+            primary,
+            "template<class T> int t(T*) { return 2; } template<class U> struct C { friend int t<>(U); };",
+            "t",
+        ),
+    ] {
+        let source = format!(
+            "namespace legacy {{ {moved} }}\nnamespace other {{ int f(int); }}\nnamespace legacy {{ /*paste*/ {retained} }}"
+        );
+        for compat in ["19", "22"] {
+            let sources = Sources::new("", &source);
+            sources.check(compat, |fe| {
+                let preview = driver_split_forwarder(fe, &source, name);
+                assert!(preview.is_ok(), "{preview:?}\n{source}");
+            });
+            replay_split_forwarder(&sources, compat, &source, name, None);
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_reports_each_retained_explicit_instantiation() {
+    use kiln_ast::templates::SpecKind::{
+        ExplicitInstantiationDeclaration, ExplicitInstantiationDefinition,
+    };
+    use kiln_driver::ForwarderReason::Conflict;
+    for (retained, at_conflict, kind) in [
+        ("/*paste*/ template int t<int>(int);", "t(T)", ExplicitInstantiationDefinition),
+        ("/*paste*/ template int t(char);", "t(T)", ExplicitInstantiationDefinition),
+        (
+            "/*paste*/ extern template int t<int>(int);",
+            "t<int>(int);",
+            ExplicitInstantiationDeclaration,
+        ),
+        ("template int t<int>(int); /*paste*/", "t(T)", ExplicitInstantiationDefinition),
+    ] {
+        let source = format!(
+            "namespace legacy {{ template<class T> int t(T) {{ return 1; }} }}\nnamespace legacy {{ {retained} }}"
+        );
+        for compat in ["19", "22"] {
+            let sources = Sources::new("", &source);
+            sources.check(compat, |fe| {
+                let preview = driver_split_forwarder(fe, &source, "t");
+                let Err(Conflict { with }) = preview else { panic!("{preview:?}\n{source}") };
+                let ast = fe.ast;
+                let moved = opening(fe, "main.cpp", "legacy");
+                let retained = ast
+                    .namespace_defs()
+                    .map(|def| def.decl)
+                    .find(|&decl| decl != moved && ast.first(decl) == moved)
+                    .unwrap();
+                assert_eq!(ast.decls.get(with).kind(), DeclKind::Function);
+                assert_eq!(ast.decls.get(with).loc(), at(fe, &source, at_conflict));
+                assert_eq!(ast.decls.lexical_ctx(with), Some(retained));
+                let (_, spec) = ast.spec_info(with).unwrap();
+                assert_eq!(spec.kind, kind);
+                assert_eq!(ast.decls.get(spec.template).kind(), DeclKind::FunctionTemplate);
+                assert_eq!(ast.decls.lexical_ctx(spec.template), Some(moved));
+            });
+            replay_split_forwarder(&sources, compat, &source, "t", Some("explicit instantiation"));
+        }
+    }
+}
+
+#[test]
+fn driver_forwarder_reports_the_retained_default_argument_declaration() {
+    use kiln_driver::ForwarderReason::Conflict;
+    let source = "namespace legacy { int f(int); }\nnamespace legacy { /*paste*/ int f(int = 0); }";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", source);
+        sources.check(compat, |fe| {
+            let preview = driver_split_forwarder(fe, source, "f");
+            let Err(Conflict { with }) = preview else { panic!("{preview:?}\n{source}") };
+            let ast = fe.ast;
+            assert_eq!(ast.decls.get(with).loc(), at(fe, source, "f(int = 0)"));
+            let function = ast.decls.function(with).unwrap();
+            let param = ast.lists.at::<DeclId>(function.params, 0).unwrap();
+            assert!(ast.decls.param(param).unwrap().default_arg.is_some());
+            let first = ast.first(with);
+            assert_ne!(with, first);
+            assert_eq!(ast.decls.get(first).loc(), at(fe, source, "f(int);"));
+        });
+        replay_split_forwarder(
+            &sources,
+            compat,
+            source,
+            "f",
+            Some("conflicts with target of using declaration"),
+        );
+    }
+}
+
 #[test]
 fn driver_forwarder_keeps_real_chain_steps_and_refuses_a_destination_using() {
     use kiln_driver::{ForwarderReason as R, ForwarderUnproved as U, forwarder_admissible};
