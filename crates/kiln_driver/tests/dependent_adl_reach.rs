@@ -1,4 +1,5 @@
 //! The keys-only ADL reach of dependent callee and operator patterns.
+//! [basic.lookup.argdep], [temp.dep.candidate] (spec/ast.md §18.12.8).
 #![forbid(unsafe_code)]
 
 mod scratch;

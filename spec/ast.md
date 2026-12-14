@@ -12527,15 +12527,19 @@ arity as written at the definition, before conversions or defaults.
   The name is outside a call (such as `&f<T>`), the lookup or syntax
   disallows ADL (a qualified name, a member, or `(f)(x)`), or the call has
   no written arguments, including a call that uses only defaults.
-- `Some(AdlReach::Fixed)` means ADL can use the written arguments and
-  their associated namespaces are fixed at the definition. For example,
-  `read<T, Alignment>(memory, order)` has fixed reach when both
-  `memory` and `order` have nondependent types. The callee's template
-  arguments do not contribute associated namespaces.
-- `Some(AdlReach::Dependent)` means substitution can change the reach:
-  a written argument is type-dependent (including an initializer in a
-  nested braced list), or an argument pack expansion can change the
-  arguments or their number, including expansion to zero arguments.
+- `Some(AdlReach::Fixed)` means the associated namespace set does not
+  change per specialization. For example, `read<T, Alignment>(memory, order)`
+  has fixed reach when both `memory` and `order` have nondependent types.
+  A nondependent class type can be incomplete at the definition and still
+  give fixed reach. The callee's template arguments do not contribute
+  associated namespaces.
+- `Some(AdlReach::Dependent)` is the fail-closed result for a type-dependent
+  written argument or an argument pack expansion, including a pack that
+  can expand to zero arguments. It can over-report when the argument
+  form cannot contribute any associated namespace, such as a
+  braced-init-list with a type-dependent initializer or
+  `pack(sizeof(Args)...)`. Clients must treat it as a conservative
+  classification of reach.
 - `None` means no record is available, including with keys off.
 
 A dependent operator pattern entry that can look up nonmember candidates
