@@ -6234,6 +6234,11 @@ the ADL reach of a dependent pattern entry in two bits of the
 lookup state and drops the reach for a consumer with keys off
 (spec/ast.md §18.12.8).
 
+Version 213 (WP-5243) carries the keys-only written template-id records
+(spec/ast.md §18.18). Version 214 (WP-5105) requires Rule T's type-fact
+and written-part evidence in the existing miss records (spec/ast.md
+§18.14.11).
+
 Version 192 (WP-4987) carries
 `inst_caller_events` at the end of `refs`: per carried instantiation (its
 record word, `entity`, never `LEX_TU`) and reach (`0 = Definition`,

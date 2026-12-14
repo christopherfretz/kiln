@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 331)
+u32 FORMAT_VERSION                      little-endian (now 333)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -523,6 +523,11 @@ Version 331 (WP-5249) encodes the keys-only ADL reach of a dependent
 pattern entry in two bits of `WrittenRef::extra_flags` and validates
 the entry's reach and lookup state when restoring the written-reference
 section (spec/ast.md §18.12.8).
+
+Version 332 (WP-5243) carries the keys-only written template-id records
+(spec/ast.md §18.18). Version 333 (WP-5105) requires the producer to
+account for Rule T's type facts and written parts in the existing miss
+sets (spec/ast.md §18.14.11). The schema hash is unchanged from 332.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

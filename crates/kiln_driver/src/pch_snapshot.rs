@@ -481,7 +481,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 332 (WP-5243) carries keys-only written template-id recognition
 /// records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
 /// (`spec/ast.md` §18.18).
-pub(crate) const FORMAT_VERSION: u32 = 332;
+/// Version 333 (WP-5105) requires Rule T's type-fact and written-part
+/// evidence in the existing extent and body miss sets.
+pub(crate) const FORMAT_VERSION: u32 = 333;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
