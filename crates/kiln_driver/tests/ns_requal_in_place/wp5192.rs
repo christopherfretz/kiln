@@ -829,3 +829,135 @@ int main() { acme::TT<int> t{0}; return t.v; }
         clang(&files, compat, qualified, Some("nested name specifier"));
     }
 }
+
+/// [dcl.type.elab]/1 and [class.name]: a standalone forward redeclaration
+/// keeps its name when both declarations move, but a cut can give it a
+/// different target scope even if lookup could still find the old tag.
+#[test]
+fn standalone_forward_redeclarations_require_the_same_namespace_member() {
+    let source = "\
+namespace legacy {
+  struct P;
+  union U;
+  template<class T> struct Box;
+  // Second declarations
+  struct P;
+  union U;
+  template<class T> struct Box;
+  struct P { int n; };
+  union U { int n; };
+  template<class T> struct Box { T n; };
+}
+";
+    let files = Sources::new("", source);
+    for compat in ["19", "22"] {
+        files.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let tu = NsRef::Real(ast.tu);
+            let acme = ast.symbols().intern("acme");
+            let whole = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[legacy],
+                acme,
+                &[],
+            )
+            .unwrap();
+            let cut = at_last(fe, source, "struct P;");
+            let legacy_path = [ast.symbols().intern("legacy")];
+            let added = AddedUsingDirective {
+                at: cut,
+                written: &legacy_path,
+                rooted: true,
+                target: &legacy_path,
+                at_boundary: Some(kiln_driver::BoundarySide::StartsSegment),
+            };
+            let split = cut_split(fe, legacy, cut, SplitSide::Retained, &[added]);
+
+            for (tag, name, kind) in [
+                ("P;", "P", DeclKind::CXXRecord),
+                ("U;", "U", DeclKind::CXXRecord),
+                ("Box;", "Box", DeclKind::ClassTemplate),
+            ] {
+                let row = ref_at(fe, at_last(fe, source, tag), RefRole::Elaborated);
+                let owner = whole.projected_owner(decl_named(fe, name, kind)).unwrap();
+                assert!(matches!(owner, NsRef::New(_)), "{compat}: {name}: {owner:?}");
+                assert_eq!(
+                    respell_admissible(&whole, row, 0, tu, false),
+                    Ok(vec![]),
+                    "{compat}: keeping {name} in a whole-opening move"
+                );
+                assert_eq!(
+                    respell_admissible(&whole, row, 0, owner, false),
+                    Err(R::DeclaratorId),
+                    "{compat}: qualifying {name} must refuse"
+                );
+                assert_eq!(
+                    respell_admissible(&split, row, 0, tu, false),
+                    Err(R::QualifierUnstable),
+                    "{compat}: a using-directive cannot supply {name}'s target scope"
+                );
+            }
+        });
+        let moved = source.replace("namespace legacy", "namespace acme");
+        clang(
+            &files,
+            compat,
+            &format!(
+                "{moved}\nint main() {{ return acme::P{{0}}.n + acme::U{{0}}.n + acme::Box<int>{{0}}.n; }}"
+            ),
+            None,
+        );
+        let split = source.replace(
+            "  // Second declarations",
+            "}\nnamespace acme {\n  using namespace ::legacy;",
+        );
+        clang(
+            &files,
+            compat,
+            &format!(
+                "{split}\nstatic_assert(!__is_same(legacy::P, acme::P));\nstatic_assert(!__is_same(legacy::U, acme::U));\nstatic_assert(!__is_same(legacy::Box<int>, acme::Box<int>));\nint main() {{}}"
+            ),
+            None,
+        );
+    }
+}
+
+/// [dcl.type.elab]/1 and [class.name]: a block-scope forward declaration
+/// is not a redeclaration of the namespace member with the same name.
+#[test]
+fn block_scope_forward_redeclaration_does_not_use_namespace_ownership() {
+    let source = "\
+namespace legacy {
+  struct P { int n; };
+  void f() {
+    struct P;
+    struct P;
+  }
+}
+";
+    let files = Sources::new("", source);
+    for compat in ["19", "22"] {
+        files.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let session = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[legacy],
+                ast.symbols().intern("acme"),
+                &[],
+            )
+            .unwrap();
+            let row = ref_at(fe, at_last(fe, source, "P;"), RefRole::Elaborated);
+            assert_eq!(
+                respell_admissible(&session, row, 0, NsRef::Real(ast.tu), false),
+                Err(R::NoEvidence),
+                "{compat}: the namespace member cannot certify a local redeclaration"
+            );
+        });
+    }
+}

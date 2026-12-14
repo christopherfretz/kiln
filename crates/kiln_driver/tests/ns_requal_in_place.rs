@@ -289,6 +289,8 @@ fn in_place_qualification_checks_the_new_root_at_the_opening_token() {
 mod linkage_and_friends;
 #[path = "ns_requal_in_place/member.rs"]
 mod member;
+#[path = "ns_requal_in_place/nested_rename.rs"]
+mod nested_rename;
 #[path = "ns_requal_in_place/projected_owner.rs"]
 mod projected_owner;
 #[path = "ns_requal_in_place/retained.rs"]
@@ -337,3 +339,5 @@ mod wp5219;
 mod wp5228;
 #[path = "ns_requal_in_place/wp5231.rs"]
 mod wp5231;
+#[path = "ns_requal_in_place/wp5235.rs"]
+mod wp5235;
