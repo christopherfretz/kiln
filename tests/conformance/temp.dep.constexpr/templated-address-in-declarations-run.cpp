@@ -1,5 +1,6 @@
 //@ expect: run
 //@ std: c++20
+//@ xfail(gcc): GCC 16.1 rejects explicit specializations in class scope
 
 namespace class_specialization {
 template <class T> struct C {
