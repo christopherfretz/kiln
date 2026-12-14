@@ -279,16 +279,19 @@ pub(super) struct OpeningSplit {
     /// Semantic namespace primaries affected by the split.
     affected_primaries: HashSet<DeclId>,
     destinations: Vec<DestinationNamespace>,
+    /// The renamed namespace: its openings are the root openings of the plan.
+    root: DeclId,
     by_original: HashMap<DeclId, NsRef>,
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
     retained_directive: Option<(DeclId, Vec<Symbol>)>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
-    /// Written using-directives whose renamed nominee the caller found no
-    /// certifiable respelling for: they resolve by their text (WP-5136).
+    /// Written using-directives and namespace aliases whose renamed nominee
+    /// the caller found no certifiable respelling for: they resolve by their
+    /// text.
     dangling: HashSet<DeclId>,
-    /// Written using-directives that nominate their renamed nominee although
-    /// their text no longer finds it (WP-5136).
+    /// Written using-directives and namespace aliases that nominate their
+    /// renamed nominee although their text no longer finds it.
     renamed: RefCell<HashSet<DeclId>>,
 }
 
@@ -491,26 +494,40 @@ impl OpeningSplit {
             .copied()
             .map(|opening| SplitSegment { opening, start: None, end: None, side: SplitSide::Moved })
             .collect();
-        Self::with_segments(ast, sm, &segments, new_root)
+        Self::with_segments(ast, sm, None, &segments, new_root)
     }
 
+    /// `root` is the renamed namespace (any opening of it). `None` takes the
+    /// outermost namespace of the segments' openings.
     pub(super) fn with_segments(
         ast: &Ast,
         sm: &SourceManager,
+        root: Option<DeclId>,
         segments: &[SplitSegment],
         new_root: Symbol,
     ) -> Result<Self, NsViewError> {
-        Self::with_segments_through(ast, sm, segments, new_root, None)
+        Self::with_segments_through(ast, sm, root, segments, new_root, None)
     }
 
     fn with_segments_through(
         ast: &Ast,
         sm: &SourceManager,
+        root: Option<DeclId>,
         segments: &[SplitSegment],
         new_root: Symbol,
         through: Option<Loc>,
     ) -> Result<Self, NsViewError> {
-        let (original_root, explicit_by_opening) = collect_explicit_segments(ast, sm, segments)?;
+        let root = match root {
+            Some(root) => {
+                if ast.decls.get(root).kind() != DeclKind::Namespace {
+                    return Err(NsViewError::Unanswerable(root));
+                }
+                Some(ast.primary_context(root))
+            }
+            None => None,
+        };
+        let (original_root, explicit_by_opening) =
+            collect_explicit_segments(ast, sm, root, segments)?;
         let mut split = Self {
             bounded: through.is_some(),
             openings: HashMap::new(),
@@ -518,6 +535,7 @@ impl OpeningSplit {
             ns_starts: HashMap::new(),
             affected_primaries: HashSet::new(),
             destinations: Vec::new(),
+            root: original_root,
             by_original: HashMap::new(),
             inline: HashMap::new(),
             directives: HashMap::new(),
@@ -531,7 +549,7 @@ impl OpeningSplit {
         for def in ast.namespace_defs() {
             let lexical = lexical_namespace(ast, def.parent);
             let original = ast.primary_context(def.decl);
-            let is_root = skip_cxx_linkage(ast, def.parent) == ast.tu;
+            let is_root = original == original_root;
             let later = through.is_some_and(|at| {
                 opening_strictly_after(ast, sm, def, at)
                     && explicit_by_opening.get(&def.decl).is_none_or(|segs| {
@@ -541,14 +559,14 @@ impl OpeningSplit {
                     })
             });
             if is_root {
-                if original != original_root {
-                    continue;
-                }
-            } else if lexical == ast.tu && original == original_root {
-                // An opening of the split root under `extern "C"` or `export`
-                // cannot be partitioned by whole-opening `extern "C++"` rules.
-                if !later {
-                    return Err(NsViewError::Unanswerable(def.decl));
+                let group_parent =
+                    ast.namespace_def(def.first_decl).map_or(def.parent, |first| first.parent);
+                if skip_cxx_linkage(ast, group_parent) != lexical_namespace(ast, group_parent) {
+                    // An opening of the split root under `extern "C"` or `export`
+                    // cannot be partitioned by whole-opening `extern "C++"` rules.
+                    if !later {
+                        return Err(NsViewError::Unanswerable(def.decl));
+                    }
                 }
             } else if !affected.contains(&lexical) {
                 continue;
@@ -559,10 +577,21 @@ impl OpeningSplit {
                 continue;
             }
             if ast.primary_context(lexical) != semantic_namespace(ast, def.decl) {
+                if is_root {
+                    // A root opening written in a namespace other than its
+                    // semantic parent cannot rename in place without changing
+                    // which namespace the header declares.
+                    return Err(NsViewError::Unanswerable(def.decl));
+                }
                 split.omitted_inline_openings.push(def.decl);
             }
-            let raw_segs =
-                split.resolve_opening_raw_segments(ast, sm, def, lexical, &explicit_by_opening)?;
+            let raw_segs = split.resolve_opening_raw_segments(
+                ast,
+                sm,
+                def,
+                (lexical, is_root),
+                &explicit_by_opening,
+            )?;
             split.record_opening_plan(ast, def, original, raw_segs, new_root)?;
         }
 
@@ -575,10 +604,9 @@ impl OpeningSplit {
         ast: &Ast,
         sm: &SourceManager,
         def: NamespaceDef,
-        lexical: DeclId,
+        (lexical, is_root): (DeclId, bool),
         explicit_by_opening: &HashMap<DeclId, Vec<RawSegment>>,
     ) -> Result<Vec<RawSegment>, NsViewError> {
-        let is_root = skip_cxx_linkage(ast, def.parent) == ast.tu;
         if let Some(segs) = explicit_by_opening.get(&def.decl) {
             if !is_root && def.first_decl == def.decl {
                 let parent_plan =
@@ -633,7 +661,7 @@ impl OpeningSplit {
                     // Reopening a nested opening closes and reopens the whole
                     // root-to-run brace chain on `side`.
                     let mut anc = def.parent;
-                    while anc != ast.tu {
+                    while original != self.root && anc != ast.tu {
                         let Some(anc_def) = ast.namespace_def(anc) else {
                             return Err(NsViewError::Unanswerable(def.decl));
                         };
@@ -647,6 +675,11 @@ impl OpeningSplit {
                                 .ok_or(NsViewError::Unanswerable(def.decl))?,
                         };
                         self.record_start(anc_ns, NsStart::Reopen { opening: anc_def.decl, at });
+                        if anc_orig == self.root {
+                            // The chain ends at the root opening: namespaces
+                            // enclosing the root record no reopening.
+                            break;
+                        }
                         anc = anc_def.parent;
                     }
                 }
@@ -724,13 +757,17 @@ impl OpeningSplit {
     ) -> Result<NsRef, NsViewError> {
         let mut chain = Vec::new();
         let mut cur = opening;
-        while cur != ast.tu {
+        loop {
             let def = ast.namespace_def(cur).ok_or(NsViewError::Unanswerable(opening))?;
             chain.push(def);
+            if ast.primary_context(def.decl) == self.root {
+                break;
+            }
             cur = skip_cxx_linkage(ast, def.parent);
         }
         chain.reverse();
-        let mut parent = NsRef::Real(ast.tu);
+        // The destination root is a sibling of the renamed namespace.
+        let mut parent = NsRef::Real(semantic_namespace(ast, self.root));
         for (i, def) in chain.into_iter().enumerate() {
             let original = ast.primary_context(def.decl);
             let is_root = i == 0;
@@ -1365,7 +1402,7 @@ impl OpeningSplit {
             NsRef::Real(_) => Ok(Some(NsRef::Real(semantic_namespace(ast, primary)))),
             new_ns @ NsRef::New(_) => {
                 let parent = self.parent(ast, new_ns);
-                if parent == Some(NsRef::Real(ast.tu)) {
+                if primary == self.root {
                     Err(NsViewError::SplitRedeclaration(decl))
                 } else {
                     Ok(parent)
@@ -1713,19 +1750,22 @@ impl OpeningSplit {
         let ast = lookup.view.ast;
         let mut entries = ExactCandidates::default();
         let holders = if inline { self.inline_set(ast, ns) } else { Vec::new() };
+        let accepts_namespace = matches!(
+            kind,
+            LookupKind::Namespace | LookupKind::Nested | LookupKind::All | LookupKind::Ordinary
+        );
         for holder in std::iter::once(ns).chain(holders) {
             self.direct(lookup, holder, name, kind, limit, &mut entries);
-        }
-        if ns == NsRef::Real(ast.tu)
-            && matches!(
-                kind,
-                LookupKind::Namespace | LookupKind::Nested | LookupKind::All | LookupKind::Ordinary
-            )
-            && let Some(new) = self.destinations.first()
-            && new.name.is_some_and(|symbol| DeclName::ident(symbol) == name)
-            && self.opening_before(lookup, new.original, NsRef::New(0), limit).is_some()
-        {
-            entries.new.push(NsRef::New(0));
+            // The destination root is a member of the namespace that encloses
+            // the renamed one, found like any member of it.
+            if accepts_namespace
+                && let Some(new) = self.destinations.first()
+                && holder == new.parent
+                && new.name.is_some_and(|symbol| DeclName::ident(symbol) == name)
+                && self.opening_before(lookup, new.original, NsRef::New(0), limit).is_some()
+            {
+                entries.new.push(NsRef::New(0));
+            }
         }
         entries
     }
@@ -2063,19 +2103,35 @@ impl OpeningSplit {
         {
             return Ok(target);
         }
-        // WP-5136: a using-directive whose nominee the split renames keeps
-        // nominating that namespace. The client respells it, so its text
-        // need not find the renamed namespace. Some respelling must certify
-        // on its row: the caller marks the directives it found none for as
-        // dangling, and the rooted path must nominate it here in any case.
+        // A using-directive or namespace alias whose target the split renames
+        // whole keeps designating that namespace. The client respells it, so
+        // its text need not find the renamed namespace. Some respelling must
+        // certify on its row: the caller marks those it found none for as
+        // dangling, and a rooted path or visible relative tail must nominate
+        // it here in any case.
         if !self.bounded
-            && !alias
             && at.is_file()
             && !self.dangling.contains(&decl)
             && let Some(renamed) = self.renamed_whole(original)
         {
-            let full = lookup.path(renamed)?.ok_or(refuse)?;
-            if lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(renamed) {
+            let mut reachable = false;
+            if let Some(full) = lookup.path(renamed)?
+                && lookup.resolve_split_nomination(scope, at, false, &full, true)? == Some(renamed)
+            {
+                reachable = true;
+            }
+            if !reachable {
+                let tail = lookup.tail_path(renamed)?;
+                for i in 0..tail.len() {
+                    if lookup.resolve_split_nomination(scope, at, false, &tail[i..], false)?
+                        == Some(renamed)
+                    {
+                        reachable = true;
+                        break;
+                    }
+                }
+            }
+            if reachable {
                 self.renamed.borrow_mut().insert(decl);
                 return Ok(renamed);
             }
@@ -2116,6 +2172,7 @@ impl OpeningSplit {
 fn collect_explicit_segments(
     ast: &Ast,
     sm: &SourceManager,
+    root: Option<DeclId>,
     segments: &[SplitSegment],
 ) -> Result<(DeclId, HashMap<DeclId, Vec<RawSegment>>), NsViewError> {
     if segments.is_empty() {
@@ -2127,7 +2184,7 @@ fn collect_explicit_segments(
         let Some(def) = ast.namespace_def(seg.opening) else {
             return Err(NsViewError::Unanswerable(seg.opening));
         };
-        let Some(root_def) = outer_namespace_def(ast, def) else {
+        let Some(root_def) = root_namespace_def(ast, def, root) else {
             return Err(NsViewError::Unanswerable(seg.opening));
         };
         let root_primary = ast.primary_context(root_def.decl);
@@ -2155,7 +2212,9 @@ fn collect_explicit_segments(
     }
     let mut group_members: HashMap<DeclId, Vec<DeclId>> = HashMap::new();
     for def in ast.namespace_defs() {
-        group_members.entry(def.first_decl).or_default().push(def.decl);
+        if root_namespace_def(ast, def, Some(original_root)).is_some() {
+            group_members.entry(def.first_decl).or_default().push(def.decl);
+        }
     }
     for members in group_members.values() {
         let mut canonical: Option<Vec<RawSegment>> = None;
@@ -2179,11 +2238,20 @@ fn collect_explicit_segments(
     Ok((original_root, by_opening))
 }
 
-fn outer_namespace_def(ast: &Ast, mut def: NamespaceDef) -> Option<NamespaceDef> {
+/// The root opening that holds opening `def`: the enclosing opening of
+/// namespace `root`, or the outermost enclosing opening without one.
+fn root_namespace_def(
+    ast: &Ast,
+    mut def: NamespaceDef,
+    root: Option<DeclId>,
+) -> Option<NamespaceDef> {
     loop {
+        if root == Some(ast.primary_context(def.decl)) {
+            return Some(def);
+        }
         let parent = skip_cxx_linkage(ast, def.parent);
         if parent == ast.tu {
-            return Some(def);
+            return root.is_none().then_some(def);
         }
         def = ast.namespace_def(parent)?;
     }
@@ -2509,6 +2577,7 @@ impl NamespaceLookupAt<'_, '_> {
         lookup.split = Some(Box::new(OpeningSplit::with_segments_through(
             ast,
             sm,
+            None,
             segments,
             new_root,
             Some(at),
@@ -2686,29 +2755,30 @@ impl NamespaceLookupAt<'_, '_> {
         }
     }
 
-    /// The namespace that written using-directive `directive` nominates in
-    /// this split projection: by its text, or the renamed namespace when the
-    /// split renames its nominee and its text no longer finds it (WP-5136).
+    /// The namespace that written using-directive or namespace alias
+    /// `directive` nominates in this split projection: by its text, or the
+    /// renamed namespace when the split renames its target whole and its text
+    /// no longer finds it.
     ///
     /// # Errors
     /// The view is not a split projection, `directive` is not a written
-    /// using-directive, or its nomination is unanswerable.
+    /// using-directive or namespace alias, or its nomination is unanswerable.
     pub fn split_directive_nominee(&self, directive: DeclId) -> Result<NsRef, NsViewError> {
         let split = self.split_directive(directive)?;
         self.view.take_fail();
         split.written_target(self, directive)
     }
 
-    /// The renamed namespace that written using-directive `directive`
-    /// nominates in this split projection although its text no longer finds
-    /// it (WP-5136), or `None` when its text finds its nominee. The client
-    /// respells such a directive, and [`Self::split_directive_respelling`]
+    /// The renamed namespace that written using-directive or namespace alias
+    /// `directive` nominates in this split projection although its text no
+    /// longer finds it, or `None` when its text finds its target. The client
+    /// respells such a declaration, and [`Self::split_directive_respelling`]
     /// checks the spelling.
     ///
     /// # Errors
     /// The view is not a split projection, `directive` is not a written
-    /// using-directive, or its nomination is unanswerable (its text finds no
-    /// namespace and it nominates no renamed one).
+    /// using-directive or namespace alias, or its nomination is unanswerable
+    /// (its text finds no namespace and it nominates no renamed one).
     pub fn split_directive_renamed(&self, directive: DeclId) -> Result<Option<NsRef>, NsViewError> {
         let split = self.split_directive(directive)?;
         self.view.take_fail();
@@ -2716,14 +2786,14 @@ impl NamespaceLookupAt<'_, '_> {
         Ok(split.renamed.borrow().contains(&directive).then_some(nominee))
     }
 
-    /// The written using-directives whose original nominee this split
-    /// projection renames, because every opening and segment of it moves,
-    /// each with its `UsingDirective` written-reference row, in table order
-    /// (WP-5136). Only these can nominate a renamed namespace
-    /// ([`Self::split_directive_renamed`]). They are read from the table's
-    /// shared list of directive rows and filtered by one set lookup each,
-    /// without resolving any nomination. Empty when the view is not a split
-    /// projection or renames no namespace whole.
+    /// The written using-directives and namespace aliases whose original
+    /// target this split projection renames whole, because every opening and
+    /// segment of it moves, each with its `UsingDirective` or `NamespaceAlias`
+    /// written-reference row, in table order. Only these can nominate a
+    /// renamed namespace ([`Self::split_directive_renamed`]). They are read
+    /// from the table's cached directive and alias lists and filtered by one
+    /// set lookup each, without resolving any nomination. Empty when the view
+    /// is not a split projection or renames no namespace whole.
     #[must_use]
     pub fn split_renamed_directive_candidates(&self) -> Vec<(WrittenRefId, DeclId)> {
         let Some(split) = &self.split else { return Vec::new() };
@@ -2738,29 +2808,40 @@ impl NamespaceLookupAt<'_, '_> {
         }
         let view = &self.view;
         let ast = view.ast;
-        ast.written_refs
-            .using_directive_rows()
-            .iter()
-            .filter_map(|&id| {
-                let directive = ast.written_refs.get(id).enclosing?;
-                view.check_decl(directive).ok()?;
-                let decl = ast.decls.get(directive);
-                if decl.kind() != DeclKind::UsingDirective || decl.has(DeclFlags::IMPLICIT) {
-                    return None;
-                }
-                let nominee = view.ns_primary(ast.using_target(directive)?);
-                renamed.contains(&nominee).then_some((id, directive))
-            })
-            .collect()
+        let udir_rows = ast.written_refs.using_directive_rows();
+        let directives = udir_rows.iter().filter_map(|&id| {
+            let directive = ast.written_refs.get(id).enclosing?;
+            view.check_decl(directive).ok()?;
+            let decl = ast.decls.get(directive);
+            if decl.kind() != DeclKind::UsingDirective || decl.has(DeclFlags::IMPLICIT) {
+                return None;
+            }
+            let nominee = view.ns_primary(ast.using_target(directive)?);
+            renamed.contains(&nominee).then_some((id, directive))
+        });
+        let alias_rows = ast.written_refs.namespace_alias_rows();
+        let aliases = alias_rows.iter().filter_map(|&id| {
+            let alias = ast.written_refs.get(id).enclosing?;
+            view.check_decl(alias).ok()?;
+            let decl = ast.decls.get(alias);
+            if decl.kind() != DeclKind::NamespaceAlias || decl.has(DeclFlags::IMPLICIT) {
+                return None;
+            }
+            renamed.contains(&view.ns_primary(alias)).then_some((id, alias))
+        });
+        let mut out: Vec<_> = directives.chain(aliases).collect();
+        out.sort_by_key(|&(id, _)| id);
+        out
     }
 
     /// The namespace that the nomination `path` (after `::` when `rooted`)
-    /// finds when written in place of written using-directive `directive`'s
-    /// nomination in this split projection, or `None` when it finds none.
+    /// finds when written in place of written using-directive or namespace
+    /// alias `directive`'s nomination in this split projection, or `None` when
+    /// it finds none.
     ///
     /// # Errors
     /// The view is not a split projection, `directive` is not a written
-    /// using-directive, or the lookup is unanswerable.
+    /// using-directive or namespace alias, or the lookup is unanswerable.
     pub fn split_directive_respelling(
         &self,
         directive: DeclId,
@@ -2777,11 +2858,11 @@ impl NamespaceLookupAt<'_, '_> {
         self.resolve_split_nomination(scope, at, false, path, rooted)
     }
 
-    /// Marks written using-directives as dangling in this split projection:
-    /// each resolves by its text even when the split renames its nominee
-    /// (WP-5136), because the caller found no certifiable respelling for it.
-    /// Call this on a freshly built projection, before any query: answers
-    /// already given are not revisited.
+    /// Marks written using-directives and namespace aliases as dangling in
+    /// this split projection: each resolves by its text even when the split
+    /// renames its target whole, because the caller found no certifiable
+    /// respelling for it. Call this on a freshly built projection, before any
+    /// query: answers already given are not revisited.
     #[must_use]
     pub fn with_dangling_directives(
         mut self,
@@ -2798,7 +2879,8 @@ impl NamespaceLookupAt<'_, '_> {
         let decl = self.view.ast.decls.get(directive);
         match &self.split {
             Some(split)
-                if decl.kind() == DeclKind::UsingDirective && !decl.has(DeclFlags::IMPLICIT) =>
+                if matches!(decl.kind(), DeclKind::UsingDirective | DeclKind::NamespaceAlias)
+                    && !decl.has(DeclFlags::IMPLICIT) =>
             {
                 Ok(split)
             }
@@ -3083,7 +3165,7 @@ mod tests {
 
         let bound = loc_off(line2_end);
         let split =
-            OpeningSplit::with_segments_through(&ast, &sm, &segments, mason_sym, Some(bound))
+            OpeningSplit::with_segments_through(&ast, &sm, None, &segments, mason_sym, Some(bound))
                 .expect("bounded split");
         assert!(split.is_bounded());
         assert!(split.moved_namespace(yaml2).is_none());

@@ -193,36 +193,61 @@ pub(super) fn opening_body_bounds(
         .then_some((body_lo, body_hi))
 }
 
+fn collect_reopen_chain(
+    ast: &Ast,
+    inner: DeclId,
+    root: DeclId,
+) -> Result<(Vec<NamespaceDef>, DeclId), Option<DeclId>> {
+    let mut chain = Vec::new();
+    let mut root_decl = None;
+    // Components above the root that share the root opening's brace group:
+    // the cut closes that `}` and writes them again before the root name.
+    let mut root_group_first = None;
+    let mut cur = inner;
+    while cur != ast.tu {
+        let Some(def) = ast.namespace_def(cur) else {
+            return Err(Some(cur));
+        };
+        if let Some(first) = root_group_first {
+            if def.first_decl != first {
+                break;
+            }
+            chain.push(def);
+        } else {
+            chain.push(def);
+            if ast.primary_context(def.decl) == root {
+                root_decl = Some(def.decl);
+                if def.component_index == 0 {
+                    break;
+                }
+                root_group_first = Some(def.first_decl);
+            }
+        }
+        cur = def.parent;
+    }
+    chain.reverse();
+    let root_decl = root_decl.ok_or(None)?;
+    Ok((chain, root_decl))
+}
+
 pub(super) fn validate_reopen_chain(
     session: &RequalSession<'_, '_>,
     opts: LexOptions,
     (op, inner): (DeclId, DeclId),
     (b, next_side): (Loc, SplitSide),
-    (old_root, new_root): (Symbol, Symbol),
+    (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
 ) -> Result<SplitReopenChain, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let refuse = |decl, reason| SplitSegmentRefusal::new(seg_idx, Some(op), Some(b), decl, reason);
 
-    let mut chain = Vec::new();
-    let mut cur = inner;
-    while cur != ast.tu {
-        let Some(def) = ast.namespace_def(cur) else {
-            return Err(refuse(Some(cur), R::UnsupportedForm));
-        };
-        chain.push(def);
-        cur = def.parent;
-    }
-    chain.reverse();
-    if chain.is_empty() {
-        return Err(refuse(None, R::UnsupportedForm));
-    }
+    let (chain, root_decl) =
+        collect_reopen_chain(ast, inner, root).map_err(|decl| refuse(decl, R::UnsupportedForm))?;
 
     let groups = group_by_brace(&chain).ok_or_else(|| refuse(Some(inner), R::UnsupportedForm))?;
     let macro_proof = reopen_macro_proof(session, opts, &chain, &groups, (b, next_side), seg_idx)?;
 
-    let root_decl = chain[0].decl;
     let root_sym = match next_side {
         SplitSide::Moved => new_root,
         SplitSide::Retained => old_root,

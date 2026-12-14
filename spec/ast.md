@@ -3909,10 +3909,17 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. A block-scope declarator-id
 or the leading name or result template-id of a deduction guide cannot
-acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
-declaration likewise requires a simple identifier ([dcl.enum]). The query uses
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). The query uses
 the written `->` to identify the result template-id. Names in its template
-arguments still use the ordinary lookup checks. A qualified non-template
+arguments still use the ordinary lookup checks. An opaque enum
+declaration likewise requires a simple identifier ([dcl.enum]).
+A namespace-scope standalone forward redeclaration of a class, union, or
+primary class template cannot gain a qualifier ([dcl.type.elab]/1,
+[class.name]). Keeping its unqualified name uses the declaration's
+written namespace as the target scope. The original and edited view
+must both contain an earlier declaration of the same entity directly
+in that scope. An imported name does not certify a redeclaration in a
+different namespace (WP-5241). A qualified non-template
 redeclaration in the entity's own namespace gives `GccPortability`,
 including an `extern` redeclaration and a definition. An unrooted enum
 definition can name its own namespace when each qualifier component names
@@ -4763,27 +4770,38 @@ collected once per unit, filtered by nominee) and resolves no other
 directive's nomination, so a session in which no directive nominates a renamed
 namespace costs about what it did before. A directive also dangles when
 it is written in a macro expansion, or when its nominee keeps a part on the
-`Retained` side (that part is then what its text finds). Namespace aliases keep
-resolving by their text.
+`Retained` side (that part is then what its text finds). A namespace alias
+written in file text whose namespace the split renames whole designates the
+renamed namespace under the same conditions as a renamed directive: some
+respelling of its row must certify, else it dangles and resolves by its text.
+An alias of a namespace the split divides keeps resolving by its text. The
+respellings tried for a directive or an alias are the nominee's full path,
+that path after `::`, and each visible tail of `tail_path` (each proper tail
+when a full path exists, or every non-empty tail when an unnamed namespace
+encloses the nominee).
 
 `NamespaceLookupAt::split_directive_nominee` returns the namespace a written
-directive nominates in the projection. `split_directive_renamed` returns the
-renamed nominee only when the directive's text no longer finds it.
-`split_renamed_directive_candidates` lists the written directives, with their
-rows, whose original nominee the split renames: the only ones
-`split_directive_renamed` can answer for.
-`split_directive_respelling` returns the namespace a proposed nomination would
-find in its place. `with_dangling_directives` marks directives as dangling on
-a freshly built projection.
+directive or namespace alias designates in the projection.
+`split_directive_renamed` returns the renamed namespace only when the
+declaration's text no longer finds it. `split_renamed_directive_candidates`
+lists the written directives and namespace aliases, with their rows, whose
+original target the split renames whole: the only ones
+`split_directive_renamed` can answer for. `split_directive_respelling` returns
+the namespace a proposed nomination would find in its place.
+`with_dangling_directives` marks directives and aliases as dangling on a
+freshly built projection.
 
-`respell_admissible` on the `UsingDirective` row of a directive whose nominee
-the split moves checks a proposed spelling:
+`respell_admissible` (and `respell_admissible_written`) on the `UsingDirective`
+or `NamespaceAlias` row of a declaration whose target the split moves whole
+checks a proposed spelling:
 
 - A `replaced` value up to the number of named qualifier components replaces
-  those components with `target`'s path and keeps the nominee's name.
-- One more than that number replaces the whole nomination, nominee name
-  included, with `target`'s path; `target` is then the renamed nominee itself.
-  `respell_admissible_projected` picks the nominee for this form.
+  those components with `target`'s path (or the caller's proposed components)
+  and keeps the terminal name.
+- One more than that number replaces the whole nomination, terminal name
+  included, with `target`'s path (or the caller's proposed components);
+  `target` is then the renamed namespace itself. `respell_admissible_projected`
+  and `projected_respell_target` pick the renamed namespace for this form.
 
 The whole-nomination form is how a nominee whose own name changes is
 respelled. If every opening of the old root `llvm` moves to `acme`,
@@ -4818,6 +4836,83 @@ in the segment ending at `at` (before the close/reopen takes effect), and
 `Some(BoundarySide::StartsSegment)` resolves it in the segment starting at `at`
 (after the close/reopen takes effect). When `at` is not on a segment boundary,
 any `Some(...)` value refuses with `DirectiveSite`.
+
+###### Renaming a namespace below the top level
+
+`RequalSession::with_nested_split_segments(ast, sm, pp, root, edited_openings,
+segments, new_name, added)` generalizes `with_split_segments` by taking the
+renamed namespace as an explicit parameter (`NamespaceLookupAt::
+with_rooted_split_segments`). `root` is any opening of a named namespace `R`
+that is not inline, at any depth, and `E` is the namespace `R` is a member of
+(the translation unit, or any named, inline, or unnamed namespace). A *root
+opening* is a lexical opening of `R`, including the component that names `R`
+in a nested-namespace-definition. The destination root is a namespace named
+`new_name` and a member of `E`; it is declared by each root opening whose
+first segment is `Moved` and by each cut reopening on the `Moved` side, and
+is found from then on wherever a member of `E` is found (qualified lookup in
+`E`, through `E`'s enclosing inline namespace sets, through using-directives
+nominating `E`, and by unqualified lookup reaching `E`). Destinations below
+it mirror the namespaces below `R`. `with_split_segments` and
+`with_retained_openings` are this constructor with `R` the outermost namespace
+of the openings: in the sections above, "top-level opening" reads "root
+opening" and "old root" reads `R`. Note that passing a nested opening to
+`with_retained_openings` or to the three `*_in_place` declarator queries
+selects its enclosing top-level opening and renames the outermost namespace,
+not the nested namespace itself.
+
+Construction refuses when `root` is not a namespace, or `R` is unnamed or
+inline (`UnsupportedForm`, naming `root`); when `new_name` is not an
+identifier of the dialect (`UnsupportedForm`) or is bound by any declaration
+in `E` or in a member of `E`'s inline namespace set at the end of the unit,
+including block-scope `extern` variable and function declarations targeting
+those namespaces (`[namespace.def.general]/2`, `[basic.scope.scope]`)
+(`QualifierUnstable`); and when a root opening's lexical parent is not an
+opening of `E` (`NoEvidence`, naming the opening). Declarations of `new_name`
+in other namespaces (or non-`extern` block-scope local variables) do not
+refuse the session and are decided per row.
+
+The name of a root opening is the one identifier token of its own component.
+A close/reopen at a boundary closes and reopens the brace groups from the
+group of the root opening down to the innermost opening that contains the
+boundary. A component above the root that shares the root opening's brace
+group is written again with its own name (`} namespace outer::acme {` for
+`namespace outer::legacy {`); it is subject to the reopen-chain checks and
+the projection records no reopening for it.
+
+A plan can express a rule `from` to `to` whose paths (read from global scope)
+have the same length and differ in exactly one component: the namespace of
+that component is `R`. When it is the last component, every opening of `R` is
+one whole `Moved` segment; when it is an earlier component, `R` is divided
+and each opening `O` of the `from` namespace moves as text (as a whole
+`Moved` segment when `O`'s brace group contains an opening of `R`, otherwise
+by cutting the enclosing opening that holds `O`'s brace group as a member into
+`Retained`, `Moved`, `Retained`, merging adjacent moving members into one
+`Moved` segment). `rename_rule_plan(ast, sm, from, to)` resolves `from`
+component by component through direct and inline-set members (not
+using-directives) and returns a `RenameRulePlan { root, new_name,
+edited_openings, segments }`, or a `RenameRuleRefusal`: `Identity`,
+`DepthChanges`, `SeveralComponents`, `NotANamespace(i)`, `AliasComponent(i)`,
+or `Ambiguous(i)`.
+
+###### Spellings proposed by the caller
+
+`respell_admissible_written(session, row, replaced, target, written, rooted)`
+checks replacing the first `replaced` named qualifier components of `row`
+with the caller's proposed components `written`, after `::` when `rooted`.
+It applies every check of `respell_admissible` (including declarator rows
+`Redecl`, `SpecTarget`, and friend `Elaborated`, and macro-landing
+certificates keyed by the proposed components) with `written` in the place of
+`target`'s full path: each component must be an identifier of the dialect
+that is not an active macro at the site, `written` must resolve to `target`
+by nested-name-specifier lookup at the site in the edited program (through
+aliases, inline namespace sets, and using-directives), the name must keep its
+found set and ownership, and mangled positions keep their written qualifier.
+An empty `written` or a non-identifier / keyword / alternative token refuses
+with `UnsupportedForm`. `projected_respell_target(session, row, replaced)`
+returns the target namespace that `respell_admissible_projected` uses for
+`row`. `NamespaceLookupAt::tail_path` returns the named namespaces from a
+target up to the translation unit or to the first unnamed namespace on the
+way, outermost first.
 
 ###### Guarded nested namespace imports (WP-5231)
 
