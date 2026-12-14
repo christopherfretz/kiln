@@ -90,7 +90,7 @@ impl Parser<'_, '_> {
             && let Some(id) = self.s.note_written_name(r, at, role, q, member)
         {
             recorded = Some((id, at.written.lo));
-            self.s.link_template_id_entry(tid, id);
+            self.s.link_template_id_expr_entry(tid, id, r);
             if tilde.is_valid() {
                 self.s.ast.written_refs.set_tilde(id, tilde);
                 self.s.note_written_dtor_type(r, id, at, q, tilde);

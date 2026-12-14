@@ -147,8 +147,10 @@ pub enum TemplateIdParseRefusal {
 /// template-id even when projected ordinary lookup is empty). It does **not**
 /// by itself certify that ordinary lookup or ADL still binds the call or
 /// selects the same declaration; binding and resolution must also be certified
-/// by [`super::respell_admissible_projected`], [`super::eval_projected_lookup`],
-/// and [`super::selection_coverage`].
+/// by [`crate::respell_admissible`] (including its as-written check with
+/// `replaced = 0`, `rooted = false`, and `target = NsRef::Real(tu)` for
+/// ordinary lookup and ADL on non-dependent calls and operators),
+/// [`crate::respell_admissible_projected`], or [`crate::requal_admissible`].
 ///
 /// # Errors
 /// Returns a closed [`TemplateIdParseRefusal`] whenever the template-id would
@@ -348,8 +350,10 @@ fn is_template_entity_kind(ast: &Ast, d: DeclId) -> bool {
 }
 
 /// Returns `true` when the file source immediately after `range` (skipping
-/// whitespace, comments, and line splices) starts with `<` other than `<<`,
-/// `<=`, `<:`, or `<%`. Fails closed (`true`) if `range` cannot be mapped to
+/// whitespace, comments, and line splices) starts with a `<` token: excludes
+/// `<<`, `<=`, `<%`, and digraph `<:` except under `[lex.pptoken]/3.2` where
+/// `<::` not followed by `:` or `>` lexes as `<` followed by `::` (for
+/// example `X<::Y>`). Fails closed (`true`) if `range` cannot be mapped to
 /// editable file bytes.
 fn source_immediately_followed_by_langle(session: &RequalSession<'_, '_>, range: Span) -> bool {
     let Some((file, _lo, hi)) = session.sm.editable_file_range(range) else {
@@ -388,7 +392,17 @@ fn source_immediately_followed_by_langle(session: &RequalSession<'_, '_>, range:
                 }
             }
             b'<' => {
-                return !matches!(tail.get(i + 1), Some(b'<' | b'=' | b':' | b'%'));
+                return match tail.get(i + 1) {
+                    Some(b'<' | b'=' | b'%') => false,
+                    // `[lex.pptoken]/3.2`: `<::` not followed by `:` or `>`
+                    // lexes as `<` followed by `::`; otherwise `<:` is the
+                    // `[` digraph.
+                    Some(b':') => {
+                        tail.get(i + 2) == Some(&b':')
+                            && !matches!(tail.get(i + 3), Some(b':' | b'>'))
+                    }
+                    _ => true,
+                };
             }
             _ => return false,
         }

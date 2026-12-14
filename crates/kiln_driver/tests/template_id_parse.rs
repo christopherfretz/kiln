@@ -1508,9 +1508,8 @@ fn parse_only_contract_non_dependent_tag_call_pinned() {
     // template-id (`RequiresCxx20AssumedTemplate`). In C++20+, `[temp.names]/3`
     // (P0846) parses `read<int>(Tag{})` as a template-id even though projected
     // ordinary lookup is empty and binding fails without ADL in `Tag`'s
-    // namespace; binding is certified separately by
-    // `respell_admissible_projected` / `eval_projected_lookup` /
-    // `selection_coverage`.
+    // namespace; binding is certified separately by `respell_admissible`,
+    // `respell_admissible_projected`, or `requal_admissible`.
     let dir = ScratchDir::new("parse-only-tag");
     let src = "\
 struct Tag {};
@@ -1631,6 +1630,227 @@ int probe(int a, int b) {
                     template_id_parse_admissible(&session, id, TemplateIdObserver::CXX20),
                     Err(R::NotTemplateId),
                     "compat={compat}: ordinary non-template ref not followed by `<` must return NotTemplateId"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "verifies overloaded found sets and direct/member routes across C++17 and C++20"
+)]
+fn overloaded_found_templates_and_direct_member_routes() {
+    let dir = ScratchDir::new("overloaded-routes");
+    let src = "\
+namespace legacy {
+template <typename T>
+int g(T) { return 1; }
+template <typename T, typename U>
+int g(T, U) { return 2; }
+int g(double) { return 3; }
+
+template <typename T>
+struct B { T x = {}; };
+
+struct M {
+  template <typename T>
+  static constexpr int v = sizeof(T);
+  template <typename T>
+  int h(T) const { return 10; }
+  template <typename T, typename U>
+  int h(T, U) const { return 20; }
+};
+// CUT
+int use_all(const M& m) {
+  int a = g<int>(1);
+  B<int> b;
+  int c = M::v<int>;
+  int d = m.h<int>(1);
+  return a + b.x + c + d;
+}
+}
+";
+    for compat in ["19", "22"] {
+        parse_with(&dir, compat, "-std=c++20", true, src, |fe| {
+            let g_id = ref_at(fe, src, "g<int>(1);", "");
+            let b_id = ref_at(fe, src, "B<int> b;", "");
+            let member_var_id = ref_at(fe, src, "M::v<int>;", "M::");
+            let member_fn_id = ref_at(fe, src, "m.h<int>(1);", "m.");
+
+            // `g<int>(1)` has two function templates (plus non-template `g(double)`):
+            // full deduplicated found_templates must contain both templates.
+            let g_rec = fe.ast.written_refs.template_id_recognition(g_id).unwrap();
+            assert_eq!(
+                fe.ast.written_refs.template_id_found_templates(g_rec).len(),
+                2,
+                "compat={compat}: g<int>(1) must record both function templates"
+            );
+            assert_eq!(
+                fe.ast.written_refs.template_id_route_state(g_rec),
+                RouteState::Complete,
+                "compat={compat}: g<int>(1) must have complete routes"
+            );
+            assert!(
+                !fe.ast.written_refs.template_id_routes(g_rec).is_empty(),
+                "compat={compat}: g<int>(1) routes must be non-empty"
+            );
+
+            // `B<int>`: direct ordinary route recorded without duplicate walk.
+            let b_rec = fe.ast.written_refs.template_id_recognition(b_id).unwrap();
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(b_rec).len(), 1);
+            assert_eq!(
+                fe.ast.written_refs.template_id_route_state(b_rec),
+                RouteState::Complete,
+                "compat={compat}: B<int> must have complete routes"
+            );
+            assert!(
+                fe.ast
+                    .written_refs
+                    .template_id_routes(b_rec)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })),
+                "compat={compat}: B<int> must carry Ordinary route"
+            );
+
+            // `M::v<int>`: class-member route recorded without duplicate walk.
+            let member_var_rec =
+                fe.ast.written_refs.template_id_recognition(member_var_id).unwrap();
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(member_var_rec).len(), 1);
+            assert_eq!(
+                fe.ast.written_refs.template_id_route_state(member_var_rec),
+                RouteState::Complete,
+                "compat={compat}: M::v<int> must have complete routes"
+            );
+            assert!(
+                fe.ast
+                    .written_refs
+                    .template_id_routes(member_var_rec)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::Member { .. })),
+                "compat={compat}: M::v<int> must carry Member route"
+            );
+
+            // `m.h<int>(1)`: both member function templates + member routes.
+            let member_fn_rec = fe.ast.written_refs.template_id_recognition(member_fn_id).unwrap();
+            assert_eq!(
+                fe.ast.written_refs.template_id_found_templates(member_fn_rec).len(),
+                2,
+                "compat={compat}: m.h<int>(1) must record both member function templates"
+            );
+            assert_eq!(
+                fe.ast.written_refs.template_id_route_state(member_fn_rec),
+                RouteState::Complete,
+                "compat={compat}: m.h<int>(1) must have complete routes"
+            );
+            assert!(
+                fe.ast
+                    .written_refs
+                    .template_id_routes(member_fn_rec)
+                    .iter()
+                    .any(|rt| matches!(rt.kind, RouteKind::Member { .. })),
+                "compat={compat}: m.h<int>(1) must carry Member route"
+            );
+
+            // Split: move `use_all` into `modern`, keeping `g`, `B`, `M` in `legacy`.
+            let session = cut_two_segments(
+                fe,
+                src,
+                "legacy",
+                "// CUT",
+                SplitSide::Retained,
+                SplitSide::Moved,
+                "modern",
+                &[],
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, g_id, TemplateIdObserver::CXX17),
+                Err(R::RequiresCxx20AssumedTemplate)
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, g_id, TemplateIdObserver::CXX20),
+                Ok(())
+            );
+            // `B<int>` and `M::v<int>` lose their template / class qualifier in both modes.
+            assert_eq!(
+                template_id_parse_admissible(&session, b_id, TemplateIdObserver::CXX17),
+                Err(R::NoTemplateFound)
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, b_id, TemplateIdObserver::CXX20),
+                Err(R::NoTemplateFound)
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, member_var_id, TemplateIdObserver::CXX17),
+                Err(R::NoTemplateFound)
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, member_var_id, TemplateIdObserver::CXX20),
+                Err(R::NoTemplateFound)
+            );
+            // `m.h<int>(1)` stays an unqualified member access on `M`: certifies in both modes.
+            assert_eq!(
+                template_id_parse_admissible(&session, member_fn_id, TemplateIdObserver::CXX17),
+                Ok(())
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, member_fn_id, TemplateIdObserver::CXX20),
+                Ok(())
+            );
+        });
+    }
+}
+
+#[test]
+fn lex_pptoken_less_colon_colon_vs_digraph() {
+    let dir = ScratchDir::new("lex-pptoken-digraph");
+    let src = "\
+int g = 0;
+struct Sub {
+  int operator[]() const { return 7; }
+};
+namespace legacy {
+// CUT
+int probe(int a, const int* arr, const Sub& sub) {
+  bool langle_colon_colon = a<::g;
+  int dig_elem = arr<:0:>;
+  int dig_triple_colon = arr<:::g:>;
+  int dig_empty_sub = sub<::>;
+  return int(langle_colon_colon) + dig_elem + dig_triple_colon + dig_empty_sub;
+}
+}
+";
+    for compat in ["19", "22"] {
+        parse_with(&dir, compat, "-std=c++23", true, src, |fe| {
+            let a_lt_global = ref_at(fe, src, "a<::g;", "");
+            let arr_dig = ref_at(fe, src, "arr<:0:>;", "");
+            let arr_triple = ref_at(fe, src, "arr<:::g:>;", "");
+            let sub_empty = ref_at(fe, src, "sub<::>;", "");
+
+            let session = cut_two_segments(
+                fe,
+                src,
+                "legacy",
+                "// CUT",
+                SplitSide::Retained,
+                SplitSide::Moved,
+                "modern",
+                &[],
+            );
+
+            // `[lex.pptoken]/3.2`: `<::g` lexes as `<` `::` `g` -> fails closed as `NoEvidence`.
+            assert_eq!(
+                template_id_parse_admissible(&session, a_lt_global, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence),
+                "compat={compat}: `a<::g` starts with `<` per [lex.pptoken]/3.2"
+            );
+            // Digraph `<:` (not `<::` or followed by `:` / `>`) is `[`, NOT `<` -> `NotTemplateId`.
+            for id in [arr_dig, arr_triple, sub_empty] {
+                assert_eq!(
+                    template_id_parse_admissible(&session, id, TemplateIdObserver::CXX20),
+                    Err(R::NotTemplateId),
+                    "compat={compat}: digraph `<:` / `<:::` / `<::>` must report NotTemplateId"
                 );
             }
         });
