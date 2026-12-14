@@ -282,7 +282,7 @@ use locs::{FileRec, LocTable, SlocRec};
 /// an operand expression lives in an uncarried body.
 /// Version 219 (WP-5084) carries lambda body evidence in `body_miss`.
 /// Older consumers require the lambda callers' `extent_miss` marks.
-pub(crate) const IMAGE_VERSION: u32 = 219;
+pub const IMAGE_VERSION: u32 = 219;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
