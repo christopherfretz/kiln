@@ -197,7 +197,7 @@ G(const char*) -> G<long>;
                 .iter()
                 .map(|(decl, _)| ast.decls.get(decl))
                 .filter(|decl| decl.name().kind() == kiln_ast::names::DeclNameKind::DeductionGuide)
-                .map(|decl| decl.kind())
+                .map(kiln_ast::decl::DeclNode::kind)
                 .collect();
             assert!(guides.contains(&DeclKind::CXXDeductionGuide), "{guides:?}");
             assert!(guides.contains(&DeclKind::FunctionTemplate), "{guides:?}");
