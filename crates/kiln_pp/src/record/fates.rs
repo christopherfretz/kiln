@@ -434,7 +434,7 @@ impl FateIndex {
         self.strs.get(i).filter(|x| x.0 == e && x.1 == tok).map(|x| x.2)
     }
 
-    fn def_at(&self, at: Loc) -> Option<u32> {
+    pub(super) fn def_at(&self, at: Loc) -> Option<u32> {
         let i = self.defs.partition_point(|&(lo, _, _)| lo <= at);
         let &(_, hi, d) = self.defs.get(i.checked_sub(1)?)?;
         (at < hi).then_some(d)

@@ -3,6 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, LinkageLang, NamespaceData};
+use kiln_ast::decl_order::tu_cmp;
+use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{NnsId, QualType, TemplateNameId};
 use kiln_ast::lookup::{LookupFlags, LookupKind, NsLookupResult};
@@ -18,10 +20,14 @@ use kiln_ast::written_refs::{
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Std, TokKind, is_identifier};
 use kiln_parse::keywords::{Keywords, alternative_token};
+use kiln_pp::Place;
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
+use super::landing::{
+    self, HeaderPlan, LandingReason, MacroMode, RenamedHeader, placement_certificate,
+};
 use super::member::{
     MemberDeclarator, ReturnName, UnchangedDeclarator, check_return_type, declarator_edit,
 };
@@ -29,17 +35,23 @@ use super::namespace_declarator::{NamespaceDeclarator, inspect_unqualified_c_lin
 use super::{
     FoundKey, MemberDeclaratorEdit, MemberDeclaratorForm, RequalReason, RequalSession, WrittenName,
     check_edit_site_with_boundary, check_namespace_token, check_original_namespace_found,
-    found_set, lex_written_name, lookup_kind, lookup_refusal, original_found_set,
-    positioned_found_set, written_builtin_conversion_type, written_name,
+    check_spelling, found_set, is_local_var_or_param, lex_written_name, lookup_kind,
+    lookup_refusal, original_found_set, positioned_found_set, written_builtin_conversion_type,
+    written_name,
 };
-use kiln_ast::exact_map::is_before_in_tu;
 
 /// Checks a qualified out-of-line namespace definition at its written site
 /// when selected openings of its outermost namespace change to `new_root`.
 /// Each selected ID identifies a lexical opening, including a component of
-/// a nested-namespace-definition. The caller replaces the outermost name
-/// token of that opening and writes the returned path with a leading `::`
-/// in the definition's declarator-id. Neither edit moves text.
+/// a nested-namespace-definition. Note that passing a nested opening
+/// selects its enclosing top-level opening and renames the outermost
+/// namespace, not the nested namespace itself; to rename a namespace below
+/// the top level, build a split session with
+/// [`RequalSession::with_nested_split_segments`] and query it with
+/// [`super::respell_admissible`], [`super::respell_admissible_projected`],
+/// or [`super::respell_admissible_written`]. The caller replaces the
+/// outermost name token of that opening and writes the returned path with a
+/// leading `::` in the definition's declarator-id. Neither edit moves text.
 ///
 /// This query checks the namespace and the complete declarator lookup set
 /// at the original position, including a prior owning declaration. It
@@ -73,7 +85,11 @@ pub fn respell_out_of_line_in_place(
 /// Certifies one form of a qualified namespace function or variable
 /// definition (or an unchanged unqualified C-language-linkage definition,
 /// `[dcl.link]/6-7`) when selected outermost namespace openings are renamed in
-/// place. Apply the opening name edits and replace the returned namespace
+/// place. Passing a nested opening selects its enclosing top-level opening and
+/// renames the outermost namespace, not the nested namespace itself; to rename
+/// a namespace below the top level, build a split session with
+/// [`RequalSession::with_nested_split_segments`] and query the session
+/// directly. Apply the opening name edits and replace the returned namespace
 /// span with the new path using the requested form (or keep the declarator
 /// verbatim when `declarator.unchanged` is `Some(...)`).
 ///
@@ -112,7 +128,12 @@ pub fn respell_namespace_declarator_in_place(
     )?;
     let replace_namespace = Span::new(definition.original.start, extent.name.lo);
     verify_retained_use_sites(session, &definition.selected)?;
-    Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
+    Ok(InPlaceMemberDeclaratorEdit {
+        declarator,
+        replace_namespace,
+        renamed_headers: definition.renamed_headers,
+        macro_argument_edits: Vec::new(),
+    })
 }
 
 fn try_unchanged_c_language_linkage_in_place(
@@ -140,7 +161,8 @@ fn try_unchanged_c_language_linkage_in_place(
     }
     let first_root = outer_opening(ast, openings[0])?;
     let old_root = ast.decls.get(first_root.decl).name().as_ident().ok_or(R::UnsupportedForm)?;
-    let selected = selected_openings(session, openings, old_root, new_root)?;
+    let SelectedOpenings { selected, renamed_headers, .. } =
+        selected_openings_inner(session, openings, old_root, new_root, false)?;
     let touches_selected = ast.redecls_of(info.entity).any(|r| {
         namespace_parent(ast, r, true).is_some_and(|lex| under_opening(ast, lex, &selected))
     });
@@ -168,7 +190,12 @@ fn try_unchanged_c_language_linkage_in_place(
         unchanged: Some(UnchangedDeclarator::CLanguageLinkage(info.record)),
     };
     let replace_namespace = Span::new(info.extent.name.lo, info.extent.name.lo);
-    Ok(Some(InPlaceMemberDeclaratorEdit { declarator, replace_namespace }))
+    Ok(Some(InPlaceMemberDeclaratorEdit {
+        declarator,
+        replace_namespace,
+        renamed_headers,
+        macro_argument_edits: Vec::new(),
+    }))
 }
 
 struct NamespaceDefinition<'a> {
@@ -176,6 +203,7 @@ struct NamespaceDefinition<'a> {
     original: WrittenName,
     path: Vec<Symbol>,
     selected: HashSet<DeclId>,
+    renamed_headers: Vec<RenamedHeader>,
 }
 
 impl<'a> NamespaceDefinition<'a> {
@@ -220,9 +248,10 @@ impl<'a> NamespaceDefinition<'a> {
         let first = path.first_mut().ok_or(R::NotNamespaceMember)?;
         let old_root = *first;
         *first = new_root;
-        let selected = selected_openings(session, openings, old_root, new_root)?;
+        let SelectedOpenings { selected, renamed_headers, .. } =
+            selected_openings_inner(session, openings, old_root, new_root, false)?;
         verify_owner_path(ast, declarator.owner, &selected)?;
-        Ok(Self { declarator, original, path, selected })
+        Ok(Self { declarator, original, path, selected, renamed_headers })
     }
 
     fn projection<'s, 'c>(
@@ -250,7 +279,7 @@ impl<'a> NamespaceDefinition<'a> {
         let (kind, _) = lookup_kind(ast, id, row, true)?;
         let scopes = check_edit_site_with_boundary(
             session,
-            id,
+            Some(declaration),
             row,
             &self.original,
             &self.path,
@@ -286,6 +315,19 @@ impl<'a> NamespaceDefinition<'a> {
     }
 }
 
+/// One macro-argument namespace qualifier respelling certified for a
+/// macro-delivered opening in [`respell_member_declarator_in_place`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MacroArgumentEdit {
+    /// File span of the original namespace prefix (including a written root
+    /// when present) in the macro invocation's argument text to replace.
+    pub replace: Span,
+    /// Whether the replacement path carries a leading `::`.
+    pub rooted: bool,
+    /// New namespace prefix components to write before the retained terminal.
+    pub namespace_prefix: Vec<Symbol>,
+}
+
 /// Source edits for one independently checked class or namespace member form.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InPlaceMemberDeclaratorEdit {
@@ -294,16 +336,31 @@ pub struct InPlaceMemberDeclaratorEdit {
     /// Replace this original namespace prefix, including a written root,
     /// with the new prefix. An empty span inserts it before the retained name.
     pub replace_namespace: Span,
+    /// Exact file edit site for each selected root opening whose header is
+    /// renamed (file text or Rule H macro site; deduplicate by `site` before
+    /// editing when openings share a macro).
+    pub renamed_headers: Vec<RenamedHeader>,
+    /// Macro-argument qualifier respellings certified for invocations of
+    /// selected macro-delivered openings, in deterministic source order.
+    pub macro_argument_edits: Vec<MacroArgumentEdit>,
 }
 
 /// Certifies a kept member definition when selected outermost namespace
 /// openings are renamed in place. The opening IDs and fresh root follow
-/// [`respell_out_of_line_in_place`]. Use a session with an empty counterfactual.
-/// The caller applies the opening name edits and checks other references in
-/// the signature and body separately.
+/// [`respell_out_of_line_in_place`]: passing a nested opening selects its
+/// enclosing top-level opening and renames the outermost namespace, not the
+/// nested namespace itself; for a split session or a rename below the top
+/// level, build a session with [`RequalSession::with_nested_split_segments`]
+/// and query the session directly. A macro-delivered root opening uses Rule H
+/// (`[cpp.replace]`, `[cpp.subst]`, `[cpp.rescan]`, `[namespace.def]`) and
+/// checks macro-argument respellings and macro-body references. Use a session
+/// with an empty counterfactual. The caller applies the opening name edits,
+/// macro-argument edits and declarator edit, and checks other references in the
+/// signature, body and other translation units separately.
 /// # Errors
-/// The exact opening partition, declarator binding or requested spelling
-/// cannot be certified at the original source position.
+/// The exact opening partition, macro header or argument certificate,
+/// declarator binding or requested spelling cannot be certified at the original
+/// source position.
 pub fn respell_member_declarator_in_place(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -354,7 +411,8 @@ pub fn respell_member_declarator_in_place(
         .ok_or(R::UnsupportedForm)?;
     let old_root = *path.first().ok_or(R::NotNamespaceMember)?;
     path[0] = new_root;
-    let selected = selected_openings(session, openings, old_root, new_root)?;
+    let SelectedOpenings { selected, renamed_headers, macro_roots } =
+        selected_openings_inner(session, openings, old_root, new_root, true)?;
     verify_owner_path(ast, owner.namespace, &selected)?;
     let projection = OpeningLookup {
         session,
@@ -378,7 +436,19 @@ pub fn respell_member_declarator_in_place(
     )?;
     let replace_namespace = Span::new(original.start, class_row.range.lo);
     verify_retained_use_sites(session, &selected)?;
-    Ok(InPlaceMemberDeclaratorEdit { declarator, replace_namespace })
+    let macro_argument_edits = if macro_roots.is_empty() {
+        Vec::new()
+    } else {
+        let old_root_primary =
+            ast.primary_context(renamed_headers.first().ok_or(R::UnsupportedForm)?.opening);
+        verify_macro_opening_contents(session, openings, &macro_roots, old_root_primary, new_root)?
+    };
+    Ok(InPlaceMemberDeclaratorEdit {
+        declarator,
+        replace_namespace,
+        renamed_headers,
+        macro_argument_edits,
+    })
 }
 
 pub(super) struct MemberOwner {
@@ -428,12 +498,19 @@ pub(super) fn owning_class(
     }
 }
 
-pub(super) fn selected_openings(
+struct SelectedOpenings {
+    selected: HashSet<DeclId>,
+    renamed_headers: Vec<RenamedHeader>,
+    macro_roots: HashSet<DeclId>,
+}
+
+fn selected_openings_inner(
     session: &RequalSession<'_, '_>,
     openings: &[DeclId],
     old_root: Symbol,
     new_root: Symbol,
-) -> Result<HashSet<DeclId>, RequalReason> {
+    allow_macro_headers: bool,
+) -> Result<SelectedOpenings, RequalReason> {
     use RequalReason as R;
 
     let ast = session.ast;
@@ -463,6 +540,7 @@ pub(super) fn selected_openings(
         return Err(R::QualifierUnstable);
     }
     let mut selected = HashSet::new();
+    let mut roots = Vec::new();
     for &opening in openings {
         let root = outer_opening(ast, opening)?;
         if ast.decls.get(root.decl).name() != DeclName::ident(old_root)
@@ -474,20 +552,247 @@ pub(super) fn selected_openings(
         {
             return Err(R::UnsupportedForm);
         }
-        let name = root.name.ok_or(R::UnsupportedForm)?;
-        let raw = lex_written_name(session, name, name.hi)?;
-        if !matches!(raw.as_slice(), [token] if token.kind == TokKind::Identifier(old_root) && token.span == name)
-        {
-            return Err(R::UnsupportedForm);
+        if selected.insert(root.decl) {
+            roots.push(root);
         }
-        match ast.macro_state_at(new_root, name.lo) {
-            Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(new_root)),
-            Some(MacroState::Undefined) => {}
-            None => return Err(R::NoEvidence),
-        }
-        selected.insert(root.decl);
     }
-    Ok(selected)
+    let headers =
+        allow_macro_headers.then(|| HeaderPlan::new(old_root, new_root, selected.iter().copied()));
+    let mut renamed_headers = Vec::with_capacity(roots.len());
+    let mut macro_roots = HashSet::new();
+    for root in roots {
+        let name = root.name.ok_or(R::UnsupportedForm)?;
+        let is_macro_name = name.lo.is_macro() || name.hi.is_macro();
+        let site = if is_macro_name && let Some(plan) = &headers {
+            plan.certify_name(session, name).map_err(|failure| failure.reason)?
+        } else {
+            let raw = lex_written_name(session, name, name.hi)?;
+            if !matches!(raw.as_slice(), [token] if token.kind == TokKind::Identifier(old_root) && token.span == name)
+            {
+                return Err(R::UnsupportedForm);
+            }
+            match ast.macro_state_at(new_root, name.lo) {
+                Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(new_root)),
+                Some(MacroState::Undefined) => name.lo,
+                None => return Err(R::NoEvidence),
+            }
+        };
+        renamed_headers.push(RenamedHeader { opening: root.decl, site });
+        if allow_macro_headers
+            && (is_macro_name
+                || root.namespace_kw.is_macro()
+                || root.lbrace.is_macro()
+                || root.rbrace.is_some_and(Loc::is_macro))
+        {
+            macro_roots.insert(root.decl);
+        }
+    }
+    Ok(SelectedOpenings { selected, renamed_headers, macro_roots })
+}
+
+fn verify_macro_opening_contents(
+    session: &RequalSession<'_, '_>,
+    openings: &[DeclId],
+    macro_roots: &HashSet<DeclId>,
+    old_root_primary: DeclId,
+    new_root: Symbol,
+) -> Result<Vec<MacroArgumentEdit>, RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let sm = session.sm;
+    let refs = &ast.written_refs;
+    let split =
+        RequalSession::with_retained_openings(ast, sm, session.pp, openings, new_root, &[])?;
+
+    let mut nns_consumed = HashSet::new();
+    for (_, row) in refs.iter() {
+        if let QualLink::Entry(q) = row.qualifier.link() {
+            nns_consumed.insert(q);
+        }
+    }
+
+    let mut arg_edits: HashMap<Span, MacroArgumentEdit> = HashMap::new();
+    for (id, row) in refs.iter() {
+        if row.flags & REF_BUILTIN != 0
+            || refs.is_dtor_companion(id)
+            || (row.role == RefRole::Nns && nns_consumed.contains(&id))
+            || !enclosing_in_openings(ast, row.enclosing, macro_roots)
+        {
+            continue;
+        }
+        let (qual_rows, orig_rooted) = written_qual_chain(ast, id)?;
+        let has_macro_tok = !row.range.lo.is_file()
+            || !row.range.hi.is_file()
+            || qual_rows.iter().any(|&q| {
+                let qr = refs.get(q);
+                !qr.range.lo.is_file() || !qr.range.hi.is_file()
+            });
+        if !has_macro_tok {
+            continue;
+        }
+        if qual_rows.is_empty() && !orig_rooted && skip_unqualified_macro_row(ast, id, row) {
+            continue;
+        }
+        if let Some(edit) =
+            try_macro_arg_respell(&split, id, &qual_rows, orig_rooted, old_root_primary)?
+        {
+            match arg_edits.get(&edit.replace) {
+                Some(prev) if prev != &edit => {
+                    return Err(R::Landing(LandingReason::LandingDiffers));
+                }
+                Some(_) => {}
+                None => {
+                    arg_edits.insert(edit.replace, edit);
+                }
+            }
+            continue;
+        }
+        verify_macro_body_ref_as_written(&split, id, row)?;
+    }
+
+    let mut edits: Vec<MacroArgumentEdit> = arg_edits.into_values().collect();
+    edits.sort_by(|a, b| tu_cmp(sm, a.replace.lo, b.replace.lo));
+    Ok(edits)
+}
+
+fn enclosing_in_openings(ast: &Ast, mut cur: Option<DeclId>, roots: &HashSet<DeclId>) -> bool {
+    while let Some(d) = cur {
+        match ast.decls.get(d).kind() {
+            DeclKind::Namespace => return under_opening(ast, d, roots),
+            DeclKind::TranslationUnit => return false,
+            _ => cur = ast.decls.lexical_ctx(d),
+        }
+    }
+    false
+}
+
+fn written_qual_chain(
+    ast: &Ast,
+    id: WrittenRefId,
+) -> Result<(Vec<WrittenRefId>, bool), RequalReason> {
+    let refs = &ast.written_refs;
+    let mut qual_rows = Vec::new();
+    let mut cur = id;
+    let rooted = loop {
+        match refs.get(cur).qualifier.link() {
+            QualLink::None | QualLink::Specifier => break false,
+            QualLink::Global => break true,
+            QualLink::Entry(q) if q.index() < cur.index() && qual_rows.len() < 256 => {
+                qual_rows.push(q);
+                cur = q;
+            }
+            QualLink::Entry(_) => return Err(RequalReason::NoEvidence),
+        }
+    };
+    qual_rows.reverse();
+    Ok((qual_rows, rooted))
+}
+
+fn skip_unqualified_macro_row(ast: &Ast, id: WrittenRefId, row: &WrittenRef) -> bool {
+    if row.flags & REF_MEMBER != 0 || matches!(row.how, RefLookup::Member | RefLookup::Injected) {
+        return true;
+    }
+    if matches!(row.role, RefRole::Redecl | RefRole::Elaborated)
+        && ast.written_refs.declared(id).is_some_and(|d| d == ast.first(d))
+    {
+        return true;
+    }
+    row.entity.is_some_and(|e| {
+        is_local_var_or_param(ast, e)
+            || matches!(
+                ast.decls.get(ast.strip_shadow(e)).kind(),
+                DeclKind::TemplateTypeParm
+                    | DeclKind::NonTypeTemplateParm
+                    | DeclKind::TemplateTemplateParm
+            )
+    })
+}
+
+fn try_macro_arg_respell(
+    split: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    qual_rows: &[WrittenRefId],
+    orig_rooted: bool,
+    old_root_primary: DeclId,
+) -> Result<Option<MacroArgumentEdit>, RequalReason> {
+    use RequalReason as R;
+    let ast = split.ast;
+    let sm = split.sm;
+    let refs = &ast.written_refs;
+    let ns_prefix_len = qual_rows
+        .iter()
+        .take_while(|&&q| {
+            refs.get(q).entity.is_some_and(|e| {
+                matches!(
+                    ast.decls.get(ast.strip_shadow(e)).kind(),
+                    DeclKind::Namespace | DeclKind::NamespaceAlias
+                )
+            })
+        })
+        .count();
+    if ns_prefix_len == 0 {
+        return Ok(None);
+    }
+    let first_is_old_root = refs.get(qual_rows[0]).entity.is_some_and(|e| {
+        let stripped = ast.strip_shadow(e);
+        ast.decls.get(stripped).kind() == DeclKind::Namespace
+            && ast.primary_context(stripped) == old_root_primary
+    });
+    if !first_is_old_root {
+        return Ok(None);
+    }
+    let kept_row = qual_rows.get(ns_prefix_len).copied().unwrap_or(id);
+    let target = split.projected_ref_owner(kept_row)?;
+    if !matches!(target, NsRef::New(_)) {
+        return Ok(None);
+    }
+    let replaced = u8::try_from(ns_prefix_len).map_err(|_| R::UnsupportedForm)?;
+    let edit = landing::edit_extent(split, id, replaced).ok_or(R::UnsupportedForm)?;
+    if edit.span.lo.is_file() || refs.get(id).range.lo.is_file() || refs.get(id).range.hi.is_file()
+    {
+        return Err(R::InsideMacroInvocation);
+    }
+    let site = split.pp.written_range(sm, edit.span).map_err(landing::written_refusal)?;
+    if !matches!(site.place, Place::Arg { .. }) {
+        // Written inside the `#define` body rather than an invocation argument;
+        // leave to the body as-written check (which refuses `QualifierUnstable`).
+        return Ok(None);
+    }
+    let cert = placement_certificate(split, id, replaced, target, orig_rooted)?;
+    cert.admissible()?;
+    let namespace_prefix =
+        split.edited_lookup()?.path(target).map_err(lookup_refusal)?.ok_or(R::UnsupportedForm)?;
+    let replace_lo = sm.spelling_loc(edit.span.lo);
+    let replace_hi = sm.spelling_loc(refs.get(kept_row).range.lo);
+    if !replace_lo.is_file()
+        || !replace_hi.is_file()
+        || sm.same_entry_distance(replace_lo, replace_hi).is_none()
+    {
+        return Err(R::NoEvidence);
+    }
+    Ok(Some(MacroArgumentEdit {
+        replace: Span::new(replace_lo, replace_hi),
+        rooted: orig_rooted,
+        namespace_prefix,
+    }))
+}
+
+fn verify_macro_body_ref_as_written(
+    split: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+    row: &WrittenRef,
+) -> Result<(), RequalReason> {
+    let _mode = MacroMode::enter(split);
+    match check_spelling(split, id, 0, NsRef::Real(split.ast.tu), false, true, None) {
+        Ok(_) => Ok(()),
+        // Pure local, member, or injected names have no namespace lookup to shift.
+        Err(RequalReason::NotNamespaceMember | RequalReason::InjectedClassName)
+            if row.qualifier.link() == QualLink::None =>
+        {
+            Ok(())
+        }
+        Err(reason) => Err(reason),
+    }
 }
 
 /// Unwraps enclosing `extern "C++"` linkage specifications (`[dcl.link]/4`).
@@ -668,14 +973,7 @@ impl OpeningLookup<'_, '_, '_> {
         let rooted = form != MemberDeclaratorForm::Unrooted;
         check_namespace_token(ast, original, true)?;
         let scopes = check_edit_site_with_boundary(
-            session,
-            member.class,
-            row,
-            original,
-            path,
-            path,
-            rooted,
-            !rooted,
+            session, None, row, original, path, path, rooted, !rooted,
         )?;
         let lookup = session.original_lookup()?;
         let kind = LookupKind::Nested;

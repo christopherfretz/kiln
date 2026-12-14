@@ -519,8 +519,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
+        Self::with_rooted_split_segments(ast, sm, None, segments, new_root, directives)
+    }
+
+    /// [`Self::with_split_segments`] for a renamed namespace `root` at any
+    /// depth: the destination root is a new member, named `new_root`, of the
+    /// namespace that encloses `root`. `None` takes the outermost namespace
+    /// of the segments' openings.
+    ///
+    /// # Errors
+    /// The segment partition, root namespace, or a directive's namespace
+    /// binding is uncertain.
+    pub fn with_rooted_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        root: Option<DeclId>,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
-        lookup.split = Some(Box::new(OpeningSplit::with_segments(ast, sm, segments, new_root)?));
+        lookup.split =
+            Some(Box::new(OpeningSplit::with_segments(ast, sm, root, segments, new_root)?));
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }
@@ -541,7 +561,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
         lookup.view.check_decl(pair.retained_directive)?;
-        let mut split = OpeningSplit::with_segments(ast, sm, segments, new_root)?;
+        let mut split = OpeningSplit::with_segments(ast, sm, None, segments, new_root)?;
         split.set_pair(ast, sm, pair)?;
         lookup.split = Some(Box::new(split));
         if let Some(guard) = pair.guard {
@@ -1117,6 +1137,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         names.reverse();
         Ok(Some(names))
+    }
+
+    /// Spells the named namespaces from `target` up to the translation unit or
+    /// to the first unnamed namespace on the way, outermost first: the
+    /// components a relative spelling of `target` can take its trailing part
+    /// from.
+    ///
+    /// # Errors
+    /// `target` is not a namespace in this view.
+    pub fn tail_path(&self, target: NsRef) -> Result<Vec<Symbol>, NsViewError> {
+        let mut ns = self.namespace(target)?;
+        let ast = self.view.ast;
+        let mut names = Vec::new();
+        while ns != NsRef::Real(ast.tu) {
+            let (Some(name), Some(parent)) = (self.namespace_name(ns), self.parent(ns)) else {
+                break;
+            };
+            names.push(name);
+            ns = parent;
+        }
+        names.reverse();
+        Ok(names)
     }
 
     fn namespace_name(&self, ns: NsRef) -> Option<Symbol> {
