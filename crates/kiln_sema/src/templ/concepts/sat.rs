@@ -11,7 +11,9 @@
 use kiln_ast::expr::{BinaryOp, ExprKind};
 use kiln_ast::ids::{ArgListId, RawId};
 use kiln_ast::types::{ArgView, BuiltinType, TemplateArg, TypeFlags};
-use kiln_ast::written_refs::{RootSlot, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome};
+use kiln_ast::written_refs::{
+    KeySpelling, RootSlot, SpellingRest, SubstDelegation, SubstKind, SubstOutcome as KeyOutcome,
+};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_oven::{EvalContext, EvalKind};
@@ -268,7 +270,8 @@ impl Sema<'_, '_> {
         }
         let outer = outer.clone();
         let shown = outer.levels.last().map_or(ArgListId::EMPTY, |l| l.args);
-        Some(self.check_constraints(f, &[r], &outer, shown, loc))
+        let sp = Self::sat_spelling_of(shown, 0, false, SpellingRest::Specialization);
+        Some(self.with_sat_spelling(sp, |s| s.check_constraints(f, &[r], &outer, shown, loc)))
     }
 
     /// A reference to non-template function `f` outside overload
@@ -297,6 +300,31 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// Whether the associated constraints of function template `tmpl`
+    /// hold for its own level's arguments `args`, the outer levels being
+    /// its context's ([temp.names]/9, [over.over]/5: a template-id naming
+    /// a function template specialization without a call). Nothing is
+    /// diagnosed but a hard error in the check, after which it is `None`.
+    pub(crate) fn function_template_args_satisfied(
+        &mut self,
+        tmpl: DeclId,
+        args: ArgListId,
+        loc: Loc,
+    ) -> Option<bool> {
+        let constraints = self.associated_constraints(tmpl);
+        if constraints.is_empty() {
+            return Some(true);
+        }
+        let depth = self.template_param_depth(tmpl);
+        let a: Vec<TemplateArg> = self.ast.types.args(args).to_vec();
+        let levels = self.prior_levels(tmpl, depth, &a);
+        let sat = self.check_constraints(tmpl, &constraints, &levels, args, loc);
+        if self.sat_ok(sat) {
+            return Some(true);
+        }
+        (!self.sat_hard_error_diagnosed(sat)).then_some(false)
+    }
+
     /// [temp.names]/9 (clang's `EnsureTemplateArgumentListConstraints`):
     /// a template-id naming a class, variable or alias template
     /// specialization requires its associated constraints satisfied.
@@ -316,7 +344,13 @@ impl Sema<'_, '_> {
         let depth = self.template_param_depth(tmpl);
         let a: Vec<TemplateArg> = self.ast.types.args(args).to_vec();
         let levels = self.prior_levels(tmpl, depth, &a);
-        let sat = self.check_constraints(tmpl, &constraints, &levels, args, loc);
+        let first = self.ast.first(tmpl);
+        let sp =
+            self.templ.conv_done.filter(|c| c.template == first && c.args == args).and_then(|c| {
+                Self::sat_spelling_of(args, c.written, c.formed, SpellingRest::Default)
+            });
+        let sat = self
+            .with_sat_spelling(sp, |s| s.check_constraints(tmpl, &constraints, &levels, args, loc));
         if self.sat_ok(sat) {
             return Ok(());
         }
@@ -433,6 +467,9 @@ impl Sema<'_, '_> {
         loc: Loc,
         unit: Option<(DeclId, ArgListId)>,
     ) -> Satisfaction {
+        // The caller's spelling of `shown` (spec/ast.md §18.14.13), for
+        // this check's key only: nested checks set their own.
+        let spelling = self.templ.sat_spelling.take();
         let kind = if self.ast.decls.get(entity).kind() == kiln_ast::decl::DeclKind::Concept {
             FrameKind::ConceptCheck
         } else {
@@ -472,6 +509,10 @@ impl Sema<'_, '_> {
                     })
                     .flatten()
             });
+            if let (Some(id), Some(sp)) = (key, spelling) {
+                let written = usize::from(sp.written);
+                s.key_scope_set_spelling(id, sp.args, written, sp.formed, sp.rest);
+            }
             let errors = s.errors_so_far();
             let mut roots = key.filter(|&id| s.key_scope_records(id)).map(|_| Vec::new());
             let mut records = Vec::new();
@@ -492,7 +533,8 @@ impl Sema<'_, '_> {
                     s.key_scope_set_root(id, &roots);
                 }
                 let outcome = if ok { KeyOutcome::Substituted } else { KeyOutcome::Unsatisfied };
-                let _ = s.key_scope_close_as(id, completed, outcome);
+                let committed = s.key_scope_close_as(id, completed, outcome);
+                s.remember_selection_satisfaction(committed, entity, levels, shown, loc);
             }
             if completed {
                 s.note_completed_written_substitution(identity);
@@ -509,6 +551,62 @@ impl Sema<'_, '_> {
             records.clear();
         }
         Satisfaction { ok, records }
+    }
+
+    /// Rechecks the reached copy of a single constraint part in the
+    /// verifier's private semantic state. Keep the constraint evaluator's
+    /// normal short-circuiting and access context.
+    pub(crate) fn sweep_selection_constraint(
+        &mut self,
+        entity: DeclId,
+        pattern: DeclId,
+        expr: ExprId,
+        levels: &MultiLevelArgs,
+        shown: ArgListId,
+        at: Loc,
+    ) -> bool {
+        self.inst.concepts.atom_cache.clear();
+        let saved = self.inst.concepts.member_constraints.insert(entity, (pattern, levels.clone()));
+        let ok = self.satisfy(entity, &[expr], levels, shown, at, None).ok;
+        if let Some(saved) = saved {
+            self.inst.concepts.member_constraints.insert(entity, saved);
+        } else {
+            self.inst.concepts.member_constraints.remove(&entity);
+        }
+        ok
+    }
+
+    /// A satisfaction check's spelling of its arguments `args`
+    /// (§18.14.13): `written` leading positions written (or `formed`),
+    /// the rest from `rest`. Nothing for no arguments.
+    pub(crate) fn sat_spelling_of(
+        args: ArgListId,
+        written: usize,
+        formed: bool,
+        rest: SpellingRest,
+    ) -> Option<KeySpelling> {
+        (args != ArgListId::EMPTY).then(|| KeySpelling {
+            args,
+            written: u16::try_from(written).unwrap_or(u16::MAX),
+            rest,
+            formed,
+            root: None,
+            run_start: 0,
+            order_dependent: false,
+        })
+    }
+
+    /// Runs `f` (one satisfaction check) with `sp` the spelling of the
+    /// arguments its key opens with (§18.14.13).
+    pub(crate) fn with_sat_spelling<T>(
+        &mut self,
+        sp: Option<KeySpelling>,
+        f: impl FnOnce(&mut Self) -> T,
+    ) -> T {
+        let saved = std::mem::replace(&mut self.templ.sat_spelling, sp);
+        let r = f(self);
+        self.templ.sat_spelling = saved;
+        r
     }
 
     fn satisfaction_key(
@@ -748,7 +846,11 @@ impl Sema<'_, '_> {
             if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
                 self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
             }
-            self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
+            if self.inst.concepts.atom_cache.insert(k, (ok, mine.clone())).is_none() {
+                // A fill in a quiet window keeps no written facts for a
+                // later hit to copy (spec/ast.md §18.19).
+                self.ast.written_refs.note_quiet_fill();
+            }
         }
         recs.extend(mine);
         ok
@@ -1135,7 +1237,14 @@ impl Sema<'_, '_> {
         let mut unkeyed_nttp_type = false;
         // Each group's written names follow the previous group's (§5.8).
         let mut after = at;
-        for (i, &p) in params.iter().enumerate() {
+        // The `NttpType` keys the conversion opens spell their prior
+        // arguments as the concept-id's, formed by the substitution, up to
+        // a default (spec/ast.md §18.14.13).
+        let saved_conv = self.enter_conv_spelling(c, true);
+        // Why the loop stopped early: `None` (keep the whole-atom answer)
+        // or `Some(false)`.
+        let mut stop: Option<Option<bool>> = None;
+        'conv: for (i, &p) in params.iter().enumerate() {
             let group: &[TemplateArg] = if i < fixed {
                 written.get(i).map_or(&[], std::slice::from_ref)
             } else {
@@ -1145,7 +1254,11 @@ impl Sema<'_, '_> {
                 // A default argument ([temp.arg.general]/9) is substituted
                 // with the concept's arguments before it; one naming a
                 // failed parameter fails too.
-                let def = self.template_default(p)?;
+                self.note_conv_default(i);
+                let Some(def) = self.template_default(p) else {
+                    stop = Some(None);
+                    break 'conv;
+                };
                 if self.used_template_params_in_arg(def, depth).is_none_or(|u| u & mask != 0) {
                     mask |= 1 << i;
                     args.push(TemplateArg::NULL);
@@ -1212,8 +1325,15 @@ impl Sema<'_, '_> {
                     mask |= 1 << i;
                     args.push(TemplateArg::NULL);
                 }
-                None => return Some(false),
+                None => {
+                    stop = Some(Some(false));
+                    break 'conv;
+                }
             }
+        }
+        self.templ.conv_spelling = saved_conv;
+        if let Some(r) = stop {
+            return r;
         }
         if mask == 0 {
             return None;
@@ -1221,7 +1341,10 @@ impl Sema<'_, '_> {
         if unkeyed_nttp_type {
             self.note_key_scope_miss();
         }
-        let s = self.satisfy_partial_mapping(c, ce, &args, mask, at, root);
+        // The positions written in the concept-id: each fixed one with an
+        // argument, and the pack's group (spec/ast.md §18.14.13).
+        let written_n = if written.len() >= fixed { params.len() } else { written.len() };
+        let s = self.satisfy_partial_mapping(c, ce, &args, (mask, written_n), at, root);
         if s.ok {
             return Some(true);
         }
@@ -1244,7 +1367,7 @@ impl Sema<'_, '_> {
         concept: DeclId,
         constraint: ExprId,
         args: &[TemplateArg],
-        mask: u64,
+        (mask, written): (u64, usize),
         at: Loc,
         root: Option<&mut RootSlot>,
     ) -> Satisfaction {
@@ -1259,7 +1382,11 @@ impl Sema<'_, '_> {
             self.note_key_scope_miss();
         }
         self.inst.concepts.poisoned.push((concept, mask));
-        let sat = self.satisfy(concept, &[constraint], &levels, shown, at, None);
+        // The mapped concept-id's arguments, formed by substituting the
+        // ones the normalized constraint wrote; a failed slot has none.
+        let sp = Self::sat_spelling_of(shown, written, true, SpellingRest::Default);
+        let sat = self
+            .with_sat_spelling(sp, |s| s.satisfy(concept, &[constraint], &levels, shown, at, None));
         self.inst.concepts.poisoned.pop();
         if let Some(root) = root {
             // The concept-id did not rebuild as an expression. The
@@ -1327,13 +1454,17 @@ impl Sema<'_, '_> {
                 let xs = s.ast.types.args(l).to_vec();
                 let mut out = Vec::with_capacity(xs.len());
                 for x in xs {
-                    let res = s.check_template_arg(c, depth, p, x, at, prior).ok();
+                    let res = s
+                        .check_template_arg(c, depth, p, x, at, prior)
+                        .ok()
+                        .map(|checked| checked.arg);
                     s.discard_resolved_nttp_exprs(&[x]);
                     out.push(res?);
                 }
                 Some(TemplateArg::pack(s.ast.types.arg_list(&out)))
             } else {
-                let res = s.check_template_arg(c, depth, p, a, at, prior).ok();
+                let res =
+                    s.check_template_arg(c, depth, p, a, at, prior).ok().map(|checked| checked.arg);
                 s.discard_resolved_nttp_exprs(&[a]);
                 res
             }
@@ -1831,12 +1962,16 @@ impl Sema<'_, '_> {
         loc: Loc,
     ) -> ExprId {
         let Some(args) = args else { return e };
+        let first = self.ast.first(c);
+        let conv = self.templ.conv_done.filter(|x| x.template == first && x.args == args);
         // Satisfaction depends on the canonical arguments only: sugar
         // naming a function template's block-scope constants
         // (instantiation-dependent, not dependent) is dropped, so the
         // atoms see concrete arguments ([temp.constr.atomic]/3).
         let args = self.settle_inst_sugar(args);
-        let sat = self.check_concept(c, args, loc);
+        let sp = conv
+            .and_then(|x| Self::sat_spelling_of(args, x.written, x.formed, SpellingRest::Default));
+        let sat = self.with_sat_spelling(sp, |s| s.check_concept(c, args, loc));
         let ok = self.sat_ok(sat);
         let _ = self.ast.exprs.set_satisfied(e, ok);
         self.inst.concepts.expr_sat.insert(e, sat);

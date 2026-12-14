@@ -4456,6 +4456,210 @@ fn assert_root_resolved(ast: &kiln_ast::Ast, slot: kiln_ast::written_refs::RootS
     }
 }
 
+/// WP-5119 ([temp.deduct.general]/8, [over.match.copy]/1): a scoped
+/// enumeration no converting constructor accepts, passed by value to a
+/// class parameter in a partial's written argument, fails the match in
+/// the immediate context. The failed key has the conversion as its reason,
+/// a `Failed` slot for that argument and the rest not reached; no root of
+/// either match holds a recovery node; the next printer matches. The same
+/// for a deleted and an inaccessible converting constructor, at clang 19
+/// and 22.
+#[test]
+fn partial_match_scoped_enum_converting_ctor_fails_cleanly() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::{ArgView, TypeView};
+    use kiln_ast::written_refs::{
+        RootTag::{Args, Failed, NotReached},
+        SubstKind, SubstOutcome,
+    };
+    use kiln_diag::DiagId;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/failed-partial-converting-ctor.cpp");
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(src, clang_compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let partial = ast.first(decl_at(ast, sm, (20, 8)));
+            let [p2, p1, p3, p4] = [24, 26, 32, 37].map(|line| decl_at(ast, sm, (line, 8)));
+            // The `F` matches, by printer (the third argument).
+            let keys: Vec<_> = refs
+                .subst_keys()
+                .filter(|(_, k)| k.kind == SubstKind::PartialMatch && k.template == partial)
+                .map(|(id, k)| {
+                    let printer = match ast.types.args(k.args)[2].view() {
+                        ArgView::Type(q) => match ast.types.view(q.ty()) {
+                            TypeView::Record(d) => d,
+                            v => panic!("a class: {v:?}"),
+                        },
+                        v => panic!("a type: {v:?}"),
+                    };
+                    (id, k, printer)
+                })
+                .collect();
+            assert_eq!(keys.len(), 4, "P1, P3, P4 and P2 at compat {clang_compat}");
+            for &(id, k, printer) in &keys {
+                let root = refs.subst_root(id);
+                let tags: Vec<_> = root.iter().map(|s| s.tag).collect();
+                if printer == p2 {
+                    assert_eq!(k.outcome, SubstOutcome::Substituted, "compat {clang_compat}");
+                    assert_eq!(tags, [Args; 4], "compat {clang_compat}");
+                    for &slot in root {
+                        assert_root_resolved(ast, slot);
+                        for e in root_exprs(ast, slot) {
+                            assert_ne!(ast.exprs.get(e).kind(), ExprKind::RecoveryExpr);
+                        }
+                    }
+                    continue;
+                }
+                let want = if printer == p1 {
+                    DiagId::sema_no_viable_conversion
+                } else if printer == p3 {
+                    DiagId::sema_conv_deleted_ctor
+                } else {
+                    assert_eq!(printer, p4);
+                    DiagId::sema_access_ctor
+                };
+                assert_eq!(k.outcome, SubstOutcome::Failed, "compat {clang_compat}");
+                assert_eq!(tags, [Args, Failed, NotReached, NotReached], "compat {clang_compat}");
+                let fail = refs.subst_fail(id).expect("a failure point");
+                assert_eq!(fail.reason.diag(), Some(want), "compat {clang_compat}");
+            }
+        });
+    }
+}
+
+/// WP-5119 ([temp.deduct.general]/8, [dcl.init.aggr]/4.2): a partial's
+/// written argument that copy-initializes an array element from a braced
+/// list fails the match in the immediate context when the element's
+/// initialization fails: a scoped enumeration no converting constructor
+/// accepts, from a nested list (`B1`, `Arr<Ti>{{declval<T>()}}`) or a
+/// brace-elided array member (libstdc++'s `<variant>` `_Build_FUN` shape,
+/// `Build`), and the twins (an unscoped enumeration, an explicit or a
+/// deleted constructor, an aggregate element, a non-array list `B3`). The
+/// failed key has the element's failure as its reason, a `Failed` slot for
+/// that argument and the rest not reached; no root of any match holds a
+/// recovery node; the matches clang takes still substitute. The same when
+/// `B1` is first matched while another braced list is checked (`N1`-`N12`:
+/// an array element or aggregate member, two deep, an `initializer_list`
+/// element, an NSDMI, a default argument or default template argument, a
+/// lambda in a list, warm, at the end of the translation unit): that list
+/// has its own error state. `B1<N13, Q>` matches over the failed inner
+/// list. A scalar element (`int` from a scoped enumeration) fails too. At
+/// clang 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn partial_match_braced_element_converting_ctor_fails_cleanly() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    use kiln_ast::written_refs::{
+        RootTag::{Args, Failed, NotReached},
+        SubstKind, SubstOutcome,
+    };
+    use kiln_diag::DiagId;
+
+    let src =
+        include_str!("../../../tests/conformance/written_refs/failed-partial-braced-element.cpp");
+    // The failed matches with their reason; every other match substitutes.
+    // `N1`-`N13` (the nested shapes) fail as `B1<X, SV, void>` does.
+    let nested = (1..=13).map(|n| (format!("B1<N{n}, SV, void>"), DiagId::sema_ovl_no_viable_ctor));
+    let failed: Vec<(String, DiagId)> = [
+        ("B1<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<U, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<int, SE, void>", DiagId::sema_ctor_explicit_copy_list),
+        ("B1<int, SD, void>", DiagId::sema_call_deleted_ctor),
+        ("B1<X, SI, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B1<X, Agg, void>", DiagId::sema_no_viable_conversion),
+        ("Build<N, X &&, SV, void>", DiagId::sema_no_viable_conversion),
+        ("Build<N, int &&, SD, void>", DiagId::sema_conv_deleted_ctor),
+        ("Build<N, int &&, SE, void>", DiagId::sema_no_viable_conversion),
+        ("B3<X, SV, void>", DiagId::sema_ovl_no_viable_ctor),
+        ("B3<int, SD, void>", DiagId::sema_call_deleted_ctor),
+        ("B3<X, Agg, void>", DiagId::sema_no_viable_conversion),
+        ("B1<X, int, void>", DiagId::sema_init_conversion_failed),
+        ("B3<X, int, void>", DiagId::sema_init_conversion_failed),
+    ]
+    .map(|(l, d)| (l.to_owned(), d))
+    .into_iter()
+    .chain(nested)
+    .collect();
+    let substituted = [
+        "B1<U, SI, void>",
+        "B1<const char *, Agg, void>",
+        "Build<N, const char *&&, SV, void>",
+        "B3<int, SE, void>",
+        "B1<N13, Q, void>",
+        "B1<int, int, void>",
+        "B3<int, int, void>",
+    ];
+    for clang_compat in [19, 22] {
+        with_keys_in_compat(src, clang_compat, |ast, sm| {
+            let refs = &ast.written_refs;
+            let partials = [(30, 8), (45, 8), (55, 8)].map(|at| ast.first(decl_at(ast, sm, at)));
+            let mut seen = Vec::new();
+            for (id, k) in refs.subst_keys() {
+                if k.kind != SubstKind::PartialMatch || !partials.contains(&k.template) {
+                    continue;
+                }
+                let name = ast.decls.get(k.template).name().as_ident().expect("a name");
+                let args: Vec<String> = ast
+                    .types
+                    .args(k.args)
+                    .iter()
+                    .map(|a| match a.view() {
+                        ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+                        // `Build`'s index, always 0 here.
+                        ArgView::Value { .. } => "N".to_owned(),
+                        v => panic!("a type or a value: {v:?}"),
+                    })
+                    .collect();
+                let label = format!("{}<{}>", ast.symbols().as_str(name), args.join(", "));
+                let root = refs.subst_root(id);
+                let tags: Vec<_> = root.iter().map(|s| s.tag).collect();
+                for &slot in root.iter().filter(|s| s.tag == Args) {
+                    for e in root_exprs(ast, slot) {
+                        assert_ne!(
+                            ast.exprs.get(e).kind(),
+                            ExprKind::RecoveryExpr,
+                            "{label} at compat {clang_compat}"
+                        );
+                    }
+                }
+                // The written `void_t<...>` is the last written argument;
+                // `Build`'s non-type parameter adds a type slot after it.
+                let written = args.len();
+                if let Some(&(_, want)) = failed.iter().find(|(l, _)| *l == label) {
+                    assert_eq!(k.outcome, SubstOutcome::Failed, "{label} at compat {clang_compat}");
+                    let mut want_tags = vec![Args; written - 1];
+                    want_tags.push(Failed);
+                    want_tags.resize(tags.len(), NotReached);
+                    assert_eq!(tags, want_tags, "{label} at compat {clang_compat}");
+                    let fail = refs.subst_fail(id).expect("a failure point");
+                    assert_eq!(fail.reason.diag(), Some(want), "{label} at compat {clang_compat}");
+                } else {
+                    assert!(
+                        substituted.contains(&label.as_str()),
+                        "{label} at compat {clang_compat}"
+                    );
+                    assert_eq!(k.outcome, SubstOutcome::Substituted, "{label}");
+                    assert!(tags[..written].iter().all(|&t| t == Args), "{label}: {tags:?}");
+                    for &slot in &root[..written] {
+                        assert_root_resolved(ast, slot);
+                    }
+                }
+                seen.push(label);
+            }
+            seen.sort();
+            let mut want: Vec<_> = failed
+                .iter()
+                .map(|(l, _)| l.clone())
+                .chain(substituted.map(str::to_owned))
+                .collect();
+            want.sort();
+            assert_eq!(seen, want, "compat {clang_compat}");
+        });
+    }
+}
+
 /// WP-4246 ([temp.spec.partial.match]/2): the type slots preserve the bound
 /// declarations in a substituted NTTP type, in order after written arguments.
 #[test]
@@ -21611,24 +21815,29 @@ void exercise(const user::Item &it) {
                     panic!("missing TokenLess(ConvertingCtor) at {target:?}:\n{dump}")
                 })
         };
-        let written_type_at = |target: (u32, u32)| -> SelectionPlace {
-            SelectionPlace::Written(entry_at(refs, sm, target))
+        let tl_selected_ctor_at = |target: (u32, u32)| -> SelectionPlace {
+            ast.token_less_entries()
+                .find_map(|(id, r)| {
+                    (r.role == TokenLessRole::SelectedCtor && line_col(sm, r.loc) == target)
+                        .then_some(SelectionPlace::TokenLess(id))
+                })
+                .unwrap_or_else(|| panic!("missing TokenLess(SelectedCtor) at {target:?}:\n{dump}"))
         };
 
         // Exact selection places in `json_src`:
-        // line 32: `Value toJson(const Item &x) { return Value(x.k); }` -> functional cast at 32:38
+        // line 32: `Value toJson(const Item &x) { return Value(x.k); }` -> SelectedCtor at 32:38
         // line 37: `    Value copy_i = 42;`       -> TokenLess(ConvertingCtor) at 37:20
         // line 38: `    Value copy_item = it;`    -> TokenLess(ConvertingCtor) at 38:23
-        // line 39: `    Value direct_d(3.5);`     -> Written(Type) `Value` at 39:5
-        // line 40: `    Value list_b{true};`      -> Written(Type) `Value` at 40:5
+        // line 39: `    Value direct_d(3.5);`     -> TokenLess(SelectedCtor) `Value` at 39:5
+        // line 40: `    Value list_b{true};`      -> TokenLess(SelectedCtor) `Value` at 40:5
         // line 41: `    Value copy_list = {it};`  -> TokenLess(ConvertingCtor) at 41:23
         // line 42: `    take(42);`                -> TokenLess(ConvertingCtor) at 42:10
         // line 43: `    take(it);`                -> TokenLess(ConvertingCtor) at 43:10
-        let p_tojson_cast = written_type_at((32, 38));
+        let p_tojson_cast = tl_selected_ctor_at((32, 38));
         let p_copy_i = tl_ctor_at((37, 20));
         let p_copy_item = tl_ctor_at((38, 23));
-        let p_direct_d = written_type_at((39, 5));
-        let p_list_b = written_type_at((40, 5));
+        let p_direct_d = tl_selected_ctor_at((39, 5));
+        let p_list_b = tl_selected_ctor_at((40, 5));
         let p_copy_list = tl_ctor_at((41, 23));
         let p_take_42 = tl_ctor_at((42, 10));
         let p_take_it = tl_ctor_at((43, 10));
@@ -21749,10 +21958,26 @@ void use_ranges(Vec &v, int *p, int *q, const NotARange &nr, const BoxArg<int> &
         // line 39: `    constexpr unsigned sz1 = sizeof(RangeIter<const int>);`
         // line 40: `    constexpr unsigned sz2 = sizeof(RangeIter<const int>);`
         // line 41: `    constexpr unsigned sz3 = sizeof(RangeIterAlias<const double>);`
-        let p_r1 = SelectionPlace::Written(entry_at(refs, sm, (34, 5)));
+        let tokenless_at = |target: (u32, u32)| -> SelectionPlace {
+            let mut hits = ast
+                .token_less_entries()
+                .filter(|&(_, r)| {
+                    r.role == TokenLessRole::SelectedCtor && line_col(sm, r.loc) == target
+                })
+                .map(|(id, _)| SelectionPlace::TokenLess(id));
+            let first = hits.next().unwrap_or_else(|| {
+                panic!("missing SelectedCtor token-less row at {target:?}:\n{dump}")
+            });
+            assert!(
+                hits.next().is_none(),
+                "multiple SelectedCtor token-less rows at {target:?}:\n{dump}"
+            );
+            first
+        };
+        let p_r1 = tokenless_at((34, 5));
         let p_r2 = SelectionPlace::Written(entry_at(refs, sm, (35, 5)));
-        let p_r3 = SelectionPlace::Written(entry_at(refs, sm, (36, 5)));
-        let p_r4 = SelectionPlace::Written(entry_at(refs, sm, (37, 5)));
+        let p_r3 = tokenless_at((36, 5));
+        let p_r4 = tokenless_at((37, 5));
         let p_sz1 = SelectionPlace::Written(entry_at(refs, sm, (39, 37)));
         let p_sz2 = SelectionPlace::Written(entry_at(refs, sm, (40, 37)));
         let p_sz3 = SelectionPlace::Written(entry_at(refs, sm, (41, 37)));
@@ -22168,6 +22393,19 @@ void callers(M& r, bool cond) {
                 });
             SelectionPlace::TokenLess(id)
         };
+        let ctor_tl = |coord: (u32, u32)| -> SelectionPlace {
+            let id = ast
+                .token_less_entries()
+                .find_map(|(id, row)| {
+                    let lc = sm.line_col(row.loc)?;
+                    (row.role == kiln_ast::written_refs::TokenLessRole::SelectedCtor
+                        && (lc.line, lc.col) == coord
+                        && row.spec.is_none())
+                    .then_some(id)
+                })
+                .unwrap_or_else(|| panic!("missing SelectedCtor at {coord:?}:\n{dump}"));
+            SelectionPlace::TokenLess(id)
+        };
         let mut expected = vec![
             ret_tl((9, 15), None),                                // return a
             ret_tl((10, 5), None),                                // return b
@@ -22175,7 +22413,7 @@ void callers(M& r, bool cond) {
             ret_tl((15, 5), None),                                // return m (2nd)
             ret_tl((20, 15), Some(templ_spec)),                   // return x (template)
             ret_tl((21, 5), Some(templ_spec)),                    // return y (template)
-            SelectionPlace::Written(entry_at(refs, sm, (26, 5))), // M c = r
+            ctor_tl((26, 5)),                                     // M c = r (SelectedCtor)
             SelectionPlace::Written(entry_at(refs, sm, (27, 5))), // take(r)
         ];
         expected.sort_unstable();
@@ -22521,7 +22759,7 @@ template <typename B> struct CtrlDepMid : Base1, B {
     }
 }
 
-fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
+fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize, expect_deduce: u16) {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
 
     for clang_compat in [19, 22] {
@@ -22572,8 +22810,8 @@ fn assert_wp4757_case(label: &str, src: &str, expect_alias_rows: usize) {
                 failed_deductions += 1;
                 assert_eq!(
                     k.unaccounted(),
-                    Some(0),
-                    "{label} compat={clang_compat}: Deduction key must be complete, got {:?}",
+                    Some(expect_deduce),
+                    "{label} compat={clang_compat}: Deduction key account, got {:?}",
                     k.unaccounted()
                 );
             }
@@ -22699,12 +22937,15 @@ void test() {
 }
 ";
 
-    for (label, src, expect_alias_rows) in [
-        ("optional_converting_ctor", opt_src, 2usize),
-        ("from_chars_long_double", from_chars_src, 1usize),
-        ("carry_expr_with_alias_replay", carry_src, 1usize),
+    // `from_chars`'s key reads `or_<...>::value`, whose recursive
+    // initializer has no committed key: the one miss an Alias reader of
+    // the same value takes (WP-5102). The replay leaks nothing beyond it.
+    for (label, src, expect_alias_rows, expect_deduce) in [
+        ("optional_converting_ctor", opt_src, 2usize, 0),
+        ("from_chars_long_double", from_chars_src, 1usize, 1),
+        ("carry_expr_with_alias_replay", carry_src, 1usize, 0),
     ] {
-        assert_wp4757_case(label, src, expect_alias_rows);
+        assert_wp4757_case(label, src, expect_alias_rows, expect_deduce);
     }
 }
 
@@ -22763,7 +23004,7 @@ int r = probe_expr<MyInt>(0, 0, 0);
         ("carried_still_dependent_expr_with_nested_alias_replay", carried_expr_src),
         ("carried_still_dependent_type_with_nested_alias_replay", carried_type_src),
     ] {
-        assert_wp4757_case(label, src, 1);
+        assert_wp4757_case(label, src, 1, 0);
     }
 }
 
@@ -25771,6 +26012,7 @@ fn assert_wp4864_deduction_keys(label: &str, src: &str, required: &[&str], forbi
                     l.starts_with("keys  key=deduce:")
                         && !l.contains(" fail=")
                         && !l.contains(" place=")
+                        && !l.contains(" discarded-only=")
                 })
                 .collect();
             for req in required {
@@ -29038,30 +29280,38 @@ void caller() { mk<M>(); mk<N>(); }
             })
             .map(|l| l.split_once(" place=").unwrap().1.to_owned())
             .collect();
-        assert_eq!(m_places.len(), 2, "case 18 M expected 2 SpecEntry places:\n{dump}");
-        assert_eq!(n_places.len(), 2, "case 18 N expected 2 SpecEntry places:\n{dump}");
+        assert_eq!(m_places.len(), 2, "case 18 M expected 2 SelectedCtor places:\n{dump}");
+        assert_eq!(n_places.len(), 2, "case 18 N expected 2 SelectedCtor places:\n{dump}");
         for p in &m_places {
             assert!(
-                p.starts_with("spec-entry:") && p.contains("in=mk<M>@t.cpp:3:25"),
-                "case 18 M place must be SpecEntry in mk<M>, got {p}:\n{dump}"
+                p.starts_with("tokenless:selected-ctor@") && p.contains("in=mk<M>@t.cpp:3:25"),
+                "case 18 M place must be SelectedCtor in mk<M>, got {p}:\n{dump}"
             );
         }
         for p in &n_places {
             assert!(
-                p.starts_with("spec-entry:") && p.contains("in=mk<N>@t.cpp:3:25"),
-                "case 18 N place must be SpecEntry in mk<N>, got {p}:\n{dump}"
+                p.starts_with("tokenless:selected-ctor@") && p.contains("in=mk<N>@t.cpp:3:25"),
+                "case 18 N place must be SelectedCtor in mk<N>, got {p}:\n{dump}"
             );
         }
         // Verify disjoint place sets (no shared place between mk<M> and mk<N>).
         for mp in &m_places {
             assert!(!n_places.contains(mp), "case 18 places must not be shared:\n{dump}");
         }
-        // Also check SelectionPlace::SpecEntry variant directly via AST API.
+        // Also check SelectionPlace::TokenLess(SelectedCtor) with recorded ctor entity via AST API.
         for (place, _) in ast.selection_attempt_links() {
-            assert!(
-                matches!(place, SelectionPlace::SpecEntry { .. }),
-                "case 18 links must be SpecEntry, got {place:?}:\n{dump}"
-            );
+            match place {
+                SelectionPlace::TokenLess(id) => {
+                    let row = ast.token_less(id);
+                    assert_eq!(
+                        row.role,
+                        kiln_ast::written_refs::TokenLessRole::SelectedCtor,
+                        "case 18 links must be SelectedCtor, got {row:?}:\n{dump}"
+                    );
+                    assert!(row.entity.is_some(), "case 18 SelectedCtor must record ctor:\n{dump}");
+                }
+                other => panic!("case 18 links must be SelectedCtor, got {other:?}:\n{dump}"),
+            }
         }
     });
 }
@@ -29367,28 +29617,28 @@ M* a = mk1<M>(1); M* b = mk2<M>(2); M* c = new M(3);
 M* d = Holder<M>{}.f(4);
 ";
     let (d29, g29) = check_places(t29, &["deduce:M::M("]);
-    assert_eq!(g29[0].len(), 4, "test 29 expected 4 type places, got {:?}:\n{d29}", g29[0]);
+    assert_eq!(g29[0].len(), 4, "test 29 expected 4 SelectedCtor places, got {:?}:\n{d29}", g29[0]);
     assert!(
         g29[0]
             .iter()
-            .any(|p| p.starts_with("spec-entry:type@t.cpp:2:47") && p.contains("in=mk1<M>")),
-        "test 29 missing mk1<M> type place:\n{d29}"
+            .any(|p| p.starts_with("tokenless:selected-ctor@t.cpp:2:47") && p.contains("in=mk1<M>")),
+        "test 29 missing mk1<M> SelectedCtor place:\n{d29}"
     );
     assert!(
         g29[0]
             .iter()
-            .any(|p| p.starts_with("spec-entry:type@t.cpp:3:47") && p.contains("in=mk2<M>")),
-        "test 29 missing mk2<M> type place:\n{d29}"
+            .any(|p| p.starts_with("tokenless:selected-ctor@t.cpp:3:47") && p.contains("in=mk2<M>")),
+        "test 29 missing mk2<M> SelectedCtor place:\n{d29}"
     );
     assert!(
-        g29[0]
-            .iter()
-            .any(|p| p.starts_with("spec-entry:type@t.cpp:4:61") && p.contains("in=Holder<M>::f")),
-        "test 29 missing Holder<M>::f type place:\n{d29}"
+        g29[0].iter().any(|p| {
+            p.starts_with("tokenless:selected-ctor@t.cpp:4:61") && p.contains("in=Holder<M>::f")
+        }),
+        "test 29 missing Holder<M>::f SelectedCtor place:\n{d29}"
     );
     assert!(
-        g29[0].iter().any(|p| p == "written:type@t.cpp:5:48"),
-        "test 29 missing written:type at new M(3):\n{d29}"
+        g29[0].iter().any(|p| p == "tokenless:selected-ctor@t.cpp:5:48"),
+        "test 29 missing tokenless:selected-ctor at new M(3):\n{d29}"
     );
     for p in &g29[0] {
         assert!(!p.contains("operator"), "test 29 must never link operator row: {p}\n{d29}");
@@ -29414,8 +29664,9 @@ R2 d = mk3<M>(4);
     );
     assert_eq!(g30[1].len(), 1, "test 30 M::M<int>:\n{d30}");
     assert!(
-        g30[1][0].starts_with("spec-entry:type@t.cpp:6:55") && g30[1][0].contains("in=mk3<M>"),
-        "test 30 M::M<int> must link only to type place in mk3<M>, got {:?}:\n{d30}",
+        g30[1][0].starts_with("tokenless:selected-ctor@t.cpp:6:55")
+            && g30[1][0].contains("in=mk3<M>"),
+        "test 30 M::M<int> must link only to SelectedCtor place in mk3<M>, got {:?}:\n{d30}",
         g30[1]
     );
     assert_eq!(g30[2].len(), 1, "test 30 R2::R2<M*>:\n{d30}");
@@ -31128,13 +31379,19 @@ void f(M& r) { auto [p, q] = pick(r, other); }
         &[(5, 51), (5, 43), (5, 48)],
     );
 
-    // 11. Control: explicitly typed `M c = pick(r, other);` links to `written:type` at `M` (5:16),
+    // 11. Control: explicitly typed `M c = pick(r, other);` links to `SelectedCtor` at `M` (5:16),
     //     NOT `DeclInit` and NOT `other` (5:30).
     check_case(
         "explicit_type_control.cpp",
         &format!("{prefix}void f(M& r) {{ M c = pick(r, other); }}\n"),
         kiln_lex::Std::Cxx20,
-        &[ExpectedPlace::Written("type", 5, 16)],
+        &[ExpectedPlace::TokenLess {
+            role: TokenLessRole::SelectedCtor,
+            index: 0,
+            line: 5,
+            col: 16,
+            in_spec: false,
+        }],
         &[(5, 18), (5, 30)],
     );
 
@@ -31146,8 +31403,20 @@ void f(M& r) { auto [p, q] = pick(r, other); }
         ),
         kiln_lex::Std::Cxx20,
         &[
-            ExpectedPlace::Written("type", 5, 24),
-            ExpectedPlace::Written("type", 5, 34),
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                index: 0,
+                line: 5,
+                col: 24,
+                in_spec: false,
+            },
+            ExpectedPlace::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                index: 0,
+                line: 5,
+                col: 34,
+                in_spec: false,
+            },
             ExpectedPlace::TokenLess {
                 role: TokenLessRole::LambdaCapture,
                 index: 0,
@@ -31371,7 +31640,12 @@ void use(M& r) {{ (void)ret_t(r); }}
                 col: 27,
                 in_spec: false,
             },
-            Expected::Written { line: 10, col: 31 }, // new M(...) preserves D9!
+            Expected::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                line: 10,
+                col: 31,
+                in_spec: false,
+            }, // new M(...) preserves D9 and records selected ctor!
             Expected::TokenLess { role: TokenLessRole::NewInit, line: 11, col: 36, in_spec: false },
         ],
         &[(5, 31), (6, 43), (7, 33), (8, 51), (9, 36), (10, 42), (11, 50)],
@@ -31569,8 +31843,18 @@ void use(M& r) {{
         kiln_lex::Std::Cxx23,
         SubstKind::Deduction,
         &[
-            Expected::Written { line: 5, col: 32 },
-            Expected::SpecEntry { line: 6, col: 53 },
+            Expected::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                line: 5,
+                col: 32,
+                in_spec: false,
+            },
+            Expected::TokenLess {
+                role: TokenLessRole::SelectedCtor,
+                line: 6,
+                col: 53,
+                in_spec: true,
+            },
             Expected::TokenLess {
                 role: TokenLessRole::ReturnInit,
                 line: 7,
@@ -31696,11 +31980,11 @@ void call_tmpl(A a) { tmpl<unsigned char>(a); }
             "key=partial:SP@t.cpp:9:27<char **> place=spec-entry:template@t.cpp:25:30 in=tmpl<char>",
             "key=partial:SP@t.cpp:9:27<unsigned char *> place=spec-entry:template@t.cpp:25:16 in=tmpl<unsigned char>",
             "key=partial:SP@t.cpp:9:27<unsigned char **> place=spec-entry:template@t.cpp:25:30 in=tmpl<unsigned char>",
-            "place=written:type@t.cpp:13:3",
+            "place=tokenless:selected-ctor@t.cpp:13:3",
             "place=tokenless:converting-ctor@t.cpp:12:45",
             "place=tokenless:converting-ctor@t.cpp:17:31",
             "place=spec-entry:type@t.cpp:23:3 in=tmpl<char>",
-            "place=spec-entry:type@t.cpp:24:3 in=tmpl<char>",
+            "place=tokenless:selected-ctor@t.cpp:24:3",
             "place=spec-entry:type@t.cpp:28:18 in=tmpl<char>",
         ] {
             assert!(dump.contains(expected), "missing expected head link `{expected}`:\n{dump}");
@@ -31829,8 +32113,8 @@ void agg_use(Fn1 f1) { Agg a{f1}; (void)a; }
                 "tokenless:converting-ctor@t.cpp:24:11",
                 "tokenless:converting-ctor@t.cpp:26:23",
                 "tokenless:converting-ctor@t.cpp:36:30",
+                "tokenless:selected-ctor@t.cpp:33:23",
                 "written:expr@t.cpp:24:3",
-                "written:mem-init@t.cpp:33:23",
             ],
             "exact place set for FuncRef(F&&)<Fn1&>:\n{dump}"
         );
@@ -31872,8 +32156,8 @@ void agg_use(Fn1 f1) { Agg a{f1}; (void)a; }
                 "tokenless:converting-ctor@t.cpp:29:33",
                 "tokenless:converting-ctor@t.cpp:30:26",
                 "tokenless:converting-ctor@t.cpp:36:30",
+                "tokenless:selected-ctor@t.cpp:33:23",
                 "written:expr@t.cpp:24:3",
-                "written:mem-init@t.cpp:33:23",
             ],
             "exact place set for partial:Check<Fn1*>:\n{dump}"
         );
@@ -32021,13 +32305,14 @@ struct UnsweptSite {
 }
 
 /// Non-proving vs proving key classification (`PlaceIncomplete::UnrecordedSelection`):
-/// `M x(a);` with only a type-row link is flagged `UnrecordedSelection`
-/// (`place=unplaced reason=unrecorded-selection`), whereas adding a proving
-/// link (such as a converting-ctor row or `function_ref` call + conversion)
-/// leaves the key unflagged (`None`).
+/// `__is_constructible(M, A&)` (which selects no constructor row and links only
+/// to `written:type`) is flagged `UnrecordedSelection`
+/// (`place=unplaced reason=unrecorded-selection`), whereas a proving link
+/// (direct-initialization `M x(a);` recording `SelectedCtor`, or `void g(M); g(a);`
+/// recording `ConvertingCtor`) leaves the key unflagged (`None`).
 #[test]
 fn selection_place_unrecorded_selection_non_proving_vs_proving() {
-    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind};
+    use kiln_ast::written_refs::{PlaceIncomplete, SubstKind, TokenLessRole};
 
     let opts = ParseOptions {
         written_refs: true,
@@ -32037,14 +32322,14 @@ fn selection_place_unrecorded_selection_non_proving_vs_proving() {
         ..ParseOptions::default()
     };
 
-    // 1. `M x(a);` links ONLY to a type row (`written:type`) -> `UnrecordedSelection`.
+    // 1. `__is_constructible(M, A&)` links ONLY to a type row (`written:type`) -> `UnrecordedSelection`.
     let only_type_row = "\
 struct A {};
 struct M {
   template <class T, class = typename T::nope> M(T&&);
   M(A);
 };
-void f(A a) { M x(a); (void)x; }
+static_assert(__is_constructible(M, A&));
 ";
     with_ast_options(only_type_row, &opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
@@ -32054,7 +32339,10 @@ void f(A a) { M x(a); (void)x; }
             .find(|&(_, k)| k.kind == SubstKind::Deduction)
             .map(|(id, _)| id)
             .expect("expected M::M<A&> Deduction key");
-        assert!(!ast.subst_attempt_places(ded).is_empty(), "M x(a) must link to type row:\n{dump}");
+        assert!(
+            !ast.subst_attempt_places(ded).is_empty(),
+            "__is_constructible must link to type row:\n{dump}"
+        );
         assert_eq!(
             refs.subst_place_incomplete(ded),
             Some(PlaceIncomplete::UnrecordedSelection),
@@ -32066,7 +32354,40 @@ void f(A a) { M x(a); (void)x; }
         );
     });
 
-    // 2. Adding a proving converting-ctor row (`void g(M); g(a);`) keeps the key unflagged.
+    // 2. Direct-initialization `M x(a);` records `SelectedCtor` (`M::M(A)`) -> proving (`None`).
+    let direct_init_proving = "\
+struct A {};
+struct M {
+  template <class T, class = typename T::nope> M(T&&);
+  M(A);
+};
+void f(A a) { M x(a); (void)x; }
+";
+    with_ast_options(direct_init_proving, &opts, 0, |ast, sm| {
+        let refs = &ast.written_refs;
+        let dump = refs.dump(ast, sm, None);
+        let ded = refs
+            .subst_keys()
+            .find(|&(_, k)| k.kind == SubstKind::Deduction)
+            .map(|(id, _)| id)
+            .expect("expected M::M<A&> Deduction key");
+        assert_eq!(
+            refs.subst_place_incomplete(ded),
+            None,
+            "direct-init recording SelectedCtor must stay unflagged:\n{dump}"
+        );
+        assert!(
+            ast.token_less_selections()
+                .any(|r| r.role == TokenLessRole::SelectedCtor && r.entity.is_some()),
+            "expected SelectedCtor row for M x(a):\n{dump}"
+        );
+        assert!(
+            !dump.contains("reason=unrecorded-selection"),
+            "proving key must not dump reason=unrecorded-selection:\n{dump}"
+        );
+    });
+
+    // 3. Adding a proving converting-ctor row (`void g(M); g(a);`) keeps the key unflagged.
     let type_plus_proving = "\
 struct A {};
 struct M {
@@ -32074,7 +32395,8 @@ struct M {
   M(A);
 };
 void g(M);
-void f(A a) { M x(a); g(a); (void)x; }
+static_assert(__is_constructible(M, A&));
+void f(A a) { g(a); }
 ";
     with_ast_options(type_plus_proving, &opts, 0, |ast, sm| {
         let refs = &ast.written_refs;
@@ -35152,10 +35474,17 @@ namespace lib {{
                 let dump = ast.written_refs.dump(ast, sm, None);
                 for line in dump.lines() {
                     if line.starts_with("keys  ") {
-                        // Normalize the column of `at=t.cpp:9:...` (differs only by qualifier width).
+                        // Normalize the column of `at=t.cpp:9:...` (differs only by qualifier width),
+                        // and of a discarded-only mark's `candidate:...@t.cpp:9:...` (§18.14.14).
                         let norm = match line.split_once(" at=t.cpp:9:") {
                             Some((pre, _)) => format!("{pre} at=t.cpp:9:<col>"),
-                            None => line.to_owned(),
+                            None => match line.split_once("@t.cpp:9:") {
+                                Some((pre, rest)) if line.contains(" discarded-only=") => {
+                                    let tail = rest.split_once(' ').map_or("", |(_, t)| t);
+                                    format!("{pre}@t.cpp:9:<col> {tail}")
+                                }
+                                _ => line.to_owned(),
+                            },
                         };
                         key_summary.push(norm);
                     }
@@ -35265,7 +35594,8 @@ namespace lib {
 /// `[: ^^alias :]::`, and `template [: ^^Box :]<int>::`) are bound at the
 /// definition like their plain spellings, committing identical Failed keys
 /// (`rows=1 unaccounted=0`) under `verify_written_refs: true`, while a
-/// dependent splice head (`[: R :]::`) keeps its dependent path.
+/// dependent splice head (`[: R :]::`) keeps its dependent path (its failed
+/// key charges the miss its signature extent takes, WP-5102).
 #[test]
 fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
     use kiln_ast::written_refs::{SubstKind, SubstOutcome};
@@ -35288,18 +35618,6 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
                 !dump.contains("spec-miss "),
                 "compat={clang_compat}: unexpected spec-miss\n{dump}"
             );
-            assert!(
-                !dump.contains("unaccounted-"),
-                "compat={clang_compat}: unexpected unaccounted note\n{dump}"
-            );
-            for (id, k) in refs.subst_keys() {
-                assert_eq!(
-                    k.unaccounted(),
-                    Some(0),
-                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
-                    k.unaccounted()
-                );
-            }
             let decl_name = |d| {
                 ast.decls
                     .get(d)
@@ -35308,6 +35626,23 @@ fn wp5007_non_dependent_splice_qualifier_failed_attempts() {
                     .map(|s| ast.symbols().as_str(s).to_owned())
                     .unwrap_or_default()
             };
+            // The dependent control substitutes its splice in the callee's
+            // signature extent, which charges (as its keyed callers do), and
+            // its failed key accounts that (WP-5102).
+            assert_eq!(
+                dump.lines().filter(|l| l.contains("unaccounted-")).count(),
+                1,
+                "compat={clang_compat}: unexpected unaccounted note\n{dump}"
+            );
+            for (id, k) in refs.subst_keys() {
+                let want = u16::from(decl_name(k.template) == "dep_splice");
+                assert_eq!(
+                    k.unaccounted(),
+                    Some(want),
+                    "compat={clang_compat}: key {id:?} had unaccounted={:?}\n{dump}",
+                    k.unaccounted()
+                );
+            }
             let keys_for = |name: &str| -> Vec<(usize, SubstOutcome, usize, bool)> {
                 refs.subst_keys()
                     .filter(|(_, k)| {
@@ -36261,9 +36596,12 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
         });
     }
 
-    // Additional positive controls and the P2 boundary pin (member typedef of
-    // another class named through class parameters only): all complete with
-    // linked VarInit / ConstexprBody delegations at both compat 19 and 22.
+    // Additional positive controls, complete with linked VarInit /
+    // ConstexprBody delegations at both compat 19 and 22, and the P2
+    // boundary pin (member typedef of another class named through class
+    // parameters only): its VarInit key withholds (WP-5058: the initializer
+    // considers `test`, whose class's extent has already missed), so its
+    // charged BaseClause readers link no delegation.
     let controls_src = include_str!(
         "../../../tests/conformance/written_refs/subst-var-init-and-constexpr-body-controls-and-boundary.cpp"
     );
@@ -36285,11 +36623,12 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                             Some(expected),
                             "controls-and-boundary compat {compat} {name:?}:\n{dump}"
                         );
-                        assert!(
+                        assert_eq!(
                             refs.subst_delegations(id).iter().any(|&d| {
                                 matches!(d.kind, SubstKind::VarInit | SubstKind::ConstexprBody)
                                     && refs.is_delegation_linked(ast, d)
                             }),
+                            name != Some("UseBoundaryTypedef"),
                             "controls-and-boundary compat {compat} {name:?} must link VarInit/ConstexprBody:\n{dump}"
                         );
                         use_ok += 1;
@@ -36314,7 +36653,7 @@ fn wp4996_var_init_and_constexpr_body_keys_account_and_fail_closed() {
                 "controls + boundary BaseClause keys (compat {compat}):\n{dump}"
             );
             assert_eq!(
-                var_init_ok, 7,
+                var_init_ok, 5,
                 "controls + boundary VarInit keys (compat {compat}):\n{dump}"
             );
             assert_eq!(
@@ -37763,9 +38102,9 @@ const WP5055_DECL_COMPLETE: [&str; 19] = [
     "alias:TC<LB>",
     "alias:Ret<LC>",
 ];
-/// Known gaps: complete while the value flips (a constructor choice that is
-/// a base query, WP-5058).
-const WP5055_DECL_GAPS: [&str; 2] = ["alias:A58<Hold>", "alias:A58b<Hold>"];
+/// Former known gaps a variable initialization's read set charges
+/// (WP-5058): a constructor choice that is a base query.
+const WP5058_DECL_CHARGED: [&str; 2] = ["alias:A58<Hold>", "alias:A58b<Hold>"];
 /// Former gaps of the class file, namespace-scope declarations (WP-5062,
 /// spec/ast.md §18.14.11): a function found by ADL, an alias read as a
 /// member's return type, an out-of-line placeholder member and an alias
@@ -37807,6 +38146,7 @@ fn wp5055_class_declaration_extents_charge() {
             .iter()
             .chain(&WP5055_DECL_CHARGED_R3)
             .chain(&WP5055_DECL_CHARGED_F3)
+            .chain(&WP5058_DECL_CHARGED)
             .chain(&WP5055_DECL_CHARGED_F9)
             .chain(&WP5062_NS_IN_CLASS_FILE)
             .chain(&WP5068_DECL_CHARGED)
@@ -37818,7 +38158,6 @@ fn wp5055_class_declaration_extents_charge() {
             .chain(&WP5055_DECL_COMPLETE_R3)
             .chain(&WP5055_DECL_COMPLETE_F3)
             .chain(&WP5055_DECL_COMPLETE_F9)
-            .chain(&WP5055_DECL_GAPS)
         {
             assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
         }
@@ -37832,10 +38171,11 @@ fn wp5055_class_declaration_extents_charge() {
 /// (`S8`), the member return type read by a non-trait key (`Ret<S5b>`), the
 /// static member and the nested class forms, and the r3 placeholder-body,
 /// member-alias-template and derived-to-base forms flip their values (clang
-/// 19's and 22's, checked by the static assertions) and charge both ways; so
-/// do the known gaps' values, which stay complete. A missed class on the base
-/// side of a derivation test alone keeps its value and stays complete. r4:
-/// the keys read under a re-opened class extent flip and charge.
+/// 19's and 22's, checked by the static assertions) and charge both ways, as
+/// do the two base-query initializations (WP-5058); so do the known gaps'
+/// values, which stay complete. A missed class on the base side of a
+/// derivation test alone keeps its value and stays complete. r4: the keys
+/// read under a re-opened class extent flip and charge.
 #[test]
 fn wp5055_class_declaration_extents_value_flip_twins() {
     use std::fmt::Write as _;
@@ -37896,6 +38236,7 @@ static_assert(Q6C::k() && __is_same(cz1, Meta) && __is_same(cz2, Meta) && U7C::k
                 .iter()
                 .chain(&WP5055_DECL_CHARGED_R3)
                 .chain(&WP5055_DECL_CHARGED_F3)
+                .chain(&WP5058_DECL_CHARGED)
                 .chain(&WP5055_DECL_CHARGED_F9)
                 .chain(&WP5062_NS_IN_CLASS_FILE)
                 .chain(&WP5068_DECL_CHARGED)
@@ -37906,7 +38247,7 @@ static_assert(Q6C::k() && __is_same(cz1, Meta) && __is_same(cz2, Meta) && U7C::k
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5055_DECL_GAPS.iter().chain(&WP5055_DECL_COMPLETE_F3[..3]) {
+            for label in &WP5055_DECL_COMPLETE_F3[..3] {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(0)),
@@ -39335,16 +39676,177 @@ fn wp5074_held_keys_charge_once_and_alias_reads_under_extents() {
     }
 }
 
-/// Known gaps (spec/ast.md §18.14.11, later work, WP-5106): template-head
-/// reads that are not charged yet. Each key of `extent-head-gaps.cpp` flips
-/// its value with `W`'s `noexcept` (checked by [`WP5068_HEAD_GAP_ASSERTS`])
-/// yet is certified in both worlds; a fix flips these pins deliberately.
-const WP5068_HEAD_GAPS: [&str; 2] = [
+/// The head gaps of WP-5068 that the head bit closes (spec/ast.md
+/// §18.14.11, WP-5106): a missed namespace-scope declaration of a class
+/// template sets its template's bit, a missed explicit specialization sets
+/// its primary template's, and forming a specialization name reads it.
+/// Each key of `extent-head-gaps.cpp` flips its value with `W`'s `noexcept`
+/// (checked by [`WP5068_HEAD_GAP_ASSERTS`]) and charges (`cert=0`).
+const WP5106_HEAD_GAPS_CLOSED: [&str; 2] = [
     // F14: a default written on a forward declaration of a class template.
     "alias:GA2<char>",
     // F18: a namespace-scope explicit specialization's template-argument list.
     "alias:GD1<Other>",
 ];
+
+/// The twins of the head bit (WP-5106, F19 of `extent-head-gaps.cpp`):
+/// certified are the clean twins of `GA2` and `GD1` and a key committed
+/// before the explicit specialization that misses; charged, one committed
+/// after it.
+const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
+    ("alias:CGA2<char>", true),
+    ("alias:CGD1<Other>", true),
+    ("alias:GO1<char>", true),
+    ("alias:GO2<char>", false),
+];
+
+/// Rule S (WP-5142, F20 to F22 of `extent-head-gaps.cpp`, spec/ast.md
+/// §18.14.11): the readers of a class template's selection facts charge in
+/// both worlds while their values flip. F20 holds the former known gaps of
+/// the head bits (WP-5106 round 4); F21 the other P, N and I forms, and the
+/// readers of an enumerator of a member enumeration (whose definition is not
+/// instantiated with its class); F22 the order twin committed after the
+/// explicit specialization (`SO2`) and a second reader of a specialization
+/// (`SO3`).
+const WP5142_RULE_S_CHARGED: [&str; 34] = [
+    // F20.
+    "alias:GT1<GE1<Meta>>",
+    "alias:GT3<GE3<Meta>>",
+    "alias:GT5<GE5<Meta>>",
+    "alias:GN1<(bool (*)())&GM1<Meta>::f()>",
+    "alias:GN7<(bool (*)())&GM7<char, Meta>::f()>",
+    "alias:GN12<GM12<char, Meta>::Al>",
+    "alias:GI1s<char>",
+    // F21, P.
+    "alias:ST1b<SE1b<Meta>>",
+    "alias:ST4<SE4<Meta>>",
+    "alias:ST6<SE6<Meta>>",
+    "alias:ST10<SE10<Meta>::In<int>>",
+    "alias:SF7<SH7<Meta>>",
+    // F21, N.
+    "alias:SN2<(const bool &)SM2<Meta>::s>",
+    "alias:SN3<(bool (*)())&SM3<Meta>::f()>",
+    "alias:SN4<(bool (*)())&SM4<char, Meta>::f()>",
+    "alias:SN8<SM8<char, Meta>::In>",
+    "alias:SN9<(const bool &)SM9<char, Meta>::s>",
+    "alias:SN13<SM13<Meta>::Al>",
+    "alias:SN14<(bool (*)())&SM14<char, Meta>::f<int>() -> bool template<type-parameter-0-0>>",
+    "alias:SN15<SM15<char, Meta>::In>",
+    "alias:SN16<SM16<Meta>::In>",
+    // F21, I.
+    "alias:SI1f<char>",
+    "alias:SI1c<char>",
+    "alias:SI1m<char>",
+    "alias:SI2s<char>",
+    "alias:SI2f<char>",
+    "alias:SI5<char>",
+    // F21, member enumerations.
+    "alias:PC1<PCm<Meta>::K>",
+    "alias:PC1<PC3m<Meta>::K>",
+    "alias:PC1<PN1m<Meta>::In::K>",
+    "alias:PC2R<PC2m<char, Meta>::K>",
+    "alias:PU2R<PU2m<char, Meta>::K>",
+    // F22, order and a second reader.
+    "alias:SO2<(bool (*)())&SOM<char>::f()>",
+    "alias:SO3<SE4<Meta>>",
+];
+
+/// The twins of rule S (WP-5142, F22 of `extent-head-gaps.cpp`), certified
+/// in both worlds: clean explicit and partial specializations, a reader of
+/// another specialization than one whose body misses, a key committed
+/// before the explicit specialization that misses (`SO1`), and the clean
+/// twins of the member enumeration rows.
+const WP5142_RULE_S_TWINS: [&str; 10] = [
+    "alias:SKC1<(bool (*)())&SK1<Meta>::f()>",
+    "alias:SKC1s<(const bool &)SK1<Meta>::s>",
+    "alias:SKC2<(bool (*)())&SK2<char, Meta>::f()>",
+    "alias:SKA4<char>",
+    "alias:SKA4b<SK4<char>>",
+    "alias:SKA5<SK5<Meta>>",
+    "alias:SO1<(bool (*)())&SOM<char>::f()>",
+    "alias:PK1<PK1m<Meta>::K>",
+    "alias:PK2R<PK2m<char, Meta>::K>",
+    "alias:PK3<PK3m<Meta>::K>",
+];
+
+/// The known limit of rule S (WP-5143, F20 of `extent-head-gaps.cpp`,
+/// spec/ast.md §18.14.11 "Known limits"): an out-of-line member definition
+/// whose owner, a non-template class, a missed read chose charges only the
+/// class that receives the member in this world, so the reader of the other
+/// class stays certified where `SN<long>::type` is `Other` while the value
+/// flips. Pinned as `(label, cert where Other, cert where Meta)`.
+const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 1] = [("alias:GI3s<char>", true, false)];
+
+/// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
+/// keys stay certified in both worlds; every other `X`/`O` row charges
+/// (the `X21` qualifier rows among them). `X22` are the `X21` rows' clean
+/// twins. `O5b` reads a specialization instantiated before the partial
+/// specialization that misses. `X8k1` and `X8k10` are the clean twins of
+/// the `X8` rows that choose a pattern with no definition (WP-5106 round 4).
+const WP5106_RULE_H_CERTIFIED: [&str; 24] = [
+    "O1a", "O5a", "O5b", "O9a", "O9c", "X8k1", "X8k10", "X13b", "X14", "X17", "X19a", "X19b",
+    "X19c", "X19d", "X20a", "X20b", "X20c", "X22a", "X22b", "X22c", "X22d", "X22e", "X22f", "X22g",
+];
+
+/// The values of the `X8` rows whose partial specialization head is read
+/// where the pattern is chosen (WP-5106 round 4): `{m}` is whether
+/// `SN<long>::type` is `Meta`, so each flips with `W`. `x8c11` is left out:
+/// clang does not apply a partial specialization of an explicitly
+/// specialized member template there, so its value is not an oracle fact.
+const WP5106_RULE_H_X8_ASSERTS: &str = r"
+static_assert(x8c1::value == {m} && x8c1b::value == {m} && x8c6::value == {m});
+static_assert(x8c8::value == {m} && x8c12::value == {m});
+static_assert(x8d1::value == {m} && x8d2::value == {m} && x8d3::value == {m});
+static_assert(x8d6::value == {m} && x8d7::value == {m} && x8d8::value == {m});
+static_assert(x8d9::value == {m} && !x8k1::value && x8k10::value);
+";
+
+/// Rule H (spec/ast.md §18.14.11, WP-5106): a head read charges the
+/// declaration's extent and sets the head bits; precision and order twins
+/// stay certified. Both worlds, compat 19 and 22, verify mode clean.
+#[test]
+fn wp5106_rule_h_matrix() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-head-rule-h.cpp");
+    for compat in [19, 22] {
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            twin.push_str(&WP5106_RULE_H_X8_ASSERTS.replace("{m}", m));
+            let (_, dump) = key_accounts("rule_h.cpp", &twin, compat);
+            // X23: a default that substitutes to a new closure type each
+            // time opens no key, so no repeat diverges.
+            assert!(
+                !dump.lines().any(|l| l.starts_with("keys  key=") && l.contains(" diverged")),
+                "diverged key sizeof({size}) compat {compat}:\n{dump}"
+            );
+            let mut rows = std::collections::BTreeMap::new();
+            for l in dump.lines() {
+                let Some(rest) = l.strip_prefix("keys  key=alias:") else { continue };
+                if !l.contains(" rows=") {
+                    continue;
+                }
+                let rest = rest.strip_prefix("N2::").unwrap_or(rest);
+                let name: String = rest.chars().take_while(char::is_ascii_alphanumeric).collect();
+                if !name.starts_with(['X', 'O']) {
+                    continue;
+                }
+                let cert = l.ends_with("cert=1");
+                rows.entry(name).and_modify(|c: &mut bool| *c &= cert).or_insert(cert);
+            }
+            assert!(rows.len() >= 40, "rows sizeof({size}) compat {compat}:\n{dump}");
+            for (name, cert) in &rows {
+                assert_eq!(
+                    *cert,
+                    WP5106_RULE_H_CERTIFIED.contains(&name.as_str()),
+                    "{name} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for name in WP5106_RULE_H_CERTIFIED {
+                assert!(rows.contains_key(name), "{name} sizeof({size}) compat {compat}:\n{dump}");
+            }
+        }
+    }
+}
 
 /// The head gaps of WP-5068 that the namespace-scope declaration extent
 /// (WP-5062) closes: it opens before the template head, so the head's reads
@@ -39385,14 +39887,32 @@ static_assert(__is_same(gh1, {exp}) && __is_same(gh2, {exp}) && gh3::value == {e
 static_assert(__is_same(nr::type, {exp}));
 static_assert(gc1::value == {e} && gc2::value == {m});
 static_assert(gf5::value == {o} && gd1::value == {o});
+static_assert(gt1::value == {m} && gt3::value == {m} && gt5::value == {m});
+static_assert(gn1::value == {m} && gn7::value == {m} && gn12::value == {m});
+static_assert(gi1s::value == {m} && gi3s::value == {m});
+static_assert(st1b::value == {m} && st4::value == {m});
+static_assert(st10::value == {m} && sf7::value == {m} && so3::value == {m});
+static_assert(sn2::value == {m} && sn3::value == {m} && sn4::value == {m});
+static_assert(sn8::value == {m} && sn9::value == {m} && sn13::value == {m});
+static_assert(sn14::value == {m} && sn15::value == {m} && sn16::value == {m});
+static_assert(si1f::value == {m} && si1c::value == {m} && si1m::value == {m});
+static_assert(si2s::value == {m} && si2f::value == {m} && si5::value == {m});
+static_assert(skc1::value && skc1s::value && skc2::value);
+static_assert(ska4::value && ska4b::value && ska5::value && !so1::value && !so2::value);
+static_assert((pc1::value == 1) == {m} && (pc3::value == 1) == {m} && (pn1::value == 1) == {m});
+static_assert((pc2r::value == 1) == {m} && (pu2r::value == 1) == {m});
+static_assert(pk1::value == 0 && pk2r::value == 0 && pk3::value == 0);
 ";
 
-/// WP-5068 round 6: the known head gaps (WP-5106) stay certified in both
-/// worlds at compat 19 and 22 while their values flip; the ones the
-/// namespace-scope declaration extent closes (WP-5062) and the twin read in
-/// a member alias template of a non-template class (`NR::rd`) charge.
+/// WP-5068 round 6: the head gaps charge in both worlds at compat 19 and 22
+/// while their values flip: those the namespace-scope declaration extent
+/// closes (WP-5062), those the head bit closes (WP-5106), and the twin read
+/// in a member alias template of a non-template class (`NR::rd`), and the
+/// readers of rule S's selection facts (WP-5142). The clean and order twins
+/// of the head bit and of rule S keep their certificates; the known limit of
+/// rule S (WP-5143) is pinned as it is, its value flipping.
 #[test]
-fn wp5068_head_gaps_pinned_open() {
+fn wp5068_head_gaps_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
     for compat in [19, 22] {
         for (size, exp, e, m, o) in
@@ -39409,17 +39929,38 @@ fn wp5068_head_gaps_pinned_open() {
             );
             let (_, dump) = key_accounts("head_gaps.cpp", &twin, compat);
             let certs = wp5068_certs(&dump);
-            for label in WP5068_HEAD_GAPS {
-                // Known gap, WP-5106: certified although the value flips.
+            for (label, cert) in WP5106_HEAD_TWINS {
                 assert_eq!(
                     certs.get(label).copied(),
-                    Some(true),
+                    Some(cert),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in WP5062_HEAD_GAPS_CLOSED {
+            for label in WP5142_RULE_S_CHARGED {
                 assert_eq!(
                     certs.get(label).copied(),
+                    Some(false),
+                    "rule S {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5142_RULE_S_TWINS {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "rule S twin {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (label, other, meta) in WP5143_HEAD_GAPS_KNOWN {
+                let cert = if exp == "Other" { other } else { meta };
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(cert),
+                    "known gap {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5062_HEAD_GAPS_CLOSED.iter().chain(&WP5106_HEAD_GAPS_CLOSED) {
+                assert_eq!(
+                    certs.get(*label).copied(),
                     Some(false),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
@@ -39430,6 +39971,591 @@ fn wp5068_head_gaps_pinned_open() {
                 Some("0 unaccounted=1 cert=0"),
                 "NR::rd<char> sizeof({size}) compat {compat}:\n{dump}"
             );
+        }
+    }
+}
+
+/// The keys of `extent-var-init-reads.cpp` (WP-5058): those a variable
+/// initialization's read set charges, the clean controls, the former gaps
+/// the declaration extents and the part read scopes close (a function
+/// template's body, default argument and default member initializer, a
+/// member enumerator, a non-template function's body: WP-5062, WP-5068,
+/// WP-5078), with clean twins for the first four, and the known gaps (a
+/// non-template function's body called through a variable template's
+/// initializer, complete while the value flips).
+const WP5058_VAR_CHARGED: [&str; 16] = [
+    "alias:A1<int>",
+    "alias:A2<Hold>",
+    "alias:A3<int>",
+    "alias:A4<Hold>",
+    "alias:A5<int>",
+    "alias:A6<int>",
+    "alias:A7<int>",
+    "alias:A8<int>",
+    "alias:A9<int>",
+    "alias:A10<int>",
+    "alias:A11<int>",
+    "alias:A12<int>",
+    "alias:A13<int>",
+    "alias:A18<int>",
+    "alias:A19<int>",
+    "alias:A20<int>",
+];
+const WP5058_VAR_COMPLETE: [&str; 14] = [
+    "alias:CA1<int>",
+    "alias:CA2<Hold>",
+    "alias:CA3<int>",
+    "alias:CA8<int>",
+    "alias:CA9<int>",
+    "alias:CS<int>",
+    "alias:CP<int>",
+    "alias:CK<D6>",
+    "alias:CA11<int>",
+    "alias:CA12<int>",
+    "alias:CA13<int>",
+    "alias:CA18<int>",
+    "alias:CA19<int>",
+    "alias:CA20<int>",
+];
+/// The former gaps: closed by the template definition parts' read scopes
+/// (WP-5078) and, for a non-template constructor's body (`G16`), by the
+/// walk of a construction's constructor run (WP-5115).
+const WP5058_VAR_GAPS_CLOSED: [&str; 6] = [
+    "alias:G11<int>",
+    "alias:G12<int>",
+    "alias:G13<int>",
+    "alias:G14<int>",
+    "alias:G16<int>",
+    "alias:G17<int>",
+];
+const WP5058_VAR_GAPS: [&str; 1] = ["alias:G15<int>"];
+/// The clean twins of the former gaps a template definition part's read
+/// scope (WP-5078) or a constructor run's walk (WP-5115) closes.
+const WP5078_PART_FORMER_GAPS_CLEAN: [&str; 5] =
+    ["alias:CG11<int>", "alias:CG12<int>", "alias:CG13<int>", "alias:CG14<int>", "alias:CG16<int>"];
+
+/// WP-5058 (spec/ast.md §18.14.11): a variable's initialization records the
+/// classes it reads where it is written and where it is instantiated, so a
+/// constructor choice made by a base query of a missed class (a conversion
+/// function's pointer result, a cast) charges every key reading the value:
+/// variable templates, static data members of class templates (written and
+/// instantiated), a partial specialization, a trait in the initializer
+/// (T3 traits reading bases or layout included, in a variable template and
+/// in a namespace-scope variable), a namespace-scope variable and a static
+/// data member of a non-template class; a trait or `sizeof` over a class
+/// whose base a charged `BaseClause` key picked charges too. The clean
+/// twins and a structural trait (`__is_class`) stay complete; the known
+/// gaps read
+/// `unaccounted=0`. At both compat levels, under the verifier.
+#[test]
+fn wp5058_var_init_read_sets_charge() {
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("extent-var-init-reads.cpp", src, compat);
+        for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
+            assert_eq!(accounts.get(*label), Some(&Some(1)), "{label} compat {compat}:\n{dump}");
+        }
+        for label in
+            WP5058_VAR_COMPLETE.iter().chain(&WP5078_PART_FORMER_GAPS_CLEAN).chain(&WP5058_VAR_GAPS)
+        {
+            assert_eq!(accounts.get(*label), Some(&Some(0)), "{label} compat {compat}:\n{dump}");
+        }
+    }
+}
+
+/// WP-5058 value-flip twins: with `W`'s `noexcept` over `sizeof(int)` and
+/// over `sizeof(long)`, every charged shape flips its value (clang 19's and
+/// 22's, checked by the static assertions) and charges both ways; the clean
+/// twins keep theirs and stay complete; the closed gaps flip and charge;
+/// the known gaps flip and stay complete.
+#[test]
+fn wp5058_var_init_read_sets_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads.cpp");
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(a1::value == {v} && a2::value == {v} && a3::value == {v} && a4::value == {v});
+static_assert(a5::value == {v} && a6::value == {v} && a7::value == ({v} == 1));
+static_assert(a8::value == {v} && a9::value == {v} && a10::value == {v});
+static_assert(a11::value == {v} && a12::value == {v} && a13::value == ({v} == 1));
+static_assert(ca11::value == 1 && ca12::value == 1 && ca13::value);
+static_assert(a18::value == {v} && a19::value == {v} && a20::value == {v});
+static_assert(ca18::value == 1 && ca19::value == 1 && ca20::value == 1);
+static_assert(ca1::value == 1 && ca2::value == 1 && ca3::value == 1 && ca8::value == 1);
+static_assert(ca9::value == 1 && cs1::value == 1 && cp1::value == sizeof(void *) && ck1::value);
+static_assert(g11::value == {v} && g12::value == {v} && g13::value == {v} && g14::value == {v});
+static_assert(cg11::value == 1 && cg12::value == 1 && cg13::value == 1 && cg14::value == 1);
+static_assert(g15::value == {v} && g16::value == {v} && g17::value == {v});
+static_assert(cg16::value == 1);
+"
+            );
+            let (accounts, dump) = key_accounts("var_init_flip.cpp", &twin, compat);
+            for label in WP5058_VAR_CHARGED.iter().chain(&WP5058_VAR_GAPS_CLOSED) {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5058_VAR_COMPLETE
+                .iter()
+                .chain(&WP5078_PART_FORMER_GAPS_CLEAN)
+                .chain(&WP5058_VAR_GAPS)
+            {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5058 r4 (spec/ast.md §18.14.11): a variable's initialization charges
+/// a read of a variable carrying a bit (a namespace-scope chain, a static data
+/// member, a variable template over the chain, a variable template
+/// specialization, a class template's static data member instantiated here
+/// or earlier, a reference, an aggregate, a default argument).
+/// Every row flips its value with `W`'s `noexcept` (the static assertions);
+/// the clean twins over `D6C` keep theirs and stay complete, but for the
+/// reads of a class template's static data member or variable template
+/// over `D6C` (`CV5`-`CV7`), which the namespace-scope declaration's
+/// constant-evaluation walk charges (conservative, WP-5062). The former
+/// gaps the declaration extents close charge (a satisfaction answered from
+/// the cache, `C1`; a local variable of a non-template constexpr function,
+/// `B14`), and so does a class template's non-type default template
+/// argument through the template's head bit (`D16`, WP-5106). WP-5058 r5: a variable of dependent
+/// type charges for a `noexcept` operator and for a call of a function
+/// template specialization (`N1`-`N4`, failing closed: their twins over a
+/// clean `noexcept` and body, `CN1`-`CN4`, charge too, conservative); a
+/// concept-id's satisfaction charges cold, warmed by a `static_assert`,
+/// and warmed by a variable template for a namespace-scope variable
+/// (`SA1`-`SA4`), with twins over `D6C` that stay complete. WP-5058 r6: the
+/// same for a constexpr function instantiated from a pattern whose body
+/// needs no dependent lookup (a function template specialization, a static
+/// member function and a constructor of a class template specialization,
+/// and a class template static data member calling the first, `F1`-`F4`;
+/// their clean twins `CF1`-`CF4` charge too, conservative). At both compat
+/// levels.
+#[test]
+fn wp5058_var_init_chains_charge() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-chains.cpp");
+    let charged = [
+        "V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V14", "CV5", "CV6", "CV7", "C1",
+        "B14", "N1", "N2", "N3", "N4", "CN1", "CN2", "CN3", "CN4", "SA1", "SA2", "SA3", "SA4",
+        "F1", "F2", "F3", "F4", "CF1", "CF2", "CF3", "CF4", "D16",
+    ];
+    let complete =
+        ["CV1", "CV2", "CV3", "CV4", "CV8", "CV9", "CV14", "CSA1", "CSA2", "CSA3", "CSA4"];
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(v1::value == {v} && v2::value == {v} && v3::value == {v} && v4::value == {v});
+static_assert(v5::value == {v} && v6::value == {v} && v7::value == {v} && v8::value == {v});
+static_assert(v9::value == {v} && v14::value == {v});
+static_assert(cv1::value == 1 && cv2::value == 1 && cv3::value == 1 && cv4::value == 1);
+static_assert(cv5::value == 1 && cv6::value == 1 && cv7::value == 1 && cv8::value == 1);
+static_assert(cv9::value == 1 && cv14::value == 1);
+static_assert(c1::value == {v} && d16::value == {v} && b14::value == {v});
+static_assert(n1v::value == {v} && n2v::value == {v} && n3v::value == {v} && n4v::value == {v});
+static_assert(cn1v::value == 1 && cn2v::value == 1 && cn3v::value == 1 && cn4v::value == 1);
+static_assert(sa1::value == {v} && sa2::value == {v} && sa3::value == {v} && sa4::value == {v});
+static_assert(csa1::value == 1 && csa2::value == 1 && csa3::value == 1 && csa4::value == 1);
+static_assert(f1v::value == {v} && f2v::value == {v} && f3v::value == {v} && f4v::value == {v});
+static_assert(cf1v::value == 1 && cf2v::value == 1 && cf3v::value == 1 && cf4v::value == 1);
+"
+            );
+            let (accounts, dump) = key_accounts("var_init_chains.cpp", &twin, compat);
+            let at = |name: &str| format!("alias:{name}<int>");
+            let rows =
+                charged.iter().map(|n| (at(n), 1)).chain(complete.iter().map(|n| (at(n), 0)));
+            for (label, want) in rows {
+                assert_eq!(
+                    accounts.get(&label),
+                    Some(&Some(want)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5058 r3: `__builtin_structured_binding_size` in a variable's
+/// initialization notes its operand like every trait but a structural or
+/// qualifier one, so a base picked by a charged `BaseClause` key charges a
+/// key reading the variable (a variable template, a namespace-scope
+/// variable); the twins over a base picked by `__is_same` stay complete.
+/// The value flips with `sizeof(T) == sizeof(int)`. Compat 22 only: clang
+/// 19 does not have the builtin.
+#[test]
+fn wp5058_var_init_structured_binding_size_charges() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-reads-sbs.cpp");
+    for (size, v) in [("int", 2), ("long", 1)] {
+        let mut twin =
+            src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let _ = writeln!(
+            twin,
+            "static_assert(s1::value == {v} && s2::value == {v} && cs1::value == 1 && cs2::value == 1);"
+        );
+        let (accounts, dump) = key_accounts("var_init_sbs.cpp", &twin, 22);
+        for (label, want) in [
+            ("alias:S1<int>", 1),
+            ("alias:S2<int>", 1),
+            ("alias:CS1<int>", 0),
+            ("alias:CS2<int>", 0),
+        ] {
+            assert_eq!(accounts.get(label), Some(&Some(want)), "{label} sizeof({size}):\n{dump}");
+        }
+    }
+}
+
+/// WP-5115 (spec/ast.md §18.14.11): a variable's initialization follows a
+/// construction into the run of its constexpr constructor, as the key
+/// path's body closure does, and charges a `noexcept` operator in it
+/// whatever the variable's type. With `W`'s `noexcept` over `sizeof(int)`
+/// and over `sizeof(long)` (computed first by `pre`), the `int` variable
+/// template over a class template's constructor (`E1`, complete before),
+/// through a base class (`E2`) and a member subobject (`E3`), flips its
+/// value and charges like the variable of type `T` (`T1`) and the key
+/// reading the construction directly (`K1`); so do a static data member
+/// (`E4`) and an aggregate's default member initializer (`E5`). The twin
+/// over a clean exception specification charges too (conservative, `CE1`);
+/// the twins whose default member initializer reads nothing or a clean
+/// constant keep their value and stay complete (`CE2`, `CE3`).
+///
+/// r2 (all complete before): the default argument of the constructor an
+/// implicit base or member initialization runs (`EA2`, `EA4`); a default
+/// member initializer calling a lambda (`EL`), a function template
+/// specialization (`EM1`), a constexpr function (`EM2`) or a static member
+/// function (`EM3`); a written mem-initializer (`EQ1`); a virtual override
+/// called through a base reference (`EV`), which the construction's virtual
+/// members reach. Each variable row agrees with the key reading the same
+/// construction directly (`KA2`, `KL`, `KQ1`, `KV`), and so does each clean
+/// twin (`CA2`/`CKA2`, `CL`/`CKL`, `CM1`/`CKM1`, `CQ1`/`CKQ1`, `CEV`/`CKV`;
+/// the lambda is conservative on both paths).
+/// At both compat levels, under the verifier.
+#[test]
+fn wp5115_var_init_nsdmi_noexcept_charges() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-var-init-nsdmi.cpp");
+    let charged = [
+        "E1", "T1", "K1", "E2", "E3", "E4", "E5", "CE1", "EA2", "EA4", "KA2", "EL", "KL", "EM1",
+        "EM2", "EM3", "EQ1", "KQ1", "CL", "CKL", "EV", "KV",
+    ];
+    let complete = [
+        "CE2", "CE3", "CA2", "CA4", "CKA2", "CM1", "CKM1", "CM2", "CM3", "CQ1", "CKQ1", "CEV",
+        "CKV",
+    ];
+    // A variable row and the key reading the same construction directly.
+    let agree = [
+        ("EA2", "KA2"),
+        ("EA4", "KA2"),
+        ("EL", "KL"),
+        ("EQ1", "KQ1"),
+        ("CA2", "CKA2"),
+        ("CA4", "CKA2"),
+        ("CL", "CKL"),
+        ("CM1", "CKM1"),
+        ("CQ1", "CKQ1"),
+        ("EV", "KV"),
+        ("CEV", "CKV"),
+    ];
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(e1::value == {v} && tt1::value == {v} && k1::value == {v});
+static_assert(e2::value == {v} && e3::value == {v} && e4::value == {v} && e5::value == {v});
+static_assert(ce1::value == 1 && ce2::value == 1 && ce3::value == 1);
+static_assert(ea2::value == {v} && ea4::value == {v} && ka2::value == {v});
+static_assert(el::value == {v} && kl::value == {v} && em1::value == {v});
+static_assert(em2::value == {v} && em3::value == {v} && eq1::value == {v} && kq1::value == {v});
+static_assert(ca2::value == 2 && ca4::value == 2 && cka2::value == 2 && cl::value == 1);
+static_assert(ckl::value == 1 && cm1::value == 1 && ckm1::value == 1 && cm2::value == 1);
+static_assert(cm3::value == 1 && cq1::value == 1 && ckq1::value == 1);
+static_assert(ev::value == {v} && kv::value == {v} && cev::value == 1 && ckv::value == 1);
+"
+            );
+            let (accounts, dump) = key_accounts("var_init_nsdmi.cpp", &twin, compat);
+            let at = |name: &str| format!("alias:{name}<int>");
+            let rows =
+                charged.iter().map(|n| (at(n), 1)).chain(complete.iter().map(|n| (at(n), 0)));
+            for (label, want) in rows {
+                assert_eq!(
+                    accounts.get(&label),
+                    Some(&Some(want)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (var, key) in agree {
+                assert_eq!(
+                    accounts.get(&at(var)),
+                    accounts.get(&at(key)),
+                    "{var} vs {key} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// The keys of `extent-part-reads.cpp` (WP-5078): the shapes the read set
+/// of a template definition part, a non-template default argument, member
+/// initializer or enumerator, or a class's array bound or bit-field width
+/// charges; their clean twins; and the reads that do not reach the missed
+/// part.
+const WP5078_PART_CHARGED: [&str; 35] = [
+    "alias:P1<int>",
+    "alias:P2<int>",
+    "alias:P3<int>",
+    "alias:P4<int>",
+    "alias:P5<int>",
+    "alias:P6<int>",
+    "alias:P7<int>",
+    "alias:P8<int>",
+    "alias:P9<int>",
+    "alias:P10<int>",
+    "alias:P11<int>",
+    "alias:P12<int>",
+    "alias:P13<int>",
+    "alias:P14<int>",
+    "alias:P15<int>",
+    "alias:P16<int>",
+    "alias:P17<int>",
+    "alias:P19<int>",
+    "alias:P20<int>",
+    "alias:P18<int>",
+    "alias:P21<int>",
+    "alias:P22<int>",
+    "alias:P23<int>",
+    "alias:P24<int>",
+    "alias:P25<int>",
+    "alias:P26<int>",
+    "alias:P27<int>",
+    "alias:P28<int>",
+    "alias:P29<int>",
+    "alias:P30<int>",
+    "alias:P31<int>",
+    "alias:P32<int>",
+    "alias:P33<int>",
+    "alias:P34<int>",
+    "alias:P35<int>",
+];
+const WP5078_PART_CLEAN: [&str; 31] = [
+    "alias:CP1<int>",
+    "alias:CP2<int>",
+    "alias:CP3<int>",
+    "alias:CP4<int>",
+    "alias:CP5<int>",
+    "alias:CP6<int>",
+    "alias:CP7<int>",
+    "alias:CP8<int>",
+    "alias:CP9<int>",
+    "alias:CP10<int>",
+    "alias:CP11<int>",
+    "alias:CP15<int>",
+    "alias:CP16<int>",
+    "alias:CP17<int>",
+    "alias:CP19<int>",
+    "alias:CP18<int>",
+    "alias:CP21<int>",
+    "alias:CP22<int>",
+    "alias:CP23<int>",
+    "alias:CP24<int>",
+    "alias:CP25<int>",
+    "alias:CP26<int>",
+    "alias:CP27<int>",
+    "alias:CP28<int>",
+    "alias:CP29<int>",
+    "alias:CP30<int>",
+    "alias:CP31<int>",
+    "alias:CP32<int>",
+    "alias:CP33<int>",
+    "alias:CP34<int>",
+    "alias:CP35<int>",
+];
+/// Clean twins over a class template member's `noexcept(noexcept(..))`
+/// that the member declaration extent charges (conservative, WP-5068).
+const WP5078_PART_CLEAN_CONSERVATIVE: [&str; 4] =
+    ["alias:CP12<int>", "alias:CP13<int>", "alias:CP14<int>", "alias:CP20<int>"];
+/// Reads that do not reach the missed part: complete.
+const WP5078_PART_UNREAD: [&str; 4] =
+    ["alias:O1<int>", "alias:O7<int>", "alias:O8<int>", "alias:O9<Th9 &&>"];
+/// Reads that do not reach the missed part but name a declaration whose
+/// member or namespace-scope declaration extent read it (WP-5068, WP-5062):
+/// charged, conservatively.
+const WP5078_PART_UNREAD_CONSERVATIVE: [&str; 11] = [
+    "alias:O2<int>",
+    "alias:O3<int>",
+    "alias:O4<int>",
+    "alias:O5<int>",
+    "alias:O6<int>",
+    "alias:O10<int>",
+    "alias:O11<int>",
+    "alias:O12<int>",
+    "alias:O13<int>",
+    "alias:O14<int>",
+    "alias:O15<int>",
+];
+
+/// WP-5078 (spec/ast.md §18.14.11): a function template's body, a default
+/// argument, a default member initializer, an enumerator's value and an
+/// exception specification record the classes they read where they are
+/// written, so a constructor choice made by a base query of a missed class
+/// charges every key that reuses the part (and the class or enumeration
+/// whose layout it fixed, whose head's requested alignment it computed,
+/// or whose enum-base it named), at both compat levels and both values of `W`'s
+/// `noexcept` (clang 19's and 22's, checked by the static assertions). The
+/// clean twins and the reads that do not reach the missed part keep their
+/// values and stay complete, but for the twins over a class template
+/// member's exception specification (`CP12`-`CP14`, `CP20`) and the reads
+/// of a declaration whose member or namespace-scope declaration extent read
+/// the missed part (`O2`-`O6`, `O10`-`O15`), which those extents charge
+/// (conservative, WP-5068, WP-5062).
+#[test]
+fn wp5078_part_read_sets_value_flip_twins() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-part-reads.cpp");
+    for compat in [19, 22] {
+        for (size, v, b) in [("int", 2, false), ("long", 1, true)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let (wide, narrow) = if v == 2 { (8, 4) } else { (4, 8) };
+            let _ = write!(
+                twin,
+                "\
+static_assert(p1::value == {v} && p2::value == {v} && p3::value == {v} && p4::value == {v});
+static_assert(p5::value == {v} && p6::value == {v} && p7::value == {v} && p8::value == {v});
+static_assert(p9::value == {v} && p10::value == {v} && p11::value == {v} + 1);
+static_assert(p12::value == {b} && p13::value == {b} && p14::value == {b});
+static_assert(p15::value == {v} && p16::value == {wide} && p17::value == {narrow});
+static_assert(p18::value == {b} && p19::value == {v} && w19 == {v});
+static_assert(p20::value == {b} && w20 == {b});
+static_assert(p21::value == {v} * 8 && p22::value == {v} * 8 && p23::value == {v} * 8);
+static_assert(p24::value == {v} * 8 && p25::value == {v} && p26::value == {v} * 8);
+static_assert(w26 == {v} * 8);
+static_assert(p27::value == {wide} && p28::value == {wide} && p29::value == {wide});
+static_assert(p30::value == {wide} && p31::value == {v} * 8 && p32::value == {v} * 8);
+static_assert(p33::value == {v} * 8 && p34::value == {v} * 8 && p35::value == {v} * 8);
+static_assert(cp1::value == 1 && cp2::value == 1 && cp3::value == 1 && cp4::value == 1);
+static_assert(cp5::value == 1 && cp6::value == 1 && cp7::value == 1 && cp8::value == 1);
+static_assert(cp9::value == 1 && cp10::value == 1 && cp11::value == 2);
+static_assert(cp12::value && cp13::value && cp14::value);
+static_assert(cp15::value == 1 && cp16::value == 4 && cp17::value == 8);
+static_assert(cp18::value && cp19::value == 1 && cp20::value);
+static_assert(cp21::value == 8 && cp22::value == 8 && cp23::value == 8 && cp24::value == 8);
+static_assert(cp25::value == 1 && cp26::value == 8 && cw26 == 8);
+static_assert(cp27::value == 4 && cp28::value == 4 && cp29::value == 4);
+static_assert(cp30::value == 4 && cp31::value == 8 && cp32::value == 8);
+static_assert(cp33::value == 8 && cp34::value == 8 && cp35::value == 8);
+static_assert(o1::value == 4 && o2::value == 5 && o3::value == 5 && o4::value == 5);
+static_assert(o5::value == 5 && o6::value && o7::value == 7 && o8::value == sizeof(void *));
+static_assert(o9::value && o10::value == 8 && o11::value == 4 && o12::value == 5);
+static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
+"
+            );
+            let (accounts, dump) = key_accounts("part_reads_flip.cpp", &twin, compat);
+            for label in WP5078_PART_CHARGED
+                .iter()
+                .chain(&WP5078_PART_CLEAN_CONSERVATIVE)
+                .chain(&WP5078_PART_UNREAD_CONSERVATIVE)
+            {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5078_PART_CLEAN.iter().chain(&WP5078_PART_UNREAD) {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// Keys of `extent-part-gaps.cpp` that are known gaps (WP-5105): a
+/// templated function's body (its ctor-initializers included) reads a
+/// partial selection it does not record, or an unproved `noexcept`, and the
+/// key stays complete.
+const WP5078_PART_GAPS: [&str; 3] = ["alias:P5<int>", "alias:P25<int>", "alias:P30<int>"];
+/// Former gaps of `extent-part-gaps.cpp` that the member and namespace-scope
+/// declaration extents (WP-5068, WP-5062) hold: they charge.
+const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
+    "alias:P1<int>",
+    "alias:P2<int>",
+    "alias:P3<int>",
+    "alias:P4<int>",
+    "alias:P6<int>",
+    "alias:P7<int>",
+    "alias:P8<int>",
+    "alias:P9<int>",
+    "alias:P10<int>",
+    "alias:P11<int>",
+    "alias:P12<int>",
+];
+
+/// WP-5078 r5 (spec/ast.md §18.14.11): the known gaps of the part read
+/// scopes are pinned open. Each key of `extent-part-gaps.cpp` in
+/// `WP5078_PART_GAPS` stays complete at compat 19 and 22 while its value
+/// flips with `sizeof(int)` against `sizeof(long)` (16 or 8, and 8 or 4 for
+/// the size of `E4`); the array-bound and class-head `alignas` controls over
+/// the same selection charge, and so do the former gaps the member and
+/// namespace-scope declaration extents hold (`WP5078_PART_GAPS_CLOSED`). A
+/// fix for WP-5105 turns the pinned rows to 1.
+#[test]
+fn wp5078_part_gaps_pinned_open() {
+    use std::fmt::Write as _;
+    let src = include_str!("../../../tests/conformance/written_refs/extent-part-gaps.cpp");
+    for compat in [19, 22] {
+        for (size, v) in [("int", 2), ("long", 1)] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                twin,
+                "\
+static_assert(p1::value == {v} * 8 && p2::value == {v} * 8 && p3::value == {v} * 8);
+static_assert(p4::value == {v} * 4 && p5::value == {v} * 8 && p6::value == {v} * 8);
+static_assert(p7::value == {v} * 8 && p8::value == {v} * 8 && p9::value == {v} * 8);
+static_assert(p10::value == {v} * 8 && p11::value == {v} * 8 && p12::value == {v} * 8);
+static_assert(p15::value == {v} * 8 && p16::value == {v} * 8);
+static_assert(p25::value == {v} * 8 && p30::value == {v} * 8);
+"
+            );
+            let (accounts, dump) = key_accounts("part_gaps_flip.cpp", &twin, compat);
+            for label in WP5078_PART_GAPS {
+                // Known gap, WP-5105: complete although the value flips.
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in WP5078_PART_GAPS_CLOSED.iter().chain(&["alias:P15<int>", "alias:P16<int>"])
+            {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(1)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
         }
     }
 }
@@ -39609,7 +40735,8 @@ using u6 = Ctor<T6, Src2>;
 /// function's body read by a constant evaluation (`CF<int>`) and a generic
 /// lambda's body whose call operator is specialized after its declaration
 /// ended (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
-/// inline function), charged through the body closure (WP-4641).
+/// inline function), charged through the body closure (WP-4641) in every
+/// order (WP-5089).
 const WP5062_NS_CHARGED: [&str; 53] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
@@ -39790,8 +40917,8 @@ static_assert(k35::value == {yes} && k36::value == {yes} && k37::value == {yes})
 static_assert(k38::value == {yes} && k39::value == {yes} && k40::value == {yes});
 static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(o44, bool));
 static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
-static_assert(g45::value == {yes} && g46::value == {yes} && g47::value == {yes});
-static_assert(g48::value == {yes} && k49::value == {yes} && k50::value == {yes});
+static_assert(k45::value == {yes} && k46::value == {yes} && k47::value == {yes});
+static_assert(k48::value == {yes} && k49::value == {yes} && k50::value == {yes});
 static_assert(k51::value == {yes});
 static_assert(__is_same(k56, Meta) == {yes});
 static_assert(__is_same(k57, Meta) == {yes} && __is_same(k58, Meta) == {yes});
@@ -39836,8 +40963,24 @@ static_assert(k64::value == {yes});
 /// every extent, and, through the body closure (WP-4641), the readers of a
 /// class member's declaration, of a `constexpr` function's or generic
 /// lambda's body, and of a proved trait or `sizeof` over a class whose fact
-/// such a body formed.
-const WP5062_COVERAGE_CHARGED: [&str; 54] = [
+/// such a body formed; a lambda in a default template argument whose body
+/// names a missed alias (`XB16I`..`XB16K`), through its call operator's
+/// pattern bit (WP-5089); and the readers of a concept whose definition's
+/// constraint reads a missed part in a lambda's body (`XB12`, `XB16H`),
+/// through the concept's bit (WP-5125). A variable whose initializer read
+/// a missed class charges through its own bit (WP-5058) where it is read
+/// before its definition (`XA11`, `XA11S`) or by a template-head default
+/// argument (`XB4`). An explicit or partial specialization declared by a
+/// missed argument sets its primary template's head bit (WP-5106), read by
+/// `XA12`, `XA12V` and `XA13`, and so does a class template's default
+/// template argument, read by `XB4B` and `XB10`.
+const WP5062_COVERAGE_CHARGED: [&str; 67] = [
+    "alias:XB4B<int>",
+    "alias:XB10<int>",
+    "alias:XA12<Meta>",
+    "alias:XA12V<Meta>",
+    "alias:XA13<int>",
+    "alias:XA10<E9>",
     "alias:Ret<UA1>",
     "alias:Ret<UA2>",
     "alias:Ret<UA3>",
@@ -39847,6 +40990,8 @@ const WP5062_COVERAGE_CHARGED: [&str; 54] = [
     "alias:XA7<int>",
     "alias:Ret<UA8>",
     "alias:XA9<int>",
+    "alias:XA11<int>",
+    "alias:XA11S<int>",
     "alias:XSG<int>",
     "alias:XLC<int>",
     "alias:XLCC<int>",
@@ -39855,7 +41000,6 @@ const WP5062_COVERAGE_CHARGED: [&str; 54] = [
     "alias:XQ3<int>",
     "alias:XO1<int>",
     "alias:XO2<int>",
-    "alias:XO3<int>",
     "alias:Ret<UO4>",
     "alias:XR1<int>",
     "alias:XR2<int>",
@@ -39870,6 +41014,7 @@ const WP5062_COVERAGE_CHARGED: [&str; 54] = [
     "alias:XB1<int>",
     "alias:XB2<int>",
     "alias:XB3<int>",
+    "alias:XB4<int>",
     "alias:XB5<int>",
     "alias:XB6<int>",
     "alias:XB7<int>",
@@ -39880,6 +41025,7 @@ const WP5062_COVERAGE_CHARGED: [&str; 54] = [
     "alias:Ret<UA7>",
     "alias:XB8<int>",
     "alias:XB11<int>",
+    "alias:XB12<int>",
     "alias:XB16A<int>",
     "alias:XB16B<int>",
     "alias:XB16C<int>",
@@ -39887,35 +41033,30 @@ const WP5062_COVERAGE_CHARGED: [&str; 54] = [
     "alias:XB16E<int>",
     "alias:XB16F<int>",
     "alias:XB16G<int>",
+    "alias:XB16H<int>",
+    "alias:XB16I<int>",
+    "alias:XB16J<int>",
+    "alias:XB16K<int>",
     "alias:XS8<int>",
     "alias:XS9<int>",
     "alias:XS10<int>",
     "alias:XS11<int>",
     "alias:XS12<int>",
 ];
-/// Its keys complete under both values: the clean twin, and the readers of
-/// the open paths (the rule's two "not held" clauses and the paths outside
-/// it, WP-5111), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 12] = [
-    "alias:Ret<UC1>",
-    "alias:XA10<E9>",
-    "alias:XA11<int>",
-    "alias:XA11S<int>",
-    "alias:XA12<Meta>",
-    "alias:XB4<int>",
-    "alias:XB4B<int>",
-    "alias:XB9<int>",
-    "alias:XB10<int>",
-    "alias:XB12<int>",
-    "alias:XB13<int>",
-    "alias:XB16H<int>",
-];
+/// Its keys complete under both values: the clean twin, a trait the
+/// initialization read scope of the variable that holds it accounts
+/// (`XO3`, WP-5058: proved, not default-denied), and the readers of the
+/// open paths (the rule's "not held" clauses and the paths outside it,
+/// WP-5111), complete while their values flip.
+const WP5062_COVERAGE_COMPLETE: [&str; 4] =
+    ["alias:Ret<UC1>", "alias:XO3<int>", "alias:XB9<int>", "alias:XB13<int>"];
 
 /// WP-5062: the read-coverage rows flip with `W`'s `noexcept` at compat 19
-/// and 22: the charged rows stay charged, the open rows stay complete, and
-/// the variable template's explicit specialization and the class template's
-/// partial specialization declared by a missed argument (`XA12V<Meta>`,
-/// `XA13<int>`) are complete until that argument selects them.
+/// and 22: the charged rows stay charged and the open rows stay complete.
+/// An explicit or partial specialization declared by a missed argument sets
+/// its primary template's head bit (WP-5106), so its readers (`XA12<Meta>`,
+/// `XA12V<Meta>`, `XA13<int>`) charge whichever specialization the argument
+/// selects.
 #[test]
 fn wp5062_namespace_read_coverage_value_flip_twins() {
     use std::fmt::Write as _;
@@ -39938,9 +41079,10 @@ static_assert(gB1::value == {yes} && (gB2::value == 1) == {yes} && gB3::value ==
 static_assert((gB4b::value == 1) == {yes} && gB5::value == {yes} && __is_same(gB6, Meta) == {yes});
 static_assert(__is_same(gB7, Meta) == {yes} && gB8::value == {yes} && __is_same(gB9, Meta) == {yes});
 static_assert(__is_same(gB10, Meta) == {yes} && gB11::value == {yes} && gB12::value == {yes});
-static_assert(__is_same(gB13, Meta) == {yes} && gB16a::value == {yes} && gB16b::value == {yes});
-static_assert(gB16c::value == {yes} && gB16d::value == {yes} && gB16e::value == {yes} && gB16f::value == {yes});
-static_assert(gB16g::value == {yes} && gB16h::value == {yes} && kSG::value == {yes} && kLC::value == {yes});
+static_assert(__is_same(gB13, Meta) == {yes} && kB16a::value == {yes} && kB16b::value == {yes});
+static_assert(kB16c::value == {yes} && kB16d::value == {yes} && kB16e::value == {yes} && kB16f::value == {yes});
+static_assert(kB16g::value == {yes} && gB16h::value == {yes} && kSG::value == {yes} && kLC::value == {yes});
+static_assert(kB16i::value == {yes} && kB16j::value == {yes} && kB16k::value == {yes});
 static_assert(oO1::value && oO2::value && oO3::value && __is_same(oO4, IC<bool, true>));
 static_assert(kQ1::value == {yes} && kQ2::value == {yes} && kQ3::value == {yes});
 static_assert(kR1::value == {yes} && kR2::value == {yes} && kR3::value == {yes});
@@ -39967,13 +41109,474 @@ static_assert(oLCC::value);
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            let a12v = u16::from(size == "long");
-            for label in ["alias:XA12V<Meta>", "alias:XA13<int>"] {
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(a12v)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
+        }
+    }
+}
+
+/// WP-5089: the eight positions of a generic lambda whose call operator is
+/// specialized after the declaration containing the lambda-expression has
+/// ended (design row B16), as `(declaration, call)`; `{L}` is the
+/// lambda-expression. The concept definition's reader is
+/// `IC<bool, C16<T>>`.
+const WP5089_POSITIONS: [(&str, &str); 8] = [
+    ("inline auto l16 = {L};", "l16()"),
+    ("struct SI16 { static inline auto sg = {L}; };", "SI16::sg()"),
+    ("struct NM16 { decltype({L}) f; };", "NM16{}.f()"),
+    ("struct AM16 { using L = decltype({L}); };", "AM16::L{}()"),
+    ("using LA16 = decltype({L});", "LA16{}()"),
+    ("inline auto mk16() { return {L}; }", "decltype(mk16()){}()"),
+    ("template <class L = decltype({L})> struct D16 { using type = L; };", "D16<>::type{}()"),
+    ("template <class U> concept C16 = ({L})() && sizeof(U) > 0;", "C16<int>"),
+];
+
+/// One WP-5089 source: the prelude in the `size` world (and `GT` when
+/// the declaration names it), then `primer` when given, the declaration `decl`, an earlier
+/// `static_assert` of `call` when `reuse`, and the reader `XB<int>` (of the
+/// concept `C16` when `concept`) asserted equal to `want`.
+fn wp5089_source(
+    size: &str,
+    primer: Option<&str>,
+    decl: &str,
+    call: &str,
+    reuse: bool,
+    concept: bool,
+    want: &str,
+) -> String {
+    use std::fmt::Write as _;
+    let mut src = format!(
+        "\
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+template <bool B, class A, class B2> struct Pick {{ using type = A; }};
+template <class A, class B2> struct Pick<false, A, B2> {{ using type = B2; }};
+struct Meta {{}};
+struct Other {{}};
+template <class T> struct TrB {{ using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; }};
+template <class T> struct Box {{ T t; using type = T; }};
+"
+    );
+    if decl.contains("GT::") {
+        src.push_str("using GT = Box<TrB<long>::type>;\n");
+    }
+    if let Some(primer) = primer {
+        src.push_str(primer);
+        src.push('\n');
+    }
+    src.push_str(decl);
+    src.push('\n');
+    if reuse {
+        let _ = writeln!(src, "static_assert({call} || !{call});");
+    }
+    if concept {
+        src.push_str("template <class T> using XB = IC<bool, C16<T>>;\n");
+    } else {
+        let _ = writeln!(src, "template <class T> using XB = IC<bool, {call} && sizeof(T)>;");
+    }
+    let _ = writeln!(src, "using k = XB<int>;\nstatic_assert(k::value == {want});");
+    src
+}
+
+/// WP-5089 (spec/ast.md §18.14.11): a generic lambda's body is read by
+/// every specialization of its call operator, so the reader of a call is
+/// charged whatever came before it: nothing (cold), an earlier read of the
+/// body's part (a primer), an earlier call of the same specialization
+/// outside every key (a reuse), or both. In each of the eight positions,
+/// under a written and a deduced return type, for a body whose read a
+/// constant evaluation re-checks (`noexcept`) and one it does not (a
+/// missed alias named in a nested-name-specifier, which only the call
+/// operator template's pattern bit carries), at compat 19 and 22, with the
+/// value flipping with `W`'s `noexcept`, under the verifier. The clean
+/// twins stay complete. The concept definition's reader charges in every
+/// order too, its satisfaction key with it: the definition holds its
+/// constraint's non-dependent reads and sets the concept's bit (WP-5125).
+#[test]
+fn wp5089_generic_lambda_pattern_bits_order_independent() {
+    let heads = ["[](auto...) -> bool", "[](auto...)"];
+    // (body, primer, defines GT, clean)
+    let bodies = [
+        ("noexcept(W<long>())", "constexpr bool primer = noexcept(W<long>());", false, false),
+        ("__is_same(GT::type, Meta)", "using primer = GT::type;", true, false),
+        ("(sizeof(int) == 4)", "constexpr bool primer = noexcept(W<long>());", false, true),
+    ];
+    let orders = [(false, false), (true, false), (false, true), (true, true)];
+    let worlds = [("int", "false"), ("long", "true")];
+    let mut cases = Vec::new();
+    for (pos, &(decl, call)) in WP5089_POSITIONS.iter().enumerate() {
+        for head in heads {
+            for body in bodies {
+                for order in orders {
+                    for world in worlds {
+                        cases.push((pos, decl, call, head, body, order, world));
+                    }
+                }
+            }
+        }
+    }
+    for compat in [19, 22] {
+        for &(pos, decl, call, head, (body, primer_decl, _, clean), (primer, reuse), (size, yes)) in
+            &cases
+        {
+            if clean && size == "long" {
+                continue;
+            }
+            let concept = pos == 7;
+            let decl = decl.replace("{L}", &format!("{head} {{ return {body}; }}"));
+            let want = if clean { "true" } else { yes };
+            let src = wp5089_source(
+                size,
+                primer.then_some(primer_decl),
+                &decl,
+                call,
+                reuse,
+                concept,
+                want,
+            );
+            let (accounts, dump) = key_accounts("wp5089.cpp", &src, compat);
+            let what = format!(
+                "position {pos} head `{head}` body `{body}` primer {primer} reuse {reuse} sizeof({size}) compat {compat}"
+            );
+            let reader = accounts.get("alias:XB<int>").copied().flatten();
+            if clean {
+                assert_eq!(reader, Some(0), "{what}:\n{src}\n{dump}");
+            } else {
+                assert_eq!(reader, Some(1), "{what}:\n{src}\n{dump}");
+                if concept {
+                    let sat = accounts.get("sat:C16<int>");
+                    assert_eq!(sat, Some(&Some(1)), "{what}:\n{src}\n{dump}");
+                }
+            }
+        }
+    }
+}
+
+/// What a WP-5125 constraint asserts of the readers of `C16<int>`. A
+/// constraint that starts with `sizeof(U) > 100 &&` is never satisfied for
+/// `int`, and no satisfaction check evaluates the rest of it: only the
+/// definition's walk reaches its operands there.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Wp5125 {
+    /// A non-dependent operand reads `W<long>`'s `noexcept`, and the
+    /// constraint is satisfied for `int` exactly when it is true: every
+    /// reader charges, in every order.
+    Charged,
+    /// The operands that are not dependent read nothing that flips: the
+    /// concept-id readers stay complete.
+    Clean,
+    /// Every operand that reads is dependent, or proved by the root walk:
+    /// the readers stay certified.
+    Dependent,
+    /// A twin whose satisfaction check charges by itself, whatever the
+    /// definition holds (the call of a lambda, a requires-expression whose
+    /// nested requirement the check evaluates), as it did before the
+    /// definition's walk reached these operands: its readers are only
+    /// asserted to be the same with the primer and without it (an earlier
+    /// check outside every key can charge the check of a requires-clause
+    /// by itself, as before). Its `sizeof(U) > 100 &&`
+    /// twin, which no check evaluates, shows the definition's bit clear
+    /// where the check does not interfere.
+    Conservative,
+}
+
+/// The first reader account, certificate and order a WP-5125 check saw.
+type Wp5125Seen = (Option<u16>, Option<bool>, String);
+
+/// WP-5125: the constraints of `wp5125_source`: a non-dependent `noexcept`
+/// read plainly, in a non-generic lambda's body, in a generic lambda's body
+/// under a written and a deduced return type, as the operand of a
+/// dependent atom, and as an operand no satisfaction check of `C16<int>`
+/// evaluates (conservative); then a clean lambda's body and two
+/// constraints whose operands are all dependent, the second through calls
+/// of overload sets (a free function found by argument-dependent lookup
+/// and a member of a constant), whose names read nothing until the
+/// satisfaction check resolves the calls.
+const WP5125_CONSTRAINTS: [(&str, Wp5125); 9] = [
+    ("noexcept(W<long>()) && sizeof(U) > 0", Wp5125::Charged),
+    ("([]() -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("([](auto...) -> bool { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("([](auto...) { return noexcept(W<long>()); })() && sizeof(U) > 0", Wp5125::Charged),
+    ("(sizeof(U) > 0) == noexcept(W<long>())", Wp5125::Charged),
+    ("sizeof(U) > 100 && noexcept(W<long>())", Wp5125::Charged),
+    ("([](auto...) -> bool { return sizeof(int) == 4; })() && sizeof(U) > 0", Wp5125::Clean),
+    ("sizeof(U) > 0 && requires(U u) { u + 1; } && true", Wp5125::Dependent),
+    ("sizeof(U) > 0 && sizeof(g(U{})) == sizeof(m.h(U{}))", Wp5125::Dependent),
+];
+
+/// WP-5125 r2: a non-dependent read in a requires-expression, each with its
+/// clean twin (`true` for the read) and its dependent-only twin: a nested
+/// requirement alone, under a dependent conjunction and beside a dependent
+/// one, a compound requirement's type-constraint argument, a type
+/// requirement's template argument, and a parameter's type (a
+/// non-dependent array bound).
+const WP5125_REQUIREMENTS: [(&str, Wp5125); 20] = [
+    ("requires (U u) { requires noexcept(W<long>()); }", Wp5125::Charged),
+    ("requires (U u) { requires true; }", Wp5125::Conservative),
+    ("requires (U u) { requires sizeof(u) > 0; }", Wp5125::Conservative),
+    ("sizeof(U) > 100 && requires (U u) { requires noexcept(W<long>()); }", Wp5125::Charged),
+    ("sizeof(U) > 100 && requires (U u) { requires true; }", Wp5125::Dependent),
+    ("sizeof(U) > 100 && requires (U u) { requires sizeof(u) > 0; }", Wp5125::Dependent),
+    ("requires (U u) { requires noexcept(W<long>()) && sizeof(u) > 0; }", Wp5125::Charged),
+    ("requires (U u) { requires true && sizeof(u) > 0; }", Wp5125::Conservative),
+    ("sizeof(U) > 100 && requires (U u) { requires true && sizeof(u) > 0; }", Wp5125::Dependent),
+    ("requires (U u) { requires noexcept(W<long>()); requires sizeof(u) > 0; }", Wp5125::Charged),
+    ("requires (U u) { { u } -> CB<noexcept(W<long>())>; }", Wp5125::Charged),
+    ("requires (U u) { { u } -> CB<true>; }", Wp5125::Dependent),
+    ("requires (U u) { { u } -> CB<(sizeof(U) > 0)>; }", Wp5125::Dependent),
+    (
+        "requires (U u) { typename EI<noexcept(W<long>()) && (sizeof(U) > 0)>::type; }",
+        Wp5125::Charged,
+    ),
+    ("requires (U u) { typename EI<true && (sizeof(U) > 0)>::type; }", Wp5125::Dependent),
+    ("requires (U u) { typename EI<(sizeof(U) > 0)>::type; }", Wp5125::Dependent),
+    (
+        "requires (U u, char (&a)[noexcept(W<long>()) + 1]) { requires sizeof(a) == 2; }",
+        Wp5125::Charged,
+    ),
+    ("requires (U u, char (&a)[true + 1]) { requires sizeof(a) == 2; }", Wp5125::Conservative),
+    (
+        "sizeof(U) > 100 && requires (U u, char (&a)[true + 1]) { requires sizeof(a) == 2; }",
+        Wp5125::Dependent,
+    ),
+    (
+        "sizeof(U) > 100 && requires (U u, char (&a)[sizeof(U) + 1]) { requires sizeof(a) > 2; }",
+        Wp5125::Dependent,
+    ),
+];
+
+/// WP-5125 r2: a non-dependent read in the other operands a dependent node
+/// holds, each with its clean twin and its dependent-only twin: an
+/// overload set's explicit template argument, a dependent template-id's
+/// argument in a nested-name-specifier, a lambda parameter's default
+/// argument, a generic lambda's default template argument, a fold
+/// expression's operand, a local variable's array bound in a lambda's
+/// body, a lambda's trailing requires-clause, a local class in a lambda's
+/// body (which the walk does not enter: charged, fail closed), a
+/// dependent `sizeof`'s non-dependent array bound, and a
+/// non-dependent `sizeof`'s array bound (a type the root walk does not
+/// enter).
+const WP5125_OPERANDS: [(&str, Wp5125); 24] = [
+    ("h<noexcept(W<long>())>(U{})", Wp5125::Charged),
+    ("h<true>(U{})", Wp5125::Dependent),
+    ("h<(sizeof(U) > 0)>(U{})", Wp5125::Dependent),
+    ("IC<bool, noexcept(W<long>()) && (sizeof(U) > 0)>::value", Wp5125::Charged),
+    ("IC<bool, true && (sizeof(U) > 0)>::value", Wp5125::Dependent),
+    ("IC<bool, (sizeof(U) > 0)>::value", Wp5125::Dependent),
+    ("[](U, bool b = noexcept(W<long>())) { return b; }(U{})", Wp5125::Charged),
+    ("[](U, bool b = true) { return b; }(U{})", Wp5125::Conservative),
+    ("[](U, bool b = sizeof(U) > 0) { return b; }(U{})", Wp5125::Conservative),
+    ("[]<bool B = noexcept(W<long>())>(U) { return B; }(U{})", Wp5125::Charged),
+    ("[]<bool B = (sizeof(U) > 0)>(U) { return B; }(U{})", Wp5125::Conservative),
+    (
+        "[](auto... v) { return (noexcept(W<long>()) && ... && (sizeof(v) > 0)); }(U{})",
+        Wp5125::Charged,
+    ),
+    ("[](auto... v) { return (true && ... && (sizeof(v) > 0)); }(U{})", Wp5125::Conservative),
+    ("[](U) { char a[noexcept(W<long>()) + 1]; return sizeof(a) == 2; }(U{})", Wp5125::Charged),
+    ("[](U) { char a[true + 1]; return sizeof(a) == 2; }(U{})", Wp5125::Conservative),
+    ("[](U) requires (noexcept(W<long>())) { return true; }(U{})", Wp5125::Charged),
+    ("[](U) requires (sizeof(U) > 0) { return true; }(U{})", Wp5125::Conservative),
+    ("[](U) { struct L { bool v = noexcept(W<long>()); }; return L{}.v; }(U{})", Wp5125::Charged),
+    ("sizeof(U[noexcept(W<long>()) + 1]) == 2 * sizeof(U)", Wp5125::Charged),
+    ("sizeof(U[true + 1]) == 2 * sizeof(U)", Wp5125::Dependent),
+    ("sizeof(U[sizeof(U) + 1]) > sizeof(U)", Wp5125::Dependent),
+    ("sizeof(char[noexcept(W<long>()) + 1]) == 2 && sizeof(U) > 0", Wp5125::Charged),
+    ("sizeof(char[true + 1]) == 2 && sizeof(U) > 0", Wp5125::Dependent),
+    ("sizeof(char[sizeof(U) + 1]) == 5 && sizeof(U) > 0", Wp5125::Dependent),
+];
+
+/// WP-5125: the readers of `C16<int>` in `wp5125_source`, as `(use,
+/// reader, whether the reader names the concept-id itself)`: a concept-id
+/// in an alias template's pattern and in a nested requirement, then the
+/// overload `f` constrained by a requires-clause, a trailing
+/// requires-clause, a type-constraint and an abbreviated function
+/// template's placeholder, read through the choice of `f(T{})`.
+const WP5125_USES: [(&str, &str, bool); 6] = [
+    ("template <class T> using XB = IC<bool, C16<T>>;", "{v}::value", true),
+    ("template <class T> using XB = IC<bool, requires { requires C16<T>; }>;", "{v}::value", true),
+    ("template <class T> requires C16<T> Meta f(T);", "__is_same({v}, Meta)", false),
+    ("template <class T> Meta f(T) requires C16<T>;", "__is_same({v}, Meta)", false),
+    ("template <C16 T> Meta f(T);", "__is_same({v}, Meta)", false),
+    ("Meta f(C16 auto);", "__is_same({v}, Meta)", false),
+];
+
+/// One WP-5125 source: the prelude in the `size` world, the concept `C16`
+/// with constraint `constraint`, the primer `noexcept(W<long>())` before
+/// or after it (`primer`: 0 none, 1 before, 2 after), an earlier check of
+/// `C16<int>` outside every key when `warm`, the use `decl` and its reader
+/// `XB<int>`, asserted equal to `want`, and a second concept-id reader
+/// `XB2<int>`.
+fn wp5125_source(
+    size: &str,
+    constraint: &str,
+    primer: u8,
+    warm: bool,
+    (decl, value, id): (&str, &str, bool),
+    want: bool,
+) -> String {
+    use std::fmt::Write as _;
+    let mut src = format!(
+        "\
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+struct Meta {{ int h(int) const; long h(long) const; }};
+struct Other {{}};
+int g(int);
+long g(long);
+constexpr Meta m{{}};
+template <class U, bool B> concept CB = B && sizeof(U) > 0;
+template <bool B, class X> constexpr bool h(X) {{ return B; }}
+template <bool B> struct EI {{}};
+template <> struct EI<true> {{ using type = int; }};
+"
+    );
+    let primer_decl = "constexpr bool primer = noexcept(W<long>());\n";
+    if primer == 1 {
+        src.push_str(primer_decl);
+    }
+    let _ = writeln!(src, "template <class U> concept C16 = {constraint};");
+    if primer == 2 {
+        src.push_str(primer_decl);
+    }
+    if warm {
+        src.push_str("static_assert(C16<int> || !C16<int>);\n");
+    }
+    src.push_str(decl);
+    src.push('\n');
+    if !id {
+        src.push_str("Other f(...);\ntemplate <class T> using XB = decltype(f(T{}));\n");
+    }
+    let check = value.replace("{v}", "k");
+    let _ = write!(
+        src,
+        "\
+using k = XB<int>;
+static_assert(({check}) == {want});
+template <class T> using XB2 = IC<bool, C16<T>>;
+using k2 = XB2<int>;
+static_assert(k2::value == {want});
+"
+    );
+    src
+}
+
+/// The dump line of key `label` (`alias:XB` for `alias:XB@..<int>`):
+/// whether it is certified.
+fn wp5125_certified(dump: &str, key: &str) -> Option<bool> {
+    dump.lines()
+        .find(|l| {
+            l.strip_prefix("keys  key=")
+                .and_then(|r| r.strip_prefix(key))
+                .is_some_and(|r| r.starts_with('@') && r.contains("<int> rows="))
+        })
+        .map(|l| l.ends_with(" cert=1"))
+}
+
+/// WP-5125 (spec/ast.md §18.14.11, concept bits): a concept definition
+/// holds its constraint's non-dependent reads, so a `noexcept` over an
+/// exception specification an earlier read already instantiated still sets
+/// the concept's bit, and every reader of the concept reads it. For each
+/// constraint and use, at compat 19 and 22, in both values of `W`'s
+/// `noexcept`, under the verifier, the reader's account and certificate
+/// are the same whatever came first: nothing, the primer before or after
+/// the concept's definition, and a check of `C16<int>` outside every key
+/// (its satisfaction-cache entry, which the reader's check hits). A
+/// concept-id reader (`XB` of the first two uses, and `XB2`) and the
+/// satisfaction key `sat:C16<int>` charge; a template constrained by the
+/// concept charges through its satisfaction key `sat:f<int>`. The clean
+/// lambda's concept-id readers stay complete, and the readers of the
+/// constraints whose operands are all dependent stay certified (but the
+/// nested requirement's and the abbreviated template's, which their
+/// requires-expression and invented parameter charge by themselves).
+#[test]
+fn wp5125_concept_definition_bits_order_independent() {
+    wp5125_check(&WP5125_CONSTRAINTS);
+}
+
+/// WP-5125 r2 (spec/ast.md §18.14.11, concept bits): the definition's walk
+/// reaches a requires-expression's requirements and parameters
+/// ([`WP5125_REQUIREMENTS`]), as `wp5125_concept_definition_bits_order_independent`.
+#[test]
+fn wp5125_concept_requirements_order_independent() {
+    wp5125_check(&WP5125_REQUIREMENTS);
+}
+
+/// WP-5125 r2 (spec/ast.md §18.14.11, concept bits): the definition's walk
+/// reaches the operands a dependent node holds outside its
+/// sub-expressions ([`WP5125_OPERANDS`]), as
+/// `wp5125_concept_definition_bits_order_independent`.
+#[test]
+fn wp5125_concept_operands_order_independent() {
+    wp5125_check(&WP5125_OPERANDS);
+}
+
+/// The WP-5125 matrix of `constraints` over [`WP5125_USES`], compat 19
+/// and 22, both values of `W`'s `noexcept`, the primer none, before and
+/// after the definition, cold and warm.
+fn wp5125_check(constraints: &[(&str, Wp5125)]) {
+    for compat in [19, 22] {
+        for &(constraint, kind) in constraints {
+            for (u, &use_) in WP5125_USES.iter().enumerate() {
+                for (size, yes) in [("int", false), ("long", true)] {
+                    let want = !constraint.starts_with("sizeof(U) > 100")
+                        && (kind != Wp5125::Charged || yes);
+                    // The orders compared: all of them, but for a
+                    // conservative twin, whose satisfaction check charges by
+                    // itself after a warm check, the primer's alone.
+                    let mut seen: [Option<Wp5125Seen>; 2] = [None, None];
+                    for primer in [0, 1, 2] {
+                        for warm in [false, true] {
+                            let seen = &mut seen[usize::from(warm && kind == Wp5125::Conservative)];
+                            let src = wp5125_source(size, constraint, primer, warm, use_, want);
+                            let (accounts, dump) = key_accounts("wp5125.cpp", &src, compat);
+                            let what = format!(
+                                "`{constraint}` use {u} primer {primer} warm {warm} sizeof({size}) compat {compat}"
+                            );
+                            let reader = accounts.get("alias:XB<int>").copied().flatten();
+                            let cert = wp5125_certified(&dump, "alias:XB");
+                            let second = accounts.get("alias:XB2<int>").copied().flatten();
+                            let sat = accounts.get("sat:C16<int>").copied().flatten();
+                            if let Some((r, c, first)) = seen {
+                                assert_eq!(
+                                    (reader, cert),
+                                    (*r, *c),
+                                    "order: {what} against {first}:\n{src}\n{dump}"
+                                );
+                            } else {
+                                *seen = Some((reader, cert, what.clone()));
+                            }
+                            let ctx = format!("{what}:\n{src}\n{dump}");
+                            match kind {
+                                Wp5125::Charged => {
+                                    assert_eq!(second, Some(1), "XB2 {ctx}");
+                                    assert!(sat.is_some_and(|n| n >= 1), "sat:C16 {ctx}");
+                                    if use_.2 {
+                                        assert_eq!(reader, Some(1), "{ctx}");
+                                    } else {
+                                        let f = accounts.get("sat:f<int>").copied();
+                                        assert_ne!(f, Some(Some(0)), "sat:f {ctx}");
+                                        assert_eq!(cert, Some(false), "{ctx}");
+                                    }
+                                }
+                                Wp5125::Dependent => {
+                                    assert_eq!(
+                                        wp5125_certified(&dump, "alias:XB2"),
+                                        Some(true),
+                                        "{ctx}"
+                                    );
+                                    if u != 1 && u != 5 {
+                                        assert_eq!(cert, Some(true), "{ctx}");
+                                    }
+                                }
+                                Wp5125::Clean => {
+                                    assert_eq!(second, Some(0), "XB2 {ctx}");
+                                    if u != 1 && u != 5 {
+                                        assert_eq!(reader, Some(0), "{ctx}");
+                                    }
+                                }
+                                Wp5125::Conservative => {}
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -40169,13 +41772,24 @@ struct node;
                 "compat={clang_compat}: unexpected divergence\n{dump}"
             );
             for line in dump.lines() {
-                if !line.starts_with("keys ") {
+                // Discarded-only marks (§18.14.14) are left out: Program B's
+                // keyless declaration is a live use, so the keys it shares
+                // with the discarded `operator=` trials are rightly unmarked
+                // there.
+                if !line.starts_with("keys ") || line.contains(" discarded-only=") {
                     continue;
                 }
-                // Normalize written place line numbers because Program B inserts
-                // a `static_assert` / keyless declaration line before `a` and `b`.
+                // Normalize non-template place line numbers (`written:` and
+                // non-template `tokenless:selected-ctor@`) because Program B
+                // inserts a `static_assert` / keyless declaration line before
+                // `a` and `b`.
                 let normalized = if let Some((head, _)) = line.split_once(" place=written:") {
                     format!("{head} place=written:<loc>")
+                } else if let Some((head, tail)) =
+                    line.split_once(" place=tokenless:selected-ctor@")
+                    && !tail.contains(" in=")
+                {
+                    format!("{head} place=tokenless:selected-ctor@<loc>")
                 } else {
                     line.to_owned()
                 };
@@ -41915,6 +43529,192 @@ namespace n2 {
     }
 }
 
+/// WP-5102 (landing merge with WP-5068): a base-choice read queued during a
+/// failed deduction's substitution (`SN<long>::mv`, found through a base
+/// chosen by the unkeyed `noexcept(W<long>())`) reaches the recording
+/// `Deduction` scope the holder walk passes, as an immediate charge does.
+/// In `deduction-base-choice-reads.cpp`, over `sizeof(int)` the deductions
+/// fail and their keys charge; over `sizeof(long)` they succeed and commit
+/// no key, while the keyed caller charges in both. The control `fc` (a
+/// fully keyed base choice) stays complete in both, under the verifier.
+#[test]
+fn wp5102_deduction_base_choice_reads_flip_twins() {
+    use std::fmt::Write as _;
+    let src =
+        include_str!("../../../tests/conformance/written_refs/deduction-base-choice-reads.cpp");
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = writeln!(
+                twin,
+                "static_assert(__is_same(Q1, int) == {yes} && __is_same(Q2, int) == {yes} \
+                 && __is_same(Q3, int) == {yes});"
+            );
+            let (accounts, dump) = key_accounts("deduction_base_choice_reads.cpp", &twin, compat);
+            let ctx = format!("sizeof({size}) compat {compat}: {accounts:?}\n{dump}");
+            for label in ["deduce:fq<long>", "deduce:gq<long>"] {
+                let want = (size == "int").then_some(Some(1));
+                assert_eq!(accounts.get(label).copied(), want, "{label} {ctx}");
+            }
+            assert_eq!(accounts.get("deduce:fc<long>"), Some(&Some(0)), "fc {ctx}");
+            assert_eq!(accounts.get("alias:RQ<long>"), Some(&Some(1)), "RQ {ctx}");
+        }
+    }
+}
+
+/// WP-5102: a failed or rejected `Deduction` key accounts the values its
+/// substitution reads by constant evaluation. In
+/// `deduction-value-reads.cpp`, `SV<long>::value` rests on the unkeyed
+/// `noexcept(W<long>())`; with `W`'s noexcept over `sizeof(int)` every
+/// deduction over it fails and its key charges, over `sizeof(long)` they
+/// succeed and commit no key, while the keyed callers charge in both twins.
+/// Controls (`fc`, `fx`, `fd`) stay complete in both. `fbp` and `fbdp`
+/// charge in both: the partial specialization of `vbp` they delegate to has
+/// a `noexcept` operator in its initializer, which its namespace-scope
+/// declaration extent charges (conservative, WP-5062).
+#[test]
+fn wp5102_deduction_value_reads_flip_twins() {
+    const FAILED: [&str; 8] = [
+        "deduce:f<long>",
+        "deduce:h<long>",
+        "deduce:g<long>",
+        "deduce:fo<long>",
+        "deduce:outer<long>",
+        "deduce:d<long, Value",
+        "deduce:fb<long>",
+        "deduce:fbd<long>",
+    ];
+    const CONTROLS: [&str; 5] = [
+        "deduce:fc<int>",
+        "deduce:fx<int>",
+        "deduce:fd<NoDef>",
+        "deduce:fs<NoDef>",
+        "deduce:b3<long>",
+    ];
+    const CONSERVATIVE: [&str; 3] =
+        ["deduce:fbp<long>", "deduce:fbdp<long>", "partial:vbp<long, void>"];
+    let src = include_str!("../../../tests/conformance/written_refs/deduction-value-reads.cpp");
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let twin =
+                src.replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let (accounts, dump) = key_accounts("deduction_value_reads.cpp", &twin, compat);
+            let ctx = format!("sizeof({size}) compat {compat}: {accounts:?}\n{dump}");
+            for label in FAILED {
+                let want = (size == "int").then_some(Some(1));
+                let got = accounts
+                    .iter()
+                    .find(|(k, _)| {
+                        *k == label || (label.ends_with("Value") && k.starts_with(label))
+                    })
+                    .map(|(_, v)| *v);
+                assert_eq!(got, want, "{label} {ctx}");
+            }
+            for label in CONTROLS {
+                assert_eq!(accounts.get(label), Some(&Some(0)), "{label} {ctx}");
+            }
+            for label in CONSERVATIVE {
+                assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+            }
+            // A read in the signature delegates to the read value's complete
+            // key, as one in a default template argument does.
+            for (key, deleg) in [
+                ("key=deduce:fd(", "delegation=var-init:SVd::value@"),
+                ("key=deduce:fs(", "delegation=var-init:SVd::value@"),
+                ("key=deduce:b3(", "delegation=constexpr-body:cfn@"),
+            ] {
+                assert!(
+                    dump.lines().any(|l| l.contains(key) && l.contains(deleg)),
+                    "{key} {deleg} {ctx}"
+                );
+            }
+            for label in ["alias:R<long>", "alias:Both<long>"] {
+                assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+            }
+            if size == "int" {
+                // `BR` and `P` delegate to the failed `g` key, which charges.
+                for caller in ["key=alias:BR@", "key=partial:P@"] {
+                    assert!(
+                        dump.lines()
+                            .any(|l| l.contains(caller) && l.contains("delegation=deduce:g(")),
+                        "{caller} {ctx}"
+                    );
+                }
+            } else {
+                for label in ["alias:BR<long>", "partial:P<long, int>"] {
+                    assert_eq!(accounts.get(label), Some(&Some(1)), "{label} {ctx}");
+                }
+            }
+        }
+    }
+}
+
+/// WP-5102: a deduction inside a class completion (its entity extent holds
+/// the reads, and cannot take a delegation) and its repeat outside one
+/// (the `Deduction` scope is the holder) record the same edges, so the
+/// repeat does not mark the rejected key diverged. The shape is
+/// libstdc++'s `_Optional_base` in-place constructor, reached by the
+/// default and then the copy construction of `Opt<int>`.
+#[test]
+fn wp5102_deduction_delegation_agrees_inside_and_outside_extent() {
+    let src = "\
+template <class T, class... A> constexpr bool ic_v = __is_constructible(T, A...);
+template <bool B, class R = void> struct EI {};
+template <class R> struct EI<true, R> { using type = R; };
+template <bool B, class R = void> using EI_t = typename EI<B, R>::type;
+struct in_place_t {};
+template <class T> struct Base {
+  constexpr Base() = default;
+  template <class... A, EI_t<ic_v<T, A...>, bool> = false>
+  constexpr explicit Base(in_place_t, A &&...) {}
+  Base(const Base &) = default;
+};
+template <class T> struct Opt : Base<T> {
+  constexpr Opt() {}
+};
+Opt<int> c;
+Opt<int> d = c;
+";
+    for compat in [19, 22] {
+        let (_, _, dump) =
+            parse_written_refs_checked("deduce_extent_repeat.cpp", src, compat, true);
+        let keys: Vec<&str> =
+            dump.lines().filter(|l| l.starts_with("keys  key=deduce:Base<int>::Base(")).collect();
+        assert!(
+            keys.iter().any(|l| l.contains(" rows=0 unaccounted=0 rejected")),
+            "compat {compat}:\n{dump}"
+        );
+        assert!(keys.iter().all(|l| !l.contains("diverged")), "compat {compat}:\n{dump}");
+        assert!(
+            keys.iter().any(|l| l.contains("delegation=var-init:ic_v@")),
+            "compat {compat}:\n{dump}"
+        );
+    }
+}
+
+/// A key's label in [`key_closures`]: `<kind>:<template>`, then its
+/// arguments (types sugared, others by their debug form) in `<>`.
+fn subst_key_label(ast: &kiln_ast::Ast, key: &kiln_ast::written_refs::SubstKey) -> String {
+    use kiln_ast::types::{ArgView, PrintOptions, print_type};
+    let tmpl = ast
+        .decls
+        .get(key.template)
+        .name()
+        .as_ident()
+        .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
+    let args: Vec<String> = ast
+        .types
+        .args(key.args)
+        .iter()
+        .map(|a| match a.view() {
+            ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
+            v => format!("{v:?}"),
+        })
+        .collect();
+    format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "))
+}
+
 /// The keys of `src` by label (as [`key_accounts`]) with their own account
 /// and whether a consumer following their delegation records recursively
 /// (spec/ast.md §18.14.11) reaches a key whose account is not zero, the key
@@ -41924,28 +43724,22 @@ fn key_closures(
     src: &str,
     compat: u32,
 ) -> (std::collections::BTreeMap<String, (Option<u16>, bool)>, String) {
-    use kiln_ast::types::{ArgView, PrintOptions, print_type};
     let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
-    let ast = &tu.ast;
+    let out = key_closures_of(&tu.ast).into_iter().map(|(l, (own, c, _))| (l, (own, c))).collect();
+    (out, dump)
+}
+
+/// [`key_closures`] over a parsed unit, with each key's certification
+/// verdict ([`kiln_ast::written_refs::WrittenRefs::subst_certified`], the
+/// dump's `cert=`) third.
+fn key_closures_of(
+    ast: &kiln_ast::Ast,
+) -> std::collections::BTreeMap<String, (Option<u16>, bool, bool)> {
     let refs = &ast.written_refs;
+    let certified = refs.subst_certified(ast);
     let mut out = std::collections::BTreeMap::new();
     for (id, key) in refs.subst_keys() {
-        let tmpl = ast
-            .decls
-            .get(key.template)
-            .name()
-            .as_ident()
-            .map_or(String::new(), |n| ast.symbols().as_str(n).to_owned());
-        let args: Vec<String> = ast
-            .types
-            .args(key.args)
-            .iter()
-            .map(|a| match a.view() {
-                ArgView::Type(q) => print_type(&ast.types, ast, q, PrintOptions::SUGARED),
-                v => format!("{v:?}"),
-            })
-            .collect();
-        let label = format!("{}:{tmpl}<{}>", key.kind.spelling(), args.join(", "));
+        let label = subst_key_label(ast, key);
         let mut seen = std::collections::HashSet::new();
         let mut stack = vec![id];
         let mut charged = false;
@@ -41965,9 +43759,9 @@ fn key_closures(
                 }
             }
         }
-        let _ = out.insert(label, (key.unaccounted(), charged));
+        let _ = out.insert(label, (key.unaccounted(), charged, certified[id.index()]));
     }
-    (out, dump)
+    out
 }
 
 /// The parent keys of `subst-child-charges.cpp` whose charged child is
@@ -42080,6 +43874,376 @@ static_assert(AL2<int>::value == {a} && AM<int>::value == {a} && AM2<int>::value
     }
 }
 
+/// The keys of `src` by label (as [`key_closures`]) with whether a
+/// consumer following their delegation records reaches a charge and the
+/// compiler's own certification verdict; then the dump and the unit's late
+/// charges (`census-late-charges`, WP-5107).
+fn key_verdicts(
+    name: &str,
+    src: &str,
+    compat: u32,
+) -> (std::collections::BTreeMap<String, (bool, bool)>, String, u64) {
+    let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+    let out =
+        key_closures_of(&tu.ast).into_iter().map(|(l, (_, c, cert))| (l, (c, cert))).collect();
+    (out, dump, tu.ast.written_refs.subst_late_charges())
+}
+
+/// Runs a holder-charge matrix source (`tests/conformance/written_refs/
+/// holder-charges-*.cpp`, spec/ast.md §18.14.11 "A charge follows its
+/// holder, never its place", WP-5107) in its three twins at compat 19 and
+/// 22: the size twins (`sizeof(int)` in `W`, then `sizeof(long)`), whose
+/// values flip (the source's static assertions check them against `want`),
+/// and the clean twin (`Hold` names the fully keyed `D6C`). Every key of
+/// `charged` is charged and not certified in both size twins and certified
+/// in the clean twin; every key of `over` is charged in all three (an
+/// on-demand part or a body that is not proved: a known limit, WP-5105,
+/// which will see them flip). No key diverges after an extent conserved
+/// it as certified (`census-late-charges 0`, §18.14.11).
+fn holder_charge_matrix(name: &str, src: &str, charged: &[&str], over: &[&str]) {
+    let long = src.replace("sizeof(T) == sizeof(int)", "sizeof(T) == sizeof(long)");
+    let clean = src.replace("using Hold = D6;", "using Hold = D6C;");
+    assert!(long != src && clean != src, "{name}: the twin switches are missing");
+    for compat in [19, 22] {
+        for (world, twin) in [("int", src), ("long", &long[..]), ("clean", &clean[..])] {
+            let (keys, dump, late) = key_verdicts(name, twin, compat);
+            let at = |label: &str| format!("{name} {label} {world} compat {compat}:\n{dump}");
+            assert_eq!(late, 0, "{}", at("census-late-charges"));
+            for &label in charged {
+                let want = if world == "clean" { (false, true) } else { (true, false) };
+                assert_eq!(keys.get(label), Some(&want), "{}", at(label));
+            }
+            for &label in over {
+                assert_eq!(keys.get(label), Some(&(true, false)), "{}", at(label));
+            }
+        }
+    }
+}
+
+/// Keyless successful closes (WP-5107 F3): a successful deduction nested in
+/// another, under an alias, a concept, a default argument and a partial
+/// specialization's pattern, and in five further shapes.
+#[test]
+fn holder_charges_keyless_closes() {
+    holder_charge_matrix(
+        "holder_charges_keyless.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-keyless.cpp"),
+        &[
+            "alias:f3_alias_A<int>",
+            "sat:f3_concept_C<int>",
+            "default:f3_default_D<int>",
+            "partial:f3_partial_H<int, void>",
+            "alias:f3_calleedefault_A<int>",
+            "alias:f3_icreturn_A<int>",
+            "alias:f3_sfinae_A<int>",
+            "alias:f3_explicit_A<int>",
+            "alias:f3_deep_A<int>",
+        ],
+        &[],
+    );
+}
+
+/// Entity homes (WP-5107 F4): a selection placed in a class or variable
+/// template specialization, read directly and through a call.
+#[test]
+fn holder_charges_entity_homes() {
+    holder_charge_matrix(
+        "holder_charges_entity.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-entity.cpp"),
+        &[
+            "alias:f4_fn_decl_A<int>",
+            "alias:f4_fn_A<int>",
+            "alias:f4_memtmpl_A<int>",
+            "alias:f4_typedef_A<int>",
+            "alias:f4_base_A<int>",
+            "base-clause:f4_base_B<int>",
+            "alias:f4_field_A<int>",
+            "alias:f4_nested_A<int>",
+            "alias:f4_var_A<int>",
+            "alias:f4_fn_decl_call_A<int>",
+            "alias:f4_typedef_call_A<int>",
+            "alias:f4_base_call_A<int>",
+            "base-clause:f4_base_call_B<int>",
+            "alias:f4_field_call_A<int>",
+            "alias:f4_nested_call_A<int>",
+            "alias:f4_var_call_A<int>",
+            "alias:f4_fn_call_A<int>",
+            "alias:f4_memtmpl_call_A<int>",
+        ],
+        // Over-charged (design §9.1): on-demand parts, charged in the clean
+        // twin too: a static data member's initializer, a default argument
+        // and an exception specification, each read directly and through a
+        // call. A known limit, WP-5105, which will see them flip.
+        &[
+            "alias:f4_static_A<int>",
+            "alias:f4_static_call_A<int>",
+            "alias:f4_defarg_A<int>",
+            "alias:f4_defarg_call_A<int>",
+            "alias:f4_excspec_A<int>",
+            "alias:f4_excspec_call_A<int>",
+        ],
+    );
+}
+
+/// Memo hits (WP-5107 F5 and the warm forms): the verdict of a consumer
+/// that finds its answer in a memo, in either order, and of a three-level
+/// chain with each position, each pair of calls, all three calls and all
+/// four positions formed first.
+#[test]
+fn holder_charges_memo_hits() {
+    holder_charge_matrix(
+        "holder_charges_memo.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-memo.cpp"),
+        &[
+            "alias:f5_two_A<int>",
+            "alias:f5_two_A2<int>",
+            "alias:f5_two_rev_A<int>",
+            "alias:f5_two_rev_A2<int>",
+            "alias:f5_explicit_A<int>",
+            "alias:f5_warm_g_A<int>",
+            "alias:f5_class_cold_A<int>",
+            "alias:f5_class_warm_A<int>",
+            "alias:f5_alias_I<int>",
+            "alias:f5_alias_A<int>",
+            "sat:f5_sat_C<int>",
+            "alias:f5_sat_A<int>",
+            "alias:f5_partial_A<int>",
+            "default:f5_default_D<int>",
+            "alias:f5_default_A<int>",
+            "alias:f5_memfn_A<int>",
+            "alias:f5_var_A<int>",
+            "alias:f5_mixed_A<int>",
+            "sat:f5_mixed_C<int>",
+            "alias:f5_mixed_rev_A<int>",
+            "sat:f5_mixed_rev_C<int>",
+            "alias:w_f_A<int>",
+            "sat:w_f_C<int>",
+            "alias:w_g_A<int>",
+            "sat:w_g_C<int>",
+            "alias:w_h_A<int>",
+            "sat:w_h_C<int>",
+            "alias:w_ps_A<int>",
+            "sat:w_ps_C<int>",
+            "alias:w_fg_A<int>",
+            "sat:w_fg_C<int>",
+            "alias:w_gh_A<int>",
+            "sat:w_gh_C<int>",
+            "alias:w_fh_A<int>",
+            "sat:w_fh_C<int>",
+            "alias:w_fgh_A<int>",
+            "sat:w_fgh_C<int>",
+            "alias:w_all_A<int>",
+            "sat:w_all_C<int>",
+        ],
+        &[],
+    );
+}
+
+/// Further forms (WP-5107): requires-expressions and clauses, member
+/// templates, operators, conversions, a guide, defaults, overload sets,
+/// constrained partials, recursion, CRTP, traits over constructors, ADL,
+/// template template parameters, two callers, a failed deduction first,
+/// member aliases, friends, packs, explicit instantiation, an abbreviated
+/// template, and first uses by `sizeof`, a non-dependent use and a static
+/// assertion in a class.
+#[test]
+fn holder_charges_further_forms() {
+    holder_charge_matrix(
+        "holder_charges_forms.cpp",
+        include_str!("../../../tests/conformance/written_refs/holder-charges-forms.cpp"),
+        &[
+            "sat:x_requires_type_C<int>",
+            "alias:x_requires_type_A<int>",
+            "alias:x_memtmpl_A<int>",
+            "alias:x_oper_A<int>",
+            "alias:x_conv_A<int>",
+            "alias:c_req_A<int>",
+            "alias:c_req_call_A<int>",
+            "alias:d_fndefault_A<int>",
+            "default:d_clsdefault_entity_D<int>",
+            "alias:d_clsdefault_entity_A<int>",
+            "alias:s_over_A<int>",
+            "partial:q_cpartial_Q<int, q_cpartial>",
+            "alias:q_cpartial_A<int>",
+            "alias:v_partial_entity_A<int>",
+            "alias:r_rec_A<int>",
+            "alias:p_crtp_A<int>",
+            "alias:t_ctor_trait_A<int>",
+            "alias:t_adl_A<int>",
+            "alias:t_ttp_A<int>",
+            "sat:t_two_C<int>",
+            "default:t_two_D<int>",
+            "alias:t_failed_warm_A<int>",
+            "alias:M<int>",
+            "alias:m_memalias_A<int>",
+            "alias:m_friend_A<int>",
+            "alias:m_pack_A<int>",
+            "alias:m_explicit_inst_A<int>",
+            "alias:u_sizeof_first_A<int>",
+            "alias:u_nondep_first_A<int>",
+            "alias:u_class_first_A<int>",
+            // Design §9.1 lists these as over-charged; in these
+            // formulations they certify in the clean twin.
+            "alias:x_requires_inline_A<int>",
+            "alias:x_ctad_guide_A<int>",
+            "alias:x_ctad_warm_A<int>",
+            "alias:x_addr_A<int>",
+            "alias:t_ctor_req_A<int>",
+            "alias:t_ctor_sfinae_A<int>",
+            "alias:t_ctor_sfinae_conv_A<int>",
+            "alias:t_ctor_sfinae_call_A<int>",
+            "alias:c_abbrev_A<int>",
+            "alias:x_lambda_nested_A<int>",
+        ],
+        // Over-charged (design §9.1), charged in the clean twin too: a
+        // variable template's initializer, a constexpr body, a deduced
+        // return type, a local class, a class's size, an enumerator, a
+        // lambda's body. A known limit, WP-5105, which will see them flip.
+        &[
+            "alias:x_varinit_A<int>",
+            "alias:x_varinit_call_A<int>",
+            "alias:x_varinit_auto_A<int>",
+            "alias:x_body_A<int>",
+            "alias:x_body_mem_A<int>",
+            "alias:x_body_call_A<int>",
+            "alias:m_auto_A<int>",
+            "alias:m_auto_fn_A<int>",
+            "alias:m_auto_mem_A<int>",
+            "alias:m_auto_call_A<int>",
+            "alias:m_local_A<int>",
+            "alias:m_sizeof_A<int>",
+            "alias:m_sizeof_base_A<int>",
+            "alias:m_sizeof_call_A<int>",
+            "alias:m_enum_A<int>",
+            "alias:x_lambda_A<int>",
+        ],
+    );
+}
+
+/// A late charge stays pending until the end of the unit (spec/ast.md
+/// §18.14.11, WP-5121; a known limit of WP-5107).
+/// `holder-charges-late.cpp`'s failed `probe` candidate in `g<ns::Tag>`'s
+/// declared return type is conserved as certified into `g<ns::Tag>`'s bit,
+/// which is published pending on it, then marked diverged; `A<ns::Tag>`,
+/// formed after the divergence, finds `g<ns::Tag>` in the memo, waits on
+/// the key and is charged at the end of the unit. The twin declares
+/// `first_fn` first: no divergence (the value flips to `sizeof(int)`), and
+/// `A<ns::Tag>` is certified. No conserve is left without a wait
+/// (`census-late-charges 0`).
+#[test]
+fn holder_charges_late_settles() {
+    let src = include_str!("../../../tests/conformance/written_refs/holder-charges-late.cpp");
+    let decl = "namespace ns { int first_fn(Tag); }\n";
+    let first = "static_assert(sizeof(g(ns::Tag{})) == sizeof(long));\n";
+    let twin = src
+        .replace(decl, "")
+        .replace(first, &format!("{decl}{}", first.replace("long", "int")))
+        .replace("A<ns::Tag>::value == sizeof(long)", "A<ns::Tag>::value == sizeof(int)");
+    assert!(twin != src && twin.matches(decl).count() == 1, "the twin switches are missing");
+    for compat in [19, 22] {
+        let (keys, dump, late) = key_verdicts("holder_charges_late.cpp", src, compat);
+        let at = |label: &str| format!("{label} compat {compat}: {keys:?}\n{dump}");
+        // Labels print `ns::Tag` sugared as written (`Tag`).
+        assert_eq!(keys.get("alias:A<Tag>"), Some(&(true, false)), "{}", at("alias:A"));
+        assert_eq!(keys.get("deduce:probe<Tag>"), Some(&(true, false)), "{}", at("probe"));
+        assert!(dump.contains(" diverged failed cert=0"), "{}", at("probe diverged"));
+        assert_eq!(late, 0, "{}", at("census-late-charges"));
+        let (keys, dump, late) = key_verdicts("holder_charges_late_twin.cpp", &twin, compat);
+        let at = |label: &str| format!("twin {label} compat {compat}: {keys:?}\n{dump}");
+        assert_eq!(keys.get("alias:A<Tag>"), Some(&(false, true)), "{}", at("alias:A"));
+        assert_eq!(keys.get("deduce:probe<Tag>"), None, "{}", at("probe"));
+        assert_eq!(late, 0, "{}", at("census-late-charges"));
+    }
+}
+
+/// A chain of `depth` links (WP-5121 r2): `v{i+1}` reads `A{i}<char>`, an
+/// alias template that reads `v{i}`, so every extent bit conserves the key
+/// of the alias the previous bit made pending. With `root`, `v0` makes a
+/// failed deduction that a later call marks `diverged`: a late charge the
+/// whole chain reaches.
+fn late_chain(depth: usize, root: bool) -> String {
+    use std::fmt::Write as _;
+    let mut src =
+        String::from("template <class T, T V> struct IC { static constexpr T value = V; };\n");
+    if root {
+        src.push_str(
+            "namespace n1 { struct Tag {}; }\n\
+             template <class T> auto p1(T t) -> decltype(f1(t), 0) { return 0; }\n\
+             constexpr long p1(...) { return 1; }\n\
+             constexpr long v0 = p1(n1::Tag{});\n",
+        );
+    } else {
+        src.push_str("constexpr long v0 = 1;\n");
+    }
+    for i in 0..depth {
+        let _ = writeln!(src, "template <class T> using A{i} = IC<long, v{i} + 0 * sizeof(T)>;");
+        let _ = writeln!(src, "constexpr long v{} = A{i}<char>::value;", i + 1);
+    }
+    if root {
+        src.push_str("namespace n1 { int f1(Tag); }\nlong x1 = p1(n1::Tag{});\n");
+    }
+    src
+}
+
+/// Parses [`late_chain`] with keys on: the late-charge graph's work
+/// (`WrittenRefs::subst_late_work`), and how many of the chain's `Alias`
+/// keys are certified, of how many.
+fn late_chain_work(depth: usize, root: bool) -> (u64, usize, usize) {
+    use kiln_ast::written_refs::SubstKind;
+    let name = format!("late_chain_{depth}_{root}.cpp");
+    let sm = SourceManager::new();
+    let file = sm.add_virtual(&name, late_chain(depth, root)).expect("loc");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: true,
+        written_ref_keys: true,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    drop(engine);
+    let diags = sink.take();
+    assert!(diags.is_empty(), "{name}: {diags:?}");
+    let refs = &tu.ast.written_refs;
+    let certified = refs.subst_certified(&tu.ast);
+    let aliases: Vec<bool> = refs
+        .subst_keys()
+        .filter(|(_, k)| k.kind == SubstKind::Alias)
+        .map(|(id, _)| certified[id.index()])
+        .collect();
+    (refs.subst_late_work(), aliases.iter().filter(|&&c| c).count(), aliases.len())
+}
+
+/// The late-charge graph is linear in the readers (WP-5121 r2 F1): a
+/// chain of 1000 and of 2000 readers, each waiting on the bit the previous
+/// one made pending, records one edge per read and settles in one pass,
+/// so its work (a deterministic counter, not a clock) doubles with the
+/// chain and stays within a fixed bound per link. Pending lists that copy
+/// what they read grow quadratically here. Every link certifies in the
+/// clean chain and is charged when the root diverges, settled in the same
+/// one pass however deep the chain.
+#[test]
+fn late_charge_graph_work_is_linear_in_chain_depth() {
+    for root in [false, true] {
+        let (w1, cert1, n1) = late_chain_work(1000, root);
+        let (w2, cert2, n2) = late_chain_work(2000, root);
+        assert_eq!((n1, n2), (1000, 2000), "root={root}");
+        let want = if root { (0, 0) } else { (1000, 2000) };
+        assert_eq!((cert1, cert2), want, "root={root}: certified links");
+        assert!(w1 >= 1000, "root={root}: the chain records no wait ({w1})");
+        assert!(w2 * 10 <= w1 * 25, "root={root}: work {w1} at 1000 links, {w2} at 2000");
+        assert!(w2 <= 2000 * LATE_WORK_PER_LINK, "root={root}: work {w2} at 2000 links");
+    }
+}
+
+/// The late-charge graph work [`late_charge_graph_work_is_linear_in_chain_depth`]
+/// allows per link of the chain (it measures 21 on the clean chain and 31
+/// when the root diverges).
+const LATE_WORK_PER_LINK: u64 = 40;
+
 /// The keys of `extent-constexpr-bodies.cpp` whose evaluation calls a
 /// `constexpr` function whose body reads a missed specialization.
 const CONSTEXPR_BODIES_CHARGED: [&str; 13] = [
@@ -42161,5 +44325,2350 @@ fn constexpr_bodies_value_flip_twins() {
                 );
             }
         }
+    }
+}
+
+/// The keys of `addr-deduced-return.cpp` that certify in its clean twin:
+/// the address of a specialization with a written return type. The
+/// `x_addr_ovs*` sets keep two viable specializations after substitution,
+/// so `&f<T>` stays an overload set (the path that notes the entry once).
+const ADDR_WRITTEN_RETURN: [&str; 8] = [
+    "alias:x_addr_A<int>",
+    "alias:x_addr_ovtp_A<int>",
+    "alias:x_addr_ntp_A<int>",
+    "alias:x_addr_msp_A<int>",
+    "alias:x_addr_mfp_A<int>",
+    "alias:x_addr_ovs_A<int>",
+    "alias:x_addr_ovsm_A<int>",
+    "alias:x_addr_ovsc_A<int>",
+];
+
+/// The keys of `addr-deduced-return.cpp` charged in both twins: the
+/// address of a specialization whose return type is deduced from its body,
+/// an on-demand part (a known limit, WP-5105, as for a call).
+const ADDR_DEDUCED_RETURN: [&str; 10] = [
+    "alias:x_addr_auto_A<int>",
+    "alias:x_addr_dauto_A<int>",
+    "alias:x_addr_warm_A<int>",
+    "alias:x_addr_ovt_A<int>",
+    "alias:x_addr_ovn_A<int>",
+    "alias:x_addr_nt_A<int>",
+    "alias:x_addr_ms_A<int>",
+    "alias:x_addr_mf_A<int>",
+    "alias:x_addr_mcs_A<int>",
+    "alias:x_addr_mc_A<int>",
+];
+
+/// The compiler's own certification verdict per key label of a dump (as
+/// [`key_closures`] labels them: the header without its location).
+fn key_certs(dump: &str) -> std::collections::BTreeMap<String, bool> {
+    dump.lines()
+        .filter_map(|l| l.strip_prefix("keys  key="))
+        .filter(|l| l.contains(" rows="))
+        .filter_map(|l| {
+            let (header, rest) = l.split_once(' ')?;
+            let cert = rest.split(' ').find_map(|t| t.strip_prefix("cert="))?;
+            let (name, tail) = header.split_once('@')?;
+            let args = &tail[tail.find('<')?..];
+            Some((format!("{name}{args}"), cert == "1"))
+        })
+        .collect()
+}
+
+/// WP-5126: the address of a function template specialization taken in an
+/// alias template, through a target type ([temp.deduct.funcaddr]) and
+/// without one (`addr-deduced-return.cpp`, reduced from real code). A
+/// deduced return type (`auto`, `decltype(auto)`) keeps `&f<T>` an overload
+/// set after substitution, as does a set of two viable specializations
+/// with written return types (`x_addr_ovs*`); the verifier failed its alias
+/// key ("uncovered row without a alias mark") because the substitution
+/// noted the entry twice and the set's resolution credited it once. Under the verifier at
+/// compat 19 and 22: with `Hold = D6` (its base reads a missed `noexcept`)
+/// every key is charged and not certified; in the clean twin (`D6C`) the
+/// written-return forms certify with a zero account and the deduced-return
+/// forms stay charged (fail closed). No key of the file reports a short
+/// reach.
+#[test]
+fn addr_deduced_return_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/addr-deduced-return.cpp");
+    let clean = src.replace("using Hold = D6;", "using Hold = D6C;");
+    assert!(clean != src, "the twin switch is missing");
+    for compat in [19, 22] {
+        for (world, twin) in [("charged", src), ("clean", &clean[..])] {
+            let (keys, dump) = key_closures("addr_deduced_return.cpp", twin, compat);
+            let certs = key_certs(&dump);
+            let at = |label: &str| format!("{label} {world} compat {compat}:\n{dump}");
+            assert!(!dump.contains("unaccounted-reach-short="), "{}", at("reach-short"));
+            for label in ADDR_WRITTEN_RETURN {
+                if world == "clean" {
+                    assert_eq!(keys.get(label), Some(&(Some(0), false)), "{}", at(label));
+                    assert_eq!(certs.get(label), Some(&true), "{}", at(label));
+                } else {
+                    assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
+                    assert_eq!(certs.get(label), Some(&false), "{}", at(label));
+                }
+            }
+            for label in ADDR_DEDUCED_RETURN {
+                assert!(keys.get(label).is_some_and(|&(_, c)| c), "{}", at(label));
+                assert_eq!(certs.get(label), Some(&false), "{}", at(label));
+            }
+        }
+    }
+}
+
+/// Parses `src` (C++20) at `clang_compat`, recording written references
+/// (with keys and the end-of-unit verifier) when `recording`, and returns
+/// the errors as `(line, col, message)` with the dump (empty when not
+/// recording).
+fn wp5109_parse(
+    src: &str,
+    clang_compat: u32,
+    recording: bool,
+) -> (Vec<(u32, u32, String)>, String) {
+    let sm = SourceManager::new();
+    let file = sm.add_virtual("t.cpp", src.to_owned()).expect("location space");
+    let interner = Arc::new(Interner::new());
+    let sink = MemorySink::new();
+    let diag = DiagOptions { clang_compat, ..DiagOptions::default() };
+    let engine = DiagEngine::new(&sm, &diag, sink.clone());
+    let opts = ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        written_refs: recording,
+        written_ref_keys: recording,
+        verify_written_refs: recording,
+        clang_compat,
+        ..ParseOptions::default()
+    };
+    let target = Target::for_arch(Arch::X86_64);
+    let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+    let errors = sink
+        .diagnostics()
+        .iter()
+        .filter(|d| d.level >= kiln_diag::Level::Error)
+        .map(|d| {
+            let (l, c) = line_col(&sm, d.span.lo);
+            (l, c, d.message.clone())
+        })
+        .collect();
+    drop(engine);
+    let dump =
+        if recording { tu.ast.written_refs.dump(&tu.ast, &sm, Some(file)) } else { String::new() };
+    (errors, dump)
+}
+
+/// WP-5109 order twins (`template-name-value-order.cpp`), at clang 19 and
+/// 22: an explicit specialization declared after the template definition
+/// but before the instantiation is what the per-specialization row names
+/// (a dependent call argument and a dependent initializer), a member
+/// template written as a pointer-to-member non-type template argument for
+/// a dependent parameter records its row and passes the verifier, and
+/// `&D::m` through the class template is accepted with and without
+/// recording.
+#[test]
+fn wp5109_template_name_value_order_twins() {
+    let src = include_str!("../../../tests/conformance/written_refs/template-name-value-order.cpp");
+    for compat in [19, 22] {
+        let (errors, _) = wp5109_parse(src, compat, false);
+        assert!(errors.is_empty(), "compat={compat} recording off: {errors:?}");
+        let (errors, dump) = wp5109_parse(src, compat, true);
+        assert!(errors.is_empty(), "compat={compat} recording on: {errors:?}");
+        for row in [
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "20:12-20:18  expr  'Delete' -> lib::Delete<lib::A>@16:28 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::A>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "21:20-21:26  expr  'Delete' -> lib::Delete<lib::E>@23:18 found=lib::Delete@16:28 \
+             spec=lib::tmpl<lib::E>@19:25 routes=ord(lib@14:11->lib::Delete@16:28)",
+            "35:40-35:41  expr  'm' -> ptm::B::m<int>@32:27 found=ptm::B::m@32:27 \
+             spec=ptm::f<int>@35:25",
+            "45:57-45:58  expr  'm' -> prot::B::m<int>@42:27 found=prot::B::m@42:27 \
+             spec=prot::D<int>::r<int>@45:27 naming=prot::D<int>@44:27",
+        ] {
+            assert!(dump.lines().any(|l| l == row), "compat={compat}: missing {row:?}\n{dump}");
+        }
+    }
+}
+
+/// WP-5109 late-overload twins (`template-name-value-late-overload.cpp`):
+/// an overload declared after the template definition joins neither the
+/// single function nor the set the definition found, so both
+/// specializations stay errors, the same ones with and without recording.
+#[test]
+fn wp5109_late_overload_stays_an_error() {
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/template-name-value-late-overload.cpp"
+    );
+    let expected = [
+        (26, 38, "no matching function for call to 'Apply'"),
+        (29, 39, "no matching function for call to 'Apply'"),
+        (29, 69, "address of overloaded function 'h' does not match required type 'void (E *)'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+}
+
+/// WP-5109 (rejects-valid): recording written references does not change a
+/// compile outcome. `&D::m` names a protected member template of the
+/// non-dependent base `B` through the class template `D<X>`, so each
+/// specialization checks access with `D<int>` as the naming class and
+/// accepts it ([class.protected]); `&B::m` stays rejected. The same
+/// diagnostics with and without recording, at clang 19 and 22.
+#[test]
+fn wp5109_protected_member_through_class_template_parity() {
+    let src = include_str!(
+        "../../../tests/conformance/class.protected/member-template-pointer-to-member-class-template.cpp"
+    );
+    let expected = [
+        (36, 29, "'m' is a protected member of 'B'"),
+        (37, 30, "'f' is a protected member of 'B'"),
+        (38, 14, "'m' is a protected member of 'B'"),
+    ];
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(src, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(got, expected, "compat={compat} recording={recording}");
+        }
+    }
+    let p9 = "class B {
+protected:
+  template <class T> void m(T *) {}
+};
+template <class X> struct D : B {
+  template <class T> void r() { void (D::*q)(T *) = &D::m; }
+};
+void i() { D<int>().r<int>(); }
+";
+    let p9b = p9.replace("(D::*q)(T *) = &D::m", "(B::*q)(T *) = &B::m");
+    for compat in [19, 22] {
+        for recording in [false, true] {
+            let (errors, _) = wp5109_parse(p9, compat, recording);
+            assert!(errors.is_empty(), "&D::m compat={compat} recording={recording}: {errors:?}");
+            let (errors, _) = wp5109_parse(&p9b, compat, recording);
+            let got: Vec<_> = errors.iter().map(|(l, c, m)| (*l, *c, m.as_str())).collect();
+            assert_eq!(
+                got,
+                [(6, 57, "'m' is a protected member of 'B'")],
+                "&B::m compat={compat} recording={recording}"
+            );
+        }
+    }
+}
+
+/// spec/ast.md §18.12.8 (WP-5114): whether a mangled type holds a
+/// dependent call. The five call shapes in member template bodies, a body,
+/// a default member initializer, an argument-dependent call in a body and a
+/// lambda's body are held by none; the twins in a signature, a template
+/// argument, an alias, a noexcept-specifier, a requires-clause, a generic
+/// lambda's return type, a local `decltype`, and the positions that fail
+/// closed (a variable template's initializer, a default argument) are held,
+/// as is everything inside a mangled type (a lambda's body in a signature's
+/// `decltype`, a local class's members in that body). Entries that are no dependent call carry no record. Both compat modes.
+#[test]
+fn dependent_calls_record_whether_a_mangled_type_holds_them() {
+    const SOURCE: &str =
+        include_str!("../../../tests/conformance/written_refs/dependent-call-held.cpp");
+    const FREE: [(u32, u32); 9] = [
+        (48, 21),
+        (52, 30),
+        (57, 18),
+        (62, 15),
+        (67, 13),
+        (106, 49),
+        (108, 14),
+        (110, 47),
+        (112, 56),
+    ];
+    const HELD: [(u32, u32); 15] = [
+        (90, 49),
+        (91, 32),
+        (92, 57),
+        (93, 47),
+        (94, 42),
+        (96, 61),
+        (98, 22),
+        (101, 50),
+        (112, 38),
+        (113, 15),
+        (118, 32),
+        (119, 53),
+        (129, 53),
+        (133, 25),
+        (134, 16),
+    ];
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SOURCE, &opts, 0, |ast, sm| {
+            let t = &ast.written_refs;
+            let held = |at| t.get(entry_at(t, sm, at)).held_by_mangled_type();
+            for at in FREE {
+                assert_eq!(held(at), Some(false), "compat {clang_compat}: not held at {at:?}");
+            }
+            for at in HELD {
+                assert_eq!(held(at), Some(true), "compat {clang_compat}: held at {at:?}");
+            }
+            // Dependent operators and resolved names are no dependent calls.
+            for at in [(52, 7), (67, 33), (114, 11), (114, 15), (75, 10), (76, 29)] {
+                assert_eq!(held(at), None, "compat {clang_compat}: no record at {at:?}");
+            }
+            let marked: Vec<_> = t
+                .iter()
+                .filter_map(|(_, r)| {
+                    r.held_by_mangled_type().map(|h| (line_col(sm, r.range.lo), h))
+                })
+                .collect();
+            assert_eq!(marked.len(), FREE.len() + HELD.len(), "{marked:?}");
+        });
+    }
+}
+
+/// The header line of the key `kind:template` over `args` in a written-refs
+/// dump (WP-5139 helper).
+fn wp5139_key<'a>(dump: &'a str, head: &str, args: &str) -> &'a str {
+    let prefix = format!("keys  key={head}@");
+    let tail = format!("{args} rows=");
+    dump.lines()
+        .find(|l| l.starts_with(&prefix) && l.contains(&tail))
+        .unwrap_or_else(|| panic!("no key {head}{args}:\n{dump}"))
+}
+
+/// WP-5139 (spec/ast.md §18.14.11, rule R4): a variable template whose
+/// initializer names a static data member through a class template-id over
+/// its own type parameters (`and_<Bn...>::value`, libstdc++'s `__and_v`
+/// shape, reached through the `decltype(and_fn<Bn...>(0))` base) closes its
+/// `VarInit` key, so a base clause reading it certifies. Reduced from real
+/// code (`std::optional`'s base clause). Twins:
+/// - `OptN<Nsdmi<long>>`: the conjunct's value depends on a lazily formed
+///   default member initializer; charges.
+/// - `OptN<NsdmiClean<long>>`: certifies. The conjunct `NtV<T>::value` has
+///   a trait initializer proved by delegation to its own `VarInit` key, and
+///   it is first read while `and_fn`'s signature is substituted, under that
+///   template's extent; the extent keeps the certified key as a late-charge
+///   wait (WP-5121) instead of charging.
+/// - `OptS`: the same shape with a pure-trait conjunct certifies.
+/// - `OptP` (a partial specialization in the base closure) and `OptQ` (a
+///   class-typed member) fail R4 and charge; `OptP2`, the same shape
+///   without either, certifies.
+#[test]
+fn wp5139_r4_inherited_static_member_initializer() {
+    const SRC: &str = r"template <class T, T v> struct integral_constant { static constexpr T value = v; };
+using true_type = integral_constant<bool, true>;
+using false_type = integral_constant<bool, false>;
+template <bool, class T = void> struct enable_if {};
+template <class T> struct enable_if<true, T> { using type = T; };
+template <bool C, class T = void> using enable_if_t = typename enable_if<C, T>::type;
+template <class T, class...> using first_t = T;
+namespace detail {
+template <class... Bn> auto and_fn(int) -> first_t<true_type, enable_if_t<bool(Bn::value)>...>;
+template <class... Bn> auto and_fn(...) -> false_type;
+}
+template <class... Bn> struct and_ : decltype(detail::and_fn<Bn...>(0)) {};
+template <class... Bn> inline constexpr bool and_v = and_<Bn...>::value;
+template <class T> constexpr T f() noexcept(sizeof(T) > 2) { return T(); }
+template <class T> struct Nsdmi { int x = f<T>(); };
+template <class T> struct NsdmiClean { int x = 1; };
+template <class T> struct Same { static constexpr bool value = __is_same(T, T); };
+template <class T> struct NtV { static constexpr bool value = __is_nothrow_constructible(T); };
+struct A { static constexpr bool value = true; };
+template <bool B> struct Sel {};
+template <class T> struct Opt : Sel<and_v<A, T>> {};
+template <class T> struct OptS : Sel<and_v<A, Same<T>>> {};
+template <class T> struct OptN : Sel<and_v<A, NtV<T>>> {};
+template <class T> struct P { static constexpr bool value = true; };
+template <class T> struct P<T *> { static constexpr bool value = false; };
+template <class T> struct PD : P<T> {};
+template <class T> inline constexpr bool p_v = PD<T>::value;
+template <class T> struct OptP : Sel<p_v<T>> {};
+template <class T> struct P2 { static constexpr bool value = true; };
+template <class T> struct PD2 : P2<T> {};
+template <class T> inline constexpr bool p2_v = PD2<T>::value;
+template <class T> struct OptP2 : Sel<p2_v<T>> {};
+struct E { constexpr operator bool() const { return true; } };
+template <class T> struct QB { static constexpr E value{}; };
+template <class T> struct Q : QB<T> {};
+template <class T> inline constexpr bool q_v = Q<T>::value;
+template <class T> struct OptQ : Sel<q_v<T>> {};
+Opt<A> o1;
+OptS<NsdmiClean<long>> o2;
+OptN<Nsdmi<long>> o3;
+OptN<NsdmiClean<long>> o4;
+OptP<int> o5;
+OptQ<int> o6;
+OptP2<int> o7;
+";
+    let certified = [
+        ("base-clause:Opt", "<A>"),
+        ("var-init:and_v", "<pack<A, A>...>"),
+        ("base-clause:OptS", "<NsdmiClean<long>>"),
+        ("var-init:and_v", "<pack<A, Same<NsdmiClean<long>>>...>"),
+        ("var-init:NtV::value", "<NsdmiClean<long>>"),
+        ("base-clause:OptP2", "<int>"),
+        ("var-init:p2_v", "<int>"),
+        ("base-clause:OptN", "<NsdmiClean<long>>"),
+        ("base-clause:and_", "<pack<A, NtV<NsdmiClean<long>>>...>"),
+        ("var-init:and_v", "<pack<A, NtV<NsdmiClean<long>>>...>"),
+    ];
+    let charged = [
+        ("base-clause:OptN", "<Nsdmi<long>>"),
+        ("base-clause:and_", "<pack<A, NtV<Nsdmi<long>>>...>"),
+        ("base-clause:OptP", "<int>"),
+        ("base-clause:OptQ", "<int>"),
+    ];
+    for compat in [19, 22] {
+        let (_, _, dump) = parse_written_refs_checked("wp5139.cpp", SRC, compat, true);
+        for (head, args) in certified {
+            let line = wp5139_key(&dump, head, args);
+            assert!(line.ends_with("unaccounted=0 cert=1"), "compat {compat}: {line}\n{dump}");
+        }
+        for (head, args) in charged {
+            let line = wp5139_key(&dump, head, args);
+            assert!(
+                line.contains("unaccounted=1") && line.ends_with("cert=0"),
+                "compat {compat}: {line}\n{dump}"
+            );
+        }
+        // A charging closing proof commits no key (X4).
+        let args = "<pack<A, NtV<Nsdmi<long>>>...>";
+        let prefix = "keys  key=var-init:and_v@";
+        assert!(
+            !dump.lines().any(|l| l.starts_with(prefix) && l.contains(args)),
+            "compat {compat}: {args}\n{dump}"
+        );
+        for v in ["p_v", "q_v"] {
+            let prefix = format!("keys  key=var-init:{v}@");
+            assert!(!dump.lines().any(|l| l.starts_with(&prefix)), "compat {compat}: {v}\n{dump}");
+        }
+    }
+}
+
+/// WP-5139 (spec/ast.md §18.14.11, rule R4 with the late charges of
+/// WP-5121): R4 only proves the `VarInit` key's own initializer; the reads
+/// under it keep their delegations. Here `and_fn<ns::Tag>(int)` fails while
+/// `Opt<ns::Tag>` is formed (`first_fn` is not declared yet) and a later
+/// call marks that deduction diverged: the R4-closed `var-init:and_v` key
+/// and the base clause reading it end charged. The twin that declares
+/// `first_fn` first certifies both.
+#[test]
+fn wp5139_r4_late_charge_twin() {
+    const HEAD: &str = r"namespace ns { struct Tag {}; }
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class B> auto and_fn(int) -> decltype(first_fn(B{}), IC<bool, true>{});
+template <class B> IC<bool, false> and_fn(...);
+template <class B> struct and_ : decltype(and_fn<B>(0)) {};
+template <class B> constexpr bool and_v = and_<B>::value;
+template <bool> struct Sel {};
+template <class T> struct Opt : Sel<and_v<T>> {};
+";
+    let late = format!(
+        "{HEAD}Opt<ns::Tag> o;\nnamespace ns {{ int first_fn(Tag); }}\nauto r = and_fn<ns::Tag>(0);\n"
+    );
+    let early = format!("{HEAD}namespace ns {{ int first_fn(Tag); }}\nOpt<ns::Tag> o;\n");
+    for compat in [19, 22] {
+        for (src, cert) in [(&late, "cert=0"), (&early, "cert=1")] {
+            let (_, _, dump) = parse_written_refs_checked("wp5139_late.cpp", src, compat, true);
+            for head in ["var-init:and_v", "base-clause:Opt"] {
+                let line = wp5139_key(&dump, head, "<ns::Tag>");
+                assert!(
+                    line.ends_with(&format!("unaccounted=0 {cert}")),
+                    "compat {compat}: {line}\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5013 (`spec/ast.md` §18.14.12, §18.15.2): selected-constructor token-less
+/// rows (`TokenLessRole::SelectedCtor`) record the chosen constructor on demand
+/// in keys mode across mem-initializers (including pack-expanded bases sharing
+/// one source location), direct-init, direct-list-init (including
+/// `std::initializer_list`), functional casts, `new T(...)` / `new T`,
+/// default-init, value-init, and non-template sites — while failing closed with
+/// zero `SelectedCtor` rows wherever no constructor is selected, no placed
+/// `SiteKind::TypeHead` performer is open, synthesis runs inside a special
+/// member, or an enclosing key home owns the attempts.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers all SelectedCtor forms, keys-off, and fail-closed cases at compat 19 and 22"
+)]
+fn wp5013_selected_ctor_rows_and_fail_closed() {
+    use kiln_ast::written_refs::{
+        PlaceIncomplete, RefLookup, SelectionPlace, SubstKind, TokenLessRole,
+    };
+
+    const OK_SRC: &str = "\
+namespace std {
+template <class T> class initializer_list {
+  const T* p_;
+  decltype(sizeof(0)) n_;
+public:
+  constexpr initializer_list() noexcept : p_(nullptr), n_(0) {}
+};
+}
+struct Tag {};
+struct NoMatch {};
+
+struct M {
+  M() = default;
+  M(int);
+  M(const M&);
+  M(M&&);
+  template <class T, class = typename T::nope> M(T&&);
+};
+
+struct N {
+  N() = default;
+  N(int);
+  N(const N&);
+  N(N&&);
+  template <class T, class = typename T::nope> N(T&&);
+};
+
+struct Def {
+  template <class T = int, class = typename T::nope> Def();
+  template <class T = int> Def(int = 0);
+};
+
+struct Il {
+  Il(std::initializer_list<int>);
+  template <class T, class = typename T::nope> Il(std::initializer_list<T>);
+};
+
+struct TmplCtor {
+  TmplCtor(const TmplCtor&);
+  TmplCtor(TmplCtor&&);
+  template <class T, class = typename T::nope> TmplCtor(T&&);
+  template <class T> TmplCtor(const T&);
+};
+
+struct Plain {
+  Plain(int);
+};
+
+template <class T> struct Box {
+  T v;
+  Box() : v(7) {}
+};
+
+template <class T> struct Holder {
+  T v;
+  template <class U> explicit Holder(U&& u) : v(static_cast<U&&>(u)) {}
+};
+
+template <class... Bs> struct Multi : Bs... {
+  Multi() : Bs(1)... {}
+};
+
+template <class T> void mk() {
+  T a(42);
+  T b{43};
+  (void)T(44);
+  delete new T(45);
+  (void)a;
+  (void)b;
+}
+
+template <class T> void mk_default() {
+  T d;
+  (void)T();
+  delete new T;
+  (void)d;
+}
+
+struct DirectMem {
+  TmplCtor tc;
+  DirectMem(Tag t) : tc(t) {}
+};
+
+void use(Tag t, M& m_ref) {
+  Box<M> bm;
+  Box<N> bn;
+  Holder<M> hm(m_ref);
+  Multi<M, N> multi;
+  mk<M>();
+  mk<N>();
+  mk_default<Def>();
+  Il il{1, 2};
+  TmplCtor direct_tc(t);
+  DirectMem dm(t);
+  Plain p(1);
+  (void)bm;
+  (void)bn;
+  (void)hm;
+  (void)multi;
+  (void)il;
+  (void)direct_tc;
+  (void)dm;
+  (void)p;
+}
+";
+
+    for clang_compat in [19, 22] {
+        // Keys-on: verify every constructor selection site gets its exact
+        // `TokenLessRole::SelectedCtor` row and links its deduction attempts.
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(OK_SRC, &opts, 0, |ast, sm| {
+            let refs = &ast.written_refs;
+            let dump = refs.dump(ast, sm, None);
+            let sc_rows: Vec<_> = ast
+                .token_less_entries()
+                .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                .collect();
+            // Expected SelectedCtor rows:
+            // - Box<M>, Box<N> mem-init (2)
+            // - Holder<M> mem-init (1)
+            // - Multi<M, N> pack-expanded base mem-init sharing 1 loc (2)
+            // - mk<M>, mk<N>: a(42), b{43}, T(44), new T(45) (8)
+            // - mk_default<Def>: d, T(), new T (3)
+            // - Il il{1, 2} initializer_list direct-list-init (1)
+            // - DirectMem(t) mem-init (1) + TmplCtor direct_tc(t) (1)
+            // Total = 19; Plain p(1) emits 0 rows (attempt-free).
+            assert_eq!(
+                sc_rows.len(),
+                19,
+                "compat={clang_compat}: expected 19 SelectedCtor rows:\n{dump}"
+            );
+            for &(tl_id, row) in &sc_rows {
+                assert!(
+                    row.entity.is_some(),
+                    "compat={clang_compat}: SelectedCtor must name selected ctor:\n{dump}"
+                );
+                assert_eq!(
+                    row.how,
+                    RefLookup::Member,
+                    "compat={clang_compat}: SelectedCtor must carry how=member:\n{dump}"
+                );
+                assert!(
+                    ast.written_refs.place_records_selection(SelectionPlace::TokenLess(tl_id)),
+                    "compat={clang_compat}: SelectedCtor must be a proving place:\n{dump}"
+                );
+                assert!(
+                    !ast.subst_attempts_at(SelectionPlace::TokenLess(tl_id)).is_empty(),
+                    "compat={clang_compat}: SelectedCtor emitted on demand must link attempts:\n{dump}"
+                );
+            }
+            // Pack-expanded base mem-init `Bs(1)...`: two rows at the same `loc`
+            // with distinct selected constructors (`M::M(int)` vs `N::N(int)`).
+            let mut by_loc: std::collections::BTreeMap<(u32, u32), Vec<_>> =
+                std::collections::BTreeMap::new();
+            for &(_, row) in &sc_rows {
+                by_loc.entry(line_col(sm, row.loc)).or_default().push(row);
+            }
+            let multi_pack_rows = by_loc
+                .values()
+                .find(|rows| rows.len() == 2 && rows[0].spec == rows[1].spec)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "compat={clang_compat}: expected pack-expanded base mem-init with 2 SelectedCtor rows sharing loc and spec:\n{dump}"
+                    )
+                });
+            assert_ne!(
+                multi_pack_rows[0].entity, multi_pack_rows[1].entity,
+                "compat={clang_compat}: pack-expanded SelectedCtor rows must carry distinct ctor entities:\n{dump}"
+            );
+            // Constructor template specializations (`Def::Def<int>`, `TmplCtor::TmplCtor<Tag>`)
+            // carry `found = Some(template_decl)` distinct from `entity`.
+            let found_count =
+                sc_rows.iter().filter(|&&(_, r)| r.found.is_some() && r.found != r.entity).count();
+            assert_eq!(
+                found_count, 5,
+                "compat={clang_compat}: expected 5 template-ctor SelectedCtor rows (3 Def + 2 TmplCtor) with found!=entity:\n{dump}"
+            );
+            // Attempt-free `Plain` must never appear in any SelectedCtor row.
+            assert!(
+                !dump.contains("selected-ctor -> Plain::"),
+                "compat={clang_compat}: attempt-free Plain must not emit SelectedCtor:\n{dump}"
+            );
+        });
+
+        // Keys-off: zero SelectedCtor rows emitted.
+        let opts_off = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: false,
+            decl_extents: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(OK_SRC, &opts_off, 0, |ast, sm| {
+            let sc_count = ast
+                .token_less_entries()
+                .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                .count();
+            assert_eq!(
+                sc_count,
+                0,
+                "compat={clang_compat}: keys-off must emit 0 SelectedCtor rows:\n{}",
+                ast.written_refs.dump(ast, sm, None)
+            );
+        });
+
+        // Fail-closed cases: no SelectedCtor row emitted, exact fail-closed place/reason.
+        let fail_closed_cases: &[(&str, &str, u32, Option<PlaceIncomplete>, bool)] = &[
+            // 1. Type trait probe with no matching constructor -> UnrecordedSelection.
+            (
+                "trait_no_ctor",
+                "struct NoMatch {};\n\
+                 struct M { M(); template <class T, class = typename T::nope> M(T&&); };\n\
+                 static_assert(!__is_constructible(M, NoMatch));\n",
+                0,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 2. Deleted constructor selected -> error, no SelectedCtor, UnrecordedSelection.
+            (
+                "deleted_ctor",
+                "struct Del {\n\
+                   Del(int) = delete;\n\
+                   template <class T, class = typename T::nope> Del(T&&);\n\
+                 };\n\
+                 void f() { Del x(1); }\n",
+                1,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 3. Ambiguous constructor selection -> error, no SelectedCtor, UnrecordedSelection.
+            (
+                "ambiguous_ctor",
+                "struct Amb {\n\
+                   Amb(long);\n\
+                   Amb(double);\n\
+                   template <class T, class = typename T::nope> Amb(T&&);\n\
+                 };\n\
+                 void f() { Amb x(1); }\n",
+                1,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 4. `decltype(m) n = m;` (value type `M`) -> uses `DeclInit` (not `TypeHead`) -> 0 SelectedCtor, UnrecordedSelection.
+            (
+                "decltype_head",
+                "struct M { M(); M(const M&); template <class T, class = typename T::nope> M(T&&); };\n\
+                 void f(M m) { decltype(m) n = m; (void)n; }\n",
+                0,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 5. Implicitly synthesized special member copy ctor -> SynthKind::Special -> UnrecordedSelection.
+            (
+                "implicit_special",
+                "struct M { M(); M(const M&); template <class T, class = typename T::nope> M(T&&); };\n\
+                 struct Wrap { M m; };\n\
+                 void f(Wrap& w1) { Wrap w2(w1); (void)w2; }\n",
+                0,
+                Some(PlaceIncomplete::UnrecordedSelection),
+                false,
+            ),
+            // 6. Inside an enclosing KeyScope (`requires { typename T::tag; T(1); }`) -> Subst(sat_key), 0 SelectedCtor.
+            (
+                "inside_key_scope",
+                "struct M { using tag = int; M(); M(int); template <class T, class = typename T::nope> M(T&&); };\n\
+                 template <class T> concept CanMake = requires { typename T::tag; T(1); };\n\
+                 static_assert(CanMake<M>);\n",
+                0,
+                None,
+                true,
+            ),
+        ];
+
+        for &(label, src, expect_errors, want_incomplete, expect_subst_place) in fail_closed_cases {
+            let fc_opts = ParseOptions {
+                std: kiln_lex::Std::Cxx20,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: expect_errors == 0,
+                clang_compat,
+                ..ParseOptions::default()
+            };
+            with_ast_options(src, &fc_opts, expect_errors, |ast, sm| {
+                let refs = &ast.written_refs;
+                let dump = refs.dump(ast, sm, None);
+                let sc_count = ast
+                    .token_less_entries()
+                    .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                    .count();
+                assert_eq!(
+                    sc_count, 0,
+                    "compat={clang_compat} case={label}: fail-closed case must emit 0 SelectedCtor rows:\n{dump}"
+                );
+                let ded_keys: Vec<_> = refs
+                    .subst_keys()
+                    .filter(|&(_, k)| k.kind == SubstKind::Deduction)
+                    .map(|(id, _)| id)
+                    .collect();
+                assert!(
+                    !ded_keys.is_empty(),
+                    "compat={clang_compat} case={label}: expected at least one Deduction key:\n{dump}"
+                );
+                if let Some(inc) = want_incomplete {
+                    assert!(
+                        ded_keys.iter().any(|&kid| refs.subst_place_incomplete(kid) == Some(inc)),
+                        "compat={clang_compat} case={label}: expected incomplete reason {inc:?}:\n{dump}"
+                    );
+                }
+                if expect_subst_place {
+                    assert!(
+                        ded_keys.iter().any(|&kid| {
+                            ast.subst_attempt_places(kid)
+                                .iter()
+                                .any(|p| matches!(p, SelectionPlace::Subst(_)))
+                        }),
+                        "compat={clang_compat} case={label}: expected Subst place under KeyScope:\n{dump}"
+                    );
+                }
+            });
+        }
+    }
+}
+
+/// Immediate (`consteval`) constructors (`[expr.const]`, `[over.match.ctor]`,
+/// `[dcl.init.general]/16.6.2`) are wrapped in `ConstantExpr` by
+/// `check_immediate_invocation`, so `SelectedCtor` (`spec/ast.md` §18.14.12,
+/// §18.15.2) must peel `ConstantExpr` and record the underlying
+/// `CXXConstructExpr` / `CXXTemporaryObjectExpr` as its `TokenLessCause::Expr`
+/// so `Ast::token_less_for` finds the row. Also covers `catch (T e)`
+/// (`[except.handle]`) constructor selection.
+#[test]
+fn wp5013_selected_ctor_consteval_and_catch() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{RefLookup, SelectionPlace, TokenLessCause, TokenLessRole};
+
+    const SRC: &str = "\
+struct C {
+  consteval C(int) {}
+  consteval C(long, long) {}
+  template <class T, class = typename T::nope> C(T&&);
+  template <class T, class U, class = typename T::nope> C(T&&, U&&);
+};
+struct M {
+  M() = default;
+  M(const M&);
+  template <class T, class = typename T::nope> M(T&&);
+};
+template <class T> void mk_imm() { T a(1); (void)T(2, 3); (void)a; }
+template <class T> void ct() { try {} catch (T e) { (void)e; } }
+void use() {
+  C direct(3);
+  (void)C(4, 5);
+  mk_imm<C>();
+  ct<M>();
+  try {} catch (M e) { (void)e; }
+  (void)direct;
+}
+";
+
+    for clang_compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(SRC, &opts, 0, |ast, sm| {
+            let dump = ast.written_refs.dump(ast, sm, None);
+            let sc_rows: Vec<_> = ast
+                .token_less_entries()
+                .filter(|&(_, r)| r.role == TokenLessRole::SelectedCtor)
+                .collect();
+            // 4 consteval sites (`direct(3)`, `C(4, 5)`, `mk_imm<C>` `a(1)` & `T(2, 3)`)
+            // + 2 catch sites (`ct<M>` `catch (T e)` & non-template `catch (M e)`).
+            assert_eq!(sc_rows.len(), 6, "compat={clang_compat}: expected 6 rows:\n{dump}");
+
+            let const_inners: std::collections::HashSet<kiln_ast::ExprId> =
+                (1..=u32::try_from(ast.exprs.len()).expect("expr count fits u32"))
+                    .map(kiln_ast::ExprId::new)
+                    .filter(|&e| ast.exprs.get(e).kind() == ExprKind::ConstantExpr)
+                    .map(|e| ast.exprs.operand(e))
+                    .collect();
+
+            let (mut peeled_construct, mut peeled_temp_obj) = (0usize, 0usize);
+            for &(tl_id, row) in &sc_rows {
+                assert_eq!(row.how, RefLookup::Member);
+                assert!(row.entity.is_some());
+                assert!(!ast.subst_attempts_at(SelectionPlace::TokenLess(tl_id)).is_empty());
+                let TokenLessCause::Expr(ctor_expr) = row.cause else {
+                    panic!(
+                        "compat={clang_compat}: expected Expr cause, got {:?}:\n{dump}",
+                        row.cause
+                    );
+                };
+                let kind = ast.exprs.get(ctor_expr).kind();
+                assert_ne!(kind, ExprKind::ConstantExpr, "must peel ConstantExpr:\n{dump}");
+                assert!(
+                    matches!(kind, ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr),
+                    "compat={clang_compat}: unexpected cause kind {kind:?}:\n{dump}"
+                );
+                assert!(
+                    ast.token_less_for(TokenLessCause::Expr(ctor_expr))
+                        .any(|r| r.role == TokenLessRole::SelectedCtor && r.loc == row.loc),
+                    "compat={clang_compat}: token_less_for({ctor_expr:?}) missed row:\n{dump}"
+                );
+                if const_inners.contains(&ctor_expr) {
+                    if kind == ExprKind::CXXConstructExpr {
+                        peeled_construct += 1;
+                    } else {
+                        peeled_temp_obj += 1;
+                    }
+                }
+            }
+            assert_eq!(peeled_construct, 2, "compat={clang_compat}: CXXConstructExpr:\n{dump}");
+            assert_eq!(
+                peeled_temp_obj, 2,
+                "compat={clang_compat}: CXXTemporaryObjectExpr:\n{dump}"
+            );
+        });
+    }
+}
+
+/// WP-5013 + WP-4999 (`spec/ast.md` §18.9.3, §18.14.12, §18.15.2):
+/// `TokenLessRole::SelectedCtor` place locations are strictly anchored at each
+/// construct's head token (never shifted by instantiation order), so keeping
+/// the call sites on identical line numbers yields byte-identical `keys` lines
+/// — including exact `place=tokenless:selected-ctor@<loc>` coordinates — across
+/// keyless-first vs keyed-first instantiation order, both for non-template
+/// sites and for template-body specializations.
+#[test]
+fn wp5013_selected_ctor_order_independent_with_keyless_first_instantiation() {
+    let prelude = "\
+template<bool B, class T = void> struct enable_if {};
+template<class T> struct enable_if<true, T> { using type = T; };
+template<bool v> struct bool_c { static constexpr bool value = v; };
+template<class B> auto and_fn(int) -> typename enable_if<B::value, bool_c<true>>::type;
+template<class B> auto and_fn(...) -> bool_c<false>;
+template<class B> struct and_ : decltype(and_fn<B>(0)) {};
+template<class T> struct is_int : bool_c<false> {};
+struct check {
+  template<class U> static constexpr bool ok() { return and_<is_int<U>>::value; }
+};
+struct node;
+struct pr {
+  template<class U, typename enable_if<check::ok<U>(), bool>::type = true> pr(U&&);
+  pr(node*);
+};
+";
+    // Same line numbers in both programs (line 16 is blank in A vs
+    // `static_assert` in B), so ZERO location normalization is needed.
+    let non_tmpl_a = format!(
+        "{prelude}
+void a(node* n) {{ pr p(n); }}
+void b(node* n) {{ pr p(n); }}
+"
+    );
+    let non_tmpl_b = format!(
+        "{prelude}static_assert(!check::ok<node*&>(), \"\");
+void a(node* n) {{ pr p(n); }}
+void b(node* n) {{ pr p(n); }}
+"
+    );
+    // Template-body `SelectedCtor` anchored at the pattern token (`pr` on line 16).
+    let tmpl_a = format!(
+        "{prelude}template<class T> void wrap_ctor(T n) {{ pr p(n); }}
+
+void a(node* n) {{ wrap_ctor(n); }}
+void b(node* n) {{ wrap_ctor(n); }}
+"
+    );
+    let tmpl_b = format!(
+        "{prelude}template<class T> void wrap_ctor(T n) {{ pr p(n); }}
+static_assert(!check::ok<node*&>(), \"\");
+void a(node* n) {{ wrap_ctor(n); }}
+void b(node* n) {{ wrap_ctor(n); }}
+"
+    );
+
+    let key_lines = |src: &str, clang_compat: u32| -> Vec<String> {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx17,
+            written_refs: true,
+            written_ref_keys: true,
+            decl_extents: true,
+            verify_written_refs: true,
+            clang_compat,
+            ..ParseOptions::default()
+        };
+        let mut out = Vec::new();
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let dump = ast.written_refs.dump(ast, sm, None);
+            assert!(!dump.contains(" diverged"), "compat={clang_compat}:\n{dump}");
+            for line in dump.lines() {
+                if line.starts_with("keys ") && !line.contains(" discarded-only=") {
+                    out.push(line.to_owned());
+                }
+            }
+        });
+        out
+    };
+
+    for clang_compat in [19, 22] {
+        let a = key_lines(&non_tmpl_a, clang_compat);
+        let b = key_lines(&non_tmpl_b, clang_compat);
+        assert!(
+            a.iter().any(|l| l.contains(" place=tokenless:selected-ctor@t.cpp:17:19"))
+                && a.iter().any(|l| l.contains(" place=tokenless:selected-ctor@t.cpp:18:19")),
+            "compat={clang_compat}: expected exact non-template SelectedCtor locs:\n{a:#?}"
+        );
+        assert_eq!(a, b, "compat={clang_compat}: non-template SelectedCtor order-independence");
+
+        let ta = key_lines(&tmpl_a, clang_compat);
+        let tb = key_lines(&tmpl_b, clang_compat);
+        assert!(
+            ta.iter()
+                .any(|l| l
+                    .contains(" place=tokenless:selected-ctor@t.cpp:16:41 in=wrap_ctor<node *>")),
+            "compat={clang_compat}: expected exact template-body SelectedCtor loc:\n{ta:#?}"
+        );
+        assert_eq!(ta, tb, "compat={clang_compat}: template-body SelectedCtor order-independence");
+    }
+}
+
+const WP5123_TWO_LEVEL: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> using A =
+    IC<int, decltype([](auto u) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; }(T()))::value + 0>;
+static_assert(A<int>::value == 1);
+";
+
+const WP5123_THREE_LEVEL: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> using A3 =
+    IC<int, decltype([](auto u) -> decltype([](auto v) -> decltype([](auto w) -> IC<int, PS<decltype(w)>::value> { return {}; }(v)) { return {}; }(u)) { return {}; }(T()))::value + 0>;
+static_assert(A3<int>::value == 1);
+";
+
+const WP5123_TWINS_AND_SIBLINGS: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+
+template <class T> using A_ng =
+    IC<int, decltype([](T u) -> decltype([](T v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; }(T()))::value + 0>;
+static_assert(A_ng<int>::value == 1);
+
+template <class T> using A_gen_ng =
+    IC<int, decltype([](auto u) -> decltype([](decltype(u) v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; }(T()))::value + 0>;
+static_assert(A_gen_ng<int>::value == 1);
+
+template <class T> using A_ng_gen =
+    IC<int, decltype([](T u) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; }(T()))::value + 0>;
+static_assert(A_ng_gen<int>::value == 1);
+
+template <class T> struct Functor {
+    template <class V> auto operator()(V v) const -> IC<int, PS<decltype(v)>::value>;
+};
+template <class T> using A_func =
+    IC<int, decltype([](auto u) -> decltype(Functor<T>{}(u)) { return {}; }(T()))::value + 0>;
+static_assert(A_func<int>::value == 1);
+
+struct S {};
+template <class T> auto operator+(S, T) -> decltype(PS<T>::value, S{}) { return {}; }
+template <class... Ts> S fold_u(Ts... xs) { return (xs + ...); }
+template <class... Ts> S fold_b(Ts... xs) { return (S{} + ... + xs); }
+S fu = fold_u(S{}, 1);
+S fb = fold_b(1L, 2LL);
+";
+
+const WP5123_EXPR_TYPE_NESTED: &str = r"template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> void make_tmp() {
+    [](auto u) {
+        [](auto v) {
+            (void)PS<decltype(v)>{};
+        }(u);
+    }(T());
+}
+void call_make_tmp() { make_tmp<short>(); }
+";
+
+/// WP-5123 (spec/ast.md §18.14.12): dependent operator pattern nodes
+/// (`PatternNode::Oper`) record their written operator token location in
+/// `pattern_heads` at parse time and carry that head across still-dependent
+/// rebuilds (`OperSel::Dependent`), so a rebuilt dependent `CallExpr` whose
+/// AST location is `begin_loc(callee)` still heads its per-specialization rows
+/// at `(` instead of producing a misheaded link or `PLACE_INCOMPLETE(Unplaced)`.
+/// Covers 2-level and 3-level nested generic lambdas, non-generic and mixed
+/// lambda twins, a dependent functor call in a generic lambda return type,
+/// unary and binary fold expressions (per-slot heads), and `ExprType` carry
+/// across nested generic lambdas, at compat 19 and 22.
+#[test]
+fn wp5123_nested_generic_lambda_and_oper_pattern_heads() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKind};
+
+    for compat in [19, 22] {
+        // 2-level nested generic lambda repro.
+        let (tu, _, dump) =
+            parse_written_refs_checked("wp5123_two_level.cpp", WP5123_TWO_LEVEL, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "2-level compat {compat}:\n{dump}");
+        assert!(
+            dump.contains("keys  key=alias:A@4:26<int> rows=5 unaccounted=0 cert=1"),
+            "2-level alias cert compat {compat}:\n{dump}"
+        );
+        let mut saw_partial = false;
+        for (kid, key) in refs.subst_keys() {
+            if key.kind == SubstKind::PartialMatch {
+                saw_partial = true;
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    None,
+                    "2-level PartialMatch must be placed and proving (compat {compat}):\n{dump}"
+                );
+                assert!(
+                    refs.subst_attempt_places(kid)
+                        .iter()
+                        .any(|p| matches!(p, SelectionPlace::Spec(_))),
+                    "2-level PartialMatch must link to inner call Spec row (compat {compat}):\n{dump}"
+                );
+            }
+        }
+        assert!(saw_partial, "expected PartialMatch key (compat {compat}):\n{dump}");
+
+        // 3-level nested generic lambda.
+        let (tu, _, dump) =
+            parse_written_refs_checked("wp5123_three_level.cpp", WP5123_THREE_LEVEL, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "3-level compat {compat}:\n{dump}");
+        assert!(
+            dump.contains("keys  key=alias:A3@4:26<int> rows=6 unaccounted=0 cert=1"),
+            "3-level alias cert compat {compat}:\n{dump}"
+        );
+        assert!(
+            refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).all(
+                |(kid, _)| refs.subst_place_incomplete(kid).is_none()
+                    && refs
+                        .subst_attempt_places(kid)
+                        .iter()
+                        .any(|p| matches!(p, SelectionPlace::Spec(_)))
+            ),
+            "3-level PartialMatch must be placed at innermost Spec call (compat {compat}):\n{dump}"
+        );
+
+        // Non-generic & mixed lambda twins, Functor<T>{}(u), unary & binary folds.
+        let (tu, _, dump) =
+            parse_written_refs_checked("wp5123_twins.cpp", WP5123_TWINS_AND_SIBLINGS, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "twins compat {compat}:\n{dump}");
+        for alias in ["alias:A_ng@", "alias:A_gen_ng@", "alias:A_ng_gen@", "alias:A_func@"] {
+            assert!(
+                dump.lines().any(|l| l.starts_with(&format!("keys  key={alias}"))
+                    && l.contains("<int>")
+                    && l.ends_with("unaccounted=0 cert=1")),
+                "missing certified {alias} (compat {compat}):\n{dump}"
+            );
+        }
+        let fold_places: Vec<_> = refs
+            .subst_keys()
+            .filter(|(_, k)| k.kind == SubstKind::PartialMatch)
+            .inspect(|&(kid, _)| {
+                assert_ne!(
+                    refs.subst_place_incomplete(kid),
+                    Some(PlaceIncomplete::Unplaced),
+                    "twins PartialMatch must not be unplaced (compat {compat}):\n{dump}"
+                );
+            })
+            .flat_map(|(kid, _)| refs.subst_attempt_places(kid).iter().copied())
+            .collect();
+        assert!(
+            fold_places.iter().filter(|p| matches!(p, SelectionPlace::Spec(_))).count() >= 3,
+            "expected Spec places for fold & functor calls (compat {compat}):\n{dump}"
+        );
+
+        // ExprType carried across nested generic lambda rebuilds.
+        let (tu, _, dump) = parse_written_refs_checked(
+            "wp5123_expr_type.cpp",
+            WP5123_EXPR_TYPE_NESTED,
+            compat,
+            true,
+        );
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "expr-type compat {compat}:\n{dump}");
+        for (kid, key) in refs.subst_keys() {
+            if key.kind == SubstKind::PartialMatch {
+                assert_ne!(
+                    refs.subst_place_incomplete(kid),
+                    Some(PlaceIncomplete::UnsweptTypeHead),
+                    "nested generic lambda ExprType must not degrade to unswept:type-head (compat {compat}):\n{dump}"
+                );
+                assert!(
+                    refs.subst_attempt_places(kid)
+                        .iter()
+                        .any(|p| matches!(p, SelectionPlace::SpecEntry { .. })),
+                    "expected SpecEntry place for PS<decltype(v)>{{}} (compat {compat}):\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+const WP5123_LAMBDA_NOEXCEPT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> using N = IC<bool, noexcept([](auto u) noexcept(decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u))::value == 1) { }(T()))>;
+static_assert(N<int>::value);
+";
+
+const WP5123_FN_DEFAULT_AND_NOEXCEPT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> constexpr int g(T t, int k = decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(T()))::value) { return k + int(t * 0); }
+static_assert(g(1) == 1);
+template <class T> void h(T t) noexcept(noexcept([](auto u) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(u)) { return {}; }(t))) {}
+void use_h() { h(1L); }
+static_assert(!noexcept(h(1L)));
+";
+
+const WP5123_GENERIC_LAMBDA_DEFAULT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+constexpr auto gl_thead = []<class U>(U u, int k = decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(U()))::value) { return k + int(u * 0); };
+static_assert(gl_thead(1) == 1);
+template <class T> using GDU2 = IC<int, []<class U>(U u, int k = decltype([](auto w) -> decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(w)) { return {}; }(U()))::value) { return k + int(u * 0); }(T())>;
+static_assert(GDU2<long>::value == 1);
+";
+
+// Abbreviated `auto`-parameter generic lambda default argument; clang-19 rejects
+// deducing the nested generic lambda here, while clang-22 accepts it.
+const WP5123_GENERIC_LAMBDA_AUTO_DEFAULT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+constexpr auto gl_top = [](auto u, int k = decltype([](auto v) -> IC<int, PS<decltype(v)>::value> { return {}; }(0))::value) { return k + int(u * 0); };
+static_assert(gl_top(1) == 1);
+";
+
+const WP5123_ARROW_AND_SUBSCRIPT: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+struct H { int m; long long operator[](int) const; };
+struct H2 { long m; };
+struct Ptr { const H2* operator->() const; };
+template <class T> using AO = IC<int, decltype([](auto p) -> decltype([](auto q) -> IC<int, PS<decltype(q)>::value> { return {}; }(p->m)) { return {}; }((T*)nullptr))::value + 0>;
+static_assert(AO<H>::value == 1);
+template <class T> using AOp = IC<int, decltype([](auto p) -> decltype([](auto q) -> IC<int, PS<decltype(q)>::value> { return {}; }(p->m)) { return {}; }(T()))::value + 0>;
+static_assert(AOp<Ptr>::value == 1);
+template <class T> using ASub = IC<int, decltype([](auto p) -> decltype([](auto q) -> IC<int, PS<decltype(q)>::value> { return {}; }(p[0] + p[0])) { return {}; }(T()))::value + 0>;
+static_assert(ASub<H>::value == 1);
+";
+
+const WP5123_FOUR_LEVEL: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+template <class T> using A4 =
+    IC<int, decltype([](auto u) -> decltype([](auto v) -> decltype([](auto w) -> decltype([](auto z) -> IC<int, PS<decltype(z)>::value> { return {}; }(w)) { return {}; }(v)) { return {}; }(u)) { return {}; }(T()))::value + 0>;
+static_assert(A4<int>::value == 1);
+";
+
+/// WP-5123 (spec/ast.md §18.14.12): pins nested generic lambda placement across
+/// lambda `noexcept`-specifiers, function template default arguments and
+/// `noexcept`-specifiers, generic lambda default arguments (explicit template
+/// head at compat 19 & 22; abbreviated `auto` parameter at compat 22), `->`
+/// (built-in and overloaded) and subscript (`[]`) + binary operands, and
+/// 4-level nested generic lambdas under the written-refs verifier.
+#[test]
+fn wp5123_nested_generic_lambda_contexts_and_depth() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKind};
+
+    let check_case = |name: &str,
+                      src: &str,
+                      compat: u32,
+                      min_partials: usize,
+                      require_spec: bool| {
+        let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(
+            refs.misheaded_attempt_links().is_empty(),
+            "{name} compat {compat}: misheaded links:\n{dump}"
+        );
+        let mut partial_count = 0usize;
+        let mut saw_spec = false;
+        for (kid, key) in refs.subst_keys() {
+            if key.kind != SubstKind::PartialMatch {
+                continue;
+            }
+            partial_count += 1;
+            assert_ne!(
+                refs.subst_place_incomplete(kid),
+                Some(PlaceIncomplete::Unplaced),
+                "{name} compat {compat}: PartialMatch must not be unplaced:\n{dump}"
+            );
+            let places = refs.subst_attempt_places(kid);
+            assert!(
+                !places.is_empty(),
+                "{name} compat {compat}: PartialMatch must have a linked place:\n{dump}"
+            );
+            if places.iter().any(|p| matches!(p, SelectionPlace::Spec(_))) {
+                saw_spec = true;
+            }
+        }
+        assert!(
+            partial_count >= min_partials,
+            "{name} compat {compat}: expected >= {min_partials} PartialMatch keys, got {partial_count}:\n{dump}"
+        );
+        assert!(
+            !require_spec || saw_spec,
+            "{name} compat {compat}: expected Spec operator place:\n{dump}"
+        );
+        dump
+    };
+
+    for compat in [19, 22] {
+        check_case("wp5123_lambda_noexcept.cpp", WP5123_LAMBDA_NOEXCEPT, compat, 1, true);
+        check_case(
+            "wp5123_fn_default_noexcept.cpp",
+            WP5123_FN_DEFAULT_AND_NOEXCEPT,
+            compat,
+            2,
+            true,
+        );
+        check_case(
+            "wp5123_generic_lambda_default.cpp",
+            WP5123_GENERIC_LAMBDA_DEFAULT,
+            compat,
+            2,
+            true,
+        );
+        let arrow_dump =
+            check_case("wp5123_arrow_subscript.cpp", WP5123_ARROW_AND_SUBSCRIPT, compat, 3, true);
+        for alias in ["alias:AO@", "alias:AOp@", "alias:ASub@"] {
+            assert!(
+                arrow_dump.lines().any(|l| l.starts_with(&format!("keys  key={alias}"))
+                    && l.ends_with("unaccounted=0 cert=1")),
+                "missing certified {alias} (compat {compat}):\n{arrow_dump}"
+            );
+        }
+        let d4 = check_case("wp5123_four_level.cpp", WP5123_FOUR_LEVEL, compat, 1, true);
+        assert!(
+            d4.contains("keys  key=alias:A4@4:26<int> rows=7 unaccounted=0 cert=1"),
+            "4-level alias cert (compat {compat}):\n{d4}"
+        );
+    }
+
+    check_case(
+        "wp5123_generic_lambda_auto_default.cpp",
+        WP5123_GENERIC_LAMBDA_AUTO_DEFAULT,
+        22,
+        1,
+        false,
+    );
+}
+
+const WP5211_PREAMBLE: &str = r"template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T, class = void> struct PS { static constexpr int value = 2; };
+template <class T> struct PS<T, decltype(void(T()))> { static constexpr int value = 1; };
+";
+
+const WP5211_CALLED_CASES: [(&str, &str); 13] = [
+    (
+        "alias_d1",
+        "template <class T> using N2 = IC<int, [](auto x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(T())>;\nstatic_assert(N2<int>::value == 1);\n",
+    ),
+    (
+        "alias_ng",
+        "template <class T> using N2_ng = IC<int, [](T x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(T())>;\nstatic_assert(N2_ng<int>::value == 1);\n",
+    ),
+    (
+        "alias_d2",
+        "template <class T> using N2_d2 = IC<int, [](auto a) { return [](auto b) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(b)) ? 1 : 2; }(a); }(T())>;\nstatic_assert(N2_d2<int>::value == 1);\n",
+    ),
+    (
+        "alias_ng_d2",
+        "template <class T> using N2_ng_d2 = IC<int, [](T a) { return [](auto b) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(b)) ? 1 : 2; }(a); }(T())>;\nstatic_assert(N2_ng_d2<int>::value == 1);\n",
+    ),
+    (
+        "alias_d3",
+        "template <class T> using N2_d3 = IC<int, [](auto a) { return [](auto b) { return [](auto c) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(c)) ? 1 : 2; }(b); }(a); }(T())>;\nstatic_assert(N2_d3<int>::value == 1);\n",
+    ),
+    (
+        "alias_named_var",
+        "template <class T> using N2_var = IC<int, [](auto x) { auto f = [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; return noexcept(f(x)) ? 1 : 2; }(T())>;\nstatic_assert(N2_var<int>::value == 1);\n",
+    ),
+    (
+        "alias_ret",
+        "template <class T> using N2_ret = IC<int, noexcept([](auto x) noexcept { (void)x; return [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; }(T())(T())) ? 1 : 2>;\nstatic_assert(N2_ret<int>::value == 1);\n",
+    ),
+    (
+        "fn_d1",
+        "template <class T> constexpr int fn_d1(T t) { return [](auto x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(t); }\nstatic_assert(fn_d1(0) == 1);\n",
+    ),
+    (
+        "fn_ng",
+        "template <class T> constexpr int fn_ng(T t) { return [](T x) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(x)) ? 1 : 2; }(t); }\nstatic_assert(fn_ng(0) == 1);\n",
+    ),
+    (
+        "fn_d2",
+        "template <class T> constexpr int fn_d2(T t) { return [](auto a) { return [](auto b) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(b)) ? 1 : 2; }(a); }(t); }\nstatic_assert(fn_d2(0) == 1);\n",
+    ),
+    (
+        "fn_d3",
+        "template <class T> constexpr int fn_d3(T t) { return [](auto a) { return [](auto b) { return [](auto c) { return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(c)) ? 1 : 2; }(b); }(a); }(t); }\nstatic_assert(fn_d3(0) == 1);\n",
+    ),
+    (
+        "fn_named_var",
+        "template <class T> constexpr int fn_var(T t) { return [](auto x) { auto f = [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; return noexcept(f(x)) ? 1 : 2; }(t); }\nstatic_assert(fn_var(0) == 1);\n",
+    ),
+    (
+        "fn_ret",
+        "template <class T> constexpr int fn_ret(T t) { return noexcept([](auto x) noexcept { (void)x; return [](auto v) noexcept(PS<decltype(v)>::value == 1) {}; }(t)(t)) ? 1 : 2; }\nstatic_assert(fn_ret(0) == 1);\n",
+    ),
+];
+
+const WP5211_NAMED_ONLY_CASES: [(&str, &str); 2] = [
+    (
+        "alias_named_only",
+        "template <class T> using N2_only = IC<int, [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}) ? 1 : 2; }(T())>;\nstatic_assert(N2_only<int>::value == 1);\n",
+    ),
+    (
+        "fn_named_only",
+        "template <class T> constexpr int fn_only(T t) { return [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}) ? 1 : 2; }(t); }\nstatic_assert(fn_only(0) == 1);\n",
+    ),
+];
+
+/// WP-5211 (spec/ast.md §18.14.12): a generic lambda with its own dependent
+/// `noexcept(PS<decltype(v)>::value == 1)` specifier nested inside an outer
+/// lambda's body (depth 1, 2, and 3; outer generic and non-generic; direct
+/// call, bound local variable call, named-only uncalled lambda, and
+/// non-dependent argument call; in both alias templates and function
+/// templates) must verify cleanly with zero misheaded or rejected links at
+/// compat 19 and 22.
+#[test]
+fn wp5211_body_nested_lambda_noexcept_placement() {
+    use kiln_ast::written_refs::{PlaceIncomplete, SelectionPlace, SubstKind};
+
+    let check_called = |label: &str, body: &str, compat: u32, require_proving_spec: bool| {
+        let src = format!("{WP5211_PREAMBLE}{body}");
+        let (tu, _, dump) =
+            parse_written_refs_checked(&format!("wp5211_{label}.cpp"), &src, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+        assert!(refs.rejected_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+        let mut partials = 0usize;
+        for (kid, key) in refs.subst_keys() {
+            if key.kind != SubstKind::PartialMatch {
+                continue;
+            }
+            partials += 1;
+            assert_ne!(
+                refs.subst_place_incomplete(kid),
+                Some(PlaceIncomplete::Unplaced),
+                "{label} compat {compat}: PartialMatch must not be unplaced:\n{dump}"
+            );
+            let places = refs.subst_attempt_places(kid);
+            assert!(!places.is_empty(), "{label} compat {compat}: missing place:\n{dump}");
+            if require_proving_spec {
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    None,
+                    "{label} compat {compat}: body-nested call PartialMatch must be proving:\n{dump}"
+                );
+                assert!(
+                    places.iter().any(|p| matches!(p, SelectionPlace::Spec(_))),
+                    "{label} compat {compat}: expected Spec operator place:\n{dump}"
+                );
+            }
+        }
+        assert_eq!(partials, 1, "{label} compat {compat}: expected 1 PartialMatch:\n{dump}");
+    };
+
+    for compat in [19, 22] {
+        for (label, body) in WP5211_CALLED_CASES {
+            check_called(label, body, compat, true);
+        }
+        check_called(
+            "alias_ng_nondep",
+            "template <class T> using N2_ng_nd = IC<int, [](T x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(0)) ? 1 : 2; }(T())>;\nstatic_assert(N2_ng_nd<int>::value == 1);\n",
+            compat,
+            false,
+        );
+        for (label, body) in WP5211_NAMED_ONLY_CASES {
+            let src = format!("{WP5211_PREAMBLE}{body}");
+            let (tu, _, dump) =
+                parse_written_refs_checked(&format!("wp5211_{label}.cpp"), &src, compat, true);
+            let refs = &tu.ast.written_refs;
+            assert!(refs.misheaded_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+            assert!(refs.rejected_attempt_links().is_empty(), "{label} compat {compat}:\n{dump}");
+            assert_eq!(
+                refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(),
+                0,
+                "{label} compat {compat}: uncalled lambda must not instantiate PS:\n{dump}"
+            );
+        }
+    }
+
+    // Non-dependent argument to a generic lambda nested in a generic lambda's
+    // body (accepted at compat 22; rejected by clang 19).
+    for (label, body) in [
+        (
+            "alias_nondep",
+            "template <class T> using N2_nd = IC<int, [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(0)) ? 1 : 2; }(T())>;\nstatic_assert(N2_nd<int>::value == 1);\n",
+        ),
+        (
+            "fn_nondep",
+            "template <class T> constexpr int fn_nd(T t) { return [](auto x) { (void)x; return noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {}(0)) ? 1 : 2; }(t); }\nstatic_assert(fn_nd(0) == 1);\n",
+        ),
+    ] {
+        check_called(label, body, 22, false);
+    }
+}
+
+/// WP-5211 (spec/ast.md §18.14.11, §18.14.12): pins the by-design rows of a
+/// flat generic lambda's own deferred `noexcept`-specifier instantiated by a
+/// `noexcept(...)` query in an alias template (`NF<int>`, its nested
+/// `noexcept`-specifier twin `NF_nested<int>`, and its `noexcept(true)` twin
+/// `NF_true<int>`), at compat 19 and 22:
+/// - `partial:PS` links to its `SpecEntry` NNS place inside the lambda call
+///   operator's `ExceptionSpec` entity home and derives
+///   `PlaceIncomplete::UnrecordedSelection` (`place=unplaced
+///   reason=unrecorded-selection`, spec/ast.md §18.14.12).
+/// - `alias:NF<int>` stays `unaccounted=1 cert=0` due to
+///   `ExtentChargeEvent::MemberPart` (`d=1`, unproved dependent
+///   `OnDemandPart::ExceptionSpec`), and `alias:NF_true<int>` (zero
+///   `PartialMatch` keys, proved `noexcept(true)`) still stays `unaccounted=1
+///   cert=0` due to `ExtentChargeEvent::Unevaluated` (`a=1`, unproved
+///   `ExprKind::CXXNoexceptExpr`) — both known limits tracked under WP-5105.
+#[test]
+fn wp5211_flat_lambda_noexcept_by_design_rows() {
+    use kiln_ast::written_refs::{ExtentChargeEvent, PlaceIncomplete, SelectionPlace, SubstKind};
+
+    let nf_src = format!(
+        "{WP5211_PREAMBLE}template <class T> using NF = IC<int, noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {{}}(T())) ? 1 : 2>;\nstatic_assert(NF<int>::value == 1);\n"
+    );
+    let nf_nested_src = format!(
+        "{WP5211_PREAMBLE}template <class T> using NF_nested = IC<int, noexcept([](auto x) noexcept(noexcept([](auto v) noexcept(PS<decltype(v)>::value == 1) {{}}(x))) {{}}(T())) ? 1 : 2>;\nstatic_assert(NF_nested<int>::value == 1);\n"
+    );
+    let nf_true_src = "template <class T, T V> struct IC { static constexpr T value = V; };\ntemplate <class T> using NF_true = IC<int, noexcept([](auto v) noexcept(true) {}(T())) ? 1 : 2>;\nstatic_assert(NF_true<int>::value == 1);\n";
+
+    for compat in [19, 22] {
+        for (name, src, alias_prefix) in [
+            ("wp5211_nf.cpp", nf_src.as_str(), "keys  key=alias:NF@4:26<int> "),
+            (
+                "wp5211_nf_nested.cpp",
+                nf_nested_src.as_str(),
+                "keys  key=alias:NF_nested@4:26<int> ",
+            ),
+        ] {
+            let (tu, _, dump) = parse_written_refs_checked(name, src, compat, true);
+            let refs = &tu.ast.written_refs;
+            assert!(refs.misheaded_attempt_links().is_empty(), "{name} compat {compat}:\n{dump}");
+            assert!(refs.rejected_attempt_links().is_empty(), "{name} compat {compat}:\n{dump}");
+            assert!(
+                dump.lines()
+                    .any(|l| l.starts_with(alias_prefix) && l.ends_with("unaccounted=1 cert=0")),
+                "{name} compat {compat}: expected charged alias cert=0:\n{dump}"
+            );
+            let ec = refs.extent_charges();
+            assert_eq!(
+                ec[ExtentChargeEvent::MemberPart as usize],
+                1,
+                "{name} compat {compat}: expected MemberPart (d=1) for ExceptionSpec:\n{dump}"
+            );
+            let mut partials = 0usize;
+            for (kid, key) in refs.subst_keys() {
+                if key.kind != SubstKind::PartialMatch {
+                    continue;
+                }
+                partials += 1;
+                let places = refs.subst_attempt_places(kid);
+                assert_eq!(
+                    places.len(),
+                    1,
+                    "{name} compat {compat}: expected single SpecEntry place:\n{dump}"
+                );
+                assert!(
+                    matches!(places[0], SelectionPlace::SpecEntry { .. }),
+                    "{name} compat {compat}: expected SpecEntry place, got {:?}:\n{dump}",
+                    places[0]
+                );
+                assert_eq!(
+                    refs.subst_place_incomplete(kid),
+                    Some(PlaceIncomplete::UnrecordedSelection),
+                    "{name} compat {compat}: SpecEntry-only PartialMatch derives UnrecordedSelection:\n{dump}"
+                );
+            }
+            assert_eq!(partials, 1, "{name} compat {compat}: expected 1 PartialMatch:\n{dump}");
+            assert!(
+                dump.contains("place=spec-entry:nns@")
+                    && dump.contains("place=unplaced reason=unrecorded-selection"),
+                "{name} compat {compat}: expected spec-entry + unrecorded-selection lines:\n{dump}"
+            );
+        }
+
+        let (tu, _, dump) =
+            parse_written_refs_checked("wp5211_nf_true.cpp", nf_true_src, compat, true);
+        let refs = &tu.ast.written_refs;
+        assert!(refs.misheaded_attempt_links().is_empty(), "NF_true compat {compat}:\n{dump}");
+        assert!(
+            dump.lines().any(|l| l.starts_with("keys  key=alias:NF_true@2:26<int> ")
+                && l.ends_with("unaccounted=1 cert=0")),
+            "NF_true compat {compat}: expected charged alias cert=0:\n{dump}"
+        );
+        assert_eq!(
+            refs.subst_keys().filter(|(_, k)| k.kind == SubstKind::PartialMatch).count(),
+            0,
+            "NF_true compat {compat}: expected 0 PartialMatch keys:\n{dump}"
+        );
+        assert!(
+            !dump.contains("reason=unrecorded-selection"),
+            "NF_true compat {compat}: must have no unrecorded-selection:\n{dump}"
+        );
+        let ec = refs.extent_charges();
+        assert_eq!(
+            ec[ExtentChargeEvent::MemberPart as usize],
+            0,
+            "NF_true compat {compat}: noexcept(true) must not charge MemberPart:\n{dump}"
+        );
+        assert_eq!(
+            ec[ExtentChargeEvent::Unevaluated as usize],
+            1,
+            "NF_true compat {compat}: CXXNoexceptExpr must charge Unevaluated (a=1):\n{dump}"
+        );
+    }
+}
+
+/// WP-5212 (`spec/ast.md` §18.14.11): `-fkiln-dump-written-ref-census` and
+/// `-fkiln-dump-written-refs` must be byte-identical whether
+/// `verify_written_refs` (`KILN_VERIFY_WRITTEN_REFS=1`) is off or on, across
+/// compat 19 and 22.
+///
+/// Covers:
+/// 1. Failed `Alias` keys repeated after redeclarations that make them succeed
+///    (`attempt-pass` shape: `census-unkeyed alias 2` in both modes).
+/// 2. Failed `Alias` keys repeated after a binding-preserving redeclaration and
+///    after a redeclaration that adds a default argument
+///    (`attempt-redecl-repeat-alias` shape: `census-unkeyed alias 1` and
+///    `i=1` in both modes).
+/// 3. Dependent `DefaultArg` key repeated across two function template
+///    declarations with a new ADL candidate in between (`default-dependent-adl`
+///    shape: Rule K `ChildKey` charge `i=1` in both modes).
+struct Wp5212Case {
+    name: &'static str,
+    std: kiln_lex::Std,
+    src: &'static str,
+    expected_unkeyed: &'static str,
+    expected_extents: &'static str,
+}
+
+const WP5212_CASES: &[Wp5212Case] = &[
+    Wp5212Case {
+        name: "attempt-pass",
+        std: kiln_lex::Std::Cxx17,
+        src: "\
+namespace s5 { struct K {}; auto r(const K &); }
+template <class T> using A5 = decltype(r(*(const T *)nullptr));
+template <class T, class = A5<T>> constexpr bool p5(int) { return true; }
+template <class T> constexpr bool p5(...) { return false; }
+static_assert(!p5<s5::K>(0), \"first\");
+namespace s6 { struct K {}; int g(const K &, int); }
+template <class T> using A6 = decltype(g(*(const T *)nullptr));
+template <class T, class = A6<T>> constexpr bool p6(int) { return true; }
+template <class T> constexpr bool p6(...) { return false; }
+static_assert(!p6<s6::K>(0), \"first\");
+namespace s5 { auto r(const K &) { return 0; } }
+static_assert(p5<s5::K>(0), \"second\");
+namespace s6 { int g(const K &, int = 0); }
+static_assert(p6<s6::K>(0), \"second\");
+",
+        expected_unkeyed: "census-unkeyed alias 2",
+        expected_extents: "census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=0 j=0",
+    },
+    Wp5212Case {
+        name: "attempt-redecl-repeat-alias",
+        std: kiln_lex::Std::Cxx17,
+        src: "\
+namespace n { struct K {}; template <class T> int tj(const T &); }
+template <class T> using A = decltype(tj(*(const T *)nullptr), fail(*(const T *)nullptr));
+template <class T, class = A<T>> constexpr bool p(int) { return true; }
+template <class T> constexpr bool p(...) { return false; }
+bool a1 = p<n::K>(0);
+namespace n { template <class T> int tj(const T &) { return 0; } }
+bool a2 = p<n::K>(0);
+template <class T, class = A<T>> constexpr bool p2(int) { return true; }
+template <class T> constexpr bool p2(...) { return false; }
+bool a3 = p2<n::K>(0);
+namespace m { struct K {}; int g(const K &, int); }
+template <class T> using B = decltype(g(*(const T *)nullptr));
+template <class T, class = B<T>> constexpr bool q(int) { return true; }
+template <class T> constexpr bool q(...) { return false; }
+bool b1 = q<m::K>(0);
+namespace m { int g(const K &, int = 0); }
+bool b2 = q<m::K>(0);
+",
+        expected_unkeyed: "census-unkeyed alias 1",
+        expected_extents: "census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=1 j=0",
+    },
+    Wp5212Case {
+        name: "default-dependent-adl",
+        std: kiln_lex::Std::Cxx20,
+        src: "\
+namespace n {
+struct List {};
+int f(...);
+short g(List);
+}
+template<class, class> struct Pair {};
+template<class T, class L, class D = Pair<decltype(f(L{})), decltype(g(L{}))>>
+struct Sel {};
+template<class T> void choose(Sel<T, n::List>) {}
+namespace n {
+char f(List);
+}
+template<class T> void choose(Sel<T, n::List>) {}
+",
+        expected_unkeyed: "census-unkeyed alias 0",
+        expected_extents: "census-extent-charges a=0 b=0 c=0 d=0 e=0 f=0 g=0 h=0 i=1 j=0",
+    },
+];
+
+#[test]
+fn wp5212_census_independent_of_verify_written_refs() {
+    let run =
+        |std: kiln_lex::Std, src: &str, clang_compat: u32, verify: bool| -> (String, String) {
+            let opts = ParseOptions {
+                std,
+                clang_compat,
+                written_refs: true,
+                written_ref_keys: true,
+                decl_extents: true,
+                verify_written_refs: verify,
+                ..ParseOptions::default()
+            };
+            let mut census = String::new();
+            let mut dump = String::new();
+            with_ast_options(src, &opts, 0, |ast, sm| {
+                census = ast.written_refs.dump_census(ast);
+                dump = ast.written_refs.dump(ast, sm, None);
+            });
+            (census, dump)
+        };
+
+    for case in WP5212_CASES {
+        for compat in [19u32, 22u32] {
+            let (census_plain, dump_plain) = run(case.std, case.src, compat, false);
+            let (census_verify, dump_verify) = run(case.std, case.src, compat, true);
+            assert_eq!(
+                census_plain, census_verify,
+                "{} compat={compat}: census differed between verify=false and verify=true",
+                case.name
+            );
+            assert_eq!(
+                dump_plain, dump_verify,
+                "{} compat={compat}: written-refs dump differed between verify=false and verify=true",
+                case.name
+            );
+            assert!(
+                census_plain.lines().any(|l| l == case.expected_unkeyed),
+                "{} compat={compat}: expected `{}` in:\n{census_plain}",
+                case.name,
+                case.expected_unkeyed
+            );
+            assert!(
+                census_plain.lines().any(|l| l == case.expected_extents),
+                "{} compat={compat}: expected `{}` in:\n{census_plain}",
+                case.name,
+                case.expected_extents
+            );
+        }
+    }
+}
+
+/// WP-5232 (spec/ast.md §18.14.12): exact macro stringizing repro before and
+/// after renaming `legacy` -> `acme`, at compat 19 & 22. Verifies the failed
+/// `operator<<` SFINAE deduction attempt reports `T <- s` and `U <- string
+/// literal operand` with `complete == true`, links to the `<<` operator
+/// selection place, and records zero cost when `-fkiln-written-ref-keys` is off.
+fn wp5232_opts(compat: u32, keys: bool) -> ParseOptions {
+    ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        clang_compat: compat,
+        written_refs: true,
+        written_ref_keys: keys,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    }
+}
+
+fn wp5232_ident_name(ast: &kiln_ast::Ast, d: kiln_ast::ids::DeclId) -> &str {
+    ast.decls.get(d).name().as_ident().map_or("", |s| s.as_str(ast.symbols()))
+}
+
+fn assert_wp5232_repro(
+    ast: &kiln_ast::Ast,
+    compat: u32,
+    ns: &str,
+    derived_stream: bool,
+    expect_deduction: bool,
+    want_lit: &str,
+) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let ded_keys: Vec<_> = ast
+        .written_refs
+        .subst_keys()
+        .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+        .collect();
+    if !expect_deduction {
+        assert!(
+            ded_keys.is_empty(),
+            "compat={compat} ns={ns}: two-phase perfect-match skips deferred template"
+        );
+        return;
+    }
+    assert_eq!(
+        ded_keys.len(),
+        1,
+        "compat={compat} ns={ns} derived={derived_stream}: expected 1 failed Deduction key, got {}",
+        ded_keys.len()
+    );
+    let (kid, k) = ded_keys[0];
+    let places = ast.subst_attempt_places(kid);
+    assert_eq!(
+        places.len(),
+        1,
+        "compat={compat} ns={ns}: expected 1 attempt place, got {places:?}"
+    );
+    let place = places[0];
+    let SelectionPlace::Written(op_ref) = place else {
+        panic!("compat={compat} ns={ns}: expected Written place, got {place:?}");
+    };
+    assert_eq!(ast.written_refs.get(op_ref).role, RefRole::Operator);
+
+    let input = ast
+        .subst_deduction_input_at_key(place, kid)
+        .expect("compat={compat} ns={ns}: missing deduction-input provenance");
+    assert_eq!(input.place, place);
+    assert_eq!(input.template, k.template);
+    assert_eq!(input.key, Some(kid));
+    assert_eq!(input.spec, None);
+    assert!(input.complete, "compat={compat} ns={ns}: expected complete=true");
+    assert_eq!(ast.subst_deduction_inputs_for_key(kid).len(), 1);
+    assert!(
+        ast.subst_deduction_inputs_at(place)
+            .iter()
+            .any(|&id| ast.subst_deduction_input(id).key == Some(kid))
+    );
+
+    let params = ast.subst_deduction_input_params(input);
+    assert_eq!(params.len(), 2, "compat={compat} ns={ns}: expected T and U");
+
+    // Param 0: T deduced from `s`.
+    assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+    let t_ops = ast.subst_deduction_param_operands(&params[0]);
+    assert_eq!(t_ops.len(), 1);
+    assert_eq!(ast.exprs.get(t_ops[0]).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(t_ops[0])), "s");
+
+    // Param 1: U deduced from `#x " failed"` string literal operand.
+    assert_eq!(params[1].kind, DeductionParamKind::Deduced);
+    let u_ops = ast.subst_deduction_param_operands(&params[1]);
+    assert_eq!(u_ops.len(), 1);
+    let str_expr = u_ops[0];
+    assert_eq!(ast.exprs.get(str_expr).kind(), ExprKind::StringLiteral);
+    assert!(
+        ast.string_token_locs(str_expr).len() > 0,
+        "compat={compat} ns={ns}: expected string token locs for U operand"
+    );
+    assert_eq!(ast.strings.bytes(ast.exprs.string_lit(str_expr)), want_lit.as_bytes());
+}
+
+#[test]
+fn wp5232_deduction_input_provenance_repro_before_and_after_rename() {
+    let make_src = |ns: &str, derived_stream: bool| {
+        let stream_decl = if derived_stream {
+            "struct Base { Base &operator<<(const char *); };\nstruct Stream : Base {};"
+        } else {
+            "struct Stream { Stream &operator<<(const char *); };"
+        };
+        format!(
+            "\
+namespace {ns} {{ int run(); }}
+{stream_decl}
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+#define ASSERT_NO_ERROR(x) do {{ if (x) {{ Stream s; s << #x \" failed\"; }} }} while(false)
+void check() {{ ASSERT_NO_ERROR({ns}::run()); }}
+"
+        )
+    };
+
+    for (compat, derived_stream, expect_deduction) in
+        [(19u32, false, true), (22u32, false, false), (19u32, true, true), (22u32, true, true)]
+    {
+        for (ns, want_lit) in [("legacy", "legacy::run() failed"), ("acme", "acme::run() failed")] {
+            let src = make_src(ns, derived_stream);
+            with_ast_options(&src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+                assert_wp5232_repro(ast, compat, ns, derived_stream, expect_deduction, want_lit);
+            });
+            with_ast_options(&src, &wp5232_opts(compat, false), 0, |ast, _sm| {
+                assert!(ast.subst_deduction_inputs().next().is_none());
+                assert_eq!(ast.written_refs.subst_mem(), (0, 0));
+            });
+        }
+    }
+}
+
+/// WP-5232: parameter deduced from TWO operands (`f(a, b)`) lists BOTH operand
+/// `ExprId`s in argument order with `complete == true`, and two distinct call
+/// sites sharing one canonical failed `SubstKeyId` each retain their own
+/// distinct operand `ExprId`s.
+#[test]
+fn wp5232_deduction_input_provenance_two_operands_and_shared_key() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let src = "\
+template<class T> void pair_fn(T, T) {}
+struct Base { Base &operator<<(const char *); };
+struct Stream : Base {};
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+void test(int a, int b) {
+    pair_fn(a, b);
+    Stream s1, s2;
+    s1 << \"12345\";
+    s2 << \"abcde\";
+}
+";
+
+    for compat in [19u32, 22u32] {
+        with_ast_options(src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+            // 1. Successful two-operand deduction `pair_fn(a, b)`.
+            let (call_wid, call_row) = ast
+                .written_refs
+                .iter()
+                .find(|(_, r)| r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == "pair_fn"))
+                .expect("pair_fn written ref");
+            let call_place = SelectionPlace::Written(call_wid);
+            let inputs = ast.subst_deduction_inputs_at(call_place);
+            assert_eq!(inputs.len(), 1, "compat={compat}: expected 1 deduction at pair_fn(a, b)");
+            let inp = ast.subst_deduction_input(inputs[0]);
+            assert!(inp.complete, "compat={compat}: pair_fn(a, b) must be complete");
+            assert_eq!(inp.key, None);
+            assert_eq!(inp.spec, call_row.entity.map(|d| ast.first(d)));
+            let params = ast.subst_deduction_input_params(inp);
+            assert_eq!(params.len(), 1);
+            assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+            let operands = ast.subst_deduction_param_operands(&params[0]);
+            assert_eq!(operands.len(), 2, "compat={compat}: T must list BOTH operands [a, b]");
+            assert_ne!(operands[0], operands[1]);
+            assert_eq!(ast.exprs.get(operands[0]).kind(), ExprKind::DeclRefExpr);
+            assert_eq!(ast.exprs.get(operands[1]).kind(), ExprKind::DeclRefExpr);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(operands[0])), "a");
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(operands[1])), "b");
+
+            // 2. Shared failed `SubstKeyId` at two distinct `<<` places (`s1` vs `s2`).
+            let (kid, _) = ast
+                .written_refs
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+                .expect("failed operator<< deduction key");
+            let places = ast.subst_attempt_places(kid);
+            assert_eq!(places.len(), 2, "compat={compat}: shared key must link both << sites");
+            assert_eq!(ast.subst_deduction_inputs_for_key(kid).len(), 2);
+
+            let in0 = ast.subst_deduction_input_at_key(places[0], kid).unwrap();
+            let in1 = ast.subst_deduction_input_at_key(places[1], kid).unwrap();
+            assert!(in0.complete && in1.complete);
+            let p0 = ast.subst_deduction_input_params(in0);
+            let p1 = ast.subst_deduction_input_params(in1);
+            let lhs0 = ast.subst_deduction_param_operands(&p0[0])[0];
+            let lhs1 = ast.subst_deduction_param_operands(&p1[0])[0];
+            let rhs0 = ast.subst_deduction_param_operands(&p0[1])[0];
+            let rhs1 = ast.subst_deduction_param_operands(&p1[1])[0];
+            assert_ne!(lhs0, lhs1);
+            assert_ne!(rhs0, rhs1);
+            let mut names = [
+                wp5232_ident_name(ast, ast.exprs.decl(lhs0)),
+                wp5232_ident_name(ast, ast.exprs.decl(lhs1)),
+            ];
+            names.sort_unstable();
+            assert_eq!(names, ["s1", "s2"]);
+        });
+    }
+}
+
+/// WP-5232: mid-call deduction failure keeps provenance up to the failure
+/// point (`complete == false`), and explicit template arguments report
+/// `DeductionParamKind::Explicit` with no operands (`complete == true` when all
+/// parameters are explicit or cleanly deduced).
+#[test]
+fn wp5232_deduction_input_provenance_mid_call_failure_and_explicit() {
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let src = "\
+template<class T, class U> void ptr_second(T, U *) {}
+void ptr_second(long, long) {}
+
+template<class T, class U> void conflict_t(T, T, U) {}
+void conflict_t(long, double, long) {}
+
+template<class T, class U> void explicit_mix(T, U) {}
+
+template<class T> auto explicit_sfinae() -> typename T::nope;
+template<class T> void explicit_sfinae(...) {}
+
+void run(int a, double b, int c) {
+    ptr_second(a, 42);
+    conflict_t(a, b, c);
+    explicit_mix<int>(a, b);
+    explicit_sfinae<int>();
+}
+";
+
+    for compat in [19u32, 22u32] {
+        with_ast_options(src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+            let input_for = |fn_name: &str| {
+                let (wid, _) = ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == fn_name))
+                    .unwrap_or_else(|| panic!("missing written ref for {fn_name}"));
+                ast.subst_deduction_inputs_at(SelectionPlace::Written(wid))
+                    .iter()
+                    .map(|&id| ast.subst_deduction_input(id))
+                    .find(|d| wp5232_ident_name(ast, d.template) == fn_name)
+                    .unwrap_or_else(|| panic!("missing deduction input for {fn_name}"))
+            };
+
+            // 1. Mid-call deduction failure: T <- a, U <- Undeduced, complete == false.
+            let d_ptr = input_for("ptr_second");
+            assert!(!d_ptr.complete, "compat={compat}: mid-call failure must be incomplete");
+            assert_eq!(d_ptr.spec, None);
+            let params = ast.subst_deduction_input_params(d_ptr);
+            assert_eq!(params.len(), 2);
+            assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+            let t_ops = ast.subst_deduction_param_operands(&params[0]);
+            assert_eq!(t_ops.len(), 1);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(t_ops[0])), "a");
+            assert_eq!(params[1].kind, DeductionParamKind::Undeduced);
+            assert!(ast.subst_deduction_param_operands(&params[1]).is_empty());
+
+            // 2. Mid-call inconsistent deduction on T: T <- [a, b], U <- Undeduced, complete == false.
+            let d_conf = input_for("conflict_t");
+            assert!(!d_conf.complete);
+            let params = ast.subst_deduction_input_params(d_conf);
+            assert_eq!(params.len(), 2);
+            assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+            let conf_ops = ast.subst_deduction_param_operands(&params[0]);
+            assert_eq!(conf_ops.len(), 2);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(conf_ops[0])), "a");
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(conf_ops[1])), "b");
+            assert_eq!(params[1].kind, DeductionParamKind::Undeduced);
+
+            // 3. Explicit + deduced: T <- Explicit([]), U <- Deduced([b]), complete == true.
+            let d_exp = input_for("explicit_mix");
+            assert!(d_exp.complete, "compat={compat}: explicit + clean deduced must be complete");
+            let params = ast.subst_deduction_input_params(d_exp);
+            assert_eq!(params.len(), 2);
+            assert_eq!(params[0].kind, DeductionParamKind::Explicit);
+            assert!(ast.subst_deduction_param_operands(&params[0]).is_empty());
+            assert_eq!(params[1].kind, DeductionParamKind::Deduced);
+            let u_ops = ast.subst_deduction_param_operands(&params[1]);
+            assert_eq!(u_ops.len(), 1);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(u_ops[0])), "b");
+
+            // 4. All-explicit SFINAE failure: T <- Explicit([]), complete == true.
+            let (kid, _) = ast
+                .written_refs
+                .subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.outcome == SubstOutcome::Failed
+                        && wp5232_ident_name(ast, k.template) == "explicit_sfinae"
+                })
+                .expect("explicit_sfinae failed key");
+            let p_sf = ast.subst_attempt_places(kid)[0];
+            let d_sf = ast.subst_deduction_input_at_key(p_sf, kid).unwrap();
+            assert!(d_sf.complete, "compat={compat}: all-explicit SFINAE must be complete");
+            let params = ast.subst_deduction_input_params(d_sf);
+            assert_eq!(params.len(), 1);
+            assert_eq!(params[0].kind, DeductionParamKind::Explicit);
+            assert!(ast.subst_deduction_param_operands(&params[0]).is_empty());
+        });
+    }
+}
+
+/// WP-5232 negatives (compat 19 & 22): default template arguments, non-deduced
+/// contexts, parameter packs, `[temp.deduct.funcaddr]` function-type deduction,
+/// and `[temp.deduct.call]/6` overload-set arguments all report
+/// `complete == false` with accurate per-parameter kinds.
+#[test]
+fn wp5232_deduction_input_provenance_negatives() {
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace};
+
+    let src = "\
+template<class T> struct Id { using type = T; };
+
+template<class T, class U = int> void with_default(T) {}
+
+template<class T, class U> void non_deduced(T, typename Id<U>::type) {}
+void non_deduced(long, long) {}
+
+template<class... Args> void pack_fn(Args...) {}
+template<class T, class... Args> void empty_pack_fn(T, Args...) {}
+
+template<class T> void addr_fn(T) {}
+
+void ovl_target(int);
+void ovl_target(int, int);
+template<class T> void take_ovl(void (*)(T)) {}
+
+void run(int a, int b) {
+    with_default(a);
+    non_deduced(a, b);
+    pack_fn(a, b);
+    empty_pack_fn(a);
+    void (*fp)(int) = &addr_fn;
+    (void)fp;
+    take_ovl(&ovl_target);
+}
+";
+
+    for compat in [19u32, 22u32] {
+        with_ast_options(src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+            let input_for = |fn_name: &str| {
+                let (wid, _) = ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == fn_name))
+                    .unwrap_or_else(|| {
+                        panic!("compat={compat}: missing written ref for {fn_name}")
+                    });
+                ast.subst_deduction_inputs_at(SelectionPlace::Written(wid))
+                    .iter()
+                    .map(|&id| ast.subst_deduction_input(id))
+                    .find(|d| wp5232_ident_name(ast, d.template) == fn_name)
+                    .unwrap_or_else(|| {
+                        panic!("compat={compat}: missing deduction input for {fn_name}")
+                    })
+            };
+
+            // 1. Default template argument.
+            let d_def = input_for("with_default");
+            assert!(!d_def.complete, "compat={compat}: default arg must be incomplete");
+            let p_def = ast.subst_deduction_input_params(d_def);
+            assert_eq!(p_def.len(), 2);
+            assert_eq!(p_def[0].kind, DeductionParamKind::Deduced);
+            assert_eq!(ast.subst_deduction_param_operands(&p_def[0]).len(), 1);
+            assert_eq!(p_def[1].kind, DeductionParamKind::Default);
+            assert!(ast.subst_deduction_param_operands(&p_def[1]).is_empty());
+
+            // 2. Non-deduced context (`typename Id<U>::type`).
+            let d_nd = input_for("non_deduced");
+            assert!(!d_nd.complete, "compat={compat}: non-deduced context must be incomplete");
+            let p_nd = ast.subst_deduction_input_params(d_nd);
+            assert_eq!(p_nd.len(), 2);
+            assert_eq!(p_nd[0].kind, DeductionParamKind::Deduced);
+            assert_eq!(p_nd[1].kind, DeductionParamKind::Undeduced);
+
+            // 3. Parameter pack expanded across operands.
+            let d_pk = input_for("pack_fn");
+            assert!(!d_pk.complete, "compat={compat}: parameter pack must be incomplete");
+            let p_pk = ast.subst_deduction_input_params(d_pk);
+            assert_eq!(p_pk.len(), 1);
+            assert_eq!(p_pk[0].kind, DeductionParamKind::Pack);
+            assert_eq!(ast.subst_deduction_param_operands(&p_pk[0]).len(), 2);
+
+            // 4. Empty parameter pack.
+            let d_ep = input_for("empty_pack_fn");
+            assert!(!d_ep.complete, "compat={compat}: empty parameter pack must be incomplete");
+            let p_ep = ast.subst_deduction_input_params(d_ep);
+            assert_eq!(p_ep.len(), 2);
+            assert_eq!(p_ep[0].kind, DeductionParamKind::Deduced);
+            assert_eq!(p_ep[1].kind, DeductionParamKind::Pack);
+            assert!(ast.subst_deduction_param_operands(&p_ep[1]).is_empty());
+
+            // 5. Deduction from function type ([temp.deduct.funcaddr]).
+            let d_fa = input_for("addr_fn");
+            assert!(!d_fa.complete, "compat={compat}: funcaddr deduction must be incomplete");
+            let p_fa = ast.subst_deduction_input_params(d_fa);
+            assert_eq!(p_fa.len(), 1);
+            assert_eq!(p_fa[0].kind, DeductionParamKind::Other);
+            assert!(ast.subst_deduction_param_operands(&p_fa[0]).is_empty());
+
+            // 6. Deduction from overload-set argument ([temp.deduct.call]/6).
+            let d_ov = input_for("take_ovl");
+            assert!(!d_ov.complete, "compat={compat}: overload-set deduction must be incomplete");
+            let p_ov = ast.subst_deduction_input_params(d_ov);
+            assert_eq!(p_ov.len(), 1);
+            assert_eq!(p_ov[0].kind, DeductionParamKind::Other);
+            assert!(ast.subst_deduction_param_operands(&p_ov[0]).is_empty());
+        });
+    }
+}
+
+fn assert_wp5232_explicit_object_f_calls(ast: &kiln_ast::Ast, compat: u32) {
+    use kiln_ast::expr::{CastKind, ExprKind};
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace};
+
+    let self_operand = |wid| {
+        let ids = ast.subst_deduction_inputs_at(SelectionPlace::Written(wid));
+        assert_eq!(ids.len(), 1, "compat={compat}: expected 1 deduction at {wid:?}");
+        let inp = ast.subst_deduction_input(ids[0]);
+        assert!(inp.complete, "compat={compat}: explicit-object call must be complete");
+        let params = ast.subst_deduction_input_params(inp);
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+        let ops = ast.subst_deduction_param_operands(&params[0]);
+        assert_eq!(ops.len(), 1);
+        ops[0]
+    };
+
+    // Collect the four explicit member-access `f` calls in source order:
+    // `s.f()`, `p->f()`, `(s).f()`, and `sp->f()` (overloaded `operator->`).
+    let mut member_f: Vec<_> = ast
+        .written_refs
+        .iter()
+        .filter(|(_, r)| {
+            r.role == RefRole::Member && r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == "f")
+        })
+        .map(|(id, r)| (r.range.lo, id))
+        .collect();
+    member_f.sort_by_key(|&(lo, _)| lo);
+    assert_eq!(member_f.len(), 4, "compat={compat}: expected 4 member-access calls to f");
+
+    // 1. `s.f()`: object operand is `s`.
+    let e_dot = self_operand(member_f[0].1);
+    assert_eq!(ast.exprs.get(e_dot).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(e_dot)), "s");
+
+    // 2. `p->f()`: object operand is the pointer base expression (`LValueToRValue` of `p`).
+    let e_arrow = self_operand(member_f[1].1);
+    assert_eq!(ast.exprs.get(e_arrow).kind(), ExprKind::ImplicitCastExpr);
+    assert_eq!(ast.exprs.cast_kind(e_arrow), CastKind::LValueToRValue);
+    let e_ptr = ast.exprs.operand(e_arrow);
+    assert_eq!(ast.exprs.get(e_ptr).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(e_ptr)), "p");
+
+    // 3. `(s).f()`: object operand is the parenthesized expression `(s)`.
+    let e_paren = self_operand(member_f[2].1);
+    assert_eq!(ast.exprs.get(e_paren).kind(), ExprKind::ParenExpr);
+    let e_inner = ast.exprs.operand(e_paren);
+    assert_eq!(ast.exprs.get(e_inner).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(e_inner)), "s");
+
+    // 4. `sp->f()` (overloaded `operator->`): object operand is `CXXOperatorCallExpr`.
+    let e_smart = self_operand(member_f[3].1);
+    assert_eq!(ast.exprs.get(e_smart).kind(), ExprKind::CXXOperatorCallExpr);
+
+    // 5. Implicit `(*this)` member call `f()` inside `S::m()`: operand is `CXXThisExpr`.
+    let (impl_wid, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| {
+            r.role == RefRole::Expr && r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == "f")
+        })
+        .expect("implicit member call to f inside S::m()");
+    let e_this = self_operand(impl_wid);
+    assert_eq!(ast.exprs.get(e_this).kind(), ExprKind::CXXThisExpr);
+}
+
+fn assert_wp5232_explicit_object_g_and_sf(ast: &kiln_ast::Ast, compat: u32) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    // 6. `s.g(2)`: `Self <- s` and `U <- 2`, complete == true.
+    let (g_wid, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| {
+            r.role == RefRole::Member && r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == "g")
+        })
+        .expect("member call to g");
+    let g_in =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(g_wid))[0]);
+    assert!(g_in.complete, "compat={compat}: s.g(2) must be complete");
+    let g_params = ast.subst_deduction_input_params(g_in);
+    assert_eq!(g_params.len(), 2);
+    assert_eq!(g_params[0].kind, DeductionParamKind::Deduced);
+    let g_self = ast.subst_deduction_param_operands(&g_params[0])[0];
+    assert_eq!(ast.exprs.get(g_self).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(g_self)), "s");
+    assert_eq!(g_params[1].kind, DeductionParamKind::Deduced);
+    let g_arg = ast.subst_deduction_param_operands(&g_params[1])[0];
+    assert_eq!(ast.exprs.get(g_arg).kind(), ExprKind::IntegerLiteral);
+
+    // 7. SFINAE-failed explicit-object call `s.sf(1)`: `Self <- s`, complete == true.
+    let (sf_kid, _) = ast
+        .written_refs
+        .subst_keys()
+        .find(|(_, k)| {
+            k.kind == SubstKind::Deduction
+                && k.outcome == SubstOutcome::Failed
+                && wp5232_ident_name(ast, k.template) == "sf"
+        })
+        .expect("failed sf deduction key");
+    let sf_places = ast.subst_attempt_places(sf_kid);
+    assert_eq!(sf_places.len(), 1);
+    let sf_in = ast.subst_deduction_input_at_key(sf_places[0], sf_kid).unwrap();
+    assert!(sf_in.complete, "compat={compat}: failed explicit-object SFINAE must be complete");
+    assert_eq!(sf_in.spec, None);
+    assert_eq!(sf_in.key, Some(sf_kid));
+    let sf_params = ast.subst_deduction_input_params(sf_in);
+    assert_eq!(sf_params.len(), 1);
+    assert_eq!(sf_params[0].kind, DeductionParamKind::Deduced);
+    let sf_self = ast.subst_deduction_param_operands(&sf_params[0])[0];
+    assert_eq!(ast.exprs.get(sf_self).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(sf_self)), "s");
+}
+
+/// WP-5232: explicit object parameter member calls (`[temp.deduct.call]`,
+/// `[dcl.fct]`, `[over.call.func]`, `[class.mfct.non.static]`) attribute `Self`
+/// to the member access base expression for `s.f()`, pointer operand `p` for
+/// `p->f()`, `(s)` for `(s).f()`, overloaded `operator->` (`sp->f()` ->
+/// `CXXOperatorCallExpr`), implicit `(*this)` inside a member function (`m()`
+/// -> `CXXThisExpr`), `s.g(2)`, and a SFINAE-failed explicit-object call at
+/// compat 19 & 22.
+#[test]
+fn wp5232_deduction_input_provenance_explicit_object_member_calls() {
+    let src = "\
+struct Base {
+    void sf(int) const {}
+};
+struct S : Base {
+    template<class Self> void f(this Self &&) {}
+    template<class Self, class U> void g(this Self &&, U) {}
+    template<class Self> auto sf(this Self &&, int) -> typename Self::nope;
+    using Base::sf;
+    void m() { f(); }
+};
+struct SP {
+    S *operator->();
+};
+void run(S &s, S *p, SP sp) {
+    s.f();
+    p->f();
+    (s).f();
+    sp->f();
+    s.g(2);
+    s.sf(1);
+}
+";
+
+    for compat in [19u32, 22u32] {
+        let mut opts = wp5232_opts(compat, true);
+        opts.std = kiln_lex::Std::Cxx23;
+        with_ast_options(src, &opts, 0, |ast, _sm| {
+            assert_wp5232_explicit_object_f_calls(ast, compat);
+            assert_wp5232_explicit_object_g_and_sf(ast, compat);
+        });
     }
 }

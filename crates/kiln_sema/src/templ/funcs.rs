@@ -11,7 +11,7 @@ use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, SubstFailedKind};
 use kiln_ast::ids::{ArgListId, ListId, RawId};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{ExcSpec, NoexceptValue, TypeView};
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::{DeclHead, DeclId, ExprId};
 use kiln_source::Loc;
 
 use kiln_ast::names::{DeclName, DeclNameKind};
@@ -86,6 +86,7 @@ impl Sema<'_, '_> {
         canonical: ArgListId,
     ) -> Option<Result<DeclId, ()>> {
         let s = self.ast.templates.find_spec(tmpl, canonical)?;
+        self.dm_use_fn_spec(s);
         if !self.ast.decls.get(s).has(DeclFlags::INVALID) {
             return Some(Ok(s));
         }
@@ -96,7 +97,7 @@ impl Sema<'_, '_> {
         // Reuse the failed specialization instead of retiring and duplicating
         // it (spec/sema-templates.md, WP-4663), and keep the replay free of
         // side effects such as re-emitted diagnostics (WP-4698).
-        if self.key_scopes.replaying_alias_root {
+        if self.key_scopes.replaying_alias_root.is_some() {
             return Some(Err(()));
         }
         if self.templ.fn_spec_failed_gen.get(&s).is_some_and(|&g| g != self.decl_gen()) {
@@ -127,6 +128,26 @@ impl Sema<'_, '_> {
         args: ConvertedArgs,
         loc: Loc,
     ) -> Result<DeclId, ()> {
+        self.assert_specialization_args(tmpl, args, loc);
+        let first = self.ast.first(tmpl);
+        let canonical = args.canonical;
+        let dm = self.dm_fn_begin();
+        let r = self.get_function_spec_signature_inner(tmpl, args, loc);
+        self.dm_fn_end(dm, first, canonical);
+        r
+    }
+
+    #[allow(
+        clippy::result_unit_err,
+        clippy::too_many_lines,
+        reason = "the body, split from its use-graph bracket"
+    )]
+    fn get_function_spec_signature_inner(
+        &mut self,
+        tmpl: DeclId,
+        args: ConvertedArgs,
+        loc: Loc,
+    ) -> Result<DeclId, ()> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("get_function_spec_signature");
         let tmpl = self.ast.first(tmpl);
@@ -139,6 +160,9 @@ impl Sema<'_, '_> {
         if !kind.is_function() {
             return Err(());
         }
+        // The specialization memo will retain this signature. Deduction's
+        // surrounding argument frame is temporary (spec/ast.md §18.19).
+        self.note_quiet_specialization(tmpl);
         // A specialization escalates on its own (P2564): clang does not
         // carry an escalated pattern's `immediate` over.
         let fspec = self
@@ -197,7 +221,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
-        let sig_eval = self.begin_extent(spec);
+        let sig_eval = self.begin_signature_extent(spec);
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
@@ -315,6 +339,14 @@ impl Sema<'_, '_> {
     /// pending.
     #[allow(clippy::result_unit_err, reason = "`Err` means already diagnosed")]
     pub(crate) fn finish_function_spec_explicit(&mut self, spec: DeclId) -> Result<(), ()> {
+        let dm = self.dm_fn_spec_begin(spec);
+        let r = self.finish_function_spec_explicit_inner(spec);
+        self.dm_bracket_end(dm);
+        r
+    }
+
+    #[allow(clippy::result_unit_err, reason = "the body, split from its use-graph bracket")]
+    fn finish_function_spec_explicit_inner(&mut self, spec: DeclId) -> Result<(), ()> {
         if !self.templ.explicit_pending.remove(&spec) {
             return Ok(());
         }
@@ -322,6 +354,8 @@ impl Sema<'_, '_> {
         let tmpl = info.template;
         let Some(pattern) = self.pattern_of(self.inst_template(tmpl)) else { return Err(()) };
         let Some((_, margs)) = self.spec_args(spec) else { return Err(()) };
+        // A later deduction uses the completed explicit-specifier on `spec`.
+        self.note_quiet_specialization(tmpl);
         let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(self.spec_pairs_ctx(spec, tmpl));
         let trapped = self.sfinae_errors();
@@ -333,7 +367,7 @@ impl Sema<'_, '_> {
         let wkey = self
             .records_written_refs()
             .then(|| self.ast.written_refs.set_spec_key(Some((depth, spec))));
-        let sig_eval = self.begin_extent(spec);
+        let sig_eval = self.begin_signature_extent(spec);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let mut sub = Substituter::new(s, &margs);
@@ -732,13 +766,20 @@ impl Sema<'_, '_> {
             && self.in_template()
         {
             let found = self.current_scope_with_inline_dn(dname);
-            if self.function_templates_in(&found).is_empty() {
+            let templates = self.function_templates_in(&found);
+            let Some(&template) = templates.first() else {
                 self.dependent_spec_no_candidate(
                     DiagId::sema_dependent_member_spec_no_candidate,
                     &found,
                     name_loc,
                 );
                 return Ok(None);
+            };
+            if let Some(sid) = &d.spec_id {
+                let written = self.ast.types.arg_list(&sid.args);
+                if let Some(args) = self.by_address_fn_args(&templates, written, name_loc) {
+                    return Ok(self.declare_dependent_function_spec(ds, ty, d, template, args));
+                }
             }
         }
         if inst.is_none()
@@ -960,8 +1001,40 @@ impl Sema<'_, '_> {
             .as_ref()
             .filter(|s| !s.args.is_empty())
             .map(|s| self.ast.types.arg_list(&s.args));
+        if self.in_template()
+            && let (Some(written), Some(&template)) = (explicit, templates.first())
+            && let Some(args) = self.by_address_fn_args(templates, written, loc)
+        {
+            return self.declare_dependent_function_spec(ds, ty, d, template, args);
+        }
         let m = self.match_function_spec_noted(templates, explicit, name, ty, false, loc, notes)?;
         self.act_on_explicit_function_spec(ds, ty, d, m, loc)
+    }
+
+    /// Keep the written class-scope specialization for substitution.
+    /// The template identifies its member name in the enclosing pattern;
+    /// the declaration is matched against the instantiated overloads.
+    fn declare_dependent_function_spec(
+        &mut self,
+        ds: &DeclSpec,
+        ty: QualType,
+        d: &Declarator,
+        template: DeclId,
+        args: ArgListId,
+    ) -> Option<DeclId> {
+        let mut d = d.clone();
+        d.spec_id.as_mut()?.args = self.ast.types.args(args).to_vec();
+        let pattern = self.pattern_of(template)?;
+        let n = *self.ast.decls.get(pattern);
+        let h = DeclHead::new(self.ctx, n.name(), d.name_loc());
+        let spec = self.explicit_spec_fnspec(ds, ty, pattern);
+        // The class must replay this declaration, but lookup in the
+        // pattern sees only the templates it may specialize.
+        self.ast.templates.pattern_next = true;
+        let f = self.builder().function(h, n.kind(), ty, spec, None);
+        self.ast.decls.append_member(self.ctx, f);
+        let _ = self.templ.dependent_member_specs.insert(f, template);
+        Some(self.finish_explicit_spec_decl(f, ds, &d, ListId::EMPTY))
     }
 
     /// The function template specialization declarator `d` names
@@ -1059,7 +1132,11 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
@@ -1098,6 +1175,16 @@ impl Sema<'_, '_> {
         loc: Loc,
         notes: bool,
     ) -> Option<SpecMatch> {
+        if inst
+            && let Some(written) = explicit
+            && self.by_address_fn_args(templates, written, loc).is_some()
+        {
+            self.discard_explicit_nttp_resolutions(explicit);
+            let d =
+                self.diag(DiagId::sema_explicit_inst_not_known, loc).arg(self.decl_name_str(name));
+            self.emit(d);
+            return None;
+        }
         let mut matches: Vec<SpecMatch> = Vec::new();
         let mut failures = Vec::new();
         // [temp.deduct.decl]: the exception specifications take no part
@@ -1132,7 +1219,11 @@ impl Sema<'_, '_> {
                 Err(_) => {}
             }
         }
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         self.propagate_selection_attempts(attempts);
         if suppress {
             self.inst.suppress_access.set(false);
@@ -2801,6 +2892,16 @@ impl Sema<'_, '_> {
     /// `UnresolvedMemberExpr`) formed again, lookup and all, at
     /// instantiation.
     pub fn act_on_member_template_args(&mut self, e: ExprId, targs: ArgListId) -> ExprId {
+        let targs = if self.explicit_args_name_templated(targs)
+            && let Some(member) = self.member_overload(e)
+            && let Some(overload) = self.ovl.members.get(&member)
+        {
+            let decls = overload.decls.clone();
+            let loc = self.eloc(member);
+            self.by_address_fn_args(&decls, targs, loc).unwrap_or(targs)
+        } else {
+            targs
+        };
         let dependent = self
             .ast
             .types

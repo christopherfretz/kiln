@@ -131,6 +131,30 @@ impl FrameKind {
         )
     }
 
+    /// An instantiation whose result outlives it: it defines a
+    /// specialization or a member of one, or forms part of its signature
+    /// or definition. Begun inside a quiet window of a recording table it
+    /// is counted (spec/ast.md §18.19). Argument substitution and deduction
+    /// frames compute inputs. The resulting specialization, if formed,
+    /// has its own frame.
+    pub const fn keeps_a_specialization(self) -> bool {
+        matches!(
+            self,
+            FrameKind::ClassInstantiation
+                | FrameKind::MemberClass
+                | FrameKind::MemberFunction
+                | FrameKind::ExceptionSpec
+                | FrameKind::Annotation
+                | FrameKind::FunctionSpec
+                | FrameKind::StaticDataMember
+                | FrameKind::Enum
+                | FrameKind::Nsdmi
+                | FrameKind::DefaultFunctionArg
+                | FrameKind::VarTemplateInstantiation
+                | FrameKind::VarTemplateInit
+        )
+    }
+
     /// Substitution into a constraint or a requirement, inside a
     /// satisfaction check.
     pub const fn is_constraint_substitution(self) -> bool {
@@ -636,7 +660,26 @@ impl Sema<'_, '_> {
         if is_explicit_read_owner_frame(kind) {
             self.push_explicit_reader(entity);
         }
+        self.dm_frame_pushed(kind, entity);
+        if kind.keeps_a_specialization() {
+            self.note_quiet_specialization(template);
+        }
         true
+    }
+
+    /// Counts work that could be reused after recording resumes (§18.19).
+    /// A closure allocated by a canonical-root replay is reachable only
+    /// through tooling's copy of the root. Its own template and its memo
+    /// entries cannot be the ones used by the ordinary substitution.
+    pub(crate) fn note_quiet_specialization(&mut self, pattern: DeclId) {
+        if let Some(before) = self.key_scopes.replaying_alias_root
+            && let Some(closure) = self.ast.decls.get(pattern).ctx()
+            && closure.index() > before
+            && self.ast.decls.record(closure).is_some_and(|r| r.lambda.is_some())
+        {
+            return;
+        }
+        self.ast.written_refs.note_quiet_fill();
     }
 
     /// Pops the innermost frame, charging its meter to its template's
@@ -645,6 +688,7 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        self.dm_frame_popped();
         if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
             // Not a read of the body being parsed: the evaluation that
             // reached the part accounts for it (spec/ast.md §18.14.11).

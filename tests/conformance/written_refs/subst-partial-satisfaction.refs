@@ -3,13 +3,13 @@
 10:42-10:46  type  'Base' -> Base@8:8 in=(anonymous)@10:46
 11:27-11:31  base  'Base' -> Base@8:8 in=n2::B@11:23
 11:43-11:47  type  'Base' -> Base@8:8 in=(anonymous)@11:47
-14:22-14:23  expr  'f' -> (dependent) in=CP2@14:9 def=0+adl
+14:22-14:23  expr  'f' -> (dependent) in=CP2@14:9 held def=0+adl
 14:22-14:23  expr  'f' -> n1::f@10:40 spec=CP2@14:9 how=adl adl-ns=n1@10:11,:: adl-cls=n1::A@10:23,Base@8:8 adl-bring=n1@10:11<-n1::A@10:23;::<-Base@8:8 routes=adl-ns(n1@10:11->n1::f@10:40)
 14:22-14:23  expr  'f' -> n2::f@11:41 spec=CP2@14:9 how=adl adl-ns=n2@11:11,:: adl-cls=n2::B@11:23,Base@8:8 adl-bring=n2@11:11<-n2::B@11:23;::<-Base@8:8 routes=adl-ns(n2@11:11->n2::f@11:41)
 14:22-14:23  expr  'f' -> n1::f@10:40 key=sat:CP2@14:9<n1::A, (no value)> how=adl adl-ns=n1@10:11,:: adl-cls=n1::A@10:23,Base@8:8 adl-bring=n1@10:11<-n1::A@10:23;::<-Base@8:8 routes=adl-ns(n1@10:11->n1::f@10:40)
 14:22-14:23  expr  'f' -> n2::f@11:41 key=sat:CP2@14:9<n2::B, (no value)> how=adl adl-ns=n2@11:11,:: adl-cls=n2::B@11:23,Base@8:8 adl-bring=n2@11:11<-n2::B@11:23;::<-Base@8:8 routes=adl-ns(n2@11:11->n2::f@11:41) unsatisfied
 14:27-14:28  type  'T' -> T@13:16 in=CP2@14:9
-14:24-14:26  expr  'mk' -> (dependent) in=CP2@14:9 def=1+adl
+14:24-14:26  expr  'mk' -> (dependent) in=CP2@14:9 held def=1+adl
 14:24-14:26  expr  'mk' def=mk@9:21
 14:24-14:26  expr  'mk' -> mk<n1::A>@9:21 found=mk@9:21 spec=CP2@14:9 adl-ns= routes=ord(::->mk@9:21)
 14:24-14:26  expr  'mk' -> mk<n2::B>@9:21 found=mk@9:21 spec=CP2@14:9 adl-ns= routes=ord(::->mk@9:21)

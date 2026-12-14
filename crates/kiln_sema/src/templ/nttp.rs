@@ -456,6 +456,13 @@ impl Sema<'_, '_> {
         let pt = self.ast.types.pointer_to(rt);
         let loc = self.ast.exprs.get(c).loc();
         let a = self.builder().unary(UnaryOp::AddrOf, c, pt, loc, ExprFlags::NONE);
+        // This `&` implements the reference conversion and is never
+        // written. Evaluate the address first so the conversion can
+        // diagnose and decide whether the argument designates a templated
+        // entity ([temp.dep.constexpr]/5).
+        if !self.expr_is_value_dependent(c) && self.expr_is_value_dependent(a) {
+            self.ast.exprs.clear_value_dependent(a);
+        }
         let a = self.act_on_constant_full_expr(a);
         let r = self.eval_const(a, EvalContext::converted(at));
         if r.is_ok() {
@@ -879,7 +886,7 @@ impl Sema<'_, '_> {
                 if self.is_pure_virtual(member) {
                     self.ast.decls.set_flags(member, DeclFlags::REFERENCED);
                 } else if self.kind_of(member).is_function() {
-                    self.mark_function_referenced(member, loc);
+                    self.mark_function_named(member, loc);
                 }
                 let mp = self.ast.types.member_pointer(declared, class_ty);
                 let a =

@@ -1,6 +1,6 @@
 attempt_redecl_pch.h:4:39-4:40  type  'T' -> T@attempt_redecl_pch.h:4:17 in=(anonymous)@attempt_redecl_pch.h:4:43
 attempt_redecl_pch.h:4:37-4:38  template  'O' -> n::O@attempt_redecl_pch.h:3:27 in=(anonymous)@attempt_redecl_pch.h:4:43
-attempt_redecl_pch.h:6:37-6:43  expr  'toJSON' -> (dependent) in=probe@attempt_redecl_pch.h:6:82 def=0+adl
+attempt_redecl_pch.h:6:37-6:43  expr  'toJSON' -> (dependent) in=probe@attempt_redecl_pch.h:6:82 held def=0+adl
 attempt_redecl_pch.h:6:37-6:43  expr  'toJSON' -> (unresolved) key=deduce:probe(int) -> bool template<type-parameter-0-0, type-parameter-0-1><n::K>#default1/e1 how=adl adl-ns=n@attempt_redecl_pch.h:1:11 adl-cls=n::K@attempt_redecl_pch.h:2:8 adl-bring=n@attempt_redecl_pch.h:1:11<-n::K@attempt_redecl_pch.h:2:8 routes=adl-ns(n@attempt_redecl_pch.h:1:11->n::toJSON@attempt_redecl_pch.h:4:24) failed
 attempt_redecl_pch.h:6:52-6:53  type  'T' -> T@attempt_redecl_pch.h:6:17 in=probe@attempt_redecl_pch.h:6:82
 attempt_redecl_pch.h:8:24-8:25  nns  'n' -> n@attempt_redecl_pch.h:1:11 in=a1@attempt_redecl_pch.h:8:13 routes=ord(::->n@attempt_redecl_pch.h:1:11)

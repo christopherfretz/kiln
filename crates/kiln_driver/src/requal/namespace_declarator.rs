@@ -63,7 +63,7 @@ pub fn respell_namespace_declarator_admissible(
 
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
     let _certified = if form == MemberDeclaratorForm::Unrooted {
-        super::landing::certify(session, id, (replaced, target, false, true))?
+        super::landing::certify(session, id, (replaced, target, false, true), None)?
     } else {
         None
     };
@@ -101,6 +101,7 @@ pub fn respell_namespace_declarator_admissible(
                 target,
                 rooted,
                 NamespaceSpelling::ShapedNamespace { boundary: !rooted },
+                None,
             )
         },
         |at| {
@@ -119,6 +120,7 @@ pub fn respell_namespace_declarator_admissible(
                     LookupKind::Ordinary,
                 )
                 .map_err(|_| R::TrailingReturnLookup)?
+                .filter(|found| found.new_namespaces.is_empty())
                 .and_then(|found| found.namespace)
                 .ok_or(R::TrailingReturnLookup)?;
             check_return_type(session, extent, at, |name, expected| {
@@ -538,6 +540,7 @@ fn check_sig_row_binding(
             tu,
             false,
             NamespaceSpelling::Ordinary { declarative: true },
+            None,
         )
         .map_err(|_| R::SignatureUnstable)?;
         return Ok(());

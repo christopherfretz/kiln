@@ -17,7 +17,7 @@
 38:44-38:45  type  'T' -> T@38:19 in=(anonymous)@38:45
 44:17-44:18  type  'U' -> U@43:19 in=C::has_eq@44:10
 44:40-44:41  type  'U' -> U@43:19 in=C::has_eq@44:10
-44:36-44:39  expr  'val' -> (dependent) in=C::has_eq@44:10 def=1+adl
+44:36-44:39  expr  'val' -> (dependent) in=C::has_eq@44:10 held def=1+adl
 44:36-44:39  expr  'val' def=val@25:22
 44:36-44:39  expr  'val' -> val<n::S>@25:22 found=val@25:22 key=partial:C::has_eq@44:10<n::S, void> adl-ns= routes=ord(::->val@25:22)
 44:45-44:47  operator  '==' -> (dependent) in=C::has_eq@44:10 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=2+adl

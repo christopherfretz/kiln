@@ -233,7 +233,11 @@ impl Sema<'_, '_> {
         };
         let mut result = Vec::new();
         if kind == DeclKind::FunctionTemplate {
-            let explicit = Some(self.ast.types.arg_list(arguments));
+            let written = self.ast.types.arg_list(arguments);
+            if self.by_address_fn_args(&[target], written, d.loc).is_some() {
+                return result;
+            }
+            let explicit = Some(written);
             let collecting = self.push_attempt_collector();
             if clause {
                 let specs = self.ast.templates.specs_of(target).to_vec();
@@ -254,7 +258,11 @@ impl Sema<'_, '_> {
                     result.push(first);
                 }
             }
-            let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+            let attempts = if collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
             self.propagate_selection_attempts(attempts);
         } else if !clause
             && matches!(kind, DeclKind::ClassTemplate | DeclKind::VarTemplate)

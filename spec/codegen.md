@@ -3512,6 +3512,19 @@ changes nothing:
   `-fclang-compat=22` is a follow-up (docs/status/wp-184-oracle-switch.md,
   "Residual"). x86-64 `__int128` / `_BitInt(128)` as `i128` (19: two
   `i64`s) is followed at 22 since WP-458 (spec/abi.md §8.25).
+- **`cleanup` in a template (WP-5148).** A `cleanup` function that a
+  template names in the current instantiation or a local class is the
+  specialization's (spec/landed/codegen/WP-807.md); clang 19 and 22 call
+  the template definition's symbol (`_ZN1C2sfEPi` for `C<int>::sf`), so
+  the IR differs from clang's and follows GCC's. A member function
+  template's specialization (`sf<char>`) is the instantiation's
+  (`_ZN1CIcE2sfIcEEvPi`, clang `_ZN1C2sfIcEEvPi`). When the
+  instantiation's function is deleted, or its constraints are not
+  satisfied, kiln gives an error (GCC too, for the deleted member) where
+  clang accepts. Checked by `lower.rs`
+  `template_cleanup_calls_the_specialization` and
+  `template_cleanup_calls_the_member_template_specialization`, not by
+  `tests/codegen`.
 - **Uses of constant-initialized reference variables as lvalues.** A
   read through a reference to a `const` referee folds (above), but clang
   also emits a non-odr-use of a reference usable in constant expressions

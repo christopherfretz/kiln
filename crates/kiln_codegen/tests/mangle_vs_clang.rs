@@ -1272,6 +1272,13 @@ template int outer(int);
     }
 }
 
+/// WP-5245: signatures retain references to the canonical variable template
+/// specialization in a non-type argument, a sizeof operand and a decltype operand.
+#[test]
+fn variable_template_discarded_type_arg_matches_clang_19_and_22() {
+    mangling_matches_both_oracles("variable_template_discarded_type_arg.cpp", 4);
+}
+
 fn mangling_matches_both_oracles(name: &str, min_symbols: usize) {
     let file = corpus_dir().join(name);
     let src = std::fs::read_to_string(&file).expect("read mangling fixture");

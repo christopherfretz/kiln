@@ -21,7 +21,7 @@
 57:36-57:37  nns  'T' -> T@56:17 in=PQualCallLast@57:8
 57:39-57:40  nns  'A' -> (dependent) q=57:36 in=PQualCallLast@57:8 dep-lookup=type-member
 57:42-57:43  nns  'B' -> (dependent) q=57:39 in=PQualCallLast@57:8 dep-lookup=type-member
-57:45-57:49  expr  'nope' -> (dependent) q=57:42 in=PQualCallLast@57:8 dep-lookup=type-member
+57:45-57:49  expr  'nope' -> (dependent) q=57:42 in=PQualCallLast@57:8 dep-lookup=type-member held
 57:8-57:21  spec-target  'PQualCallLast' -> PQualCallLast@53:35 in=PQualCallLast@57:8
 64:17-64:18  type  'X' -> X@63:21 in=H4::A::M::x@64:13
 76:18-76:19  type  'T' -> T@75:17 in=PMArgExpr@76:8
@@ -39,7 +39,7 @@
 84:36-84:37  nns  'A' -> (dependent) q=84:33 in=PTidArg@84:8 dep-lookup=type-member
 84:59-84:60  nns  'U' -> U@83:26 in=PTidArg@84:8
 84:62-84:66  type  'Nope' -> (dependent) q=84:59 in=PTidArg@84:8 dep-lookup=type-member
-84:48-84:49  expr  'g' -> (dependent) q=84:36 in=PTidArg@84:8 dep-lookup=type-member
+84:48-84:49  expr  'g' -> (dependent) q=84:36 in=PTidArg@84:8 dep-lookup=type-member held
 84:8-84:15  spec-target  'PTidArg' -> PTidArg@80:44 in=PTidArg@84:8
 88:18-88:19  type  'S' -> S@9:8 in=static_assert@88:1
 88:15-88:17  nns  'PP' -> PP@16:35 in=static_assert@88:1

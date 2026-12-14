@@ -16,6 +16,11 @@
 //! | `specs` (dropped rows included, so `SpecRefId`s stay), `spec_nodes`, `spec_udirs`, `pattern_udir_paths` | state: the per-specialization table, its pattern nodes and their using-directive provenance |
 //! | `unrecorded` | state |
 //! | `spec_misses` | state: the rows no recording site could place (§18.9.4 "Misses", WP-3919) |
+//! | `selection.suspended_instantiations` | state: the instantiations and cache fills made in quiet windows (§18.19, WP-5165), added to by the consumer |
+//! | `selection.image_entries` | state: entry runs imported from module declaration images (§18.19, WP-5165) |
+//! | `selection.arg_lists` | state: parsed template argument list spans `(head, lo, hi)` (§18.19, WP-5165) |
+//! | `selection.quiet_depth` | transient: the open quiet windows, none at rest |
+//! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.19) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
@@ -30,7 +35,7 @@
 //! | `subst.deduction_passed` (as `subst_deduction_passed`) | state: the `Deduction` step identities some attempt substituted without failure (§18.14.12, WP-5001), so that a consumer's failed attempt at one of them is `diverged` |
 //! | `subst.deduction_failed_regions` (as `subst_deduction_failed_regions`) | state: the regions the carried `Deduce`-step `Failed` keys failed in (§18.14.12, WP-5001), so that a consumer's pass contradicts a key only when it substituted one of them |
 //! | `subst.inst_caller_events` (as `subst_inst_caller_events`) | state: the attempt events each instantiation gave its caller, which a reuse gives its own (§18.9.3, WP-4987) |
-//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges` | the parse's own counts, not carried (a restore starts at 0) |
+//! | `subst.not_completed`, `subst.withheld_defaults`, `subst.withheld_runs`, `subst.inert_key_commits`, `subst.dependent_no_account_commits`, `subst.failed_run_no_remark`, `subst.extent_charges`, `subst.conserved_certified`, `subst.late_charges`, `subst.late_work` | the parse's own counts, not carried (a restore starts at 0) |
 //! | `adl_index`, `spec_seen`, `spec_miss_seen`, `found_index`, `subst.index`, `search.index` | rebuilt from `adl_sets`, the live rows of `specs`, `found_sets`, `subst.keys` and `search.pool` |
 //! | `dependent_type_qualifiers` | not carried: the parse-time qualifier links proven to denote dependent types. The set only grows within a translation unit (a rollback drops the links of the entries it truncates), no snapshot serializes it, and its keys are never reused by a later parse |
 //! | `inst_target`, `spec_pending`, `spec_last`, `spec_key`, `last_naming`, `last_found`, `colons`, `subst.pending`, `subst.last` | transient: scratch of one declaration or one instantiation, empty at rest |
@@ -44,16 +49,20 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::made_by::MadeBy;
 use super::search::SearchTable;
+use super::template_id::TemplateIdTable;
 use super::{
-    AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions,
-    DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    InstReach, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
-    REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra,
-    RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId,
-    RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
-    SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
+    AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
+    DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
+    DeductionParamKind, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId,
+    FoundSetRec, InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId,
+    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
+    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
+    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route,
+    RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionCoverageState,
+    SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
+    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD,
+    TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId, TokenLessKey,
     TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
     WrittenRefs,
 };
@@ -114,6 +123,9 @@ pub struct WrittenRefsSection {
     subst_outer_bound_entries: Vec<OuterBoundEntry>,
     /// Sparse per-key region declaration overrides (sorted by `SubstKeyId`).
     subst_key_region_decl: Vec<(SubstKeyId, DeclId)>,
+    /// Sparse per-key spelling records (sorted by `SubstKeyId`; §18.14.13,
+    /// WP-5118).
+    subst_key_spelling: Vec<(SubstKeyId, KeySpelling)>,
     /// Sparse per-key foreign row counts (sorted by `SubstKeyId`).
     subst_key_foreign: Vec<(SubstKeyId, u16)>,
     /// Sparse per-key miss counts (sorted by `SubstKeyId`).
@@ -139,6 +151,13 @@ pub struct WrittenRefsSection {
     /// Selection-place to `Deduction`/`PartialMatch` key links, strictly sorted
     /// by `(place, key)` (§18.14.12, WP-4790).
     subst_place_attempts: Vec<(SelectionPlace, SubstKeyId)>,
+    /// Function-template deduction-input provenance records, live records only,
+    /// compacted (§18.14.12, WP-5232).
+    subst_deduction_inputs: Vec<DeductionInput>,
+    /// Per-parameter provenance pool referenced by `subst_deduction_inputs`.
+    subst_deduction_input_params: Vec<DeductionParamInput>,
+    /// Operand `ExprId` pool referenced by `subst_deduction_input_params`.
+    subst_deduction_input_operands: Vec<ExprId>,
     /// Carried `PLACE_INCOMPLETE` flags per `Deduction`/`PartialMatch` key,
     /// strictly sorted by `SubstKeyId`, stored as raw wire bytes so unknown
     /// reason tags fail closed to [`PlaceIncomplete::Unplaced`] (§18.14.12,
@@ -205,6 +224,16 @@ pub struct WrittenRefsSection {
     spec_marks: Vec<u32>,
     /// The runs of declarations instantiations made, with `marks_on`.
     inst_decls: Vec<(u32, u32)>,
+    /// Per-written template-id recognition records (§18.18), with `keys_on`.
+    template_ids: Vec<TemplateIdRecognition>,
+    /// Flat declaration pool referenced by `template_ids`, with `keys_on`.
+    template_id_decls: Vec<DeclId>,
+    /// The instantiations and cache fills made in quiet windows (§18.19).
+    suspended_instantiations: u32,
+    /// Entry index runs imported from module declaration images (§18.19).
+    image_entries: Vec<(u32, u32)>,
+    /// Parsed template argument list spans `(head, lo, hi)` (§18.19).
+    arg_lists: Vec<(Loc, u32, u32)>,
 }
 
 /// The schema hash of the section's payload, which `Sema`'s snapshot root
@@ -243,6 +272,7 @@ impl WrittenRefs {
         let mut token_less = Vec::with_capacity(self.token_less_len());
         let mut tl_remap = if self.subst.attempts_by_place.is_empty()
             && self.subst.token_less_made_by.is_empty()
+            && self.subst.deduction_inputs.is_empty()
         {
             Vec::new()
         } else {
@@ -273,6 +303,42 @@ impl WrittenRefs {
             }
             subst_place_attempts.sort_unstable();
             subst_place_attempts.dedup();
+        }
+        let mut subst_deduction_inputs = Vec::new();
+        let mut subst_deduction_input_params = Vec::new();
+        let mut subst_deduction_input_operands = Vec::new();
+        if !self.subst.deduction_inputs.is_empty() {
+            for (_, d) in self.subst_deduction_inputs() {
+                let mapped_place = match d.place {
+                    SelectionPlace::TokenLess(id) => {
+                        let Some(new_id) = tl_remap.get(id.index()).copied().flatten() else {
+                            continue;
+                        };
+                        SelectionPlace::TokenLess(new_id)
+                    }
+                    other => other,
+                };
+                let pstart = subst_deduction_input_params.len() as u32;
+                let params = self.subst_deduction_input_params(d);
+                for p in params {
+                    let ostart = subst_deduction_input_operands.len() as u32;
+                    let ops = self.subst_deduction_param_operands(p);
+                    subst_deduction_input_operands.extend_from_slice(ops);
+                    subst_deduction_input_params.push(DeductionParamInput {
+                        kind: p.kind,
+                        operands: (ostart, ops.len() as u32),
+                    });
+                }
+                subst_deduction_inputs.push(DeductionInput {
+                    place: mapped_place,
+                    template: d.template,
+                    key: d.key,
+                    spec: d.spec,
+                    complete: d.complete,
+                    live: true,
+                    params: (pstart, params.len() as u32),
+                });
+            }
         }
         let (subst_spec_made_by, subst_token_less_made_by) =
             self.made_by_section(&|id| tl_remap.get(id.index()).copied().flatten());
@@ -319,6 +385,7 @@ impl WrittenRefs {
             subst_outer_bound: sorted(&self.subst.outer_bound),
             subst_outer_bound_entries: self.subst.outer_bound_entries.clone(),
             subst_key_region_decl: sorted(&self.subst.key_region_decl),
+            subst_key_spelling: sorted(&self.subst.key_spelling),
             subst_key_foreign: sorted(&self.subst.key_foreign),
             subst_key_misses: sorted(&self.subst.key_misses),
             subst_key_failures: sorted(&self.subst.key_failures),
@@ -335,6 +402,9 @@ impl WrittenRefs {
             subst_key_reach_short_spans: sorted(&self.subst.key_reach_short_spans),
             subst_key_reach_short: self.subst.key_reach_short.clone(),
             subst_place_attempts,
+            subst_deduction_inputs,
+            subst_deduction_input_params,
+            subst_deduction_input_operands,
             subst_place_incomplete: self
                 .sorted_place_incomplete()
                 .into_iter()
@@ -365,6 +435,19 @@ impl WrittenRefs {
             marks,
             spec_marks,
             inst_decls,
+            template_ids: if self.subst_keys_on() {
+                self.template_ids.recs.clone()
+            } else {
+                Vec::new()
+            },
+            template_id_decls: if self.subst_keys_on() {
+                self.template_ids.decls.clone()
+            } else {
+                Vec::new()
+            },
+            suspended_instantiations: self.suspended_instantiations(),
+            image_entries: self.image_entry_ranges().to_vec(),
+            arg_lists: self.arg_lists().to_vec(),
         }
     }
 
@@ -481,6 +564,12 @@ impl WrittenRefs {
         if !s.subst_region_spans.iter().all(|sp| sp.lo <= sp.hi && sp.hi as usize <= n) {
             return Err("a substitution region span out of range");
         }
+        if !s.image_entries.iter().all(|&(lo, hi)| lo < hi && hi as usize <= n) {
+            return Err("an imported module-image entry run out of range");
+        }
+        if !s.arg_lists.iter().all(|&(_, lo, hi)| lo < hi && hi as usize <= n) {
+            return Err("a template argument-list span out of range");
+        }
         // Outer-bound records (WP-4245 D7): sorted by DeclId, non-empty runs
         // within `subst_outer_bound_entries`, every entry in range.
         if !s.subst_outer_bound.windows(2).all(|w| w[0].0 < w[1].0) {
@@ -502,6 +591,14 @@ impl WrittenRefs {
             || !s.subst_key_region_decl.iter().all(|&(id, _)| key_ok(id))
         {
             return Err("a substitution key region_decl out of order or out of range");
+        }
+        if !s.subst_key_spelling.windows(2).all(|w| w[0].0 < w[1].0)
+            || !s
+                .subst_key_spelling
+                .iter()
+                .all(|&(id, x)| key_ok(id) && x.run_start as usize <= id.index())
+        {
+            return Err("a substitution key spelling out of order or out of range");
         }
         if !s.subst_key_foreign.windows(2).all(|w| w[0].0 < w[1].0)
             || !s.subst_key_foreign.iter().all(|&(id, f)| key_ok(id) && f != 0)
@@ -572,6 +669,77 @@ impl WrittenRefs {
                 .and_modify(|list| list.push_unchecked(place))
                 .or_insert(SmallIds::One(place));
         }
+        if !s.keys_on
+            && (!s.subst_deduction_inputs.is_empty()
+                || !s.subst_deduction_input_params.is_empty()
+                || !s.subst_deduction_input_operands.is_empty())
+        {
+            return Err("deduction-input provenance present while substitution keys are off");
+        }
+        let mut deduction_inputs_by_place: FxHashMap<SelectionPlace, SmallIds<DeductionInputId>> =
+            FxHashMap::default();
+        let mut deduction_inputs_by_key: FxHashMap<SubstKeyId, SmallIds<DeductionInputId>> =
+            FxHashMap::default();
+        let nparams_pool = s.subst_deduction_input_params.len();
+        let nops_pool = s.subst_deduction_input_operands.len();
+        for (idx, d) in s.subst_deduction_inputs.iter().enumerate() {
+            if !d.live {
+                return Err("a deduction-input record is not live");
+            }
+            let place_ok = match d.place {
+                SelectionPlace::Written(id) => id.index() < n,
+                SelectionPlace::Spec(id) => {
+                    s.specs.get(id.index()).is_some_and(|r| r.flags & SPEC_DEAD == 0)
+                }
+                SelectionPlace::TokenLess(id) => id.index() < s.token_less.len(),
+                SelectionPlace::Subst(parent) => parent.index() < nkeys,
+                SelectionPlace::SpecEntry { entry, .. } => entry.index() < n,
+            };
+            if !place_ok {
+                return Err("a deduction-input record names a dead or out-of-range place");
+            }
+            if let Some(k) = d.key {
+                if k.index() >= nkeys {
+                    return Err("a deduction-input record names a key out of range");
+                }
+                if d.place == SelectionPlace::Subst(k) {
+                    return Err("a deduction-input record references itself");
+                }
+            }
+            let (plo, plen) = d.params;
+            let pend = (plo as usize).saturating_add(plen as usize);
+            if pend > nparams_pool {
+                return Err("a deduction-input parameter span out of range");
+            }
+            for p in &s.subst_deduction_input_params[plo as usize..pend] {
+                let (olo, olen) = p.operands;
+                let oend = (olo as usize).saturating_add(olen as usize);
+                if oend > nops_pool {
+                    return Err("a deduction-input operand span out of range");
+                }
+                if p.kind == DeductionParamKind::Deduced && olen == 0 {
+                    return Err("a deduced parameter has no operand expressions");
+                }
+                if d.complete
+                    && !matches!(p.kind, DeductionParamKind::Deduced | DeductionParamKind::Explicit)
+                {
+                    return Err(
+                        "a complete deduction-input record contains an incomplete parameter",
+                    );
+                }
+            }
+            let did = DeductionInputId::from_index(idx);
+            deduction_inputs_by_place
+                .entry(d.place)
+                .and_modify(|list| list.push_unchecked(did))
+                .or_insert(SmallIds::One(did));
+            if let Some(k) = d.key {
+                deduction_inputs_by_key
+                    .entry(k)
+                    .and_modify(|list| list.push_unchecked(did))
+                    .or_insert(SmallIds::One(did));
+            }
+        }
         if !s.keys_on && !s.subst_place_incomplete.is_empty() {
             return Err("place-incomplete flags present while substitution keys are off");
         }
@@ -638,6 +806,13 @@ impl WrittenRefs {
         )
         .unwrap_or(u32::MAX);
         Ok(SubstTable {
+            // Discarded-only marks are not carried yet (§18.14.14): a
+            // carried key has no use-graph node, which reads as live.
+            discard_trials: Vec::new(),
+            discard_marks: Vec::new(),
+            discard_more: Vec::new(),
+            discard_unplaced: 0,
+            discard_rollback: None,
             on: s.keys_on,
             account_epoch: 0,
             keys: std::mem::take(&mut s.subst_keys),
@@ -651,6 +826,7 @@ impl WrittenRefs {
             outer_bound: s.subst_outer_bound.drain(..).collect(),
             outer_bound_entries: std::mem::take(&mut s.subst_outer_bound_entries),
             key_region_decl: s.subst_key_region_decl.drain(..).collect(),
+            key_spelling: s.subst_key_spelling.drain(..).collect(),
             key_foreign: s.subst_key_foreign.drain(..).collect(),
             key_misses: s.subst_key_misses.drain(..).collect(),
             key_not_reached_spans: s.subst_key_not_reached_spans.drain(..).collect(),
@@ -669,6 +845,9 @@ impl WrittenRefs {
             dependent_no_account_commits: 0,
             failed_run_no_remark: 0,
             extent_charges: [0; ExtentChargeEvent::ALL.len()],
+            conserved_certified: FxHashSet::default(),
+            late_charges: 0,
+            late_work: 0,
             attempt_keys,
             attempt_limit_hits: 0,
             attempt_limit_override: None,
@@ -682,12 +861,18 @@ impl WrittenRefs {
             expr_row_nodes: FxHashMap::default(),
             attempts_by_place,
             places_by_attempt,
+            deduction_inputs: std::mem::take(&mut s.subst_deduction_inputs),
+            deduction_input_params: std::mem::take(&mut s.subst_deduction_input_params),
+            deduction_input_operands: std::mem::take(&mut s.subst_deduction_input_operands),
+            deduction_inputs_by_place,
+            deduction_inputs_by_key,
             spec_made_by: FxHashMap::default(),
             token_less_made_by: FxHashMap::default(),
             key_place_incomplete,
             pattern_heads,
             inst_caller_events,
             inst_caller_seen,
+            spelling_dump: false,
             rejected_attempt_links: Vec::new(),
             misheaded_attempt_links: Vec::new(),
             dangling_handovers: Vec::new(),
@@ -779,11 +964,48 @@ impl WrittenRefs {
         );
         let spec_made_by = std::mem::take(&mut s.subst_spec_made_by);
         let token_less_made_by = std::mem::take(&mut s.subst_token_less_made_by);
-        let mut t = WrittenRefs { subst, ..Self::from_section_main(s, on)? };
+        let template_ids = Self::validate_template_ids(&mut s)?;
+        let mut t = WrittenRefs { subst, template_ids, ..Self::from_section_main(s, on)? };
         t.restore_made_by(&spec_made_by, &token_less_made_by)?;
         t.spec_nodes = spec_nodes;
         t.restore_marks(marks.0, marks.1, marks.2, marks.3)?;
         Ok(t)
+    }
+
+    /// Validates and constructs the keys-only template-id recognition table
+    /// (§18.18).
+    fn validate_template_ids(s: &mut WrittenRefsSection) -> Result<TemplateIdTable, &'static str> {
+        if !s.keys_on {
+            if !s.template_ids.is_empty() || !s.template_id_decls.is_empty() {
+                return Err("template-id recognition records carried with keys off");
+            }
+            return Ok(TemplateIdTable::default());
+        }
+        let n_entries = s.entries.len();
+        let n_decls = s.template_id_decls.len();
+        let mut seen_entries = FxHashSet::default();
+        for rec in &s.template_ids {
+            if rec.flags & !TID_FLAGS_MASK != 0 {
+                return Err("template-id recognition record has unknown flags");
+            }
+            if let Some(e) = rec.entry
+                && (e.index() >= n_entries || !seen_entries.insert(e))
+            {
+                return Err("template-id recognition entry out of range or duplicated");
+            }
+            if let Some((start, len)) = rec.found_templates_range()
+                && (start as usize).saturating_add(usize::from(len)) > n_decls
+            {
+                return Err("template-id recognition found-template slice out of range");
+            }
+        }
+        let mut table = TemplateIdTable {
+            recs: std::mem::take(&mut s.template_ids),
+            decls: std::mem::take(&mut s.template_id_decls),
+            ..TemplateIdTable::default()
+        };
+        table.rebuild_indices();
+        Ok(table)
     }
 
     /// The per-specialization misses' index; refuses a `(spec, at)` miss kept twice.
@@ -824,7 +1046,7 @@ impl WrittenRefs {
 
     /// Entries: known extra-flag bits with their required row state,
     /// and every qualifier before its entry.
-    fn validate_entries(entries: &[WrittenRef]) -> Result<(), &'static str> {
+    fn validate_entries(entries: &[WrittenRef], keys_on: bool) -> Result<(), &'static str> {
         for (i, r) in entries.iter().enumerate() {
             if r.extra_flags & !REF_EXTRA_MASK != 0 {
                 return Err("a written-reference entry with unknown extra flags");
@@ -845,6 +1067,19 @@ impl WrittenRefs {
                     || !matches!(r.qualifier.link(), QualLink::Specifier | QualLink::Entry(_)))
             {
                 return Err("a dependent type member lookup without a dependent qualified name");
+            }
+            if r.extra_flags & REF_CALL_HELD != 0 && r.extra_flags & REF_DEPENDENT_CALL == 0 {
+                return Err("a held written-reference entry that is not a dependent call");
+            }
+            if r.extra_flags & REF_DEPENDENT_CALL != 0
+                && (r.flags & REF_DEPENDENT == 0 || r.entity.is_some())
+            {
+                return Err("a dependent-call flag on a resolved written-reference entry");
+            }
+            if (!keys_on && r.adl_reach().is_some())
+                || !AdlReach::valid_entry(r.role, r.flags, r.extra_flags, r.entity.is_some())
+            {
+                return Err("ADL reach on an entry without a dependent lookup and keys");
             }
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
@@ -904,7 +1139,7 @@ impl WrittenRefs {
             |a: Option<AdlSetId>| a.is_none_or(|a| (a.0.get() as usize) <= s.adl_sets.len());
         let route_ok =
             |rt: Option<RouteSetId>| rt.is_none_or(|r| (r.0.get() as usize) <= s.route_sets.len());
-        Self::validate_entries(&s.entries)?;
+        Self::validate_entries(&s.entries, s.keys_on)?;
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
@@ -1012,6 +1247,12 @@ impl WrittenRefs {
             spec_misses: s.spec_misses,
             spec_miss_seen,
             spec_miss_owners,
+            selection: SelectionCoverageState {
+                suspended_instantiations: s.suspended_instantiations,
+                image_entries: s.image_entries,
+                arg_lists: s.arg_lists,
+                ..SelectionCoverageState::default()
+            },
             ..WrittenRefs::default()
         })
     }
@@ -1338,11 +1579,18 @@ impl WrittenRefs {
         let producer = self.subst.on;
         if !keys {
             self.subst = SubstTable::default();
+            self.template_ids.clear();
             self.unrecorded.retain(|u| !u.keys_only());
+            if producer {
+                for entry in &mut self.entries {
+                    entry.extra_flags &= !REF_ADL_REACH_MASK;
+                }
+            }
             return;
         }
         if !producer {
             self.subst = SubstTable { on: true, ..SubstTable::default() };
+            self.template_ids.clear();
             self.unrecorded.push(Unrecorded::PrefixKeys { files });
         }
     }
@@ -1556,7 +1804,30 @@ impl Ast {
                     RootTag::Type => in_space(space::TYPE, x.raw() >> 3),
                 }
         });
-        if slots_ok { Ok(()) } else { Err("a root slot's handle out of range") }
+        if !slots_ok {
+            return Err("a root slot's handle out of range");
+        }
+        let spelling_ok = s.subst_key_spelling.iter().all(|(_, x)| {
+            in_space(space::ARG_LIST, crate::ids::RawId::raw(x.args))
+                && x.root.is_none_or(|q| in_space(space::TYPE, q.to_raw() >> 3))
+        });
+        if !spelling_ok {
+            return Err("a key spelling's handle out of range");
+        }
+        let ded_ok = s.subst_deduction_inputs.iter().all(|d| {
+            in_space(space::DECL, crate::ids::RawId::raw(d.template))
+                && d.spec.is_none_or(|sp| in_space(space::DECL, crate::ids::RawId::raw(sp)))
+                && match d.place {
+                    SelectionPlace::SpecEntry { spec, .. } => {
+                        in_space(space::DECL, crate::ids::RawId::raw(spec))
+                    }
+                    _ => true,
+                }
+        }) && s
+            .subst_deduction_input_operands
+            .iter()
+            .all(|&e| in_space(space::EXPR, crate::ids::RawId::raw(e)));
+        if ded_ok { Ok(()) } else { Err("a deduction-input handle out of range") }
     }
 }
 
@@ -1845,6 +2116,39 @@ mod tests {
         assert_rejected("out-of-range owner", vec![(p1, DeclId::new(ast.decls.len() as u32 + 99))]);
     }
 
+    #[test]
+    fn quiet_selection_gaps_survive_snapshot_restore() {
+        use crate::written_refs::{CoverageGap, SelectionCoverage};
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let entry = ast
+            .written_refs
+            .push(WrittenRef {
+                range: Span::new(Loc::from_raw(5), Loc::from_raw(6)),
+                entity: None,
+                found: None,
+                enclosing: Some(ast.tu),
+                qualifier: RefQualifier::NONE,
+                role: RefRole::Type,
+                flags: REF_DEPENDENT,
+                extra_flags: 0,
+                how: RefLookup::Unqualified,
+            })
+            .unwrap();
+        ast.written_refs.add_suspended_instantiations(3);
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        restored.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).unwrap();
+        assert_eq!(restored.written_refs.suspended_instantiations(), 3);
+        let sm = kiln_source::SourceManager::new();
+        let ix = restored.written_refs.selection_coverage_index(&restored, &sm);
+        let gap = SelectionCoverage::Incomplete(CoverageGap::SuspendedInstantiation);
+        assert_eq!(restored.written_refs.selection_coverage(&restored, &ix, entry), gap);
+        assert_eq!(restored.written_refs.holder_coverage(&restored, &ix, restored.tu), gap);
+    }
+
     /// spec/ast.md §18.9.4 "Misses" (WP-3919): the misses round trip in
     /// recording order with their index rebuilt (a miss noted again after
     /// the restore is kept once); a miss carried twice, or of a
@@ -1963,6 +2267,58 @@ mod tests {
             WrittenRef { entity: Some(ast.tu), ..e },
             WrittenRef { qualifier: RefQualifier::NONE, ..e },
             WrittenRef { qualifier: RefQualifier::GLOBAL, ..e },
+        ] {
+            let mut section = ast.written_refs.section();
+            section.entries[0] = bad;
+            assert!(WrittenRefs::from_section(section, true).is_err(), "{bad:?}");
+        }
+    }
+
+    /// spec/ast.md §18.12.8 (WP-5114, WP-5249): the dependent-call record
+    /// (`REF_DEPENDENT_CALL`, `REF_CALL_HELD`) is kept once, round-trips
+    /// through snapshots, is dropped when the entry is resolved, and a held
+    /// bit without the call bit or a call bit on a resolved entry is
+    /// rejected on restore.
+    #[test]
+    fn dependent_call_record_round_trips_and_validates() {
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
+        let held = ast.written_refs.push(dep).unwrap();
+        let free = ast.written_refs.push(dep).unwrap();
+        let plain = ast.written_refs.push(dep).unwrap();
+        ast.written_refs.note_dependent_call(held, true, Some(AdlReach::Fixed));
+        ast.written_refs.note_dependent_call(free, false, Some(AdlReach::Dependent));
+        // The first record stands.
+        ast.written_refs.note_dependent_call(free, true, Some(AdlReach::None));
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), Some(true));
+        assert_eq!(ast.written_refs.get(free).held_by_mangled_type(), Some(false));
+        assert_eq!(ast.written_refs.get(plain).held_by_mangled_type(), None);
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).unwrap();
+        assert_eq!(back.written_refs.get(held).adl_reach(), Some(AdlReach::Fixed));
+        assert_eq!(back.written_refs.get(free).adl_reach(), Some(AdlReach::Dependent));
+        assert_eq!(back.written_refs.get(plain).adl_reach(), None);
+        assert_eq!(back.written_refs.get(held).held_by_mangled_type(), Some(true));
+        assert_eq!(back.written_refs.get(free).held_by_mangled_type(), Some(false));
+        assert_eq!(back.written_refs.get(plain).held_by_mangled_type(), None);
+
+        // A resolved entry is no dependent call: no record, and none is made.
+        let tu = ast.tu;
+        ast.written_refs.set_target(held, Some(tu), None, 0);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
+        assert_eq!(ast.written_refs.get(held).adl_reach(), None);
+        ast.written_refs.note_dependent_call(held, false, Some(AdlReach::None));
+        assert_eq!(ast.written_refs.get(held).adl_reach(), None);
+        assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
+
+        let e = WrittenRef { extra_flags: REF_DEPENDENT_CALL, ..dep };
+        for bad in [
+            WrittenRef { extra_flags: REF_CALL_HELD, ..dep },
+            WrittenRef { flags: 0, ..e },
+            WrittenRef { entity: Some(tu), ..e },
         ] {
             let mut section = ast.written_refs.section();
             section.entries[0] = bad;
@@ -2558,6 +2914,100 @@ mod tests {
         let k = t.commit_subst(K::Alias, O::Substituted, tu, l, 0, &[], &[RootSlot::expr(e)]);
         let back = WrittenRefs::from_section(t.section(), true).expect("expression slot");
         assert_eq!(back.subst_root(k.unwrap()), &[RootSlot::expr(e)]);
+    }
+
+    /// WP-5118: a key's spelling record (spec/ast.md §18.14.13) round-trips
+    /// through the PCH section, is classified per item, is dropped by a
+    /// keyless consumer, and a record out of order, of no key or with a
+    /// handle out of range fails the restore.
+    #[test]
+    #[allow(clippy::many_single_char_names, reason = "test locals")]
+    fn subst_spellings_round_trip_and_validation() {
+        use crate::written_refs::{
+            CanonicalOnly, KeySpelling, Spelling, SpellingForm, SpellingRest, SpellingSite,
+            SubstKind as K, SubstOutcome as O,
+        };
+        type Corrupt = (&'static str, fn(&mut WrittenRefsSection));
+        let tu = DeclId::new(ast_tu_index());
+        let (mut ast, _) = with_args();
+        let int = crate::types::TemplateArg::ty(crate::types::BuiltinType::Int.qual_type());
+        let chr = crate::types::TemplateArg::ty(crate::types::BuiltinType::Long.qual_type());
+        let l = ast.types.arg_list(&[int, chr]);
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let n = ast.types.args(l).len();
+        let t = &mut ast.written_refs;
+        let k = t.commit_subst(K::Alias, O::Substituted, tu, l, 0, &[], &[]).unwrap();
+        let k2 = t.commit_subst(K::Satisfaction, O::Substituted, tu, l, 0, &[], &[]).unwrap();
+        let sp = KeySpelling {
+            args: l,
+            written: u16::try_from(n - 1).unwrap(),
+            rest: SpellingRest::Default,
+            formed: false,
+            root: None,
+            run_start: 0,
+            order_dependent: false,
+        };
+        t.set_subst_spelling(k, sp);
+        // Another run that spells the key as the record does (however it
+        // obtained the arguments) leaves it; one whose arguments or root
+        // print differently marks it order-dependent.
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k, &sp));
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k2, &sp));
+        let formed = KeySpelling { written: 0, formed: true, ..sp };
+        assert!(!ast.written_refs.subst_spelling_differs(&ast, k, &formed));
+        let swapped = KeySpelling { args: ast.types.arg_list(&[chr, int]), ..sp };
+        assert!(ast.written_refs.subst_spelling_differs(&ast, k, &swapped));
+        let rooted = KeySpelling { root: Some(crate::types::BuiltinType::Int.qual_type()), ..sp };
+        assert!(ast.written_refs.subst_spelling_differs(&ast, k, &rooted));
+        let t = &mut ast.written_refs;
+        t.mark_subst_spelling_order_dependent(k);
+        let sp = KeySpelling { order_dependent: true, ..sp };
+        assert_eq!(t.subst_spelling(k), Some(&sp));
+        assert!(t.subst_spelling(k2).is_none());
+        let items = ast.written_refs.subst_spellings(&ast, k);
+        let args: Vec<_> =
+            items.iter().filter(|(s, _)| matches!(s, SpellingSite::Arg { .. })).collect();
+        assert_eq!(args.len(), n);
+        assert!(matches!(args[0].1, Spelling::Written(SpellingForm::Arg(_))));
+        assert_eq!(args[n - 1].1, Spelling::CanonicalOnly(CanonicalOnly::Default));
+        let unrecorded = ast.written_refs.subst_spellings(&ast, k2);
+        assert!(
+            unrecorded
+                .iter()
+                .all(|(_, s)| *s == Spelling::CanonicalOnly(CanonicalOnly::NotRecorded))
+        );
+        assert!(ast.written_refs.subst_spelling_faults(&ast.types).is_empty());
+        let section = ast.written_refs.section();
+        let back = WrittenRefs::from_section(section.clone(), true).expect("spelling");
+        assert_eq!(back.subst_spelling(k), Some(&sp));
+        let bytes = put(&ast);
+        let (mut plain, _) = with_args();
+        assert_eq!(plain.types.arg_list(&[int, chr]), l);
+        let mut rd = Reader::new(&bytes);
+        plain.get_written_refs(&mut rd, (true, false), 0).expect("read");
+        assert_eq!(plain.written_refs.subst_key_len(), 0);
+        assert!(plain.written_refs.subst_spelling_faults(&plain.types).is_empty());
+        let corrupt: [Corrupt; 4] = [
+            ("of no key", |s| s.subst_key_spelling[0].0 = SubstKeyId::from_index(7)),
+            ("out of order", |s| {
+                let x = s.subst_key_spelling[0];
+                s.subst_key_spelling.push(x);
+            }),
+            ("a root type out of range", |s| {
+                s.subst_key_spelling[0].1.root =
+                    Some(crate::ids::QualType::unqual(crate::ids::TypeId::new(u32::MAX >> 4)));
+            }),
+            ("a run that starts after its key", |s| s.subst_key_spelling[0].1.run_start = 1),
+        ];
+        let (mut ast2, _) = with_args();
+        assert_eq!(ast2.types.arg_list(&[int, chr]), l);
+        for (what, f) in corrupt {
+            let mut s = section.clone();
+            f(&mut s);
+            let bad = ast2.check_subst_extras(&s).is_err();
+            assert!(bad || WrittenRefs::from_section(s, true).is_err(), "{what}");
+        }
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of instantiations round-trip
@@ -4090,5 +4540,250 @@ mod tests {
             )
             .unwrap();
         assert_eq!(restored.written_refs.subst_key(restored_caller).unaccounted(), Some(0));
+    }
+
+    #[test]
+    fn image_entries_round_trip_and_reject_out_of_bounds() {
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        ast.written_refs.note_image_entries(0, 2);
+
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, false), 0).expect("restore");
+        assert_eq!(restored.written_refs.image_entry_ranges(), &[(0, 2)]);
+
+        let mut bad_empty = ast.written_refs.section();
+        bad_empty.image_entries = vec![(1, 1)];
+        assert!(WrittenRefs::from_section(bad_empty, true).is_err());
+
+        let mut bad_oob = ast.written_refs.section();
+        bad_oob.image_entries = vec![(0, 3)];
+        assert!(WrittenRefs::from_section(bad_oob, true).is_err());
+    }
+
+    #[test]
+    fn arg_lists_round_trip_and_reject_out_of_bounds() {
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let head = Loc::INVALID;
+        ast.written_refs.note_arg_list(head, 0, 2, Loc::INVALID, Loc::INVALID);
+
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, false), 0).expect("restore");
+        assert_eq!(restored.written_refs.arg_lists(), &[(head, 0, 2)]);
+
+        let mut bad_empty = ast.written_refs.section();
+        bad_empty.arg_lists = vec![(head, 1, 1)];
+        assert!(WrittenRefs::from_section(bad_empty, true).is_err());
+
+        let mut bad_oob = ast.written_refs.section();
+        bad_oob.arg_lists = vec![(head, 0, 3)];
+        assert!(WrittenRefs::from_section(bad_oob, true).is_err());
+    }
+
+    #[test]
+    fn template_ids_round_trip_and_are_validated() {
+        use crate::written_refs::{
+            TID_FOLLOWED_BY_LPAREN, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+            TemplateIdRecognitionBasis,
+        };
+        type Mutate = fn(&mut WrittenRefsSection);
+
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let eid = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let rec = TemplateIdRecognition {
+            entry: Some(eid),
+            name: Some(DeclName::EMPTY),
+            name_span: Span::new(Loc::from_raw(5), Loc::from_raw(6)),
+            langle: Loc::from_raw(6),
+            rangle: Loc::from_raw(10),
+            context: TemplateIdContext::Expr,
+            flags: TID_FOLLOWED_BY_LPAREN,
+            enclosing: Some(tu),
+            basis: TemplateIdRecognitionBasis::LookupFoundTemplate {
+                kind: TemplateDeclKind::Function,
+                templates_start: 0,
+                templates_len: 0,
+            },
+        };
+        let tid = ast.written_refs.record_template_id(rec, &[tu]).unwrap();
+        assert_eq!(
+            ast.written_refs.template_id_found_templates(
+                ast.written_refs.template_id_recognition_by_id(tid).unwrap()
+            ),
+            &[tu]
+        );
+
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, true), 0).expect("restore");
+        let got = restored.written_refs.template_id_recognition(eid).unwrap();
+        assert_eq!(got.langle, Loc::from_raw(6));
+        assert_eq!(got.rangle, Loc::from_raw(10));
+        assert_eq!(restored.written_refs.template_id_found_templates(got), &[tu]);
+
+        // Restoring with keys off drops template-id records cleanly.
+        let mut restored_off = new_ast();
+        let mut rd_off = Reader::new(&bytes);
+        restored_off.get_written_refs(&mut rd_off, (true, false), 0).expect("restore off");
+        assert!(restored_off.written_refs.template_id_recognitions().is_empty());
+
+        // Validation catches corrupt sections.
+        let base = ast.written_refs.section();
+        let bad_cases: [(&str, Mutate); 4] = [
+            ("keys off with template_ids", |s| s.keys_on = false),
+            ("unknown flags", |s| s.template_ids[0].flags = 0x80),
+            ("entry out of range", |s| {
+                s.template_ids[0].entry = Some(WrittenRefId::from_index(99));
+            }),
+            ("found_templates slice out of range", |s| {
+                if let TemplateIdRecognitionBasis::LookupFoundTemplate { templates_len, .. } =
+                    &mut s.template_ids[0].basis
+                {
+                    *templates_len = 5;
+                }
+            }),
+        ];
+        for (why, mutate) in bad_cases {
+            let mut s = base.clone();
+            mutate(&mut s);
+            assert!(
+                WrittenRefs::from_section(s, true).is_err(),
+                "must reject corrupt template-id section: {why}"
+            );
+        }
+    }
+
+    #[test]
+    fn deduction_inputs_round_trip_and_validation() {
+        use crate::expr::Radix;
+
+        let mut ast = new_ast();
+        let tu = ast.tu;
+        let e1 =
+            ast.builder().int_literal(crate::QualType::INT, 1, Radix::Decimal, Loc::from_raw(5));
+        let e2 =
+            ast.builder().int_literal(crate::QualType::INT, 2, Radix::Decimal, Loc::from_raw(7));
+        ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
+        let w = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        let place = SelectionPlace::Written(w);
+        let did = ast
+            .written_refs
+            .record_deduction_input(
+                place,
+                tu,
+                None,
+                Some(tu),
+                true,
+                &[(DeductionParamKind::Explicit, &[]), (DeductionParamKind::Deduced, &[e1, e2])],
+            )
+            .expect("record");
+        assert_eq!(ast.subst_deduction_inputs_at(place), &[did]);
+
+        // Round-trip through Ast::put_written_refs / get_written_refs.
+        let bytes = put(&ast);
+        let mut restored = new_ast();
+        let _ = restored.builder().int_literal(
+            crate::QualType::INT,
+            1,
+            Radix::Decimal,
+            Loc::from_raw(5),
+        );
+        let _ = restored.builder().int_literal(
+            crate::QualType::INT,
+            2,
+            Radix::Decimal,
+            Loc::from_raw(7),
+        );
+        let mut rd = Reader::new(&bytes);
+        restored.get_written_refs(&mut rd, (true, true), 0).expect("restore");
+        let rids = restored.subst_deduction_inputs_at(place);
+        assert_eq!(rids.len(), 1);
+        let r = restored.subst_deduction_input(rids[0]);
+        assert_eq!(r.place, place);
+        assert_eq!(r.template, tu);
+        assert_eq!(r.key, None);
+        assert_eq!(r.spec, Some(tu));
+        assert!(r.complete);
+        let rparams = restored.subst_deduction_input_params(r);
+        assert_eq!(rparams.len(), 2);
+        assert_eq!(rparams[0].kind, DeductionParamKind::Explicit);
+        assert!(restored.subst_deduction_param_operands(&rparams[0]).is_empty());
+        assert_eq!(rparams[1].kind, DeductionParamKind::Deduced);
+        assert_eq!(restored.subst_deduction_param_operands(&rparams[1]), &[e1, e2]);
+
+        // Keys-off consumer drops deduction-input records cleanly.
+        let mut plain = new_ast();
+        let _ =
+            plain.builder().int_literal(crate::QualType::INT, 1, Radix::Decimal, Loc::from_raw(5));
+        let _ =
+            plain.builder().int_literal(crate::QualType::INT, 2, Radix::Decimal, Loc::from_raw(7));
+        let mut rd = Reader::new(&bytes);
+        plain.get_written_refs(&mut rd, (true, false), 0).expect("restore keys off");
+        assert!(plain.subst_deduction_inputs().next().is_none());
+        assert_eq!(plain.written_refs.subst_mem(), (0, 0));
+
+        assert_deduction_inputs_validation(&ast.written_refs.section());
+    }
+
+    fn assert_deduction_inputs_validation(base: &WrittenRefsSection) {
+        type CorruptSection = fn(&mut WrittenRefsSection);
+        let bad_cases: [(&str, CorruptSection); 7] = [
+            ("present with keys off", |s| s.keys_on = false),
+            ("not live", |s| s.subst_deduction_inputs[0].live = false),
+            ("dead place", |s| {
+                s.subst_deduction_inputs[0].place =
+                    SelectionPlace::Written(WrittenRefId::from_index(99));
+            }),
+            ("out-of-range key", |s| {
+                s.subst_deduction_inputs[0].key = Some(SubstKeyId::from_index(99));
+            }),
+            ("bad param span", |s| s.subst_deduction_inputs[0].params = (0, 99)),
+            ("deduced with zero operands", |s| {
+                s.subst_deduction_input_params[1].operands = (0, 0);
+            }),
+            ("complete with default param", |s| {
+                s.subst_deduction_input_params[0].kind = DeductionParamKind::Default;
+            }),
+        ];
+        for (label, corrupt) in bad_cases {
+            let mut s = base.clone();
+            corrupt(&mut s);
+            assert!(
+                WrittenRefs::from_section(s, true).is_err(),
+                "expected corruption `{label}` to fail restore"
+            );
+        }
+
+        // Out-of-range operand ExprId rejected by Ast handle validation.
+        let mut oob_ast = new_ast();
+        oob_ast.written_refs.set_on(true);
+        oob_ast.written_refs.set_keys_on(true);
+        let ow = oob_ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
+        oob_ast.written_refs.record_deduction_input(
+            SelectionPlace::Written(ow),
+            oob_ast.tu,
+            None,
+            None,
+            true,
+            &[(DeductionParamKind::Deduced, &[ExprId::new(999)])],
+        );
+        let oob_bytes = put(&oob_ast);
+        let mut check_ast = new_ast();
+        let mut rd = Reader::new(&oob_bytes);
+        assert!(check_ast.get_written_refs(&mut rd, (true, true), 0).is_err());
     }
 }

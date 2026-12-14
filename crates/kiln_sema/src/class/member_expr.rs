@@ -895,7 +895,25 @@ impl Sema<'_, '_> {
         let Some(m) = self.ovl.members.remove(&x) else { return x };
         let written = self.ast.types.args(targs).to_vec();
         let locs = std::mem::take(&mut self.templ.arg_locs);
-        let Ok(v) = self.get_var_spec(m.decls[0], &written, &locs, loc) else {
+        let tmpl = self.ast.first(m.decls[0]);
+        let Ok(conv) = self.check_template_args(tmpl, &written, &locs, loc) else {
+            return self.recover_err(&[m.base], loc);
+        };
+        if conv.by_address {
+            self.discard_resolved_nttp_exprs(&written);
+            let args = self.by_address_written_list(targs);
+            let base = if m.arrow { self.arrow_chain_object(m.base) } else { m.base };
+            return self.builder().dependent_member(
+                Some(base),
+                m.arrow,
+                m.name,
+                false,
+                m.nns,
+                Some(args),
+                loc,
+            );
+        }
+        let Ok(v) = self.var_spec_for_converted(tmpl, conv, &written, loc) else {
             return self.recover_err(&[m.base], loc);
         };
         // The specialization is named through the template lookup found
@@ -2967,12 +2985,12 @@ impl Sema<'_, '_> {
                             self.defer_template_id_use(ule, e, m, loc, false);
                         }
                     } else {
-                        self.mark_function_referenced(m, loc);
+                        self.mark_function_named(m, loc);
                     }
                 } else if kind == DeclKind::CXXMethod {
                     self.exc_spec_needed(m, loc);
-                } else if self.unevaluated == 0 && !self.in_template() && kind == DeclKind::Var {
-                    self.queue_var_odr_use(e, m, ref_init_missing);
+                } else if self.unevaluated == 0 && kind == DeclKind::Var {
+                    self.mark_var_named(e, m, loc, ref_init_missing);
                 }
                 e
             }
@@ -3415,7 +3433,7 @@ impl Sema<'_, '_> {
                 self.ast.decls.set_flags(m, DeclFlags::REFERENCED);
                 self.exc_spec_needed(m, at);
             } else if self.unevaluated == 0 {
-                self.mark_function_referenced(m, at);
+                self.mark_function_named(m, at);
             } else {
                 self.exc_spec_needed(m, at);
             }
@@ -3511,7 +3529,7 @@ impl Sema<'_, '_> {
         let nou = if self.unevaluated > 0 { NonOdrUse::Unevaluated } else { NonOdrUse::None };
         let r = self.builder().decl_ref(m, fn_ty, name, None, nou, ExprFlags::NONE);
         if self.unevaluated == 0 {
-            self.mark_function_referenced(m, name);
+            self.mark_function_named(m, name);
         } else {
             self.exc_spec_needed(m, name);
         }
@@ -3937,7 +3955,7 @@ impl Sema<'_, '_> {
                         self.defer_template_id_use(ule, operand, d, at, true);
                     }
                 } else {
-                    self.mark_function_referenced(d, at);
+                    self.mark_function_named(d, at);
                     self.note_immediate_ref(operand, d);
                 }
             } else {

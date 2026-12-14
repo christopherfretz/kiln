@@ -81,8 +81,12 @@ impl Sema<'_, '_> {
             Ics::Ambiguous { .. } => Some(Err(self.ambiguous_conversion(&a, to, opts))),
             _ => None,
         };
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
-        if !attempts.is_empty() {
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
+        if !attempts.is_unused() {
             let perf = out
                 .as_ref()
                 .and_then(|r| r.as_ref().ok().copied())
@@ -212,6 +216,19 @@ impl Sema<'_, '_> {
     /// [`Sema::call_conversion_function`], a deleted function's error
     /// returned (for the caller's notes) rather than emitted.
     pub(crate) fn conversion_function_call(
+        &mut self,
+        e: ExprId,
+        f: kiln_ast::DeclId,
+        found: kiln_ast::DeclId,
+        target: QualType,
+        at: Loc,
+    ) -> Result<ExprId, ConvError> {
+        // The call is a use the source does not write (spec/ast.md
+        // §29.6.4).
+        self.odr_implicit(|s| s.conversion_function_call_inner(e, f, found, target, at))
+    }
+
+    fn conversion_function_call_inner(
         &mut self,
         e: ExprId,
         f: kiln_ast::DeclId,

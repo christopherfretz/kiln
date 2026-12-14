@@ -214,6 +214,14 @@ pub struct Substituter<'s, 'a, 'sm> {
     /// call's callee: a template-id there is not resolved to its one
     /// specialization (the call deduces). Taken by that node.
     pub(crate) as_callee: bool,
+    /// The pattern `UnresolvedLookupExpr` and its rebuild that
+    /// [`Substituter::callee`] has just noted as a per-specialization row
+    /// (spec/ast.md §18.9.4), when `Substituter::expr` reached it as an
+    /// uncalled name (`&f<T>`, `&f`) and it stayed an overload set: the
+    /// enclosing `expr` does not note the same rebuild again, which would
+    /// count a second reach of the entry that the set's one resolution
+    /// credits once (WP-5126). Scoped to one `expr` call.
+    pub(crate) callee_noted: Option<(kiln_ast::ExprId, kiln_ast::ExprId)>,
     /// The type about to be substituted is the destroyed type
     /// `S::template Q<args>` of `p->S::F::~Q<args>()`, written without
     /// `template`: a non-template `Q` is clang's "'Q' does not refer to a
@@ -364,6 +372,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             own_fn_failed: None,
             skip_param_abis: false,
             as_callee: false,
+            callee_noted: None,
             dtor_template_name: false,
             written_scope: None,
             in_partial_head: false,
@@ -1655,6 +1664,22 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     pub fn template_arg(&mut self, a: TemplateArg, loc: Loc) -> SubstResult<TemplateArg> {
         let flags = self.sema.ast.types.arg_flags(a);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {
+            // An expression naming a template-local declaration
+            // (`ExprDeps::LOCAL`) is not dependent, but it names the
+            // specialization's own declaration: rebuilt, as in a body.
+            match a.view() {
+                ArgView::Expr { expr, .. } if self.needs_rebuild(expr) => {
+                    return self.expr_template_arg(expr);
+                }
+                ArgView::Profile(p) => {
+                    if let Some(e) = self.sema.ast.types.profile_expr(p)
+                        && self.needs_rebuild(e)
+                    {
+                        return self.expr_template_arg(e);
+                    }
+                }
+                _ => {}
+            }
             // A kept expression argument still odr-uses what it names in
             // the instantiation (`s.template f<&C::g>()` in a generic
             // lambda converted `&C::g` in a dependent context; clang's
@@ -1684,26 +1709,7 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
         }
         match a.view() {
             ArgView::Type(t) => Ok(TemplateArg::ty(self.ty(t, loc)?)),
-            ArgView::Expr { expr, .. } => {
-                // A constant-expression ([temp.arg.nontype]/1), a
-                // full-expression of its own converted later: its
-                // temporaries end with it, and the enclosing
-                // full-expression's cleanups stay pending
-                // (spec/sema-class.md §5.3).
-                // Manifestly constant-evaluated as where it was written
-                // ([expr.const]/22, [temp.arg.nontype]/1): an immediate
-                // invocation in it is part of the one constant
-                // expression, not one of its own (`use<parameters_of(
-                // ^^f<N>)[0]>()`: the vector is not a result of it).
-                // Evaluated even inside an unevaluated operand
-                // (`sizeof(f<(T(), 0)>())`, [expr.context]/1; clang's
-                // `ConstantEvaluated` context). A template-argument for
-                // the lambda rules (WP-1671).
-                let saved = self.sema.enter_template_argument();
-                let e = self.constant_operand(expr);
-                self.sema.exit_template_argument(saved);
-                Ok(self.sema.ast.builder().template_arg_expr(e?))
-            }
+            ArgView::Expr { expr, .. } => self.expr_template_arg(expr),
             ArgView::Template(n) => Ok(TemplateArg::template(self.template_name(n, loc)?)),
             // A converted argument pack (a partial specialization's
             // `<U>` against `class... Up` is the pack `{U}`): its
@@ -1728,6 +1734,28 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
             }
             ArgView::Null | ArgView::Value { .. } => Ok(a),
         }
+    }
+
+    /// Substitutes into the expression template argument `expr` (§5.3).
+    fn expr_template_arg(&mut self, expr: kiln_ast::ExprId) -> SubstResult<TemplateArg> {
+        // A constant-expression ([temp.arg.nontype]/1), a
+        // full-expression of its own converted later: its
+        // temporaries end with it, and the enclosing
+        // full-expression's cleanups stay pending
+        // (spec/sema-class.md §5.3).
+        // Manifestly constant-evaluated as where it was written
+        // ([expr.const]/22, [temp.arg.nontype]/1): an immediate
+        // invocation in it is part of the one constant
+        // expression, not one of its own (`use<parameters_of(
+        // ^^f<N>)[0]>()`: the vector is not a result of it).
+        // Evaluated even inside an unevaluated operand
+        // (`sizeof(f<(T(), 0)>())`, [expr.context]/1; clang's
+        // `ConstantEvaluated` context). A template-argument for
+        // the lambda rules (WP-1671).
+        let saved = self.sema.enter_template_argument();
+        let e = self.constant_operand(expr);
+        self.sema.exit_template_argument(saved);
+        Ok(self.sema.ast.builder().template_arg_expr(e?))
     }
 
     /// Substitutes into constant-expression `expr`: manifestly
@@ -1774,7 +1802,17 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
                 out.get_or_insert_with(|| prefix(self)).extend(x);
                 continue;
             }
-            let b = self.template_arg(a, loc)?;
+            // A written non-dependent overload set resolved against a
+            // dependent parameter's type, or named through a templated
+            // class, is formed again (WP-5109); a template parameter's
+            // default is not (its entry is patched by its first use,
+            // spec/ast.md §18.16.1).
+            let b = match a.view() {
+                ArgView::Expr { expr, .. } if self.rebuilds_shared_overload_set(expr) => {
+                    self.expr_template_arg(expr)?
+                }
+                _ => self.template_arg(a, loc)?,
+            };
             if let Some(o) = out.as_mut() {
                 o.push(b);
             } else if b != a {

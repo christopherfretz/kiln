@@ -28,9 +28,9 @@ use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, UnaryOp}
 use kiln_ast::ids::RawId;
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, FOUND_ADL, FoundDecl, FoundSetId, OperSearch, PatternNode, REF_BUILTIN,
-    REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup,
-    RefQualifier, RefRole, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER,
+    AdlReach, AdlSet, AdlSetId, FOUND_ADL, FoundDecl, FoundSetId, OperSearch, PatternNode,
+    REF_BUILTIN, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, ROUTES_COMPLETE,
+    RefLookup, RefQualifier, RefRole, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER,
     SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED, SPEC_BUILTIN, SpecRefId,
     WrittenRefId, search_names, search_reversible,
 };
@@ -99,10 +99,10 @@ impl Sema<'_, '_> {
         extra: ExprId,
     ) {
         let more = self.take_expr_attempts(extra);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -123,36 +123,37 @@ impl Sema<'_, '_> {
     }
 
     /// Attaches stashed expression attempts to every live `SpecRefId` pushed
-    /// since `before`, falling back to `fallback_entry`'s `SpecEntry` place
-    /// when no spec row was created (for example a failed call inside a
-    /// `requires`-expression), or propagates them otherwise (WP-4790).
+    /// per operator token slot `(before, after, head)` (pairing each slot's
+    /// rows with that slot's own AST/token head location, e.g., both operator
+    /// tokens of a binary fold), falling back to `fallback_entry`'s `SpecEntry`
+    /// place when no spec row was created (for example a failed call inside a
+    /// `requires`-expression), or propagates them otherwise (WP-4790, WP-5123).
     fn finish_spec_oper_attempts(
         &mut self,
-        before: usize,
-        head: Loc,
+        slots: &[(usize, usize, Loc)],
         mut attempts: crate::written_keys::AttemptBuf,
         extra: ExprId,
         fallback_entry: Option<WrittenRefId>,
     ) {
         let more = self.take_expr_attempts(extra);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
-        let after = self.ast.written_refs.spec_len_raw();
-        let performers: Vec<_> = (before..after)
-            .filter_map(|i| {
-                self.ast
-                    .written_refs
-                    .spec_id_at(i)
-                    .map(|(sid, _)| crate::performer::Performer::spec_expr(sid, head))
-            })
-            .collect();
+        let mut performers = Vec::new();
+        for &(before, after, head) in slots {
+            for i in before..after {
+                if let Some((sid, _)) = self.ast.written_refs.spec_id_at(i) {
+                    performers.push(crate::performer::Performer::spec_expr(sid, head));
+                }
+            }
+        }
         if performers.is_empty()
             && !self.has_local_attempt_sink()
+            && let Some(&(_, _, head)) = slots.first()
             && let Some(p) = fallback_entry.and_then(|w| {
                 self.performer_for_pattern_entry(w, head, crate::performer::SiteKind::ExprRow)
             })
@@ -161,6 +162,30 @@ impl Sema<'_, '_> {
             return;
         }
         self.attach_selection_attempts_to_places(&performers, attempts);
+    }
+
+    /// The AST/token head location of dependent operator pattern `pattern` at
+    /// `slot`: its carried `pattern_head`, else `member_op_loc` for a `->`
+    /// member access, else `pattern`'s own AST location (WP-5123).
+    fn oper_pattern_head(&self, pattern: ExprId, slot: u8) -> Option<Loc> {
+        let node = PatternNode::Oper(pattern, slot);
+        self.ast
+            .written_refs
+            .pattern_head(node)
+            .or_else(|| {
+                matches!(
+                    self.ast.exprs.get(pattern).kind(),
+                    ExprKind::CXXDependentScopeMemberExpr
+                        | ExprKind::MemberExpr
+                        | ExprKind::CXXPseudoDestructorExpr
+                )
+                .then(|| self.ast.templates.member_op_loc.get(pattern).copied())
+                .flatten()
+            })
+            .or_else(|| {
+                let l = self.ast.exprs.get(pattern).loc();
+                l.is_valid().then_some(l)
+            })
     }
 
     pub fn note_written_operator(
@@ -383,7 +408,7 @@ impl Sema<'_, '_> {
         }
         let mut attempts = self.take_expr_attempts(e);
         let more = self.take_expr_attempts(x);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
         self.attach_selection_attempts_to_places(&performers, attempts);
@@ -751,7 +776,9 @@ impl Sema<'_, '_> {
         if close.is_valid() {
             self.ast.written_refs.set_close(id, close);
         }
-        self.ast.written_refs.note_pattern_node(PatternNode::Oper(x, slot), id);
+        let node = PatternNode::Oper(x, slot);
+        self.ast.written_refs.note_pattern_node(node, id);
+        self.ast.written_refs.note_pattern_head(node, tok.lo);
         self.note_written_oper_found(id, x);
         self.note_written_dependent_search(id, x, hint);
     }
@@ -763,8 +790,11 @@ impl Sema<'_, '_> {
     /// names), open to argument-dependent lookup (`ADL`); none for an
     /// operator with member candidates only (`=`, `[]`, `()`, `->`).
     fn note_written_oper_found(&mut self, id: WrittenRefId, x: ExprId) {
-        let Some(cands) = self.ast.dependent_oper_candidates(x) else { return };
-        let cands = cands.to_vec();
+        let cands = self.ast.dependent_oper_candidates(x).map(<[_]>::to_vec);
+        self.ast
+            .written_refs
+            .note_adl_reach(id, if cands.is_some() { AdlReach::Dependent } else { AdlReach::None });
+        let Some(cands) = cands else { return };
         let elems: Vec<FoundDecl> = cands
             .iter()
             .map(|c| {
@@ -837,7 +867,7 @@ impl Sema<'_, '_> {
         &mut self,
         x: ExprId,
     ) -> crate::written_keys::AttemptBuf {
-        let mut out = Vec::new();
+        let mut out = crate::written_keys::AttemptBuf::new();
         if self.key_scopes.expr_attempts.is_empty() {
             return out;
         }
@@ -871,7 +901,7 @@ impl Sema<'_, '_> {
             }
             for link in [cur, c] {
                 let more = self.take_expr_attempts(link);
-                if !more.is_empty() {
+                if !more.is_unused() {
                     self.merge_attempts(&mut out, more);
                 }
             }
@@ -945,10 +975,16 @@ impl Sema<'_, '_> {
         } else {
             self.written_row_keys(w, node)
         };
-        let before = self.ast.written_refs.spec_len_raw();
+        let mut slot_ranges = [(0usize, 0usize, Loc::INVALID); 2];
+        let mut n_slots = 0usize;
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
+                let slot_before = self.ast.written_refs.spec_len_raw();
                 self.push_written_oper_rows(w, slot, keys, pattern, rebuilt, &picks);
+                let slot_after = self.ast.written_refs.spec_len_raw();
+                let head = self.oper_pattern_head(pattern, slot).unwrap_or(Loc::INVALID);
+                slot_ranges[n_slots] = (slot_before, slot_after, head);
+                n_slots += 1;
             }
         }
         let mut attempts = self.take_expr_attempts(rebuilt);
@@ -959,17 +995,7 @@ impl Sema<'_, '_> {
             self.merge_attempts(&mut attempts, chain);
         }
         let extra = self.written_oper_peel(rebuilt);
-        // A member access's node sits at its member name: the `->` token
-        // is its recorded operator location.
-        let head = self
-            .ast
-            .written_refs
-            .pattern_head(PatternNode::Oper(pattern, 0))
-            .or_else(|| {
-                arrow.then(|| self.ast.templates.member_op_loc.get(pattern).copied()).flatten()
-            })
-            .unwrap_or_else(|| self.ast.exprs.get(pattern).loc());
-        self.finish_spec_oper_attempts(before, head, attempts, extra, Some(w));
+        self.finish_spec_oper_attempts(&slot_ranges[..n_slots], attempts, extra, Some(w));
         if all_dependent { self.finish_still_dependent_carry(w, carry_mark) } else { false }
     }
 
@@ -1003,20 +1029,21 @@ impl Sema<'_, '_> {
         } else {
             self.written_row_keys(w0, node)
         };
-        let before = self.ast.written_refs.spec_len_raw();
+        let mut slot_ranges = [(0usize, 0usize, Loc::INVALID); 2];
+        let mut n_slots = 0usize;
         for (slot, w) in (0u8..).zip(ws) {
             if let Some(w) = w {
+                let slot_before = self.ast.written_refs.spec_len_raw();
                 self.push_written_oper_rows(w, slot, keys, pattern, r, &picks);
+                let slot_after = self.ast.written_refs.spec_len_raw();
+                let head = self.oper_pattern_head(pattern, slot).unwrap_or(Loc::INVALID);
+                slot_ranges[n_slots] = (slot_before, slot_after, head);
+                n_slots += 1;
             }
         }
         let attempts = self.take_expr_attempts(r);
         let extra = self.written_oper_peel(r);
-        let head = self
-            .ast
-            .written_refs
-            .pattern_head(PatternNode::Oper(pattern, 0))
-            .unwrap_or_else(|| self.ast.exprs.get(pattern).loc());
-        self.finish_spec_oper_attempts(before, head, attempts, extra, Some(w0));
+        self.finish_spec_oper_attempts(&slot_ranges[..n_slots], attempts, extra, Some(w0));
         if all_dependent { self.finish_still_dependent_carry(w0, carry_mark) } else { false }
     }
 
@@ -1207,6 +1234,9 @@ impl Sema<'_, '_> {
                 OperSel::Dependent => {
                     let new = PatternNode::Oper(rebuilt, slot);
                     self.ast.written_refs.note_pattern_node(new, w);
+                    if let Some(head) = self.oper_pattern_head(pattern, slot) {
+                        self.ast.written_refs.note_pattern_head(new, head);
+                    }
                     self.note_keyed_still_dependent(w, keys.key, node, new);
                     credited = true;
                 }

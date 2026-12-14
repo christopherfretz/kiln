@@ -128,6 +128,9 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fkiln-dump-cfg` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR; WP-1745); `-E` has no CFG: the control-flow graph of every function body sema analyzes (spec/sema.md §7.5.1), in clang's `DumpCFG` layout, to the output (after the diagnostics, before an AST dump) |
 | `-fkiln-dump-used-but-undefined` | with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR): prints the final translation unit's used-but-undefined inventory (WP-4517). A PCH producer with it takes two passes. |
 | `-fkiln-dump-written-refs` | with `-fsyntax-only` (to the output, after a CFG dump) or codegen (to standard output, before the IR): records the written-reference table (spec/ast.md §18; off otherwise) and prints one line per entry in the §18.6 layout; a PCH producer with it takes two passes; sets `-fkiln-written-refs`; checks every entry's range first (an error per fault, spec/ast.md §18.2.1; `KILN_VERIFY_WRITTEN_REFS=1` does the same without the dump) |
+| `-fkiln-dump-selection-coverage` | kiln: implies `-fkiln-written-refs` and `-fkiln-written-ref-keys`. With `-fsyntax-only` it prints to the output, and with codegen to standard output before the IR. It prints the selection coverage of every dependent entry of the written-reference table and the census (spec/ast.md §18.19). A PCH producer with it takes two passes, and a module build does not print it |
+| `-fkiln-dump-written-ref-spellings` | `-fkiln-dump-written-refs` with `-fkiln-written-ref-keys`, and after each substitution key's root lines one line per converted argument and `decltype` type with its spelling: written, formed, or canonical-only with a reason, marked `order-dependent` when another run of the key spelled it differently (spec/ast.md §18.14.13); a PCH producer or module build does not print it |
+| `-fkiln-dump-deduction-inputs` | implies `-fkiln-written-refs` and `-fkiln-written-ref-keys`; with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR), prints one sorted line per live function-template deduction-input provenance record (`deduction-input  place=... template=... complete=... params=[...]`, spec/ast.md §18.14.12); does not alter `-fkiln-dump-written-refs`; outside PCH identity; a PCH producer with it takes two passes and an implicit module build clears it |
 | `-fkiln-written-refs` | records the written-reference table (spec/ast.md §18) without printing it, for a tooling client of the library API and for PCH and module-file producers: a snapshot or declaration image made with it carries the table to consumers that record (spec/ast.md §18.10); part of neither identity |
 | `-fkiln-written-ref-keys` | records the written-reference table's substitution keys too (spec/ast.md §18.14) and sets `-fkiln-written-refs`; a snapshot or declaration image made with it carries the keys to consumers that record them, and one made without lists the gap (§18.14.5); outside the PCH identity, part of an implicit module's cache key |
 | `-fkiln-written-ref-marks` | records the written-reference table's lookup-time marks, block-directive bits and directive index too (spec/ast.md §18.17, WP-3918) and sets `-fkiln-written-refs`; the dump prints them; a snapshot made with it carries the marks (one made without gives its rows `mark=none`), a module image carries none (its rows are `mark=imported`); outside the PCH identity and an implicit module's cache key |
@@ -135,6 +138,8 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fkiln-dump-decl-extents` | implies `-fkiln-decl-extents`; with `-fsyntax-only` (to the output) or codegen (to standard output, before the IR): prints one line per declaration with a row in the §19.7 layout; a PCH producer with it takes two passes |
 | `-fkiln-fn-names` | kiln: records the function-name span table (spec/ast.md §24; off otherwise) without printing it, for a tooling client of the library API; part of neither identity; a snapshot does not carry the table (a consumer that records marks the prefix unrecorded) and a module built in process for an importer records nothing. `KILN_FN_NAMES_VERIFY=1` in the environment implies it and self-checks every record (an error on a failure, spec/ast.md §24.7) |
 | `-fkiln-dump-fn-names` | kiln: implies `-fkiln-fn-names`; with `-fsyntax-only` (to the output, after a declaration-extent dump) or codegen (to standard output, before the IR): prints one record per (string, function) in the spec/ast.md §24.6 layout; a PCH producer with it takes two passes |
+| `-fkiln-odr-uses` | kiln: records the per-entity odr-use records behind `Ast::odr_use` (spec/ast.md §29.6; off otherwise) without printing them, for a tooling client of the library API. It is part of neither identity as an option. Whether the producer recorded is the PCH identity component "odr-use records": a snapshot carries the records, a consumer that records refuses a snapshot without them (`-Wpch-snapshot-unused`, "odr-use records differ") and processes the header again, and one that does not record accepts either (spec/ast.md §29.6.11). A module built in process for an importer records nothing |
+| `-fkiln-dump-odr-uses` | kiln: implies `-fkiln-odr-uses`. With `-fsyntax-only` it prints to the output, and with codegen to standard output before the IR. It prints one line per function and variable of the main file in the spec/ast.md §29.6.8 layout. It also runs the checks of `KILN_VERIFY_ODR_USES`. A PCH producer with it takes two passes |
 | `-fkiln-static-init-facts` | kiln: records, at the end of the unit, each static or thread variable's static-initialization fact (constant, early static, dynamic, or not evaluated and why; trivial, constant or registered destruction) and makes code generation read it (spec/ast.md §25; off otherwise, and off changes nothing); `FrontEndOptions::static_init_facts` is the library form; the AST dump shows the fact; part of neither identity (a prefix records none, a module image carries none). `KILN_STATIC_INIT_FACTS=1` in the environment turns it on for a compile to code (spec/ast.md §25.6) |
 | `-fkiln-dump-expr-extents` | kiln: with `-fsyntax-only` (to the output, after a declaration-extent dump): prints the written extent of every expression of the written bodies and initializers, one line per node in the spec/ast.md §21.4 layout (the input of `cargo xtask extents`, spec/harness.md "Expression extents"); records nothing, part of neither identity; a PCH producer with it takes two passes |
 | `-fkiln-dump-friend-forms` | kiln: with `-fsyntax-only` (to the output, after the expression-extent dump): prints every friend's written form, one line per `FriendForm` row in declaration order in the spec/ast.md §23.6 layout; not part of the written-reference dump; records nothing (the rows are always kept), part of neither identity; a PCH producer with it takes two passes |
@@ -174,6 +179,7 @@ linker prints its version; Meson's linker probe, WP-920), and `-c
 | `-fkiln-crash-for-testing=<phase>` | hidden (kiln's tests): panic on purpose in `<phase>`; see "Internal compiler errors" (WP-911) |
 | `-fkiln-host-call-test-handler` | hidden (kiln's tests only, not a supported interface): register the test host-call handler, which makes `__builtin_kiln_host_call` visible (spec/host-calls.md §7). An error with a precompiled header or module interface output (WP-1990) |
 | `-fkiln-bmi-kind=<1\|2>` | hidden (kiln's tests and measurements): the kind of module file `--precompile` / `-fmodule-output` writes. `1`: the source capsule only; `2` (the default): the capsule plus the carried constant results when at least one is carried, else kind 1. `-v` names the kind written and why (spec/modules.md §11.11). Any other value is `invalid value`; the last one wins (WP-985) |
+| `-fkiln-discard-marks=on\|off`, `-fkiln-discard-trials-log=<path>`, `-fkiln-discard-trials-skip=<path>` | hidden (kiln's tests and measurements): the discarded-only marks of the substitution keys (spec/ast.md §18.14.14, on by default with `-fkiln-written-ref-keys`); `off` turns them off; `-log` writes the identity of every overload trial, `D|` discarded or `V|` viable, and `-skip` reads such a log and skips every trial that was discarded and never viable, the two passes of the check. Outside the PCH identity; the last one wins (WP-5127) |
 | `-fkiln-bmi-image`, `-fno-kiln-bmi-image` | hidden, **off by default** (kiln's tests and measurements): at `--precompile` / `-fmodule-output`, also write the declaration image section when the unit qualifies (the file is then kind 2 even with no constant result carried; `-v` adds ", with a declaration image of N declarations" or "(no declaration image: <reason>)"); at an import, build a module whose file has an image from the image instead of replaying its capsule. Either side alone is harmless: no section is written, or a present one is ignored. Not part of the flags fingerprint. The last one wins (spec/modules.md §11.11 "Part 2a", WP-1048) |
 | `-fkiln-bmi-image-census` | hidden (kiln's measurements): with `--precompile` / `-fmodule-output`, also print on stderr how much of the unit the declaration image carries: per fallback reason, how many top-level declarations it refuses first and the first example, and the attributes of those refused for their attributes; the module file is unchanged. `=all` also lists every refused declaration with its reason (WP-1320). See spec/modules.md §11.11 "Fallback census" (WP-1070) |
 
@@ -2120,10 +2126,20 @@ sequence; the evaluation session (spec/eval-session.md §2) uses it too.
   is removed. `-v` says which (`using '<pcm>' for 'std'`, `no entry in '<dir>' for
   'std'; building it from its source`).
 - Every engine's sink renders to `options.stderr` (text or JSON, as
-  `make_engine`) when set and keeps the first error or fatal error; the
-  report's totals are the engines' own, every diagnostic of every engine
-  counted (the in-process module build's included), `driver_errors` the
-  part reported before the job.
+  `make_engine`) when set, records every emitted diagnostic (errors,
+  warnings, and remarks, each with its attached and macro-expansion notes)
+  as a `kiln_diag::DiagRecord` in `FrontEndReport::diagnostics` in
+  emission order, and keeps the first error or fatal error in
+  `FrontEndReport::first_error`; the report's totals are the engines'
+  own, every diagnostic of every engine counted (the in-process module
+  build's included), `driver_errors` the part reported before the job.
+  `FirstError::at` (presumed `Position`) and rendered text output remain
+  byte-identical; `FirstError::physical` and every `DiagRecord::physical`
+  (including attached notes and macro-expansion notes) carry the typed
+  `Physical` location (`PhysicalLoc`, `MacroChain`, `Physical::Known`,
+  `Physical::Builtin`, `Physical::NoLocation`, `Physical::Ambiguous`;
+  re-exported from `kiln_driver::front_end`, spec/diag.md §10.5,
+  WP-5218). Tests: `crates/kiln_driver/tests/physical_diag_locs.rs`.
 - `consulted`: every `#embed` read (even when the preprocessor also
   entered the file, WP-3692) and every `__has_include` / `__has_embed`
   hit of a file the preprocessor did not enter (header search's events),
@@ -2251,6 +2267,7 @@ driver's environment (`Args::env`: the process's for the executable,
 | variable | read by | verdict |
 |---|---|---|
 | `KILN_WREF_RAW` | the written-reference dump (`WrittenRefs::set_raw_dump`, set by the job before the closure runs) | routed: changes the dump a closure renders (`#<raw location> ` before each line); `front_end.rs` test `developer_switches_follow_the_environment` |
+| `KILN_VERIFY_ODR_USES` | the odr-use check (`env::verify_odr_uses`, read through `Args::verify_odr_uses`) | routed: `1` turns the odr-use records on (as `-fkiln-odr-uses`, also for a PCH producer) and checks them at the end of the unit against its definitions (V1) and, in a compile to code, against the module (V2); each fault is the error `drv_verify_odr_uses` (spec/ast.md §29.6.10, WP-5141). A module built in process for an importer is not checked |
 | `KILN_VERIFY_WRITTEN_REFS` | the written-reference range check (`env::verify_written_refs`, read where the parser's options are made) | routed: `1` turns the table on and makes every entry whose range breaks the range contract an error at the end of the unit (spec/ast.md §18.2.1, WP-3866); it turns the table on for a PCH producer too, so `tests/conformance/written_refs/pch-off.cpp`, whose premise is a producer without the table, fails under it (expected: no other test changes) |
 | `KILN_FN_NAMES_VERIFY` | the function-name span table's self-check (`env::fn_names_verify`, read where the parser's options are made) | routed: `1` turns the table on and makes a failed self-check an error (spec/ast.md §24.7) |
 | `KILN_STATIC_INIT_FACTS` | the static-initialization facts' self-check (`env::static_init_facts`, read where code generation's parser options are made) | routed: `1` turns `-fkiln-static-init-facts` on for a compile to code; the IR must not change (spec/ast.md §25.6) |
@@ -2588,6 +2605,18 @@ lookup on the edited program `P'`:
   `crates/kiln_driver/tests/exact_path_oracle.rs`,
   `crates/kiln_driver/tests/exact_path_wrap_diff.rs`,
   `crates/kiln_driver/tests/exact_path_matrix.rs`.
+
+### Declaration identities for partial namespace moves (WP-5220)
+
+The driver reexports `DeclIdentityMove` and `DeclIdentityMoveError` for
+clients that compare two parses across a partial namespace move
+(spec/ast.md §18.12.9). Prepare the move against the original parse using
+its declaration IDs. Read its definition-time candidates with
+`definition_candidates_after_move`, or encode an individual target or
+introducer with the plan. Compare the opaque keys to keys from the
+revised parse using the same compiler, language and target configuration.
+A preparation error reports a conflicting or ambiguous destination or
+missing placement evidence.
 
 ### Working directory (WP-2121)
 

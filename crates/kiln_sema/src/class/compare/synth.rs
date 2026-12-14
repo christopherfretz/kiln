@@ -99,11 +99,12 @@ impl Sema<'_, '_> {
         match body {
             Some(b) => {
                 let _ = self.builder().set_body(d, b);
-                self.mark_used(d);
+                self.mark_used_as(d, Some(use_loc), kiln_ast::odr_uses::OdrUseKind::DefinitionOnly);
             }
             None => self.invalidate(d),
         }
         self.pop_synth(saved);
+        self.check_escalated_used_before_defined(d);
         self.resolve_exception_spec(d, use_loc);
     }
 
@@ -133,11 +134,22 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        let loc = if dl.is_valid() {
-            dl.with_offset(DEFAULT_KW_END)
-        } else {
-            self.ast.decls.get(d).loc()
-        };
+        // clang `DefineDefaultedComparison` locates the synthesized body at
+        // `FD->getEndLoc()`: the last character of `default` for an in-class
+        // defaulted comparison, and the declarator end before `= default`
+        // for an out-of-line one (recorded by `record_fn_end`).
+        let ends = &self.ast.decls.cold.declarator_end;
+        let loc = ends
+            .get(d)
+            .or_else(|| self.ast.instantiated_from(d).and_then(|p| ends.get(p)))
+            .copied()
+            .unwrap_or_else(|| {
+                if dl.is_valid() {
+                    dl.with_offset(DEFAULT_KW_END)
+                } else {
+                    self.ast.decls.get(d).loc()
+                }
+            });
         Some((d, k, loc))
     }
 
@@ -157,7 +169,11 @@ impl Sema<'_, '_> {
         let expr_mark = self.ast.exprs.len();
         let collecting = self.push_attempt_collector();
         let out = body(self);
-        let mut attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let mut attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if self.ast.written_refs.subst_keys_on() {
             self.drain_expr_attempts_since(expr_mark, &mut attempts);
             self.attach_cmp_attempts(f, index, attempts);

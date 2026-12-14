@@ -1,5 +1,5 @@
 constraint-implicit-subobject.h:2:45-2:46  type  'T' -> T@constraint-implicit-subobject.h:2:16 in=HasBar@constraint-implicit-subobject.h:2:27
-constraint-implicit-subobject.h:2:52-2:55  expr  'bar' -> (dependent) in=HasBar@constraint-implicit-subobject.h:2:27 def=0+adl
+constraint-implicit-subobject.h:2:52-2:55  expr  'bar' -> (dependent) in=HasBar@constraint-implicit-subobject.h:2:27 held def=0+adl
 constraint-implicit-subobject.h:2:52-2:55  expr  'bar' -> (unresolved) key=sat:HasBar@constraint-implicit-subobject.h:2:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=none unsatisfied
 constraint-implicit-subobject.h:2:56-2:57  expr  't' -> t@constraint-implicit-subobject.h:2:47 in=HasBar@constraint-implicit-subobject.h:2:27
 constraint-implicit-subobject.h:4:50-4:51  type  'T' -> T@constraint-implicit-subobject.h:4:16 in=Inner::b@constraint-implicit-subobject.h:4:39
@@ -52,22 +52,22 @@ constraint-implicit-subobject.h:13:45-13:46  member  'b' -> Inner<N::X>::b@const
 constraint-implicit-subobject.h:13:45-13:46  member  'b' -> Inner<N::X>::b@constraint-implicit-subobject.h:4:39 key=sat:j@constraint-implicit-subobject.h:13:52<N::X> unsatisfied
 constraint-implicit-subobject.h:13:54-13:55  type  'T' -> T@constraint-implicit-subobject.h:13:16 in=(anonymous)@constraint-implicit-subobject.h:13:55
 constraint-implicit-subobject.h:23:40-23:41  type  'T' -> T@constraint-implicit-subobject.h:23:16 in=F@constraint-implicit-subobject.h:23:27
-constraint-implicit-subobject.h:23:47-23:48  expr  'f' -> (dependent) in=F@constraint-implicit-subobject.h:23:27 def=1+adl
+constraint-implicit-subobject.h:23:47-23:48  expr  'f' -> (dependent) in=F@constraint-implicit-subobject.h:23:27 held def=1+adl
 constraint-implicit-subobject.h:23:47-23:48  expr  'f' def=f@constraint-implicit-subobject.h:10:52
 constraint-implicit-subobject.h:23:47-23:48  expr  'f' -> (unresolved) key=sat:F@constraint-implicit-subobject.h:23:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->f@constraint-implicit-subobject.h:10:52) unsatisfied
 constraint-implicit-subobject.h:23:49-23:50  expr  't' -> t@constraint-implicit-subobject.h:23:42 in=F@constraint-implicit-subobject.h:23:27
 constraint-implicit-subobject.h:24:40-24:41  type  'T' -> T@constraint-implicit-subobject.h:24:16 in=G@constraint-implicit-subobject.h:24:27
-constraint-implicit-subobject.h:24:47-24:48  expr  'g' -> (dependent) in=G@constraint-implicit-subobject.h:24:27 def=1+adl
+constraint-implicit-subobject.h:24:47-24:48  expr  'g' -> (dependent) in=G@constraint-implicit-subobject.h:24:27 held def=1+adl
 constraint-implicit-subobject.h:24:47-24:48  expr  'g' def=g@constraint-implicit-subobject.h:11:52
 constraint-implicit-subobject.h:24:47-24:48  expr  'g' -> (unresolved) key=sat:G@constraint-implicit-subobject.h:24:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->g@constraint-implicit-subobject.h:11:52) unsatisfied
 constraint-implicit-subobject.h:24:49-24:50  expr  't' -> t@constraint-implicit-subobject.h:24:42 in=G@constraint-implicit-subobject.h:24:27
 constraint-implicit-subobject.h:25:40-25:41  type  'T' -> T@constraint-implicit-subobject.h:25:16 in=H@constraint-implicit-subobject.h:25:27
-constraint-implicit-subobject.h:25:47-25:48  expr  'h' -> (dependent) in=H@constraint-implicit-subobject.h:25:27 def=1+adl
+constraint-implicit-subobject.h:25:47-25:48  expr  'h' -> (dependent) in=H@constraint-implicit-subobject.h:25:27 held def=1+adl
 constraint-implicit-subobject.h:25:47-25:48  expr  'h' def=h@constraint-implicit-subobject.h:12:53
 constraint-implicit-subobject.h:25:47-25:48  expr  'h' -> (unresolved) key=sat:H@constraint-implicit-subobject.h:25:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->h@constraint-implicit-subobject.h:12:53) unsatisfied
 constraint-implicit-subobject.h:25:49-25:50  expr  't' -> t@constraint-implicit-subobject.h:25:42 in=H@constraint-implicit-subobject.h:25:27
 constraint-implicit-subobject.h:26:40-26:41  type  'T' -> T@constraint-implicit-subobject.h:26:16 in=J@constraint-implicit-subobject.h:26:27
-constraint-implicit-subobject.h:26:47-26:48  expr  'j' -> (dependent) in=J@constraint-implicit-subobject.h:26:27 def=1+adl
+constraint-implicit-subobject.h:26:47-26:48  expr  'j' -> (dependent) in=J@constraint-implicit-subobject.h:26:27 held def=1+adl
 constraint-implicit-subobject.h:26:47-26:48  expr  'j' def=j@constraint-implicit-subobject.h:13:52
 constraint-implicit-subobject.h:26:47-26:48  expr  'j' -> (unresolved) key=sat:J@constraint-implicit-subobject.h:26:27<N::X> adl-ns=N@constraint-implicit-subobject.h:1:11 adl-cls=N::X@constraint-implicit-subobject.h:1:22 adl-bring=N@constraint-implicit-subobject.h:1:11<-N::X@constraint-implicit-subobject.h:1:22 routes=ord(::->j@constraint-implicit-subobject.h:13:52) unsatisfied
 constraint-implicit-subobject.h:26:49-26:50  expr  't' -> t@constraint-implicit-subobject.h:26:42 in=J@constraint-implicit-subobject.h:26:27
@@ -134,18 +134,21 @@ keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> rows=2 unaccounted=1
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> place=subst:sat:F@constraint-implicit-subobject.h:23:27<N::X>
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> made=spec:constraint-implicit-subobject.h:10:43-constraint-implicit-subobject.h:10:44 member 'i' -> Explicit<N::X>::i@constraint-implicit-subobject.h:5:46 spec=f@constraint-implicit-subobject.h:10:52
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> made=spec:constraint-implicit-subobject.h:10:45-constraint-implicit-subobject.h:10:46 member 'b' -> Inner<N::X>::b@constraint-implicit-subobject.h:4:39 spec=f@constraint-implicit-subobject.h:10:52
+keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> discarded-only=candidate:f(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Explicit<type-parameter-0-0>().i.b))@constraint-implicit-subobject.h:10:52 for=subst:sat:F@constraint-implicit-subobject.h:23:27<N::X>@constraint-implicit-subobject.h:23:47
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> root[0]=Explicit<X>().i.b
 keys  key=sat:f@constraint-implicit-subobject.h:10:52<N::X> unaccounted-misses=1
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> place=subst:sat:G@constraint-implicit-subobject.h:24:27<N::X>
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> made=spec:constraint-implicit-subobject.h:11:43-constraint-implicit-subobject.h:11:44 member 'i' -> Implicit<N::X>::i@constraint-implicit-subobject.h:6:46 spec=g@constraint-implicit-subobject.h:11:52
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> made=spec:constraint-implicit-subobject.h:11:45-constraint-implicit-subobject.h:11:46 member 'b' -> Inner<N::X>::b@constraint-implicit-subobject.h:4:39 spec=g@constraint-implicit-subobject.h:11:52
+keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> discarded-only=candidate:g(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Implicit<type-parameter-0-0>().i.b))@constraint-implicit-subobject.h:11:52 for=subst:sat:G@constraint-implicit-subobject.h:24:27<N::X>@constraint-implicit-subobject.h:24:47
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> root[0]=Implicit<X>().i.b
 keys  key=sat:g@constraint-implicit-subobject.h:11:52<N::X> unaccounted-misses=1
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> rows=2 unaccounted=1 unsatisfied cert=0
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> place=subst:sat:H@constraint-implicit-subobject.h:25:27<N::X>
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> made=spec:constraint-implicit-subobject.h:12:44-constraint-implicit-subobject.h:12:45 member 'i' -> Defaulted<N::X>::i@constraint-implicit-subobject.h:7:47 spec=h@constraint-implicit-subobject.h:12:53
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> made=spec:constraint-implicit-subobject.h:12:46-constraint-implicit-subobject.h:12:47 member 'b' -> Inner<N::X>::b@constraint-implicit-subobject.h:4:39 spec=h@constraint-implicit-subobject.h:12:53
+keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> discarded-only=candidate:h(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Defaulted<type-parameter-0-0>().i.b))@constraint-implicit-subobject.h:12:53 for=subst:sat:H@constraint-implicit-subobject.h:25:27<N::X>@constraint-implicit-subobject.h:25:47
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> root[0]=Defaulted<X>().i.b
 keys  key=sat:h@constraint-implicit-subobject.h:12:53<N::X> unaccounted-misses=1
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> rows=3 unaccounted=1 unsatisfied cert=0
@@ -153,5 +156,6 @@ keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> place=subst:sat:J@co
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> made=spec:constraint-implicit-subobject.h:13:41-constraint-implicit-subobject.h:13:42 member 'i' -> Nested<N::X>::i@constraint-implicit-subobject.h:8:47 spec=j@constraint-implicit-subobject.h:13:52
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> made=spec:constraint-implicit-subobject.h:13:43-constraint-implicit-subobject.h:13:44 member 'i' -> Implicit<N::X>::i@constraint-implicit-subobject.h:6:46 spec=j@constraint-implicit-subobject.h:13:52
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> made=spec:constraint-implicit-subobject.h:13:45-constraint-implicit-subobject.h:13:46 member 'b' -> Inner<N::X>::b@constraint-implicit-subobject.h:4:39 spec=j@constraint-implicit-subobject.h:13:52
+keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> discarded-only=candidate:j(type-parameter-0-0) -> int template<type-parameter-0-0> head requires((Nested<type-parameter-0-0>().i.i.b))@constraint-implicit-subobject.h:13:52 for=subst:sat:J@constraint-implicit-subobject.h:26:27<N::X>@constraint-implicit-subobject.h:26:47
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> root[0]=Nested<X>().i.i.b
 keys  key=sat:j@constraint-implicit-subobject.h:13:52<N::X> unaccounted-misses=1

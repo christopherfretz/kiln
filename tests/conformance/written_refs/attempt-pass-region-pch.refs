@@ -15,7 +15,7 @@ attempt_pass_region_pch.h:9:22-9:24  nns  't1' -> t1@attempt_pass_region_pch.h:6
 attempt_pass_region_pch.h:9:26-9:27  type  'K' -> t1::K@attempt_pass_region_pch.h:6:23 q=attempt_pass_region_pch.h:9:22 in=qt@attempt_pass_region_pch.h:9:6 routes=qual(t1@attempt_pass_region_pch.h:6:11->t1::K@attempt_pass_region_pch.h:6:23)
 attempt_pass_region_pch.h:9:19-9:21  expr  'ft' -> ft<t1::K>@attempt_pass_region_pch.h:8:24 found=ft@attempt_pass_region_pch.h:8:24 in=qt@attempt_pass_region_pch.h:9:6 routes=ord(::->ft@attempt_pass_region_pch.h:8:24)
 attempt_pass_region_pch.h:10:35-10:36  type  'K' -> r1::K@attempt_pass_region_pch.h:10:23 in=(anonymous)@attempt_pass_region_pch.h:10:36
-attempt_pass_region_pch.h:11:36-11:37  expr  'g' -> (dependent) in=(anonymous)@attempt_pass_region_pch.h:11:48 def=0+adl
+attempt_pass_region_pch.h:11:36-11:37  expr  'g' -> (dependent) in=(anonymous)@attempt_pass_region_pch.h:11:48 held def=0+adl
 attempt_pass_region_pch.h:11:36-11:37  expr  'g' -> r1::g@attempt_pass_region_pch.h:10:33 spec=fr<r1::K>@attempt_pass_region_pch.h:11:24 how=adl adl-ns=r1@attempt_pass_region_pch.h:10:11 adl-cls=r1::K@attempt_pass_region_pch.h:10:23 adl-bring=r1@attempt_pass_region_pch.h:10:11<-r1::K@attempt_pass_region_pch.h:10:23 routes=adl-ns(r1@attempt_pass_region_pch.h:10:11->r1::g@attempt_pass_region_pch.h:10:33)
 attempt_pass_region_pch.h:11:36-11:37  expr  'g' -> (unresolved) key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 how=adl adl-ns=r1@attempt_pass_region_pch.h:10:11 adl-cls=r1::K@attempt_pass_region_pch.h:10:23 adl-bring=r1@attempt_pass_region_pch.h:10:11<-r1::K@attempt_pass_region_pch.h:10:23 routes=adl-ns(r1@attempt_pass_region_pch.h:10:11->r1::g@attempt_pass_region_pch.h:10:33),adl-ns(r1@attempt_pass_region_pch.h:10:11->r1::g@17:20) failed
 attempt_pass_region_pch.h:11:38-11:39  type  'T' -> T@attempt_pass_region_pch.h:11:17 in=(anonymous)@attempt_pass_region_pch.h:11:48
@@ -41,6 +41,7 @@ keys  key=deduce:f3(typename type-parameter-0-0::type *) -> int template<type-pa
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 rows=1 unaccounted=1 diverged failed cert=0
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 fail=sema_ovl_ambiguous_call at=attempt_pass_region_pch.h:11:36
 keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 place=written:expr@18:11
+keys  key=deduce:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0><r1::K>#deduce/e1 discarded-only=candidate:fr(decltype(g(type-parameter-0-0(), 0)) *) -> int template<type-parameter-0-0>@attempt_pass_region_pch.h:11:24 for=written:expr@18:11@18:11
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 rows=1 unaccounted=0 failed cert=1
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 fail=sema_incomplete_nested_name_spec at=attempt_pass_region_pch.h:7:48
 keys  key=deduce:ft(int) -> typename type-parameter-0-0::type template<type-parameter-0-0><t1::K>#deduce/e1 place=written:expr@attempt_pass_region_pch.h:9:13

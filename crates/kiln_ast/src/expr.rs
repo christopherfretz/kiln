@@ -3643,6 +3643,16 @@ impl ExprArena {
         self.nodes[e.index() as usize].deps |= ExprDeps::VALUE_INST;
     }
 
+    /// Clears `e`'s value-dependence: the built-in `&` of a reference
+    /// template argument's referent that conversion evaluates, which is
+    /// value-dependent only because the referent is a templated static
+    /// ([temp.dep.constexpr]/5) and was not deferred (spec/sema-templates.md
+    /// §3.2). Call it before any parent of `e` is built.
+    pub fn clear_value_dependent(&mut self, e: ExprId) {
+        let n = &mut self.nodes[e.index() as usize];
+        n.deps = n.deps.without(ExprDeps::VALUE);
+    }
+
     /// Clears `e`'s unexpanded-pack bit: a copy of a pattern whose packs
     /// are bound to one element of the enclosing expansion (a deferred
     /// requires-expression). Call it before any parent of `e` is built.
@@ -3795,9 +3805,19 @@ impl ExprArena {
         match n.kind {
             ExprKind::ParenExpr => Some(Loc::from_raw(n.b)),
             ExprKind::InitListExpr => Some(self.init_lists[n.b as usize].rbrace),
+            // The stored `)` precedes the operand.
+            ExprKind::CStyleCastExpr => None,
             _ => self.cold.end_loc.get(e).copied(),
         }
     }
+
+    /// Each C-style cast and the stored `)` closing its type-id.
+    pub fn c_style_cast_type_closes(&self) -> impl Iterator<Item = (ExprId, Loc)> + '_ {
+        self.cold.end_loc.iter().filter_map(|(e, &at)| {
+            (self.get(e).kind() == ExprKind::CStyleCastExpr).then_some((e, at))
+        })
+    }
+
     /// Whether `e`, a `return` operand, is erroneous in itself (clang
     /// 22 drops such a `return`, `ActOnReturnStmt` getting `ExprError`),
     /// as opposed to a valid operand whose conversion to the return type

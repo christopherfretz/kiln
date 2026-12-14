@@ -18,7 +18,7 @@ use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
     DefEnd, DefIx, IX_MASK, ImageUnit, IncKind, IncOutcome, NONE, PpRecord, Provenance,
-    RecordFlags, RestoredWhy, SkippedIncResolution, SkippedMacroKind, ptr,
+    RecordFlags, RestoredWhy, SkippedIncOperandKind, SkippedIncResolution, SkippedMacroKind, ptr,
 };
 use crate::Preprocessor;
 use crate::macros::MacroDef;
@@ -192,8 +192,22 @@ record_methods! {
                 SkippedIncResolution::Found(f) => file(f),
                 SkippedIncResolution::NotFound | SkippedIncResolution::Unresolved => true,
             };
-            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) || !res_ok {
+            let guard_ok = !s.guarded_by_has_include
+                || (s.operand_kind == SkippedIncOperandKind::HeaderName
+                    && matches!(s.kind, IncKind::Include | IncKind::IncludeNext));
+            if !kind_ok || !opt(s.cond, nc) || !opt(s.parent, ni) || !res_ok || !guard_ok {
                 return Err("a skipped inclusion row out of range");
+            }
+        }
+        Ok(())
+    }
+
+    fn check_conds(&self) -> Result<(), &'static str> {
+        let nc = self.conds.len();
+        let masked = |v: u32| v & IX_MASK == IX_MASK || ((v & IX_MASK) as usize) < nc;
+        for c in &self.conds {
+            if !masked(c.opener) || !masked(c.next) {
+                return Err("a conditional's links out of range");
             }
         }
         Ok(())
@@ -291,11 +305,7 @@ record_methods! {
                 return Err("a skipped macro row out of range");
             }
         }
-        for c in &self.conds {
-            if !masked(c.opener, nc) || !masked(c.next, nc) {
-                return Err("a conditional's links out of range");
-            }
-        }
+        self.check_conds()?;
         self.check_inclusions(file)?;
         let res_sorted = self.resources.windows(2).all(|w| w[0].0 < w[1].0);
         if !res_sorted || !self.resources.iter().all(|r| below(r.0, ni)) {
@@ -305,7 +315,11 @@ record_methods! {
         if !bases_sorted || !self.inc_bases.iter().all(|&(_, i)| below(i, ni)) {
             return Err("the instance index is not sorted or out of range");
         }
-        let files = self.main_file.iter().chain(self.predef_tail.iter().map(|t| &t.0));
+        let files = self
+            .main_file
+            .iter()
+            .chain(self.prefix_main_files.iter())
+            .chain(self.predef_tail.iter().map(|t| &t.0));
         let image_files = self.images.iter().flat_map(|m| m.files.iter());
         if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
             return Err("a file id or symbol of the record is not allocated");
@@ -382,6 +396,7 @@ impl Preprocessor<'_, '_> {
         rec.fates.restored_from_snapshot();
         rec.rebuild_indexes();
         rec.restore_shadow(self.record.as_deref_mut().and_then(|r| r.shadow.take()));
+        rec.set_skipped_include_lookup(self.resolver.skipped_include_lookup());
         self.record = Some(Box::new(rec));
         Ok(RecordCarry::Restored)
     }

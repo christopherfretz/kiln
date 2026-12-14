@@ -798,9 +798,9 @@ impl Sema<'_, '_> {
             let delayed_typos = self.delayed_typos.len();
             let numbering = self.lambda_mangle.begin_probe();
             self.key_scope_suspend();
-            let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
-            let refs_on = self.ast.written_refs.is_on();
-            self.ast.written_refs.set_on(false);
+            // A quiet window (spec/ast.md §18.19): a probe of what clang's
+            // lookup would select.
+            let quiet = self.ast.written_refs.enter_quiet();
             self.lmarks.suspend(true);
 
             let brs = [None, None];
@@ -826,8 +826,7 @@ impl Sema<'_, '_> {
             self.end_set(set);
 
             self.lmarks.suspend(false);
-            self.ast.written_refs.set_on(refs_on);
-            self.ast.written_refs.set_pattern_nodes(pattern_nodes);
+            self.ast.written_refs.leave_quiet(quiet);
             self.key_scope_resume();
             self.lambda_mangle.end_probe(numbering, true);
             self.delayed_typos.truncate(delayed_typos);
@@ -1034,7 +1033,7 @@ impl Sema<'_, '_> {
         let mut attempts = self.take_expr_attempts(e);
         let x = self.written_oper_peel(e);
         let more = self.take_expr_attempts(x);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
         let n = *self.ast.exprs.get(x);
@@ -1208,7 +1207,7 @@ impl Sema<'_, '_> {
                 }
             }
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             if let Some(perf) = pushed_id
                 .map(|id| crate::performer::Performer::hook(id, loc))
                 .or_else(|| self.existing_token_less_performer(loc, role))
@@ -1216,7 +1215,7 @@ impl Sema<'_, '_> {
                 self.attach_selection_attempts(perf, attempts);
             } else {
                 self.retain_unlinked_for_enclosing_token_less(loc, role, &mut attempts);
-                if attempts.is_empty() {
+                if attempts.is_unused() {
                     self.recycle_attempt_vec(attempts);
                 } else {
                     self.propagate_selection_attempts(attempts);
@@ -1264,7 +1263,7 @@ impl Sema<'_, '_> {
         role: TokenLessRole,
         attempts: &mut crate::written_keys::AttemptBuf,
     ) {
-        self.retain_unlinked_for_enclosing_token_less_matching(loc, role, None, attempts);
+        self.retain_unlinked_for_enclosing_token_less_matching(loc, role, None, None, attempts);
     }
 
     /// Indexed twin of [`Self::retain_unlinked_for_enclosing_token_less`] for
@@ -1276,7 +1275,32 @@ impl Sema<'_, '_> {
         index: u32,
         attempts: &mut crate::written_keys::AttemptBuf,
     ) {
-        self.retain_unlinked_for_enclosing_token_less_matching(loc, role, Some(index), attempts);
+        self.retain_unlinked_for_enclosing_token_less_matching(
+            loc,
+            role,
+            Some(index),
+            None,
+            attempts,
+        );
+    }
+
+    /// Entity-matched twin of [`Self::retain_unlinked_for_enclosing_token_less`]
+    /// for roles whose rows distinguish selected entities at one `loc`.
+    pub(crate) fn retain_unlinked_for_enclosing_token_less_with_entity(
+        &self,
+        loc: Loc,
+        role: TokenLessRole,
+        entity: DeclId,
+        attempts: &mut crate::written_keys::AttemptBuf,
+    ) {
+        let canon = self.ast.first(entity);
+        self.retain_unlinked_for_enclosing_token_less_matching(
+            loc,
+            role,
+            None,
+            Some(canon),
+            attempts,
+        );
     }
 
     fn retain_unlinked_for_enclosing_token_less_matching(
@@ -1284,6 +1308,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         role: TokenLessRole,
         index: Option<u32>,
+        want_entity: Option<DeclId>,
         attempts: &mut crate::written_keys::AttemptBuf,
     ) {
         if attempts.is_empty() || !loc.is_valid() || !self.ast.written_refs.subst_keys_on() {
@@ -1296,7 +1321,11 @@ impl Sema<'_, '_> {
         let mut enclosing_places = Vec::new();
         for i in (0..len).rev() {
             let Some((id, tl)) = self.ast.written_refs.token_less_id_at(i) else { continue };
-            if tl.loc != loc || tl.role != role || index.is_some_and(|idx| tl.index != idx) {
+            if tl.loc != loc
+                || tl.role != role
+                || index.is_some_and(|idx| tl.index != idx)
+                || want_entity.is_some_and(|want| tl.entity != Some(want))
+            {
                 continue;
             }
             let is_enclosing = tl.spec.is_none()
@@ -1380,7 +1409,7 @@ impl Sema<'_, '_> {
                 let dn = DeclName::ident(self.intern(label));
                 let mut attempts = match call {
                     Some(e) => self.take_expr_attempts(e),
-                    None => Vec::new(),
+                    None => crate::written_keys::AttemptBuf::new(),
                 };
                 let peeled = call.map(|e| self.written_oper_peel(e));
                 if let Some(c) = peeled {
@@ -1859,6 +1888,162 @@ impl Sema<'_, '_> {
         )
     }
 
+    /// If `expr` (peeling `CXXBindTemporaryExpr` and `ConstantExpr`) is a
+    /// non-error `CXXConstructExpr` or `CXXTemporaryObjectExpr` whose target is
+    /// a `CXXConstructor`, returns `(ctor_expr, ctor)`.
+    pub(crate) fn selected_ctor_of_expr(&self, expr: ExprId) -> Option<(ExprId, DeclId)> {
+        if self.is_err_expr(expr) {
+            return None;
+        }
+        let mut cur = expr;
+        for _ in 0..8 {
+            match self.ast.exprs.get(cur).kind() {
+                ExprKind::CXXBindTemporaryExpr | ExprKind::ConstantExpr => {
+                    cur = self.ast.exprs.operand(cur);
+                }
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    if self.is_err_expr(cur) {
+                        return None;
+                    }
+                    let ctor = self.ast.exprs.constructor(cur);
+                    return (self.kind_of(ctor) == DeclKind::CXXConstructor).then_some((cur, ctor));
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// Emits (or reuses) a `SelectedCtor` row at `head` for `(ctor_expr, ctor)`
+    /// and attaches `attempts` to it. Returns `true` when all attempts were
+    /// handled; returns `false` (leaving `attempts` intact for fail-closed
+    /// fallback) if no row could be emitted or reused in the current home.
+    pub(crate) fn try_attach_selected_ctor_attempts(
+        &mut self,
+        ctor_expr: ExprId,
+        ctor: DeclId,
+        head: Loc,
+        attempts: &mut crate::written_keys::AttemptBuf,
+    ) -> bool {
+        use crate::performer::Performer;
+
+        debug_assert!(matches!(
+            self.ast.exprs.get(ctor_expr).kind(),
+            ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr
+        ));
+
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || !head.is_valid()
+            || self.in_key_or_exempt_home()
+            || !attempts.iter().any(|a| self.is_attempt_key(a.key()))
+        {
+            return false;
+        }
+        let (entity, found) = self.written_fn_found(ctor);
+        let canon_entity = self.ast.first(entity);
+        let emit = |s: &mut Self, override_spec: Option<DeclId>| {
+            s.push_token_less_row(
+                TokenLessCause::Expr(ctor_expr),
+                head,
+                TokenLessRole::SelectedCtor,
+                0,
+                Some(entity),
+                found,
+                RefLookup::Member,
+                None,
+                None,
+                0,
+                override_spec,
+            )
+            .map(|id| Performer::hook(id, head))
+        };
+        let tl_perf = emit(self, None).or_else(|| {
+            self.existing_token_less_performer_with_entity(
+                head,
+                TokenLessRole::SelectedCtor,
+                canon_entity,
+            )
+        });
+        if tl_perf.is_none() {
+            self.retain_unlinked_for_enclosing_token_less_with_entity(
+                head,
+                TokenLessRole::SelectedCtor,
+                canon_entity,
+                attempts,
+            );
+        }
+        if attempts.is_empty() {
+            return true;
+        }
+        let tl_perf = tl_perf.or_else(|| {
+            let spec = self.written_spec_key()?;
+            emit(self, Some(spec))
+        });
+        if let Some(perf) = tl_perf {
+            let taken = std::mem::take(attempts);
+            self.attach_selection_attempts_held(perf, taken);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Records an on-demand `SelectedCtor` token-less row for the constructor
+    /// selected by `sel` / `built` and links `attempts` to it when
+    /// `-fkiln-written-ref-keys` is enabled and no outer local attempt sink
+    /// (such as a `KeyScope`, `ConvertingCtor`, `ConditionalArm`, or on-demand
+    /// site collector) owns the attempts (spec/ast.md §18.14.12, §18.15.2,
+    /// WP-5013).
+    ///
+    /// Fails closed whenever no valid constructor was selected (`Missing`,
+    /// `Ambiguous`, `Deleted`, error expression, or non-constructor) or no
+    /// unrecorded declared performer head is open (e.g. unswept site or
+    /// implicit special-member synthesis): emits no row and propagates
+    /// `attempts` to the enclosing performer/sink.
+    ///
+    /// Peels `built` through [`Self::selected_ctor_of_expr`] (e.g. `ConstantExpr`
+    /// wrapping a `consteval` constructor call, `[expr.const]`) so the recorded
+    /// `TokenLessCause::Expr` always points at the underlying `CXXConstructExpr`
+    /// or `CXXTemporaryObjectExpr`.
+    pub(crate) fn finish_selected_ctor_attempts(
+        &mut self,
+        sel: crate::class::Selected,
+        built: Option<ExprId>,
+        mut attempts: crate::written_keys::AttemptBuf,
+    ) {
+        use crate::class::Selected;
+
+        if attempts.is_unused() {
+            self.recycle_attempt_vec(attempts);
+            return;
+        }
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || self.has_local_attempt_sink()
+        {
+            self.propagate_selection_attempts(attempts);
+            return;
+        }
+        let Selected::Found(_) = sel else {
+            self.propagate_selection_attempts(attempts);
+            return;
+        };
+        let Some((ctor_expr, ctor)) = built.and_then(|e| self.selected_ctor_of_expr(e)) else {
+            self.propagate_selection_attempts(attempts);
+            return;
+        };
+        let Some(head) = self.current_unrecorded_ctor_head() else {
+            self.propagate_selection_attempts(attempts);
+            return;
+        };
+        if self.try_attach_selected_ctor_attempts(ctor_expr, ctor, head, &mut attempts) {
+            self.recycle_attempt_vec(attempts);
+        } else {
+            self.propagate_selection_attempts(attempts);
+        }
+    }
+
     /// Records a `DeclInit` token-less row at `loc` (declarator-id, `[` of a
     /// structured binding, or `:` of a range-for/expansion head) when
     /// `-fkiln-written-ref-keys` is enabled.
@@ -2233,7 +2418,7 @@ impl Sema<'_, '_> {
         let peeled = self.written_oper_peel(call);
         if peeled != call {
             let more = self.take_expr_attempts(peeled);
-            if !more.is_empty() {
+            if !more.is_unused() {
                 self.merge_attempts(&mut attempts, more);
             }
         }
@@ -2254,7 +2439,7 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             let perf = id
                 .map(|tl| crate::performer::Performer::hook(tl, loc))
                 .or_else(|| self.existing_token_less_performer(loc, role));

@@ -163,7 +163,13 @@ impl Sema<'_, '_> {
         let args = self.image_spec_args(img, tys, ids, c);
         let sugared = self.ast.types.arg_list(&args);
         let canonical = self.ast.types.canonical_args(sugared);
-        let s = self.get_function_spec(tmpl, &ConvertedArgs { sugared, canonical }, h.loc).ok()?;
+        let s = self
+            .get_function_spec(
+                tmpl,
+                &ConvertedArgs { sugared, canonical, by_address: false },
+                h.loc,
+            )
+            .ok()?;
         let (k, info) = self.ast.spec_info(s).map(|(k, x)| (k, *x))?;
         self.ast.templates.update_spec(k, |x| {
             x.kind = SpecKind::ExplicitSpecialization;
@@ -221,7 +227,7 @@ impl Sema<'_, '_> {
             }
             let loc = main.get(img.decls[r as usize].loc);
             if bits & 1 != 0 {
-                self.mark_function_referenced(s, loc);
+                self.mark_function_referenced_as(s, loc, kiln_ast::odr_uses::OdrUseKind::Imported);
             } else {
                 self.ast.decls.set_flags(s, DeclFlags::REFERENCED);
             }

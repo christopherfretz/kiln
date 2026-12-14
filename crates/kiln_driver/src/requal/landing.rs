@@ -8,16 +8,17 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclKind, NamespaceData};
 use kiln_ast::decl_order::token_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
-use kiln_ast::written_refs::{QualLink, WrittenRefId};
+use kiln_ast::written_refs::{QualLink, RefRole, WrittenRefId};
 use kiln_lex::{Lexer, Punct, TokFlags, TokKind, Token};
+use kiln_parse::keywords::alternative_token;
 use kiln_pp::{
-    Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, NoWritten, Place, PpRecordScope,
-    RecordFlags, StackKind, Written,
+    Carried, DefEnd, DefIx, DeliveredBefore, ExpIx, Fate, MadeKind, NoWritten, Origin, Place,
+    PpRecordScope, RecordFlags, StackKind, Written,
 };
 use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
@@ -25,6 +26,10 @@ use kiln_source::{Loc, Span};
 
 use super::{RequalReason, RequalSession, check_root_boundary, check_spelling, is_live};
 use crate::placement::precedes_line_splice;
+
+mod header;
+pub(super) use header::HeaderPlan;
+pub use header::RenamedHeader;
 
 /// Why one landing of a macro-written edit is refused
 /// ([`RequalReason::Landing`]).
@@ -85,8 +90,7 @@ pub enum Before {
     Start,
 }
 
-/// One copy of the edited bytes that the client received, or a copy that
-/// went elsewhere (refused).
+/// One copy of the edited bytes and the evidence for its disposition.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Landing {
     /// The received location (invalid for a copy that was not delivered).
@@ -97,7 +101,12 @@ pub struct Landing {
     pub row: Option<WrittenRefId>,
     /// The token received before `at` (`None`: not delivered).
     pub before: Option<Before>,
-    /// The landing's verdict.
+    /// The stringized literal's location. An ordinary certificate gives
+    /// the made token. The stringized argument query gives the delivered
+    /// location.
+    pub stringized_at: Option<Loc>,
+    /// The landing's verdict. In the stringized argument query, a
+    /// stringized copy is accepted under the caller's literal check.
     pub verdict: Result<(), RequalReason>,
 }
 
@@ -144,12 +153,58 @@ pub fn placement_certificate(
         return Err(RequalReason::UnsupportedForm);
     }
     let _mode = MacroMode::enter(session);
-    certificate(session, &edit, (replaced, target, rooted, true))
+    certificate(session, &edit, (replaced, target, rooted, true), None)
+}
+
+/// Certifies a macro argument respelling while leaving the effects of its
+/// stringized copies to the caller. Each made literal must be delivered
+/// unchanged exactly once. The returned certificate identifies the
+/// received literal through [`Landing::stringized_at`].
+///
+/// # Errors
+/// The edit is outside argument text, has no delivered name, or fails
+/// a site or landing check.
+pub fn respell_stringized_argument_admissible(
+    session: &RequalSession<'_, '_>,
+    row: WrittenRefId,
+    replaced: u8,
+    target: NsRef,
+    rooted: bool,
+) -> Result<(Vec<Symbol>, PlacementCertificate), RequalReason> {
+    let mut cert = placement_certificate(session, row, replaced, target, rooted)?;
+    if !matches!(cert.site.place, Place::Arg { .. }) {
+        return Err(RequalReason::UnsupportedForm);
+    }
+    if cert.landings.iter().any(|landing| landing.at.is_valid()) {
+        for landing in &mut cert.landings {
+            let Some(made) = landing.stringized_at.take() else { continue };
+            let mut fates = session.pp.fates_of_made(session.sm, made);
+            let first = fates.next();
+            if let Some(Fate::Delivered { at }) = first
+                && fates.len() == 0
+            {
+                landing.stringized_at = Some(at);
+                landing.verdict = Ok(());
+            } else {
+                let reason = first
+                    .into_iter()
+                    .chain(fates)
+                    .find_map(|fate| fate_end(fate).err())
+                    .unwrap_or(LandingReason::Unrecorded);
+                landing.verdict = Err(RequalReason::Landing(reason));
+            }
+        }
+    }
+    cert.admissible()?;
+    let _mode = MacroMode::enter(session);
+    let path = check_spelling(session, row, replaced, target, rooted, true, None)?;
+    Ok((path, cert))
 }
 
 /// The memo key of a certificate: site bytes, replaced, target, rooted,
-/// declarative.
-pub(super) type CertKey = ((kiln_source::FileId, u32, u32), u8, NsRef, bool, bool);
+/// declarative, and optional caller-proposed components.
+pub(super) type CertKey =
+    ((kiln_source::FileId, u32, u32), u8, NsRef, bool, bool, Option<Vec<Symbol>>);
 
 /// Per-session KM-3 state.
 #[derive(Default)]
@@ -171,8 +226,9 @@ pub(super) struct LandingState {
 }
 
 type QueryResult = Result<Vec<Symbol>, RequalReason>;
-/// A landing row's query: row, replaced, target, rooted, declarative.
-type QueryKey = (WrittenRefId, u8, NsRef, bool, bool);
+/// A landing row's query: row, replaced, target, rooted, declarative, and
+/// optional caller-proposed components.
+type QueryKey = (WrittenRefId, u8, NsRef, bool, bool, Option<Vec<Symbol>>);
 
 impl LandingState {
     pub(super) fn active(&self) -> bool {
@@ -184,7 +240,7 @@ impl LandingState {
 pub(super) struct MacroMode<'s>(&'s Cell<u32>);
 
 impl<'s> MacroMode<'s> {
-    fn enter(session: &'s RequalSession<'_, '_>) -> Self {
+    pub(super) fn enter(session: &'s RequalSession<'_, '_>) -> Self {
         let depth = &session.landing.depth;
         depth.set(depth.get() + 1);
         Self(depth)
@@ -199,9 +255,12 @@ impl Drop for MacroMode<'_> {
 
 /// The edit extent `E` of a respelling of `id` replacing `replaced`
 /// components: from the leading `::` (or the first component) through the
-/// first kept token, as received.
+/// first kept token, as received. The plain prefix alone can be used for an
+/// edit that keeps a pasted terminal.
 pub(super) struct EditExtent {
     pub(super) span: Span,
+    /// The kept terminal when the edit replaces every qualifier component.
+    kept_terminal: Option<Loc>,
     /// The original spelling has a leading `::`.
     pub(super) rooted: bool,
     /// The components and the terminal, leader first.
@@ -233,7 +292,15 @@ pub(super) fn edit_extent(
     chain.reverse();
     let lo = if rooted { refs.global_colon(chain[0])? } else { refs.get(chain[0]).range.lo };
     let kept = refs.get(*chain.get(usize::from(replaced))?);
-    Some(EditExtent { span: Span::new(lo, kept.range.hi), rooted, depth: chain.len() })
+    let kept_terminal =
+        (replaced != 0 && usize::from(replaced) + 1 == chain.len() && kept.role != RefRole::Nns)
+            .then_some(kept.range.lo);
+    Some(EditExtent {
+        span: Span::new(lo, kept.range.hi),
+        kept_terminal,
+        rooted,
+        depth: chain.len(),
+    })
 }
 
 /// Certifies a macro-written edit of `id` for the query `check_spelling`
@@ -243,6 +310,7 @@ pub(super) fn certify<'s>(
     session: &'s RequalSession<'_, '_>,
     id: WrittenRefId,
     (replaced, target, rooted, declarative): (u8, NsRef, bool, bool),
+    proposed: Option<&[Symbol]>,
 ) -> Result<Option<MacroMode<'s>>, RequalReason> {
     if session.landing.active() {
         return Ok(Some(MacroMode::enter(session)));
@@ -255,11 +323,11 @@ pub(super) fn certify<'s>(
         return Ok(None);
     }
     let mode = MacroMode::enter(session);
-    certificate(session, &edit, (replaced, target, rooted, declarative))?.admissible()?;
+    certificate(session, &edit, (replaced, target, rooted, declarative), proposed)?.admissible()?;
     Ok(Some(mode))
 }
 
-fn written_refusal(error: NoWritten) -> RequalReason {
+pub(super) fn written_refusal(error: NoWritten) -> RequalReason {
     match error {
         NoWritten::Mixed => RequalReason::InsideMacroInvocation,
         NoWritten::Made => RequalReason::Landing(LandingReason::Pasted),
@@ -268,6 +336,44 @@ fn written_refusal(error: NoWritten) -> RequalReason {
             RequalReason::Landing(LandingReason::Unrecorded)
         }
     }
+}
+
+fn written_site(session: &RequalSession<'_, '_>, edit: &EditExtent) -> Result<Written, NoWritten> {
+    match session.pp.written_range(session.sm, edit.span) {
+        Err(NoWritten::Made) => prefix_before_paste(session, edit).ok_or(NoWritten::Made),
+        result => result,
+    }
+}
+
+/// The first kept token of `X::get_##N` has no editable source bytes. Use
+/// the delivered separator immediately before it, when both originate in
+/// the same replacement list and the edited prefix is one plain run.
+fn prefix_before_paste(session: &RequalSession<'_, '_>, edit: &EditExtent) -> Option<Written> {
+    let (pp, sm) = (session.pp, session.sm);
+    let terminal = edit.kept_terminal?;
+    let Origin::Made { kind: MadeKind::Paste, exp: Some(exp), body: Some((first, _)), .. } =
+        pp.origin(sm, terminal)
+    else {
+        return None;
+    };
+    let DeliveredBefore::Token(separator) = pp.delivered_before(sm, terminal)? else {
+        return None;
+    };
+    let Origin::Body { exp: from, tok } = pp.origin(sm, separator) else {
+        return None;
+    };
+    if exp != from || tok.checked_add(1) != Some(first) {
+        return None;
+    }
+    let token = lex_at(session, separator)?;
+    if token.kind != TokKind::Punct(Punct::ColonColon) {
+        return None;
+    }
+    let len = sm.same_entry_distance(token.span.lo, token.span.hi)?;
+    let end = separator.with_offset(len);
+    sm.same_entry_distance(separator, end)?;
+    let site = pp.written_range(sm, Span::new(edit.span.lo, end)).ok()?;
+    matches!(site.place, Place::Body { def, .. } if pp.exp(exp).def == def).then_some(site)
 }
 
 /// The record mode KM-3 needs, checked before any work.
@@ -291,19 +397,27 @@ fn certificate(
     session: &RequalSession<'_, '_>,
     edit: &EditExtent,
     query: (u8, NsRef, bool, bool),
+    proposed: Option<&[Symbol]>,
 ) -> Result<PlacementCertificate, RequalReason> {
     check_record(session)?;
-    let site = session.pp.written_range(session.sm, edit.span).map_err(written_refusal)?;
+    let site = written_site(session, edit).map_err(written_refusal)?;
     if site.place == Place::File {
         return Err(RequalReason::InsideMacroInvocation);
     }
     let (replaced, target, rooted, declarative) = query;
-    let key = ((site.file, site.lo, site.hi), replaced, target, rooted, declarative);
+    let key = (
+        (site.file, site.lo, site.hi),
+        replaced,
+        target,
+        rooted,
+        declarative,
+        proposed.map(<[Symbol]>::to_vec),
+    );
     if let Some(done) = session.landing.certificates.borrow().get(&key) {
         return done.clone().unwrap_or(Err(RequalReason::NoEvidence));
     }
-    session.landing.certificates.borrow_mut().insert(key, None);
-    let result = build(session, edit, site, query);
+    session.landing.certificates.borrow_mut().insert(key.clone(), None);
+    let result = build(session, edit, site, query, proposed);
     session.landing.certificates.borrow_mut().insert(key, Some(result.clone()));
     result
 }
@@ -313,6 +427,7 @@ fn build(
     edit: &EditExtent,
     site: Written,
     (replaced, target, rooted, declarative): (u8, NsRef, bool, bool),
+    proposed: Option<&[Symbol]>,
 ) -> Result<PlacementCertificate, RequalReason> {
     use LandingReason as L;
     let sm = session.sm;
@@ -322,24 +437,29 @@ fn build(
     if sm.offset_of(w) != Some((site.file, site.lo)) {
         return Err(RequalReason::Landing(L::Unrecorded));
     }
-    let path = session
-        .edited_lookup()?
-        .path(target)
-        .map_err(|_| RequalReason::NoEvidence)?
-        .ok_or(RequalReason::UnsupportedForm)?;
+    let path = super::spelling_path(session.edited_lookup()?, target, proposed)?;
     check_site(session, &site, w, (edit.rooted != rooted, rooted), &path)?;
     let mut landings = Vec::new();
     for (exp, fate) in pp.fates(sm, w) {
-        let refused = |reason| Landing {
+        let refused = |reason, stringized_at| Landing {
             at: Loc::INVALID,
             exp,
             row: None,
             before: None,
+            stringized_at,
             verdict: Err(RequalReason::Landing(reason)),
         };
         landings.push(match fate_end(fate) {
-            Ok(at) => Landing { at, exp, row: None, before: None, verdict: Ok(()) },
-            Err(reason) => refused(reason),
+            Ok(at) => {
+                Landing { at, exp, row: None, before: None, stringized_at: None, verdict: Ok(()) }
+            }
+            Err(reason) => {
+                let stringized_at = match (site.place, fate) {
+                    (Place::Arg { .. }, Fate::Stringized { made }) => Some(made),
+                    _ => None,
+                };
+                refused(reason, stringized_at)
+            }
         });
     }
     if landings.is_empty() {
@@ -364,30 +484,34 @@ fn build(
             }
         };
         landing.before = Some(before);
-        landing.verdict =
-            check_landing(session, at, before, (edit.rooted != rooted, rooted), &path).and_then(
-                |()| {
-                    let row = landing_row(session, at, edit.depth)?;
-                    landing.row = Some(row);
-                    let own = edit_extent(session, row, replaced)
-                        .ok_or(RequalReason::Landing(L::LandingDiffers))?;
-                    let bytes = pp
-                        .written_range(sm, own.span)
-                        .map_err(|_| RequalReason::Landing(L::LandingDiffers))?;
-                    if (bytes.file, bytes.lo, bytes.hi) != (site.file, site.lo, site.hi) {
-                        return Err(RequalReason::Landing(L::LandingDiffers));
-                    }
-                    let got = landing_query(session, row, (replaced, target, rooted, declarative))?;
-                    match &first_path {
-                        Some(p) if *p != got => Err(RequalReason::Landing(L::LandingDiffers)),
-                        Some(_) => Ok(()),
-                        None => {
-                            first_path = Some(got);
-                            Ok(())
-                        }
-                    }
-                },
-            );
+        landing.verdict = check_landing(
+            session,
+            at,
+            before,
+            (edit.rooted != rooted, rooted),
+            &path,
+        )
+        .and_then(|()| {
+            let row = landing_row(session, at, edit.depth)?;
+            landing.row = Some(row);
+            let own = edit_extent(session, row, replaced)
+                .ok_or(RequalReason::Landing(L::LandingDiffers))?;
+            let bytes = written_site(session, &own)
+                .map_err(|_| RequalReason::Landing(L::LandingDiffers))?;
+            if (bytes.file, bytes.lo, bytes.hi) != (site.file, site.lo, site.hi) {
+                return Err(RequalReason::Landing(L::LandingDiffers));
+            }
+            let got =
+                landing_query(session, row, (replaced, target, rooted, declarative), proposed)?;
+            match &first_path {
+                Some(p) if *p != got => Err(RequalReason::Landing(L::LandingDiffers)),
+                Some(_) => Ok(()),
+                None => {
+                    first_path = Some(got);
+                    Ok(())
+                }
+            }
+        });
     }
     if landings.is_empty() {
         return Err(RequalReason::Landing(L::Unrecorded));
@@ -409,15 +533,11 @@ fn check_site(
     use RequalReason as R;
     let sm = session.sm;
     let opts = session.ast.placement_lex_options.ok_or(R::NoEvidence)?;
-    let index = session.source_index()?;
-    let sources = index.sources.files.get(&site.file).ok_or(R::NoEvidence)?;
-    let base = Loc::from_raw(w.to_raw() - site.lo);
-    let mut live = sources.instances.iter().copied().filter(|&b| {
-        !sm.is_snapshot_prefix_loc(b) && !sm.is_partial_entry(b) && is_live(sm, session.pp, b, w)
-    });
-    if sources.precompiled || live.next() != Some(base) || live.next().is_some() {
+    let live = unique_live_site(session, site.file, site.lo)?;
+    if live != w {
         return Err(R::NoEvidence);
     }
+    let base = Loc::from_raw(live.to_raw() - site.lo);
     let bytes = sm.text(site.file).get(site.lo as usize..site.hi as usize).ok_or(R::NoEvidence)?;
     if bytes
         .match_indices(['\r', '\n'])
@@ -453,6 +573,28 @@ fn check_site(
         }
     }
     Ok(())
+}
+
+/// Finds the unique live instance of the source bytes the edit would change.
+fn unique_live_site(
+    session: &RequalSession<'_, '_>,
+    file: kiln_source::FileId,
+    offset: u32,
+) -> Result<Loc, RequalReason> {
+    use RequalReason as R;
+    let sm = session.sm;
+    let index = session.source_index()?;
+    let sources = index.sources.files.get(&file).ok_or(R::NoEvidence)?;
+    let mut live = sources.instances.iter().copied().filter(|&base| {
+        !sm.is_snapshot_prefix_loc(base)
+            && !sm.is_partial_entry(base)
+            && is_live(sm, session.pp, base, base.with_offset(offset))
+    });
+    let base = live.next().ok_or(R::NoEvidence)?;
+    if sources.precompiled || live.next().is_some() {
+        return Err(R::NoEvidence);
+    }
+    Ok(base.with_offset(offset))
 }
 
 /// The definition whose replacement list holds the site: an added
@@ -542,10 +684,18 @@ fn redefined_defs(session: &RequalSession<'_, '_>) -> HashSet<DefIx> {
 /// or a namespace opened there and still open at `written` (lexical
 /// openings are found by file position, at the invocation) refuses:
 /// `EarlierInExpansion`. Later ones are correctly invisible.
+///
+/// In a split session with a certified header plan, an enclosing non-inline
+/// named namespace opening that belongs to a renamed root opening is part of
+/// the already-projected scope chain rather than an unmodelled declaration,
+/// provided a nested opening's own name cannot shadow `name` or an unrooted
+/// qualifier leader.
 pub(super) fn check_expansion_order(
     session: &RequalSession<'_, '_>,
     written: Loc,
+    enclosing: Option<DeclId>,
     components: &[Symbol],
+    unrooted_leaders: &[Option<Symbol>],
     name: DeclName,
 ) -> Result<(), RequalReason> {
     let sm = session.sm;
@@ -561,7 +711,43 @@ pub(super) fn check_expansion_order(
         map
     });
     let Some(decls) = by_exp.get(&sm.expansion_loc(written)) else { return Ok(()) };
+    let is_enclosing = |target: DeclId| {
+        let mut cur = enclosing;
+        while let Some(c) = cur {
+            if c == target {
+                return true;
+            }
+            cur = ast.decls.lexical_ctx(c);
+        }
+        false
+    };
+    let harmless_renamed_enclosing_ns = |d: DeclId| {
+        let Some(plan) = session.header_plan.as_deref() else { return false };
+        if ast.decls.get(d).kind() != DeclKind::Namespace || !is_enclosing(d) {
+            return false;
+        }
+        if !ast
+            .namespace_def(d)
+            .is_some_and(|ns| ns.rbrace.is_some_and(|r| token_cmp(sm, written, r).is_lt()))
+        {
+            return false;
+        }
+        if ast.decls.namespace(ast.primary_context(d)).is_some_and(NamespaceData::is_inline) {
+            return false;
+        }
+        let Some(ns_name) = ast.decls.get(d).name().as_ident() else { return false };
+        let Ok(root) = super::in_place::outer_opening(ast, d) else { return false };
+        if !plan.renames(root.decl) {
+            return false;
+        }
+        d == root.decl
+            || (DeclName::ident(ns_name) != name
+                && !unrooted_leaders.iter().flatten().any(|&leader| leader == ns_name))
+    };
     let relevant = |d: DeclId| {
+        if harmless_renamed_enclosing_ns(d) {
+            return false;
+        }
         let node = ast.decls.get(d);
         matches!(node.kind(), DeclKind::UsingDirective | DeclKind::UsingEnum)
             || node.name() == name
@@ -607,12 +793,12 @@ fn body_boundary(
         return Err(R::NoEvidence);
     }
     let separated = current.has(TokFlags::LEADING_SPACE) || current.has(TokFlags::START_OF_LINE);
-    boundary_table(session, Some(prev), separated, adding, false)
+    super::check_boundary_token(session, Some(prev), separated, adding, false, None)
 }
 
 /// The rules at one landing whose `before` is not `Site`: `QualifierGlues`
 /// on the received predecessor (only the parser's cases: the tokens are
-/// already separate), always refused after `::`, `.`, `->`, `~` or
+/// already separate), always refused after `::`, `.`, `->`, `~` (`compl`) or
 /// `template`; `QualifierIsMacro` where rescan ran.
 fn check_landing(
     session: &RequalSession<'_, '_>,
@@ -626,14 +812,19 @@ fn check_landing(
         let token = Token { kind, span: Span::new(prev, prev), flags: TokFlags::default() };
         let always = match kind {
             TokKind::Punct(Punct::ColonColon | Punct::Period | Punct::Arrow | Punct::Tilde) => true,
-            TokKind::Identifier(word) => word.as_str(session.ast.symbols()) == "template",
+            TokKind::Identifier(word) => {
+                let s = word.as_str(session.ast.symbols());
+                s == "template"
+                    || (session.ast.placement_lex_options.is_some_and(|o| o.c.is_none())
+                        && alternative_token(s) == Some(Punct::Tilde))
+            }
             _ => false,
         };
         if always {
             return Err(R::QualifierGlues);
         }
         if root_changes {
-            boundary_table(session, Some(token), true, adding, true)?;
+            super::check_boundary_token(session, Some(token), true, adding, true, None)?;
         }
     }
     let rescan = session.sm.expansion_loc(at);
@@ -645,49 +836,6 @@ fn check_landing(
         }
     }
     Ok(())
-}
-
-/// The `QualifierGlues` table of [`check_root_boundary`] on a known
-/// predecessor. `landing`: the predecessor was delivered from elsewhere,
-/// so only the parser's cases apply (no lexical joining, a delivered
-/// keyword is no macro).
-pub(super) fn boundary_table(
-    session: &RequalSession<'_, '_>,
-    prev: Option<Token>,
-    separated: bool,
-    adding: bool,
-    landing: bool,
-) -> Result<(), RequalReason> {
-    use RequalReason as R;
-    if !adding && (separated || landing) {
-        return Ok(());
-    }
-    let Some(prev) = prev else { return Ok(()) };
-    if !adding {
-        return match prev.kind {
-            TokKind::Identifier(_)
-            | TokKind::PpNumber
-            | TokKind::CharLit(_)
-            | TokKind::StringLit(_)
-            | TokKind::RawStringLit(_) => Err(R::QualifierGlues),
-            TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-            _ => Ok(()),
-        };
-    }
-    match prev.kind {
-        TokKind::Punct(Punct::Greater | Punct::GreaterGreater | Punct::RParen) => {
-            Err(R::QualifierGlues)
-        }
-        TokKind::Punct(Punct::Colon | Punct::ColonColon) if !separated && !landing => {
-            Err(R::QualifierGlues)
-        }
-        TokKind::Identifier(word) if super::is_root_keyword(word.as_str(session.ast.symbols())) => {
-            Ok(())
-        }
-        TokKind::Identifier(_) => Err(R::QualifierGlues),
-        TokKind::Other(_) | TokKind::Unknown => Err(R::NoEvidence),
-        _ => Ok(()),
-    }
 }
 
 /// The token spelled at `at`'s spelling location (scratch text for a made
@@ -738,12 +886,13 @@ fn landing_query(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
     (replaced, target, rooted, declarative): (u8, NsRef, bool, bool),
+    proposed: Option<&[Symbol]>,
 ) -> QueryResult {
-    let key = (row, replaced, target, rooted, declarative);
+    let key = (row, replaced, target, rooted, declarative, proposed.map(<[Symbol]>::to_vec));
     if let Some(done) = session.landing.queries.borrow().get(&key) {
         return done.clone();
     }
-    let result = check_spelling(session, row, replaced, target, rooted, declarative);
+    let result = check_spelling(session, row, replaced, target, rooted, declarative, proposed);
     session.landing.queries.borrow_mut().insert(key, result.clone());
     result
 }
@@ -762,12 +911,20 @@ fn chain_operand_landings(session: &RequalSession<'_, '_>, site: &Written) -> Ve
     for (exp, carried) in pp.carried(sm, def, tok) {
         let ends = follow_carried(carried, |first| pp.fates_of_copy(sm, first).collect());
         out.extend(ends.into_iter().map(|end| match end {
-            Ok(at) => Landing { at, exp: Some(exp), row: None, before: None, verdict: Ok(()) },
+            Ok(at) => Landing {
+                at,
+                exp: Some(exp),
+                row: None,
+                before: None,
+                stringized_at: None,
+                verdict: Ok(()),
+            },
             Err(reason) => Landing {
                 at: Loc::INVALID,
                 exp: Some(exp),
                 row: None,
                 before: None,
+                stringized_at: None,
                 verdict: Err(RequalReason::Landing(reason)),
             },
         }));

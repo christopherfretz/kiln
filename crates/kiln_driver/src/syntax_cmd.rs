@@ -398,8 +398,10 @@ impl SyntaxJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts,
             fn_names: a.fn_names,
+            odr_uses: a.records_odr_uses(),
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,
@@ -416,6 +418,7 @@ impl SyntaxJob<'_> {
             image_census: a.bmi_image_census,
             verify_subst_failed: a.verify_subst_failed || crate::args::verify_subst_failed_env(),
             verify_written_refs: a.dump_written_refs || crate::env::verify_written_refs(&a.env),
+            verify_odr_uses: a.verify_odr_uses(),
             gnu89_inline: a.predef.gnu89_inline_for(&job.std),
             prefix: a.pch.producing || a.pch.record_lookups,
             // [module.import]/6 applies to a header unit's build only, as
@@ -763,8 +766,17 @@ impl SyntaxJob<'_> {
         if a.dump_used_but_undefined {
             crate::used_undefined::dump(&tu.ast, sm, &mut result.output);
         }
+        if a.dump_odr_uses {
+            result.output.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
+        }
         if a.dump_written_refs {
+            tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
             result.output.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
+        }
+        if a.dump_selection_coverage {
+            result
+                .output
+                .push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
             result.output.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
@@ -776,6 +788,11 @@ impl SyntaxJob<'_> {
                     tu.shadow_failed_repeat_mismatches.len()
                 );
             }
+        }
+        if a.dump_deduction_inputs {
+            result
+                .output
+                .push_str(&tu.ast.written_refs.dump_deduction_inputs(&tu.ast, sm, main_id));
         }
         if a.decl_extents {
             self.verify_decl_extents(&tu.ast, result);

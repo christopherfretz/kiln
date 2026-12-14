@@ -550,7 +550,11 @@ impl Writer<'_, '_, '_> {
                 (Some(a), _) => self.arg_rec(a)?,
                 // WP-1300: any other expression as written.
                 (None, ArgView::Expr { expr, profile }) => {
-                    ArgRec::Expr(self.texpr(expr)?, profile.is_some())
+                    let i = self.texpr(expr)?;
+                    if let Some(p) = profile {
+                        self.profile_texprs.entry(p).or_insert(i);
+                    }
+                    ArgRec::Expr(i, profile.is_some())
                 }
                 (None, _) => return Err(super::spec::ARG_EXPR),
             });
@@ -937,7 +941,14 @@ impl Sema<'_, '_> {
             return p;
         }
         let locs = vec![h.loc; args.len()];
-        let Ok(spec) = self.get_class_spec(tmpl, &args, &locs, h.loc) else {
+        let spec = self.check_template_args(tmpl, &args, &locs, h.loc).and_then(|conv| {
+            if conv.by_address {
+                Ok(self.class_specialization_decl(tmpl, conv, args.len(), h.loc))
+            } else {
+                self.class_spec_for_converted(tmpl, conv, &args, h.loc)
+            }
+        });
+        let Ok(spec) = spec else {
             // Diagnosed: an unnamed class stands for it.
             let mut h = h;
             h.name = DeclName::EMPTY;
@@ -1018,8 +1029,12 @@ impl Sema<'_, '_> {
             return Some(p);
         }
         let locs = vec![h.loc; args.len()];
-        let spec =
-            self.find_or_create_var_spec(tmpl, &args, &locs, h.loc, ty, vspec, false).ok()?;
+        let conv = self.check_template_args(tmpl, &args, &locs, h.loc).ok()?;
+        let spec = if conv.by_address {
+            self.var_specialization_decl(tmpl, conv, args.len(), h.loc, ty, vspec)
+        } else {
+            self.find_or_create_var_spec(tmpl, conv, &args, h.loc, ty, vspec, false).ok()?
+        };
         self.discard_resolved_nttp_exprs(&args);
         let lexical = h.lexical.unwrap_or(h.ctx);
         let already = prev.is_some()

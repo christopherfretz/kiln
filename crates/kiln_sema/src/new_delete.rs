@@ -510,9 +510,12 @@ impl Sema<'_, '_> {
             let ctad_collecting = self.push_attempt_collector();
             let ctad_res =
                 self.with_selection_place(ty_place, |s| s.new_ctad_elem(elem, &init, tid.loc));
-            let ctad_attempts =
-                if ctad_collecting { self.pop_attempt_collector() } else { Vec::new() };
-            self.finish_new_type_attempts(ty_place, None, tid.loc, ctad_attempts);
+            let ctad_attempts = if ctad_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
+            self.finish_new_type_attempts(ty_place, None, None, tid.loc, ctad_attempts);
             match ctad_res {
                 Some(t) => elem = t,
                 None => return self.recover_err(&kids, loc),
@@ -544,9 +547,12 @@ impl Sema<'_, '_> {
                     &tid.constraint_arg_locs,
                 )
             });
-            let auto_attempts =
-                if auto_collecting { self.pop_attempt_collector() } else { Vec::new() };
-            self.finish_new_type_attempts(ty_place, None, tid.loc, auto_attempts);
+            let auto_attempts = if auto_collecting {
+                self.pop_attempt_collector()
+            } else {
+                crate::written_keys::AttemptBuf::new()
+            };
+            self.finish_new_type_attempts(ty_place, None, None, tid.loc, auto_attempts);
             match deduced {
                 Some(t) => {
                     if t != elem && written_elem.is_none() && self.ast.types.has_written_exprs(elem)
@@ -636,7 +642,7 @@ impl Sema<'_, '_> {
             self.with_selection_place(ty_place, |s| s.check_allocated_type(elem, tid.loc));
         if chk_collecting {
             let chk_attempts = self.pop_attempt_collector();
-            self.finish_new_type_attempts(ty_place, None, tid.loc, chk_attempts);
+            self.finish_new_type_attempts(ty_place, None, None, tid.loc, chk_attempts);
         }
         if !alloc_ty_ok {
             return self.recover_err(&kids, loc);
@@ -951,8 +957,11 @@ impl Sema<'_, '_> {
                 Ok((Some(op_new), op_delete, pass_align, placement_list))
             })()
         };
-        let mut alloc_attempts =
-            if alloc_collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let mut alloc_attempts = if alloc_collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if self.ast.written_refs.subst_keys_on() {
             self.drain_expr_attempts_since(alloc_expr_mark, &mut alloc_attempts);
         }
@@ -992,14 +1001,28 @@ impl Sema<'_, '_> {
                 let init_res = self.with_selection_place(ty_place, |s| {
                     s.new_initializer(elem, array_form, first, const_bound, init, tid.loc)
                 });
-                let init_attempts =
-                    if init_collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let init_attempts = if init_collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 let init_udc = init_res
                     .as_ref()
                     .ok()
                     .and_then(|&(e, _)| e)
                     .and_then(|e| self.udc_performer_of_new_expr(e));
-                self.finish_new_type_attempts(ty_place, init_udc, tid.loc, init_attempts);
+                let init_ctor = init_res
+                    .as_ref()
+                    .ok()
+                    .and_then(|&(e, _)| e)
+                    .and_then(|e| self.selected_ctor_of_expr(e));
+                self.finish_new_type_attempts(
+                    ty_place,
+                    init_udc,
+                    init_ctor,
+                    tid.loc,
+                    init_attempts,
+                );
                 if let Ok((e, completed)) = init_res {
                     // [expr.new]/24 (spec/sema-class.md §5.6).
                     if let Some(x) = e {
@@ -1045,7 +1068,7 @@ impl Sema<'_, '_> {
                 .is_some();
             if dtor_collecting {
                 let dtor_attempts = self.pop_attempt_collector();
-                self.finish_new_type_attempts(ty_place, None, tid.loc, dtor_attempts);
+                self.finish_new_type_attempts(ty_place, None, None, tid.loc, dtor_attempts);
             }
             if !dtor_ok {
                 self.propagate_selection_attempts(alloc_attempts);
@@ -1088,21 +1111,31 @@ impl Sema<'_, '_> {
     }
 
     /// Attaches deduction, completion, or object-initialization attempts of a
-    /// `new`-expression to its written type place `ty_place`, or (for
+    /// `new`-expression to a `SelectedCtor` row (when a constructor was
+    /// selected at `ty_place`), to its written type place `ty_place`, or (for
     /// placeholder / type-less forms such as `new auto(e)`) to an emitted UDC
     /// row or an on-demand `TokenLessRole::NewInit` row at `type_loc`.
     fn finish_new_type_attempts(
         &mut self,
         ty_place: Option<crate::performer::Performer>,
         udc: Option<crate::performer::Performer>,
+        init_ctor: Option<(ExprId, DeclId)>,
         type_loc: Loc,
-        attempts: crate::written_keys::AttemptBuf,
+        mut attempts: crate::written_keys::AttemptBuf,
     ) {
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
         if let Some(p) = ty_place {
+            if let Some((ctor_expr, ctor)) = init_ctor
+                && p.kind() == crate::performer::SiteKind::TypeHead
+                && p.place().is_some_and(|pl| !self.ast.written_refs.place_records_selection(pl))
+                && self.try_attach_selected_ctor_attempts(ctor_expr, ctor, p.head(), &mut attempts)
+            {
+                self.recycle_attempt_vec(attempts);
+                return;
+            }
             self.attach_selection_attempts(p, attempts);
         } else if let Some(udc) = udc {
             self.attach_selection_attempts_held(udc, attempts);
@@ -2315,7 +2348,11 @@ impl Sema<'_, '_> {
                         selected.push((ft, f));
                     }
                 }
-                let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+                let attempts = if collecting {
+                    self.pop_attempt_collector()
+                } else {
+                    crate::written_keys::AttemptBuf::new()
+                };
                 self.propagate_selection_attempts(attempts);
                 selected.sort_by_key(|s| s.0);
             }
@@ -2945,7 +2982,11 @@ impl Sema<'_, '_> {
     ) -> ExprId {
         let collecting = self.push_attempt_collector();
         let expr = self.act_on_cxx_delete_inner(global, array_written, loc, operand, cxx26);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             self.stash_expr_attempts(expr, attempts);
         }

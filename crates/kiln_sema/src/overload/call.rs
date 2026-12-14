@@ -18,6 +18,21 @@ use super::{
 use crate::Sema;
 use crate::init::InitList;
 
+#[derive(Clone, Copy)]
+pub(crate) enum UnresolvedCall {
+    Resolved(ExprId, bool),
+    Dependent(ExprId),
+}
+
+impl UnresolvedCall {
+    fn resolved(self) -> Option<ExprId> {
+        match self {
+            Self::Resolved(expr, _) => Some(expr),
+            Self::Dependent(_) => None,
+        }
+    }
+}
+
 impl Sema<'_, '_> {
     /// An `UnresolvedLookupExpr` for the overload set `decls` (found as
     /// `found`, parallel) named `name`: `adl` for an unqualified callee
@@ -105,8 +120,9 @@ impl Sema<'_, '_> {
         let targs = self.ast.templates.expr_targs.get(ule).copied();
         let retry = self.builder().unresolved_lookup(name, &decls, false, None, targs, loc);
         let tl = self.token_less_rollback_mark();
-        let (r, stash) =
-            self.capturing(|s| s.resolve_unresolved_call(retry, args, braced).map(|(e, _)| e));
+        let (r, stash) = self.capturing(|s| {
+            s.resolve_unresolved_call(retry, args, braced).and_then(UnresolvedCall::resolved)
+        });
         let Some(f) = r.filter(|_| !stash.has_error()).and_then(|e| {
             let k = self.ast.exprs.get(e).kind();
             (k == ExprKind::DeclRefExpr).then(|| self.ast.exprs.decl(e))
@@ -250,14 +266,15 @@ impl Sema<'_, '_> {
     /// `UnresolvedLookupExpr`, possibly parenthesized and under one `&`) with
     /// `args` (`braced` the braced-init-list ones): the `DeclRefExpr` naming
     /// the best viable function and whether only argument-dependent lookup
-    /// found it (clang's `IsADLCandidate`, the call's `adl` flag; §2.2),
-    /// or `None` after diagnosing.
+    /// found it (clang's `IsADLCandidate`, the call's `adl` flag; §2.2).
+    /// ADL can also find a template whose explicit argument makes the
+    /// call dependent. Returns `None` after diagnosing.
     pub(crate) fn resolve_unresolved_call(
         &mut self,
         callee: ExprId,
         args: &[ExprId],
         braced: &[Option<InitList>],
-    ) -> Option<(ExprId, bool)> {
+    ) -> Option<UnresolvedCall> {
         let ule = self.addr_operand(callee);
         let addr = ule != self.ignore_parens(callee);
         self.resolve_unresolved_call_for(callee, ule, addr, args, braced)
@@ -279,7 +296,8 @@ impl Sema<'_, '_> {
             self.build_overload_ref(m.name, &m.decls, &m.found, Some(m.naming), false, m.nns, loc);
         self.retarget_written_ref(x, ule);
         self.keep_template_id_end(x, ule);
-        self.resolve_unresolved_call_for(callee, ule, true, args, braced).map(|(e, _)| e)
+        self.resolve_unresolved_call_for(callee, ule, true, args, braced)
+            .and_then(UnresolvedCall::resolved)
     }
 
     fn resolve_unresolved_call_for(
@@ -289,7 +307,7 @@ impl Sema<'_, '_> {
         addr: bool,
         args: &[ExprId],
         braced: &[Option<InitList>],
-    ) -> Option<(ExprId, bool)> {
+    ) -> Option<UnresolvedCall> {
         // The callee's written name, when recorded (spec/ast.md §18.7.4):
         // its argument-dependent lookup is described once resolved.
         let name = self.ast.unresolved_name(named);
@@ -312,7 +330,23 @@ impl Sema<'_, '_> {
         let collecting = self.push_attempt_collector();
         let r = self
             .resolve_unresolved_call_inner(callee, named, addr, args, braced, &mut facts, explain);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
+        if let Some(UnresolvedCall::Dependent(dep)) = r {
+            if wspec {
+                self.ast.written_refs.unwatch_spec_last(named);
+            }
+            self.retarget_written_ref(named, dep);
+            if let Some(end) = self.ast.exprs.end_loc(named) {
+                self.set_template_id_end(dep, end);
+            }
+            self.written_spec_call_dependent(dep);
+            self.propagate_selection_attempts(attempts);
+            return Some(UnresolvedCall::Dependent(dep));
+        }
         if let Some(w) = wref {
             let head = self.ast.exprs.get(named).loc();
             let perf = crate::performer::Performer::written_expr(w, head);
@@ -321,7 +355,7 @@ impl Sema<'_, '_> {
             }
             self.note_written_call_lookup(w, named, name, facts.as_ref());
             self.attach_selection_attempts(perf, attempts);
-            if let Some((built_callee, _)) = r {
+            if let Some(UnresolvedCall::Resolved(built_callee, _)) = r {
                 self.note_expr_row_place(built_callee, Some(perf));
             }
         } else if wspec {
@@ -361,7 +395,7 @@ impl Sema<'_, '_> {
         braced: &[Option<InitList>],
         facts: &mut Option<super::adl::AdlFacts>,
         explain: bool,
-    ) -> Option<(ExprId, bool)> {
+    ) -> Option<UnresolvedCall> {
         let n = *self.ast.exprs.get(ule);
         let name = self.ast.unresolved_name(ule);
         let decls = self.ast.unresolved_decls(ule);
@@ -432,7 +466,7 @@ impl Sema<'_, '_> {
             && adl
             && let Some(r) = self.two_phase_call(ule, name, args, braced)
         {
-            return Some((r, false));
+            return Some(UnresolvedCall::Resolved(r, false));
         }
         if cands.is_empty() {
             self.diagnose_undeclared_call_name(name, n.loc());
@@ -441,7 +475,39 @@ impl Sema<'_, '_> {
         // `f<args>(…)`: only the templates are candidates
         // ([over.match.call.general]/1 via [temp.arg.explicit]).
         let explicit = self.ast.templates.expr_targs.get(ule).copied();
-        if explicit.is_some() {
+        if let Some(list) = explicit {
+            if adl
+                && !adl_found.is_empty()
+                && let Some(list) = self.by_address_fn_args(&adl_found, list, n.loc())
+            {
+                // Keep the ordinary found set. ADL is run again at
+                // instantiation for the now-dependent call.
+                let nns = self.ast.templates.expr_nns.get(ule).copied();
+                let dep = self.builder().unresolved_lookup_in(
+                    name,
+                    &decls,
+                    true,
+                    nns,
+                    Some(list),
+                    false,
+                    n.loc(),
+                );
+                if let Some(extra) = extra {
+                    self.ast.note_unresolved_found(dep, &extra.found);
+                    self.ovl.ule_found.insert(dep, extra);
+                } else {
+                    let found: Vec<_> = decls
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &d)| self.ast.unresolved_shadow(ule, i).unwrap_or(d))
+                        .collect();
+                    self.ast.note_unresolved_found(dep, &found);
+                }
+                if let Some(begin) = self.ast.templates.expr_begin.get(ule).copied() {
+                    let _ = self.ast.templates.expr_begin.insert(dep, begin);
+                }
+                return Some(UnresolvedCall::Dependent(dep));
+            }
             cands.retain(|&(d, _)| self.kind_of(d) == DeclKind::FunctionTemplate);
             if cands.is_empty() {
                 self.diagnose_args_for_non_template(name, &decls, n.loc());
@@ -532,17 +598,17 @@ impl Sema<'_, '_> {
                     // `DeclRefExpr` built directly) whose function became
                     // invalid when its definition was instantiated by that
                     // reference: the call is erroneous, undiagnosed.
-                    return Some((self.recover_err(&[e], n.loc()), false));
+                    return Some(UnresolvedCall::Resolved(self.recover_err(&[e], n.loc()), false));
                 }
                 self.ovl.adl_single = adl.then_some(e);
-                return Some((e, adl_found.contains(&d)));
+                return Some(UnresolvedCall::Resolved(e, adl_found.contains(&d)));
             }
         }
         if !addr
             && let ControlFlow::Break(r) =
                 self.implicit_object_call(ule, &cands, naming, args, braced)
         {
-            return r.map(|e| (e, false));
+            return r.map(|e| UnresolvedCall::Resolved(e, false));
         }
         let mut set = self.begin_set(SetKind::Normal, at);
         self.defer_templates(&mut set);
@@ -593,7 +659,7 @@ impl Sema<'_, '_> {
         if explicit.is_some() && decls.is_empty() && self.ovl.binding_get != Some(ule) {
             self.diagnose_adl_only_template_id(n.loc());
         }
-        r
+        r.map(|(e, adl)| UnresolvedCall::Resolved(e, adl))
     }
 
     /// Whether function `f` can accept `nargs` arguments ([over.match.viable]/2).
@@ -683,7 +749,7 @@ impl Sema<'_, '_> {
     /// spec/sema-overload.md §2.3), else a non-viable candidate that
     /// keeps the deduction failure for its note (§10.4).
     #[allow(clippy::too_many_arguments, reason = "add_candidate's parts and the template's")]
-    pub(crate) fn add_template_candidate(
+    pub(crate) fn add_template_candidate_body(
         &mut self,
         set: &mut OverloadCandidateSet,
         ft: DeclId,

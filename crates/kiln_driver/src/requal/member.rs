@@ -9,9 +9,11 @@ use kiln_ast::linkage::LanguageLinkageRecord;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
+use kiln_ast::templates::{SpecInfo, SpecKind};
+use kiln_ast::types::{Nns, TypeView};
 use kiln_ast::written_refs::{
-    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefRole,
-    WrittenRef, WrittenRefId,
+    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT,
+    RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_lex::{Punct, TokFlags, TokKind, Token};
 use kiln_source::macro_history::MacroState;
@@ -20,10 +22,10 @@ use kiln_source::{Loc, Span};
 
 use super::scopes::written_parameter_shadow;
 use super::{
-    NamespaceSpelling, RequalReason, RequalSession, builtin_type_word,
-    check_member_class_placement, check_namespace_spelling_impl, found_set,
-    is_member_declarator_kind, lex_written_name, lexical_opening, member_declarator_class,
-    respell_admissible, written_token_neighbors,
+    FoundKey, NamespaceSpelling, RequalReason, RequalSession, builtin_type_word,
+    check_member_class_placement, check_namespace_spelling_impl, check_split_moving_ool_body,
+    found_set_matches, is_member_declarator_kind, lex_written_name, lexical_opening,
+    member_declarator_class, positioned_found_set, respell_admissible, written_token_neighbors,
 };
 
 /// A spelling of an out-of-line class or namespace member declarator.
@@ -121,7 +123,7 @@ pub fn respell_member_declarator_admissible(
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
     let _certified = if form == MemberDeclaratorForm::Unrooted {
-        super::landing::certify(session, id, (replaced, target, false, true))?
+        super::landing::certify(session, id, (replaced, target, false, true), None)?
     } else {
         None
     };
@@ -133,7 +135,7 @@ pub fn respell_member_declarator_admissible(
             if form == MemberDeclaratorForm::Unrooted {
                 return respell_admissible(session, id, replaced, target, false);
             }
-            check_namespace_spelling_impl(
+            let path = check_namespace_spelling_impl(
                 session,
                 declarator.class,
                 replaced,
@@ -143,12 +145,15 @@ pub fn respell_member_declarator_admissible(
                     member: (!session.cf.is_empty()).then_some(declarator.member),
                     boundary: false,
                 },
-            )
+                None,
+            )?;
+            check_split_moving_ool_body(session, id, declarator.row)?;
+            Ok(path)
         },
         |at| {
             let owner_namespace = check_member_class_placement(
                 session,
-                declarator.owner,
+                (declarator.member, declarator.class),
                 declarator.extent.qual,
                 false,
             )?;
@@ -207,6 +212,142 @@ impl<'a> MemberDeclarator<'a> {
     }
 }
 
+/// The namespace query replays lookup of the first class name, whose row
+/// names the primary template. The written qualifier's type separately
+/// proves which concrete specialization that template-id selects.
+pub(super) fn check_retained_specialized_owner(
+    session: &RequalSession<'_, '_>,
+    (member, class): (DeclId, WrittenRefId),
+    specialization: DeclId,
+    spec: &SpecInfo,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let node = ast.decls.get(member);
+    if spec.kind != SpecKind::ExplicitSpecialization
+        || spec.from_args.is_some()
+        || !matches!(node.kind(), DeclKind::Var | DeclKind::CXXMethod)
+        || ast.spec_info(member).is_some()
+        || ast.member_spec_info(member).is_some()
+        || ast.described_template(member).is_some()
+    {
+        return Err(R::MemberSpecialization);
+    }
+
+    let terminal = session.written_terminal(class);
+    if refs.declared(terminal) != Some(member) {
+        return Err(R::MemberSpecialization);
+    }
+    let member_row = refs.get(terminal);
+    let mut written = member_row.qualifier.link();
+    let mut qualifier = ast.decl_qualifier(member).ok_or(R::MemberSpecialization)?;
+    let mut owner = node.ctx().ok_or(R::MemberSpecialization)?;
+    let mut class_steps = Vec::new();
+    loop {
+        let QualLink::Entry(step) = written else { return Err(R::MemberSpecialization) };
+        let row = refs.get(step);
+        if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
+            return Err(R::MemberSpecialization);
+        }
+        if row.flags & REF_DEPENDENT != 0 || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
+            return Err(R::DependentName);
+        }
+        let Nns::Type { ty, prefix, template_kw: false } = ast.types.nns_view(qualifier) else {
+            return Err(R::MemberSpecialization);
+        };
+        if ast.types.as_record(ty).map(|d| ast.first(d)) != Some(ast.first(owner)) {
+            return Err(R::MemberSpecialization);
+        }
+        let ty = match ast.types.view(ty.ty()) {
+            TypeView::Elaborated { named, .. } => ast.types.view(named.ty()),
+            ty => ty,
+        };
+        if step == class {
+            let TypeView::TemplateSpecialization { name, alias: false, .. } = ty else {
+                return Err(R::MemberSpecialization);
+            };
+            let primary = ast.first(spec.template);
+            if ast.first(owner) != specialization
+                || ast.types.template_decl(name).map(|d| ast.first(d)) != Some(primary)
+                || row.entity.map(|d| ast.first(d)) != Some(primary)
+            {
+                return Err(R::MemberSpecialization);
+            }
+            break;
+        }
+        if !matches!(ty, TypeView::Record(_))
+            || row.entity.map(|d| ast.first(d)) != Some(ast.first(owner))
+        {
+            return Err(R::MemberSpecialization);
+        }
+        let QualLink::Entry(parent) = row.qualifier.link() else {
+            return Err(R::MemberSpecialization);
+        };
+        if parent.index() >= step.index() {
+            return Err(R::MemberSpecialization);
+        }
+        class_steps.push(step);
+        written = QualLink::Entry(parent);
+        qualifier = prefix.ok_or(R::MemberSpecialization)?;
+        owner = ast.decls.get(owner).ctx().ok_or(R::MemberSpecialization)?;
+    }
+
+    // Names in the retained template arguments are looked up at this same
+    // lexical site. A split or companion directive can still change them.
+    let arguments = Span::new(refs.get(class).range.hi, member_row.range.lo);
+    check_retained_argument_bindings(session, member, arguments, &class_steps)?;
+    check_retained_specialization_definition(session, specialization)
+}
+
+fn check_retained_specialization_definition(
+    session: &RequalSession<'_, '_>,
+    specialization: DeclId,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    // A definition outside the template's direct namespace can use a
+    // qualified name or an inline-namespace member. Keep its own lookup
+    // and declarative ownership, including through new using-directives.
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let definition = ast.definition(specialization).ok_or(R::NoEvidence)?;
+    let extent = ast.decl_extent(definition).ok_or(R::NoEvidence)?;
+    let rows = session.rows_covering(definition, extent.name).ok_or(R::NoEvidence)?;
+    let head = rows
+        .into_iter()
+        .find(|&(_, id)| {
+            let row = refs.get(id);
+            refs.declared(id) == Some(definition)
+                && row.role == RefRole::SpecTarget
+                && row.range.lo == extent.name.lo
+        })
+        .ok_or(R::NoEvidence)?
+        .1;
+    respell_admissible(session, head, 0, NsRef::Real(ast.tu), false)?;
+    let arguments = Span::new(refs.get(head).range.hi, extent.name.hi);
+    check_retained_argument_bindings(session, definition, arguments, &[])
+}
+
+fn check_retained_argument_bindings(
+    session: &RequalSession<'_, '_>,
+    declaration: DeclId,
+    arguments: Span,
+    class_steps: &[WrittenRefId],
+) -> Result<(), RequalReason> {
+    let ast = session.ast;
+    let rows = session.rows_covering(declaration, arguments).ok_or(RequalReason::NoEvidence)?;
+    let tu = NsRef::Real(ast.tu);
+    for (at, id) in rows {
+        if super::position::contains(session.sm, arguments, at)
+            && !class_steps.contains(&id)
+            && ast.written_refs.get(id).flags & REF_BUILTIN == 0
+        {
+            respell_admissible(session, id, 0, tu, false)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn declarator_edit(
     session: &RequalSession<'_, '_>,
     (declaration, row, extent): (DeclId, &WrittenRef, DeclExtent),
@@ -233,7 +374,7 @@ pub(super) fn declarator_edit(
     {
         return Err(R::UnsupportedForm);
     }
-    let ptr_operators = ptr_operators(session, declaration, extent)?;
+    let ptr_operators = ptr_operators(session, declaration, extent, form)?;
     let suffix = if variable {
         if form == MemberDeclaratorForm::TrailingReturn {
             return Err(R::TrailingReturnForm);
@@ -291,9 +432,10 @@ fn rooted_declarator_name(kind: DeclKind, name: DeclName) -> bool {
 /// `[dcl.ptr]`, `[dcl.ref]`; WP-4968): each `*` with its attributes and
 /// cv-qualifiers, `&` or `&&` with its attributes, as in `R &ns::f(...)`,
 /// `R *const ns::f(...)` or `R &[[attr]] ns::f(...)`. Empty when the
-/// declarator starts at its declarator-id. A class member's declarator, a
-/// pointer to member (`R X::*ns::f()`), a parenthesized declarator (a
-/// function returning a pointer to function or to an array,
+/// declarator starts at its declarator-id. A retained explicit specialization
+/// can also leave its member's ptr-operators before the new parentheses.
+/// Other class members, a pointer to member (`R X::*ns::f()`), a parenthesized
+/// declarator (a function returning a pointer to function or to an array,
 /// `R (*ns::f())(int)`), an alternative token (`bitand`) or a
 /// vendor qualifier refuse with `UnsupportedForm`; a comment or macro
 /// expansion between them refuses as in the declarator-id.
@@ -301,6 +443,7 @@ fn ptr_operators(
     session: &RequalSession<'_, '_>,
     declaration: DeclId,
     extent: DeclExtent,
+    form: MemberDeclaratorForm,
 ) -> Result<Vec<Token>, RequalReason> {
     use RequalReason as R;
     if extent.own.lo == extent.qual {
@@ -308,10 +451,21 @@ fn ptr_operators(
     }
     let ast = session.ast;
     let decl = ast.decls.get(declaration);
-    if decl.kind() == DeclKind::CXXMethod
-        || decl.ctx().is_none_or(|owner| ast.decls.record(owner).is_some())
-    {
-        return Err(R::UnsupportedForm);
+    let owner = decl.ctx().ok_or(R::UnsupportedForm)?;
+    if decl.kind() == DeclKind::CXXMethod || ast.decls.record(owner).is_some() {
+        let outer_class = std::iter::successors(Some(owner), |&d| ast.decls.get(d).ctx())
+            .take_while(|&d| ast.decls.record(d).is_some())
+            .last();
+        // MemberDeclarator::new has checked the exact retained specialization
+        // for this split. This form leaves the operators in their old scope.
+        if !session.opening_split
+            || form != MemberDeclaratorForm::ParenthesizedRooted
+            || !outer_class
+                .and_then(|d| ast.spec_info(d))
+                .is_some_and(|(_, spec)| spec.kind == SpecKind::ExplicitSpecialization)
+        {
+            return Err(R::UnsupportedForm);
+        }
     }
     if !extent.own.lo.is_file() {
         return Err(R::InsideMacroInvocation);
@@ -485,7 +639,7 @@ impl ReturnName {
         session: &RequalSession<'_, '_>,
         owner: (DeclId, NsRef),
         at: Loc,
-        expected: &[(DeclId, DeclId)],
+        expected: &[FoundKey],
     ) -> Result<(), RequalReason> {
         let edited = session.edited_lookup()?;
         let refusal = RequalReason::TrailingReturnLookup;
@@ -499,7 +653,8 @@ impl ReturnName {
             )
             .map_err(|_| refusal)?
             .ok_or(refusal)?;
-        (found_set(session.ast, edited, self.kind, &after.found).as_deref() == Some(expected))
+        positioned_found_set(session.ast, edited, self.kind, &after)
+            .is_some_and(|after_set| found_set_matches(edited, self.kind, &after_set, expected))
             .then_some(())
             .ok_or(refusal)
     }
@@ -509,7 +664,7 @@ pub(super) fn check_return_type(
     session: &RequalSession<'_, '_>,
     extent: DeclExtent,
     at: Loc,
-    mut verify: impl FnMut(&ReturnName, &[(DeclId, DeclId)]) -> Result<(), RequalReason>,
+    mut verify: impl FnMut(&ReturnName, &[FoundKey]) -> Result<(), RequalReason>,
 ) -> Result<Span, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
@@ -549,8 +704,8 @@ pub(super) fn check_return_type(
             .map_err(|_| R::TrailingReturnLookup)?
             .ok_or(R::TrailingReturnLookup)?;
         name.scope = before.namespace;
-        let expected = found_set(ast, original, name.kind, &before.found)
-            .filter(|found| found.len() == 1 && found[0].0 == entity)
+        let expected = positioned_found_set(ast, original, name.kind, &before)
+            .filter(|found| found.len() == 1 && found[0].entity_decl() == Some(entity))
             .ok_or(R::TrailingReturnLookup)?;
         verify(&name, &expected)?;
     }

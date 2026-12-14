@@ -1,16 +1,16 @@
 15:9-15:13  type  'List' -> n::List@13:8 in=(anonymous)@15:13
-18:43-18:44  expr  'f' -> (dependent) in=Sel@19:8 def=0+adl
+18:43-18:44  expr  'f' -> (dependent) in=Sel@19:8 held def=0+adl
 18:43-18:44  expr  'f' -> n::f@14:5 spec=Sel@19:8 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@14:5)
 18:43-18:44  expr  'f' -> n::f@27:6 spec=Sel@19:8 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@27:6)
 18:43-18:44  expr  'f' -> n::f@14:5 key=default:Sel@19:8<n::List>#1 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@14:5)
 18:45-18:46  type  'L' -> L@18:16 in=Sel@19:8
-18:61-18:62  expr  'g' -> (dependent) in=Sel@19:8 def=0+adl
+18:61-18:62  expr  'g' -> (dependent) in=Sel@19:8 held def=0+adl
 18:61-18:62  expr  'g' -> n::g@15:7 spec=Sel@19:8 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::g@15:7)
 18:61-18:62  expr  'g' -> n::g@15:7 key=default:Sel@19:8<n::List>#1 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::g@15:7)
 18:63-18:64  type  'L' -> L@18:16 in=Sel@19:8
 18:29-18:33  template  'Pair' -> Pair@17:31 in=Sel@19:8
 19:27-19:28  type  'D' -> D@18:25 in=Sel::type@19:20
-20:28-20:29  expr  'f' -> (dependent) in=Nt@21:8 def=0+adl
+20:28-20:29  expr  'f' -> (dependent) in=Nt@21:8 held def=0+adl
 20:28-20:29  expr  'f' -> n::f@14:5 spec=Nt@21:8 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@14:5)
 20:28-20:29  expr  'f' -> n::f@27:6 spec=Nt@21:8 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@27:6)
 20:28-20:29  expr  'f' -> n::f@14:5 key=nttp-type:Nt@21:8<n::List>#1 how=adl adl-ns=n@12:11 adl-cls=n::List@13:8 adl-bring=n@12:11<-n::List@13:8 routes=adl-ns(n@12:11->n::f@14:5)

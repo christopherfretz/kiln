@@ -741,10 +741,9 @@ impl Substituter<'_, '_, '_> {
         if self.sema.ast.types.options().noexcept_in_type {
             return;
         }
-        let was_wr = self.sema.ast.written_refs.is_on();
-        if was_wr {
-            self.sema.ast.written_refs.set_on(false);
-        }
+        // A quiet window (spec/ast.md §18.19): a second substitution of the
+        // definition's parameter types, whose declaration's is recorded.
+        let quiet = self.sema.ast.written_refs.enter_quiet();
         for &a in pp {
             let at = self.sema.ast.decls.get(a).loc();
             let pd = self.sema.ast.decls.param(a).copied();
@@ -803,9 +802,7 @@ impl Substituter<'_, '_, '_> {
                 _ => {}
             }
         }
-        if was_wr {
-            self.sema.ast.written_refs.set_on(true);
-        }
+        self.sema.ast.written_refs.leave_quiet(quiet);
     }
 
     /// A fold-expression (§7.3, [temp.variadic]/11): the elements of its
@@ -1528,6 +1525,9 @@ impl Sema<'_, '_> {
                 let d = self.ast.exprs.decl(e);
                 if self.is_pack_decl(d) && !out.contains(&d) {
                     out.push(d);
+                }
+                if let Some((_, args)) = self.var_ref_args_to_substitute(e) {
+                    self.arg_list_packs(args, out, depth + 1);
                 }
                 return;
             }

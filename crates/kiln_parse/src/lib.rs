@@ -59,6 +59,9 @@ pub use kiln_ast::assoc::{
     AssocIncompleteReason, AssocIncompleteReasons, AssocSet, associated_entities,
     associated_entities_with_bringers,
 };
+pub use kiln_ast::odr_uses::{
+    OdrUnknown, OdrUse, OdrUseKind, OdrUseKinds, OdrUseState, OdrWitness,
+};
 pub use kiln_ast::side_effects::has_side_effects;
 pub use kiln_ast::visibility::{Visibility, VisibilityOptions, visibility};
 pub use kiln_sema::session::{
@@ -172,6 +175,10 @@ pub struct ParseOptions {
     /// (`-fkiln-written-ref-marks`; spec/ast.md §18.17): off by default,
     /// effective only with `written_refs`.
     pub written_ref_marks: bool,
+    /// What the use graph of the discarded-only marks does
+    /// (spec/ast.md §18.14.14): marks by default; the hidden driver
+    /// switches turn it off or run a pass of the two-pass check.
+    pub discard_check: kiln_sema::DiscardCheck,
     /// Record the static-initialization facts (`-fkiln-static-init-facts`;
     /// spec/ast.md §25): off by default.
     pub static_init_facts: bool,
@@ -181,6 +188,9 @@ pub struct ParseOptions {
     /// Self-check every function-name record (`KILN_FN_NAMES_VERIFY`,
     /// spec/ast.md §24.7); implies [`Self::fn_names`].
     pub fn_names_verify: bool,
+    /// Record the per-entity odr-use records (`-fkiln-odr-uses`,
+    /// `-fkiln-dump-odr-uses`; spec/ast.md §29.6): off by default.
+    pub odr_uses: bool,
     /// Record the declaration-extent table (`-fkiln-decl-extents`,
     /// `-fkiln-dump-decl-extents`; spec/ast.md §19): off by default.
     pub decl_extents: bool,
@@ -249,6 +259,11 @@ pub struct ParseOptions {
     /// `KILN_VERIFY_WRITTEN_REFS=1`, `-fkiln-dump-written-refs`) and
     /// report each fault as an error. Effective only with `written_refs`.
     pub verify_written_refs: bool,
+    /// At the end of the unit, check the odr-use records against every
+    /// definition of the unit (V1 of `KILN_VERIFY_ODR_USES`, spec/ast.md
+    /// §29.6.10; `-fkiln-dump-odr-uses`) and report each fault as an
+    /// error. Implies [`Self::odr_uses`].
+    pub verify_odr_uses: bool,
     /// The unit is a prefix ([`kiln_sema::Sema::tu_prefix`]): a header
     /// being precompiled, or the PCH producer's snapshot pass.
     pub prefix: bool,
@@ -269,6 +284,7 @@ impl Default for ParseOptions {
             image_census: false,
             verify_subst_failed: false,
             verify_written_refs: false,
+            verify_odr_uses: false,
             prefix: false,
             exceptions: true,
             rtti: true,
@@ -304,9 +320,11 @@ impl Default for ParseOptions {
             written_refs: false,
             written_ref_keys: false,
             written_ref_marks: false,
+            discard_check: kiln_sema::DiscardCheck::Marks,
             static_init_facts: false,
             fn_names: false,
             fn_names_verify: false,
+            odr_uses: false,
             decl_order_verify: false,
             decl_extents: false,
             clause_extents: false,
@@ -560,7 +578,11 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     s.set_fault_no_boundary(opts.fault_no_boundary);
     s.set_written_ref_marks(opts.written_ref_marks);
+    s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
+    if opts.odr_uses || opts.verify_odr_uses {
+        s.ast.odr_uses.enable();
+    }
     s.ast.fn_names.set_on(opts.fn_names);
     s.ast.fn_names.set_verify(opts.fn_names_verify);
     s.ast.decl_extents.set_on(opts.decl_extents || opts.decl_order_verify);
@@ -779,6 +801,13 @@ fn finish_tu<'a, 'sm>(
     s.ast.build_ref_directives();
     // The silent-failure marks are final now (spec/ast.md §4.1).
     s.flush_subst_failed();
+    // No instantiation follows: the discarded-only marks are decided
+    // (spec/ast.md §18.14.14), before the verifier reads them.
+    s.finalize_discard_marks();
+    // Selection coverage answers `UnitErrors` (spec/ast.md §18.19).
+    if s.has_errors() {
+        s.ast.written_refs.note_unit_errors();
+    }
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
     }
@@ -788,6 +817,9 @@ fn finish_tu<'a, 'sm>(
     }
     if opts.decl_order_verify {
         s.report_decl_order_violations(src.source_manager());
+    }
+    if opts.verify_odr_uses {
+        s.report_odr_use_faults();
     }
     let name = main.rsplit('/').next().unwrap_or(main);
     let inst_report = s.instantiation_report(name);
@@ -831,9 +863,14 @@ fn finish_tu<'a, 'sm>(
     }
     let tokens = src.token_count();
     // The splits are known only now (spec/parse.md §2.6).
-    let token_table = src
-        .take_token_rows()
-        .map(|rows| TokenTable::build(rows, &ast.split_greaters, src.source_manager()));
+    let token_table = src.take_token_rows().map(|rows| {
+        TokenTable::build(
+            rows,
+            src.take_pragma_identifiers(),
+            &ast.split_greaters,
+            src.source_manager(),
+        )
+    });
     let tu = ParsedTu {
         ast,
         oven,
@@ -974,8 +1011,23 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     p.s.set_fault_no_boundary(opts.fault_no_boundary);
     p.s.set_written_ref_marks(opts.written_ref_marks);
+    p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).
     p.s.ast.static_init_facts = opts.static_init_facts;
+    // The consumer records from its own options. A restored snapshot
+    // carries the producer's records, which a consumer that records
+    // continues and one that does not drops; a prefix without records
+    // (the driver refuses such a snapshot, but a prefix parsed in process
+    // without recording has none) leaves the prefix unrecorded
+    // (spec/ast.md §29.6.6, §29.6.11).
+    if opts.odr_uses || opts.verify_odr_uses {
+        if !p.s.ast.odr_uses.is_on() {
+            p.s.ast.odr_uses.enable();
+            p.s.ast.odr_uses.set_prefix_unrecorded();
+        }
+    } else if p.s.ast.odr_uses.is_on() {
+        p.s.ast.odr_uses = kiln_ast::odr_uses::OdrUses::default();
+    }
     // The consumer's target decides availability (spec/sema.md
     // "Availability").
     p.s.ast.availability_target = opts.availability_target;

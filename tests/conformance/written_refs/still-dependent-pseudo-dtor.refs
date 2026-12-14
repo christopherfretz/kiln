@@ -1,6 +1,6 @@
 11:13-11:14  type  'X' -> X@10:8 in=X::Q@11:9 how=injected
 17:52-17:53  expr  'p' -> p@17:47 in=(lambda)::operator()@17:38
-17:56-17:57  type  'Q' -> (dependent) tilde=17:55 in=(lambda)::operator()@17:38
+17:56-17:57  type  'Q' -> (dependent) tilde=17:55 in=(lambda)::operator()@17:38 held
 17:56-17:57  type  'Q' -> X::Q@11:9 spec=(lambda)::operator()<X>@17:38
 17:56-17:57  type  'Q' -> (dependent) key=alias:A@17:25<X>
 17:64-17:65  type  'T' -> T@17:16 in=A@17:25
@@ -12,7 +12,7 @@
 19:18-19:19  type  'X' -> X@10:8 in=static_assert@19:1
 19:15-19:17  concept  'CA' -> CA@18:27 in=static_assert@19:1
 22:52-22:53  expr  'p' -> p@22:47 in=(lambda)::operator()@22:38
-22:56-22:57  type  'Q' -> (dependent) tilde=22:55 in=(lambda)::operator()@22:38
+22:56-22:57  type  'Q' -> (dependent) tilde=22:55 in=(lambda)::operator()@22:38 held
 22:56-22:57  type  'Q' -> X::Q@11:9 spec=(lambda)::operator()<X>@22:38
 22:56-22:57  type  'Q' -> (dependent) key=default:Wrap@22:79<X>#1
 22:64-22:65  type  'T' -> T@22:16 in=Wrap@22:79

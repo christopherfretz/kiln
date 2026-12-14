@@ -323,6 +323,9 @@ pub struct TestSpec {
     /// `fn-names:`: the golden function-name span dump
     /// (`-fkiln-dump-fn-names`, spec/ast.md §24.6), relative to the test.
     pub fn_names: Option<PathBuf>,
+    /// `odr-uses:`: the golden odr-use dump (`-fkiln-dump-odr-uses`,
+    /// spec/ast.md §29.6.8), relative to the test.
+    pub odr_uses: Option<PathBuf>,
     /// `decl-extents: <golden> unordered`: compared as sorted lines (an
     /// importer built from a module image numbers its declarations in
     /// another order than a parse; WP-2091).
@@ -349,6 +352,10 @@ pub struct TestSpec {
     /// test's program must find the undefined-behaviour and address sanitizer runtimes (compiler-rt);
     /// otherwise the test is a SKIP. The runner probes for them.
     pub requires_sanitizer_runtime: bool,
+    /// `requires: bmi-image`: the test's module files must be able to carry
+    /// a declaration image, so it is a SKIP under `--bmi-kind 1`, whose
+    /// kind-1 files carry none and are imported by replay.
+    pub requires_bmi_image: bool,
     /// `verify`: the outcome is clang's `-verify` check of the test's
     /// `expected-*` comments, under the compiler and the oracle.
     pub verify: bool,
@@ -554,6 +561,7 @@ impl TestSpec {
             || self.written_refs.is_some()
             || self.decl_extents.is_some()
             || self.fn_names.is_some()
+            || self.odr_uses.is_some()
             || self.pp_record.is_some()
     }
 }
@@ -613,6 +621,8 @@ struct Parser {
     decl_extents_line: usize,
     fn_names: Option<PathBuf>,
     fn_names_line: usize,
+    odr_uses: Option<PathBuf>,
+    odr_uses_line: usize,
     pp_record: Option<PathBuf>,
     pp_record_line: usize,
     ast_implicit: bool,
@@ -620,6 +630,7 @@ struct Parser {
     requires_target: Option<String>,
     requires_host: Option<String>,
     requires_sanitizer_runtime: bool,
+    requires_bmi_image: bool,
     /// Line of `verify` (0: absent).
     verify_line: usize,
     /// Line of the first `diag:` / `strict-diags` (0: none).
@@ -705,6 +716,8 @@ impl Parser {
             decl_extents_line: 0,
             fn_names: None,
             fn_names_line: 0,
+            odr_uses: None,
+            odr_uses_line: 0,
             pp_record: None,
             pp_record_line: 0,
             ast_implicit: false,
@@ -712,6 +725,7 @@ impl Parser {
             requires_target: None,
             requires_host: None,
             requires_sanitizer_runtime: false,
+            requires_bmi_image: false,
             verify_line: 0,
             diag_line: 0,
             requires_clang: None,
@@ -869,6 +883,16 @@ impl Parser {
                 } else {
                     self.fn_names_line = line;
                     self.fn_names = Some(PathBuf::from(value));
+                }
+            }
+            "odr-uses" => {
+                if self.odr_uses.is_some() {
+                    self.err(line, "duplicate `odr-uses`");
+                } else if value.is_empty() {
+                    self.err(line, "`odr-uses` requires a path");
+                } else {
+                    self.odr_uses_line = line;
+                    self.odr_uses = Some(PathBuf::from(value));
                 }
             }
             "decl-extents" => {
@@ -1248,8 +1272,8 @@ impl Parser {
     fn requires_directive(&mut self, line: usize, value: &str) {
         let usage = format!(
             "expected `requires: target-<arch>` (<arch> one of {}), `requires: clang>=X[.Y[.Z]]`, \
-             `requires: clang<X[.Y[.Z]]`, `requires: llvm>=N`, `requires: llvm<N` or \
-             `requires: sanitizer-runtime`",
+             `requires: clang<X[.Y[.Z]]`, `requires: llvm>=N`, `requires: llvm<N`, \
+             `requires: sanitizer-runtime` or `requires: bmi-image`",
             TARGET_ARCHES.join(" ")
         );
         if value == "sanitizer-runtime" {
@@ -1257,6 +1281,11 @@ impl Parser {
                 self.err(line, "duplicate `requires: sanitizer-runtime`");
             }
             self.requires_sanitizer_runtime = true;
+        } else if value == "bmi-image" {
+            if self.requires_bmi_image {
+                self.err(line, "duplicate `requires: bmi-image`");
+            }
+            self.requires_bmi_image = true;
         } else if let Some(f) = value.strip_prefix("host-") {
             if !HOST_FEATURES.contains(&f) {
                 self.err(
@@ -1535,6 +1564,18 @@ impl Parser {
                 self.err(line, "`fn-names` cannot share a test with another dump golden");
             }
         }
+        if self.odr_uses.is_some() {
+            let line = self.odr_uses_line;
+            if !matches!(expect, Expect::CompileOk | Expect::CompileFail) {
+                self.err(line, "`odr-uses` only applies to `compile-ok` and `compile-fail` tests");
+            } else if self.written_refs.is_some()
+                || self.decl_extents.is_some()
+                || self.fn_names.is_some()
+            {
+                // Every dump goes to standard output.
+                self.err(line, "`odr-uses` cannot share a test with another dump golden");
+            }
+        }
         if self.pp_record.is_some()
             && !matches!(expect, Expect::CompileOk | Expect::CompileFail | Expect::Pp)
         {
@@ -1655,6 +1696,7 @@ impl Parser {
             written_refs: self.written_refs,
             decl_extents: self.decl_extents,
             fn_names: self.fn_names,
+            odr_uses: self.odr_uses,
             decl_extents_unordered: self.decl_extents_unordered,
             pp_record: self.pp_record,
             ast_implicit: self.ast_implicit,
@@ -1662,6 +1704,7 @@ impl Parser {
             requires_target: self.requires_target,
             requires_host: self.requires_host,
             requires_sanitizer_runtime: self.requires_sanitizer_runtime,
+            requires_bmi_image: self.requires_bmi_image,
             verify,
             requires_clang: self.requires_clang,
             requires_clang_below: self.requires_clang_below,
@@ -1843,6 +1886,18 @@ mod tests {
         assert!(parse("//@ fn-names: a.names\n//@ fn-names: b.names\n", Lang::Cxx).is_err());
         assert!(parse("//@ fn-names: a.names\n//@ expect: run\n", Lang::Cxx).is_err());
         let two = "//@ fn-names: a.names\n//@ decl-extents: a.extents\n";
+        assert!(parse(two, Lang::Cxx).is_err());
+    }
+
+    #[test]
+    fn odr_uses_golden() {
+        let s = ok("//@ odr-uses: a.odr\n");
+        assert_eq!(s.odr_uses.as_deref(), Some(Path::new("a.odr")));
+        assert!(s.is_kiln_specific());
+        assert!(parse("//@ odr-uses:\n", Lang::Cxx).is_err());
+        assert!(parse("//@ odr-uses: a.odr\n//@ odr-uses: b.odr\n", Lang::Cxx).is_err());
+        assert!(parse("//@ odr-uses: a.odr\n//@ expect: run\n", Lang::Cxx).is_err());
+        let two = "//@ odr-uses: a.odr\n//@ fn-names: a.names\n";
         assert!(parse(two, Lang::Cxx).is_err());
     }
 
@@ -2042,6 +2097,16 @@ mod tests {
         assert!(!ok("//@ expect: run\n").requires_sanitizer_runtime);
         let e = errs("//@ requires: sanitizer-runtime\n//@ requires: sanitizer-runtime\n");
         assert!(e.iter().any(|e| e.contains("duplicate `requires: sanitizer-runtime`")), "{e:?}");
+    }
+
+    #[test]
+    fn requires_bmi_image_directive() {
+        let s = ok("//@ module: m=Inputs/m.cppm\n//@ requires: bmi-image\n");
+        assert!(s.requires_bmi_image);
+        assert!(!ok("//@ module: m=Inputs/m.cppm\n").requires_bmi_image);
+        let e =
+            errs("//@ module: m=Inputs/m.cppm\n//@ requires: bmi-image\n//@ requires: bmi-image\n");
+        assert!(e.iter().any(|e| e.contains("duplicate `requires: bmi-image`")), "{e:?}");
     }
 
     /// WP-810: `requires: host-sve` parses, rejects unknown features and

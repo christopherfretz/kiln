@@ -1109,7 +1109,13 @@ impl Sema<'_, '_> {
         } else {
             let n = *self.ast.exprs.get(e);
             let nns = self.ast.templates.expr_nns.get(e).copied();
-            let targs = self.ast.templates.expr_targs.get(e).copied();
+            let targs = self
+                .ast
+                .templates
+                .expr_targs
+                .get(e)
+                .copied()
+                .map(|list| self.by_address_fn_args(&decls, list, n.loc()).unwrap_or(list));
             let adl = n.aux() != 0;
             let dep = self.overload_set_is_dependent(&decls);
             if decls.len() > 1 {
@@ -1254,7 +1260,7 @@ impl Sema<'_, '_> {
     /// assumed a template ([temp.names]/3): a non-member function, or
     /// from C++20 a member function too (clang 22; the template-id is then
     /// diagnosed as not referring to a template).
-    fn is_assumable_function(&self, d: DeclId) -> bool {
+    pub(crate) fn is_assumable_function(&self, d: DeclId) -> bool {
         match self.kind_of(d) {
             DeclKind::Function => true,
             DeclKind::CXXMethod => self.std >= kiln_lex::Std::Cxx20,
@@ -1475,6 +1481,7 @@ impl Sema<'_, '_> {
             self.emit(msg);
             return self.act_on_error_expr(&[], loc);
         }
+        let list = self.by_address_fn_args(&decls, list, loc).unwrap_or(list);
         let dep = self.overload_set_is_dependent(&decls);
         let adl = qualifier.is_none() && call && self.template_id_uses_adl(&decls, found.naming);
         // [basic.link]/14: the template-id names every function template
@@ -2020,29 +2027,54 @@ impl Sema<'_, '_> {
                 ))
             }
             DeclKind::VarTemplate => {
-                if !dep_args && !args.iter().any(|&a| self.is_pack_expansion_arg(a)) {
-                    // [temp.names]/1, [temp.inst]/7: names the
-                    // specialization (§4.7).
-                    let locs = self.take_template_arg_locs();
-                    let v = self.get_var_spec(d, args, &locs, l)?;
-                    let list = self.resolved_written_arg_list(args);
-                    let extra = kiln_ast::expr::DeclRefExtra {
-                        qualifier: None,
-                        template_args: Some(list),
-                        found_decl: Some(self.ast.first(d)),
+                let (list, converted_dependent) =
+                    if !dep_args && !args.iter().any(|&a| self.is_pack_expansion_arg(a)) {
+                        let locs = self.take_template_arg_locs();
+                        let tmpl = self.ast.first(d);
+                        let conv = self.check_template_args(tmpl, args, &locs, l)?;
+                        if !conv.by_address {
+                            // [temp.names]/1, [temp.inst]/7: names the
+                            // specialization (§4.7).
+                            let v = self.var_spec_for_converted(tmpl, conv, args, l)?;
+                            let list = self.resolved_written_arg_list(args);
+                            let extra = kiln_ast::expr::DeclRefExtra {
+                                qualifier: None,
+                                template_args: Some(list),
+                                found_decl: Some(tmpl),
+                            };
+                            let e = self.build_decl_ref_extra(v, l, Some(extra));
+                            // A written type argument can still require substitution
+                            // after its canonical type has selected the specialization.
+                            if self.has_erased_type_arg_dependence(list) {
+                                if self
+                                    .ast
+                                    .types
+                                    .arg_list_flags(list)
+                                    .contains(TypeFlags::UNEXPANDED_PACK)
+                                {
+                                    self.ast.exprs.mark_unexpanded_pack(e);
+                                } else {
+                                    self.ast.exprs.mark_instantiation_dependent(e);
+                                }
+                            }
+                            return Ok(TemplateIdRef::Value(e));
+                        }
+                        self.discard_resolved_nttp_exprs(args);
+                        (self.by_address_written_list(list), true)
+                    } else {
+                        // Checked against the parameters even so (clang
+                        // `CheckTemplateArgumentList`, §3.2).
+                        self.check_dependent_template_args(d, args, l)?;
+                        (self.by_address_written_list(list), false)
                     };
-                    return Ok(TemplateIdRef::Value(self.build_decl_ref_extra(v, l, Some(extra))));
-                }
-                // Checked against the parameters even so (clang
-                // `CheckTemplateArgumentList`, §3.2).
-                self.check_dependent_template_args(d, args, l)?;
                 self.check_var_template_own_init(d, list, l)?;
                 let n = self.ast.decls.get(d).name();
-                let dep_name = self
-                    .ast
-                    .types
-                    .template_name_flags(name)
-                    .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
+                let dep_name = converted_dependent
+                    || self
+                        .ast
+                        .types
+                        .template_name_flags(name)
+                        .intersects(TypeFlags::DEPENDENT_INSTANTIATION);
                 let e = self.builder().unresolved_lookup_in(
                     n,
                     &[d],
@@ -2055,6 +2087,7 @@ impl Sema<'_, '_> {
                 Ok(TemplateIdRef::Value(e))
             }
             DeclKind::FunctionTemplate => {
+                let list = self.by_address_fn_args(&[d], list, l).unwrap_or(list);
                 let n = self.ast.decls.get(d).name();
                 let dep = self.overload_set_is_dependent(&[d]);
                 let e =
@@ -2244,6 +2277,9 @@ impl Sema<'_, '_> {
             let at = self.begin_loc(e);
             self.act_on_error_expr(&[e], at)
         } else if self.check_constraint_expression(e) {
+            // The definition holds its constraint's non-dependent reads
+            // (spec/ast.md §18.14.11, WP-5125).
+            self.hold_concept_constraint(e);
             e
         } else {
             let at = self.ast.exprs.get(e).loc();

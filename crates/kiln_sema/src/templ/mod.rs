@@ -272,6 +272,19 @@ impl HeadBuild {
     }
 }
 
+/// The template-id an argument conversion converts (spec/ast.md
+/// §18.14.13, WP-5118): its template, how many leading converted
+/// positions came from its arguments (`usize::MAX` until a default is
+/// taken), and whether the compiler formed it (no argument locations).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ConvSpelling {
+    pub(crate) template: DeclId,
+    pub(crate) written: usize,
+    pub(crate) formed: bool,
+    /// The converted arguments, sugared, once the conversion succeeded.
+    pub(crate) args: ArgListId,
+}
+
 /// The template state of [`Sema`] (spec/sema-templates.md §11.2; the
 /// engine's `InstState` is WP-070's).
 #[derive(Clone, Debug, Default, kiln_snap::Snap)]
@@ -325,6 +338,27 @@ pub struct TemplState {
     /// transient, `None` at a snapshot point.
     #[snap(skip)]
     pub(crate) dependent_subst_frame: Option<usize>,
+    /// The template-id whose arguments the innermost argument conversion
+    /// converts, for the spelling of a `DefaultArg` or `NttpType` key it
+    /// opens (spec/ast.md §18.14.13, WP-5118). Not in a snapshot:
+    /// transient, `None` at a snapshot point.
+    #[snap(skip)]
+    pub(crate) conv_spelling: Option<ConvSpelling>,
+    /// The spelling context of the last finished argument conversion,
+    /// read by the alias template-id that ran it (§18.14.13). Not in a
+    /// snapshot: transient.
+    #[snap(skip)]
+    pub(crate) conv_done: Option<ConvSpelling>,
+    /// The spelling of the arguments the next satisfaction check's key
+    /// is opened with, set by its caller (§18.14.13). Not in a snapshot:
+    /// transient.
+    #[snap(skip)]
+    pub(crate) sat_spelling: Option<kiln_ast::written_refs::KeySpelling>,
+    /// Where the prior arguments of the next default template argument
+    /// came from, when no conversion formed them (§18.14.13). Not in a
+    /// snapshot: transient.
+    #[snap(skip)]
+    pub(crate) default_rest: Option<kiln_ast::written_refs::SpellingRest>,
     /// The head consumed by the declaration being built: its pattern is
     /// wrapped in a template decl by [`Sema::finish_template_pattern`].
     pub(crate) cur: Option<TemplateParamListId>,
@@ -448,17 +482,34 @@ pub struct TemplState {
     /// missed. A use of the stored value charges its reader (WP-5081).
     /// Carried in PCH snapshots and module images by first declaration.
     pub(crate) value_init_miss: kiln_source::fx::FxHashSet<DeclId>,
+    /// Rule S (spec/ast.md §18.14.11, WP-5142), keyed by first declaration:
+    /// the selection bits of class templates, set by a declaration whose
+    /// head part missed that declares an explicit specialization of the
+    /// template, an explicitly specialized member of one of its
+    /// specializations, or a member of one of its specializations outside
+    /// the class; and the selection marks of class template
+    /// specializations whose pattern was chosen while a partial
+    /// specialization's head bit was set. Read by a completion request and
+    /// by a use of a member that requests no completion of its class.
+    /// Templates and specializations never share a key. Carried in PCH
+    /// snapshots and module images.
+    pub(crate) selection_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Functions whose computed implicit or defaulted exception
     /// specification (a lazy member extent) read a part no written proof
     /// or key covers, keyed by first declaration (spec/ast.md §18.14.11,
     /// WP-5033 M3): reading the specification charges. Carried in PCH
     /// snapshots and module images.
     pub(crate) exc_spec_miss: kiln_source::fx::FxHashSet<DeclId>,
-    /// `constexpr` and `consteval` functions whose parsed body (a body
-    /// extent, spec/ast.md §18.14.11) read a part no key or written proof
-    /// covers, keyed by the first declaration of the defining function
-    /// (the pattern of a templated one): a constant evaluation that calls
-    /// the function charges. Carried in PCH snapshots and module images.
+    /// Functions whose body read a part no key or written proof covers,
+    /// keyed by the first declaration of the defining function (the
+    /// pattern of a templated one), spec/ast.md §18.14.11: a `constexpr`
+    /// or `consteval` function's parsed body (a body extent, WP-5075), so a
+    /// constant evaluation that calls the function charges, and a templated
+    /// function's written body (ctor-initializers included) that read a
+    /// missed class (a part read scope, WP-5078), so a proof that reuses
+    /// the body fails. Kept apart from `extent_miss`, whose bit on a
+    /// function stands for its declaration extent (a candidate probes it).
+    /// Carried in PCH snapshots and module images.
     pub(crate) body_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Cached satisfaction checks `(concept or template, canonical
     /// arguments)` whose computation charged a holder (rule O, spec/ast.md
@@ -466,12 +517,24 @@ pub struct TemplState {
     /// charges the reader as the first check did. Carried in PCH
     /// snapshots (module images do not carry the satisfaction cache).
     pub(crate) sat_memo_miss: kiln_source::fx::FxHashSet<(DeclId, ArgListId)>,
+    /// The extent bits published clear that still wait on a late charge,
+    /// and the keys that relied on one (spec/ast.md §18.14.11, WP-5121):
+    /// settled at the end of the unit. Carried in PCH snapshots and module
+    /// images.
+    pub(crate) late: crate::written_keys::LateBits,
     /// Templated functions made invalid by their body (the constexpr
     /// variable rule, `constexpr_body.rs`), not by their declaration: a
     /// deduction still runs, and its specialization is a substitution
     /// failure (clang marks only the `FunctionDecl` invalid, not its
     /// template, and an instantiation of it is invalid too). WP-414.
     pub(crate) body_invalid: kiln_source::fx::FxHashSet<DeclId>,
+    /// Friend functions of templated classes' patterns declared as
+    /// definitions (a body, `= delete` or `= default` follows the
+    /// declarator), from their declaration on: the body of a friend defined
+    /// in its class is attached only at the end of the class, and such a
+    /// friend never keys an entity (`Sema::is_pattern_friend_fn_definition`,
+    /// spec/ast.md §4.4). WP-5134.
+    pub(crate) pattern_friend_fn_defs: kiln_source::fx::FxHashSet<DeclId>,
     /// Function template specializations whose explicit-specifier is
     /// not substituted yet: deduction checks the associated constraints
     /// first ([`Sema::get_function_spec_signature`], §6.1).
@@ -1042,14 +1105,6 @@ impl Sema<'_, '_> {
 
     /// Leaves the template parameter scope of the innermost head.
     pub fn act_on_finish_template_decl(&mut self) {
-        if let Some(&(depth, pattern, t)) = self.key_scopes.head_vars.last()
-            && depth >= self.templ.heads.len()
-        {
-            let _ = self.key_scopes.head_vars.pop();
-            if depth == self.templ.heads.len() {
-                self.note_template_head_reads(pattern, t);
-            }
-        }
         if let Some(i) = self.scopes.iter().rposition(|s| s.kind == ScopeKind::TemplateParams) {
             self.scopes.truncate(i);
         }
@@ -1063,13 +1118,6 @@ impl Sema<'_, '_> {
         }
         self.templ.heads.pop();
         self.ast.templates.dependent_depth = self.ast.templates.dependent_depth.saturating_sub(1);
-        self.clear_head_reads();
-    }
-
-    /// The written-refs position where the innermost template head began
-    /// (`act_on_template_params_start`).
-    pub(crate) fn head_refs_start(&self) -> Option<u32> {
-        self.templ.heads.last().map(|h| h.refs.0)
     }
 
     fn param_head(&self, name: Option<(Symbol, Loc)>, loc: Loc) -> DeclHead {
@@ -2446,17 +2494,6 @@ impl Sema<'_, '_> {
         if let (Some(old), true) = (old, heads_match) {
             self.record_inherited_defaults(list, old);
         }
-        // The head's reads are the pattern's (spec/ast.md §18.14.11): a
-        // class template's extent takes them over when it opens, a variable
-        // template's with its initializer when its head ends.
-        match kind {
-            DeclKind::ClassTemplate => {}
-            DeclKind::VarTemplate => {
-                let depth = self.templ.heads.len();
-                self.key_scopes.head_vars.push((depth, pattern, t));
-            }
-            _ => self.note_template_head_reads(pattern, t),
-        }
         Some(t)
     }
 
@@ -2851,9 +2888,9 @@ impl Sema<'_, '_> {
             && self.ast.decls.function(f).is_some()
             && let Some((lo, hi)) = d.trailing_requires_refs
         {
-            self.ast.written_refs.set_subst_region(
+            self.ast.written_refs.append_subst_region(
                 f,
-                &[RegionSpan { lo, hi, part: RegionPart::Constraint, index: 0 }],
+                RegionSpan { lo, hi, part: RegionPart::Constraint, index: 0 },
             );
         }
     }
@@ -3025,40 +3062,30 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Attach the head and trailing constraint spans to the declaration
-    /// that took this template list. Concepts, aliases and partials have
-    /// already recorded their additional regions at their formation sites.
-    pub fn note_template_constraint_region(
+    /// Attach the head's spans to the class or variable template declaration
+    /// that wrote this list. Other template kinds record their head spans
+    /// when they are formed.
+    pub fn note_primary_template_head_region(
         &mut self,
         mark: Option<kiln_ast::written_refs::RefMark>,
         list: TemplateParamListId,
         parsed: Option<DeclId>,
     ) {
-        use kiln_ast::written_refs::RegionPart;
-
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
             return;
         }
         let Some(mark) = mark else { return };
         let Some(head) = self.templ.heads.last().filter(|h| h.list == Some(list)) else { return };
-        let spans: Vec<_> = head
-            .region_spans
-            .iter()
-            .copied()
-            .filter(|s| s.part == RegionPart::Constraint)
-            .collect();
-        if spans.is_empty() {
+        if head.region_spans.is_empty() {
             return;
         }
         let Some(owner) = self.template_head_owner(mark.decls).or(parsed) else { return };
         let template = self.ast.described_template(owner).unwrap_or(owner);
-        if self.kind_of(template) == DeclKind::FunctionTemplate {
-            return;
-        }
-        if self.ast.template_info(template).is_some_and(|info| info.params == list)
+        if matches!(self.kind_of(template), DeclKind::ClassTemplate | DeclKind::VarTemplate)
+            && self.ast.template_info(template).is_some_and(|info| info.params == list)
             && !self.ast.written_refs.has_subst_region(template)
         {
-            self.ast.written_refs.set_subst_region(template, &spans);
+            self.ast.written_refs.set_subst_region(template, &head.region_spans);
         }
     }
 
@@ -3165,6 +3192,9 @@ impl Sema<'_, '_> {
         if !spans.iter().any(|s| s.part != RegionPart::Constraint) {
             spans.push(RegionSpan { lo: 0, hi: 0, part: RegionPart::ReturnType, index: 0 });
         }
+        // A member's repeated partial arguments are for coverage queries.
+        // They cannot replace the empty signature marker of a deduction.
+        spans.extend(self.member_partial_args_span(d));
         if overflowed || spans.len() > usize::from(u16::MAX) {
             self.ast.written_refs.clear_subst_region(tmpl);
             return;
@@ -3180,7 +3210,19 @@ impl Sema<'_, '_> {
         if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() || lo >= hi {
             return;
         }
-        let Some(tmpl) = self.ast.described_template(func) else { return };
+        let Some(tmpl) = self.ast.described_template(func) else {
+            // A member of a class template: the span is the function's own
+            // (spec/ast.md §18.19).
+            if self.ast.decls.get(func).has(DeclFlags::DEPENDENT_CTX)
+                && self.ast.decls.function(func).is_some()
+            {
+                self.append_coverage_spans(
+                    func,
+                    &[RegionSpan { lo, hi, part: RegionPart::Noexcept, index: 0 }],
+                );
+            }
+            return;
+        };
         if self.kind_of(tmpl) != DeclKind::FunctionTemplate
             || !self.ast.written_refs.has_subst_region(tmpl)
         {
@@ -3191,6 +3233,269 @@ impl Sema<'_, '_> {
         spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
         spans.dedup();
         self.ast.written_refs.set_subst_region(tmpl, &spans);
+    }
+
+    /// Appends the selection-coverage spans `add` to written declaration
+    /// `decl`'s region, after the spans it has (spec/ast.md §18.19; keys on
+    /// and outside instantiation only). The first spans of a declaration
+    /// without a region mark it as recorded; an empty `ReturnType` span
+    /// does when `add` has none.
+    pub(crate) fn append_coverage_spans(
+        &mut self,
+        decl: DeclId,
+        add: &[kiln_ast::written_refs::RegionSpan],
+    ) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on() || !self.inst.stack.is_empty() {
+            return;
+        }
+        let had = self.ast.written_refs.has_subst_region(decl);
+        let mut spans = self.ast.written_refs.subst_region_spans(decl).to_vec();
+        let before = spans.len();
+        for &s in add {
+            if s.lo < s.hi && !spans.contains(&s) {
+                spans.push(s);
+            }
+        }
+        if spans.len() == before {
+            if !had {
+                let mark = RegionSpan { lo: 0, hi: 0, part: RegionPart::ReturnType, index: 0 };
+                self.ast.written_refs.set_subst_region(decl, &[mark]);
+            }
+            return;
+        }
+        self.ast.written_refs.set_subst_region(decl, &spans);
+    }
+
+    /// Records the signature spans of templated function `f` that is not a
+    /// template (a member of a class template): `ReturnType`, `ParamType`,
+    /// `Noexcept`, `Explicit` and its parameters' `DefaultArg`, as
+    /// [`Self::note_function_template_region`] records a function
+    /// template's, on `f` itself (spec/ast.md §18.19; keys on only).
+    pub(crate) fn note_templated_function_region(
+        &mut self,
+        f: DeclId,
+        ds: Option<&crate::DeclSpec>,
+        d: &crate::Declarator,
+    ) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.ast.decls.function(f).is_none()
+            || self.ast.described_template(f).is_some()
+            || self.ast.decls.get(f).misc().friend() != kiln_ast::decl::FriendKind::None
+            || d.lambda
+            || d.param_type_refs_overflow
+        {
+            return;
+        }
+        let mut spans: Vec<RegionSpan> = Vec::new();
+        let mut push = |lo: u32, hi: u32, part: RegionPart, index: u16| {
+            spans.push(RegionSpan { lo, hi, part, index });
+        };
+        let params = self.ast.decls.function(f).map(|fd| fd.params);
+        if let Some(params) = params {
+            for (idx, p) in self.ast.lists.iter::<DeclId>(params).enumerate() {
+                let Ok(index) = u16::try_from(idx) else { break };
+                for &sp in self.ast.written_refs.subst_region_spans(p) {
+                    if sp.part == RegionPart::DefaultArg {
+                        push(sp.lo, sp.hi, RegionPart::DefaultArg, index);
+                    }
+                }
+            }
+        }
+        if let Some(ds) = ds {
+            if let Some((lo, hi)) = ds.explicit_refs {
+                push(lo, hi, RegionPart::Explicit, 0);
+            }
+            push(
+                ds.type_specifier_refs.start as u32,
+                ds.type_specifier_refs.end as u32,
+                RegionPart::ReturnType,
+                0,
+            );
+        }
+        if let Some((lo, hi)) = d.conversion_type_refs {
+            push(lo, hi, RegionPart::ReturnType, 0);
+        }
+        for &(index, lo, hi) in &d.param_type_refs {
+            push(lo, hi, RegionPart::ParamType, index);
+        }
+        for r in &d.returned_type_refs {
+            push(r.start as u32, r.end as u32, RegionPart::ReturnType, 0);
+        }
+        if let Some((lo, hi)) = d.noexcept_refs {
+            push(lo, hi, RegionPart::Noexcept, 0);
+        }
+        if let Some((lo, hi)) = d.trailing_return_refs {
+            push(lo, hi, RegionPart::ReturnType, 0);
+        }
+        if let Some(all) = self.member_partial_args_span(d) {
+            spans.push(all);
+        }
+        spans.sort_unstable_by_key(|s| (s.lo, s.hi, s.part, s.index));
+        self.append_coverage_spans(f, &spans);
+    }
+
+    /// Records the declared type of templated variable `var` (a static data
+    /// member of a class template, a variable template or a variable in a
+    /// templated namespace-scope context) as a `DeclType` span: the
+    /// decl-specifier-seq's type entries (spec/ast.md §18.19; keys on only).
+    pub(crate) fn note_templated_var_region(
+        &mut self,
+        var: DeclId,
+        ds: &crate::DeclSpec,
+        declarator: &crate::Declarator,
+    ) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.inst.stack.is_empty()
+            || !self.ast.decls.get(var).has(DeclFlags::DEPENDENT_CTX)
+            || self.kind_of(var) != DeclKind::Var
+            || !self.ast.decls.get(var).ctx().is_none_or(|c| {
+                matches!(
+                    self.kind_of(c),
+                    DeclKind::TranslationUnit
+                        | DeclKind::Namespace
+                        | DeclKind::LinkageSpec
+                        | DeclKind::Export
+                        | DeclKind::CXXRecord
+                )
+            })
+        {
+            return;
+        }
+        let (lo, hi) = (ds.type_specifier_refs.start as u32, ds.type_specifier_refs.end as u32);
+        let mut spans = vec![RegionSpan { lo, hi, part: RegionPart::DeclType, index: 0 }];
+        spans.extend(self.member_partial_args_span(declarator));
+        self.append_coverage_spans(var, &spans);
+    }
+
+    /// The out-of-line member's written copy of a class partial's argument
+    /// list. Stored on the member, outside the partial match's key region.
+    fn member_partial_args_span(
+        &self,
+        d: &crate::Declarator,
+    ) -> Option<kiln_ast::written_refs::RegionSpan> {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        self.ast.partial_spec_info(d.qualifier?)?;
+        let (lo, hi) = d.partial_args_refs?;
+        (lo < hi).then_some(RegionSpan { lo, hi, part: RegionPart::Args, index: 0 })
+    }
+
+    /// Records the written enum-base `[lo, hi)` of templated enumeration
+    /// `e` as an `EnumBase` span (spec/ast.md §18.19; keys on only).
+    pub fn note_enum_base_region(&mut self, e: DeclId, lo: u32, hi: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if lo >= hi
+            || self.kind_of(e) != DeclKind::Enum
+            || !self.ast.decls.get(e).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        self.append_coverage_spans(
+            e,
+            &[RegionSpan { lo, hi, part: RegionPart::EnumBase, index: 0 }],
+        );
+    }
+
+    /// Records the predicates of templated function `f`'s contract
+    /// specifiers, `[lo, hi)` each in order, as `Contract` spans on the
+    /// function template `f` describes, else on `f` (spec/ast.md §18.19;
+    /// keys on only).
+    pub fn note_contract_regions(&mut self, f: Option<DeclId>, spans: &[(u32, u32)]) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        let Some(f) = f else { return };
+        if spans.is_empty()
+            || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            || self.ast.decls.function(f).is_none()
+        {
+            return;
+        }
+        let holder = self
+            .ast
+            .described_template(f)
+            .filter(|&t| self.kind_of(t) == DeclKind::FunctionTemplate)
+            .unwrap_or(f);
+        let add: Vec<RegionSpan> = spans
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &(lo, hi))| {
+                Some(RegionSpan {
+                    lo,
+                    hi,
+                    part: RegionPart::Contract,
+                    index: u16::try_from(i).ok()?,
+                })
+            })
+            .collect();
+        self.append_coverage_spans(holder, &add);
+    }
+
+    /// Records the body of function definition `f`, from `wmark`
+    /// (mem-initializers included) to the table's end, as a `Body` span
+    /// (spec/ast.md §18.19; keys on only) when `f` is templated or its body
+    /// recorded a dependent entry (e.g. a C++26 expansion statement).
+    pub fn note_body_region(&mut self, f: DeclId, wmark: u32) {
+        use kiln_ast::written_refs::{REF_DEPENDENT, RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on() || self.ast.decls.function(f).is_none() {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        if !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            && !self
+                .ast
+                .written_refs
+                .slice(wmark as usize..hi as usize)
+                .iter()
+                .any(|e| e.flags & REF_DEPENDENT != 0)
+        {
+            return;
+        }
+        self.append_coverage_spans(
+            f,
+            &[RegionSpan { lo: wmark, hi, part: RegionPart::Body, index: 0 }],
+        );
+    }
+
+    /// Records the written member-specification of a templated class
+    /// definition as a selection-coverage part (spec/ast.md §18.19; keys
+    /// on only).
+    pub fn note_member_spec_region(&mut self, record: DeclId, lo: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return;
+        }
+        let hi = self.ast.written_refs.len() as u32;
+        self.append_coverage_spans(
+            record,
+            &[RegionSpan { lo, hi, part: RegionPart::Members, index: 0 }],
+        );
+    }
+
+    /// Classifies the written default of a function parameter without
+    /// changing the regions of its function's deduction keys (§18.19).
+    pub fn note_function_default_region(&mut self, param: DeclId, lo: u32) {
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
+
+        let hi = self.ast.written_refs.len() as u32;
+        if lo < hi {
+            self.append_coverage_spans(
+                param,
+                &[RegionSpan { lo, hi, part: RegionPart::FunctionDefault, index: 0 }],
+            );
+        }
     }
 
     /// Records the parse-time region span of template parameter `param`'s
@@ -3218,12 +3523,8 @@ impl Sema<'_, '_> {
             return;
         }
         let Some(tmpl) = self.ast.described_template(alias_decl) else { return };
-        // Alias substitutions use the first declaration's type-id even
-        // when a later declaration repeats it. An unrecorded first
-        // declaration cannot borrow the later one's region.
-        if self.ast.first(tmpl) != tmpl {
-            return;
-        }
+        // Each type-id is a written coverage part. Alias substitutions
+        // still choose the first declaration and read only its region.
         let hi = self.ast.written_refs.len() as u32;
         let mut spans = vec![RegionSpan { lo: wmark, hi, part: RegionPart::AliasType, index: 0 }];
         if let Some(h) = self.templ.heads.last() {
@@ -3449,14 +3750,14 @@ impl Sema<'_, '_> {
 impl InstState {
     /// The first transient part not at rest at a snapshot point
     /// (spec/sema.md "Snapshots"), by field name.
-    pub(crate) fn not_at_rest(&self) -> Option<&'static str> {
+    pub(crate) fn not_at_rest(&self, end_of_unit_verifier: bool) -> Option<&'static str> {
         let open = [
             ("meta_calls", !self.meta_calls.is_empty()),
             ("sfinae", self.sfinae.try_borrow().map_or(true, |s| !s.is_empty())),
             ("selecting", !self.selecting.is_empty()),
             ("drain_capture", self.drain_capture.is_some()),
             ("default_arg_uses", self.default_arg_uses.is_some()),
-            ("at_end_of_tu", self.at_end_of_tu),
+            ("at_end_of_tu", self.at_end_of_tu && !end_of_unit_verifier),
             ("deferring_init", self.deferring_init),
             ("suppress_next_error", self.suppress_next_error.get()),
             ("suppress_access", self.suppress_access.get()),

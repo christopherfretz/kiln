@@ -471,8 +471,10 @@ impl CodegenJob<'_> {
             written_refs: a.written_refs || crate::env::verify_written_refs(&a.env),
             written_ref_keys: a.written_ref_keys,
             written_ref_marks: a.written_ref_marks,
+            discard_check: a.discard_check.clone(),
             static_init_facts: a.static_init_facts || crate::env::static_init_facts(&a.env),
             fn_names: a.fn_names,
+            odr_uses: a.records_odr_uses(),
             fn_names_verify: crate::env::fn_names_verify(&a.env),
             decl_order_verify: crate::env::decl_order_verify(&a.env),
             decl_extents: a.decl_extents,
@@ -491,6 +493,7 @@ impl CodegenJob<'_> {
             image_census: a.bmi_image_census,
             verify_subst_failed: a.verify_subst_failed || crate::args::verify_subst_failed_env(),
             verify_written_refs: a.dump_written_refs || crate::env::verify_written_refs(&a.env),
+            verify_odr_uses: a.verify_odr_uses(),
             gnu89_inline: a.predef.gnu89_inline_for(&job.std),
             ..job.std.parse_options()
         }
@@ -603,9 +606,16 @@ impl CodegenJob<'_> {
         if a.dump_used_but_undefined {
             crate::used_undefined::dump(&tu.ast, sm, &mut out.dumps);
         }
+        if a.dump_odr_uses {
+            out.dumps.push_str(&kiln_ast::odr_uses::dump(&tu.ast, sm, main_id));
+        }
         if a.dump_written_refs {
             tu.ast.written_refs.set_raw_dump(crate::env::wref_raw(&a.env));
+            tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
+        }
+        if a.dump_selection_coverage {
+            out.dumps.push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
         }
         if a.dump_written_ref_census {
             out.dumps.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
@@ -617,6 +627,9 @@ impl CodegenJob<'_> {
                     tu.shadow_failed_repeat_mismatches.len()
                 );
             }
+        }
+        if a.dump_deduction_inputs {
+            out.dumps.push_str(&tu.ast.written_refs.dump_deduction_inputs(&tu.ast, sm, main_id));
         }
         if a.dump_decl_extents {
             out.dumps.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));
@@ -701,6 +714,7 @@ impl CodegenJob<'_> {
                         a.debug.split().then(|| dwo_name(a, job.path)),
                     )
                 },
+                verify_odr_uses: a.verify_odr_uses(),
                 ..codegen_flag_options(a, feats.cpu.clone(), x86)
             };
             // WP-941: coverage, and the debug locations gcov needs (clang

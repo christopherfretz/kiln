@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use kiln_ast::Ast;
 use kiln_diag::{Diag, DiagEngine, DiagId, DiagOptions, DiagSink, Diagnostic, Level};
+pub use kiln_diag::{DiagRecord, MacroChain, Physical, PhysicalLoc, RecordLocation};
 use kiln_parse::{ParseOptions, ParsedTu, TokenTable};
 use kiln_pp::{LookupLog, Preprocessor, SearchEvent};
 use kiln_sema::Oven;
@@ -126,6 +127,10 @@ pub struct FrontEndOptions {
     /// and print nothing: the closure reads it as `fe.ast.fn_names`
     /// (WP-3280). Off by default.
     pub fn_names: bool,
+    /// Record the per-entity odr-use records (`ParseOptions::odr_uses`,
+    /// spec/ast.md §29.6), as `-fkiln-odr-uses` on the command line does:
+    /// the closure asks `fe.ast.odr_use(d)` (WP-5133). Off by default.
+    pub odr_uses: bool,
     /// Record which builtin macro each literal came from (the
     /// builtin-macro literal table, spec/ast.md §22), as
     /// `-fkiln-builtin-literals` on the command line does: the closure
@@ -186,6 +191,7 @@ impl Default for FrontEndOptions {
             clause_extents: false,
             static_init_facts: false,
             fn_names: false,
+            odr_uses: false,
             builtin_literals: false,
             token_table: false,
             consulted_bytes: false,
@@ -215,6 +221,7 @@ impl std::fmt::Debug for FrontEndOptions {
             .field("clause_extents", &self.clause_extents)
             .field("static_init_facts", &self.static_init_facts)
             .field("fn_names", &self.fn_names)
+            .field("odr_uses", &self.odr_uses)
             .field("builtin_literals", &self.builtin_literals)
             .field("token_table", &self.token_table)
             .field("consulted_bytes", &self.consulted_bytes)
@@ -381,6 +388,10 @@ pub struct FrontEndReport<R> {
     pub driver_errors: u32,
     /// The first diagnostic of level error or fatal, in the order emitted.
     pub first_error: Option<FirstError>,
+    /// Every diagnostic emitted by the driver and job (errors, warnings, and
+    /// remarks, each with its attached and macro-expansion notes), in emission
+    /// order, with both presumed and typed physical locations (WP-5218).
+    pub diagnostics: Vec<DiagRecord>,
     /// The entries of `FrontEndOptions::overlay` whose loader
     /// ([`Overlay::replace_with`], [`Overlay::create_with`]) failed when
     /// this run read them, each with the loader's error text, in the
@@ -401,6 +412,7 @@ impl<R: PartialEq> PartialEq for FrontEndReport<R> {
             && self.fatal == other.fatal
             && self.driver_errors == other.driver_errors
             && self.first_error == other.first_error
+            && self.diagnostics == other.diagnostics
             && self.overlay_failures == other.overlay_failures
     }
 }
@@ -420,6 +432,9 @@ pub struct FirstError {
     /// Presumed position as the text sink prints it; `None` for a
     /// diagnostic without a location.
     pub at: Option<Position>,
+    /// Typed physical location of the error, unaffected by `#line` directives
+    /// (WP-5218).
+    pub physical: Physical,
 }
 
 /// A presumed position: file and line after `#line`, the column in bytes.
@@ -785,6 +800,7 @@ pub(crate) fn consulted(
 pub(crate) struct Host {
     out: Option<SharedWriter>,
     first: Arc<Mutex<Option<FirstError>>>,
+    diagnostics: Arc<Mutex<Vec<DiagRecord>>>,
     error_diags: ErrorDiagLog,
     errors: Cell<u32>,
     warnings: Cell<u32>,
@@ -796,6 +812,7 @@ impl Host {
         Host {
             out,
             first: Arc::new(Mutex::new(None)),
+            diagnostics: Arc::new(Mutex::new(Vec::new())),
             error_diags: Arc::new(Mutex::new(Vec::new())),
             errors: Cell::new(0),
             warnings: Cell::new(0),
@@ -805,6 +822,10 @@ impl Host {
 
     pub(crate) fn first_error(&self) -> Option<FirstError> {
         self.first.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    pub(crate) fn diagnostics(&self) -> Vec<DiagRecord> {
+        self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
 
@@ -820,8 +841,9 @@ impl Engines for Host {
         let tee = Tee {
             inner,
             first: Arc::clone(&self.first),
+            diagnostics: Arc::clone(&self.diagnostics),
             error_diags: Arc::clone(&self.error_diags),
-            show_option: opts.show_option,
+            diag_opts: opts.clone(),
         };
         DiagEngine::new(sm, opts, tee)
     }
@@ -833,12 +855,14 @@ impl Engines for Host {
     }
 }
 
-/// A sink that forwards to `inner` and keeps the first error.
+/// A sink that forwards to `inner`, keeps structured [`DiagRecord`]s, and
+/// keeps the first error.
 struct Tee {
     inner: Option<Box<dyn DiagSink + Send>>,
     first: Arc<Mutex<Option<FirstError>>>,
+    diagnostics: Arc<Mutex<Vec<DiagRecord>>>,
     error_diags: ErrorDiagLog,
-    show_option: bool,
+    diag_opts: DiagOptions,
 }
 
 impl DiagSink for Tee {
@@ -847,6 +871,9 @@ impl DiagSink for Tee {
     }
 
     fn emit_with_args(&mut self, sm: &SourceManager, d: &Diagnostic, args: &[String]) {
+        if let Some(rec) = kiln_diag::diag_record(sm, &self.diag_opts, d) {
+            self.diagnostics.lock().unwrap_or_else(PoisonError::into_inner).push(rec);
+        }
         if matches!(d.level, Level::Error | Level::Fatal) {
             self.error_diags
                 .lock()
@@ -855,7 +882,7 @@ impl DiagSink for Tee {
             let mut first = self.first.lock().unwrap_or_else(PoisonError::into_inner);
             if first.is_none() {
                 let mut message = d.message.clone();
-                if self.show_option
+                if self.diag_opts.show_option
                     && let Some(o) = &d.option
                 {
                     message.push_str(" [");
@@ -867,7 +894,13 @@ impl DiagSink for Tee {
                     line,
                     column,
                 });
-                *first = Some(FirstError { id: d.id, args: args.to_vec(), message, at });
+                *first = Some(FirstError {
+                    id: d.id,
+                    args: args.to_vec(),
+                    message,
+                    at,
+                    physical: d.physical.clone(),
+                });
             }
         }
         if let Some(s) = &mut self.inner {
@@ -972,6 +1005,7 @@ fn run_here<R>(
     args.clause_extents |= options.clause_extents;
     args.static_init_facts |= options.static_init_facts;
     args.fn_names |= options.fn_names;
+    args.odr_uses |= options.odr_uses;
     args.builtin_literals |= options.builtin_literals;
     if crate::unsupported_clang_command(&args).is_none() {
         structural_checks(&args)?;
@@ -1021,6 +1055,7 @@ fn run_here<R>(
         fatal: host.fatal.get(),
         driver_errors: driver_errors.unwrap_or_else(|| host.errors.get()),
         first_error: host.first_error(),
+        diagnostics: host.diagnostics(),
         overlay_failures,
         thread_cpu: 0,
     })
@@ -1224,6 +1259,7 @@ pub fn std_config(
         fatal: host.fatal.get(),
         driver_errors,
         first_error: host.first_error(),
+        diagnostics: host.diagnostics(),
         overlay_failures: Vec::new(),
         thread_cpu: 0,
     })

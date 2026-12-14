@@ -1445,7 +1445,10 @@ impl Ast {
 
     /// The pattern `d` was instantiated from (spec/ast.md §8.2): a
     /// specialization's `from`, a member's `instantiated_from`, or the
-    /// sparse map.
+    /// sparse map. A redeclaration sharing its member's link that was
+    /// instantiated from a pattern declaration of its own (a static data
+    /// member definition instantiated from the out-of-line definition,
+    /// WP-5090) reaches that declaration through the sparse map.
     pub fn instantiated_from(&self, d: DeclId) -> Option<DeclId> {
         match self.templ_link(d).get() {
             Some((TemplLinkKind::Specialization, i)) => self
@@ -1454,7 +1457,9 @@ impl Ast {
                 .map(|s| s.from)
                 .filter(|&f| !is_template_kind(self.decls.get(f).kind())),
             Some((TemplLinkKind::MemberOfSpecialization, i)) => {
-                self.templates.member_spec(i).map(|s| s.instantiated_from)
+                let own =
+                    if self.first(d) == d { None } else { self.templates.instantiated_from_map(d) };
+                own.or_else(|| self.templates.member_spec(i).map(|s| s.instantiated_from))
             }
             _ => self.templates.instantiated_from_map(d),
         }
@@ -2944,6 +2949,25 @@ impl AstBuilder<'_> {
         d
     }
 
+    /// Gives `redecl`, a redeclaration of `first` that an instantiation
+    /// created (the definition of a static data member of a class template
+    /// specialization instantiated from the member's out-of-line
+    /// definition, [temp.inst]/4, [class.static.data]/3), `first`'s
+    /// [`TemplLink`], as the redeclarations
+    /// [`AstBuilder::var_spec_redecl`] and [`AstBuilder::var_inst_redecl`]
+    /// create share theirs: `member_spec_info(redecl)` then reports the
+    /// member's instantiation kind and pattern member, while
+    /// [`Ast::instantiated_from`] keeps answering the pattern declaration
+    /// recorded for `redecl` in the sparse map (spec/ast.md §4.3, WP-5090).
+    /// Nothing happens when `first` has no link or `redecl` already has
+    /// one.
+    pub fn share_templ_link(&mut self, redecl: DeclId, first: DeclId) {
+        let templ = self.ast.templ_link(first);
+        if !templ.is_none() && self.ast.templ_link(redecl).is_none() {
+            let _ = self.ast.decls.set_templ(redecl, templ);
+        }
+    }
+
     /// The variable template partial specialization `template<params> T
     /// v<args>` ([temp.spec.partial], clang's
     /// `VarTemplatePartialSpecializationDecl`): a `Var` named like the
@@ -3164,6 +3188,16 @@ impl AstBuilder<'_> {
         }
         let p = self.ast.profile_expr(e);
         TemplateArg::expr(e, Some(p))
+    }
+
+    /// A template argument for `e` whose converted value designates a
+    /// templated entity: value-dependent because each specialization of
+    /// its enclosing template has its own entity ([temp.dep.temp]/3).
+    pub fn template_arg_by_address(&mut self, e: ExprId) -> TemplateArg {
+        if !self.deps(e).contains(ExprDeps::VALUE) {
+            self.ast.exprs.mark_value_dependent(e);
+        }
+        self.template_arg_expr(e)
     }
 
     /// `T::name` / `X<T>::name<args>` / `X<T>::operator()` in an

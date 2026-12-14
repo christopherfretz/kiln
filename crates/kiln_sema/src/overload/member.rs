@@ -527,7 +527,7 @@ impl Sema<'_, '_> {
         let obj = self.ast.types.qualify(self.tag_type(m.def), quals);
         let space = self.ast.types.addr_space(m.obj_ty);
         let obj = self.ast.types.with_addr_space(obj, space);
-        set.object = Some(ArgInfo::of_type(obj, vk));
+        set.object = Some(ArgInfo { expr: Some(m.base), ..ArgInfo::of_type(obj, vk) });
         for (&d, &f) in m.decls.iter().zip(&m.found) {
             if self.is_invalid_candidate(d) {
                 continue;
@@ -585,7 +585,11 @@ impl Sema<'_, '_> {
             (c.func(), c.found)
         });
         self.end_set(set);
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         let Some((d, f)) = won else {
             self.discard_explicit_nttp_resolutions(m.targs);
             self.stash_expr_attempts(x, attempts);

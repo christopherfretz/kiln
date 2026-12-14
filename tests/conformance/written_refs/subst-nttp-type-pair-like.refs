@@ -79,7 +79,10 @@
 76:60-76:61  member  'v' -> NoDef::v@63:9 in=static_assert@76:1
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 rows=4 unaccounted=0 failed cert=1
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 fail=sema_typename_nested_not_found at=31:72
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 delegation=var-init:IsDef::value@20:27<NoDef>
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 delegation=var-init:IsDef::value@20:27<int>
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 place=written:template@72:35
+keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 discarded-only=candidate:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2>@32:15 for=written:template@72:35@?
 keys  key=deduce:PairLike<int, NoDef>::PairLike() -> void template<type-parameter-0-0, type-parameter-0-1, (typename EnableIf<(<dependent type>)IsDef<type-parameter-0-0>::value && IsDef<type-parameter-0-1>::value, bool>::type)value-parameter-0-2><int, NoDef>#default2/e0 place=unplaced reason=unrecorded-selection
 keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 rows=1 unaccounted=0 failed cert=1
 keys  key=nttp-type:PairGate@46:8<int, NoDef>#2 fail=sema_typename_nested_not_found at=45:80
@@ -91,9 +94,9 @@ keys  key=nttp-type:PairGate@46:8<int, int>#2 made=spec:45:80-45:84 type 'type' 
 keys  key=nttp-type:PairGate@46:8<int, int>#2 root[0]=typename EnableIf<__is_constructible(int) && __is_constructible(int), bool>::type
 keys  key=partial:EnableIf@14:8<true, bool> rows=0 unaccounted=0 cert=1
 keys  key=partial:EnableIf@14:8<true, bool> place=subst:nttp-type:PairGate@46:8<int, int>#2
-keys  key=partial:EnableIf@14:8<true, bool> place=written:template@67:11
-keys  key=partial:EnableIf@14:8<true, bool> place=written:template@68:11
-keys  key=partial:EnableIf@14:8<true, bool> place=written:template@69:11
+keys  key=partial:EnableIf@14:8<true, bool> place=tokenless:selected-ctor@67:11
+keys  key=partial:EnableIf@14:8<true, bool> place=tokenless:selected-ctor@68:11
+keys  key=partial:EnableIf@14:8<true, bool> place=tokenless:selected-ctor@69:11
 keys  key=partial:EnableIf@14:8<true, bool> place=written:template@71:34
 keys  key=partial:EnableIf@14:8<true, bool> root[0]=true
 keys  key=partial:EnableIf@14:8<true, bool> root[1]=bool
@@ -116,3 +119,6 @@ keys  key=var-init:IsDef::value@20:27<NoDef> rows=0 unaccounted=0 cert=1
 keys  key=var-init:IsDef::value@20:27<NoDef> place=unplaced reason=unswept:spec-replay
 keys  key=var-init:IsDef::value@20:27<int> rows=0 unaccounted=0 cert=1
 keys  key=var-init:IsDef::value@20:27<int> place=unplaced reason=unswept:spec-replay
+token-less  67:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@32:15 found=PairLike<int, int>::PairLike@32:15 in=p0@67:30 how=member
+token-less  68:11  selected-ctor -> PairLike<int, int>::PairLike<int, int, true>@39:15 found=PairLike<int, int>::PairLike@39:15 in=p1@68:30 how=member
+token-less  69:11  selected-ctor -> PairLike<int, NoDef>::PairLike<int, NoDef, true>@39:15 found=PairLike<int, NoDef>::PairLike@39:15 in=p2@69:32 how=member

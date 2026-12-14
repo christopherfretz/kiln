@@ -159,7 +159,11 @@ impl Sema<'_, '_> {
             let call = self.call_conversion_function(cond, f, found, loc);
             out = Some(self.contextual_finish_conversion(call, to));
         }
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             if let Some(place) = out.and_then(|res| self.udc_performer_of_expr(res, cond)) {
                 self.attach_selection_attempts_held(place, attempts);
@@ -396,7 +400,11 @@ impl Sema<'_, '_> {
             }
             Ics::Ellipsis => None,
         };
-        let attempts = if collecting { self.pop_attempt_collector() } else { Vec::new() };
+        let attempts = if collecting {
+            self.pop_attempt_collector()
+        } else {
+            crate::written_keys::AttemptBuf::new()
+        };
         if !attempts.is_empty() {
             let udc = out.and_then(|(c, pre)| {
                 self.udc_performer_of_expr(pre, e).or_else(|| self.udc_performer_of_expr(c, e))

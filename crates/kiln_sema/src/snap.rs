@@ -83,7 +83,7 @@
 //! | `emitted_failures` | scratch | delta counter of non-captured, non-SFINAE-trapped error/SFINAE-failure diagnostics read only within one `instantiate_alias_template` call (WP-4828) |
 //! | `ctx` | transient | the current declaration context: the translation unit at rest (else the prefix ends inside a namespace or linkage specification) |
 //! | `func`, `fn_saved`, `lambdas`, `lambda_base`, `classes`, `suspended_classes`, `defining`, `suspended_defining`, `enums`, `synth` | transient | the function, lambda, class, enumeration and implicit member being defined |
-//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
+//! | `prototype_params`, `declarator_records`, `requires_param_scopes`, `concept_uses`, `nsdmi_this`, `odr_dmi`, `contract_ctx`, `vis_namespaces` | transient | open parameter lists, declarator scopes, the concept definition being parsed, default member initializers, contract predicates, namespaces with a visibility attribute |
 //! | `subst_closures` | transient | the closures substituted in the current top-level declaration, emptied at its end (closure owners, WP-2023) |
 //! | `written_tl_claimant` | transient | the instantiated variable whose initializer is being substituted (spec/ast.md §18.15.1, WP-3957) |
 //! | `vararg_copying` | transient | the variadic argument being copied (`Sema::check_variadic_args`) |
@@ -96,7 +96,8 @@
 //! | `lmarks` | scratch | the lookup-time marks' switch and notes (spec/ast.md §18.17): the consumer sets its own, notes start empty |
 //! | `nttp_resolve` | transient | scratch capture/rewrite buffers for NTTP overload-set resolution (WP-3826) |
 //! | `subst_expr_depth`, `subst_template_id`, `expansion_element_init`, `expansion_vars`, `in_typedef_instantiation`, `instantiating_friend_template`, `friend_cmp_constraints`, `pending_friend_cmp`, `friend_template_apart`, `range_for_outer_depth` | transient | set while one substitution runs |
-//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
+//! | `mangled_types`, `unmangled_region`, `held_region` | transient | the constructs and region whose positions a mangled type may hold (spec/ast.md §18.12.8): zero and false at namespace scope |
+//! | `unevaluated`, `immediate`, `constant_full_expr`, `capture_reads_variable`, `discarding_init`, `address_operand`, `deref_after_amp`, `decltype_calls`, `typeid_operands`, `pending_odr`, `odr_implicit_at`, `odr_holder_fn`, `odr_implicit_refs`, `ref_odr_at_build`, `potential_caps`, `misaligned`, `deferred_call_refs`, `deferring_call_ref`, `classified_call_ref`, `extend_collector` | transient | the expression or full-expression being built |
 //! | `agg_error_mark`, `agg_excess`, `agg_list_end`, `designator_pending`, `designated_depth`, `written_lists`, `init_entity`, `init_var`, `ctor_entity`, `ctor_diag_ty`, `direct_list_entity`, `list_param_note`, `list_ctor_active`, `ref_temp_note`, `mem_inits`, `initializing` | transient | the initialization being checked |
 //! | `cleanup`, `cleanup_saved`, `cleanup_marks` | transient | the cleanups of the full-expression being built |
 //! | `delayed_diag_seq` | scratch | monotonic sequence counter for interleaved delayed access and deprecation diagnostics |
@@ -137,7 +138,7 @@ impl FinishedSema<'_, '_> {
         oven: &kiln_oven::Oven,
         w: &mut Writer,
     ) -> Result<(), String> {
-        self.0.put_snapshot(ast, oven, w)
+        self.0.put_snapshot(ast, oven, w, false)
     }
 }
 
@@ -233,7 +234,7 @@ macro_rules! sema_fields {
     ($mac:ident) => {
         $mac! {
             entity: [layout_cache, consteval_only_pattern, consteval_only_inits,
-                immediate_vars, early_odr_uses, default_leaves, redecl_index, explicit_memo,
+                immediate_vars, early_odr_uses, odr_pattern_vars, default_leaves, redecl_index, explicit_memo,
                 inferred_noreturn, gsl_inferred_pointers, scopes, volatile_assigns, imm,
                 invalid_defining, local_externs, c_param_tags, dropped_qualified_locals,
                 missing_typename_fns, extern_c, global_ops, braced_args, unowned_params,
@@ -243,12 +244,12 @@ macro_rules! sema_fields {
                 ovl, implicit_declared, special, dependent_access, std_meta_ns,
                 constant_outer_cleanups, vtable_uses, vtables_used, vtable_finals,
                 module_vtables, delegating, c_tentatives, delete_cxx26, unparsed_exc,
-                delayed_exc_equiv, unparsed_default_args, uninstantiated_exc,
+                delayed_exc_equiv, unparsed_default_args, uninstantiated_exc, copied_exc_marks,
                 implicit_exc_dtors, uninstantiated_annots, annot_of_attr, annot_copyable,
                 member_refs, splice_objects, elided_ctors, friend_late_exc, member_friends,
                 inherited_defaults, inherited_aligned, inh_ctors, inh_ctor_base,
-                friend_pattern_prev, templ, inst, srcloc, meta_names, meta_members,
-                meta_packed_elems, lambda_packs, size_t_sugar, signed_size_t_sugar,
+                friend_pattern_prev, pattern_friend_class_firsts, templ, inst, srcloc, meta_names,
+                meta_members, meta_packed_elems, lambda_packs, size_t_sugar, signed_size_t_sugar,
                 ptrdiff_t_sugar, modules, written_memos],
             ambient: [ambient],
             order: [sections, ext_vector_typedefs, lambda_mangle, anon_namespaces,
@@ -276,12 +277,12 @@ macro_rules! sema_fields {
             // a namespace or `extern "C" {`); then the construct stacks.
             transient: [ctx, classes, func, lambdas, enums, defining, suspended_defining, synth, fn_saved,
                 suspended_classes, lambda_base, prototype_params, declarator_records,
-                requires_param_scopes, concept_uses, nsdmi_this, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
+                requires_param_scopes, concept_uses, nsdmi_this, odr_dmi, subst_closures, written_tl_claimant, contract_ctx, vis_namespaces,
                 subst_expr_depth, subst_template_id, expansion_element_init,
                 expansion_vars, in_typedef_instantiation, instantiating_friend_template, friend_cmp_constraints,
-                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, immediate,
+                pending_friend_cmp, friend_template_apart, range_for_outer_depth, inst_outer_scopes, unevaluated, mangled_types, unmangled_region, held_region, immediate,
                 constant_full_expr, capture_reads_variable, discarding_init, address_operand, deref_after_amp,
-                decltype_calls, typeid_operands, pending_odr, ref_odr_at_build, potential_caps, misaligned,
+                decltype_calls, typeid_operands, pending_odr, odr_implicit_at, odr_holder_fn, odr_implicit_refs, ref_odr_at_build, potential_caps, misaligned,
                 deferred_call_refs, deferring_call_ref, deferring_template_id_use, classified_call_ref, extend_collector, agg_error_mark,
                 agg_excess, agg_list_end, designator_pending, designated_depth, written_lists,
                 init_entity, init_var, ctor_entity,
@@ -583,7 +584,7 @@ macro_rules! root_impl {
                     None => return Err("Sema.oven: an evaluation is running".to_owned()),
                     Some(o) => o.snap_ready().map_err(|why| format!("Sema.oven > {why}"))?,
                 }
-                self.state_ready()
+                self.state_ready(false)
             }
 
             /// Writes the state of a quiescent `Sema` and its AST and Oven
@@ -597,13 +598,23 @@ macro_rules! root_impl {
                 let Some(oven) = &self.oven else {
                     return Err("Sema.oven: an evaluation is running".to_owned());
                 };
-                self.put_snapshot(&self.ast, oven, w)
+                self.put_snapshot(&self.ast, oven, w, false)
             }
 
-            fn put_snapshot(&self, ast: &Ast, oven: &kiln_oven::Oven, w: &mut Writer) -> Result<(), String> {
+            fn put_snapshot(
+                &self,
+                ast: &Ast,
+                oven: &kiln_oven::Oven,
+                w: &mut Writer,
+                for_verifier: bool,
+            ) -> Result<(), String> {
                 let Sema { $($s,)* $($c: _,)* $($t: _,)* $($x: _,)* $($b: _,)* $($f: _,)* $($o: _,)* } = self;
                 put_ast(ast, w);
-                put_oven(oven, w)?;
+                if for_verifier {
+                    oven.snap_put_for_verifier(w)?;
+                } else {
+                    put_oven(oven, w)?;
+                }
                 $( w.put($s); )*
                 Ok(())
             }
@@ -666,6 +677,47 @@ macro_rules! root_impl {
                 }
                 mark("fields");
                 Ok(())
+            }
+
+            /// Run an end-of-unit semantic check on a private AST, evaluation
+            /// state and diagnostic sink. The snapshot keeps declaration and
+            /// expression ids stable for comparison with the original.
+            #[allow(clippy::clone_on_copy, reason = "the configuration census lists both Copy and owned fields")]
+            pub(crate) fn with_verifier_copy<R>(
+                &self,
+                run: impl FnOnce(&mut Sema<'_, 'sm>) -> R,
+            ) -> Result<R, String> {
+                // The completed unit keeps its end-of-TU phase bit. A
+                // verifier copy replays earlier points of instantiation and
+                // starts with that bit clear, like an ordinary restore.
+                self.state_ready(true)?;
+                let oven = self.oven.as_ref().ok_or("an evaluation is running")?;
+                let mut w = Writer::new();
+                w.put(&self.ast.symbols_arc());
+                self.put_snapshot(&self.ast, oven, &mut w, true)?;
+                let buf = w.into_bytes();
+                let mut r = Reader::new(&buf);
+                let symbols = r.get().map_err(|e| e.to_string())?;
+                let mut ast = Ast::new(symbols, kiln_ast::types::TypeContext::default());
+                ast.written_refs.set_on(self.ast.written_refs.is_on());
+                ast.written_refs.set_keys_on(self.ast.written_refs.subst_keys_on());
+                let options = kiln_diag::DiagOptions {
+                    clang_compat: self.clang_compat,
+                    ..kiln_diag::DiagOptions::default()
+                };
+                let diags = kiln_diag::DiagEngine::new(
+                    self.diags.sm(),
+                    &options,
+                    kiln_diag::MemorySink::new(),
+                );
+                let mut copy = Sema::for_target(ast, &diags, self.abi.clone());
+                copy.snap_restore(&mut r).map_err(|e| e.to_string())?;
+                $( copy.$c = self.$c.clone(); )*
+                copy.inst.limits = self.inst.limits;
+                // The verifier copy restores `decl_extents` as recorded on the
+                // live unit; run its end-of-unit replay inside a TU diagnostic
+                // frame so exact-path answer recording has an active frame.
+                Ok(copy.with_tu_diagnostic_frame(run))
             }
 
             /// The encoded size of each part [`Self::snap_put`] writes, in
@@ -747,14 +799,14 @@ impl Sema<'_, '_> {
     /// The parts of state fields that are transient (the instantiation
     /// stack, open template heads, the pending immediate invocations of a
     /// full-expression): at rest at the snapshot point.
-    fn state_ready(&self) -> Result<(), String> {
+    fn state_ready(&self, end_of_unit_verifier: bool) -> Result<(), String> {
         if !self.inst.stack.is_empty() {
             return Err("Sema.inst.stack: an instantiation is running".to_owned());
         }
         if !self.written_memos.at_rest() {
             return Err("Sema.written_memos: an alias lookup capture is open".to_owned());
         }
-        if let Some(why) = self.inst.not_at_rest() {
+        if let Some(why) = self.inst.not_at_rest(end_of_unit_verifier) {
             return Err(format!("Sema.inst.{why}: not at rest"));
         }
         if let Some(why) = self.templ.not_at_rest() {

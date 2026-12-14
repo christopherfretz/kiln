@@ -578,7 +578,16 @@ none of the last, GCC 16.1 does: docs/status/deviations.md,
 operand of `&` it forms a pointer to member, so [class.protected] wants the
 naming class, not `*this`'s, to be the context's class or derived from it
 (`resolve_single_template_id_in`, `finish_overload_ref`; WP-1522,
-`class.protected/member-template-id-pointer-to-member.cpp`).
+`class.protected/member-template-id-pointer-to-member.cpp`). A
+non-dependent overload set whose naming class is a templated class (`&D::m`
+in a member template of `D<X> : B`, `m` a protected member template of
+`B`, resolved only by a dependent target) is not shared with the pattern:
+each instantiation forms it again with the naming class instantiated
+(`Substituter::rebuilds_shared_overload_set`, `keep_ule_found`; clang's
+`TransformUnresolvedLookupExpr`), so the access check names `D<int>` and
+accepts it, while `&B::m` stays rejected; a naming class still dependent
+stays the pattern's (WP-5109,
+`class.protected/member-template-pointer-to-member-class-template.cpp`).
 
 **Delayed checks.** Checks raised while parsing the decl-specifiers,
 declarator, and variable initializer of a namespace- or block-scope
@@ -2110,7 +2119,16 @@ a port of the clang 19 function it names.
   explicit object parameter the object parameter is the first of the two
   compared ones, so `(this C, C)` by value is valid like
   `(this const C&, const C&)` and a mixed pair is the "must have the same
-  type" error (clang 22; WP-1537, `explicit-object-by-value.cpp`).
+  type" error (clang 22; WP-1537, `explicit-object-by-value.cpp`). For an
+  instantiated out-of-line defaulted comparison operator of a class
+  template, `first_defaulted` consults the pattern's first declaration
+  (`instantiated_from(f)`), so if the operator would be implicitly deleted
+  it is diagnosed with `sema_defaulted_cmp_non_first_deletes` at the
+  out-of-line definition with the deletion and instantiation notes
+  ([dcl.fct.def.default]/5; `docs/status/deviations.md`), and it is not
+  implicitly marked `constexpr` ([dcl.fct.def.default]/3;
+  `class.compare.default/template-non-first-{deletes,not-constexpr}.cpp`,
+  WP-4977).
 - **Deletedness, category deduction, `constexpr`** (`analyze.rs`, clang
   `DefaultedComparisonAnalyzer`). Overload resolution for each subobject
   comparison `xi @ xi` (opaque lvalues) runs with the defaulted function

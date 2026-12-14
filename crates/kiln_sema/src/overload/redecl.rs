@@ -5,7 +5,7 @@
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FnStorage, PayloadClass};
 use kiln_ast::templates::is_template_kind;
-use kiln_ast::types::{Quals, RefQual};
+use kiln_ast::types::{CallConv, DepthShift, FuncInfo, ProfileRemap, Quals, RefQual};
 use kiln_ast::{DeclId, ExprId, QualType, TemplateParamListId};
 
 use crate::Sema;
@@ -172,6 +172,111 @@ impl Sema<'_, '_> {
         r
     }
 
+    /// Read-only shifted [`Self::fn_corresponds`]: compares `old` (at
+    /// `shift.target`) with `new` (at `shift.source`) without allocating AST
+    /// types, expressions, or declarations (WP-5193). Returns `false` if `new`
+    /// references any template parameter in `shift.target..shift.source`.
+    pub(crate) fn fn_corresponds_shifted(
+        &mut self,
+        old: DeclId,
+        old_head: Option<TemplateParamListId>,
+        new: NewFn,
+        shift: DepthShift,
+    ) -> bool {
+        if !shift.is_active() {
+            return self.fn_corresponds(old, old_head, new);
+        }
+        let Some(oty) = self.ast.decls.get(old).ty() else { return false };
+        let (Some(po), Some(pn)) =
+            (self.ast.types.proto(oty).copied(), self.ast.types.proto(new.ty).copied())
+        else {
+            return true;
+        };
+        let old_params = self.ast.types.params(&po).to_vec();
+        let new_params = self.ast.types.params(&pn).to_vec();
+        let old_eo = self.has_explicit_object(old);
+        let ((oo, ao), (on, an)) =
+            (split(&old_params, old_eo), split(&new_params, new.explicit_object));
+        if ao.len() != an.len()
+            || po.info().variadic() != pn.info().variadic()
+            || ao.iter().zip(an).any(|(&x, &y)| !self.types_equivalent_shifted(x, y, shift))
+        {
+            return false;
+        }
+        let old_static =
+            self.ast.decls.function(old).is_some_and(|f| f.spec.storage() == FnStorage::Static);
+        let both_non_static =
+            self.kind_of(old) == DeclKind::CXXMethod && !old_static && !new.is_static;
+        if oo.is_some() || on.is_some() {
+            let eo_ok = match (oo, on) {
+                (Some(x), Some(y)) => self.types_equivalent_shifted(x, y, shift),
+                _ => self.object_params_correspond(old, (oo, po.info()), (on, pn.info())),
+            };
+            if both_non_static && !eo_ok {
+                return false;
+            }
+        } else if both_non_static
+            && (po.info().this_quals() - Quals::RESTRICT
+                != pn.info().this_quals() - Quals::RESTRICT
+                || po.info().ref_qual() != pn.info().ref_qual())
+        {
+            return false;
+        }
+        match (old_head, new.head) {
+            (None, None) => {}
+            (Some(_), Some(_)) => {
+                if !new.member_using {
+                    let oret = self
+                        .declared_fn_type(old)
+                        .and_then(|t| self.ast.types.proto(t).map(kiln_ast::types::FuncProto::ret))
+                        .unwrap_or(po.ret());
+                    if !self.types_equivalent_shifted(oret, pn.ret(), shift) {
+                        return false;
+                    }
+                }
+            }
+            _ => return false,
+        }
+        let old_req = self.ast.templates.trailing_requires.get(old).copied();
+        if !old_head.zip(new.head).is_none_or(|(a, b)| self.heads_equivalent_shifted(a, b, shift))
+            || !self.opt_exprs_equivalent_shifted(old_req, new.requires, shift)
+        {
+            return false;
+        }
+        self.same_enable_if_shifted(old, new.enable_if, shift)
+            && self.ast.pass_object_size_params(old).is_empty() != new.pass_object_size
+    }
+
+    /// Read-only shifted [`Self::same_ignoring_exc_spec`] (WP-5193).
+    pub(crate) fn same_ignoring_exc_spec_shifted(
+        &self,
+        a: QualType,
+        b: QualType,
+        shift: DepthShift,
+    ) -> bool {
+        let t = &self.ast.types;
+        let (Some(pa), Some(pb)) = (t.proto(a).copied(), t.proto(b).copied()) else {
+            return false;
+        };
+        let plain = |i: FuncInfo| {
+            i.with_noreturn(false)
+                .with_cc(CallConv::Default)
+                .with_no_caller_saved_regs(false)
+                .with_sme(0)
+                .with_trailing_return(false)
+        };
+        if plain(pa.info()) != plain(pb.info()) {
+            return false;
+        }
+        let ra = t.params(&pa);
+        let rb = t.params(&pb);
+        if ra.len() != rb.len() {
+            return false;
+        }
+        self.types_equivalent_shifted(pa.ret(), pb.ret(), shift)
+            && ra.iter().zip(rb).all(|(&x, &y)| self.types_equivalent_shifted(x, y, shift))
+    }
+
     /// The member function among `cands` (redeclaration lookup in the
     /// class, declaration order; conversion functions included) that the
     /// non-static member function
@@ -288,50 +393,230 @@ impl Sema<'_, '_> {
             _ => return false,
         }
         let old_req = self.ast.templates.trailing_requires.get(old).copied();
-        let constraints_match = |s: &Self| {
-            old_head.zip(new.head).is_none_or(|(a, b)| s.heads_equivalent(a, b))
-                && s.opt_exprs_equivalent(old_req, new.requires)
-        };
-        if !constraints_match(self) {
-            if self.pending_friend_cmp.is_some() {
-                self.ensure_friend_cmp_constraints();
-                if constraints_match(self) {
-                    return self.same_enable_if(old, new.enable_if)
-                        && self.ast.pass_object_size_params(old).is_empty()
-                            != new.pass_object_size;
-                }
-            }
-            // A member template of a class template specialization keeps
-            // its pattern's constraints, whose own parameters are deeper
-            // than an out-of-line redeclaration's (`template<> template<
-            // class U> void A<short>::f(U) requires C<U>;`,
-            // [temp.expl.spec]/16): compare them substituted. So does a
-            // deferred friend member template instantiated with its class
-            // (`template <C U> friend int A<T>::f(U);` in W<T> naming
-            // A<int>::f, [temp.friend]/1, WP-1145): its constraints are
-            // substituted, the member's are the pattern's.
-            let Some(x) = old_head.and_then(|_| self.template_of(old)) else { return false };
-            if (!self.inst.stack.is_empty() && !self.instantiating_friend_template)
-                || !self.inst.concepts.member_constraints.contains_key(&x)
-            {
-                return false;
-            }
-            let mut cmp = self.member_cmp_constraints(x);
-            if cmp.is_empty() {
-                return false;
-            }
-            for (&k, &v) in &self.friend_cmp_constraints {
-                cmp.entry(k).or_insert(v);
-            }
-            let saved = std::mem::replace(&mut self.friend_cmp_constraints, cmp);
-            let ok = constraints_match(self);
-            self.friend_cmp_constraints = saved;
-            if !ok {
-                return false;
-            }
+        let direct = old_head.zip(new.head).is_none_or(|(a, b)| self.heads_equivalent(a, b))
+            && self.opt_exprs_equivalent(old_req, new.requires);
+        if !direct && !self.fn_corresponds_constraints_fallback(old, old_head, new, old_req) {
+            return false;
         }
         self.same_enable_if(old, new.enable_if)
             && self.ast.pass_object_size_params(old).is_empty() != new.pass_object_size
+    }
+
+    /// Fallback constraint comparison for [`Self::fn_corresponds_in`] when
+    /// direct comparison failed: rejects mismatched constraint slots upfront,
+    /// tries read-only depth-shifted + remapped comparison for both
+    /// `pending_friend_cmp` and `member_constraints`, and only substitutes as
+    /// a last resort when expression shapes are compatible (WP-1145, WP-5193).
+    fn fn_corresponds_constraints_fallback(
+        &mut self,
+        old: DeclId,
+        old_head: Option<TemplateParamListId>,
+        new: NewFn,
+        old_req: Option<ExprId>,
+    ) -> bool {
+        if old_req.is_some() != new.requires.is_some()
+            || !old_head.zip(new.head).is_none_or(|(a, b)| self.heads_same_constraint_slots(a, b))
+        {
+            return false;
+        }
+        if self.pending_friend_cmp.is_some() && self.try_pending_friend_cmp(old_head, new, old_req)
+        {
+            return true;
+        }
+        let Some(x) = old_head.and_then(|_| self.template_of(old)) else { return false };
+        if (!self.inst.stack.is_empty() && !self.instantiating_friend_template)
+            || !self.inst.concepts.member_constraints.contains_key(&x)
+        {
+            return false;
+        }
+        self.try_member_constraints_cmp(x, old_head, new, old_req)
+    }
+
+    fn pending_friend_parm_remap(&self, new: NewFn, target_depth: u16) -> Vec<(DeclId, QualType)> {
+        let Some(pending) = &self.pending_friend_cmp else { return Vec::new() };
+        if !self.ast.templates.trailing_requires.contains(pending.pattern) {
+            return Vec::new();
+        }
+        let new_head_depth = new.head.map_or(0, |h| self.ast.templates.param_list(h).depth);
+        if target_depth != new_head_depth {
+            return Vec::new();
+        }
+        let Some(fd) = self.ast.decls.function(pending.pattern) else { return Vec::new() };
+        let Some(pn) = self.ast.types.proto(new.ty) else { return Vec::new() };
+        let old_ps: Vec<DeclId> = self.ast.lists.iter::<DeclId>(fd.params).collect();
+        let new_ps = self.ast.types.params(pn);
+        if old_ps.len() != new_ps.len() {
+            return Vec::new();
+        }
+        let max_depth = u32::from(pending.old_depth);
+        let mut out = Vec::new();
+        for (p, &sub_ty) in old_ps.into_iter().zip(new_ps) {
+            let Some(orig_ty) = self.ast.decls.get(p).ty() else { continue };
+            if !self.type_names_enclosing(orig_ty, max_depth, &[], 0) {
+                continue;
+            }
+            let mapped = if self.ast.types.is_reference(sub_ty) || self.ast.types.is_array(sub_ty) {
+                sub_ty
+            } else {
+                QualType::new(sub_ty.ty(), sub_ty.quals_bits() | orig_ty.quals_bits())
+            };
+            out.push((p, mapped));
+        }
+        out
+    }
+
+    fn try_pending_friend_cmp(
+        &mut self,
+        old_head: Option<TemplateParamListId>,
+        new: NewFn,
+        old_req: Option<ExprId>,
+    ) -> bool {
+        let Some(old_depth) = self.pending_friend_cmp.as_ref().map(|p| p.old_depth) else {
+            return false;
+        };
+        let target_depth = old_head.map_or(0, |h| self.ast.templates.param_list(h).depth);
+        let shift = DepthShift::new(target_depth, old_depth);
+        let roots = self.collect_pending_friend_constraints();
+        let decl_map = self
+            .pending_friend_cmp
+            .as_ref()
+            .map(|p| self.collect_enclosing_decl_remap(&p.pairs, &roots))
+            .unwrap_or_default();
+        let parm_types = self.pending_friend_parm_remap(new, target_depth);
+        let remap = ProfileRemap { decls: &decl_map, parms: &parm_types };
+        if (shift.is_active() || !remap.is_empty())
+            && old_head.zip(new.head).is_none_or(|(a, b)| {
+                self.heads_equivalent_constraints_shifted_remapped(a, b, shift, remap)
+            })
+            && self.opt_exprs_equivalent_shifted_remapped(old_req, new.requires, shift, remap)
+        {
+            return true;
+        }
+        if self.pending_friend_cmp_needs_subst(&decl_map, &parm_types)
+            && self.constraints_shape_compatible(old_head, old_req, new.head, new.requires)
+        {
+            self.ensure_friend_cmp_constraints();
+            return old_head.zip(new.head).is_none_or(|(a, b)| self.heads_equivalent(a, b))
+                && self.opt_exprs_equivalent(old_req, new.requires);
+        }
+        false
+    }
+
+    fn try_member_constraints_readonly(
+        &self,
+        x: DeclId,
+        old_head: Option<TemplateParamListId>,
+        new: NewFn,
+        old_req: Option<ExprId>,
+    ) -> Option<bool> {
+        let (pt, _) = self.inst.concepts.member_constraints.get(&x)?;
+        let pt = *pt;
+        let pt_head = self.ast.template_info(pt)?.params;
+        let pt_pat = self.pattern_of(pt).unwrap_or(pt);
+        let pt_trailing = self.ast.templates.trailing_requires.get(pt_pat).copied();
+        let pt_enclosing =
+            self.ast.decls.lexical_ctx(pt_pat).or_else(|| self.ast.decls.lexical_ctx(pt));
+        if self.constraints_name_enclosing(pt_head, pt_trailing, pt_enclosing) {
+            return None;
+        }
+        let pt_depth = self.ast.templates.param_list(pt_head).depth;
+        let new_depth = self.pending_friend_cmp.as_ref().map_or_else(
+            || new.head.map_or(0, |h| self.ast.templates.param_list(h).depth),
+            |p| p.old_depth,
+        );
+        let mut old_roots = Vec::new();
+        self.collect_param_list_constraints(pt_head, &mut old_roots, 0);
+        old_roots.extend(pt_trailing);
+        let pairs = self
+            .ast
+            .decls
+            .lexical_ctx(x)
+            .or_else(|| self.ast.decls.get(x).ctx())
+            .map(|ctx| self.inst_context_pairs(ctx))
+            .unwrap_or_default();
+        let old_decl_map = self.collect_enclosing_decl_remap(&pairs, &old_roots);
+        let old_unmapped = self.exprs_have_unmapped_enclosing_ref(&old_roots, &old_decl_map);
+        if self.pending_friend_cmp.is_none() && pt_depth >= new_depth {
+            let shift = DepthShift::new(new_depth, pt_depth);
+            let remap = ProfileRemap { decls: &old_decl_map, parms: &[] };
+            if new.head.zip(old_head).is_none_or(|(a, b)| {
+                self.heads_equivalent_constraints_shifted_remapped(a, b, shift, remap)
+            }) && self.opt_exprs_equivalent_shifted_remapped(new.requires, old_req, shift, remap)
+            {
+                return Some(true);
+            }
+            if !old_unmapped {
+                return Some(false);
+            }
+        } else if !old_unmapped && old_decl_map.is_empty() && new_depth >= pt_depth {
+            let shift = DepthShift::new(pt_depth, new_depth);
+            let roots = self.collect_pending_friend_constraints();
+            let new_decl_map = self
+                .pending_friend_cmp
+                .as_ref()
+                .map(|p| self.collect_enclosing_decl_remap(&p.pairs, &roots))
+                .unwrap_or_default();
+            let parm_types = self.pending_friend_parm_remap(new, pt_depth);
+            let remap = ProfileRemap { decls: &new_decl_map, parms: &parm_types };
+            if old_head.zip(new.head).is_none_or(|(a, b)| {
+                self.heads_equivalent_constraints_shifted_remapped(a, b, shift, remap)
+            }) && self.opt_exprs_equivalent_shifted_remapped(old_req, new.requires, shift, remap)
+            {
+                return Some(true);
+            }
+            if !self.pending_friend_cmp_needs_subst(&new_decl_map, &parm_types) {
+                return Some(false);
+            }
+        }
+        None
+    }
+
+    fn try_member_constraints_cmp(
+        &mut self,
+        x: DeclId,
+        old_head: Option<TemplateParamListId>,
+        new: NewFn,
+        old_req: Option<ExprId>,
+    ) -> bool {
+        if let Some(ans) = self.try_member_constraints_readonly(x, old_head, new, old_req) {
+            return ans;
+        }
+        if !self.constraints_shape_compatible(old_head, old_req, new.head, new.requires) {
+            return false;
+        }
+        // A member template of a class template specialization keeps its
+        // pattern's constraints, whose own parameters are deeper than an
+        // out-of-line redeclaration's (`template<> template<class U> void
+        // A<short>::f(U) requires C<U>;`, [temp.expl.spec]/16): compare them
+        // substituted. So does a deferred friend member template instantiated
+        // with its class (`template <C U> friend int A<T>::f(U);` in W<T>
+        // naming A<int>::f, [temp.friend]/1, WP-1145).
+        let mut cmp = self.member_cmp_constraints(x);
+        if cmp.is_empty() {
+            return false;
+        }
+        for (&k, &v) in &self.friend_cmp_constraints {
+            cmp.entry(k).or_insert(v);
+        }
+        let pending_shift = self.pending_friend_cmp.as_ref().map(|p| {
+            let target_depth = old_head.map_or(0, |h| self.ast.templates.param_list(h).depth);
+            DepthShift::new(target_depth, p.old_depth)
+        });
+        let saved = std::mem::replace(&mut self.friend_cmp_constraints, cmp);
+        let ok = match pending_shift {
+            Some(shift) if shift.is_active() => {
+                old_head
+                    .zip(new.head)
+                    .is_none_or(|(a, b)| self.heads_equivalent_constraints_shifted(a, b, shift))
+                    && self.opt_exprs_equivalent_shifted(old_req, new.requires, shift)
+            }
+            _ => {
+                old_head.zip(new.head).is_none_or(|(a, b)| self.heads_equivalent(a, b))
+                    && self.opt_exprs_equivalent(old_req, new.requires)
+            }
+        };
+        self.friend_cmp_constraints = saved;
+        ok
     }
 
     /// [basic.scope.scope]/4.3: the object parameters of two non-static
@@ -345,8 +630,8 @@ impl Sema<'_, '_> {
     fn object_params_correspond(
         &mut self,
         old: DeclId,
-        a: (Option<QualType>, kiln_ast::types::FuncInfo),
-        b: (Option<QualType>, kiln_ast::types::FuncInfo),
+        a: (Option<QualType>, FuncInfo),
+        b: (Option<QualType>, FuncInfo),
     ) -> bool {
         let t = &self.ast.types;
         let (explicit, info) = match (a, b) {
@@ -459,20 +744,14 @@ impl Sema<'_, '_> {
     /// non-identical constraints ([temp.over.link]/6, [temp.friend],
     /// [temp.constr.decl]; WP-4386).
     pub(crate) fn ensure_friend_cmp_constraints(&mut self) {
+        let cs = self.collect_pending_friend_constraints();
         let Some(pending) = self.pending_friend_cmp.take() else {
             return;
         };
-        let mut cs: Vec<ExprId> = pending
-            .old_params
-            .iter()
-            .filter_map(|&p| self.ast.template_parm(p).and_then(|i| i.constraint))
-            .collect();
-        cs.extend(pending.req);
-        let trailing = self.ast.templates.trailing_requires.get(pending.pattern).copied();
-        cs.extend(trailing);
         if cs.is_empty() {
             return;
         }
+        let trailing = self.ast.templates.trailing_requires.get(pending.pattern).copied();
         let loc = self.ast.decls.get(pending.pattern).loc();
         let fparams: Vec<DeclId> = if trailing.is_some() {
             self.ast
@@ -483,9 +762,9 @@ impl Sema<'_, '_> {
         } else {
             Vec::new()
         };
-        let refs_on = self.ast.written_refs.is_on();
-        self.ast.written_refs.set_on(false);
-        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        // A quiet window (spec/ast.md §18.19): a comparison of the
+        // redeclaration's constraints.
+        let quiet = self.ast.written_refs.enter_quiet();
         let mut m = kiln_source::fx::FxHashMap::default();
         self.in_inst_context(pending.inst_ctx, |s| {
             let mut scope = crate::scope::Scope::new(crate::scope::ScopeKind::TemplateParams, None);
@@ -526,21 +805,25 @@ impl Sema<'_, '_> {
             s.ast.templates.dependent_depth = prev_dep_depth;
             let _ = s.scopes.pop();
         });
-        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
-        self.ast.written_refs.set_on(refs_on);
+        self.ast.written_refs.leave_quiet(quiet);
         self.friend_cmp_constraints = m;
     }
 
-    /// [temp.over.link]/6: equivalent template heads (same kinds, packs,
-    /// non-type parameter types, type-constraints and requires-clauses).
-    pub(crate) fn heads_equivalent(&self, a: TemplateParamListId, b: TemplateParamListId) -> bool {
+    /// True if `a` and `b` have the same parameter kinds, packs, and presence
+    /// of constraints (head requires-clauses, parameter constraints, and
+    /// nested template template parameter heads; WP-5193). Read-only.
+    pub(crate) fn heads_same_constraint_slots(
+        &self,
+        a: TemplateParamListId,
+        b: TemplateParamListId,
+    ) -> bool {
         if a == b {
             return true;
         }
         let (la, lb) = (*self.ast.templates.param_list(a), *self.ast.templates.param_list(b));
         let pa = self.ast.lists.iter::<DeclId>(la.params);
         let pb = self.ast.lists.iter::<DeclId>(lb.params);
-        if pa.len() != pb.len() || !self.opt_exprs_equivalent(la.requires, lb.requires) {
+        if pa.len() != pb.len() || la.requires.is_some() != lb.requires.is_some() {
             return false;
         }
         pa.zip(pb).all(|(x, y)| {
@@ -550,19 +833,232 @@ impl Sema<'_, '_> {
             }
             let (ix, iy) = (self.ast.template_parm(x).copied(), self.ast.template_parm(y).copied());
             let (Some(ix), Some(iy)) = (ix, iy) else { return ix.is_none() && iy.is_none() };
-            if ix.pack != iy.pack || !self.opt_exprs_equivalent(ix.constraint, iy.constraint) {
+            if ix.pack != iy.pack || ix.constraint.is_some() != iy.constraint.is_some() {
+                return false;
+            }
+            if kx == DeclKind::TemplateTemplateParm {
+                match (ix.params, iy.params) {
+                    (Some(a), Some(b)) => self.heads_same_constraint_slots(a, b),
+                    (a, b) => a.is_none() && b.is_none(),
+                }
+            } else {
+                true
+            }
+        })
+    }
+
+    fn strip_transparent_expr(&self, mut e: ExprId) -> ExprId {
+        use kiln_ast::expr::ExprKind as K;
+        use kiln_ast::ids::RawId;
+        for _ in 0..64 {
+            let n = *self.ast.exprs.get(e);
+            let next = match n.kind() {
+                K::ImplicitCastExpr
+                | K::ConstantExpr
+                | K::MaterializeTemporaryExpr
+                | K::CXXBindTemporaryExpr
+                | K::ExprWithCleanups => ExprId::from_raw(n.a()),
+                K::SubstNonTypeTemplateParmExpr => ExprId::from_raw(n.b()),
+                _ => None,
+            };
+            match next {
+                Some(inner) => e = inner,
+                None => break,
+            }
+        }
+        e
+    }
+
+    fn exprs_shape_compatible(&self, a: ExprId, b: ExprId, depth: u32) -> bool {
+        use kiln_ast::expr::ExprKind as K;
+        use kiln_ast::ids::RawId;
+        if depth > 64 {
+            return true;
+        }
+        let a = self.strip_transparent_expr(a);
+        let b = self.strip_transparent_expr(b);
+        let (na, nb) = (*self.ast.exprs.get(a), *self.ast.exprs.get(b));
+        let (ka, kb) = (na.kind(), nb.kind());
+        if ka == K::RequiresExpr || kb == K::RequiresExpr {
+            return ka == kb;
+        }
+        if ka == K::ConceptSpecializationExpr || kb == K::ConceptSpecializationExpr {
+            return ka == kb;
+        }
+        if ka == K::ParenExpr || kb == K::ParenExpr {
+            if ka != kb {
+                return false;
+            }
+            return match (ExprId::from_raw(na.a()), ExprId::from_raw(nb.a())) {
+                (Some(ia), Some(ib)) => self.exprs_shape_compatible(ia, ib, depth + 1),
+                (x, y) => x.is_none() && y.is_none(),
+            };
+        }
+        if ka == K::BinaryOperator && kb == K::BinaryOperator {
+            if na.aux() != nb.aux() {
+                return false;
+            }
+            let lhs = match (ExprId::from_raw(na.a()), ExprId::from_raw(nb.a())) {
+                (Some(la), Some(lb)) => self.exprs_shape_compatible(la, lb, depth + 1),
+                (x, y) => x.is_none() && y.is_none(),
+            };
+            let rhs = match (ExprId::from_raw(na.b()), ExprId::from_raw(nb.b())) {
+                (Some(ra), Some(rb)) => self.exprs_shape_compatible(ra, rb, depth + 1),
+                (x, y) => x.is_none() && y.is_none(),
+            };
+            return lhs && rhs;
+        }
+        true
+    }
+
+    fn opt_exprs_shape_compatible(&self, a: Option<ExprId>, b: Option<ExprId>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => self.exprs_shape_compatible(a, b, 0),
+            _ => false,
+        }
+    }
+
+    fn heads_shape_compatible(&self, a: TemplateParamListId, b: TemplateParamListId) -> bool {
+        let (la, lb) = (*self.ast.templates.param_list(a), *self.ast.templates.param_list(b));
+        if !self.opt_exprs_shape_compatible(la.requires, lb.requires) {
+            return false;
+        }
+        let pa = self.ast.lists.iter::<DeclId>(la.params);
+        let pb = self.ast.lists.iter::<DeclId>(lb.params);
+        if pa.len() != pb.len() {
+            return false;
+        }
+        pa.zip(pb).all(|(x, y)| {
+            let (Some(ix), Some(iy)) =
+                (self.ast.template_parm(x).copied(), self.ast.template_parm(y).copied())
+            else {
+                return true;
+            };
+            if !self.opt_exprs_shape_compatible(ix.constraint, iy.constraint) {
+                return false;
+            }
+            if self.kind_of(x) == DeclKind::TemplateTemplateParm
+                && let (Some(ia), Some(ib)) = (ix.params, iy.params)
+            {
+                return self.heads_shape_compatible(ia, ib);
+            }
+            true
+        })
+    }
+
+    /// Conservative read-only structural pre-filter before falling back to
+    /// constraint substitution (WP-5193): returns `false` only when two
+    /// constraint trees have top-level shapes that substitution can never make
+    /// equivalent (e.g. `ParenExpr` vs `RequiresExpr`).
+    pub(crate) fn constraints_shape_compatible(
+        &self,
+        old_head: Option<TemplateParamListId>,
+        old_req: Option<ExprId>,
+        new_head: Option<TemplateParamListId>,
+        new_req: Option<ExprId>,
+    ) -> bool {
+        self.opt_exprs_shape_compatible(old_req, new_req)
+            && old_head.zip(new_head).is_none_or(|(a, b)| self.heads_shape_compatible(a, b))
+    }
+
+    /// [temp.over.link]/6: equivalent template heads (same kinds, packs,
+    /// non-type parameter types, type-constraints and requires-clauses).
+    pub(crate) fn heads_equivalent(&self, a: TemplateParamListId, b: TemplateParamListId) -> bool {
+        self.heads_equivalent_mode(a, b, DepthShift::NONE, DepthShift::NONE, ProfileRemap::NONE)
+    }
+
+    /// Shifted [`Self::heads_equivalent`]: compares `a` (at `shift.target`)
+    /// with `b` (at `shift.source`) for both NTTP types and constraints
+    /// (WP-5193).
+    pub(crate) fn heads_equivalent_shifted(
+        &self,
+        a: TemplateParamListId,
+        b: TemplateParamListId,
+        shift: DepthShift,
+    ) -> bool {
+        self.heads_equivalent_mode(a, b, shift, shift, ProfileRemap::NONE)
+    }
+
+    /// [`Self::heads_equivalent`] when `b`'s parameters are already at
+    /// `shift.target` (substituted by `Substituter::param_list`) while `b`'s
+    /// unsubstituted constraints remain at `shift.source` (WP-5193).
+    pub(crate) fn heads_equivalent_constraints_shifted(
+        &self,
+        a: TemplateParamListId,
+        b: TemplateParamListId,
+        shift: DepthShift,
+    ) -> bool {
+        self.heads_equivalent_mode(a, b, DepthShift::NONE, shift, ProfileRemap::NONE)
+    }
+
+    /// [`Self::heads_equivalent_constraints_shifted`] with a read-only
+    /// [`ProfileRemap`] applied to `b`'s constraint expressions (WP-5193).
+    pub(crate) fn heads_equivalent_constraints_shifted_remapped(
+        &self,
+        a: TemplateParamListId,
+        b: TemplateParamListId,
+        shift: DepthShift,
+        remap: ProfileRemap<'_>,
+    ) -> bool {
+        self.heads_equivalent_mode(a, b, DepthShift::NONE, shift, remap)
+    }
+
+    fn heads_equivalent_mode(
+        &self,
+        a: TemplateParamListId,
+        b: TemplateParamListId,
+        type_shift: DepthShift,
+        expr_shift: DepthShift,
+        remap: ProfileRemap<'_>,
+    ) -> bool {
+        if a == b && !type_shift.is_active() && !expr_shift.is_active() && remap.is_empty() {
+            return true;
+        }
+        let (la, lb) = (*self.ast.templates.param_list(a), *self.ast.templates.param_list(b));
+        let pa = self.ast.lists.iter::<DeclId>(la.params);
+        let pb = self.ast.lists.iter::<DeclId>(lb.params);
+        if pa.len() != pb.len()
+            || !self.opt_exprs_equivalent_shifted_remapped(
+                la.requires,
+                lb.requires,
+                expr_shift,
+                remap,
+            )
+        {
+            return false;
+        }
+        pa.zip(pb).all(|(x, y)| {
+            let (kx, ky) = (self.kind_of(x), self.kind_of(y));
+            if kx != ky || self.ttp_kind(x) != self.ttp_kind(y) {
+                return false;
+            }
+            let (ix, iy) = (self.ast.template_parm(x).copied(), self.ast.template_parm(y).copied());
+            let (Some(ix), Some(iy)) = (ix, iy) else { return ix.is_none() && iy.is_none() };
+            if ix.pack != iy.pack
+                || !self.opt_exprs_equivalent_shifted_remapped(
+                    ix.constraint,
+                    iy.constraint,
+                    expr_shift,
+                    remap,
+                )
+            {
                 return false;
             }
             match kx {
                 DeclKind::NonTypeTemplateParm => {
                     let (tx, ty) = (self.ast.decls.get(x).ty(), self.ast.decls.get(y).ty());
                     match (tx, ty) {
-                        (Some(tx), Some(ty)) => self.nttp_types_equivalent(tx, ty),
+                        (Some(tx), Some(ty)) => {
+                            self.nttp_types_equivalent_shifted(tx, ty, type_shift)
+                        }
                         _ => false,
                     }
                 }
                 DeclKind::TemplateTemplateParm => match (ix.params, iy.params) {
-                    (Some(a), Some(b)) => self.heads_equivalent(a, b),
+                    (Some(a), Some(b)) => {
+                        self.heads_equivalent_mode(a, b, type_shift, expr_shift, remap)
+                    }
                     (a, b) => a.is_none() && b.is_none(),
                 },
                 _ => true,

@@ -3099,7 +3099,7 @@ impl Sema<'_, '_> {
                 }
             }
         }
-        self.mark_used(f);
+        self.mark_used_as(f, Some(loc), kiln_ast::odr_uses::OdrUseKind::Implicit);
         let fty = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
         let cal = conv::raw_cast(
             self,
@@ -3508,6 +3508,9 @@ impl Sema<'_, '_> {
             self.builder().record_end_loc(r, rparen);
             return r;
         }
+        // Both layouts are a variable initialization's reads (WP-5058).
+        self.note_var_init_type_read(ty);
+        self.note_var_init_type_read(self.ast.exprs.get(e).ty());
         let dest = self.non_reference(ty);
         if !self.require_complete(dest, loc) {
             let msg = self.diag(DiagId::sema_cast_to_incomplete, loc).arg(self.ty_arg(dest));
@@ -4228,6 +4231,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         ctx: DeclId,
     ) {
+        self.queue_default_arg_uses(field);
         let kinds = self.default_arg_srcloc_kinds(field);
         if kinds != 0 {
             if kinds & SRC_LOC_POS_MASK != 0 && self.ast.written_refs.records_ns_layout() {

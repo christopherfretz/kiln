@@ -1,0 +1,231 @@
+23:23-23:28  type  'order' -> outer::order@20:12 in=outer::util::conv::load@23:34
+23:32-23:33  type  'V' -> V@23:20 in=outer::util::conv::load@23:34
+23:71-23:72  type  'V' -> V@23:20 in=outer::util::conv::load@23:34
+23:75-23:76  expr  'p' -> p@23:51 in=outer::util::conv::load@23:34
+24:23-24:24  type  'V' -> V@24:20 in=outer::util::conv::load@24:25
+24:45-24:50  type  'order' -> outer::order@20:12 in=(anonymous)@24:50
+24:69-24:70  type  'V' -> V@24:20 in=outer::util::conv::load@24:25
+24:73-24:74  expr  'p' -> p@24:42 in=outer::util::conv::load@24:25
+29:11-29:16  type  'order' -> outer::order@20:12 in=outer::fmt::Order@29:17
+29:25-29:30  nns  'order' -> outer::order@20:12 in=outer::fmt::Order@29:17
+29:32-29:35  expr  'big' -> outer::order::big@20:20 q=29:25 in=outer::fmt::Order@29:17
+33:35-33:36  type  'T' -> T@33:19 in=out@33:38
+34:22-34:23  type  'T' -> T@34:19 in=outer::fmt::Reader::readLength@34:24
+35:22-35:23  type  'T' -> T@35:19 in=outer::fmt::Reader::readRaw@35:24
+36:35-36:36  type  'T' -> T@36:19 in=out@36:38
+42:17-42:22  using-directive  'outer' -> outer@19:11 in=using-directive@42:1 routes=ord(::->outer@19:11)
+43:17-43:22  nns  'outer' -> outer@19:11 in=using-directive@43:1 routes=ord(::->outer@19:11)
+43:24-43:28  using-directive  'util' -> outer::util@21:11 q=43:17 in=using-directive@43:1 routes=qual(outer@19:11->outer::util@21:11)
+44:17-44:20  using-directive  'fmt' -> outer::fmt@28:11 in=using-directive@44:1 udir=outer@42:1 routes=ord(::,udir=outer@42:1->outer::fmt@28:11)
+47:24-47:30  nns  'Reader' -> outer::fmt::Reader@30:8 in=outer::fmt::Reader::readInt@47:32 udir=outer::fmt@44:1 routes=ord(::,udir=outer::fmt@44:1->outer::fmt::Reader@30:8)
+48:15-48:19  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::readInt@47:32 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
+48:26-48:27  type  'T' -> T@47:17 in=outer::fmt::Reader::readInt@47:32
+48:29-48:34  expr  'Order' -> outer::fmt::Order@29:17 in=outer::fmt::Reader::readInt@47:32
+48:21-48:25  expr  'load' -> (dependent) q=48:15 in=outer::fmt::Reader::readInt@47:32 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25) def=2
+48:21-48:25  expr  'load' def=outer::util::conv::load@23:34
+48:21-48:25  expr  'load' def=outer::util::conv::load@24:25
+48:21-48:25  expr  'load' -> outer::util::conv::load<char, outer::order::big>@23:34 found=outer::util::conv::load@23:34 spec=outer::fmt::Reader::readInt<char>@47:32 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25)
+48:36-48:39  expr  'Cur' -> outer::fmt::Reader::Cur@31:15 in=outer::fmt::Reader::readInt@47:32
+47:32-47:39  redecl  'readInt' -> outer::fmt::Reader::readInt@32:26 q=47:24 in=outer::fmt::Reader::readInt@47:32
+51:24-51:30  nns  'Reader' -> outer::fmt::Reader@30:8 in=outer::fmt::Reader::readUInt@51:32 udir=outer::fmt@44:1 routes=ord(::,udir=outer::fmt@44:1->outer::fmt::Reader@30:8)
+51:41-51:42  type  'T' -> T@51:17 in=out@51:44
+52:3-52:6  expr  'out' -> out@51:44 in=outer::fmt::Reader::readUInt@51:32
+52:21-52:22  type  'T' -> T@51:17 in=outer::fmt::Reader::readUInt@51:32
+52:24-52:28  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::readUInt@51:32 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
+52:35-52:36  type  'T' -> T@51:17 in=outer::fmt::Reader::readUInt@51:32
+52:38-52:43  expr  'Order' -> outer::fmt::Order@29:17 in=outer::fmt::Reader::readUInt@51:32
+52:30-52:34  expr  'load' -> (dependent) q=52:24 in=outer::fmt::Reader::readUInt@51:32 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25) def=2
+52:30-52:34  expr  'load' def=outer::util::conv::load@23:34
+52:30-52:34  expr  'load' def=outer::util::conv::load@24:25
+52:30-52:34  expr  'load' -> outer::util::conv::load<char, outer::order::big>@23:34 found=outer::util::conv::load@23:34 spec=outer::fmt::Reader::readUInt<char>@51:32 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25)
+52:45-52:48  expr  'Cur' -> outer::fmt::Reader::Cur@31:15 in=outer::fmt::Reader::readUInt@51:32
+52:7-52:8  operator  '=' -> (dependent) in=outer::fmt::Reader::readUInt@51:32 search=operator=:per-instantiation(member)
+52:7-52:8  operator  '=' -> (builtin) spec=outer::fmt::Reader::readUInt<char>@51:32 how=builtin routes=none
+51:32-51:40  redecl  'readUInt' -> outer::fmt::Reader::readUInt@33:26 q=51:24 in=outer::fmt::Reader::readUInt@51:32
+56:20-56:21  type  'T' -> T@56:17 in=outer::fmt::Reader::readLength@56:30
+56:22-56:28  nns  'Reader' -> outer::fmt::Reader@30:8 in=outer::fmt::Reader::readLength@56:30 udir=outer::fmt@44:1 routes=ord(::,udir=outer::fmt@44:1->outer::fmt::Reader@30:8)
+57:3-57:4  type  'T' -> T@56:17 in=outer::fmt::Reader::size@57:5
+57:12-57:16  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::size@57:5 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
+57:23-57:24  type  'T' -> T@56:17 in=outer::fmt::Reader::size@57:5
+57:26-57:31  expr  'Order' -> outer::fmt::Order@29:17 in=outer::fmt::Reader::size@57:5
+57:18-57:22  expr  'load' -> (dependent) q=57:12 in=outer::fmt::Reader::size@57:5 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25) def=2
+57:18-57:22  expr  'load' def=outer::util::conv::load@23:34
+57:18-57:22  expr  'load' def=outer::util::conv::load@24:25
+57:18-57:22  expr  'load' -> outer::util::conv::load<char, outer::order::big>@23:34 found=outer::util::conv::load@23:34 spec=outer::fmt::Reader::readLength<char>@56:30 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25)
+57:33-57:36  expr  'Cur' -> outer::fmt::Reader::Cur@31:15 in=outer::fmt::Reader::size@57:5
+58:10-58:14  expr  'size' -> outer::fmt::Reader::size@57:5 in=outer::fmt::Reader::readLength@56:30
+56:30-56:40  redecl  'readLength' -> outer::fmt::Reader::readLength@34:24 q=56:22 in=outer::fmt::Reader::readLength@56:30
+61:20-61:21  type  'T' -> T@61:17 in=outer::fmt::Reader::readRaw@61:30
+61:22-61:28  nns  'Reader' -> outer::fmt::Reader@30:8 in=outer::fmt::Reader::readRaw@61:30 udir=outer::fmt@44:1 routes=ord(::,udir=outer::fmt@44:1->outer::fmt::Reader@30:8)
+62:3-62:4  type  'T' -> T@61:17 in=outer::fmt::Reader::raw@62:5
+62:9-62:13  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::raw@62:5 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
+62:20-62:21  type  'T' -> T@61:17 in=outer::fmt::Reader::raw@62:5
+62:23-62:28  expr  'Order' -> outer::fmt::Order@29:17 in=outer::fmt::Reader::raw@62:5
+62:15-62:19  expr  'load' -> (dependent) q=62:9 in=outer::fmt::Reader::raw@62:5 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25) def=2
+62:15-62:19  expr  'load' def=outer::util::conv::load@23:34
+62:15-62:19  expr  'load' def=outer::util::conv::load@24:25
+62:15-62:19  expr  'load' -> outer::util::conv::load<char, outer::order::big>@23:34 found=outer::util::conv::load@23:34 spec=outer::fmt::Reader::readRaw<char>@61:30 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25)
+62:30-62:33  expr  'Cur' -> outer::fmt::Reader::Cur@31:15 in=outer::fmt::Reader::raw@62:5
+63:10-63:13  expr  'raw' -> outer::fmt::Reader::raw@62:5 in=outer::fmt::Reader::readRaw@61:30
+61:30-61:37  redecl  'readRaw' -> outer::fmt::Reader::readRaw@35:24 q=61:22 in=outer::fmt::Reader::readRaw@61:30
+66:25-66:31  nns  'Reader' -> outer::fmt::Reader@30:8 in=outer::fmt::Reader::readExt@66:33 udir=outer::fmt@44:1 routes=ord(::,udir=outer::fmt@44:1->outer::fmt::Reader@30:8)
+66:41-66:42  type  'T' -> T@66:17 in=out@66:44
+67:7-67:11  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::readExt@66:33 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
+67:18-67:19  type  'T' -> T@66:17 in=outer::fmt::Reader::readExt@66:33
+67:13-67:17  expr  'load' -> (dependent) q=67:7 in=outer::fmt::Reader::readExt@66:33 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25) def=2
+67:13-67:17  expr  'load' def=outer::util::conv::load@23:34
+67:13-67:17  expr  'load' def=outer::util::conv::load@24:25
+67:13-67:17  expr  'load' -> outer::util::conv::load<char>@24:25 found=outer::util::conv::load@24:25 spec=outer::fmt::Reader::readExt<char>@66:33 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25)
+67:21-67:24  expr  'Cur' -> outer::fmt::Reader::Cur@31:15 in=outer::fmt::Reader::readExt@66:33
+67:26-67:31  expr  'Order' -> outer::fmt::Order@29:17 in=outer::fmt::Reader::readExt@66:33
+67:33-67:35  operator  '==' -> (dependent) in=outer::fmt::Reader::readExt@66:33 search=operator==:unqualified+per-instantiation(member,member-rev,adl,ne-search) def=0+adl
+67:33-67:35  operator  '==' -> (builtin) spec=outer::fmt::Reader::readExt<char>@66:33 how=builtin routes=none
+69:3-69:6  expr  'out' -> out@66:44 in=outer::fmt::Reader::readExt@66:33
+69:7-69:8  operator  '=' -> (dependent) in=outer::fmt::Reader::readExt@66:33 search=operator=:per-instantiation(member)
+69:7-69:8  operator  '=' -> (builtin) spec=outer::fmt::Reader::readExt<char>@66:33 how=builtin routes=none
+66:33-66:40  redecl  'readExt' -> outer::fmt::Reader::readExt@36:27 q=66:25 in=outer::fmt::Reader::readExt@66:33
+73:5-73:11  nns  'Reader' -> outer::fmt::Reader@30:8 in=outer::fmt::Reader::read@73:13 udir=outer::fmt@44:1 routes=ord(::,udir=outer::fmt@44:1->outer::fmt::Reader@30:8)
+75:10-75:17  expr  'readInt' -> outer::fmt::Reader::readInt<char>@47:32 found=outer::fmt::Reader::readInt@47:32 in=outer::fmt::Reader::read@73:13 routes=none
+75:28-75:36  expr  'readUInt' -> outer::fmt::Reader::readUInt<char>@51:32 found=outer::fmt::Reader::readUInt@51:32 in=outer::fmt::Reader::read@73:13 routes=none
+75:37-75:38  expr  'c' -> outer::fmt::Reader::c@74:8 in=outer::fmt::Reader::read@73:13
+75:42-75:52  expr  'readLength' -> outer::fmt::Reader::readLength<char>@56:30 found=outer::fmt::Reader::readLength@56:30 in=outer::fmt::Reader::read@73:13 routes=none
+75:63-75:70  expr  'readRaw' -> outer::fmt::Reader::readRaw<char>@61:30 found=outer::fmt::Reader::readRaw@61:30 in=outer::fmt::Reader::read@73:13 routes=none
+76:10-76:17  expr  'readExt' -> outer::fmt::Reader::readExt<char>@66:33 found=outer::fmt::Reader::readExt@66:33 in=outer::fmt::Reader::read@73:13 routes=none
+76:18-76:19  expr  'c' -> outer::fmt::Reader::c@74:8 in=outer::fmt::Reader::read@73:13
+76:23-76:27  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::read@73:13 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
+76:29-76:34  expr  'other' -> outer::util::conv::other@25:12 q=76:23 in=outer::fmt::Reader::read@73:13 routes=qual(outer::util::conv@22:11->outer::util::conv::other@25:12)
+76:44-76:48  nns  'conv' -> outer::util::conv@22:11 in=outer::fmt::Reader::read@73:13 udir=outer::util@43:1 routes=ord(::,udir=outer::util@43:1->outer::util::conv@22:11)
+76:61-76:66  expr  'Order' -> outer::fmt::Order@29:17 in=outer::fmt::Reader::read@73:13
+76:50-76:54  expr  'load' -> outer::util::conv::load<char, outer::order::big>@23:34 found=outer::util::conv::load@23:34 q=76:44 in=outer::fmt::Reader::read@73:13 routes=qual(outer::util::conv@22:11->outer::util::conv::load@23:34),qual(outer::util::conv@22:11->outer::util::conv::load@24:25)
+76:68-76:71  expr  'Cur' -> outer::fmt::Reader::Cur@31:15 in=outer::fmt::Reader::read@73:13
+73:13-73:17  redecl  'read' -> outer::fmt::Reader::read@37:7 q=73:5 in=outer::fmt::Reader::read@73:13
+81:26-81:27  type  'T' -> T@81:17 in=(anonymous)@81:27
+85:7-85:8  type  'A' -> A@84:8 in=(anonymous)@85:8
+90:34-90:35  type  'T' -> T@90:17 in=(anonymous)@90:35
+90:46-90:47  nns  'y' -> y@80:11 in=(anonymous)@90:56 routes=ord(::->y@80:11)
+90:49-90:50  expr  'g' -> (dependent) q=90:46 in=(anonymous)@90:56 held routes=qual(y@80:11->y::g@81:24) def=1
+90:49-90:50  expr  'g' def=y::g@81:24
+90:51-90:52  type  'T' -> T@90:17 in=(anonymous)@90:56
+91:29-91:30  nns  'y' -> y@80:11 in=in_return@91:40 routes=ord(::->y@80:11)
+91:32-91:33  expr  'g' -> (dependent) q=91:29 in=in_return@91:40 held routes=qual(y@80:11->y::g@81:24) def=1
+91:32-91:33  expr  'g' def=y::g@81:24
+91:34-91:35  type  'T' -> T@91:17 in=in_return@91:40
+91:50-91:51  type  'T' -> T@91:17 in=(anonymous)@91:51
+92:37-92:38  type  'T' -> T@92:17 in=t@92:39
+92:54-92:55  nns  'y' -> y@80:11 in=in_trailing@92:25 routes=ord(::->y@80:11)
+92:57-92:58  expr  'g' -> (dependent) q=92:54 in=in_trailing@92:25 held routes=qual(y@80:11->y::g@81:24) def=1
+92:57-92:58  expr  'g' def=y::g@81:24
+92:59-92:60  expr  't' -> t@92:39 in=in_trailing@92:25
+93:44-93:45  nns  'y' -> y@80:11 in=(anonymous)@93:55 routes=ord(::->y@80:11)
+93:47-93:48  expr  'g' -> (dependent) q=93:44 in=(anonymous)@93:55 held routes=qual(y@80:11->y::g@81:24) def=1
+93:47-93:48  expr  'g' def=y::g@81:24
+93:49-93:50  type  'T' -> T@93:17 in=(anonymous)@93:55
+93:33-93:36  template  'Box' -> Box@83:25 in=(anonymous)@93:55
+94:39-94:40  nns  'y' -> y@80:11 in=G@94:26 routes=ord(::->y@80:11)
+94:42-94:43  expr  'g' -> (dependent) q=94:39 in=G@94:26 held routes=qual(y@80:11->y::g@81:24) def=1
+94:42-94:43  expr  'g' def=y::g@81:24
+94:44-94:45  type  'T' -> T@94:17 in=G@94:26
+95:37-95:38  type  'T' -> T@95:17 in=(anonymous)@95:39
+95:35-95:36  template  'G' -> G@94:26 in=(anonymous)@95:39
+96:37-96:38  type  'T' -> T@96:17 in=(anonymous)@96:38
+96:58-96:59  nns  'y' -> y@80:11 in=in_noexcept@96:25 routes=ord(::->y@80:11)
+96:61-96:62  expr  'g' -> (dependent) q=96:58 in=in_noexcept@96:25 held routes=qual(y@80:11->y::g@81:24) def=1
+96:61-96:62  expr  'g' def=y::g@81:24
+96:63-96:64  type  'T' -> T@96:17 in=in_noexcept@96:25
+98:19-98:20  nns  'y' -> y@80:11 in=in_requires@99:6 routes=ord(::->y@80:11)
+98:22-98:23  expr  'g' -> (dependent) q=98:19 in=in_requires@99:6 held routes=qual(y@80:11->y::g@81:24) def=1
+98:22-98:23  expr  'g' def=y::g@81:24
+98:24-98:25  type  'T' -> T@97:17 in=in_requires@99:6
+99:18-99:19  type  'T' -> T@97:17 in=(anonymous)@99:19
+101:33-101:34  type  'T' -> T@101:17 in=t@101:35
+101:50-101:51  expr  'h' -> (dependent) in=adl_sig@101:25 held def=1+adl
+101:50-101:51  expr  'h' def=h@85:5
+101:52-101:53  expr  't' -> t@101:35 in=adl_sig@101:25
+106:32-106:33  type  'T' -> T@106:17 in=t@106:34
+106:46-106:47  nns  'y' -> y@80:11 in=in_body@106:24 routes=ord(::->y@80:11)
+106:49-106:50  expr  'g' -> (dependent) q=106:46 in=in_body@106:24 routes=qual(y@80:11->y::g@81:24) def=1
+106:49-106:50  expr  'g' def=y::g@81:24
+106:49-106:50  expr  'g' -> y::g<int>@81:24 found=y::g@81:24 spec=in_body<int>@106:24 routes=qual(y@80:11->y::g@81:24)
+106:51-106:52  expr  't' -> t@106:34 in=in_body@106:24
+108:11-108:12  nns  'y' -> y@80:11 in=Holder::v@108:7 routes=ord(::->y@80:11)
+108:14-108:15  expr  'g' -> (dependent) q=108:11 in=Holder::v@108:7 routes=qual(y@80:11->y::g@81:24) def=1
+108:14-108:15  expr  'g' def=y::g@81:24
+108:14-108:15  expr  'g' -> y::g<int>@81:24 found=y::g@81:24 spec=Holder<int>::v@108:7 routes=qual(y@80:11->y::g@81:24)
+108:16-108:17  type  'T' -> T@107:17 in=Holder::v@108:7
+110:33-110:34  type  'T' -> T@110:17 in=t@110:35
+110:47-110:48  expr  'h' -> (dependent) in=adl_body@110:24 def=1+adl
+110:47-110:48  expr  'h' def=h@85:5
+110:47-110:48  expr  'h' -> h@85:5 spec=adl_body<A>@110:24 how=both adl-ns=:: adl-cls=A@84:8 adl-bring=::<-A@84:8 routes=ord(::->h@85:5),adl-ns(::->h@85:5)
+110:49-110:50  expr  't' -> t@110:35 in=adl_body@110:24
+111:32-111:33  type  'T' -> T@111:17 in=t@111:34
+112:35-112:36  nns  'y' -> y@80:11 in=lambdas(type-parameter-0-0)::(lambda)::operator()@112:12 routes=ord(::->y@80:11)
+112:38-112:39  expr  'g' -> (dependent) q=112:35 in=lambdas(type-parameter-0-0)::(lambda)::operator()@112:12 held routes=qual(y@80:11->y::g@81:24) def=1
+112:38-112:39  expr  'g' def=y::g@81:24
+112:38-112:39  expr  'g' -> y::g<int>@81:24 found=y::g@81:24 spec=lambdas(int)::(lambda)::operator()<int>@112:12 routes=qual(y@80:11->y::g@81:24)
+112:40-112:41  expr  'x' -> x@112:20 in=lambdas(type-parameter-0-0)::(lambda)::operator()@112:12
+112:53-112:54  nns  'y' -> y@80:11 in=lambdas(type-parameter-0-0)::(lambda)::operator()@112:12 routes=ord(::->y@80:11)
+112:56-112:57  expr  'g' -> (dependent) q=112:53 in=lambdas(type-parameter-0-0)::(lambda)::operator()@112:12 routes=qual(y@80:11->y::g@81:24) def=1
+112:56-112:57  expr  'g' def=y::g@81:24
+112:56-112:57  expr  'g' -> y::g<int>@81:24 found=y::g@81:24 spec=lambdas(int)::(lambda)::operator()<int>@112:12 routes=qual(y@80:11->y::g@81:24)
+112:58-112:59  expr  'x' -> x@112:20 in=lambdas(type-parameter-0-0)::(lambda)::operator()@112:12
+113:12-113:13  nns  'y' -> y@80:11 in=local@113:21 routes=ord(::->y@80:11)
+113:15-113:16  expr  'g' -> (dependent) q=113:12 in=local@113:21 held routes=qual(y@80:11->y::g@81:24) def=1
+113:15-113:16  expr  'g' def=y::g@81:24
+113:15-113:16  expr  'g' -> y::g<int>@81:24 found=y::g@81:24 spec=lambdas<int>@111:24 routes=qual(y@80:11->y::g@81:24)
+113:17-113:18  expr  't' -> t@111:34 in=local@113:21
+114:10-114:11  expr  'f' -> f@112:8 in=lambdas@111:24
+114:12-114:13  expr  't' -> t@111:34 in=lambdas@111:24
+114:11-114:12  operator  '(' -> (dependent) close=114:13 in=lambdas@111:24 search=operator():per-instantiation(member,conversions)
+114:11-114:12  operator  '(' -> lambdas(int)::(lambda)::operator()<int>@112:12 found=lambdas(int)::(lambda)::operator()@112:12 spec=lambdas<int>@111:24 how=member routes=none search=operator():member+conversions
+114:17-114:22  expr  'local' -> local@113:21 in=lambdas@111:24
+114:15-114:16  operator  '+' -> (dependent) in=lambdas@111:24 search=operator+:unqualified+per-instantiation(member,adl) def=0+adl
+114:15-114:16  operator  '+' -> (builtin) spec=lambdas<int>@111:24 how=builtin routes=none
+118:29-118:30  nns  'y' -> y@80:11 in=vt@118:24 routes=ord(::->y@80:11)
+118:32-118:33  expr  'g' -> (dependent) q=118:29 in=vt@118:24 held routes=qual(y@80:11->y::g@81:24) def=1
+118:32-118:33  expr  'g' def=y::g@81:24
+118:32-118:33  expr  'g' -> y::g<int>@81:24 found=y::g@81:24 spec=vt<int>@118:24 routes=qual(y@80:11->y::g@81:24)
+118:34-118:35  type  'T' -> T@118:17 in=vt@118:24
+119:37-119:38  type  'T' -> T@119:17 in=t@119:39
+119:50-119:51  nns  'y' -> y@80:11 in=n@119:46 routes=ord(::->y@80:11)
+119:53-119:54  expr  'g' -> (dependent) q=119:50 in=n@119:46 held routes=qual(y@80:11->y::g@81:24) def=1
+119:53-119:54  expr  'g' def=y::g@81:24
+119:53-119:54  expr  'g' -> y::g<int>@81:24 found=y::g@81:24 spec=with_default<int>@119:24 routes=qual(y@80:11->y::g@81:24)
+119:55-119:56  type  'T' -> T@119:17 in=n@119:46
+119:70-119:71  expr  'n' -> n@119:46 in=with_default@119:24
+122:10-122:17  expr  'in_body' -> in_body<int>@106:24 found=in_body@106:24 in=use@121:5 adl-ns= routes=ord(::->in_body@106:24)
+122:23-122:29  template  'Holder' -> Holder@107:27 in=use@121:5
+122:37-122:38  member  'v' -> Holder<int>::v@108:7 in=use@121:5
+122:41-122:49  expr  'adl_body' -> adl_body<A>@110:24 found=adl_body@110:24 in=use@121:5 how=both adl-ns=:: adl-cls=A@84:8 adl-bring=::<-A@84:8 routes=ord(::->adl_body@110:24),adl-ns(::->adl_body@110:24)
+122:50-122:51  type  'A' -> A@84:8 in=use@121:5
+122:57-122:64  expr  'lambdas' -> lambdas<int>@111:24 found=lambdas@111:24 in=use@121:5 adl-ns= routes=ord(::->lambdas@111:24)
+122:70-122:72  expr  'vt' -> vt@118:24 found=vt@118:24 in=use@121:5
+123:10-123:22  expr  'with_default' -> with_default<int>@119:24 found=with_default@119:24 in=use@121:5 adl-ns= routes=ord(::->with_default@119:24)
+129:50-129:51  nns  'y' -> y@80:11 in=(lambda)::operator()@129:38 routes=ord(::->y@80:11)
+129:53-129:54  expr  'g' -> (dependent) q=129:50 in=(lambda)::operator()@129:38 held routes=qual(y@80:11->y::g@81:24) def=1
+129:53-129:54  expr  'g' def=y::g@81:24
+129:55-129:56  type  'T' -> T@129:17 in=(lambda)::operator()@129:38
+129:62-129:63  operator  '(' -> (dependent) close=129:63 in=(anonymous)@129:65 search=operator():per-instantiation(member,conversions)
+134:13-134:14  nns  'y' -> y@80:11 in=(lambda at dependent-call-held.cpp:131:18)::L::k@134:9 routes=ord(::->y@80:11)
+134:16-134:17  expr  'g' -> (dependent) q=134:13 in=(lambda at dependent-call-held.cpp:131:18)::L::k@134:9 held routes=qual(y@80:11->y::g@81:24) def=1
+134:16-134:17  expr  'g' def=y::g@81:24
+134:18-134:19  type  'T' -> T@130:17 in=(lambda at dependent-call-held.cpp:131:18)::L::k@134:9
+133:22-133:23  nns  'y' -> y@80:11 in=(lambda)::operator()()::L::f@133:9 routes=ord(::->y@80:11)
+133:25-133:26  expr  'g' -> (dependent) q=133:22 in=(lambda)::operator()()::L::f@133:9 held routes=qual(y@80:11->y::g@81:24) def=1
+133:25-133:26  expr  'g' def=y::g@81:24
+133:27-133:28  type  'T' -> T@130:17 in=(lambda)::operator()()::L::f@133:9
+137:2-137:3  operator  '(' -> (dependent) close=137:3 in=(anonymous)@137:5 search=operator():per-instantiation(member,conversions)
+token-less  48:15  builtin-conversion -> (builtin) in=outer::fmt::Reader::readInt@47:32 spec=outer::fmt::Reader::readInt<char>@47:32 how=builtin
+token-less  48:36  builtin-conversion -> (builtin) in=outer::fmt::Reader::readInt@47:32 spec=outer::fmt::Reader::readInt<char>@47:32 how=builtin
+token-less  52:45  builtin-conversion -> (builtin) in=outer::fmt::Reader::readUInt@51:32 spec=outer::fmt::Reader::readUInt<char>@51:32 how=builtin
+token-less  57:33  builtin-conversion -> (builtin) in=outer::fmt::Reader::size@57:5 spec=outer::fmt::Reader::readLength<char>@56:30 how=builtin
+token-less  62:30  builtin-conversion -> (builtin) in=outer::fmt::Reader::raw@62:5 spec=outer::fmt::Reader::readRaw<char>@61:30 how=builtin
+token-less  67:7  builtin-conversion -> (builtin) in=outer::fmt::Reader::readExt@66:33 spec=outer::fmt::Reader::readExt<char>@66:33 how=builtin
+token-less  67:21  builtin-conversion -> (builtin) in=outer::fmt::Reader::readExt@66:33 spec=outer::fmt::Reader::readExt<char>@66:33 how=builtin
+token-less  69:9  builtin-conversion -> (builtin) in=outer::fmt::Reader::readExt@66:33 spec=outer::fmt::Reader::readExt<char>@66:33 how=builtin
+token-less  74:12  builtin-conversion -> (builtin) in=outer::fmt::Reader::c@74:8 how=builtin
+token-less  75:58  builtin-conversion -> (builtin) in=outer::fmt::Reader::read@73:13 how=builtin
+token-less  75:76  builtin-conversion -> (builtin) in=outer::fmt::Reader::read@73:13 how=builtin
+token-less  76:17  builtin-conversion -> (builtin) in=outer::fmt::Reader::read@73:13 how=builtin
+token-less  76:67  builtin-conversion -> (builtin) in=outer::fmt::Reader::read@73:13 how=builtin
+token-less  76:68  builtin-conversion -> (builtin) in=outer::fmt::Reader::read@73:13 how=builtin
+token-less  98:32  builtin-conversion -> (builtin) in=in_requires@99:6 how=builtin
