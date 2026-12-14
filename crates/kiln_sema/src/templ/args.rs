@@ -13,7 +13,7 @@ use kiln_oven::EvalContext;
 use kiln_source::{Loc, Span};
 
 use crate::Sema;
-use crate::conv::{self, ConvCtx, SecondStep, StandardConversion};
+use crate::conv::{self, ConvCtx, FirstStep, SecondStep, StandardConversion};
 use crate::overload::Ics;
 use crate::overload::address::AddrCtx;
 use crate::templ::stack::FrameKind;
@@ -1847,8 +1847,8 @@ impl Sema<'_, '_> {
         let src = conv::strip_cv(self, ety);
         let nullish = t.is_integral(src)
             && (t.is_pointer(pty) || self.is_member_pointer(pty) || self.is_nullptr_type(pty));
-        let disallowed = if nullish {
-            true
+        let (disallowed, reads_value) = if nullish {
+            (true, false)
         } else {
             let info = self.arg_info(e);
             let ics = self.try_implicit_conversion(&info, pty, crate::overload::IcsOptions::NONE);
@@ -1862,6 +1862,8 @@ impl Sema<'_, '_> {
                 self.emit(d);
                 return Err(());
             }
+            let reads_value =
+                matches!(&ics, Ics::Standard(s) if s.first == FirstStep::LValueToRValue);
             let scs = match ics {
                 Ics::Standard(s) => Some(s),
                 Ics::UserDefined(u) => Some(u.after),
@@ -1870,9 +1872,10 @@ impl Sema<'_, '_> {
             let to = conv::strip_cv(self, pty);
             let t = &self.ast.types;
             let int_like = |q| t.is_integral(q) || t.as_enum(q).is_some();
-            scs.is_some_and(|scs| !self.cce_second_allowed(&scs))
+            let disallowed = scs.is_some_and(|scs| !self.cce_second_allowed(&scs))
                 || (int_like(to) && t.is_floating(src))
-                || (t.is_floating(to) && int_like(src))
+                || (t.is_floating(to) && int_like(src));
+            (disallowed, reads_value)
         };
         if disallowed {
             let d = self
@@ -1882,6 +1885,9 @@ impl Sema<'_, '_> {
             let d = self.note_nttp_param(d, pdecl);
             self.emit(d);
             return Err(());
+        }
+        if reads_value && self.expr_is_value_dependent(e) {
+            self.defer_nttp_pattern_reads(e);
         }
         self.extra_parens_template_arg(e, pty);
         Ok(())

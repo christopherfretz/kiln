@@ -22299,7 +22299,11 @@ odr kinds: any of them makes the entity used.
   specialization is instantiated). A pattern witness alone sets `pattern`
   and the kind `Pattern`. A variable's witness is decided at the end of
   its full-expression, and a constant usable in constant expressions that
-  is only read there leaves none.
+  is only read there leaves none. When a value-dependent template argument
+  in a tracked template body has a known standard lvalue-to-rvalue conversion,
+  reads of local `constexpr` objects are decided at the instantiated
+  full-expression that contains the conversion. Trial conversions for
+  overload candidates leave the pattern witness pending.
 
   A witness is recorded on the entity that the named declaration
   declares, whatever scope the declaration is in. A block-scope `extern`
@@ -22307,13 +22311,15 @@ odr kinds: any of them makes the entity used.
   it redeclares. A block-scope variable that the template defines names
   itself.
 
-  An instantiation that keeps the position (a template argument in a
-  local's type, an array bound, an attribute argument) keeps the
-  declaration of the template definition in it. What the instantiation
-  uses is the entity that its own declaration declares. So each
-  block-scope declaration that an instantiation makes from a declaration
-  of the template definition records a *declared-from edge* between the
-  two entities, when they differ (`OdrUses::note_decl_edge`). The
+  Substituting a dependent naming position forms a witness for the
+  instantiated referent. This includes an argument that depends on the
+  address of a templated entity (spec/sema-templates.md §3.2).
+  When an instantiation reuses the definition's node for a naming
+  position, that node retains the declaration from the template definition.
+  What the instantiation uses is the entity that its own declaration
+  declares. Each block-scope declaration that an instantiation makes from
+  a declaration of the template definition records a *declared-from edge*
+  between the two entities when they differ (`OdrUses::note_decl_edge`). The
   instantiation's entity is its own (the copy of a block-scope variable
   the template defines, one per specialization) or one with linkage (the
   namespace-scope variable of a block-scope `extern` first declared in

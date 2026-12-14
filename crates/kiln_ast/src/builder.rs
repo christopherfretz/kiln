@@ -1813,7 +1813,11 @@ impl<'a> AstBuilder<'a> {
     /// specialization.
     fn is_templated_static(&self, d: DeclId) -> bool {
         let n = self.ast.decls.get(d);
-        if !n.has(DeclFlags::DEPENDENT_CTX) {
+        // A first block-scope linkage declaration binds on instantiation.
+        // A redeclaration can already name a nondependent namespace entity.
+        if !n.has(DeclFlags::DEPENDENT_CTX)
+            || !self.ast.decls.get(self.ast.first(d)).has(DeclFlags::DEPENDENT_CTX)
+        {
             return false;
         }
         match n.kind() {

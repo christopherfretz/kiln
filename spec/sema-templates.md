@@ -1927,6 +1927,11 @@ base of a subobject or from the result of substituting prior template
 arguments into the parameter type. An integer value such as the one
 obtained from `TC<N>` for an `int` parameter remains a value.
 
+A first block-scope declaration with linkage in a template retains the
+address argument until instantiation binds the namespace entity. A block
+declaration that already redeclares a nondependent namespace entity can
+form its address argument and check completeness in the definition.
+
 Class and variable template-ids use the dependent type or expression
 when checking produces this argument. An alias template substitutes its
 converted arguments and carries their dependence into the aliased type.
@@ -1960,7 +1965,9 @@ deduction is an internal error. A specialization that is itself a
 templated entity, such as an explicit specialization of a member
 template declared in the enclosing class template, may still have
 dependent arguments. Emitted bodies cannot contain dependent
-expressions. Each instantiation binds the argument to its own entity.
+expressions. Each instantiation binds a template-local static argument
+to its own entity. An instantiated block-scope declaration with
+linkage names the shared entity.
 
 For a bare explicit function argument such as `f<s>()`, Clang can
 share a specialization while kiln uses one per instantiation. For
