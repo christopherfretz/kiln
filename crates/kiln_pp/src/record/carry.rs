@@ -202,6 +202,17 @@ record_methods! {
         Ok(())
     }
 
+    fn check_conds(&self) -> Result<(), &'static str> {
+        let nc = self.conds.len();
+        let masked = |v: u32| v & IX_MASK == IX_MASK || ((v & IX_MASK) as usize) < nc;
+        for c in &self.conds {
+            if !masked(c.opener) || !masked(c.next) {
+                return Err("a conditional's links out of range");
+            }
+        }
+        Ok(())
+    }
+
     /// The invariants the record's readers rely on without a check, for a
     /// decoded record: every index in range, every sorted table sorted,
     /// every start within its table and in order. `file` and `sym` say
@@ -294,11 +305,7 @@ record_methods! {
                 return Err("a skipped macro row out of range");
             }
         }
-        for c in &self.conds {
-            if !masked(c.opener, nc) || !masked(c.next, nc) {
-                return Err("a conditional's links out of range");
-            }
-        }
+        self.check_conds()?;
         self.check_inclusions(file)?;
         let res_sorted = self.resources.windows(2).all(|w| w[0].0 < w[1].0);
         if !res_sorted || !self.resources.iter().all(|r| below(r.0, ni)) {
@@ -308,7 +315,11 @@ record_methods! {
         if !bases_sorted || !self.inc_bases.iter().all(|&(_, i)| below(i, ni)) {
             return Err("the instance index is not sorted or out of range");
         }
-        let files = self.main_file.iter().chain(self.predef_tail.iter().map(|t| &t.0));
+        let files = self
+            .main_file
+            .iter()
+            .chain(self.prefix_main_files.iter())
+            .chain(self.predef_tail.iter().map(|t| &t.0));
         let image_files = self.images.iter().flat_map(|m| m.files.iter());
         if !files.chain(image_files).all(|&f| file(f)) || !sym(self.va_opt) {
             return Err("a file id or symbol of the record is not allocated");

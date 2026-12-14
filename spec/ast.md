@@ -2987,8 +2987,13 @@ architecture enforcing **Invariant I**:
 `kiln_driver::placement_admissible(ast, sm, pp, file, offset)` checks a
 decoded byte offset using the declaration extents (§19) and preprocessing
 record of the finished unit. A structure-only record is sufficient.
-`FrontEnd::placement_admissible(file, offset)` reads the same evidence
-from the run and returns `NoRecord` when the run omitted the record.
+`kiln_driver::placement_admissible_in(ast, sm, pp, file, offset, outer)`
+performs the same check with step 7 floored at the start of R4's gap
+`G(outer)` before `outer`'s declaration (WP-5224); `placement_admissible`
+is equivalent to passing `outer = ast.tu`.
+`FrontEnd::placement_admissible(file, offset)` and
+`FrontEnd::placement_admissible_in(file, offset, outer)` read the same
+evidence from the run and return `NoRecord` when the run omitted the record.
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -2997,7 +3002,9 @@ pub struct Placement { pub opening: DeclId, pub prev: Option<DeclId>, pub next: 
 pub enum PlacementReason {
     NotInUnit, NotEditable, MultipleInstances, OutsideIncludeGuard, SkippedGroup,
     InsideMacroInvocation, InsideDirective, InsideComment, NotMemberBoundary,
-    InsideLinkageOrExport, OpeningSpansFiles, UnknownText, NoRecord,
+    InsideLinkageOrExport, OpeningSpansFiles, UnknownText,
+    ConditionalArmChangesScope { chain: CondIx, arm: CondIx },
+    OuterNotEnclosing, NoRecord,
 }
 ```
 
@@ -3060,6 +3067,393 @@ The position must satisfy each step in order.
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
    `NoRecord`.
+7. **Configuration-invariant enclosing scope (WP-5217).** Certify only if,
+   in every configuration `C'` where `at` is live, the open braces at `at`
+   are the same tokens, each with the same namespace opening and linkage or
+   export wrapping. This check is decided lazily at query time in
+   `kiln_driver` using `kiln_lex::Lexer` with the unit's `LexOptions` and a
+   private `Interner` (never mutating `ast.symbols()`), and cached beside
+   `PlacementIndex`, under four explicit assumptions and one pinned fact:
+   - **A1.** `C'` is well-formed. `defined` is never produced by macro
+     replacement (`[cpp.cond]`); compilers accept that form, so a unit in
+     which a read macro body spells `defined` is refused (every query), not
+     trusted.
+   - **A2' (platform).** System headers entered at translation-unit scope
+     and the compiler's predefined macros are the platform. In every `C'`:
+     (i) each such header is brace-balanced, leaves user macros alone, and
+     enters no non-system file other than those it enters in this run;
+     (ii) a platform name (all its read definitions are platform text, and it
+     is not open) whose groups satisfy rule B is not a macro, or a macro with
+     only *transparent* definitions: they satisfy B, are comma-capable only
+     if a read definition is, do not drop pieces, paste outside rule P, or
+     supply/alter a namespace, linkage, or export head, and consume no text
+     beyond the paren groups directly after the name. Not assumed for a name
+     with a read definition that breaks B. (iii) An identifier with no read
+     definition that is not open is not a macro, or is transparent where this
+     unit uses it; in particular, an identifier with no read definition
+     directly before `(` inside a mention's groups is not a macro in `C'`.
+   - **A3' (external definitions).** `C'` gives an identifier an external
+     definition (`-D`, `-U`) only if this run's command line names it or user
+     read text tests its definedness in a non-guard conditional. `C'` has
+     this run's forced-include, `-imacros` and PCH-prefix files, or fewer.
+     `C'` has this run's source files and include search path; a directive
+     that reaches a platform header in this run reaches a platform header in
+     `C'`.
+   - **A4.** A confirmed include guard's macro (empty replacement list,
+     absent from every definition body and running text) is defined only by
+     its own `#define`, and text this run did not read neither `#undef`s nor
+     `pop_macro`s it. `#pragma once` is keyed by the file's canonical
+     identity.
+   - **Fact F (pinned by test).** A function-like macro is invoked only when
+     `(` is the next raw token of the same file; a directive line or the end
+     of the file ends the search.
+
+   Accepted boundaries of these assumptions: a name defined only by platform
+   text is trusted when no read definition breaks B, also when another
+   configuration's platform text defines it differently; a `-D` of a name
+   this run does not define and user text never tests is outside A3'; `-D` of
+   a guard macro is outside A4; another forced-include file is outside A3';
+   an unread file that `#undef`s a guard and re-includes the header is
+   outside A4; a system header whose skipped arm includes a user file is
+   outside A2' (i).
+
+   **Classes** (whole unit, order-free, built from main file, entered user
+   inclusions, `#define` lines of TU-scope system headers, `<built-in>` /
+   `<command line>`, forced `-include`/`-imacros`, and
+   `PpRecord::prefix_main_files()`, live and skipped text alike):
+   - *open*: named by this run's `-D`/`-U` command line or in **E** (regardless
+     of platform definitions), where **E** consists of the operands of `#ifdef`,
+     `#ifndef`, `#elifdef`, `#elifndef`, and `defined` in non-guard
+     conditionals of user text (live or skipped), every identifier in a
+     non-guard `#if`/`#elif` expression of user text that has no read
+     definition anywhere in the unit, and the controlling macro of any
+     unconfirmed include guard. Tests in platform text are not evidence.
+   - *platform*: has a read definition, all in platform text (TU-scope system
+     headers and `<built-in>` before `<command line>`), and is not open; a
+     name defined in both platform and user text is a user name.
+
+   **Rule B**, for a *sequence* (a definition's replacement list, or the
+   paren groups of a mention): each `__VA_OPT__( ... )`'s content must be
+   nested on its own, while its parentheses are not a group for *exposed*,
+   *bare*, and *counted*. A position is *exposed* if no paren group of the
+   sequence encloses it, and *bare* if its innermost non-`__VA_OPT__` bracket
+   is `{`. Variadic parameters include GNU named variadics (`args...`).
+   - **B1 (nested):** `(`, `)`, `{`, `}` form one bracket language on a
+     single stack.
+   - **B2:** no `,` and no variadic parameter at a bare position inside a
+     counted group.
+   - **B3:** no comma-capable identifier inside a counted group, where
+     `cc(n)` holds if a read definition of `n` has a `,` or a variadic
+     parameter at an exposed position, and `cc*` closes over body
+     identifiers.
+   - **Counted groups:** in a definition, every paren group; at a mention,
+     its own paren groups (delimited by parentheses alone, then tested for
+     B1), and inside them any group whose `(` follows a name with a read
+     definition (including platform, skipped-arm, later, and prefix-file
+     definitions), an open name, or `)`, or begins a comma piece of a counted
+     group. Any other group (such as `f({1, 2})` for a plain `f`) shields its
+     content from B2 and B3, not from B1 or `hot*`/`unstable*`/`paste*`
+     checks.
+
+   **Rule P (paste):** `paste*(q)` holds if `q`'s body-identifier closure
+   contains `##` (or `%:%:`). Parameter positions that can reach the LHS
+   operand of a `##` chain (directly or through calls to `paste*` callees)
+   are tracked across definitions. By `[lex.ppnumber]`, pasting any
+   identifier or pp-number onto the right of a non-empty `pp-number` yields
+   a `pp-number` (and any other RHS is ill-formed under A1), so a reference
+   to `q` is *closed* only if:
+   - no `##` chain in `q`'s closure (platform bodies included) has an
+     operand to the right of a non-parameter identifier or non-`pp-number`;
+   - no body in that closure passes a non-parameter identifier or non-`pp-number`
+     to an LHS-of-`##` parameter position of a `paste*` callee (nor any
+     non-parameter identifier to a `paste*` callee in a non-platform body);
+   - every paren group directly after `q` holds only pp-numbers, character
+     and string literals, `+`, `-`, `,` (in a definition body also that
+     body's parameters), and every argument reaching an LHS-of-`##`
+     parameter position is non-empty and ends in a `pp-number` (so
+     `INT64_C(-1)` is closed while `INT64_C()` is unclosed); and
+   - when no group follows, `q` has no function-like read definition.
+
+   **Static paste closure (`[cpp.concat]`):** A mention `m` of a user macro
+   `q` with `##` that is otherwise Fixed (unique non-variadic user definition,
+   neither open nor platform, paren-balanced, Rule-B-clean, no instability
+   evidence, no `push_macro`/`pop_macro` targets, and all body identifiers
+   Fixed, non-hot, non-paste, and non-open) with nested arguments containing no
+   `hot*`, `unstable*`, `open`, or `paste*` identifiers or directives (exact
+   single group when function-like, no group when object-like) is *Identical*
+   (`!Hot(m)` and `!Unstable(m)`) if statically evaluating every `##` chain in
+   `q`'s body with raw body and argument tokens (unexpanded per `[cpp.concat]`,
+   each `##` operand a single non-empty identifier or `pp-number`—empty
+   placemarker operands fail closed) lexes with the unit's lexer to a single
+   valid identifier or `pp-number` token that is neither a scope-relevant
+   keyword (`namespace`, `extern`, `inline`, `using`, `export`, `module`,
+   `import`), a special preprocessing operator/builtin (`_Pragma`,
+   `__VA_OPT__`, `defined`, `__FILE__`, ...), nor present anywhere in the
+   unit's macro table (no read `#define`, `#undef`, platform def, `-D`/`-U`,
+   conditional test, or `push_macro`/`pop_macro`). By A3' such a pasted token
+   cannot expand as a macro or alter enclosing scope in any `C'`.
+
+   - `hot(n)` holds if `open(n)`, or a read definition of `n` breaks B, or
+     `n` is not platform (per name) and a read definition has `##` or an
+     unclosed reference to a `paste*` name; `hot*` closes over body
+     identifiers.
+   - `unstable(n)` holds if `open(n)`, or `n` has a platform definition, a
+     read definition whose `(`/`)` do not balance on their own (ignoring
+     braces), or a non-platform `##`, or two differing definitions, a
+     definition under a non-guard conditional or an inclusion under a
+     non-guard conditional on the includer chain, any `#undef n` (live or
+     skipped), a definition in a forced-include/`-imacros`/PCH-prefix file,
+     or any `push_macro`/`pop_macro` naming `n` (in `#pragma` or a string
+     literal such as `_Pragma(...)`; any unparseable form or bare identifier
+     outside `#pragma` marks every name unstable); `unstable*` closes over
+     body identifiers. A name is *Fixed* if `!unstable*(n)`.
+   - **Mention:** a running-text identifier `n` that has a read definition or
+     is open, together with every paren group directly following it.
+     `Hot(m)` holds if `hot*(n)`, its groups break B, a group (counted or
+     shielded) holds a `hot*` identifier or an unclosed `paste*` reference,
+     `n` is itself an unclosed `paste*` reference, or a group is unclosed or
+     holds a directive. `Unstable(m)` holds if `unstable*(n)`, a group
+     (counted or shielded) holds an `unstable*` identifier, or a group is
+     unclosed or holds a directive.
+
+   Each user instance's re-lexed conditional directives are cross-checked
+   1-to-1 against `PpRecord::conds()`; any mismatch refuses the instance
+   (`UnknownText`). Any live macro expansion (empty or non-empty) in a user
+   instance whose name has no read definition in the name table (excluding
+   fixed compiler dynamic builtins such as `__LINE__`, `__has_include`, or
+   `_Pragma`) also fails closed (`UnknownText`).
+
+   Five rules are enforced across the queried instance (`base..at`),
+   transitively entered non-TU-system inclusions, the includer chain up to
+   the translation-unit root, and PCH / `-include` / `-imacros` prefixes:
+   - **R1 (Arms):** Every arm (live or skipped) of every non-guard
+     conditional chain must be inert: brace-balanced with non-negative
+     prefix depth, no `Hot` mention (except a Fixed object-like user macro
+     with fixed balanced braces inside a live `Taken` arm whose parsed
+     enclosing opening is unchanged), no lexer error, and only inert
+     directives (conditionals, `#define`, `#undef`, `#error`, `#warning`,
+     `#line`/linemarkers, null `#`, known scope-free `#pragma`s, or a live
+     balanced hazard-free `#include` with a stable operand). A skipped
+     `#include`/`#include_next`/`#import`/`#embed`, unknown directive, or
+     unterminated chain is non-inert, placing a hazard at `#endif` (or the
+     opener if unterminated) for every later `at` in that instance (`at`
+     inside the chain's own live arm remains admissible).
+   - **R2 (Shared text):** A live mention `m` before `at` not inside a chain
+     closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
+   - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
+     must be hazard-free; any macro-form `#include` operand must contain
+     only Fixed user identifiers; imported header units and BMI images fail
+     closed (`UnknownText`); and any TU-scope system header entered before
+     or containing `at` that transitively includes a non-system file
+     (`!Inclusion::resolved_system`) refuses with `SystemIncludesUserText`.
+   - **R4 (Heads and paste point):** For every enclosing namespace opening
+     `O` of `at`, for `at` itself, and for each `#include` site on the
+     includer path, over the gap `G` from the previous lexical sibling's end
+     (else parent's `{`, else file start) to `O`'s `{` (or `at`, or `#`):
+     (**H1**) no directive lies between `O`'s first token and its `{`;
+     (**H2**) every conditional chain with a directive in `G` has all its
+     conditional directives before `G`'s end at a declaration boundary
+     (previous running-text token `;`, `{`, `}`, boundary-ending Fixed
+     macro, or none); (**H3**) every mention in `G` not inside a chain
+     closed within `G`, as well as any mention supplying the last token of
+     the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
+     platform and open names); and (**H4**) every entered user `#include` in
+     `G` (and any PCH / `-include` prefix), as well as the entered instance
+     of any guard- or once-skipped `#include` in `G`, ends at a declaration
+     boundary or is empty.
+   - **Rule E (single entry):** The *path* of `at` is the chain of file
+     instances from the main file to `at`'s file. A path file `f` has an
+     *entry* `e(f)`: the start of the translation unit for the main file,
+     else the path directive that entered it. Certify only if, in every `C'`
+     and whenever `at` is live, the include stack is this run's path: each
+     path file's instance was made by `e(f)`, processed in the path instance
+     of the file above.
+     The rule is decided over *sites*: every occurrence, per file instance,
+     of `#include`, `#include_next` or `#import` in read user text (live or
+     skipped, in any spelling the lexer accepts), every such directive of a
+     TU-scope system header that entered or guard-/once-skipped a non-system
+     file in this run, every forced include, and the start of the translation
+     unit as a site of the main file.
+     - A site is *known*, with target `g`, if it is live in this run, is
+       `#include`, `#import` or a forced include, entered `g` or skipped it
+       by guard or once, and its operand is a header-name, or a macro form
+       whose identifiers, closing over read definitions, are all Fixed and
+       include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
+       `__INCLUDE_LEVEL__`, ...). Every other site is *open*: skipped by a
+       conditional, `#include_next`, any other operand, or no entered or
+       skipped file. An open site may enter any file in `C'`, and any text
+       this run did not read.
+     - **E0:** every path directive is a known site.
+     - Walk the path from `at`'s file up to the main file with a *horizon*
+       `h`, a point in this run's translation-unit order, at first the end of
+       the unit. For a path file `f`, `K(f)` is every site before `h`, other
+       than `e(f)` and excluding *provably-dead* known sites, that is open or
+       known with target `f`. A known site `s` targeting `f` and entering `b`
+       is *provably dead* if: (1) `s` stands in a certain-entry parent
+       instance `p` outside every conditional except `p`'s sound guard (not in
+       a prefix file), with no open site before `s` in translation-unit order
+       and no prior site targeting any file on `p`'s path before its entry;
+       (2) `b` is wrapped end-to-end by a single top-level `NotTaken`
+       `#ifndef G` or `#if !defined(G)` group (no `#else`/`#elif`, no tokens
+       or directives outside); and (3) `p` has an unconditional `#define G`
+       (outside every conditional except `p`'s sound guard) before `s`, with
+       no intervening `#undef G`, no conditional `#define`/`#undef` of `G` in
+       `p` or any entered user child between that `#define G` and `s`, no
+       entered TU-scope system header or guard-/once-skipped `#include`
+       between them, and no `push_macro`/`pop_macro` affecting `G`. In every `C'` such a site `s`
+       always finds `G` defined, skips `f` completely, and emits no tokens or
+       directives. If `K(f)` is empty, `f` passes and `h` stays. Otherwise `f`
+       passes only if all three hold, and `h` becomes `σ`:
+       **E1 (certain entry):** every path directive from the main file down
+       to `e(f)` lies outside every conditional group of its file other than
+       that file's sound guard group, and is not in a forced-include,
+       `-imacros` or PCH-prefix file or a file entered from one.
+       **E2 (shield):** `f` has a shield point `σ`: the `#define G` of a
+       *sound guard* (the guard is confirmed (A4), `G` is Fixed, and the
+       `#define G` stands directly in the guard group), or a `#pragma once`
+       outside every conditional (except that `#pragma once` in the main file
+       is not a shield unless the main file is compiled as a header, mirroring
+       the preprocessor's `main_is_header` rule).
+       **E3 (order):** every member of `K(f)` comes after `σ` in this run's
+       translation-unit order.
+     - A file that fails refuses with `ConditionalEntry { file: f }`.
+
+     *Argument.* A known site has the same target in every `C'` (A3'). So up
+     to a point before which this run has no open site, `C'` enters only
+     files this run entered before that point, by the same directives;
+     platform headers add none (A2' i) and prefix files are this run's or
+     fewer (A3'). Take the shield points the walk found, from the main file
+     down: `σ1` in `g1`, `σ2` in `g2`, and so on. Before `σ1` this run has no
+     open site and no way into a path file but the path directives (such a
+     site would be in a `K` that is empty or lies after its `σ`). By E1, `C'`
+     processes the path directives down to `g1`, each entering its file for
+     the first time and finding its guard undefined (A4): `C'` reaches `σ1` on
+     this run's stack. From `σ1` on, `g1` is shielded: `G` is Fixed, so read
+     text keeps it; platform text (A2' i) and unread text (A4) keep it;
+     `#pragma once` cannot be undone. The path directive in `g1` is therefore
+     live in that one instance, and a later instance of any file above `g1`
+     stops at `g1`. The same step leads from `σ1` to `σ2`, and so on; below
+     the last shield point the remaining path files have no other way in at
+     all.
+
+   **Split-cut paired-macro exemption (in-place split cut validation only):**
+   Public `placement_admissible` enforces rules R1–R4 and Rule E without
+   exception. In-place split cut validation (`RequalSession::with_split_segments`)
+   runs steps 1–6 of `placement_admissible` and `validate_reopen_chain` before
+   step 7 so macro-specific refusals (`QualifierIsMacro`,
+   `InsideMacroInvocation`) report first, and exempts an enclosing nested
+   namespace opener macro invocation `opener_loc` from step 7's R2 and R4(H3)
+   checks only when `validate_reopen_chain` proved a paired
+   `(opener_name, closer_name)` macro rendering and **all** of the following
+   hold across all read text (live and skipped):
+   1. neither `opener_name` nor `closer_name` is open (`-D`/`-U` or tested in a
+      non-guard conditional), platform-defined, defined in a prefix/PCH file,
+      `#undef`'d anywhere, `##`-bearing, function-like, or targeted by
+      `push_macro`/`pop_macro` (and `!all_unstable`);
+   2. every read `#define` of `opener_name` is either empty (0 braces) or one or
+      more pure `[inline] namespace [ident (:: [inline] ident)*] {` openers
+      (`k >= 1` `{` tokens) with no identifier in its body present in the unit's
+      macro table, and every read `#define` of `closer_name` is either empty (0
+      braces) or pure `}+` (`k >= 1` `}` tokens); and
+   3. the read `#define` sites of `opener_name` and `closer_name` are non-empty,
+      all precede `opener_loc` in translation-unit order, and form an exact
+      1-to-1 bijection by `(instance_base, cond_arm_path)` (at most one
+      `#define` of each per enclosing conditional-arm nesting path within each
+      file instance) with equal brace counts (`opener_braces == closer_braces`)
+      in every arm.
+
+   **Soundness argument.** All user text `C'` reads before `at` is scanned
+   (R1, R3); in `C'`, a user name has a definition from its read set or none
+   (A2' i, A3'), while any name A3' lets `C'` define is open (hence Hot and
+   Unstable), and platform and unknown names satisfy A2' ii and iii.
+   - **L1 (extent):** A mention consumes its name and the paren groups
+     directly after it, nothing else: bodies are paren-balanced (B1), so an
+     expansion reaches past its end only through a trailing function-like
+     name (Fact F).
+   - **L2 (Neutral):** If `m` is not Hot, its expansion is bracket-nested in
+     every `C'`. Invariant: every argument piece any macro receives while `m`
+     expands is nested. Pieces are cut from a paren group at that group's own
+     commas. A group written in a body or at the use is nested and has no
+     comma directly inside braces (B1, B2), so its pieces are nested.
+     Substitution preserves this: what is inserted is a nested piece or a
+     nested body, and brings a comma outside its own parentheses only as a
+     variadic parameter (kept out of braces by B2) or from a comma-capable
+     name (kept out of groups by B3). A shielding group is never cut because
+     the token before its `(` stays in place and is not a macro (A3',
+     A2' iii). A nested body filled with nested pieces—kept, dropped,
+     repeated, or reordered—is nested. Every paste that runs has platform and
+     literal operands only (P), so it forms no brace and no user macro name.
+   - **L3 (Identical):** If `m` is not Unstable, every name in its closure
+     and groups is Fixed and user-defined and no paste runs, producing the
+     same tokens in every `C'`.
+
+   Combined with R1 (inert arms), R2 (every shared mention before `at` is
+   Neutral or Identical), R3 (hazard-free inclusions), A2' i (balanced
+   platform headers), and R4 (fixed heads), the open braces and namespace /
+   linkage / export openings at `at` are invariant across every `C'` where
+   `at` is live. Violations witnessed by a conditional refuse with
+   `ConditionalArmChangesScope { chain, arm }`; unwitnessed hazards (such as
+   `-D` macros, `defined` in a macro body, imported images, or row
+   mismatches) refuse with `UnknownText`. Positions before a hazard, inside a
+   chain's own live arm before its `#endif`, or after neutral chains, cold
+   config macros, stable unconditional scope macros, and platform macros
+   satisfying Rule B remain admissible; a file entered at a certain site and
+   shielded before any other way in remains admissible; so does a file with
+   no other way in.
+
+   For `placement_admissible_in(ast, sm, pp, file, offset, outer)` (WP-5224),
+   steps 1–6 are unchanged, and step 7 certifies a cut **relative to
+   `outer`**: under assumptions A1–A4 (including A2' and A3'), in every
+   configuration `C'` where `at` is live, the open braces strictly inside
+   `outer` (and `outer`'s own opening, linkage, and export wrapping) are the
+   same tokens with the same namespace opening and linkage or export wrapping.
+   When `outer` is `ast.tu`, step 7 behaves identically to
+   `placement_admissible` (checking R1–R4 and Rule E over `base..at`, entered
+   inclusions, the includer chain, and PCH/`-include`/`-imacros` prefixes).
+   Otherwise `outer` must be a recorded namespace opening
+   (`DeclKind::Namespace`, including `inline namespace` and components of a
+   nested `namespace a::b {`) that lexically encloses `opening`, and every
+   component of `outer`'s shared declaration head (outermost head keyword
+   `first_def.inline_kw` or `namespace_kw`, component `inline` keywords and
+   names, and the opening `{`) must be physical file locations in the same
+   live instance (`base`) in order before `at`; any other `outer`
+   (non-namespace, non-enclosing, reopened sibling, macro-expanded head
+   keyword, name, or `{`, or another file/instance) refuses with
+   `OuterNotEnclosing`. When `outer` is a valid namespace opening, R4's gap
+   `G(outer)` preceding `outer`'s outermost shared declaration (`first_decl`)
+   — running from `floor` (the end of `first_decl`'s previous lexical sibling
+   in its parent context, else its parent opening's `{`, else the file start
+   `base`) to `outer`'s `{` — serves as step 7's floor:
+   - **R1–R3** run over `[floor, at)` in `outer`'s file instance (plus any
+     unterminated conditional chain opening before `at`), while omitting the
+     Rule E, includer-chain, and PCH/`-include`/`-imacros`-prefix walks above
+     `outer`'s file. Hazards strictly before `floor` (such as a prologue
+     `#if __has_include(...)` or brace-opening macro/include separated from
+     `outer` by an earlier sibling declaration, a prologue above an enclosing
+     outer namespace, or hazards in an includer or PCH prefix) are ignored by
+     R1–R3, while whole-unit macro definitions from before `floor` (including
+     headers and prefixes) still populate the name table and trigger whenever
+     referenced in `[floor, at)`.
+   - **R4 (`H1`–`H4`)** runs for `at` and for every enclosing namespace opening
+     `O` from `outer` inwards (**including `outer` itself**, using `first_decl`
+     for nested `namespace a::inline b {`), and stops after `outer` (not
+     checking openings strictly enclosing `outer` or `#include` sites on the
+     includer path above `outer`'s file). Over `G(outer) = [floor, outer.{)`,
+     **H1** forbids directives inside `outer`'s head, **H2** requires every
+     conditional directive in `G(outer)` to sit at a declaration boundary
+     (catching braceless `extern "C"` / `extern "C++"` / `export` arms,
+     `struct`-or-`namespace` heads, and unread `#include`s directly preceding
+     `outer` without a separating declaration), **H3** requires every mention
+     in `G(outer)` outside a closed chain (and any mention supplying the last
+     token of the previous lexical sibling) to be stable (catching unstable
+     prefix macros such as `PFX namespace legacy {`), and **H4** requires
+     every entered or guard-/once-skipped user `#include` in `G(outer)` to end
+     at a declaration boundary or be empty.
+   Because edits within `outer` close and reopen only the openings from `outer`
+   inwards, text strictly before `G(outer)` shifts `outer` and its halves
+   alike, while anything in `G(outer)`, `outer`'s head, or `outer`'s body
+   before `at` can alter `outer`'s own wrapping or the openings inside `outer`
+   and is therefore checked.
 
 `opening` is the actual opening's declaration or the translation unit.
 `prev` and `next` are the neighbouring lexical members, including members
@@ -4683,8 +5077,19 @@ certified under strict soundness rules (WP-5178):
   every macro in the expansion tree has an unchanged `MacroState::Defined`
   identity at the cut boundary. `SplitReopenChain::render` emits those written
   macro invocations verbatim (rather than hardcoding their expansion text),
-  preserving `#ifdef`-configurable macro builds. When this proof fails, a
-  non-inline, attribute-free chain can use the ordinary file-text form
+  preserving `#ifdef`-configurable macro builds. For step 7 configuration-scope
+  verification (§4.3.1), a cut boundary validates `validate_reopen_chain` before
+  step 7 and exempts such a paired `(opener, closer)` macro invocation from
+  step 7's R2/R4(H3) checks only when neither macro is open, platform-defined,
+  prefix/PCH-defined, `#undef`'d, `##`-bearing, function-like, or
+  `push_macro`/`pop_macro`-tainted, every read definition (live and skipped) of
+  the opener is empty or pure `[inline] namespace ... {` (with no macro-defined
+  body tokens) and every read definition of the closer is empty or pure `}+`,
+  and their `#define` sites all precede the opener invocation in
+  translation-unit order and form a 1-to-1 bijection by `(instance_base,
+  cond_arm_path)` with equal brace counts in every arm (public
+  `placement_admissible` does not apply this exemption). When this proof fails,
+  a non-inline, attribute-free chain can use the ordinary file-text form
   described above (WP-5162). Other root opener macros reopened on
   `SplitSide::Moved` (where rendering the macro cannot rename the root),
   asymmetric macro/file opener-closer pairs, macro-opened inline namespaces
