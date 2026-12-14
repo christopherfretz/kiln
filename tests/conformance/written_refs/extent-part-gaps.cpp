@@ -1,17 +1,17 @@
-// Known gaps, pinned open (WP-5105, spec/ast.md §18.14.11): the read scope a
-// written declaration part runs under (a default argument, an enumerator's
-// value, a templated function's body (its ctor-initializers included), a
-// default member initializer, a class template's member enumeration) and a
-// variable's initialization records the classes it reads, but not a partial selection it does not record nor an
-// unproved `noexcept` it evaluates. Only a tag head's attributes and an
-// enum-base also run under an extent, which sees both. So each key below
-// stays complete (`unaccounted=0`) although its value follows the unproved
-// `noexcept(W<long>())`: 16 or 8 (8 or 4 for the size of E4). The two
-// controls at the end, an array bound and a class head's `alignas` reading
-// the same selection, charge. The member and namespace-scope declaration
-// extents (WP-5068, WP-5062) hold every part below but a templated
-// function's body (`P5`, `P25`, `P30`), so the other rows charge through
-// them; their comments name the read scope's own gap.
+// Written parts (Rule T, spec/ast.md §18.14.11): a default argument,
+// an enumerator value, a templated function's body, a default member
+// initializer, a class template's member enumeration and a variable's
+// initialization each record the classes they read.
+// A written part's extent also accounts for partial selections and for
+// `noexcept`. Every key below charges where its value follows the unproved
+// `noexcept(W<long>())`: 16 or 8 (8 or 4 for the size of E4).
+// Rule T covers the bodies of a function template (`P5`), a member of a
+// class template (`P25`) and a constructor with member initializers
+// (`P30`).
+// The member and namespace-scope declaration extents (WP-5068, WP-5062)
+// already cover the other cases. The two controls at the end are an
+// array bound and a class head's `alignas`, both reading the same
+// selection.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-part-gaps.refs

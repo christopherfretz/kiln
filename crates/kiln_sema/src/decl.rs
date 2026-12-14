@@ -8747,6 +8747,7 @@ impl Sema<'_, '_> {
         invalid: bool,
     ) -> DeclId {
         let ctx = self.ctx;
+        self.note_member_layout_read(ty);
         let name = d.name.map(|n| n.0);
         let nm = name.map(|n| sym_str(self, n));
         let (mut flags, spec_invalid) = self.field_spec_flags(ds, ty);

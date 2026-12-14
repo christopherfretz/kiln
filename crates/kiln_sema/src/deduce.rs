@@ -959,7 +959,8 @@ impl Sema<'_, '_> {
             Some(s.contains_placeholder(pret) || s.contains_undeduced_auto(pret))
         };
         if self.reach_part_active()
-            && (pat_has_placeholder(self, d) == Some(true)
+            && (self.declared_with_placeholder_return(d)
+                || pat_has_placeholder(self, d) == Some(true)
                 || self
                     .ast
                     .redecls_of(d)

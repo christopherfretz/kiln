@@ -6999,6 +6999,7 @@ impl Sema<'_, '_> {
         }
         if self.records_written_refs() {
             if !self.is_err_expr(r) {
+                self.note_bound_call_body(r);
                 self.note_written_direct_call(callee);
             }
             let c = self.ignore_parens(callee);
