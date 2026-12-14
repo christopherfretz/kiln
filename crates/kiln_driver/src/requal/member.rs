@@ -9,9 +9,11 @@ use kiln_ast::linkage::LanguageLinkageRecord;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
+use kiln_ast::templates::{SpecInfo, SpecKind};
+use kiln_ast::types::{Nns, TypeView};
 use kiln_ast::written_refs::{
-    QualLink, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT, RefRole,
-    WrittenRef, WrittenRefId,
+    QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT,
+    RefRole, WrittenRef, WrittenRefId,
 };
 use kiln_lex::{Punct, TokFlags, TokKind, Token};
 use kiln_source::macro_history::MacroState;
@@ -151,7 +153,7 @@ pub fn respell_member_declarator_admissible(
         |at| {
             let owner_namespace = check_member_class_placement(
                 session,
-                declarator.owner,
+                (declarator.member, declarator.class),
                 declarator.extent.qual,
                 false,
             )?;
@@ -208,6 +210,121 @@ impl<'a> MemberDeclarator<'a> {
     ) -> Result<MemberDeclaratorEdit, RequalReason> {
         declarator_edit(session, (self.member, self.row, self.extent), form, namespace, returning)
     }
+}
+
+/// The namespace query replays lookup of the first class name, whose row
+/// names the primary template. The written qualifier's type separately
+/// proves which concrete specialization that template-id selects.
+pub(super) fn check_retained_specialized_owner(
+    session: &RequalSession<'_, '_>,
+    (member, class): (DeclId, WrittenRefId),
+    specialization: DeclId,
+    spec: &SpecInfo,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let node = ast.decls.get(member);
+    if spec.kind != SpecKind::ExplicitSpecialization
+        || spec.from_args.is_some()
+        || !matches!(node.kind(), DeclKind::Var | DeclKind::CXXMethod)
+        || ast.spec_info(member).is_some()
+        || ast.member_spec_info(member).is_some()
+        || ast.described_template(member).is_some()
+    {
+        return Err(R::MemberSpecialization);
+    }
+
+    let terminal = session.written_terminal(class);
+    if refs.declared(terminal) != Some(member) {
+        return Err(R::MemberSpecialization);
+    }
+    let member_row = refs.get(terminal);
+    let mut written = member_row.qualifier.link();
+    let mut qualifier = ast.decl_qualifier(member).ok_or(R::MemberSpecialization)?;
+    let mut owner = node.ctx().ok_or(R::MemberSpecialization)?;
+    let mut class_steps = Vec::new();
+    loop {
+        let QualLink::Entry(step) = written else { return Err(R::MemberSpecialization) };
+        let row = refs.get(step);
+        if row.flags & (REF_UNRESOLVED | REF_INEXACT) != 0 {
+            return Err(R::MemberSpecialization);
+        }
+        if row.flags & REF_DEPENDENT != 0 || row.extra_flags & REF_WOULD_BE_DEPENDENT != 0 {
+            return Err(R::DependentName);
+        }
+        let Nns::Type { ty, prefix, template_kw: false } = ast.types.nns_view(qualifier) else {
+            return Err(R::MemberSpecialization);
+        };
+        if ast.types.as_record(ty).map(|d| ast.first(d)) != Some(ast.first(owner)) {
+            return Err(R::MemberSpecialization);
+        }
+        let ty = match ast.types.view(ty.ty()) {
+            TypeView::Elaborated { named, .. } => ast.types.view(named.ty()),
+            ty => ty,
+        };
+        if step == class {
+            let TypeView::TemplateSpecialization { name, alias: false, .. } = ty else {
+                return Err(R::MemberSpecialization);
+            };
+            let primary = ast.first(spec.template);
+            if ast.first(owner) != specialization
+                || ast.types.template_decl(name).map(|d| ast.first(d)) != Some(primary)
+                || row.entity.map(|d| ast.first(d)) != Some(primary)
+            {
+                return Err(R::MemberSpecialization);
+            }
+            break;
+        }
+        if !matches!(ty, TypeView::Record(_))
+            || row.entity.map(|d| ast.first(d)) != Some(ast.first(owner))
+        {
+            return Err(R::MemberSpecialization);
+        }
+        let QualLink::Entry(parent) = row.qualifier.link() else {
+            return Err(R::MemberSpecialization);
+        };
+        if parent.index() >= step.index() {
+            return Err(R::MemberSpecialization);
+        }
+        class_steps.push(step);
+        written = QualLink::Entry(parent);
+        qualifier = prefix.ok_or(R::MemberSpecialization)?;
+        owner = ast.decls.get(owner).ctx().ok_or(R::MemberSpecialization)?;
+    }
+
+    // Names in the retained template arguments are looked up at this same
+    // lexical site. A split or companion directive can still change them.
+    let arguments = Span::new(refs.get(class).range.hi, member_row.range.lo);
+    let rows = session.rows_covering(member, arguments).ok_or(R::NoEvidence)?;
+    let tu = NsRef::Real(ast.tu);
+    for (at, id) in rows {
+        if super::position::contains(session.sm, arguments, at)
+            && !class_steps.contains(&id)
+            && refs.get(id).flags & REF_BUILTIN == 0
+        {
+            respell_admissible(session, id, 0, tu, false)?;
+        }
+    }
+
+    // A definition outside the template's direct namespace can use a
+    // qualified name or an inline-namespace member. Keep its own lookup
+    // and declarative ownership, including through new using-directives.
+    let definition = ast.definition(specialization).ok_or(R::NoEvidence)?;
+    let extent = ast.decl_extent(definition).ok_or(R::NoEvidence)?;
+    let rows = session.rows_covering(definition, extent.name).ok_or(R::NoEvidence)?;
+    let head = rows
+        .into_iter()
+        .find(|&(_, id)| {
+            let row = refs.get(id);
+            refs.declared(id) == Some(definition)
+                && row.role == RefRole::SpecTarget
+                && row.range.lo == extent.name.lo
+        })
+        .ok_or(R::NoEvidence)?
+        .1;
+    respell_admissible(session, head, 0, tu, false)?;
+    Ok(())
 }
 
 pub(super) fn declarator_edit(
