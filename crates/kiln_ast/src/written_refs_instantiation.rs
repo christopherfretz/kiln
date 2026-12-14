@@ -216,13 +216,15 @@ impl WrittenRefs {
         let pattern = super::entity_of(ast, written);
         if ast.decls.get(pattern).kind() == DeclKind::FunctionTemplate {
             let function = ast.template_info(pattern)?.pattern?;
-            return (ast.decls.get(function).kind() != DeclKind::CXXDeductionGuide)
-                .then_some(pattern);
+            return (ast.decls.get(function).kind() != DeclKind::CXXDeductionGuide
+                && supported_closure_ancestry(ast, function))
+            .then_some(pattern);
         }
         let class = ast.decls.get(pattern).ctx()?;
         if ast.decls.get(pattern).kind().is_function()
             && ast.decls.record(class).is_some_and(|r| r.lambda.is_none())
             && (ast.described_template(class).is_some() || ast.partial_spec_info(class).is_some())
+            && supported_closure_ancestry(ast, pattern)
         {
             return Some(pattern);
         }
@@ -281,6 +283,40 @@ impl WrittenRefs {
             })
             .collect()
     }
+}
+
+/// A closure's written owner can differ from its declaration context. The
+/// v1 observer does not attribute rebuilding a closure in these regions
+/// to its original call operator. Walk through enclosing closures as well.
+fn supported_closure_ancestry(ast: &Ast, mut current: DeclId) -> bool {
+    for _ in 0..64 {
+        let next = if let Some(owner) = ast.closure_owner(current) {
+            let decl = ast.decls.get(owner);
+            if matches!(
+                decl.kind(),
+                DeclKind::VarTemplate
+                    | DeclKind::VarTemplateSpecialization
+                    | DeclKind::VarTemplatePartialSpecialization
+                    | DeclKind::TypeAliasTemplate
+                    | DeclKind::TemplateTypeParm
+                    | DeclKind::NonTypeTemplateParm
+                    | DeclKind::TemplateTemplateParm
+            ) || (matches!(decl.kind(), DeclKind::Var | DeclKind::TypeAlias)
+                && ast.described_template(owner).is_some())
+            {
+                return false;
+            }
+            Some(owner)
+        } else {
+            ast.decls.get(current).ctx()
+        };
+        let Some(parent) = next else { return true };
+        if parent == current {
+            return false;
+        }
+        current = parent;
+    }
+    false
 }
 
 struct SiteEvidence {

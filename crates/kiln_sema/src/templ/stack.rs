@@ -573,6 +573,24 @@ impl Sema<'_, '_> {
         template: DeclId,
         poi: Loc,
     ) -> bool {
+        self.push_inst_frame_with_owner(kind, entity, template, poi, false)
+    }
+
+    /// A local overload or conversion probe owns no template. Any actual
+    /// instantiation started by the probe enters its own frame.
+    pub(super) fn push_constraint_trial(&mut self, poi: Loc) -> bool {
+        let tu = self.ast.tu;
+        self.push_inst_frame_with_owner(FrameKind::ConstraintSubstitution, tu, tu, poi, true)
+    }
+
+    fn push_inst_frame_with_owner(
+        &mut self,
+        kind: FrameKind,
+        entity: DeclId,
+        template: DeclId,
+        poi: Loc,
+        local_trial: bool,
+    ) -> bool {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("push_inst_frame");
         if self.instantiation_stopped() {
@@ -628,7 +646,7 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_instantiation_gap();
             return false;
         }
-        self.record_instantiation_frame(kind, entity, template);
+        self.record_instantiation_frame(kind, entity, template, local_trial);
         if kind.is_instantiation() {
             self.inst.report.open();
         }
@@ -673,7 +691,13 @@ impl Sema<'_, '_> {
 
     /// Attributes an admitted frame before it becomes the active frame.
     /// A TU sentinel borrows attribution from the nearest enclosing frame.
-    fn record_instantiation_frame(&mut self, kind: FrameKind, entity: DeclId, template: DeclId) {
+    fn record_instantiation_frame(
+        &mut self,
+        kind: FrameKind,
+        entity: DeclId,
+        template: DeclId,
+        local_trial: bool,
+    ) {
         if kind == FrameKind::MetaSubstitution {
             self.ast.written_refs.note_instantiation_gap();
         } else if entity != self.ast.tu && template != self.ast.tu {
@@ -684,7 +708,7 @@ impl Sema<'_, '_> {
             .find(|&d| d != self.ast.tu)
         {
             self.ast.written_refs.note_instantiation_touch(owner, owner);
-        } else if !self.ast.written_refs.in_quiet_window() {
+        } else if !local_trial && !self.ast.written_refs.in_quiet_window() {
             self.ast.written_refs.note_instantiation_gap();
         }
     }

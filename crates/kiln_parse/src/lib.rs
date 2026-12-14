@@ -909,7 +909,7 @@ fn finish_instantiation_verdict(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     {
         s.ast.written_refs.note_instantiation_artifact();
     }
-    if opts.reflection || opts.ns_token_rewrites.is_some() {
+    if opts.ns_token_rewrites.is_some() {
         s.ast.written_refs.note_instantiation_gap();
     }
     s.finish_instantiation_verdict();

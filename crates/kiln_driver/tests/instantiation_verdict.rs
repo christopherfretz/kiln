@@ -11,6 +11,7 @@ use kiln_ast::written_refs::{
 };
 use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 
+const CXX20: &[&str] = &["-std=c++20"];
 const COMPATS: &[&str] = &["-fclang-compat=19", "-fclang-compat=22"];
 const NEVER: Status = Status::NeverInstantiated;
 const RESOLVED: Status = Status::Instantiated { resolved: true, discarded: false };
@@ -24,7 +25,7 @@ template<class T> bool f(T x) {
 ";
 
 fn check(path: &Path, compat: &str, more_args: &[&str], keys: bool, markers: &[(&str, Status)]) {
-    let mut args = vec!["-std=c++20".to_owned(), "-fsyntax-only".to_owned(), compat.to_owned()];
+    let mut args = vec!["-fsyntax-only".to_owned(), compat.to_owned()];
     args.extend(more_args.iter().map(|arg| (*arg).to_owned()));
     args.push(path.to_str().unwrap().to_owned());
     let mut options = FrontEndOptions::default();
@@ -38,7 +39,9 @@ fn check(path: &Path, compat: &str, more_args: &[&str], keys: bool, markers: &[(
             let sites: Vec<_> = refs
                 .iter()
                 .filter(|(_, row)| {
-                    if row.role != RefRole::Operator || fe.sm.span_text(row.range) != Some("==") {
+                    if row.role != RefRole::Operator
+                        || !matches!(fe.sm.span_text(row.range), Some("==" | "+"))
+                    {
                         return false;
                     }
                     let at = fe.sm.expansion_loc(row.range.lo);
@@ -53,9 +56,11 @@ fn check(path: &Path, compat: &str, more_args: &[&str], keys: bool, markers: &[(
             let [(id, _)] = sites.as_slice() else { panic!("{compat} {marker}: {sites:?}") };
             let result = refs.instantiation_verdict(fe.ast, &ix, *id);
             assert_eq!(result.status, expected, "{compat} {marker}: {result:?}");
-            if !matches!(expected, Status::Unknown(Unknown::UnsupportedOwner)) {
-                assert!(result.pattern.is_some(), "{compat} {marker}: {result:?}");
-            }
+            assert_eq!(
+                result.pattern.is_none(),
+                expected == Status::Unknown(Unknown::UnsupportedOwner),
+                "{compat} {marker}: {result:?}"
+            );
         }
         assert!(refs.instantiation_verdict_faults(fe.ast, &ix).is_empty());
     })
@@ -83,7 +88,7 @@ fn instantiated_discarded_and_unused_are_distinct() {
     ] {
         std::fs::write(&file, format!("{FUNCTION}{tail}")).unwrap();
         for compat in COMPATS {
-            check(&file, compat, &[], true, &[("// site", expected)]);
+            check(&file, compat, CXX20, true, &[("// site", expected)]);
         }
     }
 }
@@ -140,7 +145,101 @@ int fallback = failed(NoEq{});
         ("// sfinae", Status::Unknown(Unknown::SubstitutionSeen)),
     ];
     for compat in COMPATS {
-        check(&file, compat, &[], true, &expected);
+        check(&file, compat, CXX20, true, &expected);
+    }
+}
+
+#[test]
+fn variable_alias_and_default_argument_lambdas_have_unsupported_owners() {
+    let dir = scratch::scratch("wp-5265-lambda-owners");
+    let file = dir.join("main.cpp");
+    std::fs::write(
+        &file,
+        "struct X { static constexpr int v = 1; constexpr bool operator==(const X&) const { return true; } };
+template<class T> constexpr auto vq = [](auto x) { return x == T::v; }; // rebuilt variable
+constexpr auto& rvq = vq<X>;
+template<class T> constexpr auto vl = [](auto x) { return x == x; }; // called variable
+bool vl_use = vl<int>(X{});
+template<class T> using A = decltype([](auto x) { return x == x; }(T{})); // alias
+A<X>* a;
+template<class T, class F = decltype([](auto x) { return x == T{}; })> // default type
+bool dt(T) { return true; }
+bool dt_use = dt(X{});
+template<class T, bool = [](auto x) { return x == x; }(T{})> // default value
+bool dv(T) { return true; }
+bool dv_use = dv(X{});
+template<class T> bool g(T) { auto l = [](auto x) { return x == x; }; return true; } // function
+bool g_use = g(X{});
+",
+    )
+    .unwrap();
+    let unsupported = Status::Unknown(Unknown::UnsupportedOwner);
+    for compat in COMPATS {
+        check(
+            &file,
+            compat,
+            CXX20,
+            true,
+            &[
+                ("// rebuilt variable", unsupported),
+                ("// called variable", unsupported),
+                ("// alias", unsupported),
+                ("// default type", unsupported),
+                ("// default value", unsupported),
+                ("// function", Status::Unknown(Unknown::SubstitutionSeen)),
+            ],
+        );
+    }
+}
+
+#[test]
+fn cxx20_local_trials_preserve_the_seal() {
+    let dir = scratch::scratch("wp-5265-trials");
+    let file = dir.join("main.cpp");
+    for prefix in ["", "#include <vector>\n"] {
+        std::fs::write(
+            &file,
+            format!(
+                "{prefix}struct C {{}};
+C g() {{ C c; return c; }}
+template<class T> int ops(T t) {{ return t + 1; }} // used
+int r = ops(2);
+template<class T> bool unused(T t) {{ return t == t; }} // unused
+"
+            ),
+        )
+        .unwrap();
+        for compat in COMPATS {
+            check(&file, compat, CXX20, true, &[("// used", RESOLVED), ("// unused", NEVER)]);
+        }
+    }
+}
+
+#[test]
+fn reflection_use_rather_than_language_mode_prevents_the_seal() {
+    let dir = scratch::scratch("wp-5265-reflection");
+    let file = dir.join("main.cpp");
+    let patterns = "template<class T> int used(T t) { return t + 1; } // used
+int r = used(2);
+template<class T> bool unused(T t) { return t == t; } // unused
+";
+    let incomplete = Status::Unknown(Unknown::IncompleteEvidence);
+    for (prefix, used, unused) in [
+        ("", RESOLVED, NEVER),
+        ("consteval { int local = 0; }\n", RESOLVED, NEVER),
+        ("constexpr auto info = ^^int;\n", incomplete, incomplete),
+        ("template<auto R> using Spliced = [: R :];\n", incomplete, incomplete),
+    ] {
+        std::fs::write(&file, format!("{prefix}{patterns}")).unwrap();
+        for compat in COMPATS {
+            check(
+                &file,
+                compat,
+                &["-std=c++26"],
+                true,
+                &[("// used", used), ("// unused", unused)],
+            );
+        }
     }
 }
 
@@ -169,7 +268,7 @@ template<class T> Guide(T x) -> Guide<decltype(x == x)>; // guide
         check(
             &file,
             compat,
-            &[],
+            CXX20,
             true,
             &[
                 ("// class", Status::Unknown(Unknown::ExternDeclaration)),
@@ -199,11 +298,11 @@ template bool f<X>(X);
     )
     .unwrap();
     for compat in COMPATS {
-        check(&error, compat, &[], true, &[("// site", Status::Unknown(Unknown::OpenUnit))]);
+        check(&error, compat, CXX20, true, &[("// site", Status::Unknown(Unknown::OpenUnit))]);
         check(
             &macros,
             compat,
-            &[],
+            CXX20,
             true,
             &[("// macro", Status::Instantiated { resolved: false, discarded: false })],
         );
@@ -235,11 +334,11 @@ fn a_module_image_and_its_export_keep_the_verdict_open() {
     std::fs::write(dir.join("import.cpp"), "import pattern;\n").unwrap();
     let artifact = [("// site", Status::Unknown(Unknown::Artifact))];
     for compat in COMPATS {
-        check(&dir.join("textual.cpp"), compat, &[], true, &[("// site", NEVER)]);
+        check(&dir.join("textual.cpp"), compat, CXX20, true, &[("// site", NEVER)]);
         check(
             &dir.join("textual.cpp"),
             compat,
-            &[],
+            CXX20,
             false,
             &[("// site", Status::Unknown(Unknown::RecordingOff))],
         );
@@ -263,7 +362,13 @@ fn a_module_image_and_its_export_keep_the_verdict_open() {
             diagnostic.contains("imported 'pattern' from its declaration image"),
             "{diagnostic}"
         );
-        check(&dir.join("import.cpp"), compat, &["-fkiln-bmi-image", &module], true, &artifact);
-        check(&dir.join("pattern.cppm"), compat, &[], true, &artifact);
+        check(
+            &dir.join("import.cpp"),
+            compat,
+            &["-std=c++20", "-fkiln-bmi-image", &module],
+            true,
+            &artifact,
+        );
+        check(&dir.join("pattern.cppm"), compat, CXX20, true, &artifact);
     }
 }

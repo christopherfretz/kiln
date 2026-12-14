@@ -20758,6 +20758,11 @@ supported owners are function templates, function members and member
 function templates of class templates and partial specializations, and
 generic-lambda call-operator templates. Redeclarations and out-of-line
 definitions use the first declaration of the written template or member.
+The verdict and verifier use the closure's written owner (§5.9). A
+generic lambda within a variable-template initializer, alias-template
+type-id or default template argument gives `Unknown(UnsupportedOwner)`
+because the observer does not attribute rebuilding it to its source
+operator. This also applies to patterns nested inside such a closure.
 
 `NeverInstantiated` requires a complete textual observation sealed after
 the pending instantiation and vtable drain and end-of-unit checks. Both
@@ -20768,6 +20773,11 @@ Explicit instantiation declarations remain absence barriers, including
 those that affect members, unless an independent local instance is
 proved. Keys-off, incomplete, carried-prefix, module and artifact runs
 cannot prove absence. The instantiation record is transient.
+Unattributed template work prevents a seal. Local conversion and overload
+trials, including C++20 implicit move and builtin trait probes, can leave
+the seal intact. Template work they trigger is still attributed. A reflect
+or splice expression or an executed reflection intrinsic prevents the seal.
+C++26 units with no reflection use can seal.
 
 An exact pattern's concrete specialization or a selection row can establish
 `Instantiated`. The `resolved` bit records a row for the site or a proved
@@ -20778,7 +20788,8 @@ operator can have `Complete` selection coverage with zero rows, just like
 an unused template. The verdict distinguishes these cases.
 
 `KILN_VERIFY_WRITTEN_REFS=1` checks that positive witnesses for the verdict
-have an attributed touch in a complete local record. The dual-compatibility
+have an attributed touch in a complete local record for a supported owner.
+The dual-compatibility
 tests are in `crates/kiln_driver/tests/instantiation_verdict.rs`, with native
 PCH restore also checked in `crates/kiln_driver/src/pch_snapshot.rs`.
 
