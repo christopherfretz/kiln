@@ -1034,7 +1034,7 @@ impl Sema<'_, '_> {
         let mut attempts = self.take_expr_attempts(e);
         let x = self.written_oper_peel(e);
         let more = self.take_expr_attempts(x);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
         let n = *self.ast.exprs.get(x);
@@ -1208,7 +1208,7 @@ impl Sema<'_, '_> {
                 }
             }
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             if let Some(perf) = pushed_id
                 .map(|id| crate::performer::Performer::hook(id, loc))
                 .or_else(|| self.existing_token_less_performer(loc, role))
@@ -1216,7 +1216,7 @@ impl Sema<'_, '_> {
                 self.attach_selection_attempts(perf, attempts);
             } else {
                 self.retain_unlinked_for_enclosing_token_less(loc, role, &mut attempts);
-                if attempts.is_empty() {
+                if attempts.is_unused() {
                     self.recycle_attempt_vec(attempts);
                 } else {
                     self.propagate_selection_attempts(attempts);
@@ -2419,7 +2419,7 @@ impl Sema<'_, '_> {
         let peeled = self.written_oper_peel(call);
         if peeled != call {
             let more = self.take_expr_attempts(peeled);
-            if !more.is_empty() {
+            if !more.is_unused() {
                 self.merge_attempts(&mut attempts, more);
             }
         }
@@ -2440,7 +2440,7 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             let perf = id
                 .map(|tl| crate::performer::Performer::hook(tl, loc))
                 .or_else(|| self.existing_token_less_performer(loc, role));

@@ -18057,6 +18057,64 @@ special-member, type-trait, and partial-specialization match attempts:
   tag `9` (`ParentOmitted`). Since WP-5013 (PCH `FORMAT_VERSION = 327`,
   `IMAGE_VERSION = 207`), `TokenLessRole::SelectedCtor` (tag `36`) is carried
   for on-demand selected-constructor rows.
+- **Deduction-input provenance (WP-5232):** for every function template
+  deduction attempt (failed or successful) linked to a `SelectionPlace`, when
+  `-fkiln-written-ref-keys` is on (zero allocation and zero work when off),
+  `SubstTable` records a `DeductionInput` linking `(place, template, key, spec,
+  complete, params)`:
+  - `place: SelectionPlace`: the live selection place where the attempt ran
+    (so two calls sharing one canonical `SubstKeyId` each retain their own
+    operand expressions).
+  - `template: DeclId`: canonical first declaration of the function template.
+  - `key: Option<SubstKeyId>`: the committed `Deduction` key if the attempt
+    committed or matched one (`None` on success or on a failure that opened no
+    key scope).
+  - `spec: Option<DeclId>`: canonical first declaration of the formed
+    specialization on success (`None` on failure).
+  - Per-parameter provenance (`DeductionParamInput`, one per template parameter
+    in declaration order) with `kind: DeductionParamKind`:
+    - `Deduced` (tag `0`): deduced cleanly from one or more call-operand
+      expressions (`[temp.deduct.call]`, including operator operands and
+      explicit-object arguments); its operand `ExprId` slice is always
+      non-empty, deduplicated, and in argument order. A parameter deduced from
+      multiple operands (e.g. `template<class T> void f(T, T); f(a, b);`) lists
+      every contributing operand expression.
+    - `Explicit` (tag `1`): fixed by an explicit template argument (no operand).
+    - `Default` (tag `2`): obtained from a default template argument.
+    - `Pack` (tag `3`): a template parameter pack (explicit, deduced across
+      operands, or empty-deduced).
+    - `Other` (tag `4`): deduced from a non-operand source
+      (`[temp.deduct.funcaddr]`, `[temp.deduct.decl]`, `[temp.deduct.conv]`,
+      an overload-set argument under `[temp.deduct.call]/6`, a synthetic
+      expression-less argument, a deduced bound value type, or an operand whose
+      expression was not carried by a module declaration image).
+    - `Undeduced` (tag `5`): left undeduced (non-deduced context, or deduction
+      stopped at an earlier failure; failed SFINAE and mid-call deduction
+      failures keep provenance recorded up to the failure point).
+  - `complete: bool`: `true` iff every template parameter's value came strictly
+    from attributed call-operand expression(s) (`Deduced`) or an explicit
+    template argument (`Explicit`), with no non-deduced context, default
+    template argument, parameter pack, function-type or overload-set deduction,
+    synthetic operand, or mid-deduction failure.
+  - *Queries:* exposed on both `Ast` and `WrittenRefs` alongside
+    `subst_attempt_places`:
+    `subst_deduction_inputs_at(place) -> &[DeductionInputId]`,
+    `subst_deduction_inputs_for_key(key) -> &[DeductionInputId]`,
+    `subst_deduction_input_at_key(place, key) -> Option<&DeductionInput>`,
+    `subst_deduction_input(id) -> &DeductionInput`,
+    `subst_deduction_input_params(input) -> &[DeductionParamInput]`,
+    `subst_deduction_param_operands(param) -> &[ExprId]`, and
+    `subst_deduction_inputs()`.
+  - *Rollback, rekeying, verifier, and carriage:* `truncate`,
+    `drop_selection_place`, and `rekey_selection_place` drop, merge, or remap
+    deduction-input records together with selection-place links.
+    `KILN_VERIFY_WRITTEN_REFS=1` verifies place liveness, index consistency,
+    absence of self-links, `ExprId` bounds, non-empty operands on `Deduced`,
+    and `complete` consistency. Carried in PCH snapshots (`FORMAT_VERSION =
+    334`: `subst_deduction_inputs`, `subst_deduction_input_params`,
+    `subst_deduction_input_operands`) and native module declaration images
+    (`IMAGE_VERSION = 214`: `deduction_inputs` in `refs`, failing closed when
+    an operand expression lives in an uncarried body).
 
 #### 18.14.13 Spellings (WP-5118)
 

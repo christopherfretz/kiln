@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 333)
+u32 FORMAT_VERSION                      little-endian (now 334)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -524,9 +524,19 @@ pattern entry in two bits of `WrittenRef::extra_flags` and validates
 the entry's reach and lookup state when restoring the written-reference
 section (spec/ast.md §18.12.8).
 
+Version 332 (WP-5243) carries keys-only written template-id recognition
+records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
+(spec/ast.md §18.18).
+
 Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
 and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
 `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
+
+Version 334 (WP-5232) adds function-template deduction-input provenance
+(`subst_deduction_inputs`, `subst_deduction_input_params`,
+`subst_deduction_input_operands`) to `WrittenRefsSection`, validated on
+restore for liveness, bounds, completeness invariants, and AST handle ranges
+(spec/ast.md §18.14.12).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

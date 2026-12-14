@@ -19692,3 +19692,306 @@ fn wp5211_body_nested_lambda_noexcept_carry_through_pch_and_bmi() {
         check_wp5211_carry_out(compat, "img_image", &via_image, &PTR_KEYS, false);
     }
 }
+
+/// WP-5232 (spec/ast.md §18.14.12): deduction-input provenance round-trips
+/// deterministically through PCH snapshots (`FORMAT_VERSION` 333) and C++20
+/// module declaration images (`IMAGE_VERSION` 214) at compat 19 & 22 under
+/// `KILN_VERIFY_WRITTEN_REFS=1`:
+/// - PCH preserves every operand `ExprId`, `complete` flag, and negative case
+///   identically to a direct parse.
+/// - BMI preserves full operand `ExprId`s and `complete == true` for carried
+///   inline bodies, and fails closed (`complete == false`, `Other`, no
+///   dangling `ExprId`s) for uncarried non-inline bodies.
+fn assert_wp5232_pch_provenance(ast: &kiln_ast::Ast) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let ident_name = |d| ast.decls.get(d).name().as_ident().map_or("", |s| s.as_str(ast.symbols()));
+    // Check repro failed Deduction key for `operator<<`.
+    let (kid, _) = ast
+        .written_refs
+        .subst_keys()
+        .find(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+        .expect("failed operator<< Deduction key");
+    let places = ast.subst_attempt_places(kid);
+    assert_eq!(places.len(), 1);
+    let inp = ast.subst_deduction_input_at_key(places[0], kid).unwrap();
+    assert!(inp.complete);
+    let params = ast.subst_deduction_input_params(inp);
+    assert_eq!(params.len(), 2);
+    assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+    let t_op = ast.subst_deduction_param_operands(&params[0])[0];
+    assert_eq!(ast.exprs.get(t_op).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(ident_name(ast.exprs.decl(t_op)), "s");
+    assert_eq!(params[1].kind, DeductionParamKind::Deduced);
+    let u_op = ast.subst_deduction_param_operands(&params[1])[0];
+    assert_eq!(ast.exprs.get(u_op).kind(), ExprKind::StringLiteral);
+    assert_eq!(ast.strings.bytes(ast.exprs.string_lit(u_op)), b"legacy::run() failed");
+
+    // Check `pair_fn(a, b)` two-operand deduction.
+    let (pw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "pair_fn"))
+        .expect("pair_fn written ref");
+    let pin = ast
+        .subst_deduction_inputs_at(SelectionPlace::Written(pw))
+        .iter()
+        .map(|&id| ast.subst_deduction_input(id))
+        .find(|d| ident_name(d.template) == "pair_fn")
+        .unwrap();
+    assert!(pin.complete);
+    let p_ops = ast.subst_deduction_param_operands(&ast.subst_deduction_input_params(pin)[0]);
+    assert_eq!(p_ops.len(), 2);
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[0])), "a");
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[1])), "b");
+
+    // Check negatives: `with_default` and `pack_fn`.
+    let (dw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "with_default"))
+        .expect("with_default written ref");
+    let din =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(dw))[0]);
+    assert!(!din.complete);
+    assert_eq!(ast.subst_deduction_input_params(din)[1].kind, DeductionParamKind::Default);
+
+    let (kw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "pack_fn"))
+        .expect("pack_fn written ref");
+    let kin =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(kw))[0]);
+    assert!(!kin.complete);
+    assert_eq!(ast.subst_deduction_input_params(kin)[0].kind, DeductionParamKind::Pack);
+}
+
+fn assert_wp5232_bmi_provenance(ast: &kiln_ast::Ast, compat: &str) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let ident_name = |d| ast.decls.get(d).name().as_ident().map_or("", |s| s.as_str(ast.symbols()));
+    let (kid, _) = ast
+        .written_refs
+        .subst_keys()
+        .find(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+        .expect("imported failed operator<< key");
+    let key_inputs: Vec<_> = ast
+        .subst_deduction_inputs_for_key(kid)
+        .iter()
+        .map(|&id| ast.subst_deduction_input(id))
+        .collect();
+    assert_eq!(
+        key_inputs.len(),
+        2,
+        "{compat}: expected both inline (carried) and non-inline (uncarried) places"
+    );
+    let carried = key_inputs
+        .iter()
+        .copied()
+        .find(|d| d.complete)
+        .expect("carried inline_check provenance must remain complete=true");
+    let cparams = ast.subst_deduction_input_params(carried);
+    assert_eq!(cparams[0].kind, DeductionParamKind::Deduced);
+    assert_eq!(cparams[1].kind, DeductionParamKind::Deduced);
+    let cstr = ast.subst_deduction_param_operands(&cparams[1])[0];
+    assert_eq!(ast.exprs.get(cstr).kind(), ExprKind::StringLiteral);
+    assert_eq!(ast.strings.bytes(ast.exprs.string_lit(cstr)), b"legacy::run() failed");
+
+    let uncarried = key_inputs
+        .iter()
+        .copied()
+        .find(|d| !d.complete)
+        .expect("uncarried noninline_check provenance must fail closed complete=false");
+    let uparams = ast.subst_deduction_input_params(uncarried);
+    assert_eq!(uparams[0].kind, DeductionParamKind::Other);
+    assert_eq!(uparams[1].kind, DeductionParamKind::Other);
+    assert!(ast.subst_deduction_param_operands(&uparams[0]).is_empty());
+    assert!(ast.subst_deduction_param_operands(&uparams[1]).is_empty());
+
+    // Carried inline `pair_fn(a, b)` retains BOTH operands [a, b] with complete=true.
+    let (pw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "pair_fn"))
+        .expect("imported pair_fn written ref");
+    let pin =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(pw))[0]);
+    assert!(pin.complete);
+    let p_ops = ast.subst_deduction_param_operands(&ast.subst_deduction_input_params(pin)[0]);
+    assert_eq!(p_ops.len(), 2);
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[0])), "a");
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[1])), "b");
+}
+
+fn run_wp5232_cli(dir: &Path, compat: &str, args: &[&str]) -> String {
+    let o = Command::new(kilnpp())
+        .args(args)
+        .current_dir(dir)
+        .env("KILN_VERIFY_WRITTEN_REFS", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code().unwrap_or(-1), 0, "{compat} {args:?}:\n{stderr}");
+    assert!(!stderr.contains("internal check failed"), "{compat} {args:?}:\n{stderr}");
+    stderr
+}
+
+#[test]
+fn wp5232_deduction_input_provenance_carry_through_pch() {
+    let hdr = "\
+namespace legacy { int run(); }
+struct Base { Base &operator<<(const char *); };
+struct Stream : Base {};
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+template<class T> void pair_fn(T, T) {}
+template<class T, class U = int> void with_default(T) {}
+template<class... Args> void pack_fn(Args...) {}
+#define ASSERT_NO_ERROR(x) do { if (x) { Stream s; s << #x \" failed\"; } } while(false)
+inline void check_hdr(int a, int b) {
+    ASSERT_NO_ERROR(legacy::run());
+    pair_fn(a, b);
+    with_default(a);
+    pack_fn(a, b);
+}
+";
+    let pch_use = "void consumer(int x, int y) { check_hdr(x, y); }\n";
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch(&format!("wp5232-pch{}", &compat[15..]));
+        std::fs::write(dir.join("hdr.h"), hdr).unwrap();
+        std::fs::write(dir.join("direct.cpp"), format!("#include \"hdr.h\"\n{pch_use}")).unwrap();
+        std::fs::write(dir.join("pch_use.cpp"), pch_use).unwrap();
+
+        let direct_args = [
+            "-std=c++20".to_owned(),
+            compat.to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            "-fkiln-written-ref-keys".to_owned(),
+            dir.join("direct.cpp").to_string_lossy().into_owned(),
+        ];
+        run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+            assert_wp5232_pch_provenance(fe.ast);
+        })
+        .unwrap();
+
+        let _ = run_wp5232_cli(
+            &dir,
+            compat,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "-x",
+                "c++-header",
+                "hdr.h",
+                "-o",
+                "hdr.pch",
+            ],
+        );
+        let pch_args = [
+            "-std=c++20".to_owned(),
+            compat.to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            "-fkiln-written-ref-keys".to_owned(),
+            "-include-pch".to_owned(),
+            dir.join("hdr.pch").to_string_lossy().into_owned(),
+            dir.join("pch_use.cpp").to_string_lossy().into_owned(),
+        ];
+        run_front_end("kiln++", &pch_args, FrontEndOptions::default(), |fe| {
+            assert_wp5232_pch_provenance(fe.ast);
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn wp5232_deduction_input_provenance_carry_through_bmi() {
+    let mod_src = "\
+export module m_wp5232;
+export {
+namespace legacy { int run(); }
+struct Base { Base &operator<<(const char *); };
+struct Stream : Base {};
+extern Stream global_stream;
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+template<class T> void pair_fn(T, T) {}
+}
+#define ASSERT_NO_ERROR(x) do { if (x) { Stream s; s << #x \" failed\"; } } while(false)
+export inline void inline_check(int a, int b) {
+    ASSERT_NO_ERROR(legacy::run());
+    pair_fn(a, b);
+}
+export void noninline_check() {
+    if (legacy::run()) { global_stream << \"legacy::run() failed\"; }
+}
+";
+    let mod_use =
+        "import m_wp5232;\nvoid entry(int a, int b) { inline_check(a, b); noninline_check(); }\n";
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch(&format!("wp5232-bmi{}", &compat[15..]));
+        std::fs::write(dir.join("m_wp5232.cppm"), mod_src).unwrap();
+        std::fs::write(dir.join("mod_use.cpp"), mod_use).unwrap();
+
+        let pre_err = run_wp5232_cli(
+            &dir,
+            compat,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "-v",
+                "--precompile",
+                "m_wp5232.cppm",
+                "-o",
+                "m_wp5232.pcm",
+            ],
+        );
+        assert!(
+            pre_err.contains("with a declaration image of"),
+            "{compat} expected declaration image:\n{pre_err}"
+        );
+        let imp_err = run_wp5232_cli(
+            &dir,
+            compat,
+            &[
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "-v",
+                "-fmodule-file=m_wp5232=m_wp5232.pcm",
+                "mod_use.cpp",
+            ],
+        );
+        assert!(
+            imp_err.contains("imported 'm_wp5232' from its declaration image"),
+            "{compat} expected declaration image import:\n{imp_err}"
+        );
+        let bmi_args = [
+            "-std=c++20".to_owned(),
+            compat.to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            "-fkiln-written-ref-keys".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            format!("-fmodule-file=m_wp5232={}", dir.join("m_wp5232.pcm").display()),
+            dir.join("mod_use.cpp").to_string_lossy().into_owned(),
+        ];
+        run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+            assert_wp5232_bmi_provenance(fe.ast, compat);
+        })
+        .unwrap();
+    }
+}

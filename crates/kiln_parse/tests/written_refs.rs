@@ -46090,3 +46090,427 @@ fn wp5212_census_independent_of_verify_written_refs() {
         }
     }
 }
+
+/// WP-5232 (spec/ast.md §18.14.12): exact macro stringizing repro before and
+/// after renaming `legacy` -> `acme`, at compat 19 & 22. Verifies the failed
+/// `operator<<` SFINAE deduction attempt reports `T <- s` and `U <- string
+/// literal operand` with `complete == true`, links to the `<<` operator
+/// selection place, and records zero cost when `-fkiln-written-ref-keys` is off.
+fn wp5232_opts(compat: u32, keys: bool) -> ParseOptions {
+    ParseOptions {
+        std: kiln_lex::Std::Cxx20,
+        clang_compat: compat,
+        written_refs: true,
+        written_ref_keys: keys,
+        verify_written_refs: true,
+        ..ParseOptions::default()
+    }
+}
+
+fn wp5232_ident_name(ast: &kiln_ast::Ast, d: kiln_ast::ids::DeclId) -> &str {
+    ast.decls.get(d).name().as_ident().map_or("", |s| s.as_str(ast.symbols()))
+}
+
+fn assert_wp5232_repro(
+    ast: &kiln_ast::Ast,
+    compat: u32,
+    ns: &str,
+    derived_stream: bool,
+    expect_deduction: bool,
+    want_lit: &str,
+) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let ded_keys: Vec<_> = ast
+        .written_refs
+        .subst_keys()
+        .filter(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+        .collect();
+    if !expect_deduction {
+        assert!(
+            ded_keys.is_empty(),
+            "compat={compat} ns={ns}: two-phase perfect-match skips deferred template"
+        );
+        return;
+    }
+    assert_eq!(
+        ded_keys.len(),
+        1,
+        "compat={compat} ns={ns} derived={derived_stream}: expected 1 failed Deduction key, got {}",
+        ded_keys.len()
+    );
+    let (kid, k) = ded_keys[0];
+    let places = ast.subst_attempt_places(kid);
+    assert_eq!(
+        places.len(),
+        1,
+        "compat={compat} ns={ns}: expected 1 attempt place, got {places:?}"
+    );
+    let place = places[0];
+    let SelectionPlace::Written(op_ref) = place else {
+        panic!("compat={compat} ns={ns}: expected Written place, got {place:?}");
+    };
+    assert_eq!(ast.written_refs.get(op_ref).role, RefRole::Operator);
+
+    let input = ast
+        .subst_deduction_input_at_key(place, kid)
+        .expect("compat={compat} ns={ns}: missing deduction-input provenance");
+    assert_eq!(input.place, place);
+    assert_eq!(input.template, k.template);
+    assert_eq!(input.key, Some(kid));
+    assert_eq!(input.spec, None);
+    assert!(input.complete, "compat={compat} ns={ns}: expected complete=true");
+    assert_eq!(ast.subst_deduction_inputs_for_key(kid).len(), 1);
+    assert!(
+        ast.subst_deduction_inputs_at(place)
+            .iter()
+            .any(|&id| ast.subst_deduction_input(id).key == Some(kid))
+    );
+
+    let params = ast.subst_deduction_input_params(input);
+    assert_eq!(params.len(), 2, "compat={compat} ns={ns}: expected T and U");
+
+    // Param 0: T deduced from `s`.
+    assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+    let t_ops = ast.subst_deduction_param_operands(&params[0]);
+    assert_eq!(t_ops.len(), 1);
+    assert_eq!(ast.exprs.get(t_ops[0]).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(t_ops[0])), "s");
+
+    // Param 1: U deduced from `#x " failed"` string literal operand.
+    assert_eq!(params[1].kind, DeductionParamKind::Deduced);
+    let u_ops = ast.subst_deduction_param_operands(&params[1]);
+    assert_eq!(u_ops.len(), 1);
+    let str_expr = u_ops[0];
+    assert_eq!(ast.exprs.get(str_expr).kind(), ExprKind::StringLiteral);
+    assert!(
+        ast.string_token_locs(str_expr).len() > 0,
+        "compat={compat} ns={ns}: expected string token locs for U operand"
+    );
+    assert_eq!(ast.strings.bytes(ast.exprs.string_lit(str_expr)), want_lit.as_bytes());
+}
+
+#[test]
+fn wp5232_deduction_input_provenance_repro_before_and_after_rename() {
+    let make_src = |ns: &str, derived_stream: bool| {
+        let stream_decl = if derived_stream {
+            "struct Base { Base &operator<<(const char *); };\nstruct Stream : Base {};"
+        } else {
+            "struct Stream { Stream &operator<<(const char *); };"
+        };
+        format!(
+            "\
+namespace {ns} {{ int run(); }}
+{stream_decl}
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+#define ASSERT_NO_ERROR(x) do {{ if (x) {{ Stream s; s << #x \" failed\"; }} }} while(false)
+void check() {{ ASSERT_NO_ERROR({ns}::run()); }}
+"
+        )
+    };
+
+    for (compat, derived_stream, expect_deduction) in
+        [(19u32, false, true), (22u32, false, false), (19u32, true, true), (22u32, true, true)]
+    {
+        for (ns, want_lit) in [("legacy", "legacy::run() failed"), ("acme", "acme::run() failed")] {
+            let src = make_src(ns, derived_stream);
+            with_ast_options(&src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+                assert_wp5232_repro(ast, compat, ns, derived_stream, expect_deduction, want_lit);
+            });
+            with_ast_options(&src, &wp5232_opts(compat, false), 0, |ast, _sm| {
+                assert!(ast.subst_deduction_inputs().next().is_none());
+                assert_eq!(ast.written_refs.subst_mem(), (0, 0));
+            });
+        }
+    }
+}
+
+/// WP-5232: parameter deduced from TWO operands (`f(a, b)`) lists BOTH operand
+/// `ExprId`s in argument order with `complete == true`, and two distinct call
+/// sites sharing one canonical failed `SubstKeyId` each retain their own
+/// distinct operand `ExprId`s.
+#[test]
+fn wp5232_deduction_input_provenance_two_operands_and_shared_key() {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let src = "\
+template<class T> void pair_fn(T, T) {}
+struct Base { Base &operator<<(const char *); };
+struct Stream : Base {};
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+void test(int a, int b) {
+    pair_fn(a, b);
+    Stream s1, s2;
+    s1 << \"12345\";
+    s2 << \"abcde\";
+}
+";
+
+    for compat in [19u32, 22u32] {
+        with_ast_options(src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+            // 1. Successful two-operand deduction `pair_fn(a, b)`.
+            let (call_wid, call_row) = ast
+                .written_refs
+                .iter()
+                .find(|(_, r)| r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == "pair_fn"))
+                .expect("pair_fn written ref");
+            let call_place = SelectionPlace::Written(call_wid);
+            let inputs = ast.subst_deduction_inputs_at(call_place);
+            assert_eq!(inputs.len(), 1, "compat={compat}: expected 1 deduction at pair_fn(a, b)");
+            let inp = ast.subst_deduction_input(inputs[0]);
+            assert!(inp.complete, "compat={compat}: pair_fn(a, b) must be complete");
+            assert_eq!(inp.key, None);
+            assert_eq!(inp.spec, call_row.entity.map(|d| ast.first(d)));
+            let params = ast.subst_deduction_input_params(inp);
+            assert_eq!(params.len(), 1);
+            assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+            let operands = ast.subst_deduction_param_operands(&params[0]);
+            assert_eq!(operands.len(), 2, "compat={compat}: T must list BOTH operands [a, b]");
+            assert_ne!(operands[0], operands[1]);
+            assert_eq!(ast.exprs.get(operands[0]).kind(), ExprKind::DeclRefExpr);
+            assert_eq!(ast.exprs.get(operands[1]).kind(), ExprKind::DeclRefExpr);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(operands[0])), "a");
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(operands[1])), "b");
+
+            // 2. Shared failed `SubstKeyId` at two distinct `<<` places (`s1` vs `s2`).
+            let (kid, _) = ast
+                .written_refs
+                .subst_keys()
+                .find(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+                .expect("failed operator<< deduction key");
+            let places = ast.subst_attempt_places(kid);
+            assert_eq!(places.len(), 2, "compat={compat}: shared key must link both << sites");
+            assert_eq!(ast.subst_deduction_inputs_for_key(kid).len(), 2);
+
+            let in0 = ast.subst_deduction_input_at_key(places[0], kid).unwrap();
+            let in1 = ast.subst_deduction_input_at_key(places[1], kid).unwrap();
+            assert!(in0.complete && in1.complete);
+            let p0 = ast.subst_deduction_input_params(in0);
+            let p1 = ast.subst_deduction_input_params(in1);
+            let lhs0 = ast.subst_deduction_param_operands(&p0[0])[0];
+            let lhs1 = ast.subst_deduction_param_operands(&p1[0])[0];
+            let rhs0 = ast.subst_deduction_param_operands(&p0[1])[0];
+            let rhs1 = ast.subst_deduction_param_operands(&p1[1])[0];
+            assert_ne!(lhs0, lhs1);
+            assert_ne!(rhs0, rhs1);
+            let mut names = [
+                wp5232_ident_name(ast, ast.exprs.decl(lhs0)),
+                wp5232_ident_name(ast, ast.exprs.decl(lhs1)),
+            ];
+            names.sort_unstable();
+            assert_eq!(names, ["s1", "s2"]);
+        });
+    }
+}
+
+/// WP-5232: mid-call deduction failure keeps provenance up to the failure
+/// point (`complete == false`), and explicit template arguments report
+/// `DeductionParamKind::Explicit` with no operands (`complete == true` when all
+/// parameters are explicit or cleanly deduced).
+#[test]
+fn wp5232_deduction_input_provenance_mid_call_failure_and_explicit() {
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let src = "\
+template<class T, class U> void ptr_second(T, U *) {}
+void ptr_second(long, long) {}
+
+template<class T, class U> void conflict_t(T, T, U) {}
+void conflict_t(long, double, long) {}
+
+template<class T, class U> void explicit_mix(T, U) {}
+
+template<class T> auto explicit_sfinae() -> typename T::nope;
+template<class T> void explicit_sfinae(...) {}
+
+void run(int a, double b, int c) {
+    ptr_second(a, 42);
+    conflict_t(a, b, c);
+    explicit_mix<int>(a, b);
+    explicit_sfinae<int>();
+}
+";
+
+    for compat in [19u32, 22u32] {
+        with_ast_options(src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+            let input_for = |fn_name: &str| {
+                let (wid, _) = ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == fn_name))
+                    .unwrap_or_else(|| panic!("missing written ref for {fn_name}"));
+                ast.subst_deduction_inputs_at(SelectionPlace::Written(wid))
+                    .iter()
+                    .map(|&id| ast.subst_deduction_input(id))
+                    .find(|d| wp5232_ident_name(ast, d.template) == fn_name)
+                    .unwrap_or_else(|| panic!("missing deduction input for {fn_name}"))
+            };
+
+            // 1. Mid-call deduction failure: T <- a, U <- Undeduced, complete == false.
+            let d_ptr = input_for("ptr_second");
+            assert!(!d_ptr.complete, "compat={compat}: mid-call failure must be incomplete");
+            assert_eq!(d_ptr.spec, None);
+            let params = ast.subst_deduction_input_params(d_ptr);
+            assert_eq!(params.len(), 2);
+            assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+            let t_ops = ast.subst_deduction_param_operands(&params[0]);
+            assert_eq!(t_ops.len(), 1);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(t_ops[0])), "a");
+            assert_eq!(params[1].kind, DeductionParamKind::Undeduced);
+            assert!(ast.subst_deduction_param_operands(&params[1]).is_empty());
+
+            // 2. Mid-call inconsistent deduction on T: T <- [a, b], U <- Undeduced, complete == false.
+            let d_conf = input_for("conflict_t");
+            assert!(!d_conf.complete);
+            let params = ast.subst_deduction_input_params(d_conf);
+            assert_eq!(params.len(), 2);
+            assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+            let conf_ops = ast.subst_deduction_param_operands(&params[0]);
+            assert_eq!(conf_ops.len(), 2);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(conf_ops[0])), "a");
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(conf_ops[1])), "b");
+            assert_eq!(params[1].kind, DeductionParamKind::Undeduced);
+
+            // 3. Explicit + deduced: T <- Explicit([]), U <- Deduced([b]), complete == true.
+            let d_exp = input_for("explicit_mix");
+            assert!(d_exp.complete, "compat={compat}: explicit + clean deduced must be complete");
+            let params = ast.subst_deduction_input_params(d_exp);
+            assert_eq!(params.len(), 2);
+            assert_eq!(params[0].kind, DeductionParamKind::Explicit);
+            assert!(ast.subst_deduction_param_operands(&params[0]).is_empty());
+            assert_eq!(params[1].kind, DeductionParamKind::Deduced);
+            let u_ops = ast.subst_deduction_param_operands(&params[1]);
+            assert_eq!(u_ops.len(), 1);
+            assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(u_ops[0])), "b");
+
+            // 4. All-explicit SFINAE failure: T <- Explicit([]), complete == true.
+            let (kid, _) = ast
+                .written_refs
+                .subst_keys()
+                .find(|(_, k)| {
+                    k.kind == SubstKind::Deduction
+                        && k.outcome == SubstOutcome::Failed
+                        && wp5232_ident_name(ast, k.template) == "explicit_sfinae"
+                })
+                .expect("explicit_sfinae failed key");
+            let p_sf = ast.subst_attempt_places(kid)[0];
+            let d_sf = ast.subst_deduction_input_at_key(p_sf, kid).unwrap();
+            assert!(d_sf.complete, "compat={compat}: all-explicit SFINAE must be complete");
+            let params = ast.subst_deduction_input_params(d_sf);
+            assert_eq!(params.len(), 1);
+            assert_eq!(params[0].kind, DeductionParamKind::Explicit);
+            assert!(ast.subst_deduction_param_operands(&params[0]).is_empty());
+        });
+    }
+}
+
+/// WP-5232 negatives (compat 19 & 22): default template arguments, non-deduced
+/// contexts, parameter packs, `[temp.deduct.funcaddr]` function-type deduction,
+/// and `[temp.deduct.call]/6` overload-set arguments all report
+/// `complete == false` with accurate per-parameter kinds.
+#[test]
+fn wp5232_deduction_input_provenance_negatives() {
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace};
+
+    let src = "\
+template<class T> struct Id { using type = T; };
+
+template<class T, class U = int> void with_default(T) {}
+
+template<class T, class U> void non_deduced(T, typename Id<U>::type) {}
+void non_deduced(long, long) {}
+
+template<class... Args> void pack_fn(Args...) {}
+template<class T, class... Args> void empty_pack_fn(T, Args...) {}
+
+template<class T> void addr_fn(T) {}
+
+void ovl_target(int);
+void ovl_target(int, int);
+template<class T> void take_ovl(void (*)(T)) {}
+
+void run(int a, int b) {
+    with_default(a);
+    non_deduced(a, b);
+    pack_fn(a, b);
+    empty_pack_fn(a);
+    void (*fp)(int) = &addr_fn;
+    (void)fp;
+    take_ovl(&ovl_target);
+}
+";
+
+    for compat in [19u32, 22u32] {
+        with_ast_options(src, &wp5232_opts(compat, true), 0, |ast, _sm| {
+            let input_for = |fn_name: &str| {
+                let (wid, _) = ast
+                    .written_refs
+                    .iter()
+                    .find(|(_, r)| r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == fn_name))
+                    .unwrap_or_else(|| {
+                        panic!("compat={compat}: missing written ref for {fn_name}")
+                    });
+                ast.subst_deduction_inputs_at(SelectionPlace::Written(wid))
+                    .iter()
+                    .map(|&id| ast.subst_deduction_input(id))
+                    .find(|d| wp5232_ident_name(ast, d.template) == fn_name)
+                    .unwrap_or_else(|| {
+                        panic!("compat={compat}: missing deduction input for {fn_name}")
+                    })
+            };
+
+            // 1. Default template argument.
+            let d_def = input_for("with_default");
+            assert!(!d_def.complete, "compat={compat}: default arg must be incomplete");
+            let p_def = ast.subst_deduction_input_params(d_def);
+            assert_eq!(p_def.len(), 2);
+            assert_eq!(p_def[0].kind, DeductionParamKind::Deduced);
+            assert_eq!(ast.subst_deduction_param_operands(&p_def[0]).len(), 1);
+            assert_eq!(p_def[1].kind, DeductionParamKind::Default);
+            assert!(ast.subst_deduction_param_operands(&p_def[1]).is_empty());
+
+            // 2. Non-deduced context (`typename Id<U>::type`).
+            let d_nd = input_for("non_deduced");
+            assert!(!d_nd.complete, "compat={compat}: non-deduced context must be incomplete");
+            let p_nd = ast.subst_deduction_input_params(d_nd);
+            assert_eq!(p_nd.len(), 2);
+            assert_eq!(p_nd[0].kind, DeductionParamKind::Deduced);
+            assert_eq!(p_nd[1].kind, DeductionParamKind::Undeduced);
+
+            // 3. Parameter pack expanded across operands.
+            let d_pk = input_for("pack_fn");
+            assert!(!d_pk.complete, "compat={compat}: parameter pack must be incomplete");
+            let p_pk = ast.subst_deduction_input_params(d_pk);
+            assert_eq!(p_pk.len(), 1);
+            assert_eq!(p_pk[0].kind, DeductionParamKind::Pack);
+            assert_eq!(ast.subst_deduction_param_operands(&p_pk[0]).len(), 2);
+
+            // 4. Empty parameter pack.
+            let d_ep = input_for("empty_pack_fn");
+            assert!(!d_ep.complete, "compat={compat}: empty parameter pack must be incomplete");
+            let p_ep = ast.subst_deduction_input_params(d_ep);
+            assert_eq!(p_ep.len(), 2);
+            assert_eq!(p_ep[0].kind, DeductionParamKind::Deduced);
+            assert_eq!(p_ep[1].kind, DeductionParamKind::Pack);
+            assert!(ast.subst_deduction_param_operands(&p_ep[1]).is_empty());
+
+            // 5. Deduction from function type ([temp.deduct.funcaddr]).
+            let d_fa = input_for("addr_fn");
+            assert!(!d_fa.complete, "compat={compat}: funcaddr deduction must be incomplete");
+            let p_fa = ast.subst_deduction_input_params(d_fa);
+            assert_eq!(p_fa.len(), 1);
+            assert_eq!(p_fa[0].kind, DeductionParamKind::Other);
+            assert!(ast.subst_deduction_param_operands(&p_fa[0]).is_empty());
+
+            // 6. Deduction from overload-set argument ([temp.deduct.call]/6).
+            let d_ov = input_for("take_ovl");
+            assert!(!d_ov.complete, "compat={compat}: overload-set deduction must be incomplete");
+            let p_ov = ast.subst_deduction_input_params(d_ov);
+            assert_eq!(p_ov.len(), 1);
+            assert_eq!(p_ov[0].kind, DeductionParamKind::Other);
+            assert!(ast.subst_deduction_param_operands(&p_ov[0]).is_empty());
+        });
+    }
+}
