@@ -617,12 +617,11 @@ keys  key=alias:Ret@32:26<UC1> place=written:template@73:13
 keys  key=alias:Ret@32:26<UC1> made=spec:32:51-32:52 member 'f' -> UC1::f@72:24 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UC1> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UC1> root[0]=decltype(((UC1 *)0)->f())
-keys  key=alias:Ret@32:26<UO4> rows=1 unaccounted=1 cert=0
+keys  key=alias:Ret@32:26<UO4> rows=1 unaccounted=0 cert=1
 keys  key=alias:Ret@32:26<UO4> place=written:template@230:13
 keys  key=alias:Ret@32:26<UO4> made=spec:32:51-32:52 member 'f' -> UO4::f@229:17 spec=Ret@32:26
 keys  key=alias:Ret@32:26<UO4> made=tokenless:32:47  builtin-conversion -> (builtin) in=Ret@32:26 spec=Ret@32:26 how=builtin
 keys  key=alias:Ret@32:26<UO4> root[0]=decltype(((UO4 *)0)->f())
-keys  key=alias:Ret@32:26<UO4> unaccounted-misses=1
 keys  key=alias:Ret@32:26<UR6> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@32:26<UR6> place=written:template@275:13
 keys  key=alias:Ret@32:26<UR6> made=spec:32:51-32:52 member 'f' -> UR6::f@274:18 spec=Ret@32:26
@@ -786,14 +785,12 @@ keys  key=alias:XLCC@209:26<int> rows=0 unaccounted=1 cert=0
 keys  key=alias:XLCC@209:26<int> place=written:template@210:14
 keys  key=alias:XLCC@209:26<int> root[0]=IC<bool, lcc() && sizeof(int)>
 keys  key=alias:XLCC@209:26<int> unaccounted-misses=1
-keys  key=alias:XO1@220:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:XO1@220:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:XO1@220:26<int> place=written:template@221:13
 keys  key=alias:XO1@220:26<int> root[0]=IC<bool, n1 && sizeof(int)>
-keys  key=alias:XO1@220:26<int> unaccounted-misses=1
-keys  key=alias:XO2@223:26<int> rows=0 unaccounted=1 cert=0
+keys  key=alias:XO2@223:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:XO2@223:26<int> place=written:template@224:13
 keys  key=alias:XO2@223:26<int> root[0]=IC<bool, n2 && sizeof(int)>
-keys  key=alias:XO2@223:26<int> unaccounted-misses=1
 keys  key=alias:XO3@226:26<int> rows=0 unaccounted=0 cert=1
 keys  key=alias:XO3@226:26<int> place=written:template@227:13
 keys  key=alias:XO3@226:26<int> root[0]=IC<bool, n3 && sizeof(int)>
