@@ -275,8 +275,12 @@ assertion-statement:
   re-run through `act_on_start_contract`/`act_on_end_contract` with the
   substituted predicate, and `install_instantiated_contracts` records
   the list on the specialization. A member of a class template is
-  substituted with its class; a generic lambda's are on its call
-  operator pattern.
+  substituted with its class. A lambda rebuilt within a template
+  substitutes the call operator's sequence after the body, with its
+  parameters and captures in scope. A generic lambda retains the
+  sequence on the rebuilt operator pattern for its own specializations.
+  The written names in the predicates use the same substitution evidence
+  as in other function contracts (WP-5261).
 - **Overloading**: the seq is not part of the function type or
   signature; it does not affect overload resolution, mangling or
   redeclaration matching ([dcl.contract.func]/9).
