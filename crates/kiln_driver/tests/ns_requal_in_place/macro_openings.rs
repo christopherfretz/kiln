@@ -854,10 +854,14 @@ fn refuses_enclosing_nested_opening_colliding_with_leader_or_name() {
 #define FLOW(T) namespace llvm { namespace yaml { template<> struct Traits<T> {}; } }
 FLOW(yaml::Hex8)
 ";
-    let b_sub = format!("{B_H}namespace llvm {{ namespace yaml {{ namespace sub {{}} }} }}\n");
+    // The row named like the nested opening is a redeclaration: a namespace
+    // alias of a namespace the split renames whole would take the renamed
+    // nomination path, which refuses a macro-written alias first.
+    let b_sub =
+        format!("{B_H}namespace llvm {{ namespace yaml {{ namespace sub {{ void sub(); }} }} }}\n");
     let flow_name = "\
 #define FLOW(T) namespace llvm { namespace yaml { \
-namespace sub { namespace alias = sub; } template<> struct Traits<T> {}; } }
+namespace sub { void sub(); } template<> struct Traits<T> {}; } }
 FLOW(llvm::yaml::Hex8)
 ";
     for compat in ["19", "22"] {

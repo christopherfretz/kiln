@@ -291,6 +291,8 @@ mod linkage_and_friends;
 mod macro_openings;
 #[path = "ns_requal_in_place/member.rs"]
 mod member;
+#[path = "ns_requal_in_place/nested_rename.rs"]
+mod nested_rename;
 #[path = "ns_requal_in_place/projected_owner.rs"]
 mod projected_owner;
 #[path = "ns_requal_in_place/retained.rs"]
