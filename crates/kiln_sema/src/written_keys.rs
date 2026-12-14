@@ -1359,6 +1359,13 @@ impl KeyScope {
         }
     }
 
+    /// Whether this scope is a verifier-only shadow repeat (`shadow_failed` or
+    /// `shadow_dependent`) standing in for a production `KeyMode::Skip` repeat.
+    #[inline]
+    fn is_shadow_repeat(&self) -> bool {
+        self.shadow_failed || self.shadow_dependent
+    }
+
     /// Count of concrete (non-`SUBST_DEPENDENT`) qualifying rows currently
     /// stored in this scope's buffer (including identical-row dedup hits) when
     /// it is a committing non-satisfaction scope (WP-4761 F1).
@@ -2672,7 +2679,11 @@ impl Sema<'_, '_> {
             late: Vec::new(),
         });
         self.charge_key_for_template_extent(KeyScopeId(id), template);
-        if mode == KeyMode::Record && kind != SubstKind::BaseClause {
+        if mode == KeyMode::Record
+            && !shadow_failed
+            && !shadow_dependent
+            && kind != SubstKind::BaseClause
+        {
             self.link_pattern_bit(template, region_decl);
         }
         Some(KeyScopeId(id))
@@ -6202,6 +6213,7 @@ impl Sema<'_, '_> {
         if let Some(attempt) = self.key_scopes.deduced_default_attempts.pop() {
             #[cfg(debug_assertions)]
             self.finish_naming_audit_holder(NamingAuditHolder::Attempt(attempt.serial), false);
+            let mut shadow_sig_miss = false;
             if self.key_scope_records(KeyScopeId(attempt.caller.index)) {
                 self.late_close_attempt(
                     KeyScopeId(attempt.caller.index),
@@ -6216,6 +6228,9 @@ impl Sema<'_, '_> {
                     if already_missed || signature_missed {
                         if !caller.has_miss() {
                             caller.misses = 1;
+                        }
+                        if signature_missed && caller.is_shadow_repeat() {
+                            shadow_sig_miss = true;
                         }
                         if signature_missed
                             && !already_missed
@@ -6234,6 +6249,9 @@ impl Sema<'_, '_> {
                         }
                     }
                 }
+            }
+            if shadow_sig_miss {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             }
         }
     }
@@ -6423,6 +6441,27 @@ impl Sema<'_, '_> {
         self.note_extent_miss_with(expr, event, true, None);
     }
 
+    /// Whether `holder` is a verifier-only shadow repeat (`shadow_failed` or
+    /// `shadow_dependent`), or a `DeducedDefaultAttempt` opened for one,
+    /// standing in for a production `KeyMode::Skip` (`ExtentHolder::Repeat`).
+    #[inline]
+    fn is_shadow_repeat_holder(&self, holder: ExtentHolder) -> bool {
+        match holder {
+            ExtentHolder::Key(id) => {
+                self.key_scopes.scopes.get(id.0 as usize).is_some_and(KeyScope::is_shadow_repeat)
+            }
+            ExtentHolder::Attempt => {
+                self.key_scopes.deduced_default_attempts.last().is_some_and(|a| {
+                    self.key_scopes
+                        .scopes
+                        .get(a.caller.index as usize)
+                        .is_some_and(|s| s.serial == a.caller.serial && s.is_shadow_repeat())
+                })
+            }
+            _ => false,
+        }
+    }
+
     /// [`Self::note_extent_miss`]. `tee` false leaves the `Deduction` scopes
     /// the walk passed (not the holder) uncharged; `skip` is one that the
     /// charge passes over, holder or not (WP-5102).
@@ -6456,6 +6495,7 @@ impl Sema<'_, '_> {
                 ExtentHolder::None => Some(ExtentDropHolder::None),
                 ExtentHolder::Blocked => Some(ExtentDropHolder::Blocked),
                 ExtentHolder::Repeat => Some(ExtentDropHolder::Repeat),
+                h if self.is_shadow_repeat_holder(h) => Some(ExtentDropHolder::Repeat),
                 ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt => None,
             };
             if let Some(dh) = drop_holder {
@@ -6481,7 +6521,7 @@ impl Sema<'_, '_> {
                     let id = f.key_scope.checked_sub(1)?;
                     let scope = self.key_scopes.scopes.get(id as usize)?;
                     (charges_constant_evaluation(scope.kind)
-                        && !self.key_scope_records(KeyScopeId(id)))
+                        && (!self.key_scope_records(KeyScopeId(id)) || scope.is_shadow_repeat()))
                     .then_some(scope.template)
                 })
                 .unwrap_or_else(|| self.written_holder_ctx()),
@@ -6997,6 +7037,12 @@ impl Sema<'_, '_> {
 
     /// Clears the transient trait stamps once no holder is open (WP-5033 M1).
     /// Also ends the trait-form memo's holder nest (WP-5059 r3).
+    ///
+    /// Note: `naming_audit` entries are never bulk-cleared here because an
+    /// `NsDecl` extent suspended across a function body (`ns_decls[i].suspended`)
+    /// or body extents temporarily hidden by `with_body_extents_hidden` remain
+    /// live while `no_extent_holder_open()` is true; each holder removes its own
+    /// audit state in [`Self::finish_naming_audit_holder`].
     fn maybe_clear_trait_holders(&mut self) {
         if (!self.key_scopes.trait_holders.is_empty()
             || !self.key_scopes.trait_init_memo.is_empty())
@@ -7006,17 +7052,15 @@ impl Sema<'_, '_> {
             self.key_scopes.var_scope_traits.clear();
             self.key_scopes.trait_init_memo.clear();
         }
-        #[cfg(debug_assertions)]
-        if self.no_extent_holder_open() {
-            let mut audit = self.key_scopes.naming_audit.borrow_mut();
-            audit.probed.clear();
-            audit.pending.clear();
-        }
     }
 
     /// The identity of a recording holder (WP-5033 M1); `None` for a
-    /// repeat, a blocked context, or no holder.
+    /// repeat (including a verifier shadow repeat), a blocked context, or
+    /// no holder.
     fn holder_stamp(&self, holder: ExtentHolder) -> Option<HolderStamp> {
+        if self.is_shadow_repeat_holder(holder) {
+            return None;
+        }
         match holder {
             ExtentHolder::Key(id) => {
                 self.key_scopes.scopes.get(id.0 as usize).map(|s| HolderStamp::Key(id.0, s.serial))
@@ -7338,7 +7382,9 @@ impl Sema<'_, '_> {
         }
         let mut reads = self.key_scopes.class_reads.borrow_mut().split_off(r.mark);
         let missed = self.drain_class_reads(&mut reads, false) || charged || also(self);
-        if missed && matches!(self.extent_holder(), ExtentHolder::Key(_)) {
+        let holder = self.extent_holder();
+        if missed && matches!(holder, ExtentHolder::Key(_)) && !self.is_shadow_repeat_holder(holder)
+        {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
         if depth > 1 {
@@ -8032,13 +8078,16 @@ impl Sema<'_, '_> {
             && self.ast.written_refs.subst_keys_on()
             && self.key_scopes.shadow_alias_replays == 0
             && self.key_scopes.image_builds == 0
-            && !self.key_scopes.replaying_alias_root
+            && self.key_scopes.replaying_alias_root.is_none()
             && self.key_scopes.reads_muted.get() == 0
     }
 
     /// The naming-audit holder identity for `holder`, if recording.
     #[cfg(debug_assertions)]
     fn naming_audit_holder_for(&self, holder: ExtentHolder) -> Option<NamingAuditHolder> {
+        if self.is_shadow_repeat_holder(holder) {
+            return None;
+        }
         match holder {
             ExtentHolder::Key(id) => self
                 .key_scopes
@@ -9915,7 +9964,9 @@ impl Sema<'_, '_> {
         // (an entity extent, which records none) charges, and they do not,
         // as they would not with no extent open, where the innermost of
         // them is the holder.
-        self.note_extent_miss_with(None, ev, !teed, None);
+        if !self.is_shadow_repeat_holder(holder) {
+            self.note_extent_miss_with(None, ev, !teed, None);
+        }
     }
 
     fn record_delegation_on_holder(&mut self, holder: ExtentHolder, d: SubstDelegation) -> bool {
@@ -11266,7 +11317,9 @@ impl Sema<'_, '_> {
                 }
             }
             // The delegation the tees took for `e` accounts it for them.
-            if let Some(ev) = charge {
+            if let Some(ev) = charge
+                && !self.is_shadow_repeat_holder(holder)
+            {
                 self.note_extent_miss_with((!hard).then_some(e), ev, !delegated, None);
                 if !has_tees && matches!(holder, ExtentHolder::Extent | ExtentHolder::Attempt) {
                     broke = true;
@@ -11280,6 +11333,7 @@ impl Sema<'_, '_> {
         self.put_walk_stack(pending);
         if !(broke || closure.is_empty() && closure_exprs.is_empty())
             && let Some(ev) = self.body_closure(closure, closure_exprs, holder)
+            && !self.is_shadow_repeat_holder(holder)
         {
             self.note_extent_miss(None, ev);
         }

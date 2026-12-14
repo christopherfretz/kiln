@@ -243,3 +243,120 @@ fn naming_audit_zero_on_clean_controls_and_excluded_roles() {
         assert_eq!(tu.ast.written_refs.naming_audit_misses(), 0, "compat {compat}");
     }
 }
+
+/// A namespace-scope function definition suspends its declaration extent across
+/// the function body while inner key scopes open and close. Pending naming-audit
+/// checks queued on the suspended extent (for return or parameter types) must
+/// survive inner key-scope cleanup and still be verified when the declaration
+/// finishes.
+#[test]
+fn naming_audit_preserves_pending_checks_across_suspended_ns_decl_extent() {
+    let cases = [
+        (
+            "return_type_with_body_key",
+            "template <class T> using UC = typename TrBC<T>::type;\n\
+             using GT = Box<TrB<long>::type>;\n\
+             GT::type g() { UC<long> x; (void)x; return {}; }\n",
+        ),
+        (
+            "param_type_with_body_key",
+            "template <class T> using UC = typename TrBC<T>::type;\n\
+             using GT = Box<TrB<long>::type>;\n\
+             void g(GT::type) { UC<long> x; (void)x; }\n",
+        ),
+    ];
+
+    for compat in [19, 22] {
+        for sz in ["int", "long"] {
+            for (label, body) in cases {
+                let src = format!("{}{body}", prelude(sz));
+
+                // Intact NNS probe: clean diagnostics and zero naming-audit misses.
+                let (tu, diags) = parse_with(&src, compat, true, false);
+                assert!(
+                    diags.is_empty(),
+                    "{label} compat={compat} SZ={sz} clean: unexpected diags {diags:?}"
+                );
+                assert_eq!(
+                    tu.ast.written_refs.naming_audit_misses(),
+                    0,
+                    "{label} compat={compat} SZ={sz} clean: audit misses must be 0"
+                );
+
+                // Debug builds: with the NNS probe removed, the suspended extent
+                // must retain its pending check across the body's `UC<long>` key
+                // and report exactly 1 miss when `g`'s declaration closes.
+                #[cfg(debug_assertions)]
+                {
+                    let (fault_tu, fault_diags) = parse_with(&src, compat, true, true);
+                    assert_eq!(
+                        fault_tu.ast.written_refs.naming_audit_misses(),
+                        1,
+                        "{label} compat={compat} SZ={sz} without NNS probe: expected 1 miss"
+                    );
+                    assert!(
+                        fault_diags.iter().any(|m| m.contains("reached row funnel without probe")),
+                        "{label} compat={compat} SZ={sz}: expected verify diag, got {fault_diags:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Repeated failed and dependent alias substitutions must report byte-identical
+/// `extent-drops` counts and census output in plain mode (`verify = false`) and
+/// verification mode (`verify = true`) at both compat 19 and 22.
+#[test]
+fn extent_drops_match_between_plain_and_verify_on_repeat_aliases() {
+    let src = format!(
+        "{}\
+         template <class T> struct FailOnMissed {{\n\
+             typename TrB<T>::type field;\n\
+         }};\n\
+         template <class T> using BadAlias = typename FailOnMissed<T>::nonexistent;\n\
+         template <class T> auto try_bad(int) -> BadAlias<T>;\n\
+         template <class T> int try_bad(long);\n\
+         int r1 = try_bad<long>(0);\n\
+         int r2 = try_bad<long>(0);\n\
+         using MissedAlias = typename TrB<long>::type;\n\
+         template <class T> using DepAlias = Box<MissedAlias>;\n\
+         template <class T> struct UseDep1 {{ using type = DepAlias<T>; }};\n\
+         template <class T> struct UseDep2 {{ using type = DepAlias<T>; }};\n",
+        prelude("int")
+    );
+    for compat in [19, 22] {
+        let (plain_tu, plain_diags) = parse_with(&src, compat, false, false);
+        let (verify_tu, verify_diags) = parse_with(&src, compat, true, false);
+        assert!(plain_diags.is_empty(), "compat {compat} plain: {plain_diags:?}");
+        assert!(verify_diags.is_empty(), "compat {compat} verify: {verify_diags:?}");
+
+        let plain_refs = &plain_tu.ast.written_refs;
+        let verify_refs = &verify_tu.ast.written_refs;
+        assert!(
+            plain_refs.extent_drop_holders()[ExtentDropHolder::Repeat as usize] > 0,
+            "compat {compat}: expected repeat drops, got {:?}",
+            plain_refs.extent_drop_holders()
+        );
+        assert!(
+            plain_refs.extent_drop_decls()[ExtentDropDeclKind::Alias as usize] > 0,
+            "compat {compat}: expected alias drops, got {:?}",
+            plain_refs.extent_drop_decls()
+        );
+        assert_eq!(
+            plain_refs.extent_drop_holders(),
+            verify_refs.extent_drop_holders(),
+            "compat {compat}: holder drops differ between plain and verify"
+        );
+        assert_eq!(
+            plain_refs.extent_drop_decls(),
+            verify_refs.extent_drop_decls(),
+            "compat {compat}: decl drops differ between plain and verify"
+        );
+        assert_eq!(
+            plain_refs.dump_census(&plain_tu.ast),
+            verify_refs.dump_census(&verify_tu.ast),
+            "compat {compat}: census dump differs between plain and verify"
+        );
+    }
+}
