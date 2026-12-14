@@ -804,12 +804,16 @@ fn required_insts_for_untrusted<'a>(
             }
             RequiredInsts::List(&[])
         }
-        OwnerKind::BlockFn | OwnerKind::Lambda => {
-            let start = if owner_kind == OwnerKind::Lambda {
-                ast.decls.get(pat).ctx().unwrap_or(pat)
-            } else {
-                pat
-            };
+        OwnerKind::BlockFn => enclosing_instantiable_insts(ast, ev, pat),
+        OwnerKind::Lambda => {
+            if ast.described_template(pat).is_some() {
+                let key = entity_of(ast, t);
+                if fn_has_definition_in_unit(ast, pat) {
+                    return lookup_insts(ev, &ev.fn_defs, key);
+                }
+                return lookup_insts(ev, &ev.fn_specs, key);
+            }
+            let start = ast.decls.get(pat).ctx().unwrap_or(pat);
             enclosing_instantiable_insts(ast, ev, start)
         }
         OwnerKind::Fn { defined: false } => lookup_insts(ev, &ev.fn_specs, entity_of(ast, t)),
@@ -817,7 +821,9 @@ fn required_insts_for_untrusted<'a>(
         | OwnerKind::HiddenFriendDef
         | OwnerKind::LocalClassMember => {
             if let Some(cls) = enclosing_pattern_class(ast, pat)
-                && ast.decls.get(pat).ctx() == Some(cls)
+                && (ast.decls.get(pat).ctx() == Some(cls)
+                    || (owner_kind == OwnerKind::HiddenFriendDef
+                        && ast.decls.lexical_ctx(pat) == Some(cls)))
                 && ast.described_template(pat).is_none()
             {
                 return lookup_insts(ev, &ev.class_insts, entity_of(ast, cls));
@@ -866,7 +872,7 @@ fn enclosing_instantiable_insts<'a>(
                 .ctx()
                 .and_then(|c| ast.decls.record(c))
                 .is_some_and(|r| r.defn.contains(DefinitionBits::LAMBDA));
-            if !is_lambda {
+            if !is_lambda || ast.described_template(next).is_some() {
                 let key = entity_of(ast, next);
                 if fn_has_definition_in_unit(ast, next) {
                     return lookup_insts(ev, &ev.fn_defs, key);

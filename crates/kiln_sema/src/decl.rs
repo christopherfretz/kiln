@@ -6975,8 +6975,11 @@ impl Sema<'_, '_> {
         // the namespace template's, and the match may depend on the class's
         // arguments ([temp.friend]/1, [temp.over.link]/6). A name that finds
         // nothing is diagnosed now (clang `ActOnFunctionDeclarator`).
-        let templated_friend =
-            friend && d.qualifier.is_some() && !method && self.in_templated_class(Some(lexical));
+        let templated_friend = friend
+            && d.qualifier.is_some()
+            && !method
+            && (self.in_templated_class(Some(lexical))
+                || self.ast.decls.get(lexical).has(DeclFlags::DEPENDENT_CTX));
         let deferred_friend =
             templated_friend && (self.templ.cur.is_some() || self.ast.types.is_dependent(ty)) && {
                 let mut found = self.prev_candidates_dn(dname, d.qualifier);

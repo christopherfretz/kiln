@@ -2894,3 +2894,316 @@ fn explicit_instantiation_decls_stay_in_evidence_set() {
         }
     }
 }
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers local-class and namespace-scope friend variants across compat 19/22"
+)]
+fn local_class_friend_redeclarations_partition_and_cover_cleanly() {
+    let dir = scratch("selection-coverage-local-friends");
+    let member_positions = |source: &str, needle: &str, col_offset: usize| -> Vec<String> {
+        source
+            .lines()
+            .enumerate()
+            .flat_map(|(line, text)| {
+                text.match_indices(needle)
+                    .map(move |(col, _)| format!("{}:{}", line + 1, col + 1 + col_offset))
+            })
+            .collect()
+    };
+
+    // 1a. Exact WP-5262 repro: local class inside a function template befriending
+    // a block-scope function declaration.
+    let fn_tmpl_repro = concat!(
+        "struct X { using type = int; constexpr X() {} };\n",
+        "void lf2(int);\n",
+        "template<class T> void fn(T t) {\n",
+        "    void lf2(typename T::type);\n",
+        "    struct L { friend void lf2(typename T::type); };\n",
+        "    L l;\n",
+        "}\n",
+        "void use() { fn(X{}); }\n",
+    );
+
+    // 1b. Return-type twin, unsubstituted noexcept twin pair (must fail closed),
+    // and nested local class befriending enclosing local class's member function.
+    let fn_tmpl_extra = concat!(
+        "struct X { using type = int; static constexpr bool ok = true; constexpr X() {} };\n",
+        "template<class T> void fn(T t) {\n",
+        "    typename T::type lf_ret(int);\n",
+        "    struct L1 { friend typename T::type lf_ret(int); };\n",
+        "    L1 l1;\n",
+        "    void lf_ne(typename T::type) noexcept(T::ok);\n",
+        "    struct L2 { friend void lf_ne(typename T::type) noexcept(T::ok); };\n",
+        "    L2 l2;\n",
+        "    struct Outer {\n",
+        "        void mem(typename T::type);\n",
+        "        struct Inner { friend void mem(typename T::type); };\n",
+        "        Inner in;\n",
+        "    };\n",
+        "    Outer o;\n",
+        "}\n",
+        "void use() { fn(X{}); }\n",
+    );
+
+    // 2. Local class inside a generic lambda (abbreviated and template-head forms)
+    // befriending a block-scope function (including unsubstituted noexcept) or a
+    // qualified namespace-scope function.
+    let generic_lambda = concat!(
+        "struct X { using type = int; static constexpr bool ok = true; constexpr X() {} };\n",
+        "void lf2(int);\n",
+        "auto gl_auto = [](auto t) {\n",
+        "    using T = decltype(t);\n",
+        "    void lf_a(typename T::type);\n",
+        "    struct L { friend void lf_a(typename T::type); };\n",
+        "    L l;\n",
+        "    void lf_ne(typename T::type) noexcept(T::ok);\n",
+        "    struct L2 { friend void lf_ne(typename T::type) noexcept(T::ok); };\n",
+        "    L2 l2;\n",
+        "};\n",
+        "auto gl_tmpl = []<class T>(T t) {\n",
+        "    void lf_b(typename T::type);\n",
+        "    struct L { friend void lf_b(typename T::type); };\n",
+        "    L l;\n",
+        "    struct Lns { friend void ::lf2(typename T::type); };\n",
+        "    Lns lns;\n",
+        "};\n",
+        "void use() { gl_auto(X{}); gl_tmpl(X{}); }\n",
+    );
+
+    // 3. Local class inside a member function of a class template befriending a
+    // block-scope function (including unsubstituted noexcept) or a qualified
+    // namespace-scope function.
+    let class_tmpl_member = concat!(
+        "struct X { using type = int; static constexpr bool ok = true; constexpr X() {} };\n",
+        "void lf2(int);\n",
+        "template<class T> struct S {\n",
+        "    void fn(T t) {\n",
+        "        void lf_m(typename T::type);\n",
+        "        struct L { friend void lf_m(typename T::type); };\n",
+        "        L l;\n",
+        "        void lf_ne(typename T::type) noexcept(T::ok);\n",
+        "        struct L2 { friend void lf_ne(typename T::type) noexcept(T::ok); };\n",
+        "        L2 l2;\n",
+        "        struct Lns { friend void ::lf2(typename T::type); };\n",
+        "        Lns lns;\n",
+        "    }\n",
+        "};\n",
+        "void use() { S<X>{}.fn(X{}); }\n",
+    );
+
+    // 4. Local class friend redeclaring a namespace-scope function (qualified,
+    // no block-scope decl), plus a non-local class template friend and a hidden
+    // friend definition signature instantiated with the class.
+    let namespace_friend = concat!(
+        "struct X { using type = int; constexpr X() {} };\n",
+        "void lf2(int);\n",
+        "template<class T> void fn_ns(T t) {\n",
+        "    struct L { friend void ::lf2(typename T::type); };\n",
+        "    L l;\n",
+        "}\n",
+        "template<class T> struct C {\n",
+        "    friend void lf2(typename T::type);\n",
+        "    friend typename T::type h_def(C, typename T::type x) { return x; }\n",
+        "};\n",
+        "C<X> cx;\n",
+        "void use() { fn_ns(X{}); }\n",
+    );
+
+    for (name, src) in [
+        ("fn_tmpl_repro.cpp", fn_tmpl_repro),
+        ("fn_tmpl_extra.cpp", fn_tmpl_extra),
+        ("generic_lambda.cpp", generic_lambda),
+        ("class_tmpl_member.cpp", class_tmpl_member),
+        ("namespace_friend.cpp", namespace_friend),
+    ] {
+        std::fs::write(dir.join(name), src).unwrap();
+    }
+
+    let check_site = |file: &str, compat: &str, stdout: &str, pos: &str, expected_prefix: &str| {
+        let rows = section(stdout, pos);
+        assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
+        for row in rows {
+            assert!(
+                row.starts_with(expected_prefix),
+                "{file} {compat} {pos}: expected prefix `{expected_prefix}`, got `{row}`\n{stdout}"
+            );
+        }
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let run = |file: &str| -> String {
+            let out = kiln(
+                &dir,
+                &[
+                    "-std=c++26",
+                    "-fsyntax-only",
+                    compat,
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-decl-extents",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            assert!(stderr.is_empty(), "{file} {compat}: unexpected diags:\n{stderr}");
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        };
+
+        // 1a: exact repro
+        let stdout = run("fn_tmpl_repro.cpp");
+        let sites = member_positions(fn_tmpl_repro, "T::type", 3);
+        assert_eq!(sites.len(), 2);
+        for pos in &sites {
+            check_site(
+                "fn_tmpl_repro.cpp",
+                compat,
+                &stdout,
+                pos,
+                "complete part=ParamType[0] twins=",
+            );
+        }
+
+        // 1b: return-type twin, unsubstituted noexcept twin pair, nested local-class member friend
+        let stdout = run("fn_tmpl_extra.cpp");
+        let type_sites = member_positions(fn_tmpl_extra, "T::type", 3);
+        let ok_sites = member_positions(fn_tmpl_extra, "T::ok", 3);
+        assert_eq!(type_sites.len(), 6);
+        assert_eq!(ok_sites.len(), 2);
+        for pos in &type_sites[0..2] {
+            check_site(
+                "fn_tmpl_extra.cpp",
+                compat,
+                &stdout,
+                pos,
+                "complete part=ReturnType[0] twins=",
+            );
+        }
+        for pos in &type_sites[2..6] {
+            check_site(
+                "fn_tmpl_extra.cpp",
+                compat,
+                &stdout,
+                pos,
+                "complete part=ParamType[0] twins=",
+            );
+        }
+        check_site(
+            "fn_tmpl_extra.cpp",
+            compat,
+            &stdout,
+            &ok_sites[0],
+            "incomplete(uncovered(unsubstituted-part))",
+        );
+        check_site(
+            "fn_tmpl_extra.cpp",
+            compat,
+            &stdout,
+            &ok_sites[1],
+            "incomplete(uncovered(friend-template-decl))",
+        );
+
+        // 2: generic lambda (abbreviated and template-head)
+        let stdout = run("generic_lambda.cpp");
+        let type_sites = member_positions(generic_lambda, "T::type", 3);
+        let ok_sites = member_positions(generic_lambda, "T::ok", 3);
+        assert_eq!(type_sites.len(), 7);
+        assert_eq!(ok_sites.len(), 2);
+        for pos in &type_sites[0..6] {
+            check_site(
+                "generic_lambda.cpp",
+                compat,
+                &stdout,
+                pos,
+                "complete part=ParamType[0] twins=",
+            );
+        }
+        check_site(
+            "generic_lambda.cpp",
+            compat,
+            &stdout,
+            &type_sites[6],
+            "incomplete(uncovered(friend-template-decl))",
+        );
+        check_site(
+            "generic_lambda.cpp",
+            compat,
+            &stdout,
+            &ok_sites[0],
+            "incomplete(uncovered(unsubstituted-part))",
+        );
+        check_site(
+            "generic_lambda.cpp",
+            compat,
+            &stdout,
+            &ok_sites[1],
+            "incomplete(uncovered(friend-template-decl))",
+        );
+
+        // 3: member function of a class template
+        let stdout = run("class_tmpl_member.cpp");
+        let type_sites = member_positions(class_tmpl_member, "T::type", 3);
+        let ok_sites = member_positions(class_tmpl_member, "T::ok", 3);
+        assert_eq!(type_sites.len(), 5);
+        assert_eq!(ok_sites.len(), 2);
+        for pos in &type_sites[0..4] {
+            check_site("class_tmpl_member.cpp", compat, &stdout, pos, "complete part=ParamType[0]");
+        }
+        check_site(
+            "class_tmpl_member.cpp",
+            compat,
+            &stdout,
+            &type_sites[4],
+            "incomplete(uncovered(friend-template-decl))",
+        );
+        check_site(
+            "class_tmpl_member.cpp",
+            compat,
+            &stdout,
+            &ok_sites[0],
+            "incomplete(uncovered(unsubstituted-part))",
+        );
+        check_site(
+            "class_tmpl_member.cpp",
+            compat,
+            &stdout,
+            &ok_sites[1],
+            "incomplete(uncovered(friend-template-decl))",
+        );
+
+        // 4: namespace-scope friend variants
+        let stdout = run("namespace_friend.cpp");
+        let type_sites = member_positions(namespace_friend, "T::type", 3);
+        assert_eq!(type_sites.len(), 4);
+        check_site(
+            "namespace_friend.cpp",
+            compat,
+            &stdout,
+            &type_sites[0],
+            "incomplete(uncovered(friend-template-decl))",
+        );
+        check_site(
+            "namespace_friend.cpp",
+            compat,
+            &stdout,
+            &type_sites[1],
+            "complete part=ParamType[0]",
+        );
+        check_site(
+            "namespace_friend.cpp",
+            compat,
+            &stdout,
+            &type_sites[2],
+            "complete part=ReturnType[0]",
+        );
+        check_site(
+            "namespace_friend.cpp",
+            compat,
+            &stdout,
+            &type_sites[3],
+            "complete part=ParamType[1]",
+        );
+    }
+}

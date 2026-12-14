@@ -21069,8 +21069,9 @@ keys read, keys on records (on the declaration itself, never read by a key:
 `RegionPart::belongs_to` is false for the new parts, so no account changes):
 
 - the signature parts (`ReturnType`, `ParamType`, `Noexcept`, a late-parsed
-  `noexcept` included, `Explicit`) of a
-  function of a class template that is not a template, as a function
+  `noexcept` included, `Explicit`) of a templated function that is not a
+  template (a member of a class template, a block-scope function declaration,
+  or a non-template friend function in a dependent context), as a function
   template's (§18.14.11);
 - `FunctionDefault`, a written function default argument on its parameter,
   including one parsed after the enclosing class definition. A default
@@ -21249,14 +21250,15 @@ part (with no part: by its site owner) into one evidence class:
 4. *Lazy, untrusted.* Every other pair, and every no-part entry whose site
    owner is neither a class nor a non-static data member. Evidence as in 2,
    against the nearest enclosing instantiable pattern E: the class holding
-   a friend declaration; the function (or class/variable) holding a
-   block-scope declaration or a lambda; the function itself when it has no
-   definition in the unit. A row is required for every complete
-   instantiation (class) or instantiated definition (function) of E across
-   all instantiation kinds (implicit, explicit instantiation declaration,
-   explicit instantiation definition); for a declared-only function, for
-   every specialization of it. Any unclassifiable specialization state
-   fails closed as in 2.
+   a friend declaration (including a non-template friend definition's
+   signature parts); the function (or class/variable, including a generic
+   lambda's call operator template) holding a block-scope declaration or a
+   lambda; the function itself when it has no definition in the unit. A row
+   is required for every complete instantiation (class) or instantiated
+   definition (function) of E across all instantiation kinds (implicit,
+   explicit instantiation declaration, explicit instantiation definition);
+   for a declared-only function, for every specialization of it. Any
+   unclassifiable specialization state fails closed as in 2.
 
 Owners: F = function (template) at namespace or class scope, or member
 function, constructor, destructor or conversion function (template) of a
