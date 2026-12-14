@@ -4103,13 +4103,14 @@ Admission reports the first failed check in this order.
     template-id's primary. An ordinary friend must belong to the receiving
     namespace after the edit. A directly written unqualified friend that
     declares a function or function template in a namespace-scope primary
-    class template before the paste does not conflict if no specialization
-    in its family was implicitly instantiated, explicitly instantiated, or
-    explicitly specialized in the observed translation unit. Such a friend
-    is introduced at instantiation ([temp.friend]/1).
-    Keep the conflict when specialization evidence is indeterminate, and
-    continue to check written friends after the paste and friends in
-    out-of-line class definitions.
+    class template before the paste does not conflict if the observed
+    translation unit has no named specialization in its family. Keep the
+    conflict as soon as the family has a specialization record, including a
+    named but uninstantiated specialization. Such a friend is introduced at
+    instantiation ([temp.friend]/1). GCC can instantiate a specialization
+    that Kiln and Clang only name, for example as the type of a static data
+    member of another instantiated class. Continue to check written friends
+    after the paste and friends in out-of-line class definitions.
     An unqualified friend template-id can also conflict in a descendant
     namespace when it names the brought primary. A direct declaration of
     that primary visible in a closer namespace hides the forwarder.

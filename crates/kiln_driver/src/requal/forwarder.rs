@@ -12,7 +12,6 @@ use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{
     NamespaceLookupAt, NsRef, NsViewError, SplitRedeclarations, SyntheticUsing,
 };
-use kiln_ast::templates::SpecKind;
 use kiln_pp::{IncOutcome, RecordFlags};
 use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc};
@@ -578,7 +577,7 @@ impl Admission<'_, '_, '_> {
                     && ast.decls.lexical_ctx(written) == ast.decls.lexical_ctx(friend)
                 {
                     if binding.rule == FriendBindingRule::InnermostNamespace
-                        && self.uninstantiated_pattern_friend_before_paste(friend)
+                        && self.can_ignore_pre_paste_pattern_friend(friend)
                     {
                         conflicting.retain(|&d| d != decl && d != written);
                         continue;
@@ -594,7 +593,7 @@ impl Admission<'_, '_, '_> {
         Ok(())
     }
 
-    fn uninstantiated_pattern_friend_before_paste(&self, friend: DeclId) -> bool {
+    fn can_ignore_pre_paste_pattern_friend(&self, friend: DeclId) -> bool {
         let ast = self.session.ast;
         let Some(class) = ast.decls.lexical_ctx(friend) else { return false };
         let Some(template) = ast.described_template(class) else { return false };
@@ -615,18 +614,9 @@ impl Admission<'_, '_, '_> {
             return false;
         }
         // [temp.friend]/1: the pattern introduces its friend at instantiation.
-        // Keep the conflict if any member of the class family was instantiated
-        // or if its specialization record does not prove it was only named.
-        let template = ast.first(template);
-        ast.templates.specs_of(template).iter().all(|&spec| {
-            ast.spec_info(spec).is_some_and(|(_, info)| {
-                info.kind == SpecKind::Undeclared
-                    && info.from == template
-                    && !info.point_of_instantiation.is_valid()
-                    && !ast.decls.get(spec).has(DeclFlags::INVALID)
-                    && ast.definition(spec).is_none()
-            })
-        })
+        // GCC may complete a specialization that Kiln only names, for example
+        // when it is the type of an instantiated class's static data member.
+        ast.templates.specs_of(ast.first(template)).is_empty()
     }
 
     fn friend_keeps_closer_primary(

@@ -8,6 +8,7 @@ use kiln_ast::ns_lookup::{NamespaceLookupAt, NewNs, NsCounterfactual, NsRef, NsV
 use kiln_ast::written_refs::{RefRole, WrittenRefId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{RequalReason, RequalSession, respell_out_of_line_in_place};
+use kiln_pp::PpRecordScope;
 
 const MAIN: &str = "
 #include \"lookup.h\"
@@ -45,6 +46,16 @@ impl Sources {
         std_args: &[&str],
         check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
     ) {
+        self.check_with_record_scope(compat, std_args, PpRecordScope::Full, check);
+    }
+
+    fn check_with_record_scope(
+        &self,
+        compat: &str,
+        std_args: &[&str],
+        scope: PpRecordScope,
+        check: impl FnOnce(&FrontEnd<'_, '_>) + Send,
+    ) {
         let path = self.0.join("main.cpp");
         let mut args: Vec<String> = std_args.iter().map(|s| (*s).to_owned()).collect();
         args.push("-fsyntax-only".to_owned());
@@ -54,6 +65,7 @@ impl Sources {
         opts.written_refs = true;
         opts.decl_extents = true;
         opts.pp_record = true;
+        opts.pp_record_scope = scope;
         opts.token_table = true;
         opts.record_lookups = true;
         let report = run_front_end("kiln++", &args, opts, |fe| check(fe)).unwrap();
