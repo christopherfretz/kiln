@@ -2103,6 +2103,10 @@ impl Sema<'_, '_> {
             } else {
                 dscope.end_unrecorded();
             }
+            // Under clang 22, constraints fail before signature substitution
+            // reaches `link_template_extent(ft)` (WP-5095): still charge the
+            // caller when `ft`'s own declaration extent missed.
+            self.link_template_extent(ft);
             return Err(f);
         }
         if early {

@@ -16622,10 +16622,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration's end, the qualifiers still held are excused only when the class encloses every entity
   the declaration declares. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
   namespace-scope declaration that declared a templated entity, bound no bit and charged no observer
-  is an internal-check failure. Not a head read, and also a known limit: a
-  call that uses a member function's default function argument (a complete-class context, parsed after
-  the class's members, of a member function or member function template) does not read what that
-  default argument read, so its reader is not charged by a missed base choice it found.
+  is an internal-check failure. A member function's or function template's default function argument
+  opens a per-parameter extent (`Sema::begin_part_extent_reads`, WP-5095): a missed base choice,
+  alias, variable or specialization it reads sets the parameter's own bit in `extent_miss` (without
+  charging an enclosing function or class template), which every call using that default argument
+  reads (`Sema::probe_default_part_extent`, `Sema::default_arg_is_proved`), while calls supplying an
+  explicit argument and unrelated members stay complete.
 
   **Rule O, narrowed.** Only a use that caused an implicit instantiation fixes an answer. A class
   specialization instantiated before a partial specialization was declared keeps its certificate: a
@@ -16742,11 +16744,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   whose reads the declaration's type or value depends on. A reader is charged where it names the
   declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
-  non-dependent read made while parsing a template pattern at a point that is not itself a
-  namespace-scope declaration head. That is: a
-  function-template default argument or requires-clause; a template-head default argument; and a
-  function body under a written return type. A concept definition is held (concept bits, below,
-  WP-5125). The body of a call operator that is
+  non-dependent function body under a written return type (outside a `constexpr` body extent).
+  Template patterns are held through pattern bits (WP-5068, WP-5089, WP-5106, WP-5125, WP-5095):
+  class-template member declarations (each member declaration's own extent, including hidden friends
+  and member templates), function-template and member-function default arguments (per-parameter
+  extents, read at every default-argument use), requires-clauses (head and trailing, walking every
+  non-dependent operand under the enclosing declaration's extent), template-head default arguments
+  across class, alias, function and variable templates (including lambdas in them), and concept
+  definitions. The body of a call operator that is
   specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
   wherever the lambda is written) is not held by that declaration either, but it is no gap: every
   specialization reads its pattern's bit (pattern bits, below), and a constant evaluation that calls
@@ -16828,18 +16833,42 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-dependent operands the root walk proves, leaves the bit clear, and its readers keep their
   certificates. Conservative: an operand that no satisfaction check evaluates (the second operand of a
   conjunction whose first is false) still sets the bit.
+  **Template-pattern bits** (WP-5095). The same mechanism extends to the remaining template-pattern
+  clauses using the existing carried sets (`extent_miss`, `exc_spec_miss`, `body_miss`,
+  `member_extent_miss`; no PCH or module image format change):
+  - *Requires-clauses*: at the end of any head or trailing `requires`-clause (`Sema::act_on_requires_clause`),
+    the closed constraint-operand walk (`Sema::hold_constraint_expr`, generalized from WP-5125's
+    concept walk to every open non-body declaration extent) accounts every non-dependent operand under
+    the enclosing declaration's extent (a namespace-scope declaration, a class or class-template
+    member declaration, or a generic lambda's head). Dependent operands and clean non-dependent
+    operands charge nothing; a miss sets the declaring template's or member's bit in `extent_miss`,
+    so readers and satisfaction keys charge in every order.
+  - *Default function arguments, default member initializers, enumerators, and exception
+    specifications*: parsing each written part opens a nested extent beside its `PartRead` read scope
+    (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice
+    reads and pending rule K edges so misses and pending late waits land on the parameter, field or
+    enumerator in `extent_miss` (or the function in `exc_spec_miss`). For a templated function's
+    default argument, the extent is unobserved by the enclosing function or class template so calls
+    passing an explicit argument and unrelated class-template members are not over-charged; every use
+    of a default argument or default member initializer (`Sema::note_default_use`,
+    `Sema::enable_if_default_arg`, and the constant-evaluation / trait proofs) probes the parameter's
+    or field's bit (including matching pattern parameters across redeclarations).
+  - *Hidden friends and member templates*: a missed hidden friend of a non-template class (which ADL
+    may find without reading the class's bit when the class has no bases) and a missed instantiated
+    member function, variable or class template enter `extent_miss` (carried through PCH snapshots and
+    `member_extent_miss` in module images), and template-head and template-extent readers
+    (`Sema::note_template_head_bit`, `Sema::link_template_extent`,
+    `Sema::charge_key_for_template_extent`) walk `instantiated_from` across all four template kinds.
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
   enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
   exists. (An explicit or partial specialization declared by a missed argument sets its primary
-  template's head bit, below, WP-5106.) Planned: pattern bits for the
-  remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  template's head bit, below, WP-5106.) An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
-  non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
-  template-head default argument), which no bit records, or in a concept definition, whose bit is the
-  concept's, not the class's. A type trait the walk
+  non-template classes with no miss: such a class's facts can be formed through a read whose bit is
+  kept on its own declaration (such as a concept definition or requires-clause), not the class's. A type trait the walk
   counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
   `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
   or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic
