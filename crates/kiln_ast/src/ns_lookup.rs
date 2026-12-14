@@ -3825,11 +3825,12 @@ impl<'a, 'c> View<'a, 'c> {
     /// declaration order) the view removes, or the first opening of a
     /// namespace it adds to; every declaration before it reads the same
     /// in any program the view stands for. `0` when the view creates or
-    /// re-homes a namespace. Built once per query.
+    /// re-homes a namespace or installs a positional forwarder. Built
+    /// once per query.
     pub(crate) fn edit_front(&self) -> u32 {
         let ast = self.ast;
         *self.front.get_or_init(|| {
-            if self.layout {
+            if self.layout || self.has_synthetic_usings() {
                 return 0;
             }
             let mut front = u32::MAX;

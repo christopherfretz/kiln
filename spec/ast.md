@@ -3701,9 +3701,13 @@ receive no contribution.
 A lookup at a site sees a statement once its insertion has been passed in
 translation-unit order. A token starting at the insertion offset sees the
 statement, except that a site in the segment ending at an offset cannot see
-a statement in the segment starting there. `lookup_at_end` sees all installed
-statements. Declaration-ordered lookups meeting a contributing statement
-give `Forwarder(index)`.
+a statement in the segment starting there. The enclosing declaration
+determines the site's side for inserted directives and forwarders, including
+views without any forwarders. `lookup_at_end` sees all installed statements.
+Declaration-ordered lookups meeting a contributing statement give
+`Forwarder(index)`. The non-positional `lookup_in_namespace` also
+gives `Forwarder(index)` when an installed statement brings the searched
+name, regardless of its receiving namespace.
 
 For hiding, a forwarded function uses the namespace that received the
 statement. A direct route and a forwarded route to the same entity give
@@ -3715,9 +3719,12 @@ fields. The entry lists from `adl_lookup` and `direct_namespace_lookup`
 report the declarations alone.
 
 The overlay belongs to the exact view. Installing it invalidates the
-view's lookup memos and adds no declarations, written references or AST
-lookup entries. The caller certifies the placement and the C++ validity of
-the inserted statements.
+view's lookup memos and the exact edit front. Its insertion positions
+participate in the exact edit front. A view with forwarders uses exact
+source order for the unchanged-prefix proof because a forwarder has no
+declaration order in the AST. The overlay adds no declarations, written
+references or AST lookup entries. The caller certifies the placement and
+the C++ validity of the inserted statements.
 
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 

@@ -499,6 +499,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 Installed::build(&self, statement).ok_or(NsViewError::InvalidSynthetic(index))?;
             let mut exact = self.view.exact.take().expect("exact positions");
             exact.synthetic.get_or_insert_with(Box::default).push(installed);
+            exact.front.take();
             exact.verified_written.get_mut().clear();
             exact.verifying_written.get_mut().clear();
             self.view = View::init(self.view.ast, self.view.cf, Some(exact))?;
@@ -2683,8 +2684,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     written: at,
                     moved: None,
                     member_owner: None,
-                    before_boundary: view.synthetic_overlay().is_some()
-                        && split.site_ends_segment(view.ast, exact.sm, enclosing, at),
+                    before_boundary: split.site_ends_segment(view.ast, exact.sm, enclosing, at),
                 },
             ));
         }
@@ -3472,6 +3472,10 @@ impl View<'_, '_> {
         self.exact.as_ref()?.synthetic.as_deref()
     }
 
+    pub(super) fn has_synthetic_usings(&self) -> bool {
+        self.synthetic_overlay().is_some()
+    }
+
     pub(super) fn has_synthetic_named(&self, name: DeclName) -> bool {
         self.synthetic_overlay().is_some_and(|overlay| overlay.first_named(name).is_some())
     }
@@ -3669,6 +3673,11 @@ impl View<'_, '_> {
                 let text = self.using_of(removed).unwrap_or(removed);
                 let extent = self.ast.decl_extent(text)?;
                 record(extent.full.lo)?;
+            }
+            if let Some(overlay) = self.synthetic_overlay() {
+                for at in overlay.positions() {
+                    record(at)?;
+                }
             }
             earliest
         })
