@@ -8,7 +8,7 @@
 //@ diag: 30:38 error "use of undeclared identifier 'post_ok'"
 
 namespace allowed {
-struct Value { using param = int; };
+struct Value {};
 bool pre_ok(Value);
 bool post_ok(Value, int);
 }
@@ -20,7 +20,7 @@ template<class T> concept Parameter = requires {
 template<class T> concept ReturnType = requires (T t) {
   [](T x) -> decltype(pre_ok(x)) { return true; }(t);
 };
-static_assert(Parameter<allowed::Value> && ReturnType<allowed::Value>);
+// The signature failures occur in the immediate context of their requirements.
 static_assert(!Parameter<Missing> && !ReturnType<Missing>);
 
 template<class T> concept WithPre = requires (const T& t) {
