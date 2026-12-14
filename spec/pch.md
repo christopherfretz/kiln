@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 336)
+u32 FORMAT_VERSION                      little-endian (now 337)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -546,6 +546,9 @@ Version 336 (WP-5232) adds function-template deduction-input provenance
 `subst_deduction_input_operands`) to `WrittenRefsSection`, validated on
 restore for liveness, bounds, completeness invariants, and AST handle ranges
 (spec/ast.md §18.14.12).
+
+Version 337 (WP-5268) adds the transient `Diag::using_decl_id` field
+to the schema descriptor. The snapshot encoder skips the field.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

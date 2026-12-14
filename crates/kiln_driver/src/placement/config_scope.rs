@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kiln_ast::ns_placement::{PlacementIndex, PlacementScope};
+use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{
     Interner, LexMode, LexOptions, LexSeverity, Lexer, Punct, TokFlags, TokKind, Token,
@@ -3321,7 +3321,11 @@ impl SkippedHeaderCache {
                         if matches!(interner.as_str(sym), "push_macro" | "pop_macro") {
                             table.mark_all_unstable(witness);
                         }
-                        events.push(ScanEvent::Ident { span: tok.span, sym });
+                        let span = Span::new(
+                            after_leading_splices(&self.scratch_sm, tok.span.lo, opts),
+                            tok.span.hi,
+                        );
+                        events.push(ScanEvent::Ident { span, sym });
                     }
                     TokKind::Punct(punct) => {
                         events.push(ScanEvent::Punct { punct, hi: tok.span.hi });
@@ -5859,7 +5863,9 @@ pub(crate) fn check_config_scope_with_exemptions(
                 split_macro_pair_is_matched(sm, index, cs, opener_base, loc, opener, closer)
             })
         })
-        .map(|&(loc, _, _)| loc)
+        .map(|&(loc, _, _)| {
+            ast.placement_lex_options.map_or(loc, |opts| after_leading_splices(sm, loc, opts))
+        })
         .collect();
 
     // When certifying relative to `outer`, floor R1–R3 at the start of R4's
@@ -7596,7 +7602,8 @@ fn lex_user_instance(
                     let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
                     table.mark_all_unstable(ng);
                 }
-                events.push(ScanEvent::Ident { span: tok.span, sym });
+                let span = Span::new(after_leading_splices(sm, tok.span.lo, opts), tok.span.hi);
+                events.push(ScanEvent::Ident { span, sym });
             }
             TokKind::Punct(punct) => {
                 events.push(ScanEvent::Punct { punct, hi: tok.span.hi });
@@ -12712,7 +12719,7 @@ fn add_unclosed_live_expansion_hazards(
         let ExpansionKind::Macro { name } = entry.info.kind else {
             continue;
         };
-        let exp_lo = sm.expansion_loc(entry.info.base);
+        let exp_lo = after_leading_splices(sm, sm.expansion_loc(entry.info.base), opts);
         let Some((inst_base, _)) = sm.entry_bounds(exp_lo) else { continue };
         if tu_system_instances.contains(&inst_base) {
             continue;
@@ -12755,7 +12762,7 @@ fn add_unclosed_live_expansion_hazards(
     }
 
     for raw in sm.empty_macro_invocations() {
-        let exp_lo = sm.expansion_loc(raw.lo);
+        let exp_lo = after_leading_splices(sm, sm.expansion_loc(raw.lo), opts);
         let Some((inst_base, _)) = sm.entry_bounds(exp_lo) else { continue };
         if tu_system_instances.contains(&inst_base) {
             continue;

@@ -3081,7 +3081,9 @@ The position must satisfy each step in order.
    invocation. Its start and end are available boundary positions.
 4. The position belongs to the innermost namespace opening whose body
    contains it, including the positions just after its opening brace
-   and just before its closing brace. A nested namespace definition
+   and just before its closing brace (at the closing brace's first
+   non-splice byte when preceded by leading Phase-2 line splices,
+   WP-5270). A nested namespace definition
    selects its innermost component. A top-level include recursively
    shares the translation-unit opening. An opening whose braces span
    instances, or text entered from inside a namespace or declaration,
@@ -3093,7 +3095,17 @@ The position must satisfy each step in order.
 5. A position strictly inside the full extent of a lexical member of
    that opening gives `NotMemberBoundary`. Macro-made declarations
    use the invocation range, and the namespace's own header belongs
-   to its parent opening.
+   to its parent opening. Leading Phase-2 line splices (`\<NL>`,
+   `\<CR><NL>`, or `??/<NL>` with trigraphs, with optional horizontal
+   whitespace before the line terminator) directly preceding a
+   non-directive token—a member's first token, macro invocation, or
+   closing brace—belong to the preceding gap rather than the token
+   itself, so both the byte before the leading splice and the first
+   physical byte of the token after the splice are admissible boundary
+   positions, while a line splice inside a token or declaration remains
+   `NotMemberBoundary` and a preprocessing directive keeps its raw
+   `PpRecord` start location (so a spliced directive's `#` stays
+   `InsideDirective`, preserving conditional liveness; WP-5270).
 6. Lex the gap from the preceding member's end to the next member's
    start, or to the opening's boundaries. A position in a comment, at a
    line comment's newline, or at EOF immediately after a line comment
@@ -3117,7 +3129,9 @@ The position must satisfy each step in order.
    is admissible) are admissible boundary positions. The gap may contain
    whitespace, comments, directives, empty declarations, skipped text and
    macro invocations that expand to nothing. Unaccounted live tokens,
-   unknown text or invalid text boundaries give `UnknownText`. A gap that
+   unknown text, or invalid text boundaries (including an offset strictly
+   inside a Phase-2 line splice in the gap, outside any comment or
+   directive; WP-5270) give `UnknownText`. A gap that
    contains a module declaration without a recorded member extent also
    gives `UnknownText`. A missing or unusable preprocessing record,
    including a truncated record or an exhausted location space, gives
@@ -20270,9 +20284,13 @@ performs lookup or instantiates a declaration.
 - `Definition` reports each definition-time candidate's evidence and
   the kinds of lookup still open at instantiation. This includes
   ordinary definition-time candidates for dependent operators
-  (§18.13.6). A candidate with unavailable evidence has an explicit
-  error of its own. An open lookup can report no definition-time
-  candidates. An empty closed set does not give a binding.
+  (§18.13.6). If a namespace lookup stored multiple routes to one
+  candidate, the query reports that candidate once for each raw origin,
+  including distinct using-shadows. The query uses the routes captured at
+  the definition, so a using-declaration added later cannot supply an
+  origin. A candidate with unavailable evidence has an explicit error
+  of its own. An open lookup can report no definition-time candidates.
+  An empty closed set does not give a binding.
 - `Unknown` means there is no usable binding, the origin is missing
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
@@ -20305,10 +20323,18 @@ give `Unknown(MissingOrigin)` for that using-declaration (WP-5227).
 When ADL also finds the selected entity, `Selected` and `Several` give
 the ADL routes separately, in the same chain order. For example, a
 recorded ordinary shadow and an independent direct ADL binding yield a
-nonempty ordinary chain and an empty chain on the ADL binding. Incomplete
-ADL route evidence is `Unknown` in that field. A known selected chain describes the recorded
-binding, so it does not assert that the source would fail lookup
-without that using-declaration.
+nonempty ordinary chain and an empty chain on the ADL binding. A
+definition-time call can be open to ADL while a particular specialization
+has no ADL route to the winner, such as a call with only integer arguments.
+Incomplete ADL route evidence is `Unknown` in that field. A known selected
+chain describes the recorded binding, so it does not assert that the source
+would fail lookup without that using-declaration.
+
+The tests in `using_declaration_routes/dependent.rs` cover ordinary and
+qualified dependent calls, overloads introduced by several declarations,
+and operators that also have a direct ADL route. A candidate note from
+call overload resolution includes the introducing declaration's ID when
+lookup found a shadow (spec/diag.md §10.1).
 
 The queries use the lookup and shadow IDs carried in native PCH and
 declaration images. Native snapshots require the qualified route origins

@@ -6,7 +6,9 @@ mod config_scope;
 use std::collections::{BTreeMap, BTreeSet};
 
 use kiln_ast::decl::DeclKind;
-use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, PlacementSources};
+use kiln_ast::ns_placement::{
+    PlacementIndex, PlacementScope, PlacementSources, after_leading_splices,
+};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{LexMode, Lexer, Punct, TokFlags, TokKind};
 use kiln_pp::{CondIx, CondOutcome, IncContext, IncKind, IncOutcome, PpRecord, RecordFlags};
@@ -1312,12 +1314,13 @@ fn check_gap(
             }
             continue;
         }
-        while empty_macros.peek().is_some_and(|span| span.lo <= token.span.lo) {
-            if let Some(span) = empty_macros.next().filter(|s| s.lo == token.span.lo) {
+        let tok_lo = after_leading_splices(sm, token.span.lo, opts);
+        while empty_macros.peek().is_some_and(|span| span.lo <= tok_lo) {
+            if let Some(span) = empty_macros.next().filter(|s| s.lo == tok_lo) {
                 empty_until = span.hi;
             }
         }
-        if token.span.lo < empty_until {
+        if tok_lo < empty_until {
             continue;
         }
         if token.kind == TokKind::Punct(Punct::Hash)
@@ -1327,9 +1330,8 @@ fn check_gap(
             directive_name = true;
             directive = Some(token.span.lo);
         } else if !unknown
-            && !(token.kind == TokKind::Punct(Punct::Semi)
-                && (at <= token.span.lo || at >= token.span.hi))
-            && is_live(sm, pp, base, token.span.lo)
+            && !(token.kind == TokKind::Punct(Punct::Semi) && (at <= tok_lo || at >= token.span.hi))
+            && is_live(sm, pp, base, tok_lo)
         {
             unknown = true;
         }
@@ -1337,7 +1339,44 @@ fn check_gap(
     let invalid_tokens = lexer.take_diagnostics().into_iter().any(|diag| {
         diag.kind.severity() == kiln_lex::LexSeverity::Error && is_live(sm, pp, base, diag.span.lo)
     });
-    if unknown || invalid_tokens { Err(R::UnknownText) } else { Ok(()) }
+    let at_off = sm.offset_of(at).map_or(lo, |(_, o)| o) as usize;
+    if unknown || invalid_tokens || is_inside_line_splice(text, lo as usize, at_off, opts.trigraphs)
+    {
+        Err(R::UnknownText)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether `offset` lies strictly inside a Phase-2 line splice (`\`, or `??/`
+/// with `trigraphs`, followed by optional horizontal whitespace and a line
+/// terminator) starting at or after `lo`.
+fn is_inside_line_splice(text: &str, lo: usize, offset: usize, trigraphs: bool) -> bool {
+    if offset <= lo {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let check_from = |start: usize| {
+        start >= lo
+            && kiln_lex::line_splice_end(text, start, trigraphs)
+                .is_some_and(|end| start < offset && offset < end)
+    };
+    if trigraphs
+        && ((offset >= 1 && check_from(offset - 1)) || (offset >= 2 && check_from(offset - 2)))
+    {
+        return true;
+    }
+    let mut p = offset;
+    if p > lo
+        && let (Some(&prev), Some(&cur)) = (bytes.get(p - 1), bytes.get(p))
+        && ((prev == b'\r' && cur == b'\n') || (prev == b'\n' && cur == b'\r'))
+    {
+        p -= 1;
+    }
+    while p > lo && bytes.get(p - 1).is_some_and(|&b| matches!(b, b' ' | b'\t' | 0x0B | 0x0C)) {
+        p -= 1;
+    }
+    (p >= 1 && check_from(p - 1)) || (trigraphs && p >= 3 && check_from(p - 3))
 }
 
 /// Whether inserting a leading `\n` at `offset` would form a Phase-2 line

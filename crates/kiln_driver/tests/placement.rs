@@ -10169,6 +10169,1374 @@ namespace other {
     }
 }
 
+/// Asserts that `offset` is admitted at the end of a namespace opening by
+/// `placement_admissible`, `placement_admissible_in(..., u.ast.tu)`, and
+/// `placement_admissible_in(..., outer)` for every `outer` in `outers`,
+/// returning `opening`, `prev_name` (and optional `DeclKind`), and `next: None`.
+fn assert_opening_end_admitted(
+    u: &Unit<'_>,
+    offset: usize,
+    opening: DeclId,
+    outers: &[DeclId],
+    prev_name: Option<&str>,
+    prev_kind: Option<DeclKind>,
+    ctx: &str,
+) {
+    let p = u.at(offset).unwrap_or_else(|e| panic!("{ctx} @{offset}: expected Ok, got {e:?}"));
+    assert_eq!(p.opening, opening, "{ctx} @{offset}: opening");
+    assert_eq!(u.name(p.prev), prev_name, "{ctx} @{offset}: prev");
+    if let Some(kind) = prev_kind {
+        let prev = p.prev.unwrap_or_else(|| panic!("{ctx} @{offset}: expected prev decl"));
+        assert_eq!(u.ast.decls.get(prev).kind(), kind, "{ctx} @{offset}: prev kind");
+    }
+    assert_eq!(p.next, None, "{ctx} @{offset}: next");
+    assert_eq!(u.at_in(offset, u.ast.tu), Ok(p), "{ctx} @{offset}: outer=tu");
+    for &outer in outers {
+        assert_eq!(u.at_in(offset, outer), Ok(p), "{ctx} @{offset}: outer={outer:?}");
+    }
+}
+
+/// Inserts a marker declaration at `offset` (under the newline-on-each-side
+/// paste contract), verifies it compiles cleanly with Clang and kiln, and
+/// checks that the pasted declaration's lexical parent is `expected_opening`
+/// (`None` expects the translation unit).
+fn assert_paste_lands_in_opening(
+    dir: &std::path::Path,
+    clangs: &[&str],
+    compat: &str,
+    src: &str,
+    offset: usize,
+    expected_opening: Option<&str>,
+    ctx: &str,
+) {
+    let mut edited = src.to_owned();
+    edited.insert_str(offset, "\nint wp5270_paste_marker;\n");
+    for &cc in clangs {
+        compile_with_clang(cc, dir, &edited, &[]);
+    }
+    with_front_end(dir, compat, &[], &edited, PpRecordScope::Structure, |u| {
+        let marker = u.decl("wp5270_paste_marker");
+        let parent = u.ast.decls.lexical_ctx(marker);
+        if let Some(expected_name) = expected_opening {
+            assert_eq!(
+                u.name(parent),
+                Some(expected_name),
+                "{ctx} @{offset}: pasted marker landed in wrong opening\n{edited}"
+            );
+        } else {
+            assert_eq!(
+                parent,
+                Some(u.ast.tu),
+                "{ctx} @{offset}: pasted marker expected TU parent\n{edited}"
+            );
+        }
+    });
+}
+
+/// WP-5270: `placement_admissible` and `placement_admissible_in` admit every
+/// valid offset after a namespace opening's last member up to and including
+/// the byte of its closing `}` (plain function declaration and definition,
+/// class/struct, function/class templates, and empty openings), at compat 19
+/// and 22 in both `Structure` and `Full` record scopes.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5270_end_of_opening_members_and_empty() {
+    let dir = scratch::scratch("wp5270-end-members");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let fn_decl = "namespace ns {\n  void f();  \n  }\n";
+    let fn_decl_tight = "namespace ns { void f();}\n";
+    let fn_def = "namespace ns {\n  void f() {}\n  }\n";
+    let fn_def_tight = "namespace ns { void f() {}}\n";
+    let struct_mem = "namespace ns {\n  struct S { int x; };\n  }\n";
+    let class_tight = "namespace ns { class C { int y; };}\n";
+    let fn_tmpl_decl = "namespace ns {\n  template<class T> void tf(T);\n  }\n";
+    let fn_tmpl_def = "namespace ns {\n  template<class T> void tf(T) {}\n  }\n";
+    let cls_tmpl = "namespace ns {\n  template<class T> struct TS { T x; };\n  }\n";
+    let empty_sp = "namespace ns { }\n";
+    let empty_nl = "namespace ns {\n}\n";
+    let empty_tight = "namespace ns {}\n";
+
+    let all_srcs = [
+        fn_decl,
+        fn_decl_tight,
+        fn_def,
+        fn_def_tight,
+        struct_mem,
+        class_tight,
+        fn_tmpl_decl,
+        fn_tmpl_def,
+        cls_tmpl,
+        empty_sp,
+        empty_nl,
+        empty_tight,
+    ];
+    for src in all_srcs {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            // 1a. Plain function declaration (multi-line & tight).
+            with_front_end(dir.as_ref(), compat, &[], fn_decl, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = fn_decl.rfind('}').unwrap();
+                let ctx = format!("fn_decl {compat} {scope:?}");
+                assert_eq!(u.at(before(fn_decl, "f();")), Err(R::NotMemberBoundary), "{ctx}");
+                assert_eq!(
+                    u.at_in(before(fn_decl, "f();"), ns),
+                    Err(R::NotMemberBoundary),
+                    "{ctx}"
+                );
+                for off in [
+                    after(fn_decl, "void f();"),
+                    after(fn_decl, "void f(); "),
+                    after(fn_decl, "void f();  \n"),
+                    rbrace,
+                ] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                let past = u.at(rbrace + 1).unwrap();
+                assert_eq!(past.opening, u.ast.tu, "{ctx} past rbrace");
+                assert_eq!(past.prev, Some(ns), "{ctx} past rbrace");
+                assert_eq!(u.at_in(rbrace + 1, ns), Err(R::OuterNotEnclosing), "{ctx} past rbrace");
+            });
+            with_front_end(dir.as_ref(), compat, &[], fn_decl_tight, scope, |u| {
+                let ns = u.ns("ns");
+                let off = after(fn_decl_tight, "void f();");
+                assert_eq!(off, fn_decl_tight.rfind('}').unwrap());
+                assert_opening_end_admitted(
+                    &u,
+                    off,
+                    ns,
+                    &[ns],
+                    Some("f"),
+                    Some(DeclKind::Function),
+                    &format!("fn_decl_tight {compat} {scope:?}"),
+                );
+            });
+
+            // 1b. Plain function definition (multi-line & tight `}}`).
+            with_front_end(dir.as_ref(), compat, &[], fn_def, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = fn_def.rfind('}').unwrap();
+                let ctx = format!("fn_def {compat} {scope:?}");
+                assert_eq!(u.at(before(fn_def, "}\n  }")), Err(R::NotMemberBoundary), "{ctx}");
+                for off in [after(fn_def, "void f() {}"), after(fn_def, "void f() {}\n "), rbrace] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                assert_eq!(u.at_in(rbrace + 1, ns), Err(R::OuterNotEnclosing), "{ctx}");
+            });
+            with_front_end(dir.as_ref(), compat, &[], fn_def_tight, scope, |u| {
+                let ns = u.ns("ns");
+                let off = after(fn_def_tight, "void f() {}");
+                assert_eq!(off, fn_def_tight.rfind('}').unwrap());
+                assert_opening_end_admitted(
+                    &u,
+                    off,
+                    ns,
+                    &[ns],
+                    Some("f"),
+                    Some(DeclKind::Function),
+                    &format!("fn_def_tight {compat} {scope:?}"),
+                );
+            });
+
+            // 2. Class / struct last member.
+            with_front_end(dir.as_ref(), compat, &[], struct_mem, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = struct_mem.rfind('}').unwrap();
+                let ctx = format!("struct_mem {compat} {scope:?}");
+                assert_eq!(
+                    u.at(before(struct_mem, ";\n")),
+                    Err(R::NotMemberBoundary),
+                    "{ctx} before semi"
+                );
+                for off in [
+                    after(struct_mem, "struct S { int x; };"),
+                    after(struct_mem, "struct S { int x; };\n "),
+                    rbrace,
+                ] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("S"),
+                        Some(DeclKind::CXXRecord),
+                        &ctx,
+                    );
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], class_tight, scope, |u| {
+                let ns = u.ns("ns");
+                let off = after(class_tight, "class C { int y; };");
+                assert_eq!(off, class_tight.rfind('}').unwrap());
+                assert_opening_end_admitted(
+                    &u,
+                    off,
+                    ns,
+                    &[ns],
+                    Some("C"),
+                    Some(DeclKind::CXXRecord),
+                    &format!("class_tight {compat} {scope:?}"),
+                );
+            });
+
+            // 3. Template last members (function decl, function def, class template).
+            with_front_end(dir.as_ref(), compat, &[], fn_tmpl_decl, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = fn_tmpl_decl.rfind('}').unwrap();
+                let ctx = format!("fn_tmpl_decl {compat} {scope:?}");
+                for off in [
+                    after(fn_tmpl_decl, "void tf(T);"),
+                    after(fn_tmpl_decl, "void tf(T);\n "),
+                    rbrace,
+                ] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("tf"),
+                        Some(DeclKind::FunctionTemplate),
+                        &ctx,
+                    );
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], fn_tmpl_def, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = fn_tmpl_def.rfind('}').unwrap();
+                let ctx = format!("fn_tmpl_def {compat} {scope:?}");
+                assert_eq!(u.at(before(fn_tmpl_def, "}\n  }")), Err(R::NotMemberBoundary), "{ctx}");
+                for off in [
+                    after(fn_tmpl_def, "void tf(T) {}"),
+                    after(fn_tmpl_def, "void tf(T) {}\n "),
+                    rbrace,
+                ] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("tf"),
+                        Some(DeclKind::FunctionTemplate),
+                        &ctx,
+                    );
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], cls_tmpl, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = cls_tmpl.rfind('}').unwrap();
+                let ctx = format!("cls_tmpl {compat} {scope:?}");
+                assert_eq!(u.at(before(cls_tmpl, ";\n")), Err(R::NotMemberBoundary), "{ctx}");
+                for off in [
+                    after(cls_tmpl, "struct TS { T x; };"),
+                    after(cls_tmpl, "struct TS { T x; };\n "),
+                    rbrace,
+                ] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("TS"),
+                        Some(DeclKind::ClassTemplate),
+                        &ctx,
+                    );
+                }
+            });
+
+            // 8. Empty namespace openings (space, newline, tight `{}`).
+            for (label, src) in
+                [("empty_sp", empty_sp), ("empty_nl", empty_nl), ("empty_tight", empty_tight)]
+            {
+                with_front_end(dir.as_ref(), compat, &[], src, scope, |u| {
+                    let ns = u.ns("ns");
+                    let lbrace = before(src, "{");
+                    let rbrace = src.rfind('}').unwrap();
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    assert_eq!(u.at(lbrace), Err(R::NotMemberBoundary), "{ctx} at lbrace");
+                    assert_eq!(
+                        u.at_in(lbrace, ns),
+                        Err(R::NotMemberBoundary),
+                        "{ctx} at lbrace outer=ns"
+                    );
+                    assert_opening_end_admitted(&u, lbrace + 1, ns, &[ns], None, None, &ctx);
+                    assert_opening_end_admitted(&u, rbrace, ns, &[ns], None, None, &ctx);
+                    let past = u.at(rbrace + 1).unwrap();
+                    assert_eq!(past.opening, u.ast.tu, "{ctx} past rbrace");
+                    assert_eq!(past.prev, Some(ns), "{ctx} past rbrace");
+                    assert_eq!(u.at_in(rbrace + 1, ns), Err(R::OuterNotEnclosing), "{ctx}");
+                });
+            }
+        }
+
+        // Paste round-trip check at exact closing `}` for representative forms.
+        for (label, src) in [
+            ("fn_decl", fn_decl),
+            ("fn_def_tight", fn_def_tight),
+            ("struct_mem", struct_mem),
+            ("cls_tmpl", cls_tmpl),
+            ("empty_tight", empty_tight),
+        ] {
+            let rbrace = src.rfind('}').unwrap();
+            assert_paste_lands_in_opening(
+                dir.as_ref(),
+                &clangs,
+                compat,
+                src,
+                rbrace,
+                Some("ns"),
+                &format!("paste {label} {compat}"),
+            );
+        }
+    }
+}
+
+/// WP-5270: `placement_admissible` and `placement_admissible_in` at the end of
+/// a namespace opening ending in a block/line comment (LF & CRLF) or a macro
+/// (declaration with macro-supplied `;`, declaration with file-spelled `;`,
+/// empty object/function-like macro, and unstable trailing macro control).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5270_end_of_opening_comments_and_macros() {
+    let dir = scratch::scratch("wp5270-end-comments-macros");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let block_comment = "namespace ns { void f(); /* comment */ }\n";
+    let block_tight = "namespace ns { void f(); /* comment */}\n";
+    let line_comment = "namespace ns {\n  void f(); // comment\n  }\n";
+    let line_tight = "namespace ns {\n  void f(); // comment\n}\n";
+    let line_crlf = "namespace ns {\r\n  void f(); // comment\r\n}\r\n";
+
+    let macro_decl = "#define DECL int y();\nnamespace ns {\n  DECL\n  }\n";
+    let macro_decl_tight = "#define DECL int y();\nnamespace ns { DECL}\n";
+    let macro_func_decl = "#define FDECL(n) int n();\nnamespace ns { FDECL(y) }\n";
+    let macro_no_semi = "#define DECL_NO_SEMI int y()\nnamespace ns { DECL_NO_SEMI; }\n";
+    let macro_empty = "#define EMPTY\nnamespace ns { int x; EMPTY }\n";
+    let macro_empty_tight = "#define EMPTY\nnamespace ns { int x; EMPTY}\n";
+    let macro_empty_fn = "#define EMPTY_FN(a)\nnamespace ns { int x; EMPTY_FN(1) }\n";
+    let macro_unstable_decl = "\
+#ifdef ALT
+#define DECL int y();
+#else
+#define DECL int z();
+#endif
+namespace ns { DECL }
+";
+    let macro_unstable_empty = "\
+#ifdef ALT
+#define EMPTY
+#endif
+namespace ns { int x; EMPTY }
+";
+
+    for src in [
+        block_comment,
+        block_tight,
+        line_comment,
+        line_tight,
+        line_crlf,
+        macro_decl,
+        macro_decl_tight,
+        macro_func_decl,
+        macro_no_semi,
+        macro_empty,
+        macro_empty_tight,
+        macro_empty_fn,
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+    }
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), macro_unstable_decl, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), macro_unstable_decl, &["-DALT"]);
+        compile_with_clang(cc, dir.as_ref(), macro_unstable_empty, &["-DALT"]);
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            // 4a. Block comment before `}`.
+            with_front_end(dir.as_ref(), compat, &[], block_comment, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = block_comment.rfind('}').unwrap();
+                let ctx = format!("block_comment {compat} {scope:?}");
+                for off in [
+                    after(block_comment, "void f();"),
+                    before(block_comment, "/* comment */"),
+                    after(block_comment, "/* comment */"),
+                    rbrace,
+                ] {
+                    assert_opening_end_admitted(&u, off, ns, &[ns], Some("f"), None, &ctx);
+                }
+                let inside = before(block_comment, "comment");
+                assert_eq!(u.at(inside), Err(R::InsideComment), "{ctx}");
+                assert_eq!(u.at_in(inside, ns), Err(R::InsideComment), "{ctx}");
+            });
+            with_front_end(dir.as_ref(), compat, &[], block_tight, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = block_tight.rfind('}').unwrap();
+                assert_eq!(rbrace, after(block_tight, "/* comment */"));
+                assert_opening_end_admitted(
+                    &u,
+                    rbrace,
+                    ns,
+                    &[ns],
+                    Some("f"),
+                    None,
+                    &format!("block_tight {compat} {scope:?}"),
+                );
+            });
+
+            // 4b. Line comment before `}` (indented LF, tight LF, and CRLF).
+            with_front_end(dir.as_ref(), compat, &[], line_comment, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = line_comment.rfind('}').unwrap();
+                let ctx = format!("line_comment {compat} {scope:?}");
+                for off in [
+                    after(line_comment, "void f();"),
+                    before(line_comment, "// comment"),
+                    after(line_comment, "// comment\n"),
+                    rbrace,
+                ] {
+                    assert_opening_end_admitted(&u, off, ns, &[ns], Some("f"), None, &ctx);
+                }
+                for bad in [before(line_comment, "comment"), after(line_comment, "// comment")] {
+                    assert_eq!(u.at(bad), Err(R::InsideComment), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::InsideComment), "{ctx} @{bad}");
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], line_tight, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = line_tight.rfind('}').unwrap();
+                let ctx = format!("line_tight {compat} {scope:?}");
+                assert_eq!(u.at(after(line_tight, "// comment")), Err(R::InsideComment), "{ctx}");
+                assert_eq!(rbrace, after(line_tight, "// comment\n"));
+                assert_opening_end_admitted(&u, rbrace, ns, &[ns], Some("f"), None, &ctx);
+            });
+            with_front_end(dir.as_ref(), compat, &[], line_crlf, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = line_crlf.rfind('}').unwrap();
+                let ctx = format!("line_crlf {compat} {scope:?}");
+                assert_eq!(u.at(after(line_crlf, "// comment")), Err(R::InsideComment), "{ctx}");
+                assert_eq!(u.at(after(line_crlf, "// comment\r")), Err(R::InsideComment), "{ctx}");
+                assert_eq!(rbrace, after(line_crlf, "// comment\r\n"));
+                assert_opening_end_admitted(&u, rbrace, ns, &[ns], Some("f"), None, &ctx);
+            });
+
+            // 5a. Macro-expanded last declaration supplying `;`.
+            with_front_end(dir.as_ref(), compat, &[], macro_decl, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = macro_decl.rfind("DECL").unwrap();
+                let rbrace = macro_decl.rfind('}').unwrap();
+                let ctx = format!("macro_decl {compat} {scope:?}");
+                assert_eq!(u.at(inv + 1), Err(R::InsideMacroInvocation), "{ctx}");
+                assert_eq!(u.at_in(inv + 1, ns), Err(R::InsideMacroInvocation), "{ctx}");
+                for off in [inv + "DECL".len(), inv + "DECL\n ".len(), rbrace] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("y"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], macro_decl_tight, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = macro_decl_tight.rfind('}').unwrap();
+                assert_eq!(rbrace, macro_decl_tight.rfind("DECL").unwrap() + "DECL".len());
+                assert_opening_end_admitted(
+                    &u,
+                    rbrace,
+                    ns,
+                    &[ns],
+                    Some("y"),
+                    Some(DeclKind::Function),
+                    &format!("macro_decl_tight {compat} {scope:?}"),
+                );
+            });
+            with_front_end(dir.as_ref(), compat, &[], macro_func_decl, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = before(macro_func_decl, "FDECL(y)");
+                let rbrace = macro_func_decl.rfind('}').unwrap();
+                let ctx = format!("macro_func_decl {compat} {scope:?}");
+                assert_eq!(u.at(inv + 1), Err(R::InsideMacroInvocation), "{ctx}");
+                assert_eq!(u.at(before(macro_func_decl, "(y)") + 1), Err(R::InsideMacroInvocation));
+                for off in [inv + "FDECL(y)".len(), rbrace] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("y"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+            });
+
+            // 5b. Macro-expanded last declaration whose `;` is written after the macro.
+            with_front_end(dir.as_ref(), compat, &[], macro_no_semi, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = macro_no_semi.rfind("DECL_NO_SEMI").unwrap();
+                let semi = before(macro_no_semi, "; }");
+                let rbrace = macro_no_semi.rfind('}').unwrap();
+                let ctx = format!("macro_no_semi {compat} {scope:?}");
+                assert_eq!(u.at(inv + 1), Err(R::InsideMacroInvocation), "{ctx}");
+                assert_eq!(u.at(semi), Err(R::NotMemberBoundary), "{ctx} before semi");
+                assert_eq!(u.at_in(semi, ns), Err(R::NotMemberBoundary), "{ctx} before semi");
+                for off in [semi + 1, rbrace] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("y"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+            });
+
+            // 5c. Trailing empty macro (object-like, tight, and function-like).
+            with_front_end(dir.as_ref(), compat, &[], macro_empty, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = macro_empty.rfind("EMPTY").unwrap();
+                let rbrace = macro_empty.rfind('}').unwrap();
+                let ctx = format!("macro_empty {compat} {scope:?}");
+                assert_eq!(u.at(inv + 2), Err(R::InsideMacroInvocation), "{ctx}");
+                for off in [after(macro_empty, "int x;"), inv, inv + "EMPTY".len(), rbrace] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("x"),
+                        Some(DeclKind::Var),
+                        &ctx,
+                    );
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], macro_empty_tight, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = macro_empty_tight.rfind('}').unwrap();
+                assert_eq!(rbrace, macro_empty_tight.rfind("EMPTY").unwrap() + "EMPTY".len());
+                assert_opening_end_admitted(
+                    &u,
+                    rbrace,
+                    ns,
+                    &[ns],
+                    Some("x"),
+                    Some(DeclKind::Var),
+                    &format!("macro_empty_tight {compat} {scope:?}"),
+                );
+            });
+            with_front_end(dir.as_ref(), compat, &[], macro_empty_fn, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = before(macro_empty_fn, "EMPTY_FN(1)");
+                let rbrace = macro_empty_fn.rfind('}').unwrap();
+                let ctx = format!("macro_empty_fn {compat} {scope:?}");
+                assert_eq!(u.at(inv + 2), Err(R::InsideMacroInvocation), "{ctx}");
+                for off in [after(macro_empty_fn, "int x;"), inv, inv + "EMPTY_FN(1)".len(), rbrace]
+                {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("x"),
+                        Some(DeclKind::Var),
+                        &ctx,
+                    );
+                }
+            });
+
+            // 5d. Unstable trailing macro control (R4 H3).
+            for flag in ["-UALT", "-DALT"] {
+                with_front_end(dir.as_ref(), compat, &[flag], macro_unstable_decl, scope, |u| {
+                    let ns = u.ns("ns");
+                    let after_inv = macro_unstable_decl.rfind("DECL").unwrap() + "DECL".len();
+                    let rbrace = macro_unstable_decl.rfind('}').unwrap();
+                    let ctx = format!("macro_unstable_decl {flag} {compat} {scope:?}");
+                    for off in [after_inv, rbrace] {
+                        assert!(
+                            matches!(u.at(off), Err(R::ConditionalArmChangesScope { .. })),
+                            "{ctx} @{off}: got {:?}",
+                            u.at(off)
+                        );
+                        assert!(
+                            matches!(u.at_in(off, ns), Err(R::ConditionalArmChangesScope { .. })),
+                            "{ctx} @{off} outer=ns: got {:?}",
+                            u.at_in(off, ns)
+                        );
+                    }
+                });
+            }
+            with_front_end(dir.as_ref(), compat, &["-DALT"], macro_unstable_empty, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = macro_unstable_empty.rfind("EMPTY").unwrap();
+                let rbrace = macro_unstable_empty.rfind('}').unwrap();
+                let ctx = format!("macro_unstable_empty {compat} {scope:?}");
+                // Before the unstable empty macro is admissible; after it is refused by R4(H3).
+                assert_opening_end_admitted(
+                    &u,
+                    after(macro_unstable_empty, "int x;"),
+                    ns,
+                    &[ns],
+                    Some("x"),
+                    Some(DeclKind::Var),
+                    &ctx,
+                );
+                assert_opening_end_admitted(
+                    &u,
+                    inv,
+                    ns,
+                    &[ns],
+                    Some("x"),
+                    Some(DeclKind::Var),
+                    &ctx,
+                );
+                for off in [inv + "EMPTY".len(), rbrace] {
+                    assert!(
+                        matches!(u.at(off), Err(R::ConditionalArmChangesScope { .. })),
+                        "{ctx} @{off}: got {:?}",
+                        u.at(off)
+                    );
+                    assert!(
+                        matches!(u.at_in(off, ns), Err(R::ConditionalArmChangesScope { .. })),
+                        "{ctx} @{off} outer=ns: got {:?}",
+                        u.at_in(off, ns)
+                    );
+                }
+            });
+        }
+
+        // Paste round-trip check at exact `}` after comments and macros.
+        for (label, src) in [
+            ("block_comment", block_comment),
+            ("line_tight", line_tight),
+            ("macro_decl", macro_decl),
+            ("macro_no_semi", macro_no_semi),
+            ("macro_empty", macro_empty),
+        ] {
+            let rbrace = src.rfind('}').unwrap();
+            assert_paste_lands_in_opening(
+                dir.as_ref(),
+                &clangs,
+                compat,
+                src,
+                rbrace,
+                Some("ns"),
+                &format!("paste {label} {compat}"),
+            );
+        }
+    }
+}
+
+/// WP-5270: `placement_admissible` and `placement_admissible_in` at the end of
+/// nested inline namespace openings (`namespace a { inline namespace b { ... } }`
+/// and C++20 `namespace a::inline b { ... }`), macro-spelled closing braces
+/// (`#define END }`, `#define CLOSE_NS }`, `#define SEMI_END ; }`, and a
+/// conditional closer macro), and `placement_admissible_in` flooring at the
+/// closing brace.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5270_end_of_opening_nested_inline_and_macro_rbrace() {
+    let dir = scratch::scratch("wp5270-end-nested-macro-rbrace");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let nested_inline = "namespace a {\n  inline namespace b {\n    void f();\n  }\n}\n";
+    let nested_tight = "namespace a { inline namespace b { void f(); }}\n";
+    let cpp20_nested = "namespace a::inline b {\n  void f();\n  }\n";
+    let cpp20_tight = "namespace a::inline b { void f();}\n";
+    let macro_end = "#define END }\nnamespace ns { void f(); END\n";
+    let macro_close_ns = "#define CLOSE_NS }\nnamespace ns {\n  void f();\nCLOSE_NS\n";
+    let macro_semi_end = "#define SEMI_END ; }\nnamespace ns { void f() SEMI_END\n";
+    let macro_cond_close = "\
+#ifdef ALT
+#define CLOSE_ALT }
+#else
+#define CLOSE_ALT }
+#endif
+namespace ns {
+  void f();
+CLOSE_ALT
+";
+    let floored_end = "\
+#if __has_include(\"missing.h\")
+#include_next \"missing.h\"
+#endif
+int before_ns();
+namespace ns {
+  void f();
+}
+";
+
+    for src in [
+        nested_inline,
+        nested_tight,
+        cpp20_nested,
+        cpp20_tight,
+        macro_end,
+        macro_close_ns,
+        macro_semi_end,
+        floored_end,
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+    }
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), macro_cond_close, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), macro_cond_close, &["-DALT"]);
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            // 6a. Nested inline namespace openings (multi-line & tight `}}`).
+            with_front_end(dir.as_ref(), compat, &[], nested_inline, scope, |u| {
+                let a = u.ns("a");
+                let b = u.ns("b");
+                let inner_rbrace = before(nested_inline, "}\n}\n");
+                let outer_rbrace = nested_inline.rfind('}').unwrap();
+                let ctx = format!("nested_inline {compat} {scope:?}");
+                for off in [
+                    after(nested_inline, "void f();"),
+                    after(nested_inline, "void f();\n "),
+                    inner_rbrace,
+                ] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        b,
+                        &[b, a],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                for off in [inner_rbrace + 1, outer_rbrace] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        a,
+                        &[a],
+                        Some("b"),
+                        Some(DeclKind::Namespace),
+                        &ctx,
+                    );
+                    assert_eq!(u.at_in(off, b), Err(R::OuterNotEnclosing), "{ctx} @{off}");
+                }
+                let past = u.at(outer_rbrace + 1).unwrap();
+                assert_eq!(past.opening, u.ast.tu, "{ctx} past outer");
+                assert_eq!(past.prev, Some(a), "{ctx} past outer");
+                assert_eq!(u.at_in(outer_rbrace + 1, a), Err(R::OuterNotEnclosing), "{ctx}");
+                assert_eq!(u.at_in(outer_rbrace + 1, b), Err(R::OuterNotEnclosing), "{ctx}");
+            });
+            with_front_end(dir.as_ref(), compat, &[], nested_tight, scope, |u| {
+                let a = u.ns("a");
+                let b = u.ns("b");
+                let inner_rbrace = before(nested_tight, "}}\n");
+                let outer_rbrace = inner_rbrace + 1;
+                let ctx = format!("nested_tight {compat} {scope:?}");
+                assert_opening_end_admitted(
+                    &u,
+                    inner_rbrace,
+                    b,
+                    &[b, a],
+                    Some("f"),
+                    Some(DeclKind::Function),
+                    &ctx,
+                );
+                assert_opening_end_admitted(
+                    &u,
+                    outer_rbrace,
+                    a,
+                    &[a],
+                    Some("b"),
+                    Some(DeclKind::Namespace),
+                    &ctx,
+                );
+                assert_eq!(u.at_in(outer_rbrace, b), Err(R::OuterNotEnclosing), "{ctx}");
+            });
+
+            // 6b. C++20 `namespace a::inline b { void f(); }`.
+            for (label, src) in [("cpp20_nested", cpp20_nested), ("cpp20_tight", cpp20_tight)] {
+                with_front_end(dir.as_ref(), compat, &[], src, scope, |u| {
+                    let a = u.ns("a");
+                    let b = u.ns("b");
+                    let rbrace = src.rfind('}').unwrap();
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    for off in [after(src, "void f();"), rbrace] {
+                        assert_opening_end_admitted(
+                            &u,
+                            off,
+                            b,
+                            &[b, a],
+                            Some("f"),
+                            Some(DeclKind::Function),
+                            &ctx,
+                        );
+                    }
+                    let past = u.at(rbrace + 1).unwrap();
+                    assert_eq!(past.opening, u.ast.tu, "{ctx} past rbrace");
+                    assert_eq!(past.prev, Some(a), "{ctx} past rbrace");
+                    assert_eq!(u.at_in(rbrace + 1, a), Err(R::OuterNotEnclosing), "{ctx}");
+                    assert_eq!(u.at_in(rbrace + 1, b), Err(R::OuterNotEnclosing), "{ctx}");
+                });
+            }
+
+            // 7a. Fixed macro-spelled closing brace (`#define END }` and `#define CLOSE_NS }`).
+            for (label, src, macro_name) in
+                [("macro_end", macro_end, "END"), ("macro_close_ns", macro_close_ns, "CLOSE_NS")]
+            {
+                with_front_end(dir.as_ref(), compat, &[], src, scope, |u| {
+                    let ns = u.ns("ns");
+                    let inv = src.rfind(macro_name).unwrap();
+                    let after_inv = inv + macro_name.len();
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    for off in [after(src, "void f();"), inv] {
+                        assert_opening_end_admitted(
+                            &u,
+                            off,
+                            ns,
+                            &[ns],
+                            Some("f"),
+                            Some(DeclKind::Function),
+                            &ctx,
+                        );
+                    }
+                    assert_eq!(u.at(inv + 1), Err(R::InsideMacroInvocation), "{ctx}");
+                    assert_eq!(u.at_in(inv + 1, ns), Err(R::InsideMacroInvocation), "{ctx}");
+                    let past = u.at(after_inv).unwrap();
+                    assert_eq!(past.opening, u.ast.tu, "{ctx} after closer");
+                    assert_eq!(past.prev, Some(ns), "{ctx} after closer");
+                    assert_eq!(u.at_in(after_inv, ns), Err(R::OuterNotEnclosing), "{ctx}");
+                });
+            }
+
+            // 7b. Macro combining `;` and `}` (`#define SEMI_END ; }`):
+            //     `f`'s extent ends after `SEMI_END`, so before `SEMI_END` is `NotMemberBoundary`.
+            with_front_end(dir.as_ref(), compat, &[], macro_semi_end, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = macro_semi_end.rfind("SEMI_END").unwrap();
+                let ctx = format!("macro_semi_end {compat} {scope:?}");
+                assert_eq!(u.at(inv), Err(R::NotMemberBoundary), "{ctx}");
+                assert_eq!(u.at_in(inv, ns), Err(R::NotMemberBoundary), "{ctx}");
+                assert_eq!(u.at(inv + 1), Err(R::InsideMacroInvocation), "{ctx}");
+            });
+
+            // 7c. Conditional macro-spelled closing brace: offsets before the
+            //     closer macro are admitted (scope is already open); after it is
+            //     refused by R2 as `ConditionalArmChangesScope`.
+            for flag in ["-UALT", "-DALT"] {
+                with_front_end(dir.as_ref(), compat, &[flag], macro_cond_close, scope, |u| {
+                    let ns = u.ns("ns");
+                    let inv = macro_cond_close.rfind("CLOSE_ALT").unwrap();
+                    let after_inv = inv + "CLOSE_ALT".len();
+                    let ctx = format!("macro_cond_close {flag} {compat} {scope:?}");
+                    for off in [after(macro_cond_close, "void f();"), inv] {
+                        assert_opening_end_admitted(
+                            &u,
+                            off,
+                            ns,
+                            &[ns],
+                            Some("f"),
+                            Some(DeclKind::Function),
+                            &ctx,
+                        );
+                    }
+                    assert!(
+                        matches!(u.at(after_inv), Err(R::ConditionalArmChangesScope { .. })),
+                        "{ctx} after closer: got {:?}",
+                        u.at(after_inv)
+                    );
+                    assert_eq!(u.at_in(after_inv, ns), Err(R::OuterNotEnclosing), "{ctx}");
+                });
+            }
+
+            // `placement_admissible_in` floors step 7 at `G(ns)` even at the closing `}`.
+            with_front_end(dir.as_ref(), compat, &[], floored_end, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = floored_end.rfind('}').unwrap();
+                let ctx = format!("floored_end {compat} {scope:?}");
+                for off in [after(floored_end, "void f();"), rbrace] {
+                    assert!(
+                        matches!(u.at(off), Err(R::ConditionalArmChangesScope { .. })),
+                        "{ctx} @{off}: got {:?}",
+                        u.at(off)
+                    );
+                    let p = u.at_in(off, ns).unwrap_or_else(|e| panic!("{ctx} @{off}: {e:?}"));
+                    assert_eq!(p.opening, ns, "{ctx} @{off}");
+                    assert_eq!(u.name(p.prev), Some("f"), "{ctx} @{off}");
+                    assert_eq!(p.next, None, "{ctx} @{off}");
+                }
+            });
+        }
+
+        // Paste round-trip at inner `}`, outer `}`, C++20 `}`, and before `CLOSE_NS`.
+        assert_paste_lands_in_opening(
+            dir.as_ref(),
+            &clangs,
+            compat,
+            nested_inline,
+            before(nested_inline, "}\n}\n"),
+            Some("b"),
+            &format!("paste nested inner {compat}"),
+        );
+        assert_paste_lands_in_opening(
+            dir.as_ref(),
+            &clangs,
+            compat,
+            nested_inline,
+            nested_inline.rfind('}').unwrap(),
+            Some("a"),
+            &format!("paste nested outer {compat}"),
+        );
+        assert_paste_lands_in_opening(
+            dir.as_ref(),
+            &clangs,
+            compat,
+            cpp20_nested,
+            cpp20_nested.rfind('}').unwrap(),
+            Some("b"),
+            &format!("paste cpp20_nested {compat}"),
+        );
+        assert_paste_lands_in_opening(
+            dir.as_ref(),
+            &clangs,
+            compat,
+            macro_close_ns,
+            macro_close_ns.rfind("CLOSE_NS").unwrap(),
+            Some("ns"),
+            &format!("paste macro_close_ns {compat}"),
+        );
+    }
+}
+
+/// WP-5270: Leading Phase-2 line splices directly before a namespace closing
+/// brace, member declaration, or macro invocation belong to the preceding gap
+/// so both the byte before the splice and the first non-splice byte of the
+/// following token are admitted, while offsets strictly inside a line splice
+/// are refused (`UnknownText`) and splices inside a token, declaration, or
+/// comment remain refused (`NotMemberBoundary` / `InsideComment`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5270_leading_line_splice_boundaries() {
+    let dir = scratch::scratch("wp5270-leading-splices");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let ns_sp_rbrace = "namespace ns { void f(); \\\n}\n";
+    let ns_tight_rbrace = "namespace ns { void f();\\\n}\n";
+    let ns_crlf_rbrace = "namespace ns { void f();\\\r\n}\n";
+    let ns_empty_rbrace = "namespace ns {\\\n}\n";
+    let ns_next_member = "namespace ns { void f(); \\\nvoid g(); }\n";
+    let tu_next_member = "void f(); \\\nvoid g();\n";
+    let ns_spaced_after = "namespace ns { void f(); \\\n  }\n";
+    let ns_chained_splices = "namespace ns { void f(); \\\n\\\n}\n";
+    let ns_hws_splice = "namespace ns { void f(); \\ \n}\n";
+    let ns_macro_rbrace = "#define END }\nnamespace ns { void f(); \\\nEND\n";
+    let ns_macro_empty = "#define EMPTY\nnamespace ns { int x; \\\nEMPTY }\n";
+
+    // Negatives: splice strictly inside a token, inside a declaration, or inside a comment opener.
+    let neg_inside_tok = "namespace ns { vo\\\nid f(); }\n";
+    let neg_inside_decl = "namespace ns { int \\\nx; }\n";
+    let neg_inside_comment = "namespace ns { void f(); /\\\n* comment */ }\n";
+
+    for src in [
+        ns_sp_rbrace,
+        ns_tight_rbrace,
+        ns_crlf_rbrace,
+        ns_empty_rbrace,
+        ns_next_member,
+        tu_next_member,
+        ns_spaced_after,
+        ns_chained_splices,
+        ns_hws_splice,
+        ns_macro_rbrace,
+        ns_macro_empty,
+        neg_inside_tok,
+        neg_inside_decl,
+        neg_inside_comment,
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            // 1. `namespace ns { void f(); \<NL>}` (at 24, 25, 27 admitted; 26 refused).
+            with_front_end(dir.as_ref(), compat, &[], ns_sp_rbrace, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("ns_sp_rbrace {compat} {scope:?}");
+                assert_eq!(ns_sp_rbrace.as_bytes()[25], b'\\');
+                assert_eq!(ns_sp_rbrace.as_bytes()[27], b'}');
+                for off in [24, 25, 27] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                assert_eq!(u.at(26), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at_in(26, ns), Err(R::UnknownText), "{ctx} inside splice");
+            });
+
+            // 2. `namespace ns { void f();\<NL>}` (at 24, 26 admitted; 25 refused).
+            with_front_end(dir.as_ref(), compat, &[], ns_tight_rbrace, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("ns_tight_rbrace {compat} {scope:?}");
+                assert_eq!(ns_tight_rbrace.as_bytes()[24], b'\\');
+                assert_eq!(ns_tight_rbrace.as_bytes()[26], b'}');
+                for off in [24, 26] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                assert_eq!(u.at(25), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at_in(25, ns), Err(R::UnknownText), "{ctx} inside splice");
+            });
+
+            // 3. CRLF `namespace ns { void f();\<CR><NL>}` (at 24, 27 admitted; 25, 26 refused).
+            with_front_end(dir.as_ref(), compat, &[], ns_crlf_rbrace, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("ns_crlf_rbrace {compat} {scope:?}");
+                assert_eq!(ns_crlf_rbrace.as_bytes()[24], b'\\');
+                assert_eq!(ns_crlf_rbrace.as_bytes()[27], b'}');
+                for off in [24, 27] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                for bad in [25, 26] {
+                    assert_eq!(u.at(bad), Err(R::UnknownText), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::UnknownText), "{ctx} @{bad}");
+                }
+            });
+
+            // 4. Empty `namespace ns {\<NL>}` (at 14, 16 admitted; 15 refused).
+            with_front_end(dir.as_ref(), compat, &[], ns_empty_rbrace, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("ns_empty_rbrace {compat} {scope:?}");
+                assert_eq!(ns_empty_rbrace.as_bytes()[14], b'\\');
+                assert_eq!(ns_empty_rbrace.as_bytes()[16], b'}');
+                for off in [14, 16] {
+                    assert_opening_end_admitted(&u, off, ns, &[ns], None, None, &ctx);
+                }
+                assert_eq!(u.at(15), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at_in(15, ns), Err(R::UnknownText), "{ctx} inside splice");
+            });
+
+            // 5. `namespace ns { void f(); \<NL>void g(); }` (at 24, 25, 27 admitted; 26 refused).
+            with_front_end(dir.as_ref(), compat, &[], ns_next_member, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("ns_next_member {compat} {scope:?}");
+                assert_eq!(ns_next_member.as_bytes()[25], b'\\');
+                assert_eq!(ns_next_member.as_bytes()[27], b'v');
+                for off in [24, 25, 27] {
+                    let p = u.at(off).unwrap_or_else(|e| panic!("{ctx} @{off}: {e:?}"));
+                    assert_eq!(p.opening, ns, "{ctx} @{off}");
+                    assert_eq!(u.name(p.prev), Some("f"), "{ctx} @{off}");
+                    assert_eq!(u.name(p.next), Some("g"), "{ctx} @{off}");
+                    assert_eq!(u.at_in(off, ns), Ok(p), "{ctx} @{off} outer=ns");
+                }
+                assert_eq!(u.at(26), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at_in(26, ns), Err(R::UnknownText), "{ctx} inside splice");
+            });
+
+            // 6. TU-scope `void f(); \<NL>void g();` (at 9, 10, 12 admitted; 11 refused).
+            with_front_end(dir.as_ref(), compat, &[], tu_next_member, scope, |u| {
+                let ctx = format!("tu_next_member {compat} {scope:?}");
+                assert_eq!(tu_next_member.as_bytes()[10], b'\\');
+                assert_eq!(tu_next_member.as_bytes()[12], b'v');
+                for off in [9, 10, 12] {
+                    let p = u.at(off).unwrap_or_else(|e| panic!("{ctx} @{off}: {e:?}"));
+                    assert_eq!(p.opening, u.ast.tu, "{ctx} @{off}");
+                    assert_eq!(u.name(p.prev), Some("f"), "{ctx} @{off}");
+                    assert_eq!(u.name(p.next), Some("g"), "{ctx} @{off}");
+                    assert_eq!(u.at_in(off, u.ast.tu), Ok(p), "{ctx} @{off}");
+                }
+                assert_eq!(u.at(11), Err(R::UnknownText), "{ctx} inside splice");
+            });
+
+            // 7. Spaces after splice: `namespace ns { void f(); \<NL>  }`.
+            with_front_end(dir.as_ref(), compat, &[], ns_spaced_after, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("ns_spaced_after {compat} {scope:?}");
+                assert_eq!(ns_spaced_after.as_bytes()[27], b' ');
+                assert_eq!(ns_spaced_after.as_bytes()[29], b'}');
+                for off in [24, 25, 27, 29] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                assert_eq!(u.at(26), Err(R::UnknownText), "{ctx} inside splice");
+            });
+
+            // 8. Multiple chained splices `namespace ns { void f(); \<NL>\<NL>}`.
+            with_front_end(dir.as_ref(), compat, &[], ns_chained_splices, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("ns_chained_splices {compat} {scope:?}");
+                assert_eq!(ns_chained_splices.as_bytes()[25], b'\\');
+                assert_eq!(ns_chained_splices.as_bytes()[27], b'\\');
+                assert_eq!(ns_chained_splices.as_bytes()[29], b'}');
+                for off in [24, 25, 27, 29] {
+                    assert_opening_end_admitted(
+                        &u,
+                        off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                for bad in [26, 28] {
+                    assert_eq!(u.at(bad), Err(R::UnknownText), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::UnknownText), "{ctx} @{bad}");
+                }
+            });
+
+            // 9. Horizontal whitespace between `\` and `\n` (`\ \n}`).
+            with_front_end(dir.as_ref(), compat, &[], ns_hws_splice, scope, |u| {
+                let ns = u.ns("ns");
+                let rbrace = ns_hws_splice.rfind('}').unwrap();
+                let ctx = format!("ns_hws_splice {compat} {scope:?}");
+                assert_opening_end_admitted(&u, 25, ns, &[ns], Some("f"), None, &ctx);
+                assert_opening_end_admitted(&u, rbrace, ns, &[ns], Some("f"), None, &ctx);
+                for bad in [26, 27] {
+                    assert_eq!(u.at(bad), Err(R::UnknownText), "{ctx} @{bad}");
+                }
+            });
+
+            // 10. Leading splice before macro-spelled `}` and empty macro.
+            with_front_end(dir.as_ref(), compat, &[], ns_macro_rbrace, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = ns_macro_rbrace.rfind("END").unwrap();
+                let bs = before(ns_macro_rbrace, "\\\nEND");
+                let ctx = format!("ns_macro_rbrace {compat} {scope:?}");
+                for off in [after(ns_macro_rbrace, "void f();"), bs, inv] {
+                    assert_opening_end_admitted(&u, off, ns, &[ns], Some("f"), None, &ctx);
+                }
+                assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at(inv + 1), Err(R::InsideMacroInvocation), "{ctx}");
+            });
+            with_front_end(dir.as_ref(), compat, &[], ns_macro_empty, scope, |u| {
+                let ns = u.ns("ns");
+                let inv = ns_macro_empty.rfind("EMPTY").unwrap();
+                let bs = before(ns_macro_empty, "\\\nEMPTY");
+                let rbrace = ns_macro_empty.rfind('}').unwrap();
+                let ctx = format!("ns_macro_empty {compat} {scope:?}");
+                for off in [after(ns_macro_empty, "int x;"), bs, inv, inv + "EMPTY".len(), rbrace] {
+                    assert_opening_end_admitted(&u, off, ns, &[ns], Some("x"), None, &ctx);
+                }
+                assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at(inv + 1), Err(R::InsideMacroInvocation), "{ctx}");
+            });
+
+            // 11. Negatives: splice inside token (`vo\<NL>id`), inside decl (`int \<NL>x;`),
+            //     and inside comment opener (`/\<NL>* ... */`).
+            with_front_end(dir.as_ref(), compat, &[], neg_inside_tok, scope, |u| {
+                let ns = u.ns("ns");
+                let bs = before(neg_inside_tok, "\\\nid");
+                let at_i = before(neg_inside_tok, "id f();");
+                let ctx = format!("neg_inside_tok {compat} {scope:?}");
+                for bad in [bs, bs + 1, at_i] {
+                    assert_eq!(u.at(bad), Err(R::NotMemberBoundary), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::NotMemberBoundary), "{ctx} @{bad}");
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], neg_inside_decl, scope, |u| {
+                let ns = u.ns("ns");
+                let bs = before(neg_inside_decl, "\\\nx;");
+                let at_x = before(neg_inside_decl, "x;");
+                let ctx = format!("neg_inside_decl {compat} {scope:?}");
+                for bad in [bs, bs + 1, at_x] {
+                    assert_eq!(u.at(bad), Err(R::NotMemberBoundary), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::NotMemberBoundary), "{ctx} @{bad}");
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &[], neg_inside_comment, scope, |u| {
+                let ns = u.ns("ns");
+                let bs = before(neg_inside_comment, "\\\n* comment");
+                let at_star = before(neg_inside_comment, "* comment");
+                let ctx = format!("neg_inside_comment {compat} {scope:?}");
+                for bad in [bs, bs + 1, at_star] {
+                    assert_eq!(u.at(bad), Err(R::InsideComment), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::InsideComment), "{ctx} @{bad}");
+                }
+            });
+        }
+
+        // Paste round-trip verification with Clang 19 & 22 and kiln.
+        for (label, src, offset, expected_ns) in [
+            ("ns_sp_rbrace_24", ns_sp_rbrace, 24, Some("ns")),
+            ("ns_sp_rbrace_27", ns_sp_rbrace, 27, Some("ns")),
+            ("ns_tight_rbrace_26", ns_tight_rbrace, 26, Some("ns")),
+            ("ns_crlf_rbrace_27", ns_crlf_rbrace, 27, Some("ns")),
+            ("ns_empty_rbrace_16", ns_empty_rbrace, 16, Some("ns")),
+            ("ns_next_member_27", ns_next_member, 27, Some("ns")),
+            ("tu_next_member_12", tu_next_member, 12, None),
+            ("ns_chained_splices_29", ns_chained_splices, 29, Some("ns")),
+        ] {
+            assert_paste_lands_in_opening(
+                dir.as_ref(),
+                &clangs,
+                compat,
+                src,
+                offset,
+                expected_ns,
+                &format!("paste {label} {compat}"),
+            );
+        }
+    }
+}
+
+/// WP-5270: Preprocessing directives keep their raw `PpRecord` start location
+/// across leading Phase-2 line splices (`\<NL>#endif`, `\<NL>#else`,
+/// `\<NL>#elif`, `\<NL>#define`), so an offset at `#` after a leading line
+/// splice stays refused as `InsideDirective` and cannot bypass preceding-branch
+/// liveness in skipped conditional arms.
+#[test]
+fn wp5270_spliced_directive_hash_refused() {
+    let dir = scratch::scratch("wp5270-spliced-directives");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let spliced_ifdef_endif = "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#endif\n}\n";
+    let spliced_if0_endif = "namespace ns {\nint a;\n#if 0\nint dead;\n\\\n#endif\nint b;\n}\n";
+    let spliced_else_endif = concat!(
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n",
+        "#else\nvoid h();\n\\\n#endif\nvoid k();\n}\n",
+    );
+    let spliced_else =
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#else\nvoid h();\n#endif\n}\n";
+    let spliced_elif =
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#elif 1\nvoid h();\n#endif\n}\n";
+    let spliced_define = "namespace ns {\nvoid f();\n\\\n#define M 1\n}\n";
+
+    let skipped_cases: &[(&str, &str, &[&str], usize, usize)] = &[
+        ("spliced_ifdef_endif", spliced_ifdef_endif, &["-UALT"], 46, 48),
+        ("spliced_if0_endif", spliced_if0_endif, &[], 38, 40),
+        ("spliced_else_endif", spliced_else_endif, &["-DALT"], 62, 64),
+        ("spliced_else", spliced_else, &["-UALT"], 46, 48),
+        ("spliced_elif", spliced_elif, &["-UALT"], 46, 48),
+    ];
+
+    for &(label, src, flags, bs, hash) in skipped_cases {
+        assert_eq!(src.as_bytes()[bs], b'\\', "{label} bs");
+        assert_eq!(src.as_bytes()[hash], b'#', "{label} hash");
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, flags);
+        }
+    }
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), spliced_define, &[]);
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for &(label, src, flags, bs, hash) in skipped_cases {
+                with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                    let ns = u.ns("ns");
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    assert_eq!(u.at(bs), Err(R::SkippedGroup), "{ctx} at backslash");
+                    assert_eq!(u.at_in(bs, ns), Err(R::SkippedGroup), "{ctx} at backslash outer");
+                    for bad in [bs + 1, hash] {
+                        assert_eq!(u.at(bad), Err(R::InsideDirective), "{ctx} @{bad}");
+                        assert_eq!(u.at_in(bad, ns), Err(R::InsideDirective), "{ctx} @{bad} outer");
+                    }
+                });
+            }
+
+            with_front_end(dir.as_ref(), compat, &[], spliced_define, scope, |u| {
+                let ns = u.ns("ns");
+                let bs = before(spliced_define, "\\\n#define");
+                let hash = before(spliced_define, "#define");
+                let ctx = format!("spliced_define {compat} {scope:?}");
+                assert_opening_end_admitted(
+                    &u,
+                    bs,
+                    ns,
+                    &[ns],
+                    Some("f"),
+                    Some(DeclKind::Function),
+                    &ctx,
+                );
+                for bad in [bs + 1, hash] {
+                    assert_eq!(u.at(bad), Err(R::InsideDirective), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::InsideDirective), "{ctx} @{bad} outer");
+                }
+            });
+        }
+    }
+}
+
 /// WP-5275 (i): Nested head-neutral helper macros inside Rule 3 paired
 /// linkage macros (`C_BEGIN` / `C_END`) plus strictly allowlisted scope-free
 /// diagnostic `_Pragma("...")` (`clang diagnostic ...` and `GCC diagnostic ...`),
