@@ -1023,7 +1023,9 @@ impl Sema<'_, '_> {
         let n = *self.ast.decls.get(pattern);
         let h = DeclHead::new(self.ctx, n.name(), d.name_loc());
         let spec = self.explicit_spec_fnspec(ds, ty, pattern);
-        self.mark_pattern_next();
+        // The class must replay this declaration, but lookup in the
+        // pattern sees only the templates it may specialize.
+        self.ast.templates.pattern_next = true;
         let f = self.builder().function(h, n.kind(), ty, spec, None);
         self.ast.decls.append_member(self.ctx, f);
         let _ = self.templ.dependent_member_specs.insert(f, template);
@@ -1168,6 +1170,16 @@ impl Sema<'_, '_> {
         loc: Loc,
         notes: bool,
     ) -> Option<SpecMatch> {
+        if inst
+            && let Some(written) = explicit
+            && self.by_address_fn_args(templates, written, loc).is_some()
+        {
+            self.discard_explicit_nttp_resolutions(explicit);
+            let d =
+                self.diag(DiagId::sema_explicit_inst_not_known, loc).arg(self.decl_name_str(name));
+            self.emit(d);
+            return None;
+        }
         let mut matches: Vec<SpecMatch> = Vec::new();
         let mut failures = Vec::new();
         // [temp.deduct.decl]: the exception specifications take no part

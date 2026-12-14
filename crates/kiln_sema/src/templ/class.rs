@@ -295,7 +295,7 @@ impl Sema<'_, '_> {
         self.class_spec_for_converted(tmpl, conv, written, loc)
     }
 
-    pub(super) fn class_spec_for_converted(
+    pub(crate) fn class_spec_for_converted(
         &mut self,
         tmpl: DeclId,
         conv: ConvertedArgs,
@@ -319,7 +319,7 @@ impl Sema<'_, '_> {
     /// Finds or declares a specialization after concrete checking, or
     /// records a dependent member pattern whose constraints are checked
     /// when its enclosing class supplies the concrete arguments.
-    pub(super) fn class_specialization_decl(
+    pub(crate) fn class_specialization_decl(
         &mut self,
         tmpl: DeclId,
         conv: ConvertedArgs,

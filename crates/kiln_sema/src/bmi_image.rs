@@ -6020,6 +6020,9 @@ impl Writer<'_, '_, '_> {
         let mut out = Vec::new();
         for (f, t) in &self.s.templ.dependent_member_specs {
             let Some(&rf) = self.recs.get(f) else { continue };
+            if self.s.ast.templates.args_as_written(f).is_some() {
+                return Err("a dependent member function specialization with explicit arguments");
+            }
             let rt = *self
                 .recs
                 .get(t)

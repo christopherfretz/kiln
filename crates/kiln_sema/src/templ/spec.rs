@@ -1434,7 +1434,16 @@ impl Sema<'_, '_> {
         qual_record: Option<(Loc, Option<kiln_ast::NnsId>)>,
         name_loc: Loc,
     ) -> Result<DeclId, ()> {
-        let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
+        let primary = self.ast.first(tmpl);
+        let conv = self.check_template_args(primary, args, locs, name_loc)?;
+        if conv.by_address {
+            self.discard_resolved_nttp_exprs(args);
+            let d =
+                self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(self.decl_name(tmpl));
+            self.emit(d);
+            return Err(());
+        }
+        let spec = self.class_spec_for_converted(primary, conv, args, name_loc)?;
         let written_list = self.resolved_written_arg_list(args);
         if let Some((inst_loc, qual_nns)) = qual_record {
             let first = self.note_explicit_inst_named(spec);

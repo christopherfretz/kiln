@@ -1,8 +1,6 @@
 //@ expect: run
 //@ std: c++20
 
-int other;
-
 namespace class_specialization {
 template <class T> struct C {
   static int s;
@@ -22,14 +20,20 @@ namespace function_specialization {
 template <class T> struct C {
   static int s;
   template <int &> static int get() { return 0; }
+  template <int &> static int get(int) { return 2; }
+  template <int &> static int get(long) { return 3; }
   template <> int get<s>() { return 1; }
+  template <> int get<s>(long) { return 4; }
 };
 template <class T> int C<T>::s;
 
 bool check() {
   return C<int>::get<C<int>::s>() == 1 &&
          C<long>::get<C<long>::s>() == 1 &&
-         C<int>::get<C<long>::s>() == 0;
+         C<int>::get<C<long>::s>() == 0 &&
+         C<int>::get<C<int>::s>(0) == 2 &&
+         C<int>::get<C<long>::s>(0L) == 3 &&
+         C<int>::get<C<int>::s>(0L) == 4;
 }
 }
 

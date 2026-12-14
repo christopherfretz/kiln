@@ -2072,7 +2072,7 @@ impl Sema<'_, '_> {
 
     /// Give every written argument marked during conversion its new
     /// dependent profile, retaining the spelling and argument order.
-    pub(super) fn by_address_written_list(&mut self, list: ArgListId) -> ArgListId {
+    pub(crate) fn by_address_written_list(&mut self, list: ArgListId) -> ArgListId {
         let args = self.ast.types.args(list);
         let mut out = None;
         for i in 0..args.len() {
