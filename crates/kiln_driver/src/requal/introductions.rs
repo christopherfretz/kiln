@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind};
 use kiln_ast::decl_order::tu_position;
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
-use kiln_ast::names::DeclName;
+use kiln_ast::names::{DeclName, DeclNameKind};
 use kiln_ast::ns_lookup::{NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError};
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
@@ -81,8 +81,8 @@ pub struct NamespaceIntroduction {
     pub end: Option<Loc>,
     /// The exact lookup verdict at the end of the declaration.
     pub visible: NamespaceIntroductionVisibility,
-    /// Whether this is the first confirmed member introduction for this entity
-    /// written in the queried translation unit.
+    /// Whether this is the first confirmed member introduction of the entity
+    /// in this namespace and translation unit.
     pub first_in_unit: bool,
     /// Kinds found by positional lookup without tag hiding, in declaration-kind
     /// order. Using-shadows contribute the target's kind. Absent if there is
@@ -129,7 +129,9 @@ pub fn namespace_introductions(
             DeclKind::Function if ast.described_template(decl).is_none() => {
                 NamespaceIntroductionKind::Function
             }
-            DeclKind::FunctionTemplate => NamespaceIntroductionKind::FunctionTemplate,
+            DeclKind::FunctionTemplate if node.name().kind() != DeclNameKind::DeductionGuide => {
+                NamespaceIntroductionKind::FunctionTemplate
+            }
             DeclKind::Using => NamespaceIntroductionKind::Using,
             _ => continue,
         };
@@ -206,7 +208,8 @@ pub fn namespace_introductions(
     rows.sort_by_cached_key(|row| tu_position(sm, row.begin));
     let mut introduced = HashSet::new();
     for row in &mut rows {
-        row.first_in_unit = row.visible == Visibility::Member && introduced.insert(row.entity);
+        row.first_in_unit =
+            row.visible == Visibility::Member && introduced.insert((row.entity, row.namespace));
     }
     Ok(rows)
 }

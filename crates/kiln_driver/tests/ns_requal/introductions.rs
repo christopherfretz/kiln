@@ -1,3 +1,6 @@
+//! Positional introductions under [namespace.qual], [namespace.memdef]/3
+//! and [dcl.meaning]. Using-declarations follow [namespace.udecl].
+
 use kiln_ast::lookup::NsLookupResult;
 use kiln_driver::{
     NamespaceIntroduction, NamespaceIntroductionKind as Kind,
@@ -35,6 +38,7 @@ void local() { int block(int); }
 int block(int);
 template <> int holder<int>(int);
 template int holder<char>(char);
+extern template int holder<long>(long);
 #define NAME macro_fn
 int NAME();
 }
@@ -48,7 +52,7 @@ int NAME();
             let path = [ast.symbols().intern("llvm")];
             let lookup = NamespaceLookupAt::new(ast, fe.sm, &NsCounterfactual::NONE).unwrap();
             let rows = namespace_introductions(ast, fe.sm).unwrap();
-            assert_eq!(rows.len(), 14, "{rows:#?}");
+            assert_eq!(rows.len(), 15, "{rows:#?}");
             assert!(rows.iter().all(|row| row.namespace == llvm));
 
             let wrap = name(ast, "wrap");
@@ -106,6 +110,7 @@ int NAME();
     }
 }
 
+// [temp.expl.spec] and [temp.explicit] are separate written declaration roles.
 fn check_template_introductions(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
@@ -114,7 +119,9 @@ fn check_template_introductions(
     wrap: DeclName,
 ) {
     let named = rows_named(rows, name(ast, "holder"));
-    let [declaration, definition, specialization, instantiation] = named.as_slice() else {
+    let [declaration, definition, specialization, instantiation, extern_instantiation] =
+        named.as_slice()
+    else {
         panic!("{named:?}");
     };
     assert_eq!(declaration.kind, Kind::FunctionTemplate);
@@ -164,8 +171,69 @@ fn check_template_introductions(
     assert_eq!(entries[0].found, definition.decl);
     assert_ne!(declaration.entity, specialization.entity);
     assert_eq!(specialization.name_kinds, Some(vec![DeclKind::FunctionTemplate]));
-    assert_eq!(instantiation.visible, Visibility::NotVisible);
-    assert!(!instantiation.first_in_unit);
+    for row in [instantiation, extern_instantiation] {
+        assert_eq!(row.visible, Visibility::NotVisible);
+        assert!(!row.first_in_unit);
+    }
+}
+
+#[test]
+fn deduction_guides_have_no_introduction_rows() {
+    // [temp.deduct.guide]/1: neither form is a function found by name lookup.
+    let src = r"
+namespace P {
+template <class T> struct G { G(T); };
+template <class T> G(T) -> G<T>;
+G(const char*) -> G<long>;
+}
+";
+    let scratch = Scratch::new();
+    let path = scratch.write("test.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let guides: Vec<_> = ast
+                .decl_extents
+                .iter()
+                .map(|(decl, _)| ast.decls.get(decl))
+                .filter(|decl| decl.name().kind() == kiln_ast::names::DeclNameKind::DeductionGuide)
+                .map(|decl| decl.kind())
+                .collect();
+            assert!(guides.contains(&DeclKind::CXXDeductionGuide), "{guides:?}");
+            assert!(guides.contains(&DeclKind::FunctionTemplate), "{guides:?}");
+            let rows = namespace_introductions(ast, fe.sm).unwrap();
+            assert!(rows.is_empty(), "{rows:#?}");
+        });
+    }
+}
+
+#[test]
+fn first_introduction_is_per_namespace_for_c_linkage() {
+    // [dcl.link]/7: these declarations share one entity across namespaces.
+    let src = r#"
+extern "C" int c1(int);
+namespace A { extern "C" int c1(int); }
+namespace B { extern "C" int c1(int); }
+namespace B { extern "C" int c1(int); }
+"#;
+    let scratch = Scratch::new();
+    let path = scratch.write("test.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let rows = namespace_introductions(ast, fe.sm).unwrap();
+            let [in_a, first_in_b, second_in_b] = rows.as_slice() else { panic!("{rows:#?}") };
+            for (row, namespace, first) in
+                [(in_a, "A", true), (first_in_b, "B", true), (second_in_b, "B", false)]
+            {
+                assert_eq!(row.name, name(ast, "c1"));
+                assert_eq!(row.entity, in_a.entity);
+                assert_eq!(row.namespace, ns(ast, &[namespace]));
+                assert_eq!(row.visible, Visibility::Member);
+                assert_eq!(row.first_in_unit, first);
+            }
+        });
+    }
 }
 
 #[test]

@@ -40,8 +40,18 @@ fn first_introduction_includes_the_pch_prefix() {
     let header = dir.join("prefix.h");
     let main = dir.join("main.cpp");
     let pch = dir.join("prefix.pch");
-    std::fs::write(&header, "namespace lib { int repeated(int); }\n").unwrap();
-    std::fs::write(&main, "namespace lib { int repeated(int) { return 0; } }\n").unwrap();
+    // [dcl.link]/7: a C-linkage entity can be introduced in a new namespace
+    // even when the prefix already introduced it in another namespace.
+    std::fs::write(
+        &header,
+        "namespace lib { int repeated(int); }\nnamespace A { extern \"C\" int cx(int); }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &main,
+        "namespace lib { int repeated(int) { return 0; } }\nnamespace B { extern \"C\" int cx(int); }\n",
+    )
+    .unwrap();
     let [header, main, pch] = [&header, &main, &pch].map(|path| path.to_str().unwrap());
 
     for compat in [19, 22] {
@@ -53,7 +63,7 @@ fn first_introduction_includes_the_pch_prefix() {
                 &["-v", "-fsyntax-only", "-fkiln-pch-snapshot=load", prefix[0], prefix[1], main],
                 Some(Box::new(move |ast, sm, _| {
                     let rows = namespace_introductions(ast, sm).unwrap();
-                    let [first, second] = rows.as_slice() else { panic!("{rows:?}") };
+                    let [first, in_a, second, in_b] = rows.as_slice() else { panic!("{rows:?}") };
                     assert_eq!(first.entity, second.entity);
                     assert_eq!(first.visible, Visibility::Member);
                     assert_eq!(second.visible, Visibility::Member);
@@ -66,6 +76,16 @@ fn first_introduction_includes_the_pch_prefix() {
                     };
                     assert_eq!(spelling(first), Some("int repeated(int);"));
                     assert_eq!(spelling(second), Some("int repeated(int) { return 0; }"));
+                    assert_eq!(in_a.name, DeclName::ident(ast.symbols().intern("cx")));
+                    assert_eq!(in_b.name, in_a.name);
+                    assert_eq!(in_a.entity, in_b.entity);
+                    assert_ne!(in_a.namespace, in_b.namespace);
+                    for row in [in_a, in_b] {
+                        assert_eq!(row.visible, Visibility::Member);
+                        assert!(row.first_in_unit);
+                    }
+                    assert_eq!(sm.is_snapshot_prefix_loc(in_a.begin), native);
+                    assert!(!sm.is_snapshot_prefix_loc(in_b.begin));
                 })),
             );
             if native {

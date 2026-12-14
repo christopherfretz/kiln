@@ -3483,7 +3483,8 @@ Each row carries the entity's first declaration, the particular written
 redeclaration, its primary target namespace, its typed declaration name
 (including operator-function-ids), and the source file and range of the
 full declaration. A function template's wrapper represents its shared
-pattern extent. Using-declarations have kind `Using` and use their own
+pattern extent. Deduction guides, including guide templates, produce
+no rows ([temp.deduct.guide]/1). Using-declarations have kind `Using` and use their own
 declaration identity, with their targets represented by using-shadows.
 Locations retain their inclusion instance. A macro-delivered name,
 qualifier start or declaration boundary yields `MacroSpelled` and no
@@ -3510,9 +3511,15 @@ ordinary lookup finds any redeclaration of that primary, `NotVisible`
 for a lookup answer without an unambiguous match, and `Unproven` when
 exact lookup lacks evidence.
 
+A file-spelled explicit instantiation, whether a definition or an
+`extern template` declaration, gives a `NotVisible` row when exact
+lookup answers, since it introduces no lookup binding ([temp.explicit]).
+
 `first_in_unit` is true exactly on the first `Member` row of an entity
-written in this unit. Every other row has it clear, including all rows
-for an entity with no `Member`. Textual headers and a PCH prefix belong
+in its target namespace in this unit. Different namespaces can each
+introduce the same C-linkage entity ([dcl.link]/7). Every other row has
+it clear, including all rows for an entity with no `Member` in that
+namespace. Textual headers and a PCH prefix belong
 to the unit. Rows owned by other module units are outside the enumeration,
 and imported declarations can affect the exact lookup verdict.
 `name_kinds` lists the distinct declaration kinds found at that end
