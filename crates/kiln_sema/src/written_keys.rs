@@ -9830,7 +9830,17 @@ impl Sema<'_, '_> {
             return false;
         }
         let parameter = ast.exprs.decl(ret);
-        let Some(template) = ast.template_info(info.template) else { return false };
+        // A forward declaration has its own parameter IDs. Use the list
+        // for the class definition that holds the written body.
+        let Some(written_template) =
+            ast.decls.get(definition).ctx().and_then(|record| ast.described_template(record))
+        else {
+            return false;
+        };
+        if ast.first(written_template) != ast.first(info.template) {
+            return false;
+        }
+        let Some(template) = ast.template_info(written_template) else { return false };
         let params = ast.templates.param_list(template.params).params;
         ast.lists.iter::<DeclId>(params).zip(ast.types.args(args)).any(|(p, arg)| {
             p == parameter

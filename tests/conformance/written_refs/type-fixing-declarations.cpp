@@ -88,6 +88,7 @@ constexpr int wrapped() { return count<int>(3); }
 template<class T> using Wrapped = Result<wrapped() + 0 * sizeof(T)>;
 static_assert(Wrapped<int>::value == 3);
 
+template<int Count> struct Extent;
 template<int N> struct Extent {
   constexpr int size() const { return N; }
 };
