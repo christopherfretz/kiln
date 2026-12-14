@@ -6,6 +6,8 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod numeric_fallback;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
@@ -588,6 +590,8 @@ struct Hazard {
     /// `options.a6_observed_configurations` and records `deps` in the answer's
     /// [`AssumedObservedArms`] (WP-5282).
     waived_by_a6: Option<Box<A6Deps>>,
+    /// A proven numeric fallback supplies a conditional receipt in place of A5.
+    numeric_fallback_a6: Option<Box<A6Deps>>,
     /// When `Some((a5, a6))`, this hazard requires BOTH opt-in A5 (admitting
     /// `a5`) AND opt-in A6 (waiving `a6`) to certify (WP-5282).
     waived_by_a5_and_a6: Option<Box<(A5Deps, A6Deps)>>,
@@ -609,6 +613,7 @@ impl Hazard {
             cause,
             waived_by_a5: None,
             waived_by_a6: None,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6: None,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -628,6 +633,7 @@ impl Hazard {
             cause,
             waived_by_a5: Some(Box::new(if deps.is_none() { A5Deps::Unknown } else { deps })),
             waived_by_a6: None,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6: None,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -655,6 +661,7 @@ impl Hazard {
             cause,
             waived_by_a5: None,
             waived_by_a6,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6: None,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -681,6 +688,7 @@ impl Hazard {
             cause,
             waived_by_a5: None,
             waived_by_a6: None,
+            numeric_fallback_a6: None,
             waived_by_a5_and_a6,
             cancelled_after: None,
             cancelled_after_a5: None,
@@ -2509,6 +2517,12 @@ impl InstanceScan {
         ev: &mut Step7Evidence,
     ) -> bool {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
+            return true;
+        }
+        if options.a6_observed_configurations
+            && let Some(deps) = &h.numeric_fallback_a6
+        {
+            ev.record_a6(deps);
             return true;
         }
         if let Some((until, deps)) = &h.cancelled_after_a5
@@ -5657,6 +5671,14 @@ impl ConfigScopeIndex {
                 raw,
             );
             instances.insert(base, scan);
+        }
+
+        if pp.scope() == PpRecordScope::Full
+            && macro_neutrality_record_complete(pp)
+            && let Some(main) = pp.main_file()
+            && let Some(scan) = instances.get_mut(&sm.loc(main, 0))
+        {
+            certify_numeric_fallback_hazards(ast, sm, pp, &cond_arm_map, scan);
         }
 
         // Build per-file boundary, assumption, and live shielded-instance maps
@@ -13664,13 +13686,7 @@ fn check_skipped_inclusions_for_neutrality(
         return Ok(A6Deps::None);
     }
 
-    let mut conds_by_base: FxHashMap<Loc, Vec<CondIx>> = FxHashMap::default();
-    for (i, row) in pp.conds().iter().enumerate() {
-        if let Some((b, _)) = sm.entry_bounds(row.hash) {
-            conds_by_base.entry(b).or_default().push(CondIx::from_index(i));
-        }
-    }
-    let cond_arm_map = CondArmMap::build(sm, pp, &conds_by_base);
+    let cond_arm_map = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
 
     let mut deps = A6Deps::None;
     for sinc in unentered {
@@ -13695,6 +13711,59 @@ fn check_skipped_inclusions_for_neutrality(
         Ok(A6Deps::Unknown)
     } else {
         Ok(deps)
+    }
+}
+
+fn cond_rows_by_instance(sm: &SourceManager, pp: &PpRecord) -> FxHashMap<Loc, Vec<CondIx>> {
+    let mut rows: FxHashMap<Loc, Vec<CondIx>> = FxHashMap::default();
+    for (i, row) in pp.conds().iter().enumerate() {
+        if let Some((base, _)) = sm.entry_bounds(row.hash) {
+            rows.entry(base).or_default().push(CondIx::from_index(i));
+        }
+    }
+    rows
+}
+
+fn macro_neutrality_record_complete(pp: &PpRecord) -> bool {
+    !pp.gaps().contains(RecordFlags::TRUNCATED)
+        && !pp.gaps().contains(RecordFlags::LOC_SPACE_EXHAUSTED)
+        && !pp.gaps().contains(RecordFlags::IMPORTED)
+        && !pp.gaps().contains(RecordFlags::RESTORED)
+        && pp.images().is_empty()
+        && !pp.incs().iter().any(|inc| inc.outcome == IncOutcome::Imported)
+}
+
+fn certify_numeric_fallback_hazards(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    scan: &mut InstanceScan,
+) {
+    let mut index = None;
+    let mut proofs = FxHashMap::default();
+    for h in &mut scan.hazards {
+        let Some(A5Deps::Known(names)) = h.waived_by_a5.as_deref() else { continue };
+        let Some(name) = names.first().filter(|_| names.len() == 1) else { continue };
+        let Some(proof) = proofs.entry(name.clone()).or_insert_with(|| {
+            // Most A5 hazards have no potential fallback. Build the index
+            // only when the record actually has a skipped definition.
+            if !pp.skipped_macros().iter().any(|row| row.name() == Some(name) && row.is_define()) {
+                return None;
+            }
+            let index = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+            numeric_fallback::prove(index, pp, arms, name)
+        }) else {
+            continue;
+        };
+        if h.witness.is_some_and(|(chain, arm)| chain == arm && proof.guards.contains(&arm))
+            || (h.witness.is_none()
+                && proof.guards.iter().all(|&arm| {
+                    pp.cond(arm).next().is_some_and(|endif| pp.cond(endif).hash < h.at)
+                }))
+        {
+            h.numeric_fallback_a6 = Some(Box::new(proof.deps.clone()));
+        }
     }
 }
 
@@ -13728,24 +13797,29 @@ pub(crate) fn external_macro_neutrality_with_options(
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);
+    let mut fallback_deps = A6Deps::None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
-                return plain(ExternalMacroNeutrality::Unknown(reason));
+                if reason != UnknownNeutralityReason::SkippedDefine
+                    || !options.a6_observed_configurations
+                    || !macro_neutrality_record_complete(pp)
+                {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
+                let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
+                let Some(proof) = numeric_fallback::prove(&index, pp, &arms, name) else {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                };
+                fallback_deps = proof.deps;
             }
             ExternalMacroNeutrality::HeadNeutral => {}
         }
     }
-    let record_incomplete = pp.gaps().contains(RecordFlags::TRUNCATED)
-        || pp.gaps().contains(RecordFlags::LOC_SPACE_EXHAUSTED)
-        || pp.gaps().contains(RecordFlags::IMPORTED)
-        || pp.gaps().contains(RecordFlags::RESTORED)
-        || !pp.images().is_empty()
-        || pp.incs().iter().any(|inc| inc.outcome == IncOutcome::Imported);
-    if record_incomplete {
+    if !macro_neutrality_record_complete(pp) {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let entered_files = collect_entered_files(pp);
@@ -13758,12 +13832,21 @@ pub(crate) fn external_macro_neutrality_with_options(
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
-        Ok(deps) if deps.is_none() => plain(ExternalMacroNeutrality::HeadNeutral),
-        Ok(deps) => ExternalMacroNeutralityEvidence {
-            verdict: ExternalMacroNeutrality::HeadNeutral,
-            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-            assumed_observed_arms: deps.to_public(),
-        },
+        Ok(deps) => {
+            let has_fallback = !fallback_deps.is_none();
+            fallback_deps.merge(&deps);
+            match fallback_deps {
+                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
+                A6Deps::Unknown if has_fallback => {
+                    plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine))
+                }
+                deps => ExternalMacroNeutralityEvidence {
+                    verdict: ExternalMacroNeutrality::HeadNeutral,
+                    assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    assumed_observed_arms: deps.to_public(),
+                },
+            }
+        }
     }
 }
 

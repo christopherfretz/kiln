@@ -3248,12 +3248,30 @@ The position must satisfy each step in order.
        `ll`, with standard case and unsigned combinations). The helper must
        have no macro-stack event. Every skipped definition of the helper must
        have an exact physical directive span that relexes completely to the same
-       one-parameter suffix form. A skipped definition of the queried macro
-       itself still causes a refusal. Pasting uses the raw argument ([cpp.concat]).
+       one-parameter suffix form. Pasting uses the raw argument ([cpp.concat]).
        The result remains a preprocessing number ([lex.ppnumber]) and cannot
        rescan as a macro name ([cpp.rescan]).
        The helper itself and calls with other argument forms retain their
        paste obligation.
+       A skipped definition of the queried macro still causes a refusal
+       unless the following A6 integer fallback proof applies. The full
+       record must show a file definition and no `#undef` or macro-stack
+       change for the name. A main-file `#ifndef NAME` or `#if !defined(NAME)`
+       that was not taken can supply a receipt when its only contents are a
+       definition of that name as an integer literal. The observed definition
+       must precede the guard and have the same integer value, either as a
+       literal or a literal-suffix helper call as above. Optional balanced
+       parentheses are transparent to the proof. The shipped resource
+       `<stdint.h>` has a separate inactive freestanding arm for
+       `UINT64_MAX`. The proof checks the wrapper contents and reports the
+       observed exclusion of that arm as a separate dependency. Every
+       skipped definition must be accounted for and its arm must be
+       identifiable and non-live throughout the command. The receipts
+       describe observed configurations and must be discharged for the fleet.
+       Equal literal values do not establish equal C++ expression types.
+       Placement can use the same A6 receipts for hazards attributed solely to
+       the proved fallback guard or to its macro after the guard. It records
+       those receipts even with A5 discovery enabled.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
