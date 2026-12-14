@@ -979,6 +979,9 @@ impl<'a, 'd> Preprocessor<'a, 'd> {
     /// Installs the `#include` / `#embed` / `__has_include` resolver
     /// (default: [`NoIncludes`]).
     pub fn set_include_resolver(&mut self, r: Box<dyn IncludeResolver + 'd>) {
+        if let Some(rec) = self.record.as_deref_mut() {
+            rec.set_skipped_include_lookup(r.skipped_include_lookup());
+        }
         self.resolver = r;
     }
 

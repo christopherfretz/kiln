@@ -10,12 +10,55 @@
 //! way clang does. See `spec/pp.md` "Header search".
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use kiln_source::{
     CanonicalPathAliases, DirCache, FileId, LoadFailures, Overlay, Resolved, SourceManager, WorkDir,
 };
+
+use crate::include::SkippedTargetKey;
+
+/// Maximum size of a single unread skipped `#include` target read for
+/// transitive lex verification (WP-5271). Larger files fail closed.
+const MAX_SKIPPED_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
+/// Result of probing one candidate path through a [`SkippedHeaderFs`] (WP-5271).
+#[derive(Clone, Debug)]
+pub enum SkippedFsProbe {
+    /// Regular file found at this candidate path.
+    Found {
+        /// Canonical identity for memoization and cycle detection.
+        key: SkippedTargetKey,
+        /// Existing `FileId` in `sm`, if this file is already known to `sm`.
+        sm_file: Option<FileId>,
+        /// UTF-8 text when `need_text` was requested; `None` when omitted.
+        text: Option<Arc<str>>,
+    },
+    /// Definitively does not exist as a regular file at this candidate path
+    /// (missing or directory; header search continues to the next search dir).
+    Missing,
+    /// Existence could not be proved absent or the regular file could not be
+    /// safely read/decoded (I/O permission error, special file, oversized file,
+    /// invalid UTF-8, overlay loader failure). Callers fail closed.
+    Opaque,
+}
+
+/// Read-only, side-effect-free filesystem snapshot for resolving and reading
+/// skipped `#include` targets after preprocessing (WP-5271).
+pub trait SkippedHeaderFs: std::fmt::Debug + Send + Sync {
+    /// Probes one candidate `path` without mutating `sm`.
+    fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe;
+}
+
+fn decode_skipped_utf8(bytes: &[u8]) -> Option<Arc<str>> {
+    if bytes.len() as u64 > MAX_SKIPPED_FILE_BYTES {
+        return None;
+    }
+    let s = std::str::from_utf8(bytes).ok()?;
+    Some(Arc::from(s))
+}
 
 /// The group a search directory was given in (clang
 /// `frontend::IncludeDirGroup`).
@@ -546,6 +589,14 @@ pub trait HeaderFs {
     /// The bytes of the regular file at `path` (`#embed`), in a shared
     /// buffer so callers can keep them without copying.
     fn read(&mut self, path: &str) -> Option<Arc<[u8]>>;
+
+    /// Returns a standalone, read-only snapshot of this filesystem for
+    /// resolving and reading skipped `#include` targets after preprocessing
+    /// (WP-5271), without mutating `SourceManager`. Returns `None` if
+    /// unsupported (callers fail closed).
+    fn skipped_fs(&self) -> Option<Arc<dyn SkippedHeaderFs>> {
+        None
+    }
 }
 
 /// The entry names of the directory `path`, or `None`.
@@ -666,6 +717,65 @@ impl HeaderFs for RealFs {
 
     fn read(&mut self, path: &str) -> Option<Arc<[u8]>> {
         read_file_shared(&self.disk(path))
+    }
+
+    fn skipped_fs(&self) -> Option<Arc<dyn SkippedHeaderFs>> {
+        Some(Arc::new(RealSkippedFs { work_dir: self.work_dir.clone() }))
+    }
+}
+
+#[derive(Debug)]
+struct RealSkippedFs {
+    work_dir: WorkDir,
+}
+
+impl SkippedHeaderFs for RealSkippedFs {
+    fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
+        let disk = self.work_dir.join_str(path);
+        let meta = match std::fs::metadata(&disk) {
+            Ok(m) => m,
+            Err(e) => {
+                return if matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory)
+                {
+                    SkippedFsProbe::Missing
+                } else {
+                    SkippedFsProbe::Opaque
+                };
+            }
+        };
+        if meta.is_dir() {
+            return SkippedFsProbe::Missing;
+        }
+        if !meta.is_file() {
+            return SkippedFsProbe::Opaque;
+        }
+        let sm_file = sm.lookup_regular_file_id(Path::new(path));
+        let key = if let Some(fid) = sm_file {
+            SkippedTargetKey::File(fid)
+        } else {
+            let Ok(canon) = std::fs::canonicalize(&disk) else {
+                return SkippedFsProbe::Opaque;
+            };
+            SkippedTargetKey::Disk(canon)
+        };
+        if !need_text {
+            return SkippedFsProbe::Found { key, sm_file, text: None };
+        }
+        if let Some(fid) = sm_file
+            && sm.is_loaded(fid)
+        {
+            return SkippedFsProbe::Found { key, sm_file, text: Some(Arc::from(sm.text(fid))) };
+        }
+        if meta.len() > MAX_SKIPPED_FILE_BYTES {
+            return SkippedFsProbe::Opaque;
+        }
+        let Some(bytes) = read_file_shared(&disk) else {
+            return SkippedFsProbe::Opaque;
+        };
+        let Some(text) = decode_skipped_utf8(&bytes) else {
+            return SkippedFsProbe::Opaque;
+        };
+        SkippedFsProbe::Found { key, sm_file, text: Some(text) }
     }
 }
 
@@ -833,22 +943,133 @@ impl HeaderFs for OverlayFs {
             },
         }
     }
+
+    fn skipped_fs(&self) -> Option<Arc<dyn SkippedHeaderFs>> {
+        Some(Arc::new(OverlaySkippedFs {
+            work_dir: self.real.work_dir.clone(),
+            overlay: Arc::clone(&self.overlay),
+        }))
+    }
+}
+
+#[derive(Debug)]
+struct OverlaySkippedFs {
+    work_dir: WorkDir,
+    overlay: Arc<Overlay>,
+}
+
+impl SkippedHeaderFs for OverlaySkippedFs {
+    fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
+        let disk = self.work_dir.join_str(path);
+        let mut cache = DirCache::default();
+        match self.overlay.resolve(&disk, &mut cache) {
+            Resolved::Missing | Resolved::CreatedDir(_) => SkippedFsProbe::Missing,
+            Resolved::Created { key, content } => {
+                let sm_file = sm.lookup_regular_file_id(Path::new(path));
+                let tkey = sm_file.map_or_else(
+                    || SkippedTargetKey::Overlay(key.identity()),
+                    SkippedTargetKey::File,
+                );
+                if !need_text {
+                    return SkippedFsProbe::Found { key: tkey, sm_file, text: None };
+                }
+                if let Some(fid) = sm_file
+                    && sm.is_loaded(fid)
+                {
+                    return SkippedFsProbe::Found {
+                        key: tkey,
+                        sm_file,
+                        text: Some(Arc::from(sm.text(fid))),
+                    };
+                }
+                let Ok(bytes) = content.bytes() else {
+                    return SkippedFsProbe::Opaque;
+                };
+                let Some(text) = decode_skipped_utf8(&bytes) else {
+                    return SkippedFsProbe::Opaque;
+                };
+                SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text) }
+            }
+            Resolved::Disk { meta, replaced, redirected } => {
+                if meta.is_dir() {
+                    return SkippedFsProbe::Missing;
+                }
+                if !meta.is_file() {
+                    return SkippedFsProbe::Opaque;
+                }
+                let actual = redirected.as_deref().unwrap_or(&disk);
+                let sm_file = sm.lookup_regular_file_id(Path::new(path));
+                let tkey = if let Some(fid) = sm_file {
+                    SkippedTargetKey::File(fid)
+                } else {
+                    let Ok(canon) = std::fs::canonicalize(actual) else {
+                        return SkippedFsProbe::Opaque;
+                    };
+                    SkippedTargetKey::Disk(canon)
+                };
+                if !need_text {
+                    return SkippedFsProbe::Found { key: tkey, sm_file, text: None };
+                }
+                if let Some(fid) = sm_file
+                    && sm.is_loaded(fid)
+                {
+                    return SkippedFsProbe::Found {
+                        key: tkey,
+                        sm_file,
+                        text: Some(Arc::from(sm.text(fid))),
+                    };
+                }
+                let bytes = if let Some(c) = replaced {
+                    let Ok(b) = c.bytes() else {
+                        return SkippedFsProbe::Opaque;
+                    };
+                    b
+                } else {
+                    if meta.len() > MAX_SKIPPED_FILE_BYTES {
+                        return SkippedFsProbe::Opaque;
+                    }
+                    let Some(b) = read_file_shared(actual) else {
+                        return SkippedFsProbe::Opaque;
+                    };
+                    b
+                };
+                let Some(text) = decode_skipped_utf8(&bytes) else {
+                    return SkippedFsProbe::Opaque;
+                };
+                SkippedFsProbe::Found { key: tkey, sm_file, text: Some(text) }
+            }
+        }
+    }
 }
 
 /// An in-memory file tree for tests. Paths are normalized lexically
 /// (`.` and `dir/..` collapse); relative paths are relative to an
 /// implicit working directory. Every ancestor of a file is a directory.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct MemoryFs {
     files: HashMap<String, Arc<[u8]>>,
     dirs: HashSet<String>,
-    loaded: HashMap<String, FileId>,
+    loaded: Arc<Mutex<HashMap<String, FileId>>>,
     /// Calls of [`HeaderFs::open`], [`HeaderFs::is_dir`] /
     /// [`HeaderFs::dir_identity`] and [`HeaderFs::list_dir`] (the system
     /// calls a [`RealFs`] would make).
     opens: u32,
     stats: u32,
     lists: u32,
+}
+
+impl Clone for MemoryFs {
+    fn clone(&self) -> Self {
+        let loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        Self {
+            files: self.files.clone(),
+            dirs: self.dirs.clone(),
+            loaded: Arc::new(Mutex::new(loaded)),
+            opens: self.opens,
+            stats: self.stats,
+            lists: self.lists,
+        }
+    }
 }
 
 impl MemoryFs {
@@ -932,7 +1153,8 @@ impl HeaderFs for MemoryFs {
     fn open(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
         self.opens += 1;
         let n = normalize(path);
-        if let Some(&f) = self.loaded.get(&n) {
+        let mut loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&f) = loaded.get(&n) {
             if sm.is_loaded(f) {
                 return Some(f);
             }
@@ -944,21 +1166,22 @@ impl HeaderFs for MemoryFs {
         let bytes = self.files.get(&n)?;
         let text = String::from_utf8_lossy(bytes).into_owned();
         let f = sm.add_virtual(path, text).ok()?;
-        self.loaded.insert(n, f);
+        loaded.insert(n, f);
         Some(f)
     }
 
     fn identify(&mut self, sm: &SourceManager, path: &str) -> Option<FileId> {
         self.stats += 1;
         let n = normalize(path);
-        if let Some(&f) = self.loaded.get(&n) {
+        let mut loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&f) = loaded.get(&n) {
             return Some(f);
         }
         if !self.files.contains_key(&n) {
             return None;
         }
         let f = sm.add_identified_virtual(path);
-        self.loaded.insert(n, f);
+        loaded.insert(n, f);
         Some(f)
     }
 
@@ -984,6 +1207,45 @@ impl HeaderFs for MemoryFs {
     fn is_file(&mut self, path: &str) -> bool {
         self.stats += 1;
         self.files.contains_key(&normalize(path))
+    }
+
+    fn skipped_fs(&self) -> Option<Arc<dyn SkippedHeaderFs>> {
+        Some(Arc::new(MemorySkippedFs {
+            files: self.files.clone(),
+            loaded: Arc::clone(&self.loaded),
+        }))
+    }
+}
+
+#[derive(Debug)]
+struct MemorySkippedFs {
+    files: HashMap<String, Arc<[u8]>>,
+    loaded: Arc<Mutex<HashMap<String, FileId>>>,
+}
+
+impl SkippedHeaderFs for MemorySkippedFs {
+    fn probe_file(&self, sm: &SourceManager, path: &str, need_text: bool) -> SkippedFsProbe {
+        let n = normalize(path);
+        let Some(bytes) = self.files.get(&n) else {
+            return SkippedFsProbe::Missing;
+        };
+        let sm_file = self
+            .loaded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&n)
+            .copied()
+            .or_else(|| {
+                sm.file_ids().find(|&f| sm.is_virtual(f) && normalize(sm.file_name(f)) == n)
+            });
+        let key = sm_file.map_or_else(|| SkippedTargetKey::Memory(0, n), SkippedTargetKey::File);
+        if !need_text {
+            return SkippedFsProbe::Found { key, sm_file, text: None };
+        }
+        let Some(text) = decode_skipped_utf8(bytes) else {
+            return SkippedFsProbe::Opaque;
+        };
+        SkippedFsProbe::Found { key, sm_file, text: Some(text) }
     }
 }
 

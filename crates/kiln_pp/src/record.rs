@@ -1398,6 +1398,10 @@ pub struct PpRecord {
     /// as new arguments append; not carried by a snapshot.
     #[snap(skip)]
     arg_pos: OnceLock<ArgPosIndex>,
+    /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
+    /// include verification (WP-5271); not carried by a snapshot.
+    #[snap(skip)]
+    skipped_lookup: Option<Arc<dyn crate::include::SkippedIncludeLookup>>,
 }
 
 /// Arguments with at most this many tokens scan linearly on a binary-search
@@ -1573,7 +1577,24 @@ record_methods! {
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
             arg_pos: OnceLock::new(),
+            skipped_lookup: None,
         }
+    }
+
+    /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
+    /// include verification (WP-5271), if the preprocessor's resolver provided one.
+    pub fn skipped_include_lookup(
+        &self,
+    ) -> Option<&Arc<dyn crate::include::SkippedIncludeLookup>> {
+        self.skipped_lookup.as_ref()
+    }
+
+    /// Attaches a read-only `#include` lookup snapshot to this record.
+    pub(crate) fn set_skipped_include_lookup(
+        &mut self,
+        lookup: Option<Arc<dyn crate::include::SkippedIncludeLookup>>,
+    ) {
+        self.skipped_lookup = lookup;
     }
 
     /// Turns on the shadow tables (`PpOptions::shadow`).

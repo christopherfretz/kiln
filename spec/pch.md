@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 334)
+u32 FORMAT_VERSION                      little-endian (now 335)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -531,7 +531,10 @@ Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
 and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
 `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
 
-Version 334 (WP-5105) requires the producer to account for Rule T's type
+Version 334 (WP-5271) adds the skipped `PpRecord::skipped_lookup` field.
+This changes the schema hash while leaving the serialized record shape intact.
+
+Version 335 (WP-5105) requires the producer to account for Rule T's type
 facts and written parts in the existing miss sets (spec/ast.md §18.14.11).
 The Sema root's label in the PCH schema hash records this requirement.
 
