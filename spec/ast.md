@@ -3474,6 +3474,52 @@ directive, macro, guard, inclusion and inactive conditional cases. The
 exact-path certification counterpart to the inactive-paste test awaits
 WP-3994.
 
+##### Namespace introduction rows (WP-5266)
+
+`kiln_driver::namespace_introductions(ast, sm)` enumerates written
+namespace-function, function-template and using-declaration rows in
+translation-unit source order. It requires declaration extents (§19).
+Each row carries the entity's first declaration, the particular written
+redeclaration, its primary target namespace, its typed declaration name
+(including operator-function-ids), and the source file and range of the
+full declaration. A function template's wrapper represents its shared
+pattern extent. Using-declarations have kind `Using` and use their own
+declaration identity, with their targets represented by using-shadows.
+Locations retain their inclusion instance. A macro-delivered name,
+qualifier start or declaration boundary yields `MacroSpelled` and no
+editable end. The start maps to the expansion point if it is a macro
+location.
+
+`Member` requires an unambiguous match for the particular redeclaration
+in `NamespaceLookupAt::lookup` with `NsCounterfactual::NONE`. Lookup at
+the exclusive end uses the rooted namespace path ([namespace.qual])
+and ordinary lookup for functions, or the all-kinds lookup used by a
+using-declarator ([namespace.udecl]/1). The proof compares declaration
+IDs, so redeclarations of an entity have independent verdicts. A using
+row matches a shadow introduced by that particular declaration.
+`FriendOnly` and `BlockScope`
+describe the written friend and block-scope declarations, even if
+some other declaration made their entity visible. `NotVisible` records
+a positional answer without an unambiguous match.
+`Unproven` records sites where exact lookup lacks evidence. A written
+explicit function-template specialization with a file-text end has
+`ExplicitSpecialization` ([temp.expl.spec]), with the primary template's
+canonical declaration and its own lookup verdict
+at the specialization's end. This second verdict is `Visible` when
+ordinary lookup finds any redeclaration of that primary, `NotVisible`
+for a lookup answer without an unambiguous match, and `Unproven` when
+exact lookup lacks evidence.
+
+`first_in_unit` is true exactly on the first `Member` row of an entity
+written in this unit. Every other row has it clear, including all rows
+for an entity with no `Member`. Textual headers and a PCH prefix belong
+to the unit. Rows owned by other module units are outside the enumeration,
+and imported declarations can affect the exact lookup verdict.
+`name_kinds` lists the distinct declaration kinds found at that end
+by all-kinds lookup, including hidden tags and the targets of
+using-shadows. An empty list is a proven miss. A missing list means
+there was no exact lookup answer, including macro-spelled rows.
+
 ##### Namespace using-declaration insertion (WP-5215)
 
 `using_decl_admissible(fe, file, offset, path, entity)` and the corresponding

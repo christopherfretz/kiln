@@ -43,6 +43,7 @@ use crate::placement::{
 mod adl_call;
 mod default_args;
 mod in_place;
+mod introductions;
 mod landing;
 mod member;
 mod namespace_declarator;
@@ -56,6 +57,10 @@ mod template_id;
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, MacroArgumentEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
+};
+pub use introductions::{
+    NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
+    NamespaceIntroductionsError, NamespacePrimaryVisibility, namespace_introductions,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
