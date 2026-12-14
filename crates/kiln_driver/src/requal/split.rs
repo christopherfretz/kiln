@@ -58,12 +58,22 @@ pub struct SplitSegmentRefusal {
     pub segment: Option<usize>,
     /// Offending physical lexical namespace opening, if known.
     pub opening: Option<DeclId>,
-    /// Offending cut or directive boundary location, if known.
+    /// File location of the refusal, or of the opening when no cut or
+    /// directive site is available.
     pub boundary: Option<Loc>,
     /// Offending declaration (for example, a straddling declaration or block), if known.
     pub decl: Option<DeclId>,
     /// Closed refusal reason.
     pub reason: RequalReason,
+}
+
+/// A text-owning member whose placement in a cut opening could not be proved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnplacedMember {
+    /// Lexical opening whose segments could contain this declaration.
+    pub opening: DeclId,
+    /// Declaration without a usable extent in this unit.
+    pub decl: DeclId,
 }
 
 impl SplitSegmentRefusal {
@@ -76,6 +86,32 @@ impl SplitSegmentRefusal {
     ) -> Self {
         Self { segment, opening, boundary, decl, reason }
     }
+}
+
+pub(super) fn locate_refusal(
+    ast: &Ast,
+    sm: &SourceManager,
+    edited_openings: &[DeclId],
+    segments: &[OpeningWrapSegment],
+    mut refusal: SplitSegmentRefusal,
+) -> SplitSegmentRefusal {
+    let first =
+        segments.first().map(|seg| seg.opening).or_else(|| edited_openings.first().copied());
+    let fallback = first.map(|op| outer_opening(ast, op).map_or(op, |root| root.decl));
+    refusal.opening = refusal.opening.or(fallback);
+    let file_loc = |loc| {
+        let at = sm.expansion_loc(loc);
+        (at.is_file() && sm.entry_bounds(at).is_some()).then_some(at)
+    };
+    refusal.boundary = refusal
+        .boundary
+        .and_then(file_loc)
+        .or_else(|| {
+            let opening = ast.namespace_def(refusal.opening?)?;
+            file_loc(opening.namespace_kw)
+        })
+        .or_else(|| file_loc(ast.namespace_def(fallback?)?.namespace_kw));
+    refusal
 }
 
 /// Exact lookup of the namespace prefix of a retained written name.
@@ -567,8 +603,9 @@ pub(super) fn build_split_session<'a, 'c>(
     let (effective, segmented_openings) =
         build_effective_segments(ast, sm, opts, old_root_primary, &by_opening)?;
 
+    let mut unplaced_members = Vec::new();
     for op in segmented_openings {
-        validate_no_straddle(ast, sm, op, &effective[&op])?;
+        validate_no_straddle(ast, sm, op, &effective[&op], &mut unplaced_members)?;
     }
 
     let (directives, mut directive_meta) = validate_added_directives(&session, added, &effective)?;
@@ -605,6 +642,7 @@ pub(super) fn build_split_session<'a, 'c>(
     let session = RequalSession {
         opening_split: true,
         split_reopen_chains: reopen_chains,
+        unplaced_members: unplaced_members.into_boxed_slice(),
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
     session.edited.set(Ok(lookup)).expect("new requalification session");
@@ -635,6 +673,7 @@ fn resolve_dangling_directives<'a, 'c>(
         let chains = std::mem::take(&mut session.split_reopen_chains);
         session = RequalSession {
             opening_split: true,
+            unplaced_members: std::mem::take(&mut session.unplaced_members),
             split_reopen_chains: chains,
             ..RequalSession::new(session.ast, session.sm, session.pp, &NsCounterfactual::NONE)
         };
@@ -1304,8 +1343,14 @@ fn validate_opening_tiling(
             R::InsideMacroInvocation,
         ));
     }
+    if def.lbrace.is_macro()
+        && rbrace.is_macro()
+        && sm.expansion_span(def.lbrace) == sm.expansion_span(rbrace)
+    {
+        return Err(err(segs[0].input_idx, Some(def.lbrace), R::InsideMacroInvocation));
+    }
     let (body_lo, body_hi) = opening_body_bounds(ast, sm, opts, def)
-        .ok_or_else(|| err(segs[0].input_idx, None, R::UnsupportedForm))?;
+        .ok_or_else(|| err(segs[0].input_idx, Some(def.lbrace), R::UnsupportedForm))?;
     let mut prev_cut = None;
     for pair in segs.windows(2) {
         let (a, b_seg) = (pair[0], pair[1]);
@@ -1587,6 +1632,7 @@ fn validate_no_straddle(
     sm: &SourceManager,
     op: DeclId,
     segs: &[IndexedSegment],
+    unplaced: &mut Vec<UnplacedMember>,
 ) -> Result<(), SplitSegmentRefusal> {
     use RequalReason as R;
     for d in ast.members(op) {
@@ -1604,43 +1650,16 @@ fn validate_no_straddle(
             continue;
         }
         if ast.modules.owner(d).unit != 0 {
-            return Err(SplitSegmentRefusal::new(
-                segs[0].input_idx,
-                Some(op),
-                None,
-                Some(d),
-                R::NoEvidence,
-            ));
+            unplaced.push(UnplacedMember { opening: op, decl: d });
+            continue;
         }
         let spans = split_decl_file_spans(ast, sm, d);
-        if spans.is_empty() {
-            return Err(SplitSegmentRefusal::new(
-                segs[0].input_idx,
-                Some(op),
-                None,
-                Some(d),
-                R::NoEvidence,
-            ));
-        }
+        let mut placement_unknown = spans.is_empty();
         for span in spans {
             let Some((lo, hi)) = span else {
-                return Err(SplitSegmentRefusal::new(
-                    segs[0].input_idx,
-                    Some(op),
-                    None,
-                    Some(d),
-                    R::NoEvidence,
-                ));
+                placement_unknown = true;
+                continue;
             };
-            if loc_lt(sm, hi, lo) {
-                return Err(SplitSegmentRefusal::new(
-                    segs[0].input_idx,
-                    Some(op),
-                    None,
-                    Some(d),
-                    R::NoEvidence,
-                ));
-            }
             if let Some((seg_idx, b)) = straddled_boundary(sm, segs, lo, hi) {
                 return Err(SplitSegmentRefusal::new(
                     seg_idx,
@@ -1650,6 +1669,9 @@ fn validate_no_straddle(
                     R::UnsupportedForm,
                 ));
             }
+        }
+        if placement_unknown {
+            unplaced.push(UnplacedMember { opening: op, decl: d });
         }
     }
     Ok(())
@@ -1715,6 +1737,9 @@ fn is_opening_or_descendant(ast: &Ast, mut cur: DeclId, ancestor: DeclId) -> boo
 }
 
 fn enclosing_linkage_or_export(ast: &Ast, mut d: DeclId) -> Option<DeclId> {
+    if d >= ast.decls.next_id() {
+        return None;
+    }
     loop {
         if matches!(ast.decls.get(d).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
             return Some(d);

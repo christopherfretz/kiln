@@ -6,6 +6,7 @@ use std::fmt;
 
 pub use kiln_ast::decl::LinkageLang;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget, NamespaceData};
+use kiln_ast::decl_extents::DeclEnd;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::expr_extent::WrittenExtents;
@@ -72,7 +73,7 @@ use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{
     OpeningWrapSegment, RenameRulePlan, RenameRuleRefusal, RetainedNamespaceLookup,
-    SplitReopenChain, SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal,
+    SplitReopenChain, SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, UnplacedMember,
     rename_rule_plan,
 };
 
@@ -92,6 +93,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    unplaced_members: Box<[UnplacedMember]>,
     split_reopen_chains: Vec<SplitReopenChain>,
     checking_ool_body: Cell<bool>,
     placements: Vec<(DeclId, Loc)>,
@@ -140,6 +142,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            unplaced_members: Box::default(),
             split_reopen_chains: Vec::new(),
             checking_ool_body: Cell::new(false),
             placements: Vec::new(),
@@ -284,6 +287,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             added,
             None,
         )
+        .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
     }
 
     /// [`Self::with_split_segments`] for renaming a namespace `root` at any
@@ -336,6 +340,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             added,
             None,
         )
+        .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
+    }
+
+    /// Members in cut openings that could not be placed. Queries that depend
+    /// on one of these members refuse with `NoEvidence`.
+    #[must_use]
+    pub fn unplaced_members(&self) -> &[UnplacedMember] {
+        &self.unplaced_members
     }
 
     /// Constructs one complete alternative of a namespace split with a
@@ -354,6 +366,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pair: SplitDirectivePair<'_>,
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, None, openings, new_root, added, Some(pair))
+            .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
     }
 
     /// Checks whether the prospective moved counterpart of a retained nested
@@ -1664,8 +1677,7 @@ fn check_namespace_spelling_impl(
             session, row, &original, replaced, target, rooted, proposed,
         );
     }
-    // WP-5135: a call whose lookup ran argument-dependent lookup can be
-    // certified once qualified, by its candidates (`adl_call`).
+    // Compare candidates when the written call ran argument-dependent lookup.
     let found_kind = lookup_kind(session.ast, id, row, declarative);
     let adl_call = matches!(found_kind, Err(R::HiddenEntity))
         && adl_call::is_adl_call(session, row, &original);
@@ -1699,9 +1711,7 @@ fn check_namespace_spelling_impl(
     }
     let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
-    if adl_call && !rooted && path.is_empty() {
-        return Err(R::HiddenEntity);
-    }
+    let adl_as_written = adl_call && !rooted && path.is_empty();
     let definition =
         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
     if rooted && definition.is_some_and(is_tag_definition_kind) {
@@ -1726,9 +1736,14 @@ fn check_namespace_spelling_impl(
         return Err(R::DependentName);
     }
     let site_qualifier = if whole_nns { path.as_slice() } else { qualifier.as_slice() };
+    let forward_class = namespace_forward_class_head(session.ast, id, row);
+    let declared_head = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
+        .then(|| refs.declared(id))
+        .flatten()
+        .or(forward_class.map(|(decl, _)| decl));
     let scopes = check_edit_site_with_boundary(
         session,
-        id,
+        declared_head,
         row,
         &original,
         site_qualifier,
@@ -1736,6 +1751,39 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if let Some((_, entity)) = forward_class {
+        // A standalone declaration's target scope is its own namespace
+        // ([dcl.type.elab]/1, [class.name]). An import can make the old
+        // class visible without making this declaration a redeclaration.
+        // Type lookup includes primary class templates in the ownership check.
+        for view in [session.original_lookup()?, lookup] {
+            for enclosing in scopes.iter() {
+                if !view
+                    .owns_at(
+                        original.start,
+                        enclosing,
+                        None,
+                        entity,
+                        LookupKind::Type,
+                        DeclarativeSpelling::Ordinary,
+                    )
+                    .map_err(lookup_refusal)?
+                {
+                    return Err(R::QualifierUnstable);
+                }
+            }
+        }
+        lookup.check_added_conflicts().map_err(lookup_refusal)?;
+        return Ok(path);
+    }
+    if adl_as_written {
+        if !scopes.is_only(row.enclosing.unwrap_or(session.ast.tu)) {
+            return Err(R::HiddenEntity);
+        }
+        adl_call::check_unqualified_call(session, (id, row), &original, scopes.first)?;
+        lookup.check_added_conflicts().map_err(lookup_refusal)?;
+        return Ok(path);
+    }
     let original_lookup = session.original_lookup()?;
     let expected = if adl_call {
         OriginalFound {
@@ -2507,12 +2555,47 @@ fn check_member_class_placement(
     Ok(owner_ns)
 }
 
+/// Finds an unqualified standalone class forward redeclaration and its
+/// namespace member. The written row can be owned by the template pattern.
+fn namespace_forward_class_head(
+    ast: &Ast,
+    id: WrittenRefId,
+    row: &WrittenRef,
+) -> Option<(DeclId, DeclId)> {
+    if row.role != RefRole::Elaborated || row.qualifier.link() != QualLink::None {
+        return None;
+    }
+    let decl = ast.written_refs.declared(id)?;
+    let head = ast.decls.get(decl);
+    if row.enclosing != Some(decl)
+        || !matches!(head.kind(), DeclKind::CXXRecord | DeclKind::ClassTemplate)
+        || head.loc() != row.range.lo
+        || head.has(DeclFlags::INVALID)
+    {
+        return None;
+    }
+    let lexical = in_place::namespace_parent(ast, decl, true)?;
+    if in_place::namespace_parent(ast, decl, false)? != ast.primary_context(lexical)
+        || !ast.decl_extents.rows_of(decl).any(|extent| {
+            extent.name.lo == row.range.lo
+                && extent.end == DeclEnd::Semi
+                && !extent.body.is_valid()
+                && !extent.qual.is_valid()
+        })
+    {
+        return None;
+    }
+    let canonical = |d| ast.first(ast.described_template(d).unwrap_or(d));
+    let entity = canonical(row.entity?);
+    (entity == canonical(decl)).then_some((decl, entity))
+}
+
 /// Proves that the edit site, preprocessing context and lookup scopes
 /// provide enough evidence for the proposed spelling.
 #[expect(clippy::too_many_arguments, reason = "all inputs belong to this exact spelling check")]
 fn check_edit_site_with_boundary(
     session: &RequalSession<'_, '_>,
-    id: WrittenRefId,
+    declared_head: Option<DeclId>,
     row: &WrittenRef,
     original: &WrittenName,
     qualifier: &[Symbol],
@@ -2526,10 +2609,6 @@ fn check_edit_site_with_boundary(
         (!original.rooted).then(|| first(&original.qualifier)),
         (!rooted).then(|| first(qualifier)),
     ];
-    let refs = &session.ast.written_refs;
-    let declared_head = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
-        .then(|| refs.declared(id))
-        .flatten();
     let scopes = scope_set(
         session,
         row,

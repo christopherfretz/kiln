@@ -137,7 +137,11 @@ fn metadata_for_nested_namespaces_in_a_split() {
 
 #[test]
 fn metadata_uses_each_split_namespaces_first_opening() {
-    let source = "namespace legacy {
+    // Separating a non-inline reopening of an inline namespace onto its own
+    // projected side would drop inline-ness under `[namespace.def]/5`
+    // (WP-5235), so the split refuses; when both sides start `inline`, both
+    // sides keep `inline == true` along with nested anonymous inline metadata.
+    let non_inline_reopen = "namespace legacy {
   inline namespace versions { constexpr int original() { return 11; } }
 }
 namespace legacy {
@@ -147,9 +151,48 @@ namespace legacy {
   }
 }
 ";
-    let sources = Sources::new("", source);
+    let both_inline =
+        non_inline_reopen.replacen("  namespace versions {", "  inline namespace versions {", 1);
+    let non_inline_sources = Sources::new("", non_inline_reopen);
+    let both_inline_sources = Sources::new("", &both_inline);
     for compat in ["19", "22"] {
-        sources.check(compat, |fe| {
+        non_inline_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let acme = ast.symbols().intern("acme");
+            let legacy = ast.symbols().intern("legacy");
+            let second = ast
+                .namespace_defs()
+                .filter(|d| ast.decls.get(d.decl).name().as_ident() == Some(legacy))
+                .nth(1)
+                .unwrap()
+                .decl;
+            assert_eq!(
+                RequalSession::with_retained_openings(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[second],
+                    acme,
+                    &[],
+                )
+                .unwrap_err(),
+                RequalReason::NoEvidence,
+                "c{compat}: non-inline moved opening must refuse"
+            );
+            let second_opening = non_inline_reopen.rfind("namespace legacy").unwrap();
+            let edited = format!(
+                "{}{}\nint main() {{ return legacy::original() + acme::moved() + acme::versions::hidden() - 39; }}",
+                &non_inline_reopen[..second_opening],
+                non_inline_reopen[second_opening..].replacen(
+                    "namespace legacy",
+                    "namespace acme",
+                    1
+                ),
+            );
+            clang(&non_inline_sources, compat, &edited, Some("no member named 'moved'"));
+        });
+
+        both_inline_sources.check(compat, |fe| {
             let ast = fe.ast;
             let acme = ast.symbols().intern("acme");
             let legacy = ast.symbols().intern("legacy");
@@ -160,7 +203,12 @@ namespace legacy {
                 .unwrap()
                 .decl;
             let session = RequalSession::with_retained_openings(
-                ast, fe.sm, fe.pp.record().unwrap(), &[second], acme, &[],
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[second],
+                acme,
+                &[],
             )
             .unwrap();
             let metadata = |name| {
@@ -171,25 +219,19 @@ namespace legacy {
             assert!(retained.inline && !retained.anonymous);
             let moved = metadata("moved");
             assert!(matches!(moved.namespace, NsRef::New(_)));
-            assert!(!moved.inline && !moved.anonymous);
+            assert!(moved.inline && !moved.anonymous);
             let hidden = metadata("hidden");
             assert!(hidden.inline && hidden.anonymous);
             assert_eq!(hidden.name, None);
             assert_eq!(hidden.parent, Some(moved.namespace));
 
-            let second_opening = source.rfind("namespace legacy").unwrap();
+            let second_opening = both_inline.rfind("namespace legacy").unwrap();
             let edited = format!(
-                "{}{}\nint main() {{ return legacy::original() + acme::versions::moved() + acme::versions::hidden() - 39; }}",
-                &source[..second_opening],
-                source[second_opening..].replacen("namespace legacy", "namespace acme", 1),
+                "{}{}\nint main() {{ return legacy::original() + acme::moved() + acme::hidden() - 39; }}",
+                &both_inline[..second_opening],
+                both_inline[second_opening..].replacen("namespace legacy", "namespace acme", 1),
             );
-            clang(&sources, compat, &edited, None);
-            clang(
-                &sources,
-                compat,
-                &edited.replace("acme::versions::moved()", "acme::moved()"),
-                Some("no member named 'moved'"),
-            );
+            clang(&both_inline_sources, compat, &edited, None);
         });
     }
 }
