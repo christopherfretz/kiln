@@ -17540,6 +17540,89 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
     }
 }
 
+/// Rule B (spec/ast.md §18.14.11, WP-5079): a declaration image can
+/// conservatively charge reads of a pure dependent base choice, including
+/// a fresh consumer specialization; replay certifies both reads (WP-5272).
+#[test]
+fn wp5079_pure_base_choice_declaration_image_precision_gap() {
+    let dir = scratch("wp5079-pure-base-choice");
+    std::fs::write(
+        dir.join("bm4.cppm"),
+        "\
+export module bm4;
+export template <bool B> struct Flag { static constexpr bool value = B; };
+export template <bool B, class A, class C> struct Pick { using type = A; };
+template <class A, class C> struct Pick<false, A, C> { using type = C; };
+export struct Meta {};
+export struct Other {};
+export template <class D> using ToMeta = Flag<__is_convertible(D*, Meta*)>;
+export template <class T, int N> struct CleanH : Pick<__is_same(T, long long), Meta, Other>::type {};
+export template <class T, int N> struct CleanMid : CleanH<T, N> {};
+export struct C6 : CleanH<char, 2> {};
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "\
+import bm4;
+using A = ToMeta<C6>;
+using B = ToMeta<CleanMid<char, 0>>;
+static_assert(!A::value && !B::value);
+",
+    )
+    .unwrap();
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let image = "-fkiln-bmi-image";
+    let image_note = "imported 'bm4' from its declaration image";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let built = kiln_verified(
+            &dir,
+            &[std, compat, keys, image, "-v", "--precompile", "bm4.cppm", "-o", "bm4.pcm"],
+        );
+        assert_eq!(built.code, 0, "{compat}: precompile:\n{}", built.stderr);
+        assert!(built.stderr.contains("with a declaration image of"), "{compat}: {}", built.stderr);
+
+        for (mode, has_image, misses, cert) in
+            [(image, true, 1, 0), ("-fno-kiln-bmi-image", false, 0, 1)]
+        {
+            let used = kiln_verified(
+                &dir,
+                &[
+                    std,
+                    compat,
+                    keys,
+                    mode,
+                    "-v",
+                    "-fsyntax-only",
+                    "-fkiln-dump-written-refs",
+                    "-fmodule-file=bm4=bm4.pcm",
+                    "use.cpp",
+                ],
+            );
+            assert_eq!(used.code, 0, "{compat} {mode}:\n{}", used.stderr);
+            assert_eq!(
+                used.stderr.contains(image_note),
+                has_image,
+                "{compat} {mode}:\n{}",
+                used.stderr
+            );
+            for args in ["C6", "CleanMid<char, 0>"] {
+                let account = format!("<{args}> rows=0 unaccounted={misses} cert={cert}");
+                assert!(
+                    used.stdout.lines().any(|line| {
+                        line.starts_with("keys  key=alias:ToMeta@") && line.ends_with(&account)
+                    }),
+                    "{compat} {mode}: expected {account} in:\n{}",
+                    used.stdout
+                );
+            }
+        }
+    }
+}
+
 /// WP-5085 (spec/ast.md §18.14.11): a key that fills a default template
 /// argument takes the charge of the default's `DefaultArg` key, also when
 /// that key comes from a PCH prefix or a module interface (its image and its
@@ -19694,7 +19777,7 @@ fn wp5211_body_nested_lambda_noexcept_carry_through_pch_and_bmi() {
 }
 
 /// WP-5232 (spec/ast.md §18.14.12): deduction-input provenance round-trips
-/// deterministically through PCH snapshots (`FORMAT_VERSION` 334) and C++20
+/// deterministically through PCH snapshots (`FORMAT_VERSION` 335) and C++20
 /// module declaration images (`IMAGE_VERSION` 214) at compat 19 & 22 under
 /// `KILN_VERIFY_WRITTEN_REFS=1`:
 /// - PCH preserves every operand `ExprId`, `TokenLess` place, `complete` flag,

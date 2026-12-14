@@ -1597,6 +1597,40 @@ impl SourceManager {
         Ok(id)
     }
 
+    /// Returns the existing [`FileId`] of the regular file at `path` if it is
+    /// already known to this source manager (loaded, lazy, or identified),
+    /// without opening, reading, or allocating any new entry or location space
+    /// (WP-5271).
+    pub fn lookup_regular_file_id(&self, path: &Path) -> Option<FileId> {
+        let disk = self.work_dir().join(path);
+        self.lookup_from(&disk)
+    }
+
+    fn lookup_from(&self, disk: &Path) -> Option<FileId> {
+        let Ok(meta) = fs::metadata(disk) else {
+            let o = self.overlay.get()?;
+            return match self.absent(o, disk) {
+                Resolved::Created { key, .. } => {
+                    let mut by_path = lock(&self.by_path);
+                    by_path.get(&FileIdentity::single(key.0))
+                }
+                Resolved::Disk { redirected: Some(at), .. } => self.lookup_from(&at),
+                Resolved::CreatedDir(_)
+                | Resolved::Disk { redirected: None, .. }
+                | Resolved::Missing => None,
+            };
+        };
+        if !meta.is_file() {
+            return None;
+        }
+        let mut by_path = lock(&self.by_path);
+        let identity = by_path.disk_identity(disk, &meta, None).ok()?;
+        if matches!(self.overlaid(&identity), Some(Held::Removed)) {
+            return None;
+        }
+        by_path.get(&identity).filter(|&id| self.file(id).reusable_for_identify())
+    }
+
     /// [`load_regular_file`](Self::load_regular_file) when the caller
     /// already holds the file's expected text (a module file's copy of it,
     /// spec/modules.md §11.3): when the file is not loaded yet and its size
