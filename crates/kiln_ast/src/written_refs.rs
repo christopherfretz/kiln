@@ -381,11 +381,15 @@ pub enum AdlReach {
     /// No ADL, either because the name is not called, the written syntax or
     /// ordinary lookup suppresses ADL, or the call has no written arguments.
     None = 1,
-    /// All written arguments have nondependent types and the associated
-    /// namespaces are fixed at the definition.
+    /// The associated namespace set does not change per specialization.
+    /// A nondependent class type can be incomplete at the definition and
+    /// still give fixed reach.
     Fixed = 2,
-    /// The associated set can change with substitution of a type-dependent
-    /// argument or an argument pack expansion.
+    /// The fail-closed result for a type-dependent written argument or an
+    /// argument pack expansion, including one that can expand to zero
+    /// arguments. It can over-report when the argument form contributes no
+    /// associated namespace, as with a braced-init-list with a type-dependent
+    /// initializer or `pack(sizeof(Args)...)`.
     Dependent = 3,
 }
 
