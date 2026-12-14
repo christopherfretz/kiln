@@ -72,7 +72,7 @@ use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{
     OpeningWrapSegment, RetainedNamespaceLookup, SplitReopenChain, SplitReopenComponent,
-    SplitReopenGroup, SplitSegmentRefusal,
+    SplitReopenGroup, SplitSegmentRefusal, UnplacedMember,
 };
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
@@ -91,6 +91,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    unplaced_members: Box<[UnplacedMember]>,
     split_reopen_chains: Vec<SplitReopenChain>,
     checking_ool_body: Cell<bool>,
     placements: Vec<(DeclId, Loc)>,
@@ -139,6 +140,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            unplaced_members: Box::default(),
             split_reopen_chains: Vec::new(),
             checking_ool_body: Cell::new(false),
             placements: Vec::new(),
@@ -271,6 +273,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, (edited_openings, segments), new_root, added, None)
+            .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
+    }
+
+    /// Members in cut openings that could not be placed. Queries that depend
+    /// on one of these members refuse with `NoEvidence`.
+    #[must_use]
+    pub fn unplaced_members(&self) -> &[UnplacedMember] {
+        &self.unplaced_members
     }
 
     /// Constructs one complete alternative of a namespace split with a
@@ -289,6 +299,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pair: SplitDirectivePair<'_>,
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, openings, new_root, added, Some(pair))
+            .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
     }
 
     /// Checks whether the prospective moved counterpart of a retained nested
@@ -1511,8 +1522,7 @@ fn check_namespace_spelling_impl(
         }
         return check_conversion_spelling(session, row, &original, replaced, target, rooted);
     }
-    // WP-5135: a call whose lookup ran argument-dependent lookup can be
-    // certified once qualified, by its candidates (`adl_call`).
+    // Compare candidates when the written call ran argument-dependent lookup.
     let found_kind = lookup_kind(session.ast, id, row, declarative);
     let adl_call = matches!(found_kind, Err(R::HiddenEntity))
         && adl_call::is_adl_call(session, row, &original);
@@ -1535,7 +1545,8 @@ fn check_namespace_spelling_impl(
     };
     let lookup = session.edited_lookup()?;
     if row.role == RefRole::Type
-        && lookup.is_elaborated_at(row.range.lo).map_err(|_| R::NoEvidence)?
+        && (lookup.is_elaborated_at(row.range.lo).map_err(|_| R::NoEvidence)?
+            || is_elaborated_tag_use(session, row, &original))
     {
         kind = LookupKind::Tag;
     }
@@ -1545,9 +1556,7 @@ fn check_namespace_spelling_impl(
     }
     let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
-    if adl_call && !rooted && path.is_empty() {
-        return Err(R::HiddenEntity);
-    }
+    let adl_as_written = adl_call && !rooted && path.is_empty();
     let definition =
         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
     if rooted && definition.is_some_and(is_tag_definition_kind) {
@@ -1582,6 +1591,14 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if adl_as_written {
+        if !scopes.is_only(row.enclosing.unwrap_or(session.ast.tu)) {
+            return Err(R::HiddenEntity);
+        }
+        adl_call::check_unqualified_call(session, (id, row), &original, scopes.first)?;
+        lookup.check_added_conflicts().map_err(lookup_refusal)?;
+        return Ok(path);
+    }
     let original_lookup = session.original_lookup()?;
     let expected = if adl_call {
         OriginalFound {
@@ -1594,7 +1611,22 @@ fn check_namespace_spelling_impl(
     if expected.candidates.is_empty() {
         return Err(R::QualifierUnstable);
     }
-    let ownership = if needs_ownership {
+    // An unqualified `friend struct S;` searches only the enclosing namespace
+    // (ignoring using-directives and outer namespaces, [basic.lookup.elab]/2),
+    // declaring a new tag there if none is directly owned.
+    let unqualified_friend_tag = row.role == RefRole::Elaborated
+        && !rooted
+        && qualifier.is_empty()
+        && session.ast.written_refs.declared(id).is_some_and(|d| {
+            session.ast.decls.get(d).kind() == DeclKind::Friend
+                && row.entity.is_some_and(|e| {
+                    matches!(
+                        session.ast.decls.get(session.ast.strip_shadow(e)).kind(),
+                        DeclKind::CXXRecord | DeclKind::Enum
+                    )
+                })
+        });
+    let ownership = if needs_ownership || unqualified_friend_tag {
         let entity = row.entity.ok_or(R::DeclaratorId)?;
         Some((entity, declarative_spelling(session.ast, id, row, unchanged, rooted, &qualifier)))
     } else {
@@ -2365,15 +2397,18 @@ fn check_edit_site_with_boundary(
         original.rooted && rooted,
         &leaders,
     )?;
-    // An opaque enum declaration records its name as an elaborated row.
-    // In that row the enclosing enum declaration owns the name token.
-    let opaque_enum = row.role == RefRole::Elaborated
+    // An opaque enum or standalone tag declaration (`enum E : int;`,
+    // `struct S;`) records its name as an elaborated row owned by the tag
+    // declaration itself; it cannot gain a nested-name-specifier
+    // ([dcl.enum]/3, [dcl.type.elab]/1).
+    let standalone_tag = row.role == RefRole::Elaborated
         && row.enclosing.is_some_and(|d| {
             let decl = session.ast.decls.get(d);
-            decl.kind() == DeclKind::Enum && decl.loc() == row.range.lo
+            matches!(decl.kind(), DeclKind::Enum | DeclKind::CXXRecord | DeclKind::ClassTemplate)
+                && decl.loc() == row.range.lo
         });
     if (rooted || !qualifier.is_empty())
-        && (opaque_enum
+        && (standalone_tag
             || is_deduction_guide_name(session, row, original.start)?
             || declared_head.is_some() && session.ast.decls.get(scopes.first).kind().is_function())
     {
@@ -2810,6 +2845,36 @@ fn gcc_rejects_template_qualification(
         DeclKind::VarTemplate => local,
         _ => false,
     }
+}
+
+/// True when a `RefRole::Type` row naming a tag is preceded by `struct`,
+/// `class`, `union`, or `enum` at the same macro position, so `[dcl.type.elab]`
+/// performs tag lookup (ignoring non-type names) even for qualified or
+/// block-scope elaborated-type-specifiers absent from `NsLayout::uses`.
+fn is_elaborated_tag_use(
+    session: &RequalSession<'_, '_>,
+    row: &WrittenRef,
+    original: &WrittenName,
+) -> bool {
+    if !original.start.is_file() {
+        return false;
+    }
+    let Some(entity) = row.entity else { return false };
+    if !matches!(
+        session.ast.decls.get(session.ast.strip_shadow(entity)).kind(),
+        DeclKind::CXXRecord | DeclKind::Enum
+    ) {
+        return false;
+    }
+    let Ok((_, Some(prev))) = written_token_neighbors(session, original.start) else {
+        return false;
+    };
+    let TokKind::Identifier(word) = prev.kind else { return false };
+    let Some(kw) = session.keywords().and_then(|kws| kws.get(word)) else { return false };
+    let Ok(source) = session.source_index() else { return false };
+    source.macro_position(prev.span.lo) == source.macro_position(original.start)
+        && session.ast.macro_state_at(word, prev.span.lo) == Some(MacroState::Undefined)
+        && matches!(kw, Kw::Struct | Kw::Class | Kw::Union | Kw::Enum)
 }
 
 fn tag_hazard(
@@ -4526,8 +4591,10 @@ fn found_key(
         let target = lookup.namespace(NsRef::Real(found)).ok()?;
         return Some(FoundKey::Namespace(target));
     }
+    let decl = ast.indirect_field_leaf(decl).unwrap_or(decl);
     let raw = match found_kind {
         DeclKind::UsingShadow | DeclKind::NamespaceAlias => found,
+        DeclKind::IndirectField => ast.first(ast.indirect_field_leaf(found).unwrap_or(found)),
         _ => ast.first(found),
     };
     Some(FoundKey::Decl(ast.first(decl), raw))
