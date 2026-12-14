@@ -45,18 +45,18 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use super::made_by::MadeBy;
 use super::search::SearchTable;
 use super::{
-    AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion, DeduceRegions,
-    DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
-    InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry,
-    PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
-    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
-    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
-    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
-    RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId,
-    SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessKey,
-    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
+    DeduceRegions, DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId,
+    FoundSetRec, InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId,
+    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
+    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
+    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route,
+    RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionPlace, SmallIds, SpecMiss,
+    SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome,
+    SubstRef, SubstTable, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId,
+    TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -849,7 +849,7 @@ impl WrittenRefs {
 
     /// Entries: known extra-flag bits with their required row state,
     /// and every qualifier before its entry.
-    fn validate_entries(entries: &[WrittenRef]) -> Result<(), &'static str> {
+    fn validate_entries(entries: &[WrittenRef], keys_on: bool) -> Result<(), &'static str> {
         for (i, r) in entries.iter().enumerate() {
             if r.extra_flags & !REF_EXTRA_MASK != 0 {
                 return Err("a written-reference entry with unknown extra flags");
@@ -878,6 +878,11 @@ impl WrittenRefs {
                 && (r.flags & REF_DEPENDENT == 0 || r.entity.is_some())
             {
                 return Err("a dependent-call flag on a resolved written-reference entry");
+            }
+            if (!keys_on && r.adl_reach().is_some())
+                || !AdlReach::valid_entry(r.role, r.flags, r.extra_flags, r.entity.is_some())
+            {
+                return Err("ADL reach on an entry without a dependent lookup and keys");
             }
             if let QualLink::Entry(q) = r.qualifier.link()
                 && q.index() >= i
@@ -937,7 +942,7 @@ impl WrittenRefs {
             |a: Option<AdlSetId>| a.is_none_or(|a| (a.0.get() as usize) <= s.adl_sets.len());
         let route_ok =
             |rt: Option<RouteSetId>| rt.is_none_or(|r| (r.0.get() as usize) <= s.route_sets.len());
-        Self::validate_entries(&s.entries)?;
+        Self::validate_entries(&s.entries, s.keys_on)?;
         Self::validate_leads(&s)?;
         Self::validate_declared(&s)?;
         Self::validate_dtor_companions(&s)?;
@@ -1372,6 +1377,11 @@ impl WrittenRefs {
         if !keys {
             self.subst = SubstTable::default();
             self.unrecorded.retain(|u| !u.keys_only());
+            if producer {
+                for entry in &mut self.entries {
+                    entry.extra_flags &= !REF_ADL_REACH_MASK;
+                }
+            }
             return;
         }
         if !producer {
@@ -2010,7 +2020,7 @@ mod tests {
         }
     }
 
-    /// spec/ast.md §18.12.8 (WP-5114): the dependent-call record
+    /// spec/ast.md §18.12.8 (WP-5114, WP-5249): the dependent-call record
     /// (`REF_DEPENDENT_CALL`, `REF_CALL_HELD`) is kept once, round-trips
     /// through snapshots, is dropped when the entry is resolved, and a held
     /// bit without the call bit or a call bit on a resolved entry is
@@ -2019,20 +2029,24 @@ mod tests {
     fn dependent_call_record_round_trips_and_validates() {
         let mut ast = new_ast();
         ast.written_refs.set_on(true);
+        ast.written_refs.set_keys_on(true);
         let dep = WrittenRef { flags: REF_DEPENDENT, ..entry(RefQualifier::NONE) };
         let held = ast.written_refs.push(dep).unwrap();
         let free = ast.written_refs.push(dep).unwrap();
         let plain = ast.written_refs.push(dep).unwrap();
-        ast.written_refs.note_dependent_call(held, true);
-        ast.written_refs.note_dependent_call(free, false);
+        ast.written_refs.note_dependent_call(held, true, Some(AdlReach::Fixed));
+        ast.written_refs.note_dependent_call(free, false, Some(AdlReach::Dependent));
         // The first record stands.
-        ast.written_refs.note_dependent_call(free, true);
+        ast.written_refs.note_dependent_call(free, true, Some(AdlReach::None));
         assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), Some(true));
         assert_eq!(ast.written_refs.get(free).held_by_mangled_type(), Some(false));
         assert_eq!(ast.written_refs.get(plain).held_by_mangled_type(), None);
         let bytes = put(&ast);
         let mut back = new_ast();
-        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).unwrap();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, true), 0).unwrap();
+        assert_eq!(back.written_refs.get(held).adl_reach(), Some(AdlReach::Fixed));
+        assert_eq!(back.written_refs.get(free).adl_reach(), Some(AdlReach::Dependent));
+        assert_eq!(back.written_refs.get(plain).adl_reach(), None);
         assert_eq!(back.written_refs.get(held).held_by_mangled_type(), Some(true));
         assert_eq!(back.written_refs.get(free).held_by_mangled_type(), Some(false));
         assert_eq!(back.written_refs.get(plain).held_by_mangled_type(), None);
@@ -2041,7 +2055,9 @@ mod tests {
         let tu = ast.tu;
         ast.written_refs.set_target(held, Some(tu), None, 0);
         assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
-        ast.written_refs.note_dependent_call(held, false);
+        assert_eq!(ast.written_refs.get(held).adl_reach(), None);
+        ast.written_refs.note_dependent_call(held, false, Some(AdlReach::None));
+        assert_eq!(ast.written_refs.get(held).adl_reach(), None);
         assert_eq!(ast.written_refs.get(held).held_by_mangled_type(), None);
 
         let e = WrittenRef { extra_flags: REF_DEPENDENT_CALL, ..dep };

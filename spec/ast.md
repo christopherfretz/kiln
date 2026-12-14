@@ -12371,7 +12371,7 @@ requires-clauses and enclosing-dependent names in generic lambdas
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.
 
-#### 18.12.8 Whether a mangled type holds a dependent call (WP-5114)
+#### 18.12.8 Mangled types and ADL reach of dependent calls (WP-5114, WP-5249)
 
 A refactoring client that respells the operands of a dependent call (to
 move a namespace, for example) needs to know whether the spelling can
@@ -12427,6 +12427,36 @@ unmangled one. So:
   equivalent ([temp.over.link]/5), so this over-reports; it is the
   fail-closed answer for a rare position.
 
+**Argument-dependent lookup reach.** With substitution keys on,
+`WrittenRef::adl_reach()` gives the reach of argument-dependent lookup
+on a dependent callee pattern entry. For an unqualified, unparenthesized
+callee, the definition's ordinary lookup must allow ADL
+([basic.lookup.argdep]). The record uses the argument expressions and
+arity as written at the definition, before conversions or defaults.
+
+- `Some(AdlReach::None)` means no associated namespaces can be searched.
+  The name is outside a call (such as `&f<T>`), the lookup or syntax
+  disallows ADL (a qualified name, a member, or `(f)(x)`), or the call has
+  no written arguments, including a call that uses only defaults.
+- `Some(AdlReach::Fixed)` means ADL can use the written arguments and
+  their associated namespaces are fixed at the definition. For example,
+  `read<T, Alignment>(memory, order)` has fixed reach when both
+  `memory` and `order` have nondependent types. The callee's template
+  arguments do not contribute associated namespaces.
+- `Some(AdlReach::Dependent)` means substitution can change the reach:
+  a written argument is type-dependent (including an initializer in a
+  nested braced list), or an argument pack expansion can change the
+  arguments or their number, including expansion to zero arguments.
+- `None` means no record is available, including with keys off.
+
+A dependent operator pattern entry that can look up nonmember candidates
+by ADL has dependent reach. An operator whose only candidate route is
+member lookup has no ADL reach. This reach is independent of
+`held_by_mangled_type()`, whose records are for call syntax.
+`FOUND_ADL` in a definition's found set continues to report whether
+the ordinary lookup admitted ADL for the unresolved name, so it can
+coexist with `AdlReach::None` for a zero-argument call.
+
 **The dump.** A held call's entry line prints `held` after `in=` (and
 after `dep-lookup=`, §18.9.1), before `routes=` and `def=`; a call that is
 not held prints nothing, so the dump of a body is unchanged.
@@ -12438,9 +12468,17 @@ with `REF_DEPENDENT_CALL` and that `REF_DEPENDENT_CALL` is on a
 `REF_DEPENDENT` entry without an entity. The parse-time state
 (`mangled_types`, `unmangled_region`) is transient: it is at rest (0,
 `false`) between top-level declarations, where a snapshot is taken. PCH
-`FORMAT_VERSION` 315, `IMAGE_VERSION` 201.
+`FORMAT_VERSION` 315, `IMAGE_VERSION` 201. WP-5249 adds the reach field
+in two further bits of `extra_flags`. A reader validates that it is on
+a dependent pattern entry without an entity and drops it when keys are
+off in the consumer. Resolving a pattern entry also drops its reach.
 
-**Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+**Tests.** `crates/kiln_driver/tests/dependent_adl_reach.rs` checks
+keys-on and keys-off text with Clang compat 19 and 22 and the same
+records carried through a native PCH snapshot and module declaration
+image.
+
+The mangled-type tests are in `crates/kiln_ast/src/written_refs_carry.rs`
 (`dependent_call_record_round_trips_and_validates`: the first record
 stands, round trip, dropped on resolve, invalid combinations rejected),
 `crates/kiln_parse/tests/written_refs.rs`
