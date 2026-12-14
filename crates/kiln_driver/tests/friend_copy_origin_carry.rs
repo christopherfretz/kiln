@@ -277,6 +277,31 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
                     _ => {}
                 }
             } else if r.is_copy {
+                let n = ast.exprs.get(r.expr);
+                if !is_implicit_wrapper(n.kind())
+                    && n.loc().is_valid()
+                    && let Some(cands) = by_key.get(&(n.loc().to_raw(), n.kind() as u32))
+                {
+                    let is_name = matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr);
+                    let ok: Vec<ExprId> = cands
+                        .iter()
+                        .copied()
+                        .filter(|&p| {
+                            !is_name
+                                || same_or_instantiated_from(
+                                    ast,
+                                    ast.exprs.decl(r.expr),
+                                    ast.exprs.decl(p),
+                                )
+                        })
+                        .collect();
+                    assert!(
+                        ok.is_empty(),
+                        "{label}: synthesized copy e{} ({:?}) has compatible same-kind pattern candidates at loc: {ok:?}",
+                        r.expr.raw(),
+                        n.kind()
+                    );
+                }
                 total_copies += 1;
                 synth_copies += 1;
             } else {

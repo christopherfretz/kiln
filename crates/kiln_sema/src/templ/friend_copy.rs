@@ -741,6 +741,68 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Collects all pattern declarations that contribute written expressions
+    /// for `pat_decl`: `pat_decl` itself, its written pattern template (e.g.
+    /// `H<int>::ft` -> `H<T>::ft`), and any friend redeclaration holding the
+    /// template's or function's definition (e.g. declared as a friend in
+    /// `struct A` or `H<T>`, defined as a friend in `struct K`).
+    fn collect_pattern_decls(&self, pat_decl: DeclId) -> Vec<DeclId> {
+        let mut out = Vec::with_capacity(4);
+        out.push(pat_decl);
+        if self.kind_of(pat_decl) == DeclKind::FunctionTemplate {
+            let w = self.written_friend_template(pat_decl);
+            if !out.contains(&w) {
+                out.push(w);
+            }
+            for rd in self.ast.redecls_of(pat_decl) {
+                if rd == pat_decl {
+                    continue;
+                }
+                let Some(p) = self.ast.template_info(rd).and_then(|ti| ti.pattern) else {
+                    continue;
+                };
+                if self.ast.decls.get(p).misc().friend() == FriendKind::None {
+                    continue;
+                }
+                let wr = self.written_friend_template(rd);
+                let wp = self.ast.template_info(wr).and_then(|ti| ti.pattern);
+                let defines = self.ast.decls.function(p).is_some_and(|f| f.body.is_some())
+                    || wp.is_some_and(|x| {
+                        self.ast.decls.function(x).is_some_and(|f| f.body.is_some())
+                    });
+                if defines {
+                    if !out.contains(&rd) {
+                        out.push(rd);
+                    }
+                    if !out.contains(&wr) {
+                        out.push(wr);
+                    }
+                }
+            }
+            let snapshot: Vec<DeclId> = out.clone();
+            for t in snapshot {
+                if let Some(p) = self.ast.template_info(t).and_then(|ti| ti.pattern)
+                    && let Some(def) = self.ast.definition(p)
+                    && self.ast.decls.get(def).misc().friend() != FriendKind::None
+                {
+                    let covered = out
+                        .iter()
+                        .any(|&d| self.ast.template_info(d).and_then(|ti| ti.pattern) == Some(def));
+                    if !covered && !out.contains(&def) {
+                        out.push(def);
+                    }
+                }
+            }
+        } else if self.kind_of(pat_decl).is_function()
+            && let Some(def) = self.ast.definition(pat_decl)
+            && self.ast.decls.get(def).misc().friend() != FriendKind::None
+            && !out.contains(&def)
+        {
+            out.push(def);
+        }
+        out
+    }
+
     fn walk_friend_copy_roots(
         &self,
         roots: &[FriendCopyRoot],
@@ -789,19 +851,10 @@ impl Sema<'_, '_> {
             // earlier overlapping registration).
             reached.retain(|&e| !self.ast.is_friend_copy(e));
             if !reached.is_empty() && !pat_walks.contains_key(&r.pattern) {
-                let pat_wm = pat_wm_by_decl.get(&r.pattern).copied();
-                let mut nodes = full_walker.walk(r.pattern, pat_wm);
-                // For a friend function template instantiated into a class
-                // template specialization (e.g. `H<int>::ft`), its written body
-                // lives on the enclosing class template's friend template
-                // (`H<T>::ft`). Include those written nodes so exact pairs and
-                // location lookups resolve directly into `H<T>::ft`.
-                if self.kind_of(r.pattern) == DeclKind::FunctionTemplate {
-                    let written = self.written_friend_template(r.pattern);
-                    if written != r.pattern {
-                        let w_wm = pat_wm_by_decl.get(&written).copied();
-                        nodes.extend(full_walker.walk(written, w_wm));
-                    }
+                let mut nodes = Vec::new();
+                for pat_d in self.collect_pattern_decls(r.pattern) {
+                    let wm = pat_wm_by_decl.get(&pat_d).copied();
+                    nodes.extend(full_walker.walk(pat_d, wm));
                 }
                 pat_walks.insert(r.pattern, nodes);
             }

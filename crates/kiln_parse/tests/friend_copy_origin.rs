@@ -394,7 +394,26 @@ fn verify_friend_accounting(
                         ast.exprs.get(orig).kind()
                     );
                 }
-            } else if !r.is_copy {
+            } else if r.is_copy {
+                let n = ast.exprs.get(r.expr);
+                if !is_implicit_wrapper(n.kind())
+                    && n.loc().is_valid()
+                    && let Some(cands) = pat_by_key.get(&(n.loc().to_raw(), n.kind() as u32))
+                {
+                    let ok: Vec<ExprId> = cands
+                        .iter()
+                        .copied()
+                        .filter(|&p| name_origin_compatible(ast, r.expr, p))
+                        .collect();
+                    assert!(
+                        ok.is_empty(),
+                        "{ctx_label}: synthesized copy e{} ({:?} @{:?}) has compatible same-kind pattern candidates at loc: {ok:?}",
+                        r.expr.raw(),
+                        n.kind(),
+                        sm.line_col(n.loc())
+                    );
+                }
+            } else {
                 assert!(
                     all_pat_friend_exprs.contains(&r.expr),
                     "{ctx_label}: unaccounted non-copy expr e{} ({:?}) reached from instantiated friend d{}",
@@ -2182,6 +2201,146 @@ fn friend_template_def_redeclared_at_namespace_scope_matches_parm_decl_ref() {
                     }
                 }
                 assert!(saw_parm_dre, "{label}: expected ParmVar DeclRefExpr `l` checked");
+            }
+        }
+    }
+}
+
+const CROSS_CLASS_FRIEND_DECL_AND_DEF: &str = "\
+struct A {
+  int k = 1;
+  template <class U> friend int g(const A&, U);
+};
+struct K {
+  template <class U> friend int g(const A& a, U u) { return a.k + static_cast<int>(u); }
+};
+int use() { A a; return g(a, 1) + g(a, 2L); }
+";
+
+const CLASS_TMPL_DECL_CROSS_CLASS_FRIEND_DEF: &str = "\
+template <class T> struct H {
+  T v;
+  template <class U> friend int g(const H<T>&, U);
+};
+H<int> hi;
+struct K {
+  template <class U> friend int g(const H<int>& h, U u) { return h.v + static_cast<int>(u); }
+};
+int use() { return g(hi, 1) + g(hi, 2L); }
+";
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn cross_class_friend_template_decl_and_def_resolves_to_defining_friend() {
+    for (tag, src, expected_pat, expected_inst) in [
+        ("non_template_decl_and_def", CROSS_CLASS_FRIEND_DECL_AND_DEF, 2usize, 2usize),
+        (
+            "class_template_decl_nontemplate_def",
+            CLASS_TMPL_DECL_CROSS_CLASS_FRIEND_DEF,
+            2usize,
+            3usize,
+        ),
+    ] {
+        for std_ver in [Std::Cxx20, Std::Cxx26] {
+            for compat in [19, 22] {
+                for written_refs in [false, true] {
+                    let label = format!(
+                        "cross_class_friend/{tag}/std={std_ver:?}/compat={compat}/refs={written_refs}"
+                    );
+                    let (ast, sm) = parse_ast_std(src, std_ver, compat, written_refs);
+                    let (pat_friends, inst_friends) =
+                        verify_friend_accounting(&ast, &sm, &label, true);
+                    assert_eq!(pat_friends.len(), expected_pat, "{label}");
+                    assert_eq!(inst_friends.len(), expected_inst, "{label}");
+
+                    // Collect expressions owned by the defining friend in `K`.
+                    let def_friend = pat_friends
+                        .iter()
+                        .copied()
+                        .find(|&fd| {
+                            if let FriendTarget::Decl(t) = ast.decls.friend_target(fd) {
+                                let f = ast.template_info(t).and_then(|ti| ti.pattern).unwrap_or(t);
+                                ast.decls.function(f).is_some_and(|x| x.body.is_some())
+                            } else {
+                                false
+                            }
+                        })
+                        .expect("defining friend in K");
+                    let def_exprs: BTreeSet<ExprId> =
+                        ast.decl_reachable_exprs(def_friend).into_iter().map(|r| r.expr).collect();
+
+                    let mut spec_count = 0usize;
+                    for &fd in &inst_friends {
+                        if ast.decls.get(fd).kind() != DeclKind::Function {
+                            continue;
+                        }
+                        spec_count += 1;
+                        let reach = ast.decl_reachable_exprs(fd);
+                        let mut with_origin = 0usize;
+                        let mut synth = 0usize;
+                        let mut saw_member = false;
+                        let mut saw_cast = false;
+                        let mut saw_binop = false;
+                        for r in &reach {
+                            if let Some(orig) = r.copy_origin {
+                                with_origin += 1;
+                                assert!(
+                                    def_exprs.contains(&orig),
+                                    "{label}: spec d{} copy e{} ({:?}) origin e{} must point into K's defining friend",
+                                    fd.raw(),
+                                    r.expr.raw(),
+                                    ast.exprs.get(r.expr).kind(),
+                                    orig.raw()
+                                );
+                                match ast.exprs.get(r.expr).kind() {
+                                    ExprKind::MemberExpr => {
+                                        assert_eq!(
+                                            ast.exprs.get(orig).kind(),
+                                            ExprKind::MemberExpr,
+                                            "{label}: MemberExpr must match K's MemberExpr"
+                                        );
+                                        saw_member = true;
+                                    }
+                                    ExprKind::CXXStaticCastExpr => {
+                                        assert_eq!(
+                                            ast.exprs.get(orig).kind(),
+                                            ExprKind::CXXStaticCastExpr,
+                                            "{label}: CXXStaticCastExpr must match K's CXXStaticCastExpr"
+                                        );
+                                        saw_cast = true;
+                                    }
+                                    ExprKind::BinaryOperator => {
+                                        assert_eq!(
+                                            ast.exprs.get(orig).kind(),
+                                            ExprKind::BinaryOperator,
+                                            "{label}: BinaryOperator must match K's BinaryOperator"
+                                        );
+                                        saw_binop = true;
+                                    }
+                                    _ => {}
+                                }
+                            } else if r.is_copy {
+                                synth += 1;
+                            }
+                        }
+                        assert_eq!(
+                            synth,
+                            0,
+                            "{label}: spec d{} must have 0 synthesized exprs, got {synth}",
+                            fd.raw()
+                        );
+                        assert!(
+                            with_origin >= 7 && with_origin == reach.len(),
+                            "{label}: spec d{} expected all >= 7 exprs resolved to K's defining friend, got with_origin={with_origin} len={}",
+                            fd.raw(),
+                            reach.len()
+                        );
+                        assert!(saw_member, "{label}: missing MemberExpr counterpart");
+                        assert!(saw_cast, "{label}: missing CXXStaticCastExpr counterpart");
+                        assert!(saw_binop, "{label}: missing BinaryOperator counterpart");
+                    }
+                    assert_eq!(spec_count, 2, "{label}: expected g<int> and g<long>");
+                }
             }
         }
     }
