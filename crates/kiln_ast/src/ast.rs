@@ -1241,6 +1241,33 @@ impl Ast {
         }
     }
 
+    /// The terminal declaration and ordered [`Ast::shadow_named`] steps
+    /// of a using-shadow (spec/ast.md §4.2, WP-5267). The steps start
+    /// with the shadow named by `shadow` and exclude the input and the
+    /// terminal declaration. A directly named target gives no steps,
+    /// and a non-shadow is its own terminal.
+    ///
+    /// On a cycle, returns the input's recorded target and the distinct
+    /// steps seen before the first repeat.
+    pub fn using_terminal(&self, shadow: DeclId) -> (DeclId, Vec<DeclId>) {
+        let mut steps = Vec::new();
+        let Some(mut next) = self.shadow_named(shadow) else {
+            return (self.strip_shadow(shadow), steps);
+        };
+        let mut visited = kiln_source::fx::FxHashSet::default();
+        visited.insert(shadow);
+        loop {
+            if !visited.insert(next) {
+                return (self.strip_shadow(shadow), steps);
+            }
+            steps.push(next);
+            let Some(link) = self.shadow_named(next) else {
+                return (self.strip_shadow(next), steps);
+            };
+            next = link;
+        }
+    }
+
     /// What using-declaration `u` names, in [`Ast::using_shadows`] order:
     /// each shadow with its target and the member that hides it, if any
     /// ([`Ast::shadow_hider`]). The named set is the targets; the members

@@ -99,10 +99,10 @@ impl Sema<'_, '_> {
         extra: ExprId,
     ) {
         let more = self.take_expr_attempts(extra);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -136,10 +136,10 @@ impl Sema<'_, '_> {
         fallback_entry: Option<WrittenRefId>,
     ) {
         let more = self.take_expr_attempts(extra);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -408,7 +408,7 @@ impl Sema<'_, '_> {
         }
         let mut attempts = self.take_expr_attempts(e);
         let more = self.take_expr_attempts(x);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
         self.attach_selection_attempts_to_places(&performers, attempts);

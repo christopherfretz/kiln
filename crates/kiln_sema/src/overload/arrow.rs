@@ -202,7 +202,7 @@ impl Sema<'_, '_> {
         } else {
             crate::written_keys::AttemptBuf::new()
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             match step {
                 Step::Call(e, _) => self.stash_expr_attempts(e, attempts),
                 Step::NotFound | Step::Err => self.stash_expr_attempts(base, attempts),
