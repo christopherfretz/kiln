@@ -761,3 +761,196 @@ fn cross_tu_header_site_detects_other_unit_invocations() {
         });
     }
 }
+
+#[test]
+fn macro_brace_containment_certifies_split_parent_open_close_and_whole() {
+    // With a retained sibling opening of `llvm::yaml`, `llvm::yaml` exists on
+    // both `Real` and `New` sides, so projected scope lookup inside a
+    // macro-delivered brace invocation (`[namespace.def]`, `[cpp.rescan]`)
+    // depends on opening containment matching the opening and closing macro
+    // brace expansion sites directly.
+    let retained_h = "namespace llvm { namespace yaml { struct Unrelated {}; } }\n";
+    let main = "\
+#include \"retained.h\"
+#include \"a.h\"
+#include \"b.h\"
+#include \"flow.h\"
+void llvm::yaml::IO::get() {}
+";
+    let whole_macro = FLOW_H;
+    let open_brace_macro = "\
+#define OPEN_FLOW(T) namespace llvm { namespace yaml { template<> struct Traits<T> {};
+OPEN_FLOW(llvm::yaml::Hex8)
+} }
+";
+    let close_brace_macro = "\
+#define CLOSE_FLOW(T) template<> struct Traits<T> {}; } }
+namespace llvm { namespace yaml {
+CLOSE_FLOW(llvm::yaml::Hex8)
+";
+    for compat in ["19", "22"] {
+        for (label, flow) in [
+            ("whole", whole_macro),
+            ("open_brace", open_brace_macro),
+            ("close_brace", close_brace_macro),
+        ] {
+            let headers =
+                [("retained.h", retained_h), ("a.h", A_H), ("b.h", B_H), ("flow.h", flow)];
+            let all_files = [
+                ("retained.h", retained_h),
+                ("a.h", A_H),
+                ("b.h", B_H),
+                ("flow.h", flow),
+                ("main.cpp", main),
+            ];
+            let sources = multi_file_sources(&headers, main);
+            let mut edited = HashMap::new();
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let session = RequalSession::new(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &NsCounterfactual::NONE,
+                );
+                let terminal = row(fe, main, "llvm::yaml::IO::get");
+                let [a] = root_openings_in(fe, "a.h", "llvm")[..] else { panic!() };
+                let [b] = root_openings_in(fe, "b.h", "llvm")[..] else { panic!() };
+                let [fl] = root_openings_in(fe, "flow.h", "llvm")[..] else { panic!() };
+                let mason = ast.symbols().intern("mason");
+                let yaml = ast.symbols().intern("yaml");
+                let fix = respell_member_declarator_in_place(
+                    &session,
+                    terminal,
+                    &[a, b, fl],
+                    mason,
+                    Unrooted,
+                )
+                .unwrap_or_else(|e| panic!("c{compat} {label}: {e:?}"));
+                assert_eq!(fix.declarator.namespace_prefix, [mason, yaml]);
+                assert_eq!(fix.renamed_headers.len(), 3);
+                assert_eq!(fix.macro_argument_edits.len(), 1);
+                edited = apply_edits(fe, &all_files, "llvm", "mason", Unrooted, &fix);
+            });
+            run_edited_with_clang(
+                compat,
+                &headers,
+                &edited,
+                "int main() { llvm::yaml::Unrelated u; (void)u; \
+                 mason::yaml::IO io; io.get(); \
+                 mason::yaml::Traits<mason::yaml::Hex8> t; (void)t; return 0; }\n",
+                None,
+            );
+        }
+    }
+}
+
+#[test]
+fn refuses_enclosing_nested_opening_colliding_with_leader_or_name() {
+    // An enclosing nested namespace opened earlier in the same expansion
+    // cannot be exempted when its name collides with an unrooted qualifier
+    // leader or the row's own name (`[namespace.def]`, `[basic.lookup.unqual]`).
+    let flow_leader = "\
+#define FLOW(T) namespace llvm { namespace yaml { template<> struct Traits<T> {}; } }
+FLOW(yaml::Hex8)
+";
+    let b_sub = format!("{B_H}namespace llvm {{ namespace yaml {{ namespace sub {{}} }} }}\n");
+    let flow_name = "\
+#define FLOW(T) namespace llvm { namespace yaml { \
+namespace sub { namespace alias = sub; } template<> struct Traits<T> {}; } }
+FLOW(llvm::yaml::Hex8)
+";
+    for compat in ["19", "22"] {
+        let sources_leader =
+            multi_file_sources(&[("a.h", A_H), ("b.h", B_H), ("flow.h", flow_leader)], IO_CPP);
+        sources_leader.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let terminal = row(fe, IO_CPP, "IO::get");
+            let [a] = root_openings_in(fe, "a.h", "llvm")[..] else { panic!() };
+            let [b] = root_openings_in(fe, "b.h", "llvm")[..] else { panic!() };
+            let [fl] = root_openings_in(fe, "flow.h", "llvm")[..] else { panic!() };
+            let mason = ast.symbols().intern("mason");
+            assert_eq!(
+                respell_member_declarator_in_place(
+                    &session,
+                    terminal,
+                    &[a, b, fl],
+                    mason,
+                    Unrooted
+                ),
+                Err(R::Landing(L::EarlierInExpansion)),
+                "c{compat} unrooted leader collision"
+            );
+        });
+
+        let sources_name = multi_file_sources(
+            &[("a.h", A_H), ("b.h", b_sub.as_str()), ("flow.h", flow_name)],
+            IO_CPP,
+        );
+        sources_name.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let terminal = row(fe, IO_CPP, "IO::get");
+            let [a] = root_openings_in(fe, "a.h", "llvm")[..] else { panic!() };
+            let bs = root_openings_in(fe, "b.h", "llvm");
+            let [fl] = root_openings_in(fe, "flow.h", "llvm")[..] else { panic!() };
+            let mut openings = vec![a, fl];
+            openings.extend(bs);
+            let mason = ast.symbols().intern("mason");
+            assert_eq!(
+                respell_member_declarator_in_place(&session, terminal, &openings, mason, Unrooted),
+                Err(R::Landing(L::EarlierInExpansion)),
+                "c{compat} terminal name collision"
+            );
+        });
+    }
+}
+
+#[test]
+fn refuses_inline_enclosing_namespace_inside_macro_opening() {
+    // An enclosing `inline` namespace opened in the same expansion alters
+    // enclosing lookup (`[namespace.def]`, `[basic.lookup.unqual]`) and must
+    // stay refused as `EarlierInExpansion`.
+    let b_inline = "\
+namespace llvm { namespace yaml {
+struct IO { void get(); };
+struct Hex8 {};
+inline namespace v1 {
+template<class T> struct Traits;
+}
+} }
+";
+    let flow_inline = "\
+#define FLOW(T) namespace llvm { namespace yaml { \
+inline namespace v1 { template<> struct Traits<T> {}; } } }
+FLOW(llvm::yaml::Hex8)
+";
+    for compat in ["19", "22"] {
+        let sources =
+            multi_file_sources(&[("a.h", A_H), ("b.h", b_inline), ("flow.h", flow_inline)], IO_CPP);
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let session =
+                RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            let terminal = row(fe, IO_CPP, "IO::get");
+            let [a] = root_openings_in(fe, "a.h", "llvm")[..] else { panic!() };
+            let [b] = root_openings_in(fe, "b.h", "llvm")[..] else { panic!() };
+            let [fl] = root_openings_in(fe, "flow.h", "llvm")[..] else { panic!() };
+            let mason = ast.symbols().intern("mason");
+            assert_eq!(
+                respell_member_declarator_in_place(
+                    &session,
+                    terminal,
+                    &[a, b, fl],
+                    mason,
+                    Unrooted
+                ),
+                Err(R::Landing(L::EarlierInExpansion)),
+                "c{compat} inline enclosing namespace"
+            );
+        });
+    }
+}
