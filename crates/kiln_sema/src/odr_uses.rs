@@ -341,6 +341,30 @@ impl Sema<'_, '_> {
         self.note_odr_pattern_in(q.d, q.loc, q.kind, q.holder, q.unit);
     }
 
+    /// A value-dependent template argument can have a known standard
+    /// lvalue-to-rvalue conversion before its converted node is built.
+    /// Decide reads of local constexpr objects from a tracked templated
+    /// body when substitution builds the converted full-expression.
+    pub(crate) fn defer_nttp_pattern_reads(&mut self, operand: ExprId) {
+        // A trial conversion can lose to a candidate that binds the
+        // same argument by reference.
+        if self.odr_pattern_vars.is_empty() || self.inst.stack.is_sfinae() {
+            return;
+        }
+        let mut reads = Vec::new();
+        self.l2r_potential_results(operand, &mut reads);
+        let ast = &self.ast;
+        self.odr_pattern_vars.retain(|q| {
+            !(reads.contains(&q.e)
+                && q.unit.is_some_and(|u| {
+                    ast.decls.get(u).has(DeclFlags::DEPENDENT_CTX)
+                        || ast.described_template(u).is_some()
+                })
+                && ast.is_function_local(q.d)
+                && ast.decls.var(q.d).is_some_and(|v| v.spec.is_constexpr()))
+        });
+    }
+
     /// Decides the queued variable pattern witnesses at the end of
     /// full-expression `full`: a reference usable in constant
     /// expressions, or a constant usable in constant expressions that is

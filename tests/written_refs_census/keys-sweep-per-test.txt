@@ -453,6 +453,7 @@ tests/conformance/temp.deduct/failed-local-parameter-sfinae.cpp unrecorded-selec
 tests/conformance/temp.deduct/sfinae-memoized-narrowing.cpp unrecorded-selection=1
 tests/conformance/temp.dep.candidate/template-id-definition-lookup.cpp unrecorded-selection=4
 tests/conformance/temp.dep.constexpr/sizeof-type-operand-instantiation-dependent.cpp unrecorded-selection=6
+tests/conformance/temp.dep.constexpr/templated-entity-argument-matrix-run.cpp unrecorded-selection=6
 tests/conformance/temp.dep.expr/conversion-id-void-t-module-image-run.cpp unrecorded-selection=2
 tests/conformance/temp.dep.expr/dependent-base-member-type-dependent-run.cpp unrecorded-selection=1
 tests/conformance/temp.dep.type/injected-class-name-address-of-member.cpp unrecorded-selection=1

@@ -9,8 +9,8 @@ use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitDirectivePair,
-    SplitNamespaceBinding, SplitSegment, SplitSide, SplitUsingDirective,
-    is_split_instantiation_backing, split_decl_file_spans,
+    SplitNamespaceBinding, SplitOpeningIndependence, SplitSegment, SplitSide, SplitUsingDirective,
+    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -237,6 +237,80 @@ pub(super) fn retained_namespace_lookup(
         Ok(rooted)
     })();
     Ok(RetainedNamespaceLookup { components, rooted_retained })
+}
+
+pub(super) fn split_directive_pair_independence(
+    session: &RequalSession<'_, '_>,
+    unresolved_openings: &[DeclId],
+    watched_heads: &[WrittenRefId],
+) -> SplitOpeningIndependence {
+    if !session.opening_split {
+        return SplitOpeningIndependence::Unknown;
+    }
+    let Ok(lookup) = session.edited_lookup() else {
+        return SplitOpeningIndependence::Unknown;
+    };
+    let mut heads = Vec::with_capacity(watched_heads.len());
+    for &id in watched_heads {
+        let Ok(head) = watched_head_for_independence(session, id) else {
+            return SplitOpeningIndependence::Unknown;
+        };
+        heads.push(head);
+    }
+    lookup.split_directive_pair_independence(unresolved_openings, &heads)
+}
+
+fn watched_head_for_independence(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+) -> Result<SplitWatchedHead, RequalReason> {
+    let verdict = retained_namespace_lookup(session, id)?;
+    if verdict.components.is_empty() {
+        return Err(RequalReason::NoEvidence);
+    }
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let terminal = session.written_terminal(id);
+    let terminal_row = refs.get(terminal);
+    let input = refs.get(id);
+    let alias_target = input.role == RefRole::NamespaceAlias;
+    let namespace_name = alias_target || input.role == RefRole::Nns;
+    let unqualified_member = !namespace_name && input.qualifier.link() == QualLink::None;
+    let head = if namespace_name || unqualified_member {
+        id
+    } else {
+        written_namespace_prefix(ast, input.qualifier.link())?
+    };
+    let row = refs.get(head);
+    let original = written_name(session, head, row)?;
+    let declared = matches!(terminal_row.role, RefRole::Redecl | RefRole::SpecTarget)
+        .then(|| refs.declared(terminal))
+        .flatten();
+    let mut path = original.qualifier;
+    path.push(original.terminal);
+    if !unqualified_member && verdict.components.len() < path.len() {
+        return Err(RequalReason::NoEvidence);
+    }
+    let scopes = scope_set(
+        session,
+        terminal_row,
+        declared,
+        original.written,
+        original.rooted,
+        &[(!original.rooted).then_some(path[0])],
+    )?;
+    let query = if unqualified_member {
+        let (kind, _) = lookup_kind(ast, id, row, false)?;
+        SplitWatchedQuery::UnqualifiedMember { name: original.name, kind }
+    } else {
+        SplitWatchedQuery::NamespacePath { path, rooted: original.rooted, alias_target }
+    };
+    Ok(SplitWatchedHead {
+        at: original.start,
+        scopes: scopes.iter().collect(),
+        query,
+        rooted_retained: verdict.rooted_retained.ok(),
+    })
 }
 
 #[derive(Clone, Copy)]
