@@ -9596,6 +9596,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        conv::note_enum_cast_fact_reads(self, ck, self.ety(sub), to);
         let vk = ValueCategory::PRValue;
         let flags = ExprFlags::NONE;
         if style == CastStyle::Functional {

@@ -200,7 +200,7 @@ pub use ambient::{
     AmbientField, AmbientLog, AmbientPart, AmbientSample, AmbientSnapshot, PosChannel, PosRead,
 };
 pub use bmi_ast::CarriedSection as CarriedConstants;
-pub use bmi_image::{CensusRow, ImageCensus, ModuleImage};
+pub use bmi_image::{CensusRow, IMAGE_VERSION as MODULE_IMAGE_VERSION, ImageCensus, ModuleImage};
 pub use class::{BaseSpecInfo, MemInitId, MemInitInfo};
 pub use contracts::{ContractDeclKind, ContractScope};
 pub use decl::{NameClass, TagDefinedIn, TagUse};

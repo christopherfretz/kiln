@@ -272,9 +272,11 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 213 (WP-5243) carries keys-only written template-id recognition
 /// records (`template_ids`) in the written-reference section (`spec/ast.md`
 /// §18.18).
-/// Version 214 (WP-5105) requires Rule T's type-fact and written-part
+/// Version 214 (WP-5111) requires written-reference evidence for reads of
+/// enum underlying and promoted types in the existing extent and key records.
+/// Version 215 (WP-5105) requires Rule T's type-fact and written-part
 /// evidence in the existing extent and body miss records.
-pub(crate) const IMAGE_VERSION: u32 = 214;
+pub const IMAGE_VERSION: u32 = 215;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

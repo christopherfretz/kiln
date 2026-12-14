@@ -219,6 +219,7 @@ pub(crate) fn cast_to(
     {
         let inner = s.ast.exprs.operand(e);
         let loc = s.ast.exprs.get(inner).loc();
+        note_enum_cast_fact_reads(s, ck, from, to);
         let id = s.ast.builder().cast(
             ExprKind::ImplicitCastExpr,
             ck,
@@ -253,15 +254,7 @@ pub(crate) fn raw_cast(
     path: Option<kiln_ast::ListId>,
 ) -> ExprId {
     let loc = s.ast.exprs.get(e).loc();
-    if matches!(
-        ck,
-        CastKind::IntegralCast
-            | CastKind::IntegralToBoolean
-            | CastKind::IntegralToFloating
-            | CastKind::IntegralToPointer
-    ) {
-        s.note_enum_fact_read(ty(s, e));
-    }
+    note_enum_cast_fact_reads(s, ck, ty(s, e), to);
     let id = s.ast.builder().cast(
         ExprKind::ImplicitCastExpr,
         ck,
@@ -276,6 +269,26 @@ pub(crate) fn raw_cast(
         s.note_token_less_builtin_conv(id, loc);
     }
     id
+}
+
+/// A numeric conversion reads the representation of its source and destination enums.
+pub(crate) fn note_enum_cast_fact_reads(
+    s: &mut Sema<'_, '_>,
+    kind: CastKind,
+    from: QualType,
+    to: QualType,
+) {
+    if matches!(
+        kind,
+        CastKind::IntegralCast
+            | CastKind::IntegralToBoolean
+            | CastKind::IntegralToFloating
+            | CastKind::IntegralToPointer
+            | CastKind::FloatingToIntegral
+    ) {
+        s.note_enum_fact_read(from);
+        s.note_enum_fact_read(to);
+    }
 }
 
 /// The pointer type an array of type `q` decays to ([conv.array]): the

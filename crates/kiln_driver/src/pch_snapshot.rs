@@ -482,9 +482,12 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 332 (WP-5243) carries keys-only written template-id recognition
 /// records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
 /// (`spec/ast.md` §18.18).
-/// Version 333 (WP-5105) requires Rule T's type-fact and written-part
+/// Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
+/// and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
+/// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
+/// Version 334 (WP-5105) requires Rule T's type-fact and written-part
 /// evidence in the existing extent and body miss sets.
-pub(crate) const FORMAT_VERSION: u32 = 333;
+pub(crate) const FORMAT_VERSION: u32 = 334;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -764,6 +767,10 @@ const NTTP_TYPE_KEYS_POLICY: &str = "1";
 const QUALIFIED_ROUTE_ORIGINS: &str = "written-reference qualified route origins";
 const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
 
+/// The producer accounted for enum representation reads in stored keys (WP-5111).
+const ENUM_FACT_EVIDENCE: &str = "written-reference enum fact evidence";
+const ENUM_FACT_EVIDENCE_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -808,6 +815,7 @@ fn identity_and_list(
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
+        add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1202,6 +1210,11 @@ fn cxx_policy_difference(
                 QUALIFIED_ROUTE_ORIGINS,
                 QUALIFIED_ROUTE_ORIGINS_POLICY,
                 "written-reference qualified route origins differ",
+            ),
+            (
+                ENUM_FACT_EVIDENCE,
+                ENUM_FACT_EVIDENCE_POLICY,
+                "written-reference enum fact evidence differs",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -2510,6 +2523,18 @@ mod tests {
         assert_eq!(
             cxx_policy_difference(&current, std),
             Some("written-reference qualified route origins differ"),
+        );
+    }
+
+    #[test]
+    fn enum_fact_evidence_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != ENUM_FACT_EVIDENCE);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
         );
     }
 
