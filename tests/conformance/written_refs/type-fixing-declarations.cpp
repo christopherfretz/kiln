@@ -2,7 +2,6 @@
 // Rule T's parser test checks the key verdicts at both compat levels, in
 // both size worlds and in the twin with a fully keyed selection.
 //@ std: c++20
-//@ args: -fkiln-written-ref-keys
 
 #ifndef NARROW
 #define NARROW int
