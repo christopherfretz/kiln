@@ -267,14 +267,20 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
 /// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
 /// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
-/// Version 212 (WP-5165) carries the unit's quiet-window count and parsed
+/// Version 212 (WP-5249) carries the ADL reach of a dependent pattern entry
+/// in the written-reference section.
+/// Version 213 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids`) in the written-reference section (`spec/ast.md`
+/// §18.18).
+/// Version 214 (WP-5165) carries the unit's quiet-window count and parsed
 /// template argument-list spans (`arg_lists`) in `refs`, after
 /// `keys_left_out`, and the selection-coverage region parts (`DeclType`,
 /// `EnumBase`, `Contract`, `Body`, `Members`, `FunctionDefault`) in its
-/// regions.
-/// Version 213 (WP-5243) carries written template-id recognition records in
-/// `refs` when written-reference keys are enabled.
-pub(crate) const IMAGE_VERSION: u32 = 213;
+/// regions (`spec/ast.md` §18.19).
+/// Version 215 (WP-5232) carries function-template deduction-input provenance
+/// (`deduction_inputs`) after `place_attempts` in `refs`, failing closed when
+/// an operand expression lives in an uncarried body.
+pub(crate) const IMAGE_VERSION: u32 = 215;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6027,6 +6033,9 @@ impl Writer<'_, '_, '_> {
         let mut out = Vec::new();
         for (f, t) in &self.s.templ.dependent_member_specs {
             let Some(&rf) = self.recs.get(f) else { continue };
+            if self.s.ast.templates.args_as_written(*f).is_some() {
+                return Err("a dependent member function specialization with explicit arguments");
+            }
             let rt = *self
                 .recs
                 .get(t)

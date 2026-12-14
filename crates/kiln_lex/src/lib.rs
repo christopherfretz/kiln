@@ -30,7 +30,7 @@ pub use dump::{dump, dump_source, dump_token};
 pub use kiln_source::symbol::{Interner, Symbol};
 pub use lexer::{Lexer, lex_scan_bytes};
 pub use options::{CStd, LexMode, LexOptions, Std};
-pub use spelling::{clean, source_offset, spelling};
+pub use spelling::{clean, line_splice_end, skip_line_splices, source_offset, spelling};
 pub use token::{Encoding, Punct, TokFlags, TokKind, Token};
 pub use token_end::{token_end, token_end_split, token_range, token_range_split};
 pub use unicode::{NameMatch, is_identifier, is_unicode_whitespace, lookup_char_name};

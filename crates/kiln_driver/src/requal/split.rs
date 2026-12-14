@@ -9,8 +9,8 @@ use kiln_ast::lookup::LookupFlags;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::{
     BoundarySide, NamespaceLookupAt, NsCounterfactual, NsRef, NsViewError, SplitDirectivePair,
-    SplitNamespaceBinding, SplitSegment, SplitSide, SplitUsingDirective,
-    is_split_instantiation_backing, split_decl_file_spans,
+    SplitNamespaceBinding, SplitOpeningIndependence, SplitSegment, SplitSide, SplitUsingDirective,
+    SplitWatchedHead, SplitWatchedQuery, is_split_instantiation_backing, split_decl_file_spans,
 };
 use kiln_ast::ns_placement::PlacementScope;
 use kiln_ast::templates::SpecKind;
@@ -23,7 +23,11 @@ use kiln_source::macro_history::MacroState;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager, Span};
 
-use crate::placement::{PlacementReason, placement_admissible};
+use crate::placement::{
+    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementOptions,
+    PlacementReason, check_placement_config_scope_exempt, placement_admissible_lexical,
+    placement_admissible_with_options,
+};
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
 use super::landing::{HeaderPlan, RenamedHeader};
@@ -31,9 +35,10 @@ use super::member::check_macro;
 pub use super::split_reopen::{SplitReopenChain, SplitReopenComponent, SplitReopenGroup};
 use super::split_reopen::{opening_body_bounds, validate_reopen_chain};
 use super::{
-    AddedUsingDirective, RequalReason, RequalSession, check_namespace_token, check_root_boundary,
-    check_source_site, has_redirected_namespace_opening, lex_written_name, lookup_kind,
-    lookup_refusal, respell_admissible, scope_set, spelling_path, written_macro, written_name,
+    AddedUsingDirective, DEFAULT_PLACEMENT_OPTIONS, RequalPlacementState, RequalReason,
+    RequalSession, check_namespace_token, check_root_boundary, check_source_site,
+    has_redirected_namespace_opening, lex_written_name, lookup_kind, lookup_refusal,
+    respell_admissible, scope_set, spelling_path, written_macro, written_name,
 };
 
 /// One contiguous half-open wrap segment `[start, end)` within a physical
@@ -234,6 +239,80 @@ pub(super) fn retained_namespace_lookup(
         Ok(rooted)
     })();
     Ok(RetainedNamespaceLookup { components, rooted_retained })
+}
+
+pub(super) fn split_directive_pair_independence(
+    session: &RequalSession<'_, '_>,
+    unresolved_openings: &[DeclId],
+    watched_heads: &[WrittenRefId],
+) -> SplitOpeningIndependence {
+    if !session.opening_split {
+        return SplitOpeningIndependence::Unknown;
+    }
+    let Ok(lookup) = session.edited_lookup() else {
+        return SplitOpeningIndependence::Unknown;
+    };
+    let mut heads = Vec::with_capacity(watched_heads.len());
+    for &id in watched_heads {
+        let Ok(head) = watched_head_for_independence(session, id) else {
+            return SplitOpeningIndependence::Unknown;
+        };
+        heads.push(head);
+    }
+    lookup.split_directive_pair_independence(unresolved_openings, &heads)
+}
+
+fn watched_head_for_independence(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+) -> Result<SplitWatchedHead, RequalReason> {
+    let verdict = retained_namespace_lookup(session, id)?;
+    if verdict.components.is_empty() {
+        return Err(RequalReason::NoEvidence);
+    }
+    let ast = session.ast;
+    let refs = &ast.written_refs;
+    let terminal = session.written_terminal(id);
+    let terminal_row = refs.get(terminal);
+    let input = refs.get(id);
+    let alias_target = input.role == RefRole::NamespaceAlias;
+    let namespace_name = alias_target || input.role == RefRole::Nns;
+    let unqualified_member = !namespace_name && input.qualifier.link() == QualLink::None;
+    let head = if namespace_name || unqualified_member {
+        id
+    } else {
+        written_namespace_prefix(ast, input.qualifier.link())?
+    };
+    let row = refs.get(head);
+    let original = written_name(session, head, row)?;
+    let declared = matches!(terminal_row.role, RefRole::Redecl | RefRole::SpecTarget)
+        .then(|| refs.declared(terminal))
+        .flatten();
+    let mut path = original.qualifier;
+    path.push(original.terminal);
+    if !unqualified_member && verdict.components.len() < path.len() {
+        return Err(RequalReason::NoEvidence);
+    }
+    let scopes = scope_set(
+        session,
+        terminal_row,
+        declared,
+        original.written,
+        original.rooted,
+        &[(!original.rooted).then_some(path[0])],
+    )?;
+    let query = if unqualified_member {
+        let (kind, _) = lookup_kind(ast, id, row, false)?;
+        SplitWatchedQuery::UnqualifiedMember { name: original.name, kind }
+    } else {
+        SplitWatchedQuery::NamespacePath { path, rooted: original.rooted, alias_target }
+    };
+    Ok(SplitWatchedHead {
+        at: original.start,
+        scopes: scopes.iter().collect(),
+        query,
+        rooted_retained: verdict.rooted_retained.ok(),
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -540,7 +619,45 @@ fn append_holder_cut_segments(
     });
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Accumulated step-7 certification evidence for a set of split cuts or
+/// directive sites.
+type Step7SiteEvidence = (PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms);
+
+/// Validates every explicit cut boundary on every explicitly segmented opening,
+/// returning one certified close/reopen plan per distinct boundary alongside
+/// accumulated split-cut assumptions, assumed external macro names, and assumed
+/// non-live conditional arms.
+fn validate_cut_boundaries(
+    session: &RequalSession<'_, '_>,
+    opts: kiln_lex::LexOptions,
+    order: &[DeclId],
+    by_opening: &OpeningMap,
+    roots: (DeclId, Symbol, Symbol),
+) -> Result<(Vec<SplitReopenChain>, Step7SiteEvidence), SplitSegmentRefusal> {
+    let mut reopen_chains = Vec::new();
+    let mut seen_boundaries = HashSet::new();
+    let mut split_cut_assumptions = PlacementAssumptions::NONE;
+    let mut split_cut_assumed = AssumedExternalMacros::None;
+    let mut split_cut_arms = AssumedObservedArms::None;
+    for &op in order {
+        let segs = &by_opening[&op];
+        for pair in segs.windows(2) {
+            let b = pair[1].start.expect("validated cut boundary");
+            let offending = pair[0].input_idx.or(pair[1].input_idx);
+            let (chain, (cut_assumptions, cut_assumed, cut_arms)) =
+                validate_cut_boundary(session, opts, op, (b, pair[1].side), roots, offending)?;
+            split_cut_assumptions.insert(cut_assumptions);
+            split_cut_assumed.merge(&cut_assumed);
+            split_cut_arms.merge(&cut_arms);
+            if seen_boundaries.insert(b) {
+                reopen_chains.push(chain);
+            }
+        }
+    }
+    Ok((reopen_chains, (split_cut_assumptions, split_cut_assumed, split_cut_arms)))
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 pub(super) fn build_split_session<'a, 'c>(
     ast: &'a Ast,
     sm: &'a SourceManager,
@@ -550,12 +667,14 @@ pub(super) fn build_split_session<'a, 'c>(
     new_root: Symbol,
     added: &[AddedUsingDirective<'_>],
     pair: Option<SplitDirectivePair<'_>>,
+    placement_options: &PlacementOptions,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
 
     let mut session = RequalSession {
         opening_split: true,
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
+            .with_placement_options(placement_options.clone())
     };
     validate_edited_openings(ast, root, edited_openings, segments)?;
 
@@ -577,28 +696,14 @@ pub(super) fn build_split_session<'a, 'c>(
     )?;
     session.header_plan = Some(Box::new(headers));
 
-    // Validate every explicit cut boundary on every explicitly segmented opening,
-    // retaining one certified close/reopen plan per distinct boundary.
-    let mut reopen_chains = Vec::new();
-    let mut seen_boundaries = HashSet::new();
-    for &op in &order {
-        let segs = &by_opening[&op];
-        for pair in segs.windows(2) {
-            let b = pair[1].start.expect("validated cut boundary");
-            let offending = pair[0].input_idx.or(pair[1].input_idx);
-            let chain = validate_cut_boundary(
-                &session,
-                opts,
-                op,
-                (b, pair[1].side),
-                (old_root_primary, old_root, new_root),
-                offending,
-            )?;
-            if seen_boundaries.insert(b) {
-                reopen_chains.push(chain);
-            }
-        }
-    }
+    let (mut reopen_chains, (split_cut_assumptions, split_cut_assumed, split_cut_arms)) =
+        validate_cut_boundaries(
+            &session,
+            opts,
+            &order,
+            &by_opening,
+            (old_root_primary, old_root, new_root),
+        )?;
 
     let (effective, segmented_openings) =
         build_effective_segments(ast, sm, opts, old_root_primary, &by_opening)?;
@@ -608,9 +713,17 @@ pub(super) fn build_split_session<'a, 'c>(
         validate_no_straddle(ast, sm, op, &effective[&op], &mut unplaced_members)?;
     }
 
-    let (directives, mut directive_meta) = validate_added_directives(&session, added, &effective)?;
+    let (
+        directives,
+        mut directive_meta,
+        (mut directive_assumptions, mut directive_assumed, mut directive_arms),
+    ) = validate_added_directives(&session, added, &effective)?;
     if let Some(pair) = pair {
-        validate_directive_pair(&session, pair, &effective, &mut directive_meta)?;
+        let (guard_assumptions, guard_assumed, guard_arms) =
+            validate_directive_pair(&session, pair, &effective, &mut directive_meta)?;
+        directive_assumptions.insert(guard_assumptions);
+        directive_assumed.merge(&guard_assumed);
+        directive_arms.merge(&guard_arms);
     }
 
     let lowered: Vec<_> = segments
@@ -639,10 +752,29 @@ pub(super) fn build_split_session<'a, 'c>(
         build_lookup().map_err(|err| map_view_error(ast, sm, err, &effective, &directive_meta))?;
 
     finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
+    let placement_state = if *placement_options == DEFAULT_PLACEMENT_OPTIONS
+        && split_cut_assumed.is_none()
+        && directive_assumed.is_none()
+        && split_cut_arms.is_none()
+        && directive_arms.is_none()
+    {
+        None
+    } else {
+        Some(Box::new(RequalPlacementState {
+            options: placement_options.clone(),
+            split_cut_or_paste_assumed: split_cut_assumed,
+            directive_assumed,
+            split_cut_or_paste_observed_arms: split_cut_arms,
+            directive_observed_arms: directive_arms,
+        }))
+    };
     let session = RequalSession {
         opening_split: true,
+        split_cut_or_paste_assumptions: split_cut_assumptions,
+        directive_assumptions,
+        placement_state,
         header_plan: session.header_plan.take(),
-        split_reopen_chains: reopen_chains,
+        split_reopen_chains: reopen_chains.into_boxed_slice(),
         unplaced_members: unplaced_members.into_boxed_slice(),
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
@@ -657,10 +789,9 @@ fn resolve_dangling_directives<'a, 'c>(
     build_lookup: impl Fn() -> Result<NamespaceLookupAt<'a, 'c>, NsViewError>,
     map_err: impl Fn(NsViewError) -> SplitSegmentRefusal,
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
-    // A lookup through a written using-directive or namespace alias whose
-    // target the split renames whole certifies only if some respelling of it
-    // certifies on its row. Entries without one dangle; marking them can take
-    // another entry's respelling away, so repeat until none is left.
+    // A projected designation that changes the written spelling needs a
+    // certified respelling. Marking an entry as dangling can invalidate
+    // another's respelling, so repeat to a fixed point.
     let mut dangling = HashSet::new();
     loop {
         let found = uncertifiable_renamed_directives(&session);
@@ -672,8 +803,14 @@ fn resolve_dangling_directives<'a, 'c>(
             .map(|lookup| lookup.with_dangling_directives(dangling.iter().copied()))
             .map_err(&map_err)?;
         let chains = std::mem::take(&mut session.split_reopen_chains);
+        let split_cut_or_paste_assumptions = session.split_cut_or_paste_assumptions;
+        let directive_assumptions = session.directive_assumptions;
+        let placement_state = session.placement_state.take();
         session = RequalSession {
             opening_split: true,
+            split_cut_or_paste_assumptions,
+            directive_assumptions,
+            placement_state,
             header_plan: session.header_plan.take(),
             unplaced_members: std::mem::take(&mut session.unplaced_members),
             split_reopen_chains: chains,
@@ -688,7 +825,7 @@ fn validate_directive_pair(
     pair: SplitDirectivePair<'_>,
     effective: &OpeningMap,
     meta: &mut DirectiveMeta,
-) -> Result<(), SplitSegmentRefusal> {
+) -> Result<Step7SiteEvidence, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -706,18 +843,22 @@ fn validate_directive_pair(
     for &part in pair.retained {
         check_macro(session, part, original.start).map_err(refuse)?;
     }
+    let mut assumptions = PlacementAssumptions::NONE;
+    let mut assumed_macros = AssumedExternalMacros::None;
+    let mut assumed_arms = AssumedObservedArms::None;
     if let Some(guard) = pair.guard {
-        let (validated, sites) = validate_added_directives(
-            session,
-            &[AddedUsingDirective {
-                at: guard.at,
-                written: guard.target,
-                rooted: true,
-                target: guard.target,
-                at_boundary: None,
-            }],
-            effective,
-        )?;
+        let (validated, sites, (guard_assumptions, guard_assumed, guard_arms)) =
+            validate_added_directives(
+                session,
+                &[AddedUsingDirective {
+                    at: guard.at,
+                    written: guard.target,
+                    rooted: true,
+                    target: guard.target,
+                    at_boundary: None,
+                }],
+                effective,
+            )?;
         if validated[0].opening != ast.tu {
             return Err(SplitSegmentRefusal::new(
                 None,
@@ -728,8 +869,11 @@ fn validate_directive_pair(
             ));
         }
         meta.extend(sites);
+        assumptions.insert(guard_assumptions);
+        assumed_macros.merge(&guard_assumed);
+        assumed_arms.merge(&guard_arms);
     }
-    Ok(())
+    Ok((assumptions, assumed_macros, assumed_arms))
 }
 
 fn finalize_reopen_chains(
@@ -756,56 +900,83 @@ fn finalize_reopen_chains(
     });
 }
 
-/// The written using-directive or namespace alias of row `id` and the
-/// namespace the split gives it as target, when the split moves that target.
-fn renamed_directive(
-    session: &RequalSession<'_, '_>,
-    id: WrittenRefId,
-) -> Result<Option<(DeclId, NsRef)>, RequalReason> {
-    let ast = session.ast;
+/// The written using-directive or namespace alias for a row, if any.
+fn directive_decl(ast: &Ast, id: WrittenRefId) -> Option<DeclId> {
     let refs = &ast.written_refs;
     if id.index() >= refs.len() {
-        return Ok(None);
+        return None;
     }
     let row = refs.get(id);
     let kind = match row.role {
         RefRole::UsingDirective => DeclKind::UsingDirective,
         RefRole::NamespaceAlias => DeclKind::NamespaceAlias,
-        _ => return Ok(None),
+        _ => return None,
     };
-    let Some(directive) = row.enclosing.filter(|&d| ast.decls.get(d).kind() == kind) else {
-        return Ok(None);
-    };
+    row.enclosing.filter(|&d| ast.decls.get(d).kind() == kind)
+}
+
+/// The written directive or alias and its target when the projection reads
+/// it by a respelling or the written text designates a moved part.
+fn renamed_directive(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+) -> Result<Option<(DeclId, NsRef)>, RequalReason> {
+    let Some(directive) = directive_decl(session.ast, id) else { return Ok(None) };
     let lookup = session.edited_lookup()?;
-    let nominee =
-        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)));
+    // WP-5160: a directive the projection reads by its respelling to the
+    // retained part of its nominee is checked the same way.
+    let respelled = lookup.split_directive_renamed(directive).ok().flatten();
+    let nominee = respelled.or_else(|| {
+        lookup.split_directive_nominee(directive).ok().filter(|ns| matches!(ns, NsRef::New(_)))
+    });
     Ok(nominee.map(|nominee| (directive, nominee)))
 }
 
-/// The target that replaces the whole nomination of a directive or alias
-/// whose target the split renames whole: `replaced` is one more than its named
-/// qualifier components, so the target name goes too, and the target is the
-/// renamed namespace itself.
-pub(super) fn whole_nomination_target(
+/// Uses the projected target for a whole-nomination respelling. On a using
+/// directive, a qualifier replacement that keeps the direct name of a split
+/// nominee uses that nominee's parent. Other qualifiers use written ownership.
+pub(super) fn directive_target(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     replaced: u8,
 ) -> Result<Option<NsRef>, RequalReason> {
-    let Some((_, nominee)) = renamed_directive(session, id)? else { return Ok(None) };
-    let original = written_name(session, id, session.ast.written_refs.get(id))?;
-    Ok((original.qualifier.len() + 1 == usize::from(replaced)).then_some(nominee))
+    let ast = session.ast;
+    let Some(directive) = directive_decl(ast, id) else { return Ok(None) };
+    let row = ast.written_refs.get(id);
+    let renamed = renamed_directive(session, id)?;
+    if let Some((_, nominee)) = renamed {
+        let original = written_name(session, id, row)?;
+        if original.qualifier.len() + 1 == usize::from(replaced) {
+            return Ok(Some(nominee));
+        }
+    }
+
+    // Qualifiers of alias declarations and names that denote aliases keep
+    // the written name's owner.
+    if row.role != RefRole::UsingDirective
+        || row
+            .entity
+            .is_some_and(|d| ast.decls.get(ast.strip_shadow(d)).kind() == DeclKind::NamespaceAlias)
+    {
+        return Ok(None);
+    }
+    let lookup = session.edited_lookup()?;
+    // The written nomination can still find the retained half directly.
+    if renamed.is_none()
+        && !matches!(lookup.split_directive_nominee(directive), Ok(NsRef::Real(primary))
+            if lookup.split_moved_namespace(primary).is_some())
+    {
+        return Ok(None);
+    }
+    Ok(lookup.split_directive_owner(directive).ok())
 }
 
-/// Respelling the nomination of a written using-directive or namespace alias
-/// whose target namespace the split renames whole. The projection keeps the
-/// declaration targeting the renamed namespace
-/// ([`NamespaceLookupAt::split_directive_renamed`]). The first `replaced`
-/// qualifier components are replaced by `proposed` (or `target`'s full path);
-/// one more than the qualifier's length replaces the target name too, so the
-/// whole nomination becomes that path. The spelling must nominate the renamed
-/// namespace at the declaration's position, else `QualifierUnstable` (the
-/// spelling as written included, when it no longer finds it). `None` for any
-/// other row or a declaration whose target the split does not move.
+/// Certifies a directive or alias that designates a moved part or that the
+/// projection reads by a respelling. Replaces the first `replaced` qualifier
+/// components with `proposed` or `target`'s full path. One more than the
+/// qualifier's length replaces the whole nomination. A spelling that fails
+/// to find the projected target at the declaration gives `QualifierUnstable`.
+/// Returns `None` for rows outside this check.
 pub(super) fn renamed_directive_spelling(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
@@ -867,11 +1038,9 @@ pub(super) fn renamed_directive_spelling(
     Ok(Some(path))
 }
 
-/// Written using-directives and namespace aliases that nominate a renamed
-/// namespace in `session`'s projection although no respelling of their whole
-/// nomination (the nominee's full path rooted or unrooted, or a visible tail
-/// of `tail_path`) certifies on their row. They must dangle, so lookups
-/// through them refuse.
+/// Directives and namespace aliases read by a respelling whose whole
+/// nomination has no certified spelling. For a moved target, a visible
+/// relative tail can also certify.
 fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<DeclId> {
     let Ok(lookup) = session.edited_lookup() else { return Vec::new() };
     let mut dangling = Vec::new();
@@ -882,7 +1051,11 @@ fn uncertifiable_renamed_directives(session: &RequalSession<'_, '_>) -> Vec<Decl
             .ok()
             .and_then(|original| u8::try_from(original.qualifier.len() + 1).ok());
         let has_full_path = matches!(lookup.path(nominee), Ok(Some(_)));
-        let tail = lookup.tail_path(nominee).unwrap_or_default();
+        let tail = if matches!(nominee, NsRef::New(_)) {
+            lookup.tail_path(nominee).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let tail_start = usize::from(has_full_path);
         let certified = replaced.is_some_and(|replaced| {
             [true, false]
@@ -1176,13 +1349,16 @@ fn validate_added_directives<'d>(
     session: &RequalSession<'_, '_>,
     added: &[AddedUsingDirective<'d>],
     effective: &OpeningMap,
-) -> Result<(Vec<SplitUsingDirective<'d>>, DirectiveMeta), SplitSegmentRefusal> {
+) -> Result<(Vec<SplitUsingDirective<'d>>, DirectiveMeta, Step7SiteEvidence), SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
     let pp = session.pp;
     let mut directives = Vec::with_capacity(added.len());
     let mut directive_meta: DirectiveMeta = HashMap::new();
+    let mut assumptions = PlacementAssumptions::NONE;
+    let mut assumed_macros = AssumedExternalMacros::None;
+    let mut assumed_arms = AssumedObservedArms::None;
     for directive in added {
         let at = directive.at;
         let site_err =
@@ -1190,8 +1366,19 @@ fn validate_added_directives<'d>(
         let (file, offset) = sm.offset_of(at).ok_or_else(|| site_err(None, None))?;
         let (base, _) = sm.entry_bounds(at).ok_or_else(|| site_err(None, None))?;
         check_source_site(session, Span::new(at, at), base).map_err(|_| site_err(None, None))?;
-        let placement =
-            placement_admissible(ast, sm, pp, file, offset).map_err(|_| site_err(None, None))?;
+        let ev = placement_admissible_with_options(
+            ast,
+            sm,
+            pp,
+            file,
+            offset,
+            session.placement_options(),
+        )
+        .map_err(|_| site_err(None, None))?;
+        let placement = ev.placement;
+        assumptions.insert(ev.assumptions);
+        assumed_macros.merge(&ev.assumed_external_macros);
+        assumed_arms.merge(&ev.assumed_observed_arms);
         let seg_idx = if let Some(segs) = effective.get(&placement.opening) {
             if let Some(pair) = segs.windows(2).find(|pair| pair[1].start == Some(at)) {
                 match directive.at_boundary {
@@ -1235,7 +1422,7 @@ fn validate_added_directives<'d>(
             at_boundary: directive.at_boundary,
         });
     }
-    Ok((directives, directive_meta))
+    Ok((directives, directive_meta, (assumptions, assumed_macros, assumed_arms)))
 }
 
 fn validate_new_root(
@@ -1458,7 +1645,7 @@ fn validate_cut_boundary(
     (b, next_side): (Loc, SplitSide),
     (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
-) -> Result<SplitReopenChain, SplitSegmentRefusal> {
+) -> Result<(SplitReopenChain, Step7SiteEvidence), SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let sm = session.sm;
@@ -1469,12 +1656,9 @@ fn validate_cut_boundary(
     let (base, _) = sm.entry_bounds(b).ok_or_else(|| refuse(None, R::NoEvidence))?;
     check_source_site(session, Span::new(b, b), base).map_err(|reason| refuse(None, reason))?;
 
-    let placement = match placement_admissible(ast, sm, pp, file, offset) {
-        Ok(p) => p,
-        Err(PlacementReason::InsideMacroInvocation) => {
-            return Err(refuse(None, R::InsideMacroInvocation));
-        }
-        Err(PlacementReason::NotMemberBoundary) => {
+    let map_placement_err = |err: PlacementReason| match err {
+        PlacementReason::InsideMacroInvocation => refuse(None, R::InsideMacroInvocation),
+        PlacementReason::NotMemberBoundary => {
             let decl = session.source_index().ok().and_then(|index| {
                 let actual = match index.scope_at(b) {
                     Some(PlacementScope::Namespace(opening, _)) => opening,
@@ -1482,42 +1666,73 @@ fn validate_cut_boundary(
                 };
                 index.neighbours(actual, base, b).0.map(|m| m.decl)
             });
-            return Err(refuse(decl, R::UnsupportedForm));
+            refuse(decl, R::UnsupportedForm)
         }
-        Err(PlacementReason::InsideLinkageOrExport) => {
+        PlacementReason::InsideLinkageOrExport => {
             let decl = session.source_index().ok().and_then(|index| {
                 let lexical = index.lexical_opening_at(b)?;
                 enclosing_linkage_or_export(ast, lexical).or(Some(lexical))
             });
-            return Err(refuse(decl, R::UnsupportedForm));
+            refuse(decl, R::UnsupportedForm)
         }
-        Err(
-            PlacementReason::OpeningSpansFiles
-            | PlacementReason::InsideDirective
-            | PlacementReason::InsideComment
-            | PlacementReason::UnknownText,
-        ) => return Err(refuse(None, R::UnsupportedForm)),
-        Err(
-            PlacementReason::NotInUnit
-            | PlacementReason::NotEditable
-            | PlacementReason::MultipleInstances
-            | PlacementReason::OutsideIncludeGuard
-            | PlacementReason::SkippedGroup
-            | PlacementReason::NoRecord,
-        ) => return Err(refuse(None, R::NoEvidence)),
+        PlacementReason::OpeningSpansFiles
+        | PlacementReason::InsideDirective
+        | PlacementReason::InsideComment
+        | PlacementReason::UnknownText
+        | PlacementReason::ConditionalArmChangesScope { .. }
+        | PlacementReason::OuterNotEnclosing
+        | PlacementReason::ConditionalEntry { .. }
+        | PlacementReason::SystemIncludesUserText => refuse(None, R::UnsupportedForm),
+        PlacementReason::NotInUnit
+        | PlacementReason::NotEditable
+        | PlacementReason::MultipleInstances
+        | PlacementReason::OutsideIncludeGuard
+        | PlacementReason::SkippedGroup
+        | PlacementReason::NoRecord => refuse(None, R::NoEvidence),
     };
+
+    let (placement, live_base, live_at, gap_lo) =
+        placement_admissible_lexical(ast, sm, pp, file, offset).map_err(&map_placement_err)?;
 
     if !is_opening_or_descendant(ast, placement.opening, op) {
         return Err(refuse(None, R::UnsupportedForm));
     }
-    validate_reopen_chain(
+    let chain = validate_reopen_chain(
         session,
         opts,
         (op, placement.opening),
         (b, next_side),
         (root, old_root, new_root),
         seg_idx,
+    )?;
+    // Enclosing nested namespace openings proved by `validate_reopen_chain` to
+    // close and reopen via a pure paired opener/closer macro are re-emitted as
+    // written (preserving conditional macro configurations across splits),
+    // provided every read definition (live and skipped) of both macros is pure
+    // opener/rbrace or empty and untainted by open/prefix/undef/push-pop.
+    let exempt_pairs: Vec<(Loc, &str, &str)> = chain
+        .groups
+        .iter()
+        .filter_map(|g| {
+            let opener = g.opener_macro.as_deref()?;
+            let closer = g.closer_macro.as_deref()?;
+            let loc = g.opener_macro_span?.lo;
+            Some((loc, opener, closer))
+        })
+        .collect();
+    let cut_ev = check_placement_config_scope_exempt(
+        ast,
+        sm,
+        pp,
+        placement.opening,
+        gap_lo,
+        live_base,
+        live_at,
+        &exempt_pairs,
+        session.placement_options(),
     )
+    .map_err(map_placement_err)?;
+    Ok((chain, cut_ev))
 }
 
 fn validate_child_alignment(

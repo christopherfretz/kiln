@@ -3562,7 +3562,7 @@ impl Parser<'_, '_> {
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
         if fixed.is_some() {
             // The enum-base's part for selection coverage (spec/ast.md
-            // §18.18).
+            // §18.19).
             self.s.note_enum_base_region(d, base_lo, base_hi);
         }
         if let Some((_, at)) = name {

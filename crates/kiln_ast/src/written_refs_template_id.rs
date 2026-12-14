@@ -9,7 +9,7 @@ use std::num::NonZeroU32;
 use kiln_source::fx::FxHashMap;
 use kiln_source::{Loc, Span};
 
-use super::{RefMark, Route, RouteSetId, RouteState, WrittenRefId, WrittenRefs};
+use super::{RefMark, WrittenRefId, WrittenRefs};
 use crate::ids::DeclId;
 use crate::mem::MemRow;
 use crate::names::DeclName;
@@ -153,20 +153,12 @@ pub enum TemplateIdRecognitionBasis {
         /// Whether ordinary lookup was empty or found only non-template
         /// functions.
         lookup: AssumedTemplateLookup,
-        /// Ordinary-lookup routes of the declarations found at parse time
-        /// (empty complete route set for `Empty`, or routes of the found
-        /// non-template functions for `FunctionsOnly`), using the same
-        /// [`RouteSetId`] vocabulary as §18.16.
-        routes: Option<RouteSetId>,
     },
     /// Ordinary or qualified lookup in a namespace, translation-unit, or
     /// template-parameter scope found one or more template declarations.
     LookupFoundTemplate {
         /// Kind of the template(s) found.
         kind: TemplateDeclKind,
-        /// Visibility routes of the found template declarations using the same
-        /// [`RouteSetId`] vocabulary as §18.16.
-        routes: Option<RouteSetId>,
         /// Start index in `WrittenRefs::template_id_decls`.
         templates_start: u32,
         /// Number of found template declarations in `WrittenRefs::template_id_decls`.
@@ -181,8 +173,6 @@ pub enum TemplateIdRecognitionBasis {
         class: DeclId,
         /// Kind of the member template(s) found.
         kind: TemplateDeclKind,
-        /// Visibility routes using the [`RouteSetId`] vocabulary of §18.16.
-        routes: Option<RouteSetId>,
         /// Start index in `WrittenRefs::template_id_decls`.
         templates_start: u32,
         /// Number of found template declarations in `WrittenRefs::template_id_decls`.
@@ -282,23 +272,6 @@ impl TemplateIdRecognition {
     #[must_use]
     pub const fn is_operator_name(&self) -> bool {
         self.flags & TID_OPERATOR_NAME != 0
-    }
-
-    /// Route set recorded on this recognition basis, if any.
-    #[inline]
-    #[must_use]
-    pub const fn route_set(&self) -> Option<RouteSetId> {
-        match self.basis {
-            TemplateIdRecognitionBasis::AssumedTemplate { routes, .. }
-            | TemplateIdRecognitionBasis::LookupFoundTemplate { routes, .. }
-            | TemplateIdRecognitionBasis::ClassMemberTemplate { routes, .. } => routes,
-            TemplateIdRecognitionBasis::ExplicitTemplateKeyword { .. }
-            | TemplateIdRecognitionBasis::InjectedClassName { .. }
-            | TemplateIdRecognitionBasis::QualifiedMemberOfKnownTemplate { .. }
-            | TemplateIdRecognitionBasis::DependentMember
-            | TemplateIdRecognitionBasis::SpliceTemplate
-            | TemplateIdRecognitionBasis::ErrorRecovery => None,
-        }
     }
 
     /// Pool range `(start, len)` in `WrittenRefs::template_id_decls`, if any.
@@ -482,24 +455,6 @@ impl WrittenRefs {
         self.template_ids.decls.get(lo..hi).unwrap_or(&[])
     }
 
-    /// Updates the route set stored directly on template-id record `id` when
-    /// its basis carries routes and does not already store one.
-    pub fn set_template_id_routes(&mut self, id: TemplateIdRecognitionId, set: RouteSetId) {
-        let Some(rec) = self.template_ids.recs.get_mut(id.index()) else {
-            return;
-        };
-        match &mut rec.basis {
-            TemplateIdRecognitionBasis::AssumedTemplate { routes, .. }
-            | TemplateIdRecognitionBasis::LookupFoundTemplate { routes, .. }
-            | TemplateIdRecognitionBasis::ClassMemberTemplate { routes, .. }
-                if routes.is_none() =>
-            {
-                *routes = Some(set);
-            }
-            _ => {}
-        }
-    }
-
     /// Upgrades a class-template lookup/member basis to `InjectedClassName`
     /// once its linked written reference reports `RefLookup::Injected`.
     pub fn upgrade_template_id_injected(
@@ -582,54 +537,6 @@ impl WrittenRefs {
                 _ => {}
             }
         }
-    }
-
-    /// Effective interned route-set id for `rec` (§18.16): returns the route
-    /// set stored on `rec`, or falls back to the linked written reference's
-    /// route set for route-carrying bases.
-    #[inline]
-    #[must_use]
-    pub fn template_id_route_set(&self, rec: &TemplateIdRecognition) -> Option<RouteSetId> {
-        match rec.basis {
-            TemplateIdRecognitionBasis::AssumedTemplate { routes, .. }
-            | TemplateIdRecognitionBasis::LookupFoundTemplate { routes, .. }
-            | TemplateIdRecognitionBasis::ClassMemberTemplate { routes, .. } => {
-                routes.or_else(|| rec.entry.and_then(|e| self.route_set_id(e)))
-            }
-            _ => None,
-        }
-    }
-
-    /// Lookup routes recorded for `rec`, using the same [`Route`] vocabulary
-    /// as ordinary-lookup records (§18.16).
-    #[inline]
-    #[must_use]
-    pub fn template_id_routes(&self, rec: &TemplateIdRecognition) -> &[Route] {
-        self.template_id_route_set(rec).map_or(&[], |set| self.routes_of(set))
-    }
-
-    /// Completeness state of the lookup routes recorded for `rec`.
-    #[inline]
-    #[must_use]
-    pub fn template_id_route_state(&self, rec: &TemplateIdRecognition) -> RouteState {
-        match self.template_id_route_set(rec) {
-            None => RouteState::NotInScope,
-            Some(set) => {
-                if self.route_flags_of(set) & super::ROUTES_COMPLETE != 0 {
-                    RouteState::Complete
-                } else {
-                    RouteState::Incomplete
-                }
-            }
-        }
-    }
-
-    /// Raw route-set flags (`ROUTES_COMPLETE`, `ROUTES_AMBIGUOUS`) recorded
-    /// for `rec`.
-    #[inline]
-    #[must_use]
-    pub fn template_id_route_flags(&self, rec: &TemplateIdRecognition) -> u8 {
-        self.template_id_route_set(rec).map_or(0, |set| self.route_flags_of(set))
     }
 
     /// Updates `enclosing` on template-id recognition records claimed by `d`.

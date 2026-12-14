@@ -449,11 +449,11 @@ fn dependent_site_admissible_with_reach_override(
             return Err(R::NoEvidence(N::NotASite));
         }
         check_member_macro_site(session, m)?;
+        check_requirement_position(session, ix, m)?;
         match refs.selection_coverage(ast, ix, m) {
             SelectionCoverage::Complete => {}
             SelectionCoverage::Incomplete(gap) => return Err(R::NoEvidence(N::Coverage(gap))),
         }
-        check_requirement_position(session, ix, m)?;
     }
 
     let rows = collect_group_rows(session, &members);

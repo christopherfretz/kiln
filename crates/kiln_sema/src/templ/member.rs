@@ -188,10 +188,9 @@ impl Substituter<'_, '_, '_> {
         loc: kiln_source::Loc,
     ) -> SubstResult<Option<crate::templ::spec::SpecDeclaratorId>> {
         let Some((_, info)) = self.sema.ast.spec_info(m).map(|(i, s)| (i, *s)) else {
-            // A dependent class-scope specialization of a constructor
-            // or `operator=` template (`TemplState::dependent_member_specs`):
-            // matched by deduction from its type, as written in the
-            // class, by the declaration (WP-3861).
+            // A dependent class-scope specialization recorded before
+            // deduction. Match its substituted type and written
+            // arguments against the instantiated member templates.
             let Some(&pattern_tmpl) = self.sema.templ.dependent_member_specs.get(&m) else {
                 return Ok(None);
             };
@@ -200,10 +199,17 @@ impl Substituter<'_, '_, '_> {
                 return Ok(None);
             };
             let Some(new_tmpl) = self.sema.template_of(new_pattern) else { return Ok(None) };
+            let args = if let Some(written) = self.sema.ast.templates.args_as_written(m) {
+                let args = self.args(written, loc)?;
+                self.sema.ast.types.args(args).to_vec()
+            } else {
+                Vec::new()
+            };
+            let arg_locs = vec![loc; args.len()];
             return Ok(Some(crate::templ::spec::SpecDeclaratorId {
                 template: new_tmpl,
-                args: Vec::new(),
-                arg_locs: Vec::new(),
+                args,
+                arg_locs,
                 loc,
                 range: kiln_source::Span::new(loc, loc),
                 arg_refs: (0, 0),

@@ -936,6 +936,7 @@ fn module_image_type_patterns_report_uncovered() {
         assert!(made.status.success(), "{compat}\n{}", String::from_utf8_lossy(&made.stderr));
         let used = Command::new(Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++"))
             .current_dir(&dir)
+            .env("KILN_VERIFY_WRITTEN_REFS", "1")
             .arg("-std=c++20")
             .args([
                 compat,
@@ -1948,5 +1949,948 @@ fn member_class_template_friends_report_uncovered() {
             checked >= 10,
             "member_tmpl_friends {compat}: expected >= 10 friend entries:\n{stdout}"
         );
+    }
+}
+
+const REQUIRES_UNCOVERED_SRC: &str = "namespace probe {
+struct Good { using Tag = int; };
+struct Bad {};
+constexpr int hit(Good) { return 1; }
+constexpr int hit(int) { return 1; }
+template<bool B> struct BoolBox {};
+
+// Uncovered: requires-expressions outside Constraint parts.
+template<class T> bool fn_body_if(T t) {
+  if constexpr (requires { hit(t); }) { return true; }
+  return false;
+}
+template<class T> constexpr bool fn_body_ret(T t) {
+  return requires(T u) { hit(u); };
+}
+template<class T> struct StaticInit {
+  static constexpr bool in_cls = requires(T t) { hit(t); };
+  static const bool out_cls;
+};
+template<class T> const bool StaticInit<T>::out_cls = requires(T t) { hit(t); };
+inline constexpr auto gen_lam = [](auto t) {
+  return requires { hit(t); };
+};
+template<class T> bool fn_gen_lam(T t) {
+  auto l = [](auto u) { return requires { hit(u); }; };
+  return l(t);
+}
+template<class T> constexpr bool var_tmpl = requires(T t) { hit(t); };
+template<class T> struct Nsdmi {
+  bool b = requires(T t) { hit(t); };
+};
+template<class T> bool def_arg(T, bool b = requires(T t) { hit(t); }) { return b; }
+template<class T> struct StaticAssertBox {
+  static_assert(requires(T t) { hit(t); } || true);
+};
+template<class T> auto ret_type(T t) -> BoolBox<requires { hit(t); }>;
+template<class T> auto ret_type(T t) -> BoolBox<requires { hit(t); }> { return {}; }
+template<class T> void noexc_spec(T t) noexcept(requires { hit(t); }) {}
+template<class T> struct ExplBox {
+  explicit(requires(T t) { hit(t); }) ExplBox(T) {}
+};
+template<class T> struct BaseBox : BoolBox<requires(T t) { hit(t); }> {};
+template<class T, bool B> struct PartialBox { static constexpr int v = 0; };
+template<class T> struct PartialBox<T, requires(T t) { hit(t); }> {
+  static constexpr int v = 1;
+};
+template<class T> bool nested_body(T t) {
+  return requires { requires requires { hit(t); }; };
+}
+template<class T> concept LamInConcept = [] { return requires(T t) { hit(t); }; }();
+#define REQ_WRAP(T, expr) requires(T t) { expr; }
+template<class T> bool macro_body(T) { return REQ_WRAP(T, hit(t)); }
+
+// Spliced requires-expressions (also uncovered, never complete).
+template<class T> using AliasReq = BoolBox<requires(T t) { hit(t); }>;
+template<class T, bool B = requires(T t) { hit(t); }> struct DefTargReq {};
+
+// Positive controls: Constraint parts and normal non-requires sites.
+template<class T> concept OnlyBadHit = requires(T t) { hit(t); };
+template<class T> concept HasHit = requires(T t) { hit(t); };
+template<class T> concept NestedHasHit = requires(T t) { requires requires { hit(t); }; };
+template<class T> bool constrained_fn(T t) requires requires(T u) { hit(u); };
+template<class T> bool constrained_fn(T t) requires requires(T u) { hit(u); } { return true; }
+bool constrained_fn(...) { return false; }
+template<class T> bool req_param_fn(T) requires requires(typename T::Tag p) { hit(p); } { return true; }
+template<class T> bool req_param_fn(...) { return false; }
+template<class T> int normal_body(T t) { return hit(t); }
+template<class T> struct NormalStatic { static constexpr int v = hit(T{}); };
+inline constexpr auto normal_lam = [](auto t) { return hit(t); };
+
+void run() {
+  (void)fn_body_if(Bad{});
+  (void)fn_body_ret(Bad{});
+  (void)fn_body_ret(Good{});
+  (void)StaticInit<Bad>::in_cls;
+  (void)StaticInit<Good>::in_cls;
+  bool out_bad = StaticInit<Bad>::out_cls;
+  bool out_good = StaticInit<Good>::out_cls;
+  (void)out_bad; (void)out_good;
+  (void)gen_lam(Bad{});
+  (void)gen_lam(Good{});
+  (void)fn_gen_lam(Bad{});
+  (void)fn_gen_lam(Good{});
+  (void)var_tmpl<Bad>;
+  (void)var_tmpl<Good>;
+  Nsdmi<Bad> nb; (void)nb;
+  Nsdmi<Good> ng; (void)ng;
+  (void)def_arg(Bad{});
+  (void)def_arg(Good{});
+  StaticAssertBox<Bad> sab; (void)sab;
+  StaticAssertBox<Good> sag; (void)sag;
+  (void)ret_type(Bad{});
+  (void)ret_type(Good{});
+  static_assert(!noexcept(noexc_spec(Bad{})));
+  static_assert(noexcept(noexc_spec(Good{})));
+  ExplBox<Bad> eb(Bad{}); (void)eb;
+  ExplBox<Good> eg(Good{}); (void)eg;
+  BaseBox<Bad> bb; (void)bb;
+  BaseBox<Good> bg; (void)bg;
+  static_assert(PartialBox<Bad, false>::v == 1);
+  static_assert(PartialBox<Good, true>::v == 1);
+  (void)nested_body(Bad{});
+  (void)nested_body(Good{});
+  static_assert(!LamInConcept<Bad>);
+  static_assert(LamInConcept<Good>);
+  (void)macro_body(Bad{});
+  (void)macro_body(Good{});
+  AliasReq<Bad> arb; (void)arb;
+  DefTargReq<Bad> drb; (void)drb;
+  static_assert(!OnlyBadHit<Bad>);
+  static_assert(!HasHit<Bad>);
+  static_assert(HasHit<Good>);
+  static_assert(!NestedHasHit<Bad>);
+  static_assert(NestedHasHit<Good>);
+  (void)constrained_fn(Bad{});
+  (void)constrained_fn(Good{});
+  (void)req_param_fn<Good>(Good{});
+  (void)normal_body(Good{});
+  (void)NormalStatic<Good>::v;
+  (void)normal_lam(Good{});
+}
+}
+";
+
+fn check_requires_holder_api(compat: &str, path: &Path, source: &str) {
+    use kiln_ast::written_refs::{CoverageGap, REF_DEPENDENT, SelectionCoverage, Uncovered};
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+    let args = ["-std=c++20", "-fsyntax-only", compat, path.to_str().unwrap()].map(str::to_owned);
+    let mut options = FrontEndOptions::default();
+    options.written_refs = true;
+    options.written_ref_keys = true;
+    let fe_out = run_front_end("kiln++", &args, options, |fe| {
+        let ast = fe.ast;
+        let refs = &ast.written_refs;
+        let ix = refs.selection_coverage_index(ast, fe.sm);
+        let find_dep = |off: usize| {
+            refs.iter()
+                .find(|(_, row)| {
+                    row.flags & REF_DEPENDENT != 0
+                        && fe.sm.offset_of(row.range.lo).is_some_and(|(_, o)| o as usize == off)
+                })
+                .expect("dependent site")
+        };
+
+        let body_off = source.find("if constexpr (requires { hit(t); })").unwrap()
+            + "if constexpr (requires { ".len();
+        let (body_site, body_entry) = find_dep(body_off);
+        let req_gap =
+            SelectionCoverage::Incomplete(CoverageGap::Uncovered { kind: Uncovered::RequiresExpr });
+        assert_eq!(refs.selection_coverage(ast, &ix, body_site), req_gap);
+        assert_eq!(refs.holder_coverage(ast, &ix, body_entry.enclosing.unwrap()), req_gap);
+
+        let concept_off = source.find("concept OnlyBadHit = requires(T t) { hit(t); }").unwrap()
+            + "concept OnlyBadHit = requires(T t) { ".len();
+        let (concept_site, concept_entry) = find_dep(concept_off);
+        assert_eq!(refs.selection_coverage(ast, &ix, concept_site), SelectionCoverage::Complete);
+        assert_eq!(
+            refs.holder_coverage(ast, &ix, concept_entry.enclosing.unwrap()),
+            SelectionCoverage::Complete
+        );
+    })
+    .unwrap();
+    assert!(fe_out.value.is_some(), "{fe_out:?}");
+}
+
+#[test]
+fn requires_expr_outside_constraint_reports_uncovered() {
+    let dir = scratch("selection-coverage-requires-expr");
+    let source = REQUIRES_UNCOVERED_SRC;
+    let path = dir.join("requires_uncovered.cpp");
+    std::fs::write(&path, source).unwrap();
+
+    let spliced_line = source.lines().position(|l| l.contains("AliasReq")).unwrap() + 1;
+    let positive_line = source.lines().position(|l| l.contains("OnlyBadHit")).unwrap() + 1;
+    let run_line = source.lines().position(|l| l.contains("void run()")).unwrap() + 1;
+
+    let hit_sites: Vec<(usize, String)> = positions(source, "hit(")
+        .into_iter()
+        .filter_map(|pos| {
+            let line_num = pos.split_once(':').unwrap().0.parse::<usize>().unwrap();
+            (line_num > 5 && line_num < run_line).then_some((line_num, pos))
+        })
+        .collect();
+    let req_param_tag = {
+        let tag_pos = positions(source, "T::Tag");
+        let (l, c) = tag_pos[0].split_once(':').unwrap();
+        format!("{l}:{}", c.parse::<usize>().unwrap() + 3)
+    };
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "requires_uncovered.cpp"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let dump = String::from_utf8(out.stdout).unwrap();
+
+        let (mut uncovered, mut spliced, mut positive) = (0usize, 0usize, 0usize);
+        for (line_num, site) in &hit_sites {
+            let lines = section(&dump, site);
+            let [line] = lines.as_slice() else { panic!("{compat} {site}\n{dump}") };
+            if *line_num < spliced_line {
+                uncovered += 1;
+                assert!(
+                    line.starts_with("incomplete(uncovered(requires-expr))"),
+                    "{compat} uncovered {site}: {line}\n{dump}"
+                );
+            } else if *line_num < positive_line {
+                spliced += 1;
+                assert!(
+                    line.starts_with("incomplete(uncovered(spliced-pattern))"),
+                    "{compat} spliced {site}: {line}\n{dump}"
+                );
+            } else {
+                positive += 1;
+                assert!(
+                    line.starts_with("complete ") && !line.ends_with(" rows=0"),
+                    "{compat} positive {site}: {line}\n{dump}"
+                );
+            }
+        }
+        assert_eq!((uncovered, spliced, positive), (19, 2, 9), "{compat}");
+
+        let tag_lines = section(&dump, &req_param_tag);
+        let [tag_line] = tag_lines.as_slice() else { panic!("{compat} {req_param_tag}\n{dump}") };
+        assert!(
+            tag_line.starts_with("complete part=Constraint[0]") && !tag_line.ends_with(" rows=0"),
+            "{compat} req param {req_param_tag}: {tag_line}\n{dump}"
+        );
+        check_requires_holder_api(compat, &path, source);
+    }
+}
+
+fn assert_single_coverage_line(dump: &str, site: &str, expected_prefix: &str, nonzero_rows: bool) {
+    let lines = section(dump, site);
+    let [line] = lines.as_slice() else { panic!("{site}\n{dump}") };
+    assert!(line.starts_with(expected_prefix), "{site}: {line}\n{dump}");
+    if nonzero_rows {
+        assert!(!line.ends_with(" rows=0"), "{site}: {line}\n{dump}");
+    }
+}
+
+fn check_requires_pch_carry(dir: &Path, compat: &str, hdr_body: &str, hdr_concept: &str) {
+    let made = kiln(
+        dir,
+        &[compat, "-fkiln-written-ref-keys", "-x", "c++-header", "req_h.hpp", "-o", "req_h.pch"],
+    );
+    assert!(made.status.success(), "{compat}\n{}", String::from_utf8_lossy(&made.stderr));
+    let used = kiln(
+        dir,
+        &[
+            compat,
+            "-fsyntax-only",
+            "-fkiln-dump-selection-coverage",
+            "-include-pch",
+            "req_h.pch",
+            "pch_use.cpp",
+        ],
+    );
+    assert!(used.status.success(), "{compat}\n{}", String::from_utf8_lossy(&used.stderr));
+    let dump = String::from_utf8(used.stdout).unwrap();
+    assert_single_coverage_line(&dump, hdr_body, "incomplete(uncovered(requires-expr))", false);
+    assert_single_coverage_line(&dump, hdr_concept, "complete part=Constraint[0]", true);
+}
+
+fn check_requires_module_image_carry(dir: &Path, compat: &str, mod_hits: &[String]) {
+    let made = kiln(
+        dir,
+        &[
+            compat,
+            "-fkiln-written-ref-keys",
+            "-fkiln-bmi-image",
+            "--precompile",
+            "-x",
+            "c++-module",
+            "req_cov_mod.cppm",
+            "-o",
+            "req_cov_mod.pcm",
+        ],
+    );
+    assert!(made.status.success(), "{compat}\n{}", String::from_utf8_lossy(&made.stderr));
+    let used = kiln(
+        dir,
+        &[
+            compat,
+            "-v",
+            "-fsyntax-only",
+            "-fkiln-dump-selection-coverage",
+            "-fkiln-bmi-image",
+            "-fmodule-file=req_cov_mod=req_cov_mod.pcm",
+            "mod_use.cpp",
+        ],
+    );
+    let diag = String::from_utf8(used.stderr).unwrap();
+    assert!(used.status.success(), "{compat}\n{diag}");
+    assert!(diag.contains("imported 'req_cov_mod' from its declaration image"), "{compat}\n{diag}");
+    let dump = String::from_utf8(used.stdout).unwrap();
+    assert_single_coverage_line(&dump, &mod_hits[0], "incomplete(uncovered(requires-expr))", false);
+    assert_single_coverage_line(&dump, &mod_hits[1], "incomplete(uncovered(requires-expr))", false);
+    assert_single_coverage_line(&dump, &mod_hits[2], "complete part=Constraint[0]", true);
+}
+
+#[test]
+fn requires_expr_uncovered_carries_through_pch_and_module_image() {
+    let dir = scratch("selection-coverage-requires-carry");
+    let hdr = "struct Good {};\n\
+               struct Bad {};\n\
+               constexpr int hit(Good) { return 1; }\n\
+               template<class T> bool body_req(T t) { return requires { hit(t); }; }\n\
+               template<class T> concept ConceptReq = requires(T t) { hit(t); };\n";
+    let pch_use = "void run() { (void)body_req(Bad{}); static_assert(!ConceptReq<Bad>); }\n";
+    let mod_src = "export module req_cov_mod;\n\
+                   export struct Good {};\n\
+                   export struct Bad {};\n\
+                   export constexpr int hit(Good) { return 1; }\n\
+                   export template<class T> bool body_req(T t) { return requires { hit(t); }; }\n\
+                   export template<class T> struct StaticReq {\n\
+                     static constexpr bool v = requires { hit(T{}); };\n\
+                   };\n\
+                   export template<class T> concept ConceptReq = requires { hit(T{}); };\n";
+    let mod_use = "import req_cov_mod;\n\
+                   void run() {\n\
+                     (void)body_req(Bad{}); (void)StaticReq<Bad>::v;\n\
+                     static_assert(!ConceptReq<Bad>);\n\
+                   }\n";
+    std::fs::write(dir.join("req_h.hpp"), hdr).unwrap();
+    std::fs::write(dir.join("pch_use.cpp"), pch_use).unwrap();
+    std::fs::write(dir.join("req_cov_mod.cppm"), mod_src).unwrap();
+    std::fs::write(dir.join("mod_use.cpp"), mod_use).unwrap();
+
+    let hdr_hits = positions(hdr, "hit(t)");
+    let hdr_body = format!("req_h.hpp:{}", hdr_hits[0]);
+    let hdr_concept = format!("req_h.hpp:{}", hdr_hits[1]);
+    let mod_hits: Vec<String> = positions(mod_src, "hit(")
+        .into_iter()
+        .skip(1)
+        .map(|p| format!("req_cov_mod.cppm:{p}"))
+        .collect();
+    assert_eq!((hdr_hits.len(), mod_hits.len()), (2, 3));
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        check_requires_pch_carry(&dir, compat, &hdr_body, &hdr_concept);
+        check_requires_module_image_carry(&dir, compat, &mod_hits);
+    }
+}
+
+#[test]
+fn requires_expr_hidden_friend_and_member_constraints_stay_complete() {
+    let dir = scratch("selection-coverage-requires-friend-member");
+    let source = "namespace fm {
+struct Good {};
+struct Bad {};
+constexpr int hit(Good) { return 1; }
+
+template<class T> struct HiddenFriendBadOnly {
+  friend constexpr int hf_bad(HiddenFriendBadOnly, int) requires requires { hit(T{}); } { return 1; }
+  friend constexpr int hf_bad(HiddenFriendBadOnly, long) { return 2; }
+};
+template<class T> struct HiddenFriendBoth {
+  friend constexpr int hf_both(HiddenFriendBoth, int) requires requires { hit(T{}); } { return 1; }
+  friend constexpr int hf_both(HiddenFriendBoth, long) { return 2; }
+};
+template<class T> struct HiddenFriendParam {
+  friend constexpr int hf_param(HiddenFriendParam, int) requires requires(T t) { hit(t); } { return 1; }
+  friend constexpr int hf_param(HiddenFriendParam, long) { return 2; }
+};
+template<class T> struct HiddenFriendBody {
+  friend constexpr bool hf_body(HiddenFriendBody) { return requires { hit(T{}); }; }
+};
+template<class T> struct MemberReqBadOnly {
+  constexpr int m(int) requires requires { hit(T{}); } { return 1; }
+  constexpr int m(long) { return 2; }
+};
+template<class T> struct MemberReqBoth {
+  constexpr int m(int) requires requires { hit(T{}); } { return 1; }
+  constexpr int m(long) { return 2; }
+};
+
+void run() {
+  static_assert(hf_bad(HiddenFriendBadOnly<Bad>{}, 0) == 2);
+  static_assert(hf_both(HiddenFriendBoth<Bad>{}, 0) == 2);
+  static_assert(hf_both(HiddenFriendBoth<Good>{}, 0) == 1);
+  static_assert(hf_param(HiddenFriendParam<Bad>{}, 0) == 2);
+  static_assert(hf_param(HiddenFriendParam<Good>{}, 0) == 1);
+  static_assert(!hf_body(HiddenFriendBody<Bad>{}));
+  static_assert(MemberReqBadOnly<Bad>{}.m(0) == 2);
+  static_assert(MemberReqBoth<Bad>{}.m(0) == 2);
+  static_assert(MemberReqBoth<Good>{}.m(0) == 1);
+}
+}
+";
+    std::fs::write(dir.join("friend_member.cpp"), source).unwrap();
+    let hits: Vec<String> = positions(source, "hit(").into_iter().skip(1).collect();
+    assert_eq!(hits.len(), 6);
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "friend_member.cpp"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let dump = String::from_utf8(out.stdout).unwrap();
+
+        for idx in [0, 1, 2, 4, 5] {
+            assert_single_coverage_line(&dump, &hits[idx], "complete part=Constraint[0]", true);
+        }
+        assert_single_coverage_line(&dump, &hits[3], "incomplete(uncovered(requires-expr))", false);
+    }
+}
+
+#[test]
+fn qualified_friends_in_class_templates_report_uncovered() {
+    let dir = scratch("selection-coverage-qualified-friends");
+    let non_tmpl_src = "struct X { using a = int; };\n\
+                        template <class T> struct Elem { static int f(int); static int f(double); };\n\
+                        template <class T> class Box {\n\
+                          friend int Elem<T>::f(int);\n\
+                          static int s;\n\
+                        public:\n\
+                          typename T::a normal_member(typename T::a x) { return x; }\n\
+                        };\n\
+                        template <class T> int Box<T>::s = 7;\n\
+                        template <class T> int Elem<T>::f(int) { return Box<T>::s; }\n\
+                        int u() { Box<X> b; return Elem<X>::f(0) + b.normal_member(1); }\n";
+    let tmpl_member_src = "template <class T> class Wrap;\n\
+                           template <class T> struct Host {\n\
+                             template <class U> static int g(U, Wrap<T> &);\n\
+                           };\n\
+                           template <class T> class Wrap {\n\
+                             template <class U> friend int Host<T>::g(U, Wrap<T> &);\n\
+                             int secret = 3;\n\
+                           };\n\
+                           template <class T> template <class U> int Host<T>::g(U, Wrap<T> &w) { return w.secret; }\n\
+                           int u() { Wrap<int> w; return Host<int>::g(0, w); }\n";
+    let overload_src = "template <class T> struct PartnerA {\n\
+                          static int f(int);\n\
+                          static int f(double);\n\
+                        };\n\
+                        template <class T> class TargetA {\n\
+                          friend int PartnerA<T>::f(int);\n\
+                          static int s;\n\
+                        };\n\
+                        template <class T> int TargetA<T>::s = 1;\n\
+                        template <class T> int PartnerA<T>::f(int) { return TargetA<T>::s; }\n\
+                        template <class T> struct PartnerB {\n\
+                          static int f(int);\n\
+                          static int f(long);\n\
+                        };\n\
+                        template <class T> class TargetB { friend int PartnerB<T>::f(long); static int s; };\n\
+                        template <class T> int TargetB<T>::s = 2;\n\
+                        template <class T> int PartnerB<T>::f(long) { return TargetB<T>::s; }\n\
+                        int u() { return PartnerA<int>::f(1) + PartnerB<int>::f(1L); }\n";
+    std::fs::write(dir.join("non_tmpl.cpp"), non_tmpl_src).unwrap();
+    std::fs::write(dir.join("tmpl_member.cpp"), tmpl_member_src).unwrap();
+    std::fs::write(dir.join("overload.cpp"), overload_src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (file, friend_lines, complete_lines) in [
+            ("non_tmpl.cpp", &[4usize][..], &[7usize][..]),
+            ("tmpl_member.cpp", &[6usize][..], &[][..]),
+            ("overload.cpp", &[6usize, 15usize][..], &[][..]),
+        ] {
+            let out = kiln(
+                &dir,
+                &[
+                    "-fsyntax-only",
+                    compat,
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-decl-extents",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            assert!(stderr.is_empty(), "{file} {compat}: unexpected diags:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for &line in friend_lines {
+                let prefix = format!("coverage  {line}:");
+                let rows: Vec<_> = stdout.lines().filter(|l| l.starts_with(&prefix)).collect();
+                assert!(
+                    !rows.is_empty(),
+                    "{file} {compat}: missing friend entries on line {line}:\n{stdout}"
+                );
+                for row in rows {
+                    assert!(
+                        row.contains("incomplete(uncovered(friend-template-decl))"),
+                        "{file} {compat} line {line}: must be uncovered(friend-template-decl): {row}"
+                    );
+                    assert!(
+                        !row.contains("  complete"),
+                        "{file} {compat} line {line}: must never be complete: {row}"
+                    );
+                }
+            }
+            for &line in complete_lines {
+                let prefix = format!("coverage  {line}:");
+                let rows: Vec<_> = stdout.lines().filter(|l| l.starts_with(&prefix)).collect();
+                assert!(
+                    !rows.is_empty(),
+                    "{file} {compat}: missing control entries on line {line}:\n{stdout}"
+                );
+                for row in rows {
+                    assert!(
+                        row.contains("  complete"),
+                        "{file} {compat} line {line}: ordinary member must remain complete: {row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn substitution_evidence_refuses_unsubstituted_friend_parts() {
+    let dir = scratch("selection-coverage-evidence-friends");
+    let prelude = "struct X { using type = int; constexpr X() {} };\n\
+                   struct Y { using type = long; constexpr Y() {} };\n\
+                   constexpr int chk(X) { return 1; } constexpr long chk(long) { return 1; }\n";
+    let cases = [
+        (
+            "friend_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> struct A {{ friend void hc(T t) pre(chk(t)); }};\n\
+                 void hc(X t) pre(chk(t)) {{}}\n\
+                 A<X> ax;\n"
+            ),
+            vec!["4:54"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "friend_nested_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> struct O {{ struct N {{ friend void hn(T t) pre(chk(t)); }}; }};\n\
+                 void hn(X t) pre(chk(t)) {{}}\n\
+                 O<X>::N n;\n"
+            ),
+            vec!["4:65"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "friend_spec_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> void gc(T t) pre(chk(t)) {{}}\n\
+                 template<class T> struct A {{ friend void gc<T>(T t) pre(chk(t)); }};\n\
+                 A<X> ax; void use() {{ gc(X{{}}); }}\n"
+            ),
+            vec!["5:57"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "dep_friend_class_tmpl.cpp",
+            "-std=c++23",
+            concat!(
+                "struct H { template<class U> struct Xn; };\n",
+                "template<class T> struct S { template<class U> friend class T::Xn; };\n",
+                "S<H> s;\n",
+            )
+            .to_owned(),
+            vec!["2:64"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+        (
+            "friend_spec_sub_entries.cpp",
+            "-std=c++23",
+            format!(
+                "{prelude}template<class T> void g(T t) {{}}\n\
+                 template<class T> struct A {{ friend void g<>(typename T::type); friend void g<>(typename T::type*); }};\n\
+                 A<X> ax;\n"
+            ),
+            vec!["5:58", "5:93"],
+            "incomplete(uncovered(friend-template-decl))",
+        ),
+    ];
+    for (file, std, src, positions_to_check, expected) in cases {
+        std::fs::write(dir.join(file), &src).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out = kiln(
+                &dir,
+                &[
+                    "-fsyntax-only",
+                    std,
+                    compat,
+                    "-Wno-unsupported-friend",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-decl-extents",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for pos in &positions_to_check {
+                let rows = section(&stdout, pos);
+                assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
+                for row in rows {
+                    assert!(
+                        row.starts_with(expected),
+                        "{file} {compat} {pos}: expected {expected}: {row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn substitution_evidence_refuses_unsubstituted_non_friend_parts() {
+    let dir = scratch("selection-coverage-evidence-non-friends");
+    let prelude = "struct X { using type = int; constexpr X() {} };\n\
+                   constexpr int chk(X) { return 1; }\n";
+    let cases = [
+        (
+            "block_fn_noexcept.cpp",
+            "-std=c++23",
+            format!(
+                "{prelude}template<class T> int fn(T t) {{ void bf3(T) noexcept(noexcept(chk(T{{}}))); return 0; }}\n\
+                 int u = fn(X{{}});\n"
+            ),
+            vec!["3:63"],
+        ),
+        (
+            "block_fn_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> int fn(T t) {{ void bf4(T u) pre(chk(u)); return 0; }}\n\
+                 int u = fn(X{{}});\n"
+            ),
+            vec!["3:51"],
+        ),
+        (
+            "lambda_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> int fn(T t) {{ auto l = [](T u) pre(chk(u)) {{ return 0; }}; return l(t); }}\n\
+                 int u = fn(X{{}});\n"
+            ),
+            vec!["3:54"],
+        ),
+        (
+            "declared_only_fn_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> void ft(T u) pre(chk(u));\n\
+                 void use() {{ ft(X{{}}); }}\n"
+            ),
+            vec!["3:36"],
+        ),
+        (
+            "declared_only_member_contract.cpp",
+            "-std=c++26",
+            format!(
+                "{prelude}template<class T> struct A {{ void mc(T u) pre(chk(u)); }};\n\
+                 A<X> ax; void use() {{ ax.mc(X{{}}); }}\n"
+            ),
+            vec!["3:47"],
+        ),
+    ];
+    for (file, std, src, positions_to_check) in cases {
+        std::fs::write(dir.join(file), &src).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let out = kiln(
+                &dir,
+                &[
+                    "-fsyntax-only",
+                    std,
+                    compat,
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-decl-extents",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for pos in &positions_to_check {
+                let rows = section(&stdout, pos);
+                assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
+                for row in rows {
+                    assert!(
+                        row.starts_with("incomplete(uncovered(unsubstituted-part))"),
+                        "{file} {compat} {pos}: expected uncovered(unsubstituted-part): {row}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn substitution_evidence_keeps_sound_and_multi_inst_cases_accurate() {
+    let dir = scratch("selection-coverage-evidence-sound");
+    let sound_src = concat!(
+        "struct X { using t1 = int; using t2 = long; using t3 = short; using t4 = char; static constexpr bool ok = true; };\n",
+        "struct Y { using t1 = int; using t2 = long; using t3 = short; using t4 = char; static constexpr bool ok = false; };\n",
+        "template<class U> struct B {};\n",
+        "void h_ne(X) noexcept(true);\n",
+        "void h_ne(Y) noexcept(false);\n",
+        "template<class T> struct A {\n",
+        "  friend void d1(typename T::t1);\n",
+        "  typename T::t2 friend d3(A);\n",
+        "  friend auto d_trail(T) -> typename T::t3;\n",
+        "  friend B<typename T::t4>;\n",
+        "  friend void h_ne(T) noexcept(T::ok);\n",
+        "  friend int h_def(A, int x = T::ok ? 1 : 0) noexcept(T::ok) { return x; }\n",
+        "};\n",
+        "A<X> ax; A<Y> ay;\n",
+    );
+    let partial_ne_src = concat!(
+        "struct X { static constexpr bool ok = true; };\n",
+        "struct Y { static constexpr bool ok = false; };\n",
+        "void h_one(X) noexcept(true);\n",
+        "template<class T> struct A { friend void h_one(T) noexcept(T::ok); };\n",
+        "A<X> ax; A<Y> ay;\n",
+    );
+    std::fs::write(dir.join("sound.cpp"), sound_src).unwrap();
+    std::fs::write(dir.join("partial_ne.cpp"), partial_ne_src).unwrap();
+    let sound_sites = ["7:30", "8:15", "9:41", "10:24", "11:35", "12:34", "12:58"];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                "-std=c++23",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "sound.cpp",
+            ],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "sound {compat}: verify failed:\n{stderr}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        for pos in sound_sites {
+            let rows = section(&stdout, pos);
+            assert!(!rows.is_empty(), "sound {compat}: missing entry at {pos}:\n{stdout}");
+            for row in rows {
+                assert!(
+                    row.starts_with("complete"),
+                    "sound {compat} {pos}: must stay complete: {row}"
+                );
+            }
+        }
+        // Two instantiations where only A<X>'s friend noexcept was compared
+        // (rows=1 for A<X>, 0 for A<Y>) must fail closed!
+        let out2 = kiln(
+            &dir,
+            &[
+                "-fsyntax-only",
+                "-std=c++23",
+                compat,
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                "partial_ne.cpp",
+            ],
+        );
+        let stderr2 = String::from_utf8_lossy(&out2.stderr);
+        assert!(out2.status.success(), "partial_ne {compat}: verify failed:\n{stderr2}");
+        let stdout2 = String::from_utf8_lossy(&out2.stdout);
+        let rows = section(&stdout2, "4:63");
+        assert!(!rows.is_empty(), "partial_ne {compat}: missing 4:63:\n{stdout2}");
+        for row in rows {
+            assert!(
+                row.starts_with("incomplete(uncovered(friend-template-decl))"),
+                "partial_ne {compat} 4:63: missing second instantiation must refuse: {row}"
+            );
+        }
+    }
+}
+
+#[test]
+fn requires_expr_query_time_distinguishes_adjacent_and_macro_sites() {
+    let dir = scratch("selection-coverage-requires-query-time");
+    let source = "namespace qt {
+struct Good { using Tag = int; };
+struct Bad {};
+constexpr int hit(Good) { return 1; }
+
+template<class T> typename T::Tag same_type_fn() {
+  if constexpr (requires { typename T::Tag; }) { return 1; }
+  return 0;
+}
+#define BOTH_CALL(t) (hit(t) || requires { hit(t); })
+template<class T> bool both_call_fn(T t) { return BOTH_CALL(t); }
+#define BOTH_TY_ARG(X) (sizeof(X) > 0 && requires { X; })
+template<class T> bool both_ty_arg_fn() { return BOTH_TY_ARG(typename T::Tag); }
+template<class T> constexpr int default_arg_fn(int = hit(T{})) { return 1; }
+template<class T> constexpr bool call_default_req() {
+  return requires { default_arg_fn<T>(); };
+}
+
+void run() {
+  (void)same_type_fn<Good>();
+  (void)both_call_fn(Good{});
+  (void)both_ty_arg_fn<Good>();
+  static_assert(default_arg_fn<Good>() == 1);
+  static_assert(call_default_req<Good>());
+}
+}
+";
+    std::fs::write(dir.join("query_time.cpp"), source).unwrap();
+    let tag_pos: Vec<String> = positions(source, "T::Tag")
+        .into_iter()
+        .map(|p| {
+            let (l, c) = p.split_once(':').unwrap();
+            format!("{l}:{}", c.parse::<usize>().unwrap() + 3)
+        })
+        .collect();
+    assert_eq!(tag_pos.len(), 3);
+    let macro_hits: Vec<String> = positions(source, "hit(t)");
+    assert_eq!(macro_hits.len(), 2);
+    let def_hit_pos = positions(source, "hit(T{})")[0].clone();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "query_time.cpp"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let dump = String::from_utf8(out.stdout).unwrap();
+
+        assert_single_coverage_line(&dump, &tag_pos[0], "complete part=ReturnType[0]", true);
+        assert_single_coverage_line(
+            &dump,
+            &tag_pos[1],
+            "incomplete(uncovered(requires-expr))",
+            false,
+        );
+        assert_single_coverage_line(&dump, &macro_hits[0], "complete part=Body[0]", true);
+        assert_single_coverage_line(
+            &dump,
+            &macro_hits[1],
+            "incomplete(uncovered(requires-expr))",
+            false,
+        );
+        assert_single_coverage_line(&dump, &def_hit_pos, "complete part=FunctionDefault[0]", true);
+
+        let lines = section(&dump, &tag_pos[2]);
+        assert_eq!(lines.len(), 2, "{compat} {}\n{dump}", tag_pos[2]);
+        assert!(
+            lines[0].starts_with("complete ") && !lines[0].ends_with(" rows=0"),
+            "{compat} {} outside: {}\n{dump}",
+            tag_pos[2],
+            lines[0]
+        );
+        assert!(
+            lines[1].starts_with("incomplete(uncovered(requires-expr))"),
+            "{compat} {} inside: {}\n{dump}",
+            tag_pos[2],
+            lines[1]
+        );
+    }
+}
+
+#[test]
+fn explicit_instantiation_decls_stay_in_evidence_set() {
+    let dir = scratch("selection-coverage-explicit-inst-evidence");
+    let mut cases: Vec<(String, &[&str], String, &str, &str)> = Vec::new();
+    for (tag, prefix) in [("extern", "extern "), ("def", "")] {
+        cases.push((
+            format!("{tag}_friend_contract.cpp"),
+            &["-std=c++26", "-Wno-unsupported-friend"],
+            format!(
+                "struct X {{ int v; }};\n\
+                 bool chk(X); bool chk(long);\n\
+                 template<class T> struct A {{\n\
+                   friend void h(T t) pre(chk(t));\n\
+                 }};\n\
+                 void h(X t) pre(chk(t)) {{}}\n\
+                 {prefix}template struct A<X>;\n\
+                 A<X> a;\n\
+                 void u() {{ h(X{{1}}); }}\n"
+            ),
+            "4:24",
+            "incomplete(uncovered(friend-template-decl))",
+        ));
+        cases.push((
+            format!("{tag}_partial_friend_noexcept.cpp"),
+            &["-std=c++23"],
+            format!(
+                "struct X {{ static constexpr bool ok = true; }};\n\
+                 struct Y {{ static constexpr bool ok = false; }};\n\
+                 void h_one(X) noexcept(true);\n\
+                 template<class T> struct A {{ friend void h_one(T) noexcept(T::ok); }};\n\
+                 {prefix}template struct A<Y>;\n\
+                 A<X> ax; A<Y> ay;\n"
+            ),
+            "4:63",
+            "incomplete(uncovered(friend-template-decl))",
+        ));
+    }
+    cases.push((
+        "extern_declared_only_fn_contract.cpp".into(),
+        &["-std=c++26"],
+        "struct X { constexpr X() {} };\n\
+         constexpr int chk(X) { return 1; }\n\
+         template<class T> void ft(T u) pre(chk(u));\n\
+         extern template void ft<X>(X);\n\
+         void use() { ft(X{}); }\n"
+            .into(),
+        "3:36",
+        "incomplete(uncovered(unsubstituted-part))",
+    ));
+    for (file, extra, src, pos, expected) in cases {
+        std::fs::write(dir.join(&file), &src).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let mut args = vec!["-fsyntax-only", compat];
+            args.extend_from_slice(extra);
+            args.extend_from_slice(&[
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                &file,
+            ]);
+            let out = kiln(&dir, &args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let rows = section(&stdout, pos);
+            assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
+            for row in rows {
+                assert!(
+                    row.starts_with(expected),
+                    "{file} {compat} {pos}: expected {expected}: {row}"
+                );
+            }
+        }
     }
 }

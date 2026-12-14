@@ -3489,7 +3489,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
     }
 
     /// Also captures the argument entries of a partial specialization
-    /// named in a qualified member declarator-id (§18.18).
+    /// named in a qualified member declarator-id (§18.19).
     #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
     pub(crate) fn parse_nested_name_with_partial_args(
         &mut self,

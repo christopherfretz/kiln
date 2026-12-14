@@ -10,6 +10,7 @@ use kiln_ast::ids::{ArgListId, ListId};
 use kiln_ast::types::{
     ArgView, ExcSpec, ExprOperand, NoexceptValue, TemplateArg, TypeFlags, TypeKind, TypeView,
 };
+use kiln_ast::written_refs::DeductionParamKind;
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_diag::{Diag, DiagId};
 use kiln_source::Loc;
@@ -250,6 +251,127 @@ pub struct DeducedArgs {
     /// exception specification, to be substituted and compared once all
     /// template arguments are deduced (`ordering_dep_noexcept_match`).
     pub deferred_dep_noexcept: Vec<(kiln_ast::ids::ProfileId, ExcSpec)>,
+    /// Deduction-input provenance accumulated while `-fkiln-written-ref-keys`
+    /// is on (spec/ast.md §18.14.12, WP-5232). Always `None` when keys are
+    /// off; omitted from snapshots and moved out when deduction finishes.
+    #[snap(skip)]
+    pub(crate) provenance: Option<Box<DeductionProvenance>>,
+}
+
+/// Active input source for the deduction step currently running (WP-5232).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ActiveDeduceSource {
+    /// Deducing from a real call-operand expression (`[temp.deduct.call]`).
+    Operand(ExprId),
+    /// Deducing from a non-operand source (target type, overload set,
+    /// synthetic expression-less argument, or braced-init-list length).
+    Other,
+}
+
+/// Per-parameter deduction provenance accumulated during one function
+/// template deduction attempt (WP-5232).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct TrackedParam {
+    pub(crate) kind: DeductionParamKind,
+    pub(crate) operands: Vec<ExprId>,
+}
+
+/// Deduction-input provenance state attached to [`DeducedArgs`] only when
+/// `-fkiln-written-ref-keys` is on (WP-5232).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct DeductionProvenance {
+    pub(crate) params: Vec<TrackedParam>,
+    pub(crate) source: ActiveDeduceSource,
+    pub(crate) incomplete: bool,
+}
+
+impl DeductionProvenance {
+    pub(crate) fn new(n: usize) -> Self {
+        Self {
+            params: vec![
+                TrackedParam { kind: DeductionParamKind::Undeduced, operands: Vec::new() };
+                n
+            ],
+            source: ActiveDeduceSource::Other,
+            incomplete: false,
+        }
+    }
+
+    fn slot(&mut self, index: usize) -> &mut TrackedParam {
+        if index >= self.params.len() {
+            self.params.resize(
+                index + 1,
+                TrackedParam { kind: DeductionParamKind::Undeduced, operands: Vec::new() },
+            );
+        }
+        &mut self.params[index]
+    }
+
+    pub(crate) fn mark_explicit(&mut self, index: usize) {
+        let p = self.slot(index);
+        p.kind = DeductionParamKind::Explicit;
+        p.operands.clear();
+    }
+
+    pub(crate) fn mark_default(&mut self, index: usize) {
+        let p = self.slot(index);
+        p.kind = DeductionParamKind::Default;
+        p.operands.clear();
+        self.incomplete = true;
+    }
+
+    pub(crate) fn mark_pack(&mut self, index: usize) {
+        let p = self.slot(index);
+        p.kind = DeductionParamKind::Pack;
+        self.incomplete = true;
+    }
+
+    pub(crate) fn mark_other(&mut self, index: usize) {
+        let p = self.slot(index);
+        if p.kind != DeductionParamKind::Pack {
+            p.kind = DeductionParamKind::Other;
+        }
+        self.incomplete = true;
+    }
+
+    pub(crate) fn note_deduced(&mut self, index: u16, pack: bool) {
+        let source = self.source;
+        let p = self.slot(usize::from(index));
+        if pack {
+            p.kind = DeductionParamKind::Pack;
+            if let ActiveDeduceSource::Operand(e) = source
+                && !p.operands.contains(&e)
+            {
+                p.operands.push(e);
+            }
+            self.incomplete = true;
+            return;
+        }
+        match source {
+            ActiveDeduceSource::Operand(e) => {
+                if !p.operands.contains(&e) {
+                    p.operands.push(e);
+                }
+                match p.kind {
+                    DeductionParamKind::Undeduced | DeductionParamKind::Deduced => {
+                        p.kind = DeductionParamKind::Deduced;
+                    }
+                    DeductionParamKind::Explicit
+                    | DeductionParamKind::Default
+                    | DeductionParamKind::Pack
+                    | DeductionParamKind::Other => {
+                        self.incomplete = true;
+                    }
+                }
+            }
+            ActiveDeduceSource::Other => {
+                if p.kind != DeductionParamKind::Pack {
+                    p.kind = DeductionParamKind::Other;
+                }
+                self.incomplete = true;
+            }
+        }
+    }
 }
 
 impl DeducedArgs {
@@ -277,6 +399,7 @@ impl DeducedArgs {
             loc: Loc::INVALID,
             call_seed: None,
             deferred_dep_noexcept: Vec::new(),
+            provenance: None,
         }
     }
 
@@ -686,6 +809,9 @@ impl Sema<'_, '_> {
     /// deduced must agree element by element; an explicitly given prefix
     /// is extended, [temp.arg.explicit]/9).
     pub(crate) fn record_pack(&mut self, index: u16, a: TemplateArg, d: &mut DeducedArgs) -> Tdk {
+        if let Some(prov) = d.provenance.as_deref_mut() {
+            prov.mark_pack(usize::from(index));
+        }
         let i = index as usize;
         if i >= d.args.len() {
             d.args.resize(i + 1, TemplateArg::NULL);
@@ -1299,6 +1425,9 @@ impl Sema<'_, '_> {
             ArgView::Type(q) => TemplateArg::ty(self.ast.types.without_exc_sugar(q)),
             _ => a,
         };
+        if let Some(prov) = d.provenance.as_deref_mut() {
+            prov.note_deduced(index, pack);
+        }
         if pack {
             // One element of a pack (§6.2): collected by the expansion.
             let Some(cur) = d.pack_cur.as_mut() else { return Tdk::Success };
@@ -2214,6 +2343,7 @@ impl Sema<'_, '_> {
         // The state each base is matched from: `orig` with only the
         // explicitly given arguments.
         let mut start = orig.clone();
+        start.provenance = None;
         match &orig.call_seed {
             Some(s) if s.len() == start.args.len() => start.args.clone_from_slice(s),
             _ => start.args.fill(TemplateArg::NULL),

@@ -28,9 +28,9 @@ use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, UnaryOp}
 use kiln_ast::ids::RawId;
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, FOUND_ADL, FoundDecl, FoundSetId, OperSearch, PatternNode, REF_BUILTIN,
-    REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, ROUTES_COMPLETE, RefLookup,
-    RefQualifier, RefRole, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER,
+    AdlReach, AdlSet, AdlSetId, FOUND_ADL, FoundDecl, FoundSetId, OperSearch, PatternNode,
+    REF_BUILTIN, REF_DEPENDENT, REF_REVERSED, REF_REWRITTEN, REF_UNRESOLVED, ROUTES_COMPLETE,
+    RefLookup, RefQualifier, RefRole, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_MEMBER,
     SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SEARCH_UNQUALIFIED, SPEC_BUILTIN, SpecRefId,
     WrittenRefId, search_names, search_reversible,
 };
@@ -99,10 +99,10 @@ impl Sema<'_, '_> {
         extra: ExprId,
     ) {
         let more = self.take_expr_attempts(extra);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -136,10 +136,10 @@ impl Sema<'_, '_> {
         fallback_entry: Option<WrittenRefId>,
     ) {
         let more = self.take_expr_attempts(extra);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
-        if attempts.is_empty() {
+        if attempts.is_unused() {
             self.recycle_attempt_vec(attempts);
             return;
         }
@@ -408,7 +408,7 @@ impl Sema<'_, '_> {
         }
         let mut attempts = self.take_expr_attempts(e);
         let more = self.take_expr_attempts(x);
-        if !more.is_empty() {
+        if !more.is_unused() {
             self.merge_attempts(&mut attempts, more);
         }
         self.attach_selection_attempts_to_places(&performers, attempts);
@@ -790,8 +790,11 @@ impl Sema<'_, '_> {
     /// names), open to argument-dependent lookup (`ADL`); none for an
     /// operator with member candidates only (`=`, `[]`, `()`, `->`).
     fn note_written_oper_found(&mut self, id: WrittenRefId, x: ExprId) {
-        let Some(cands) = self.ast.dependent_oper_candidates(x) else { return };
-        let cands = cands.to_vec();
+        let cands = self.ast.dependent_oper_candidates(x).map(<[_]>::to_vec);
+        self.ast
+            .written_refs
+            .note_adl_reach(id, if cands.is_some() { AdlReach::Dependent } else { AdlReach::None });
+        let Some(cands) = cands else { return };
         let elems: Vec<FoundDecl> = cands
             .iter()
             .map(|c| {

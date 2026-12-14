@@ -69,6 +69,7 @@ pub fn respell_out_of_line_in_place(
     openings: &[DeclId],
     new_root: Symbol,
 ) -> Result<Vec<Symbol>, RequalReason> {
+    session.require_forwarder_admission()?;
     let definition =
         NamespaceDefinition::new(session, id, openings, new_root).map_err(|reason| {
             if reason == RequalReason::FriendMemberDeclarator {
@@ -103,6 +104,7 @@ pub fn respell_namespace_declarator_in_place(
     new_root: Symbol,
     form: MemberDeclaratorForm,
 ) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
+    session.require_forwarder_admission()?;
     if let Some(edit) = try_unchanged_c_language_linkage_in_place(session, id, openings, new_root)?
     {
         return Ok(edit);
@@ -369,6 +371,7 @@ pub fn respell_member_declarator_in_place(
     form: MemberDeclaratorForm,
 ) -> Result<InPlaceMemberDeclaratorEdit, RequalReason> {
     use RequalReason as R;
+    session.require_forwarder_admission()?;
     let ast = session.ast;
     if session.opening_split || !session.cf.is_empty() || openings.is_empty() {
         return Err(R::UnsupportedForm);
@@ -403,7 +406,7 @@ pub fn respell_member_declarator_in_place(
     {
         return Err(R::ConversionTypeLookup);
     }
-    let owner = owning_class(session, member.owner, class_row.range.lo)?;
+    let owner = owning_class(session, member.owner, class_row.range.lo, false)?;
     let lookup = session.original_lookup()?;
     let mut path = lookup
         .path(NsRef::Real(owner.namespace))
@@ -459,17 +462,22 @@ pub(super) struct MemberOwner {
 
 /// Follow a concrete class instantiation back to its primary. The edit
 /// needs each enclosing class definition to stay in the selected text,
-/// including an enclosing class defined out of line.
+/// including an enclosing class defined out of line. A split query can request
+/// the exact namespace-scope explicit specialization for its retained-owner proof.
 pub(super) fn owning_class(
     session: &RequalSession<'_, '_>,
     mut record: DeclId,
     at: Loc,
+    retained_explicit: bool,
 ) -> Result<MemberOwner, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let mut definitions = Vec::new();
     loop {
         let pattern = match ast.spec_info(record) {
+            None if retained_explicit && ast.partial_spec_info(record).is_some() => {
+                return Err(R::MemberSpecialization);
+            }
             None => record,
             Some((_, s))
                 if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)
@@ -478,6 +486,13 @@ pub(super) fn owning_class(
                 ast.template_info(s.template)
                     .and_then(|t| t.pattern)
                     .ok_or(R::MemberSpecialization)?
+            }
+            Some((_, s))
+                if retained_explicit
+                    && s.kind == SpecKind::ExplicitSpecialization
+                    && namespace_parent(ast, record, false).is_some() =>
+            {
+                record
             }
             Some(_) => return Err(R::MemberSpecialization),
         };
