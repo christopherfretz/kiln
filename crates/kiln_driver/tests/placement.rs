@@ -1784,10 +1784,9 @@ void tail_decl();
     }
 }
 
-/// WP-5224: `placement_admissible_in` floors step 7's conditional-chain
-/// scope-neutrality checks at the start of `outer`'s head (`namespace` or
-/// leading `inline`, checking chains whose `#endif` lies at or after the head
-/// start or that remain open at the position). Verified at compat 19 and 22,
+/// WP-5224: `placement_admissible_in` floors step 7 at the start of R4's gap
+/// `G(outer)` before `outer`'s declaration (checking R1–R3 from that floor to
+/// the position and R4 on `G(outer)` inwards). Verified at compat 19 and 22,
 /// in `Structure` and `Full` scopes, and cross-checked with `clang++-19` and
 /// `clang++-22`.
 #[test]
@@ -2099,13 +2098,54 @@ int s();
             });
         }
     }
+
+    // 5. Witness order: an earlier ordinary hazard before a later unterminated
+    //    conditional reports the earlier hazard identically under
+    //    `placement_admissible` and `placement_admissible_in(..., ast.tu)`.
+    let early_before_unterm = "\
+#ifdef ALT
+namespace shifted {
+#endif
+#ifndef UNTERM
+namespace legacy {
+int m();
+int s();
+}
+";
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let f = sm.add_virtual("early_unterm.cpp", early_before_unterm.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut po = PpOptions::new(Std::Cxx20);
+    po.pp_record = true;
+    po.pp_record_scope = PpRecordScope::Structure;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, po);
+    pp.enter_main_file(f);
+    let parse_opts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..Default::default() };
+    let (tu, pp) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &parse_opts,
+        ConstexprLimits::default(),
+    );
+    let rec = pp.record().unwrap();
+    let at_s = u32::try_from(before(early_before_unterm, "int s();")).unwrap();
+    let expected = Err(R::ConditionalArmChangesScope {
+        chain: kiln_pp::CondIx::from_index(0),
+        arm: kiln_pp::CondIx::from_index(0),
+    });
+    assert_eq!(placement_admissible(&tu.ast, &sm, rec, f, at_s), expected);
+    assert_eq!(placement_admissible_in(&tu.ast, &sm, rec, f, at_s, tu.ast.tu), expected);
 }
 
 /// WP-5224: scope of narrowing for live hazardous macro expansions (`BEGIN_V`),
 /// included files (`open.inc`), and includer-chain conditionals — hazards
-/// before `outer`'s `{` drop out, while hazards between `outer`'s `{` and `at`
-/// remain refused. Verified at compat 19 and 22, `Structure` and `Full`, and
-/// cross-checked with `clang++-19` and `clang++-22`.
+/// strictly before R4's gap `G(outer)` (or in an includer above `outer`'s
+/// file) drop out, while hazards in `G(outer)` or between `outer`'s `{` and
+/// `at` remain refused. Verified at compat 19 and 22, `Structure` and `Full`,
+/// and cross-checked with `clang++-19` and `clang++-22`.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5224_placement_admissible_in_narrowing_macros_includes_and_includers() {

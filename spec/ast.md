@@ -2988,8 +2988,9 @@ architecture enforcing **Invariant I**:
 decoded byte offset using the declaration extents (§19) and preprocessing
 record of the finished unit. A structure-only record is sufficient.
 `kiln_driver::placement_admissible_in(ast, sm, pp, file, offset, outer)`
-performs the same check with step 7 floored at the start of `outer`'s head
-(WP-5224); `placement_admissible` is equivalent to passing `outer = ast.tu`.
+performs the same check with step 7 floored at the start of R4's gap
+`G(outer)` before `outer`'s declaration (WP-5224); `placement_admissible`
+is equivalent to passing `outer = ast.tu`.
 `FrontEnd::placement_admissible(file, offset)` and
 `FrontEnd::placement_admissible_in(file, offset, outer)` read the same
 evidence from the run and return `NoRecord` when the run omitted the record.

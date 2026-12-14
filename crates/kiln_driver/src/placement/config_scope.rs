@@ -935,11 +935,13 @@ impl InstanceScan {
         if self.row_mismatch {
             return Some(Hazard { at: Loc::INVALID, witness: None, cause: HazardCause::Other });
         }
-        if let Some(&h) = self.unterminated.first().filter(|h| h.at < at) {
-            return Some(h);
-        }
+        let unterm = self.unterminated.first().filter(|h| h.at < at).copied();
         let start = self.hazards.partition_point(|h| h.at < lo);
-        self.hazards.get(start).filter(|h| h.at < at).copied()
+        let ordinary = self.hazards.get(start).filter(|h| h.at < at).copied();
+        match (unterm, ordinary) {
+            (Some(u), Some(o)) => Some(if o.at <= u.at { o } else { u }),
+            (a, b) => a.or(b),
+        }
     }
 
     fn first_hazard_any(&self) -> Option<Hazard> {
@@ -4921,5 +4923,59 @@ mod tests {
             check_instance_before(&cs, base, base.with_offset(src.len() as u32)),
             Err((PlacementReason::UnknownText, HazardCause::Other))
         );
+    }
+
+    #[test]
+    fn first_hazard_in_preserves_earliest_witness_before_unterminated() {
+        let sm = SourceManager::new();
+        let f = sm.add_virtual("order.cpp", " ".repeat(64)).unwrap();
+        let base = sm.loc(f, 0);
+        let early_at = base.with_offset(10);
+        let unterm_at = base.with_offset(30);
+        let query_at = base.with_offset(50);
+
+        let early_w = (CondIx::from_index(0), CondIx::from_index(0));
+        let unterm_w = (CondIx::from_index(2), CondIx::from_index(2));
+        let early = Hazard { at: early_at, witness: Some(early_w), cause: HazardCause::RuleB1 };
+        let unterm = Hazard { at: unterm_at, witness: Some(unterm_w), cause: HazardCause::Other };
+
+        let scan = InstanceScan {
+            row_mismatch: false,
+            hazards: vec![early, unterm],
+            unterminated: vec![unterm],
+            dirs: Vec::new(),
+            cond_rows: Vec::new(),
+            cond_boundary: FxHashMap::default(),
+            closed_chains: Vec::new(),
+            mentions: Vec::new(),
+            entered_children: Vec::new(),
+            skipped_guard_children: Vec::new(),
+            ends_at_boundary: true,
+            top_brace_depth: 0,
+            top_brace_min: 0,
+            has_opaque_top_hot: false,
+            sound_guard_opener: None,
+            shield_at: None,
+        };
+
+        // At TU scope (`lo == base`), the earlier ordinary hazard wins over a
+        // later unterminated conditional (preserving `placement_admissible`'s
+        // witness order).
+        let got_tu = scan.first_hazard_in(base, query_at).unwrap();
+        assert_eq!(got_tu.at, early_at);
+        assert_eq!(got_tu.witness, Some(early_w));
+
+        // When `lo` skips past `early_at`, the unterminated conditional is
+        // still reported even if `lo > unterm_at`.
+        let got_after_early = scan.first_hazard_in(base.with_offset(20), query_at).unwrap();
+        assert_eq!(got_after_early.at, unterm_at);
+        assert_eq!(got_after_early.witness, Some(unterm_w));
+
+        let got_after_unterm = scan.first_hazard_in(base.with_offset(40), query_at).unwrap();
+        assert_eq!(got_after_unterm.at, unterm_at);
+        assert_eq!(got_after_unterm.witness, Some(unterm_w));
+
+        // Before `early_at`, no hazard applies.
+        assert!(scan.first_hazard_in(base, early_at).is_none());
     }
 }
