@@ -629,7 +629,7 @@ fn unrelated_forwarder_preserves_lookup_across_a_starting_directive() {
                 NamespaceLookupAt::with_split_segments(ast, fe.sm, &segments, dest, &directives)
                     .unwrap()
             };
-            let bare = base();
+            let without_overlay = base();
             let overlay = base().with_synthetic_usings(&[statement]).unwrap();
             let path = symbols(fe, ["legacy"]);
             let name = ident(fe, "g");
@@ -637,8 +637,10 @@ fn unrelated_forwarder_preserves_lookup_across_a_starting_directive() {
             let original = ast.lookup_local(origin, name).single().unwrap();
             for kind in [LookupKind::Ordinary, LookupKind::All] {
                 for (enclosing, expected) in [(moved, None), (starting, Some(original))] {
-                    let baseline =
-                        bare.lookup(cut, enclosing, &path, true, name, kind).unwrap().unwrap();
+                    let baseline = without_overlay
+                        .lookup(cut, enclosing, &path, true, name, kind)
+                        .unwrap()
+                        .unwrap();
                     let edited =
                         overlay.lookup(cut, enclosing, &path, true, name, kind).unwrap().unwrap();
                     assert_eq!(baseline.found.single(), expected, "{kind:?} at {enclosing:?}");
