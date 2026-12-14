@@ -1950,3 +1950,105 @@ fn member_class_template_friends_report_uncovered() {
         );
     }
 }
+
+#[test]
+fn qualified_friends_in_class_templates_report_uncovered() {
+    let dir = scratch("selection-coverage-qualified-friends");
+    let non_tmpl_src = "struct X { using a = int; };\n\
+                        template <class T> struct Elem { static int f(int); static int f(double); };\n\
+                        template <class T> class Box {\n\
+                          friend int Elem<T>::f(int);\n\
+                          static int s;\n\
+                        public:\n\
+                          typename T::a normal_member(typename T::a x) { return x; }\n\
+                        };\n\
+                        template <class T> int Box<T>::s = 7;\n\
+                        template <class T> int Elem<T>::f(int) { return Box<T>::s; }\n\
+                        int u() { Box<X> b; return Elem<X>::f(0) + b.normal_member(1); }\n";
+    let tmpl_member_src = "template <class T> class Wrap;\n\
+                           template <class T> struct Host {\n\
+                             template <class U> static int g(U, Wrap<T> &);\n\
+                           };\n\
+                           template <class T> class Wrap {\n\
+                             template <class U> friend int Host<T>::g(U, Wrap<T> &);\n\
+                             int secret = 3;\n\
+                           };\n\
+                           template <class T> template <class U> int Host<T>::g(U, Wrap<T> &w) { return w.secret; }\n\
+                           int u() { Wrap<int> w; return Host<int>::g(0, w); }\n";
+    let overload_src = "template <class T> struct PartnerA {\n\
+                          static int f(int);\n\
+                          static int f(double);\n\
+                        };\n\
+                        template <class T> class TargetA {\n\
+                          friend int PartnerA<T>::f(int);\n\
+                          static int s;\n\
+                        };\n\
+                        template <class T> int TargetA<T>::s = 1;\n\
+                        template <class T> int PartnerA<T>::f(int) { return TargetA<T>::s; }\n\
+                        template <class T> struct PartnerB {\n\
+                          static int f(int);\n\
+                          static int f(long);\n\
+                        };\n\
+                        template <class T> class TargetB { friend int PartnerB<T>::f(long); static int s; };\n\
+                        template <class T> int TargetB<T>::s = 2;\n\
+                        template <class T> int PartnerB<T>::f(long) { return TargetB<T>::s; }\n\
+                        int u() { return PartnerA<int>::f(1) + PartnerB<int>::f(1L); }\n";
+    std::fs::write(dir.join("non_tmpl.cpp"), non_tmpl_src).unwrap();
+    std::fs::write(dir.join("tmpl_member.cpp"), tmpl_member_src).unwrap();
+    std::fs::write(dir.join("overload.cpp"), overload_src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (file, friend_lines, complete_lines) in [
+            ("non_tmpl.cpp", &[4usize][..], &[7usize][..]),
+            ("tmpl_member.cpp", &[6usize][..], &[][..]),
+            ("overload.cpp", &[6usize, 15usize][..], &[][..]),
+        ] {
+            let out = kiln(
+                &dir,
+                &[
+                    "-fsyntax-only",
+                    compat,
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-decl-extents",
+                    "-fkiln-dump-selection-coverage",
+                    file,
+                ],
+            );
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            assert!(stderr.is_empty(), "{file} {compat}: unexpected diags:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for &line in friend_lines {
+                let prefix = format!("coverage  {line}:");
+                let rows: Vec<_> = stdout.lines().filter(|l| l.starts_with(&prefix)).collect();
+                assert!(
+                    !rows.is_empty(),
+                    "{file} {compat}: missing friend entries on line {line}:\n{stdout}"
+                );
+                for row in rows {
+                    assert!(
+                        row.contains("incomplete(uncovered(friend-template-decl))"),
+                        "{file} {compat} line {line}: must be uncovered(friend-template-decl): {row}"
+                    );
+                    assert!(
+                        !row.contains("  complete"),
+                        "{file} {compat} line {line}: must never be complete: {row}"
+                    );
+                }
+            }
+            for &line in complete_lines {
+                let prefix = format!("coverage  {line}:");
+                let rows: Vec<_> = stdout.lines().filter(|l| l.starts_with(&prefix)).collect();
+                assert!(
+                    !rows.is_empty(),
+                    "{file} {compat}: missing control entries on line {line}:\n{stdout}"
+                );
+                for row in rows {
+                    assert!(
+                        row.contains("  complete"),
+                        "{file} {compat} line {line}: ordinary member must remain complete: {row}"
+                    );
+                }
+            }
+        }
+    }
+}

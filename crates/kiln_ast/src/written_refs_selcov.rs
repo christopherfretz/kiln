@@ -24,7 +24,7 @@ use crate::Ast;
 use crate::attr::{AttrKind, AttrNode};
 use crate::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use crate::expr::ExprKind;
-use crate::friend_form::{FriendFormAnswer, FriendFormFlags, NOT_CARRIED};
+use crate::friend_form::{FriendFormAnswer, FriendFormFlags, FriendFormKind};
 use crate::ids::{
     ArgListId, AttrId, DeclId, ExprId, NnsId, QualType, StmtId, TemplateNameId, TemplateParamListId,
 };
@@ -88,9 +88,9 @@ pub enum Uncovered {
     /// A dependent entry with no pattern node: no recording site
     /// substitutes it.
     NoPatternNode,
-    /// A name in a friend declaration of a function template written in a
-    /// class template (not a definition) or in a [temp.friend]/5 member-of-
-    /// class-template friend declaration.
+    /// A name in a qualified friend declaration, a [temp.friend]/5 member-of-
+    /// class-template friend declaration, or a friend template declaration in
+    /// a class template (not a function definition).
     FriendTemplateDecl,
     /// A dependent type, template, or qualifier entry loaded from an imported
     /// module declaration image (§18.9.4).
@@ -735,44 +735,110 @@ fn is_decl_attr_site(
     false
 }
 
-/// Whether `fd` is a [temp.friend]/5 member-of-class-template friend
-/// declaration (or a module-image `Friend` with a dependent type target whose
-/// form was not carried, failing closed).
-fn is_every_spec_friend(ast: &Ast, fd: DeclId) -> bool {
+/// Whether a non-`Friend` declaration (the target or owner of a friend
+/// declaration's signature/parameters) belongs to an uncovered friend family:
+/// any qualified friend declaration, or a friend template declaration (class
+/// template, or non-definition function template) in a class template.
+fn is_uncovered_friend_target(ast: &Ast, decl: DeclId) -> bool {
+    let t = ast.described_template(decl).unwrap_or(decl);
+    let pattern = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
+    let pd = ast.decls.get(pattern);
+    if pd.misc().friend() == FriendKind::None
+        && ast.decls.get(t).misc().friend() == FriendKind::None
+    {
+        return false;
+    }
+    if ast.decl_qualifier(pattern).is_some() || ast.decl_qualifier(t).is_some() {
+        return true;
+    }
+    let in_dep_ctx = ast
+        .decls
+        .lexical_ctx(pattern)
+        .or_else(|| ast.decls.lexical_ctx(t))
+        .is_some_and(|c| ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX));
+    if !in_dep_ctx {
+        return false;
+    }
+    match ast.decls.get(t).kind() {
+        DeclKind::FunctionTemplate => ast.decls.function(pattern).is_some_and(|f| f.body.is_none()),
+        DeclKind::ClassTemplate => true,
+        _ => false,
+    }
+}
+
+/// Whether `fd` is an uncovered `Friend` declaration: any [temp.friend]/5
+/// friend, any qualified friend (dependent or non-dependent qualifier,
+/// function, template, special member, specialization, or class), any
+/// friend class template declaration with an own head, any special-member or
+/// function-type friend target, or a module-image `Friend` whose form was not
+/// carried in a dependent context or with a dependent type target.
+fn is_uncovered_friend(ast: &Ast, fd: DeclId) -> bool {
     if ast.decls.get(fd).kind() != DeclKind::Friend {
         return false;
     }
     match ast.friend_form(fd) {
-        FriendFormAnswer::Row(v) => v.form().flags.contains(FriendFormFlags::EVERY_SPEC),
-        FriendFormAnswer::None => false,
-        FriendFormAnswer::NotCarried => matches!(
-            ast.decls.friend_target(fd),
-            FriendTarget::Type { ty, .. } if ast.types.is_dependent(ty)
-        ),
+        FriendFormAnswer::Row(v) => {
+            let row = v.form();
+            if row.flags.contains(FriendFormFlags::EVERY_SPEC)
+                || row.qualifier.is_some()
+                || matches!(
+                    row.kind,
+                    FriendFormKind::Constructor
+                        | FriendFormKind::Destructor
+                        | FriendFormKind::Conversion
+                )
+                || (row.kind == FriendFormKind::Class && !ast.lists.is_empty(row.heads))
+            {
+                return true;
+            }
+        }
+        FriendFormAnswer::NotCarried => {
+            if ast.decl_qualifier(fd).is_some()
+                || matches!(
+                    ast.decls.friend_target(fd),
+                    FriendTarget::Type { ty, .. } if ast.types.is_dependent(ty)
+                )
+                || ast
+                    .decls
+                    .get(fd)
+                    .ctx()
+                    .is_some_and(|c| ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX))
+            {
+                return true;
+            }
+        }
+        FriendFormAnswer::None => {}
+    }
+    if ast.decl_qualifier(fd).is_some() {
+        return true;
+    }
+    match ast.decls.friend_target(fd) {
+        FriendTarget::Type { ty, .. } => ast.types.is_function(ty),
+        FriendTarget::Decl(target) => is_uncovered_friend_target(ast, target),
     }
 }
 
-/// Maps each befriending record declaration to its [temp.friend]/5 `Friend`
-/// member declarations.
-fn collect_every_spec_friends(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
+/// Maps each befriending record declaration to its uncovered `Friend` member
+/// declarations.
+fn collect_uncovered_friends(ast: &Ast) -> FxHashMap<DeclId, Vec<DeclId>> {
     let mut map: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
-    for (fd, row) in ast.decls.friend_forms() {
-        if row.flags.contains(FriendFormFlags::EVERY_SPEC)
+    let candidates = ast
+        .decls
+        .friend_forms()
+        .map(|(fd, _)| fd)
+        .chain(ast.decls.cold.friend_form.iter().map(|(fd, _)| fd))
+        .chain(ast.decls.cold.decl_qualifier.iter().map(|(fd, _)| fd))
+        .chain(ast.decls.cold.friend_bindings.iter().map(|(fd, _)| fd));
+    for fd in candidates {
+        if is_uncovered_friend(ast, fd)
             && let Some(record) = ast.decls.get(fd).ctx()
         {
             map.entry(record).or_default().push(fd);
         }
     }
-    for (fd, &idx) in ast.decls.cold.friend_form.iter() {
-        if idx == NOT_CARRIED
-            && matches!(
-                ast.decls.friend_target(fd),
-                FriendTarget::Type { ty, .. } if ast.types.is_dependent(ty)
-            )
-            && let Some(record) = ast.decls.get(fd).ctx()
-        {
-            map.entry(record).or_default().push(fd);
-        }
+    for friends in map.values_mut() {
+        friends.sort_unstable();
+        friends.dedup();
     }
     map
 }
@@ -787,87 +853,133 @@ fn loc_in_span(sm: &SourceManager, pos: Option<(FileId, u32)>, lo: Loc, hi: Loc)
     bf == file && ef == file && bo <= off && off <= eo
 }
 
-/// Whether dependent entry `id` belongs to a [temp.friend]/5 member-of-class-
-/// template friend declaration (in either a non-template class or a class
-/// template, whether or not the class is redeclared).
-fn is_member_friend_site(
+/// Whether entry `id` (at `entry_pos`) falls inside the written parts of
+/// `Friend` declaration `fd` belonging to `record`.
+fn entry_matches_friend_decl(
+    refs: &WrittenRefs,
+    ast: &Ast,
+    sm: &SourceManager,
+    record: DeclId,
+    fd: DeclId,
+    id: WrittenRefId,
+    entry_pos: Option<(FileId, u32)>,
+) -> bool {
+    let entry_idx = id.index() as u32;
+    for head_id in ast.friend_own_heads(fd) {
+        if let Some((start, len)) = refs.friend_head_range(head_id)
+            && start <= entry_idx
+            && entry_idx < start.saturating_add(len)
+        {
+            return true;
+        }
+    }
+    if entry_pos.is_some() && entry_pos == sm.offset_of(sm.expansion_loc(ast.decls.get(fd).loc())) {
+        return true;
+    }
+    let mut exprs = Vec::new();
+    let mut qual_nns = ast.decl_qualifier(fd);
+    let mut row_args = None;
+    match ast.friend_form(fd) {
+        FriendFormAnswer::Row(view) => {
+            let row = view.form();
+            if entry_pos.is_some()
+                && (entry_pos == sm.offset_of(sm.expansion_loc(row.name_loc))
+                    || (row.qualifier_loc.is_valid()
+                        && entry_pos == sm.offset_of(sm.expansion_loc(row.qualifier_loc))))
+            {
+                return true;
+            }
+            for head_id in ast.lists.iter::<TemplateParamListId>(row.heads) {
+                let head = ast.templates.param_list(head_id);
+                if loc_in_span(sm, entry_pos, head.template_loc, head.r_angle) {
+                    return true;
+                }
+                if let Some(req) = head.requires {
+                    exprs.push(req);
+                }
+                for param in ast.lists.iter::<DeclId>(head.params) {
+                    if let Some(c) = ast.template_parm(param).and_then(|p| p.constraint) {
+                        exprs.push(c);
+                    }
+                }
+            }
+            if let Some(req) = row.requires {
+                exprs.push(req);
+            }
+            qual_nns = row.qualifier.or(qual_nns);
+            row_args = row.args;
+        }
+        FriendFormAnswer::NotCarried => {
+            if !ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX) {
+                return true;
+            }
+        }
+        FriendFormAnswer::None => {}
+    }
+    let target_type = match ast.decls.friend_target(fd) {
+        FriendTarget::Type { ty, .. } => {
+            ast.types.written_exprs(ty, &mut exprs);
+            Some(ty)
+        }
+        FriendTarget::Decl(_) => None,
+    };
+    if exprs.iter().any(|&e| loc_in_span(sm, entry_pos, ast.begin_loc(e), ast.end_loc(e))) {
+        return true;
+    }
+    for (node, nid) in refs.pattern_nodes() {
+        if nid != id {
+            continue;
+        }
+        let (target_ty, target_tmpl) = match node {
+            PatternNode::Type(t, _) => (Some(t), None),
+            PatternNode::Template(n, _) => (None, Some(n)),
+            _ => continue,
+        };
+        if target_type.is_some_and(|t| type_contains_pattern(ast, t, target_ty, target_tmpl, 16))
+            || qual_nns.is_some_and(|n| nns_contains_pattern(ast, n, target_ty, target_tmpl, 16))
+            || row_args.is_some_and(|a| args_contains_pattern(ast, a, target_ty, target_tmpl, 16))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether dependent entry `id` belongs to an uncovered friend declaration
+/// (in either a non-template class or a class template, whether or not the
+/// class is redeclared).
+fn is_uncovered_friend_site(
     refs: &WrittenRefs,
     ast: &Ast,
     sm: &SourceManager,
     owner: DeclId,
     id: WrittenRefId,
-    every_spec_by_record: &FxHashMap<DeclId, Vec<DeclId>>,
+    uncovered_by_record: &FxHashMap<DeclId, Vec<DeclId>>,
 ) -> bool {
     let raw_enc = refs.get(id).enclosing;
+    let is_friend_owner =
+        |d: DeclId| is_uncovered_friend(ast, d) || is_uncovered_friend_target(ast, d);
     if raw_enc.is_some_and(|e| {
-        is_every_spec_friend(ast, e)
-            || refs.prototype_param_owner(e).is_some_and(|o| is_every_spec_friend(ast, o))
-    }) || is_every_spec_friend(ast, owner)
+        is_friend_owner(e) || refs.prototype_param_owner(e).is_some_and(is_friend_owner)
+    }) || is_friend_owner(owner)
     {
         return true;
     }
     let record = ast.template_info(owner).and_then(|i| i.pattern).unwrap_or(owner);
-    let Some(friends) = every_spec_by_record.get(&record) else {
+    let Some(friends) = uncovered_by_record.get(&record) else {
         return false;
     };
-    if !ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX) {
+    let entry_pos = sm.offset_of(sm.expansion_loc(refs.get(id).range.lo));
+    if friends.iter().any(|&fd| entry_matches_friend_decl(refs, ast, sm, record, fd, id, entry_pos))
+    {
         return true;
     }
-    let entry_pos = sm.offset_of(sm.expansion_loc(refs.get(id).range.lo));
-    for &fd in friends {
-        let FriendFormAnswer::Row(view) = ast.friend_form(fd) else {
-            return true;
-        };
-        let row = view.form();
-        if entry_pos.is_some() && entry_pos == sm.offset_of(sm.expansion_loc(row.name_loc)) {
-            return true;
-        }
-        let mut exprs = Vec::new();
-        for head_id in ast.lists.iter::<TemplateParamListId>(row.heads) {
-            let head = ast.templates.param_list(head_id);
-            if loc_in_span(sm, entry_pos, head.template_loc, head.r_angle) {
-                return true;
-            }
-            if let Some(req) = head.requires {
-                exprs.push(req);
-            }
-        }
-        if let Some(req) = row.requires {
-            exprs.push(req);
-        }
-        let target_type = match ast.decls.friend_target(fd) {
-            FriendTarget::Type { ty, .. } => {
-                ast.types.written_exprs(ty, &mut exprs);
-                Some(ty)
-            }
-            FriendTarget::Decl(_) => None,
-        };
-        if exprs.iter().any(|&e| loc_in_span(sm, entry_pos, ast.begin_loc(e), ast.end_loc(e))) {
-            return true;
-        }
-        for (node, nid) in refs.pattern_nodes() {
-            if nid != id {
-                continue;
-            }
-            let (target_ty, target_tmpl) = match node {
-                PatternNode::Type(t, _) => (Some(t), None),
-                PatternNode::Template(n, _) => (None, Some(n)),
-                _ => continue,
-            };
-            if target_type
-                .is_some_and(|t| type_contains_pattern(ast, t, target_ty, target_tmpl, 16))
-                || row
-                    .qualifier
-                    .is_some_and(|n| nns_contains_pattern(ast, n, target_ty, target_tmpl, 16))
-                || row
-                    .args
-                    .is_some_and(|a| args_contains_pattern(ast, a, target_ty, target_tmpl, 16))
-            {
-                return true;
-            }
-        }
-    }
-    false
+    !ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
+        && friends.iter().any(|&fd| match ast.friend_form(fd) {
+            FriendFormAnswer::NotCarried => true,
+            FriendFormAnswer::Row(v) => v.form().flags.contains(FriendFormFlags::EVERY_SPEC),
+            FriendFormAnswer::None => false,
+        })
 }
 
 /// Both absent, or both present and equivalent.
@@ -1204,7 +1316,7 @@ impl WrittenRefs {
                 Some(((decl, span.lo), constraint_root(self, ast, sm, decl, span)?))
             })
             .collect();
-        let every_spec_by_record = collect_every_spec_friends(ast);
+        let uncovered_friends_by_record = collect_uncovered_friends(ast);
         for (id, entry) in self.iter() {
             if !index.misses_at.is_empty()
                 && let Some(&miss_idx) = index.misses_at.get(&entry.range.lo)
@@ -1236,7 +1348,7 @@ impl WrittenRefs {
             }
             let Some(owner) = self.site_owner(ast, id) else { continue };
             let entity = entity_of(ast, owner);
-            if is_member_friend_site(self, ast, sm, owner, id, &every_spec_by_record) {
+            if is_uncovered_friend_site(self, ast, sm, owner, id, &uncovered_friends_by_record) {
                 index.member_friend[id.index()] = true;
             }
             let lacks_part = Self::redeclared(ast, owner)
@@ -1849,24 +1961,13 @@ impl WrittenRefs {
 
     /// Whether a written declaration belongs to an uncovered entity kind.
     fn uncovered_decl(ast: &Ast, decl: DeclId) -> Option<Uncovered> {
-        if is_every_spec_friend(ast, decl) {
+        if is_uncovered_friend(ast, decl) || is_uncovered_friend_target(ast, decl) {
             return Some(Uncovered::FriendTemplateDecl);
         }
         let t = ast.described_template(decl).unwrap_or(decl);
         let pattern = ast.template_info(t).and_then(|i| i.pattern).unwrap_or(t);
         let pd = ast.decls.get(pattern);
         match ast.decls.get(t).kind() {
-            DeclKind::FunctionTemplate
-                if pd.misc().friend() != FriendKind::None
-                    && ast
-                        .decls
-                        .lexical_ctx(pattern)
-                        .or_else(|| ast.decls.lexical_ctx(t))
-                        .is_some_and(|c| ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX))
-                    && ast.decls.function(pattern).is_some_and(|f| f.body.is_none()) =>
-            {
-                Some(Uncovered::FriendTemplateDecl)
-            }
             DeclKind::VarTemplate
                 if pd.ctx().is_some_and(|c| ast.decls.get(c).kind() == DeclKind::CXXRecord)
                     && Self::redeclared(ast, t) =>
