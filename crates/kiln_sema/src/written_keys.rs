@@ -21394,10 +21394,10 @@ impl Sema<'_, '_> {
         }
         let missed = |this: &Self| this.key_scopes.extents.last().is_none_or(|x| x.missed);
         let mut exprs = vec![e];
-        let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        let mut out = crate::concept_operands::ConceptWalkOut::default();
         // The nodes under a non-dependent operand, whose types and names
-        // the root walk does not enter, and the expressions they hold.
-        let (mut sub, mut held) = (Vec::new(), Vec::new());
+        // the root walk does not enter.
+        let mut sub = Vec::new();
         let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
         let mut nodes = 0usize;
         let charge = |this: &mut Self| this.note_extent_miss(None, ExtentChargeEvent::NodeKind);
@@ -21421,11 +21421,14 @@ impl Sema<'_, '_> {
                     || node.is_type_dependent()
                     || node.is_value_dependent()
                 {
-                    if !self.constraint_operands(x, true, &mut exprs, &mut held, &mut stmts) {
+                    if !self.constraint_operands(x, true, &mut exprs, &mut out) {
                         charge(self);
                         return;
                     }
-                    exprs.append(&mut held);
+                    exprs.append(&mut out.held);
+                    for p in out.probed.drain(..) {
+                        self.probe_named_extent(p);
+                    }
                     continue;
                 }
                 self.note_key_constexpr_eval(x);
@@ -21436,23 +21439,44 @@ impl Sema<'_, '_> {
                 while let Some(y) = sub.pop() {
                     nodes += 1;
                     if nodes > BODY_CLOSURE_BUDGET
-                        || !self.constraint_operands(y, false, &mut sub, &mut held, &mut stmts)
+                        || !self.constraint_operands(y, false, &mut sub, &mut out)
                     {
                         charge(self);
                         return;
                     }
                 }
-                exprs.append(&mut held);
+                exprs.append(&mut out.held);
+                for p in out.probed.drain(..) {
+                    self.probe_named_extent(p);
+                }
             }
-            let Some(s) = stmts.pop() else { break };
+            let Some(s) = out.stmts.pop() else { break };
             nodes += 1;
+            if missed(self) {
+                return;
+            }
             if nodes > BODY_CLOSURE_BUDGET
-                || !self.stmt_decl_operands(s, &mut exprs)
-                || !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen)
+                || !self.stmt_decl_operands(s, &mut out)
+                || !self.body_stmt_parts(s, &mut out.stmts, &mut exprs, &mut work, &mut seen)
             {
                 charge(self);
                 return;
             }
+            exprs.append(&mut out.held);
+            for p in out.probed.drain(..) {
+                self.probe_named_extent(p);
+            }
+        }
+        if missed(self) {
+            return;
+        }
+        // Any dependent default argument or default member initializer whose
+        // owner was not declared inside this constraint belongs to an
+        // external template whose default-argument reads are not held: fail
+        // closed.
+        if out.dep_defaults.iter().any(|d| !out.seen_locals.contains(d)) {
+            charge(self);
+            return;
         }
         // The destructors of the class objects the bodies declare run where
         // the bodies are evaluated: their bodies are a closure of their own.
@@ -21603,8 +21627,11 @@ impl Sema<'_, '_> {
         }
         let Some(i) = self.ns_decl_innermost() else { return };
         // Only where the class's extent first opens: a later re-opening
-        // (late-parsed member parts) comes after the body.
+        // (late-parsed member parts) comes after the body, and a local class
+        // inside a lambda or block is not the namespace-scope declaration's
+        // class body.
         if !self.inst.stack.is_empty()
+            || self.in_local_scope()
             || self.ast.closure_owner(r).is_some()
             || self.key_scopes.ns_decls[i].class_body
         {
