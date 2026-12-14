@@ -471,34 +471,41 @@ fn renamed_directive(
     Ok(nominee.map(|nominee| (directive, nominee)))
 }
 
-/// WP-5160: the target `respell_admissible_projected` uses on the row of a
-/// written using-directive in a split session. One more than the named
-/// qualifier components replaces the whole nomination by the nominee the
-/// projection gives the directive (WP-5136); up to that number, the
-/// qualifier is replaced by the namespace that encloses that nominee, so a
-/// nominee the split divides is respelled to the part the directive
-/// nominates. `None` for any other row.
+/// Uses the projected nominee for a whole-nomination respelling. A qualifier
+/// replacement that keeps the direct name of a split nominee uses that
+/// nominee's parent. Other qualifiers use ownership of the written name.
 pub(super) fn directive_target(
     session: &RequalSession<'_, '_>,
     id: WrittenRefId,
     replaced: u8,
 ) -> Result<Option<NsRef>, RequalReason> {
-    if let Some(whole) = whole_nomination_target(session, id, replaced)? {
-        return Ok(Some(whole));
+    let ast = session.ast;
+    let Some(directive) = directive_decl(ast, id) else { return Ok(None) };
+    let row = ast.written_refs.get(id);
+    let renamed = renamed_directive(session, id)?;
+    if let Some((_, nominee)) = renamed {
+        let original = written_name(session, id, row)?;
+        if original.qualifier.len() + 1 == usize::from(replaced) {
+            return Ok(Some(nominee));
+        }
     }
-    let Some(directive) = directive_decl(session.ast, id) else { return Ok(None) };
-    Ok(session.edited_lookup()?.split_directive_owner(directive).ok())
-}
 
-/// The target for replacing the whole nomination, including its final name.
-fn whole_nomination_target(
-    session: &RequalSession<'_, '_>,
-    id: WrittenRefId,
-    replaced: u8,
-) -> Result<Option<NsRef>, RequalReason> {
-    let Some((_, nominee)) = renamed_directive(session, id)? else { return Ok(None) };
-    let original = written_name(session, id, session.ast.written_refs.get(id))?;
-    Ok((original.qualifier.len() + 1 == usize::from(replaced)).then_some(nominee))
+    // A qualifier that preserves the terminal alias must name its owner.
+    if row
+        .entity
+        .is_some_and(|d| ast.decls.get(ast.strip_shadow(d)).kind() == DeclKind::NamespaceAlias)
+    {
+        return Ok(None);
+    }
+    let lookup = session.edited_lookup()?;
+    // The written nomination can still find the retained half directly.
+    if renamed.is_none()
+        && !matches!(lookup.split_directive_nominee(directive), Ok(NsRef::Real(primary))
+            if lookup.split_moved_namespace(primary).is_some())
+    {
+        return Ok(None);
+    }
+    Ok(lookup.split_directive_owner(directive).ok())
 }
 
 /// Certifies a spelling of a directive that nominates a moved part or that

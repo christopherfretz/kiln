@@ -208,6 +208,99 @@ const USER_FILES: [(&str, &str); 3] =
     [("dep/keep.h", KEEP_H), ("own.h", OWN_H), ("main.cpp", USER)];
 const USER_MOVED: [(&str, &str, usize); 2] = [("own.h", "legacy", 0), ("main.cpp", "legacy", 0)];
 
+/// [namespace.udir], [namespace.alias]: the qualifier of a directive that
+/// names an alias follows the alias declaration's owning namespace.
+#[test]
+fn alias_named_directives_keep_the_projected_qualifier_of_the_alias() {
+    let header = "namespace legacy::sys { int kept() { return 2; } }\n";
+    let main = "#include \"lookup.h\"
+namespace legacy { namespace sys { int moved() { return 3; } } }
+namespace other::inner { int untouched() { return 1; } }
+namespace U = other::inner;
+namespace S = legacy::sys;
+using namespace U;
+using namespace S;
+int main() { return untouched() + kept() - 3; }
+";
+    let sources = [("lookup.h", header), ("main.cpp", main)];
+    let addition = [("using namespace U;", &["acme"][..])];
+    let rows = [
+        ("U;", ["Ok()", "Ok()", "Ok()", "UnsupportedForm"]),
+        ("S;", ["Ok()", "Ok()", "Ok()", "UnsupportedForm"]),
+    ];
+    for (label, added) in
+        [("without new root import", &[][..]), ("with new root import", &addition)]
+    {
+        with_session(
+            &Case {
+                label,
+                files: &sources,
+                moved: &[("main.cpp", "legacy", 0)],
+                added,
+                rows: &rows,
+            },
+            |fe, session, ctx| {
+                check_rows(fe, session, main, &rows, ctx);
+                assert!(session.respelled_directives().is_empty(), "{ctx}");
+            },
+        );
+    }
+
+    let edited = files(&sources);
+    let moved = main.replace("namespace legacy {", "namespace acme {");
+    for rooted in [false, true] {
+        let spelling = if rooted {
+            moved
+                .replace("using namespace U;", "using namespace ::U;")
+                .replace("using namespace S;", "using namespace ::S;")
+        } else {
+            moved.clone()
+        };
+        let with_added = spelling.replace(
+            "namespace S = legacy::sys;",
+            "namespace S = legacy::sys;\nusing namespace ::acme;",
+        );
+        for compat in ["19", "22"] {
+            clang(&edited, compat, &spelling, None);
+            clang(&edited, compat, &with_added, None);
+        }
+    }
+}
+
+/// [namespace.udir], [namespace.alias]: a moved nominee still allows
+/// whole-nomination replacement while qualifier replacement keeps the alias.
+#[test]
+fn alias_named_directive_to_a_moved_part_can_replace_the_whole_nomination() {
+    let source = "namespace legacy {
+namespace sys { int moved() { return 3; } }
+namespace aliases {
+namespace S = sys;
+using namespace S;
+int get() { return moved(); }
+}
+}
+namespace legacy::sys { int kept() { return 2; } }
+int main() { return legacy::aliases::get() + legacy::sys::kept() - 5; }
+";
+    one(
+        "alias names the moved part",
+        source,
+        &[0],
+        &[("S;", ["Ok()", "Ok(acme::aliases)", "Ok(acme::aliases)", "Ok(acme::sys)"])],
+    );
+
+    let edited = Sources::new("", "");
+    let moved = source
+        .replace("namespace legacy {", "namespace acme {")
+        .replace("legacy::aliases::get()", "acme::aliases::get()");
+    for nominee in ["::acme::aliases::S", "::acme::sys"] {
+        let program = moved.replace("using namespace S;", &format!("using namespace {nominee};"));
+        for compat in ["19", "22"] {
+            clang(&edited, compat, &program, None);
+        }
+    }
+}
+
 /// The headline: `using namespace sys;` after `using namespace legacy;`, with
 /// `legacy::sys` divided. Once `::acme` is nominated before it, the written
 /// `sys` is ambiguous; the rooted retained part is certified, and with the

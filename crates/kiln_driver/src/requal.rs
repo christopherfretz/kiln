@@ -1007,9 +1007,12 @@ pub fn respell_admissible(
 /// without requiring the caller to construct or pass an `NsRef`.
 ///
 /// Equivalent to resolving [`RequalSession::projected_ref_owner`] and calling
-/// [`respell_admissible`] with the resulting target namespace. For
-/// split-session `UsingDirective` rows, the query uses the nominee's
-/// parent for qualifier replacement or the nominee for whole replacement.
+/// [`respell_admissible`] with the resulting target namespace. In a split,
+/// a qualifier replacement that keeps the direct name of a split nominee
+/// uses the nominee's parent. A qualifier that keeps a namespace alias
+/// uses the alias's projected owner. Replacing the whole nomination uses
+/// the nominee when the directive is read by a respelling or nominates a
+/// moved part.
 /// For `RefRole::Operator` and `RefRole::UdSuffix` rows (which cannot accept a
 /// qualifier in place), `replaced == 0 && !rooted` checks the spelling as
 /// written (`Ok(vec![])` when post-edit lookup preserves the selected function,

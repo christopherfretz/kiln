@@ -4801,11 +4801,14 @@ moved part:
   included, with `target`'s path.
   `respell_admissible_projected` picks the nominee for this form.
 
-`respell_admissible_projected` uses the nominee's parent as the target for
-replacing qualifier components on a split session's `UsingDirective` row.
-For `using namespace sys;` read as nominating the retained `legacy::sys`,
-the rooted answer supplies `::legacy::` with a replacement count of zero.
-The separate `projected_ref_owner` query continues to refuse a divided namespace.
+`respell_admissible_projected` uses the nominee's parent for qualifier
+replacement when the directive keeps the direct name of a namespace the split
+moves or divides. For `using namespace sys;` read as nominating the retained
+`legacy::sys`, the rooted answer supplies `::legacy::` with a replacement count
+of zero. A qualifier replacement that keeps the name of a namespace alias uses
+the alias's projected owner. For a file-scope `namespace S = legacy::sys;`,
+`using namespace S;` can therefore certify `S` and `::S`. The separate
+`projected_ref_owner` query continues to refuse a divided namespace.
 
 The whole-nomination form is how a nominee whose own name changes is
 respelled. If every opening of the old root `llvm` moves to `acme`,
@@ -4998,8 +5001,8 @@ WP-5202 — as well as the declared `Using`/`UsingEnum` on a `UsingDecl` row) an
 delegates to `projected_owner`. `respell_admissible_projected(&session, row,
 replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
 `respell_admissible` with that projected target directly so clients never need
-to construct or guess `NsRef::New` indices. A split session's `UsingDirective`
-rows use the directive-specific target described above.
+to construct or guess `NsRef::New` indices. The split-session exceptions for
+using-directive rows are described above.
 
 Ownership projection fails closed:
 - Non-namespace declarations (class members, local variables, parameters,
