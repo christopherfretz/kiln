@@ -19,6 +19,10 @@ use kiln_source::{Loc, SourceManager, Span};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
+#[path = "ns_lookup_split_indep.rs"]
+mod indep;
+pub use indep::{SplitOpeningIndependence, SplitWatchedHead, SplitWatchedQuery};
+
 /// Which side of an in-place namespace split a lexical segment belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SplitSide {
@@ -267,6 +271,17 @@ struct Directive {
     target: NsRef,
 }
 
+#[derive(Clone)]
+struct RecordedAddedDirective {
+    at: Loc,
+    opening: DeclId,
+    scope: NsRef,
+    written: Vec<Symbol>,
+    rooted: bool,
+    target_path: Vec<Symbol>,
+    before_boundary: bool,
+}
+
 pub(super) struct OpeningSplit {
     /// A site-bounded split cannot infer a rename from the complete opening set.
     bounded: bool,
@@ -284,7 +299,9 @@ pub(super) struct OpeningSplit {
     by_original: HashMap<DeclId, NsRef>,
     inline: HashMap<NsRef, bool>,
     directives: HashMap<NsRef, Vec<Directive>>,
+    added_directives: Vec<RecordedAddedDirective>,
     retained_directive: Option<(DeclId, Vec<Symbol>)>,
+    pair_guard: Option<(Loc, Vec<Symbol>, u64)>,
     written_targets: RefCell<HashMap<DeclId, Result<NsRef, NsViewError>>>,
     /// Written using-directives and namespace aliases whose renamed nominee
     /// the caller found no certifiable respelling for: they resolve by their
@@ -338,6 +355,7 @@ impl OpeningSplit {
             self.record_start(ns, NsStart::Stub { tu: ast.tu, at: guard.at });
             parent = ns;
         }
+        self.pair_guard = Some((guard.at, guard.target.to_vec(), guard.id));
         Ok(())
     }
 
@@ -539,7 +557,9 @@ impl OpeningSplit {
             by_original: HashMap::new(),
             inline: HashMap::new(),
             directives: HashMap::new(),
+            added_directives: Vec::new(),
             retained_directive: None,
+            pair_guard: None,
             written_targets: RefCell::new(HashMap::new()),
             dangling: HashSet::new(),
             renamed: RefCell::new(HashSet::new()),
@@ -2959,14 +2979,22 @@ impl NamespaceLookupAt<'_, '_> {
             {
                 return Err(invalid());
             }
-            self.split.as_mut().expect("split lookup").directives.entry(scope).or_default().push(
-                Directive {
-                    id,
-                    at: directive.at,
-                    starts_segment: directive.at_boundary == Some(BoundarySide::StartsSegment),
-                    target,
-                },
-            );
+            let split = self.split.as_mut().expect("split lookup");
+            split.directives.entry(scope).or_default().push(Directive {
+                id,
+                at: directive.at,
+                starts_segment: directive.at_boundary == Some(BoundarySide::StartsSegment),
+                target,
+            });
+            split.added_directives.push(RecordedAddedDirective {
+                at: directive.at,
+                opening: directive.opening,
+                scope,
+                written: directive.written.to_vec(),
+                rooted: directive.rooted,
+                target_path: directive.target.to_vec(),
+                before_boundary,
+            });
         }
         Ok(())
     }
