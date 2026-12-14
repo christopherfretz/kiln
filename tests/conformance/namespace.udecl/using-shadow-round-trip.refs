@@ -1,0 +1,14 @@
+10:20-10:21  type  'T' -> T@10:17 in=llvm::support::endian::byte_swap@10:22
+10:32-10:33  type  'T' -> T@10:17 in=v@10:34
+18:9-18:13  nns  'llvm' -> llvm@7:11 q=::18:7 in=mason::support::endian::byte_swap@18:32 routes=qual(::->llvm@7:11)
+18:15-18:22  nns  'support' -> llvm::support@8:11 q=18:9 in=mason::support::endian::byte_swap@18:32 routes=qual(llvm@7:11->llvm::support@8:11)
+18:24-18:30  nns  'endian' -> llvm::support::endian@9:11 q=18:15 in=mason::support::endian::byte_swap@18:32 routes=qual(llvm::support@8:11->llvm::support::endian@9:11)
+18:32-18:41  using-decl  'byte_swap' -> llvm::support::endian::byte_swap@10:22 q=18:24 in=mason::support::endian::byte_swap@18:32 routes=qual(llvm::support::endian@9:11->llvm::support::endian::byte_swap@10:22)
+19:20-19:21  type  'T' -> T@19:17 in=mason::support::endian::byte_swap@19:22
+19:32-19:33  type  'T' -> T@19:17 in=v@19:34
+27:9-27:14  nns  'mason' -> mason@15:11 q=::27:7 in=llvm::support::endian::byte_swap@27:33 routes=qual(::->mason@15:11)
+27:16-27:23  nns  'support' -> mason::support@16:11 q=27:9 in=llvm::support::endian::byte_swap@27:33 routes=qual(mason@15:11->mason::support@16:11)
+27:25-27:31  nns  'endian' -> mason::support::endian@17:11 q=27:16 in=llvm::support::endian::byte_swap@27:33 routes=qual(mason::support@16:11->mason::support::endian@17:11)
+27:33-27:42  using-decl  'byte_swap' -> llvm::support::endian::byte_swap@10:22 q=27:25 in=llvm::support::endian::byte_swap@27:33 routes=qual(mason::support::endian@17:11->mason::support::endian::byte_swap@18:32),qual(mason::support::endian@17:11->mason::support::endian::byte_swap@19:22)
+28:25-28:34  expr  'byte_swap' -> llvm::support::endian::byte_swap<int>@10:22 found=llvm::support::endian::byte_swap@27:33 in=llvm::support::endian::f@28:12 adl-ns= routes=ord(llvm::support::endian@9:11->llvm::support::endian::byte_swap@10:22),ord(llvm::support::endian@9:11->llvm::support::endian::byte_swap@27:33)
+28:48-28:57  expr  'byte_swap' -> mason::support::endian::byte_swap<int>@19:22 found=llvm::support::endian::byte_swap@27:33 in=llvm::support::endian::f@28:12 adl-ns= routes=ord(llvm::support::endian@9:11->llvm::support::endian::byte_swap@27:33)

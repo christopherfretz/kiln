@@ -68,6 +68,13 @@ impl PlacementAssumptions {
     /// head-neutral whenever every read in-TU definition of the macro is itself
     /// head-neutral (WP-5274).
     pub const A5_EXTERNAL_DEFS_NEUTRAL: Self = Self(1 << 7);
+    /// **`R1-equal-delta-chain`**: an explicit-`#else` conditional chain whose
+    /// every arm opens the exact same positive brace count `d > 0` (with
+    /// non-negative prefix depth, balanced `()`/`[]`, no head/scope/type
+    /// keywords directly or transitively via macros, no `#include`, no `Hot`
+    /// mentions, no lex errors, and no non-inert directives) closed all `d`
+    /// braces strictly before `at` (WP-5275).
+    pub const R1_EQUAL_DELTA_CHAIN: Self = Self(1 << 8);
 
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
@@ -119,6 +126,9 @@ impl PlacementAssumptions {
         }
         if self.contains(Self::A5_EXTERNAL_DEFS_NEUTRAL) {
             out.push("A5-external-defs-neutral");
+        }
+        if self.contains(Self::R1_EQUAL_DELTA_CHAIN) {
+            out.push("R1-equal-delta-chain");
         }
         out
     }
@@ -337,16 +347,28 @@ pub(crate) fn placement_admissible_with_base(
     file: FileId,
     offset: u32,
 ) -> Result<(Placement, Loc), PlacementReason> {
-    placement_admissible_in_with_evidence_and_base(
+    placement_admissible_with_base_and_options(
         ast,
         sm,
         pp,
         file,
         offset,
-        ast.tu,
         PlacementOptions::default(),
     )
     .map(|(ev, base)| (ev.placement, base))
+}
+
+/// Like [`placement_admissible_with_base`], accepting caller opt-in
+/// [`PlacementOptions`] and returning full [`PlacementEvidence`] (WP-5275).
+pub(crate) fn placement_admissible_with_base_and_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    options: PlacementOptions,
+) -> Result<(PlacementEvidence, Loc), PlacementReason> {
+    placement_admissible_in_with_evidence_and_base(ast, sm, pp, file, offset, ast.tu, options)
 }
 
 fn placement_admissible_in_with_evidence_and_base(
@@ -460,7 +482,9 @@ pub(crate) fn placement_admissible_lexical(
 
 /// Step 7 of [`placement_admissible`], allowing callers (such as in-place split
 /// cut validation) to pass `(opener_loc, opener_name, closer_name)` tuples for
-/// paired macro openers proved by `validate_reopen_chain`.
+/// paired macro openers proved by `validate_reopen_chain` together with
+/// [`PlacementOptions`], returning the step-7 [`PlacementAssumptions`] relied
+/// upon (WP-5275).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_placement_config_scope_exempt(
     ast: &Ast,
@@ -471,7 +495,8 @@ pub(crate) fn check_placement_config_scope_exempt(
     base: Loc,
     at: Loc,
     exempt_pairs: &[(Loc, &str, &str)],
-) -> Result<(), PlacementReason> {
+    options: PlacementOptions,
+) -> Result<PlacementAssumptions, PlacementReason> {
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
@@ -486,9 +511,8 @@ pub(crate) fn check_placement_config_scope_exempt(
         at,
         None,
         exempt_pairs,
-        PlacementOptions::default(),
+        options,
     )
-    .map(|_| ())
     .map_err(|(reason, _)| reason)
 }
 

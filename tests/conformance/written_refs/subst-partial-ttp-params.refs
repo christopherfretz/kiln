@@ -67,12 +67,12 @@
 67:46-67:55  template  'IntHolder' -> IntHolder@18:25 in=PForeign@67:27
 67:39-67:42  template  'Foo' -> Foo@63:8 in=PForeign@67:27
 67:27-67:35  spec-target  'PForeign' -> PForeign@64:36 in=PForeign@67:27
-76:41-76:42  nns  'T' -> T@76:19 in=Enclosing@72:27
-76:44-76:45  nns  'X' -> (dependent) q=76:41 in=Enclosing@72:27 dep-lookup=type-member
+76:41-76:42  nns  'T' -> T@76:19 in=Enclosing::MP@77:10
+76:44-76:45  nns  'X' -> (dependent) q=76:41 in=Enclosing::MP@77:10 dep-lookup=type-member
 76:44-76:45  nns  'X' -> S::X@10:10 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>>
-76:56-76:57  nns  'Z' -> (dependent) q=76:44 in=Enclosing@72:27 dep-lookup=type-member
+76:56-76:57  nns  'Z' -> (dependent) q=76:44 in=Enclosing::MP@77:10 dep-lookup=type-member
 76:56-76:57  nns  'Z' -> S::X::Z@11:31 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>>
-76:64-76:68  type  'type' -> (dependent) q=76:56 in=Enclosing@72:27 dep-lookup=type-member
+76:64-76:68  type  'type' -> (dependent) q=76:56 in=Enclosing::MP@77:10 dep-lookup=type-member
 76:64-76:68  type  'type' -> S::X::Z<int>::type@12:13 key=partial:Enclosing<int>::MP@77:10<S, IntHolder<(int *)nullptr>>
 77:13-77:14  type  'T' -> T@76:19 in=Enclosing::MP@77:10
 77:16-77:18  template  'TT' -> TT@76:78 in=Enclosing::MP@77:10

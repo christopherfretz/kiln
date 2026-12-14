@@ -266,7 +266,7 @@ impl Sema<'_, '_> {
         {
             // CWG2327: the conversion function initializes the object.
             let res = self.call_conversion_function(*arg, f, f, site.sites.access);
-            if !attempts.is_empty() {
+            if !attempts.is_unused() {
                 if let Some(perf) = self.udc_performer_of_expr(res, *arg) {
                     self.attach_selection_attempts_held(perf, attempts);
                 } else {
@@ -525,13 +525,13 @@ impl Sema<'_, '_> {
             crate::written_keys::AttemptBuf::new()
         };
         let Some(c) = c else {
-            if !attempts.is_empty() {
+            if !attempts.is_unused() {
                 self.propagate_selection_attempts(attempts);
             }
             return None;
         };
         if self.is_err_expr(c) {
-            if !attempts.is_empty() {
+            if !attempts.is_unused() {
                 self.propagate_selection_attempts(attempts);
             }
             return Some(c);
@@ -549,7 +549,7 @@ impl Sema<'_, '_> {
         } else {
             None
         };
-        if !attempts.is_empty() {
+        if !attempts.is_unused() {
             if let Some(id) = tl_id {
                 let head = self.ast.exprs.get(x).loc();
                 self.attach_selection_attempts_held(
