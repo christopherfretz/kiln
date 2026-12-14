@@ -16838,11 +16838,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   conjunction whose first is false) still sets the bit.
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
-  charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
-  enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
-  exists. (An explicit or partial specialization declared by a missed argument sets its primary
-  template's head bit, below, WP-5106.) Planned: pattern bits for the
+  charges. A layout read such as `sizeof(U)` consults the extent of the class or enumeration
+  substituted for `U`, including a miss in a written enum-base (WP-5078). Substituting
+  `__underlying_type(U)`, `__make_signed(U)` or `__make_unsigned(U)` reads its underlying type or
+  size. Numeric value conversions to and from an enumeration also read its representation.
+  These reads charge for a missed enum-base or, for a non-fixed underlying type, a missed
+  enumerator initializer. A library alias such as `std::underlying_type_t<U>` or libc++'s
+  `std::make_unsigned_t<U>` can delegate the charge to the key for the transform or read it through
+  a member extent. A query such as `std::is_convertible_v<U, int>` or
+  `std::convertible_to<U, int>` only checks the viability of converting an unscoped enumeration
+  to a fixed arithmetic type. That check and a use of the enumeration's type identity can keep
+  their certificates. An unevaluated use still reads the representation if it checks
+  narrowing, computes a promoted type, or compares competing arithmetic conversion sequences
+  whose rank depends on promotion.
+  A variable's initializer publishes its miss
+  under the first declaration (WP-5058), so a value read bound before the definition sees the bit
+  after the definition, including for an out-of-line static data member. Rule H above accounts
+  for missed explicit and partial specialization heads where the key reads their selection.
+  `extent-namespace-read-coverage.cpp` pins these readers and their clean and order cases (WP-5111).
+  Planned: pattern bits for the
   remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a

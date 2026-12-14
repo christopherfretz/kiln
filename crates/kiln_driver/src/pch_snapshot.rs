@@ -778,6 +778,10 @@ const NTTP_TYPE_KEYS_POLICY: &str = "1";
 const QUALIFIED_ROUTE_ORIGINS: &str = "written-reference qualified route origins";
 const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
 
+/// The producer accounted for enum representation reads in stored keys (WP-5111).
+const ENUM_FACT_EVIDENCE: &str = "written-reference enum fact evidence";
+const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -822,6 +826,7 @@ fn identity_and_list(
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
+        add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1216,6 +1221,11 @@ fn cxx_policy_difference(
                 QUALIFIED_ROUTE_ORIGINS,
                 QUALIFIED_ROUTE_ORIGINS_POLICY,
                 "written-reference qualified route origins differ",
+            ),
+            (
+                ENUM_FACT_EVIDENCE,
+                ENUM_FACT_EVIDENCE_POLICY,
+                "written-reference enum fact evidence differs",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -2534,6 +2544,24 @@ mod tests {
         assert_eq!(
             cxx_policy_difference(&current, std),
             Some("written-reference qualified route origins differ"),
+        );
+    }
+
+    #[test]
+    fn enum_fact_evidence_policy_refuses_old_snapshot() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        let (_, value) = current.iter_mut().find(|(name, _)| name == ENUM_FACT_EVIDENCE).unwrap();
+        *value = "1".into();
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
+        );
+        current.retain(|(name, _)| name != ENUM_FACT_EVIDENCE);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference enum fact evidence differs"),
         );
     }
 

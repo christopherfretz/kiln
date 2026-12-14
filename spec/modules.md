@@ -6237,7 +6237,12 @@ refused top-level declaration in source order, "refused: <example>:
 **Versioning and the fingerprint.** Version 217 (WP-5081) carries
 namespace initializer value misses (`value_init_miss`) after `template_ids`
 in `refs` and their pending `InitializerValue` nodes (tag 4) in the late-charge
-graph (spec/ast.md §18.14.11). Version 215 (WP-5232) carries
+graph (spec/ast.md §18.14.11). Version 216 (WP-5111) requires
+written-reference evidence for reads of enum underlying and promoted types
+in the existing extent and key records (spec/ast.md §18.14.11).
+If a declaration image header names a different version, the preprocessor
+replays the source capsule before the parser receives the image.
+Version 215 (WP-5232) carries
 function-template deduction-input provenance (`deduction_inputs`) after
 `place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
 carried selection place, its place, template declaration word, optional key
