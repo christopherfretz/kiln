@@ -16170,15 +16170,22 @@ Over-reporting is acceptable; under-reporting is a defect.
   charges. It fails closed: it proves neither an exception specification nor a body, so the same
   shapes over clean parts charge too. Whatever the variable's type, the walk also follows each
   construction (and each temporary's destructor) into the run of its constexpr constructor
-  (WP-5115), as the key path's body closure does: its ctor-initializers, written mem-initializers and
-  the implicit base and member constructions alike, its body, the default arguments of the
+  (WP-5115) and each call of or reference to a non-template or missed
+  constexpr function into its body run (WP-5098), as the key path's body closure does: its
+  ctor-initializers, written mem-initializers and
+  the implicit base and member constructions alike, its body, implicit subobject destructors, the
+  default arguments of the
   constructors these run, the default member initializers they use, and the constexpr functions they
   call or name (a lambda's call operator, a function template specialization, a non-template
   constexpr function, a static member function, a virtual member of a constructed class), each walked
-  once per initialization. In such a run, and in a default member initializer the initializer uses
+  once per initialization (direct and mutual recursion terminate through the per-walk visited set).
+  In such a run, and in a default member initializer the initializer uses
   directly (an aggregate's), a `noexcept` operator that is not value-dependent charges, as for a
   variable of dependent type, and so does a function the body closure would charge: one whose body
-  extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its body.
+  extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its
+  body; a non-local variable read in the run whose selection or `VarInit`
+  account is not certified charges too. An unevaluated `noexcept` operand outside a run is not
+  descended into.
   A class template's default member initializer, default argument or ctor-initializer is resolved
   once at its definition, where neither the part's read scope nor its declaration extent sees an
   exception specification computed earlier, so `template <class T> constexpr int w = Dk<int>().v;`
@@ -16187,7 +16194,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   A1<int> { constexpr A2() {} }` over `constexpr A1(int x = noexcept(W<long>()) ? 1 : 2)`, a default
   member initializer `int v = g() ? 1 : 2;` over `constexpr bool g() { return noexcept(W<long>()); }`
   (or over a lambda, a function template specialization or a static member function with that body),
-  and a written mem-initializer `v(noexcept(W<long>()) ? 1 : 2)`. The run is bounded by the body
+  a written mem-initializer `v(noexcept(W<long>()) ? 1 : 2)`, and a non-template constexpr function
+  called or named directly by a variable's initializer (`template <class T> constexpr T v = fx();`,
+  `template <class T> constexpr int v = fx();`, a static data member, a function pointer
+  `constexpr bool (*fp)() = &f;`, or a forward-declared function defined before instantiation,
+  WP-5098). The run is bounded by the body
   closure's node budget (past it, or at a body statement form the closure does not list, the variable
   charges). It fails closed: a `noexcept` over a clean exception specification charges, and so does a
   polymorphic class template specialization's object; a twin that reads nothing stays complete as its
@@ -16201,13 +16212,13 @@ Over-reporting is acceptable; under-reporting is a defect.
   held by the namespace-scope declaration extent (WP-5062). Not covered (known gaps, `unaccounted=0`
   while the value flips): a satisfaction answered from the cache charges no reader, on any holder, so
   the account is order-dependent (a concept-id first checked for another reader; where a declaration
-  extent holds the first check, the reader charges through its bit); a class template's non-type
-  default template argument (`template <class T, int N = X(S{}).v>`); and the body of a non-template
-  constexpr function called by a variable template's initializer outside a construction's run
-  (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
-  declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
+  extent holds the first check, the reader charges through its bit); and a class template's non-type
+  default template argument (`template <class T, int N = X(S{}).v>`). The member
+  declaration extents (WP-5068), the namespace-scope declaration extents (WP-5062), and the constexpr
+  body extents and runs (WP-5075, WP-5098) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
-  initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
+  initializer, an enumerator) and a non-template constexpr function's body read by a key or variable
+  initializer alike.
   The other declaration parts whose non-dependent parts are resolved
   once where they are written run under the same read scope (WP-5078): a templated function's body
   (its ctor-initializers included), a default argument, a default member initializer, an
@@ -16745,7 +16756,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-dependent read made while parsing a template pattern at a point that is not itself a
   namespace-scope declaration head. That is: a
   function-template default argument or requires-clause; a template-head default argument; and a
-  function body under a written return type. A concept definition is held (concept bits, below,
+  non-`constexpr` function body under a written return type (a `constexpr` function's body has its
+  own body extent in `body_miss`, below). A concept definition is held (concept bits, below,
   WP-5125). The body of a call operator that is
   specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
   wherever the lambda is written) is not held by that declaration either, but it is no gap: every
@@ -16913,7 +16925,26 @@ Over-reporting is acceptable; under-reporting is a defect.
   closure's verdict, kept until a miss is recorded, is planned follow-up
   work. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
-  (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  (`constexpr int c = N2::f();` ahead of `FX<N2>`), on Oven's call-result
+  memo, or on evaluation order: `note_key_constexpr_eval` and the body
+  closure run before Oven executes, and direct or mutual recursion
+  terminates via the per-walk visited set (each function walked once per
+  evaluation). Because `body_miss` summarizes the whole parsed body, a
+  call whose dynamic path does not execute the missed branch (e.g., an
+  untaken `if` branch) still charges conservatively; sibling member
+  functions and non-`constexpr` functions stay unaffected.
+  **Variable initializers and static proofs consult `body_miss`** (WP-5098).
+  Combining with WP-5075's `body_miss` bit (no PCH or module image format
+  change), every remaining path that evaluates or proves a non-template
+  `constexpr` function body now consults `body_miss` and walks its body
+  closure: variable initializers outside a constructor run (variable
+  templates of dependent or non-dependent type, static data members,
+  function pointers initialized to a `constexpr` function, and
+  forward-declared functions defined before instantiation), the root
+  walk's constructor and destructor arms, `function_body_is_proved`
+  (on-demand body / return-type proofs), and `concrete_init_is_proved`.
+  Clean non-template `constexpr` functions, clean recursive calls, and
+  unevaluated calls stay complete.
   **Body bits are late-read on every path** (WP-5131). A body that ends
   clear while it waited on a late charge (it conserved a certified key, a
   failed deduction in a call above all, or read a pending bit) leaves its

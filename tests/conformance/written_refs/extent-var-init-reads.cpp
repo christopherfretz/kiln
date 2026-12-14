@@ -24,10 +24,10 @@
 // definition parts record their reads the same way (WP-5078): the
 // non-dependent parts of a function template's body, a default argument, a
 // default member initializer and an enumerator charge, their clean twins
-// stay complete (extent-part-reads.cpp has the other shapes). Known gap
-// (`unaccounted=0` while the value flips): a non-template constexpr function
-// body called by a variable template's initializer (a constructor's run is
-// walked, WP-5115: `G16` charges, its clean twin `CG16` stays complete).
+// stay complete (extent-part-reads.cpp has the other shapes). Non-template
+// constexpr function and constructor bodies called by a variable template's
+// initializer charge too (WP-5098, WP-5115: `G15` and `G16` charge, clean
+// twin `CG16` stays complete).
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-var-init-reads.refs
@@ -164,11 +164,11 @@ template <class T> using CA20 = IC<T, cv20<T>>;
 using ca20 = CA20<int>;
 
 // 3. Former gaps, held by the member and namespace-scope declaration
-// extents (WP-5068, WP-5062) and the part read scopes (WP-5078): a function
+// extents (WP-5068, WP-5062), the part read scopes (WP-5078) and the
+// constexpr function/constructor body runs (WP-5098, WP-5115): a function
 // template's body, default argument and default member initializer, a
-// member enumerator (`g11`-`g14`), a non-template function's body read by a
-// key directly (`g17`). Known gaps (`unaccounted=0` while the value flips):
-// that body called by a variable template's initializer (`g15`, `g16`).
+// member enumerator (`g11`-`g14`), and a non-template constexpr function or
+// constructor body read by a variable template or key (`g15`-`g17`).
 template <class T> constexpr int f11() { return X(S{}).v; }
 template <class T> using G11 = IC<int, f11<T>()>;
 using g11 = G11<int>;
@@ -194,8 +194,8 @@ template <class T> struct CE14 { enum { v = X(SC{}).v }; };
 template <class T> using CG14 = IC<int, CE14<T>::v>;
 using cg14 = CG14<int>;
 
-// 4. Known gap (`unaccounted=0` while the value flips): a non-template
-//    constexpr function's body (`G15`); a constructor's (`G16`) charges.
+// 4. Former gaps closed by WP-5098 (`G15`) and WP-5115 (`G16`): a
+//    non-template constexpr function's and constructor's body charge.
 constexpr int fx() { return X(S{}).v; }
 template <class T> constexpr T v15 = fx();
 template <class T> using G15 = IC<T, v15<T>>;
