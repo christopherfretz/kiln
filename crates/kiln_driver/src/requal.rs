@@ -87,6 +87,8 @@ pub use template_id::{
 };
 
 type RetainedUseCache = HashMap<(DeclId, Vec<DeclId>), Result<(), RequalReason>>;
+type OriginalLookupCell<'a> = OnceCell<Result<Box<NamespaceLookupAt<'a, 'static>>, NsViewError>>;
+type EditedLookupCell<'a, 'c> = OnceCell<Result<Box<NamespaceLookupAt<'a, 'c>>, NsViewError>>;
 
 #[derive(Default)]
 struct BoundaryCache {
@@ -107,8 +109,8 @@ pub struct RequalSession<'a, 'c> {
     split_reopen_chains: Vec<SplitReopenChain>,
     checking_ool_body: Cell<bool>,
     placements: Vec<(DeclId, Loc)>,
-    original: OnceCell<Result<NamespaceLookupAt<'a, 'static>, NsViewError>>,
-    edited: OnceCell<Result<NamespaceLookupAt<'a, 'c>, NsViewError>>,
+    original: OriginalLookupCell<'a>,
+    edited: EditedLookupCell<'a, 'c>,
     qualifier_successors: OnceCell<Vec<Option<WrittenRefId>>>,
     qualified_frames: OnceCell<Positions<Frame>>,
     /// Qualified frames written inside one macro expansion, by the
@@ -898,16 +900,18 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                     &self.placements,
                 )?;
                 self.check_edit_sources()?;
-                Ok(lookup)
+                Ok(Box::new(lookup))
             })
-            .as_ref()
+            .as_deref()
             .map_err(|&error| lookup_refusal(error))
     }
 
     fn original_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'static>, RequalReason> {
         self.original
-            .get_or_init(|| NamespaceLookupAt::new(self.ast, self.sm, &NsCounterfactual::NONE))
-            .as_ref()
+            .get_or_init(|| {
+                NamespaceLookupAt::new(self.ast, self.sm, &NsCounterfactual::NONE).map(Box::new)
+            })
+            .as_deref()
             .map_err(|_| RequalReason::NoEvidence)
     }
 

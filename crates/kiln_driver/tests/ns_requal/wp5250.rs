@@ -1,5 +1,9 @@
 //! As-written certification for dependent unqualified calls and dependent
-//! operator expressions (`spec/ast.md` §4.3.1, WP-5250).
+//! operator expressions (`spec/ast.md` §4.3.1, WP-5250; `[temp.res.general]/1`,
+//! `[temp.dep.candidate]/1`, `[basic.lookup.argdep]/1-4`,
+//! `[over.match.oper]/3-4`, `[over.match.best]`, `[temp.names]/3`,
+//! `[namespace.udir]/2`, `[temp.point]`, `[basic.scope.scope]/4`,
+//! `[expr.prim.req]`).
 
 use std::process::Command;
 
@@ -11,8 +15,8 @@ use kiln_ast::written_refs::{
 use kiln_ast::{Ast, DeclId};
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
 use kiln_driver::{
-    AdlScope, DependentSiteRefusal, NoEvidenceReason, OpeningWrapSegment, RequalSession,
-    TemplateIdObserver, TemplateIdParseRefusal, dependent_site_admissible,
+    AdlScope, DependentRow, DependentSiteRefusal, NoEvidenceReason, OpeningWrapSegment,
+    RequalSession, TemplateIdObserver, TemplateIdParseRefusal, dependent_site_admissible,
 };
 use kiln_source::Loc;
 
@@ -315,12 +319,28 @@ fn assert_edited_rows_preserved(
     edited_prefix: &str,
     role: RefRole,
 ) {
+    assert_edited_rows_preserved_nth(
+        compat,
+        std_flag,
+        (orig_src, orig_needle, 0, orig_prefix),
+        (edited_src, edited_needle, 0, edited_prefix),
+        role,
+    );
+}
+
+fn assert_edited_rows_preserved_nth(
+    compat: u8,
+    std_flag: &str,
+    (orig_src, orig_needle, orig_nth, orig_prefix): (&str, &str, usize, &str),
+    (edited_src, edited_needle, edited_nth, edited_prefix): (&str, &str, usize, &str),
+    role: RefRole,
+) {
     let orig_rows = parse_dep(compat, std_flag, true, &[], orig_src, |fe| {
-        let site = dep_ref_at(fe, orig_src, orig_needle, orig_prefix, role);
+        let site = dep_ref_at_nth(fe, orig_src, orig_needle, orig_nth, orig_prefix, role);
         group_row_summaries(fe, site)
     });
     let edited_rows = parse_dep(compat, std_flag, true, &[], edited_src, |fe| {
-        let site = dep_ref_at(fe, edited_src, edited_needle, edited_prefix, role);
+        let site = dep_ref_at_nth(fe, edited_src, edited_needle, edited_nth, edited_prefix, role);
         group_row_summaries(fe, site)
     });
     assert_eq!(orig_rows, edited_rows, "compat={compat}: edited unit rows diverged from original");
@@ -330,6 +350,9 @@ fn assert_edited_rows_preserved(
 // Required cases 1..12
 // ---------------------------------------------------------------------------
 
+/// `[temp.dep.candidate]/1`, `[basic.lookup.unqual]`, `[over.match.best]`:
+/// moving a dependent call away from its namespace exposes a global competing
+/// function template (`Gained`) or certifies when no global candidate exists.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -444,6 +467,9 @@ int main() { return modern::inner::holder(legacy::inner::X{}); }
     }
 }
 
+/// `[over.match.oper]/3.2`, `[temp.dep.candidate]/1`: dependent binary
+/// operator unqualified lookup gains a global `operator+` template (`Gained`)
+/// or certifies when none is gained.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -557,6 +583,9 @@ int main() { return modern::inner::holder(legacy::inner::X{}); }
     }
 }
 
+/// `[basic.lookup.unqual]`, `[temp.dep.candidate]/1`: removing an inner hider
+/// exposes an enclosing namespace's function template (`Gained`), or certifies
+/// when no enclosing candidate exists.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -674,6 +703,9 @@ int main() { return legacy::inner::holder(modern::inner::X{}); }
     }
 }
 
+/// `[basic.lookup.unqual]`, `[temp.dep.candidate]/1`: moving into an existing
+/// destination namespace that already declares a competing template refuses
+/// `GainedExisting`, and certifies when the destination has no such candidate.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -786,6 +818,9 @@ int main() { return modern::holder(types::X{}); }
     }
 }
 
+/// `[basic.lookup.argdep]/1`, `[basic.lookup.unqual]`: exposing a non-function
+/// (variable, class, or class template) changes call parsing and suppresses
+/// ADL, refusing `ShapeChanged`.
 #[test]
 fn case_05_shape_changed_var_class_and_class_template() {
     let cases = [
@@ -847,6 +882,9 @@ int main() {{ return modern::inner::holder(legacy::inner::X{{}}); }}
     }
 }
 
+/// `[namespace.udir]/2`, `[basic.lookup.unqual]`: an enclosing block-scope
+/// `using namespace` places nominated members at the nearest common enclosing
+/// namespace of the function's projected namespace and the projected nominee.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -1012,6 +1050,9 @@ int main() { return modern::inner::holder(legacy::inner::X{}); }
     }
 }
 
+/// `[temp.dep.candidate]/1`, `[over.match.best]`: a selection found by both
+/// ordinary lookup and ADL stays valid when ordinary lookup retains it, while
+/// reporting both lost definition-set and lost ADL candidates.
 #[test]
 fn case_07_definition_and_adl_both_lose_candidates() {
     let src = "\
@@ -1065,6 +1106,9 @@ int main() { return modern::holder(legacy::X{}); }
     }
 }
 
+/// `[basic.lookup.argdep]/3-4`, `[temp.dep.candidate]/1`: an ADL-only
+/// selection refuses `SelectedLost` when the argument type moves away from its
+/// candidate and certifies when both move together.
 #[test]
 fn case_08_adl_only_selected_lost_vs_admissible() {
     let src = "\
@@ -1140,6 +1184,10 @@ int main() { return legacy::holder(modern::X{}); }
     }
 }
 
+/// `[over.match.oper]/3.4`, `[over.match.oper]/4`, `[basic.scope.scope]/4`:
+/// separating or introducing a corresponding `operator!=` in an `operator==`
+/// candidate's namespace refuses `RewriteTargetChanged`, while an unrelated
+/// `operator!=` with distinct parameter types certifies.
 #[test]
 #[allow(
     clippy::too_many_lines,
@@ -1193,6 +1241,17 @@ int main() { return modern::ne(types::X{}, types::X{}) ? 1 : 0; }
             assert!(lost.is_empty());
         });
         assert_clang_matches(compat, "-std=c++20", "c09a_adm", non_rev, non_rev_adm_edited);
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            non_rev,
+            "a != b",
+            "a ",
+            non_rev_adm_edited,
+            "a != b",
+            "a ",
+            RefRole::Operator,
+        );
     }
 
     // Part B: oracle-visible reversed `a != b` on `(X, Y)` moving into existing `modern`.
@@ -1310,6 +1369,10 @@ int main() { return modern::ne(types::X{}, types::Y{}) ? 1 : 0; }
     }
 }
 
+/// `[temp.names]/3`, `[basic.lookup.argdep]/1`: an unqualified template-id call
+/// whose template moves out of ordinary lookup refuses in C++17
+/// (`RequiresCxx20AssumedTemplate`) and certifies in C++20+ when no competing
+/// candidate is gained.
 #[test]
 fn case_10_template_id_basis_cxx17_and_cxx20() {
     let base = "\
@@ -1420,6 +1483,9 @@ V readNext(const void* p, order o) { return read<V, A>(p, o); }
     }
 }
 
+/// `[temp.constr.decl]`, `[temp.over.link]`: twin `requires`-clauses across
+/// redeclarations share one selection group and yield identical answers and
+/// refusal payloads from every member.
 #[test]
 fn case_11_selection_group_twins_requires_clause() {
     let refusing = "\
@@ -1514,6 +1580,9 @@ int main() { return modern::holder(legacy::X{}); }
     }
 }
 
+/// Evidence gates (`[module.unit]`, `[cpp.replace]`, selection coverage):
+/// active modules, macro-expanded sites, disabled keys, uncovered member
+/// variable templates, and open selection groups fail closed with `NoEvidence`.
 #[test]
 #[allow(clippy::too_many_lines, reason = "covers all five evidence-gate refusal subcases")]
 fn case_12_evidence_gates() {
@@ -1643,6 +1712,10 @@ int main() { return legacy::holder(legacy::X{}); }
 // Adversarial cases
 // ---------------------------------------------------------------------------
 
+/// `[temp.point]`, `[temp.dep.candidate]/1`, `[basic.lookup.argdep]/3-4`:
+/// a two-phase ADL candidate declared after the template definition is found at
+/// end-of-unit and moving it away from its associated type refuses
+/// `SelectedLost`.
 #[test]
 fn adv_candidate_after_template_two_phase() {
     let src = "\
@@ -1684,6 +1757,10 @@ int main() { return legacy::holder(legacy::X{}); }
     }
 }
 
+/// `[temp.point]`, `[temp.dep.candidate]/1`: a trailing-return signature call
+/// with an ADL candidate declared after the template certifies under an
+/// order-preserving in-place rename and refuses `SourceOrder` under a
+/// cut-and-paste session whose candidate ends past the edit front.
 #[test]
 fn adv_signature_site_in_place_vs_cut_paste_source_order() {
     let src = "\
@@ -1697,6 +1774,18 @@ auto holder(T t) -> decltype(f(t)) { return f(t); }
 int f(X) { return 1; }
 }
 int main() { return legacy::holder(legacy::X{}); }
+";
+    let edited_rename = "\
+namespace dest {
+// PASTE
+}
+namespace fresh_sig {
+struct X {};
+template <class T>
+auto holder(T t) -> decltype(f(t)) { return f(t); }
+int f(X) { return 1; }
+}
+int main() { return fresh_sig::holder(fresh_sig::X{}); }
 ";
     for compat in [19u8, 22u8] {
         parse_dep(compat, "-std=c++20", true, &[], src, |fe| {
@@ -1740,9 +1829,24 @@ int main() { return legacy::holder(legacy::X{}); }
                 Err(R::NoEvidence(N::SourceOrder))
             );
         });
+        assert_clang_matches(compat, "-std=c++20", "adv_sig_rename", src, edited_rename);
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            src,
+            "decltype(f(t))",
+            "decltype(",
+            edited_rename,
+            "decltype(f(t))",
+            "decltype(",
+            RefRole::Expr,
+        );
     }
 }
 
+/// `[temp.deduct.general]/8`, `[over.match.best]`, `[dcl.fct.def.delete]`:
+/// losing a candidate from a failed SFINAE resolution (ambiguous or deleted)
+/// can turn failure into success (`FailedResolutionNarrowed`).
 #[test]
 fn adv_loss_flips_failure_ambiguous_and_deleted() {
     let ambig = "\
@@ -1804,7 +1908,16 @@ int main() { return legacy::inner::pick(legacy::X{}, 0); }
     }
 }
 
+/// `[expr.prim.req]`, `[temp.constr.atomic]`, `[temp.constr.decl]`,
+/// `[basic.lookup.argdep]/3-4`: a `requires`-expression in a function body
+/// refuses `UnrecordedRequirement`, whereas concept-body and requires-clause
+/// requirements certify when invariant and refuse `AdlGained` or
+/// `FailedResolutionNarrowed` when a failure row can flip to success.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers body refusal, clause/concept Ok, and three failure-row refusing twins with clang oracles"
+)]
 fn adv_requirement_in_body_vs_clause_and_concept() {
     let in_body = "\
 namespace legacy {
@@ -1829,6 +1942,105 @@ int constrained(T) { return 0; }
 }
 int main() {
   return (legacy::HasG<legacy::X> ? 1 : 0) + legacy::constrained(legacy::X{});
+}
+";
+    let in_clause_and_concept_edited = "\
+namespace modern {
+struct X {};
+template <class T>
+concept HasG = requires(T t) { g(t); };
+template <class T> requires (requires(T t) { g(t); })
+int constrained(T) { return 1; }
+template <class T>
+int constrained(T) { return 0; }
+}
+int main() {
+  return (modern::HasG<modern::X> ? 1 : 0) + modern::constrained(modern::X{});
+}
+";
+    let clause_gain = "\
+namespace modern { template <class U> int g(U, int) { return 1; } }
+namespace legacy { struct X {}; }
+namespace app {
+  template <class T> requires (requires(T t) { g(t, 0); }) int holder(T) { return 1; }
+  template <class T> int holder(T) { return 2; }
+}
+int main() { return app::holder(legacy::X{}); }
+";
+    let clause_gain_edited = "\
+namespace modern { template <class U> int g(U, int) { return 1; } }
+namespace modern { struct X {}; }
+namespace app {
+  template <class T> requires (requires(T t) { g(t, 0); }) int holder(T) { return 1; }
+  template <class T> int holder(T) { return 2; }
+}
+int main() { return app::holder(modern::X{}); }
+";
+    let concept_gain = "\
+namespace modern { template <class U> int g(U, int) { return 1; } }
+namespace legacy { struct X {}; }
+namespace app {
+  template <class T> concept HasG = requires(T t) { g(t, 0); };
+  template <class T> requires HasG<T> int holder(T) { return 1; }
+  template <class T> int holder(T) { return 2; }
+}
+int main() { return app::holder(legacy::X{}); }
+";
+    let concept_gain_edited = "\
+namespace modern { template <class U> int g(U, int) { return 1; } }
+namespace modern { struct X {}; }
+namespace app {
+  template <class T> concept HasG = requires(T t) { g(t, 0); };
+  template <class T> requires HasG<T> int holder(T) { return 1; }
+  template <class T> int holder(T) { return 2; }
+}
+int main() { return app::holder(modern::X{}); }
+";
+    let req_narrow = "\
+namespace legacy {
+struct X {};
+int g(X, long) { return 1; }
+}
+namespace legacy::inner {
+int g(legacy::X, char) { return 2; }
+// CUT
+template <class T>
+concept HasG = requires(T t) { g(t, 0); };
+template <class T> requires HasG<T>
+int via_concept(T) { return 1; }
+template <class T>
+int via_concept(T) { return 10; }
+template <class T> requires (requires(T t) { g(t, 0); })
+int via_clause(T) { return 2; }
+template <class T>
+int via_clause(T) { return 20; }
+}
+int main() {
+  return legacy::inner::via_concept(legacy::X{}) + legacy::inner::via_clause(legacy::X{});
+}
+";
+    let req_narrow_edited = "\
+namespace legacy {
+struct X {};
+int g(X, long) { return 1; }
+}
+namespace legacy::inner {
+int g(legacy::X, char) { return 2; }
+}
+namespace modern::inner {
+template <class T>
+concept HasG = requires(T t) { g(t, 0); };
+template <class T> requires HasG<T>
+int via_concept(T) { return 1; }
+template <class T>
+int via_concept(T) { return 10; }
+template <class T> requires (requires(T t) { g(t, 0); })
+int via_clause(T) { return 2; }
+template <class T>
+int via_clause(T) { return 20; }
+}
+int main() {
+  return modern::inner::via_concept(legacy::X{}) + modern::inner::via_clause(legacy::X{});
 }
 ";
     for compat in [19u8, 22u8] {
@@ -1859,9 +2071,120 @@ int main() {
                 "compat={compat}: requires-clause requirement should be certified"
             );
         });
+        assert_clang_matches(
+            compat,
+            "-std=c++20",
+            "adv_req_clause_concept",
+            in_clause_and_concept,
+            in_clause_and_concept_edited,
+        );
+        for nth in [0usize, 1usize] {
+            assert_edited_rows_preserved_nth(
+                compat,
+                "-std=c++20",
+                (in_clause_and_concept, "g(t);", nth, ""),
+                (in_clause_and_concept_edited, "g(t);", nth, ""),
+                RefRole::Expr,
+            );
+        }
+
+        // Refusing twin 1: requires-clause failure row gains an ADL candidate.
+        parse_dep(compat, "-std=c++20", true, &[], clause_gain, |fe| {
+            let site = dep_ref_at(fe, clause_gain, "g(t, 0);", "", RefRole::Expr);
+            let legacy_ns = ns(fe.ast, &["legacy"]);
+            let modern_sym = fe.ast.symbols().intern("modern");
+            let target = [modern_sym];
+            let cf =
+                NsCounterfactual { rename_ns: &[(legacy_ns, &target)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            assert!(
+                matches!(
+                    dependent_site_admissible(&session, site, TemplateIdObserver::CXX20),
+                    Err(R::AdlGained { row: Some(DependentRow::Subst { .. }), .. })
+                ),
+                "compat={compat}: requires-clause failure row must refuse AdlGained on Subst row"
+            );
+        });
+        if let (Some(orig), Some(edit)) = (
+            clang_run(compat, "-std=c++20", "adv_req_clause_gain_orig", clause_gain),
+            clang_run(compat, "-std=c++20", "adv_req_clause_gain_edit", clause_gain_edited),
+        ) {
+            assert_eq!(
+                (orig, edit),
+                (2, 1),
+                "compat={compat}: requires-clause AdlGained should flip exit 2 -> 1"
+            );
+        }
+
+        // Refusing twin 2: concept-body failure row gains an ADL candidate.
+        parse_dep(compat, "-std=c++20", true, &[], concept_gain, |fe| {
+            let site = dep_ref_at(fe, concept_gain, "g(t, 0);", "", RefRole::Expr);
+            let legacy_ns = ns(fe.ast, &["legacy"]);
+            let modern_sym = fe.ast.symbols().intern("modern");
+            let target = [modern_sym];
+            let cf =
+                NsCounterfactual { rename_ns: &[(legacy_ns, &target)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            assert!(
+                matches!(
+                    dependent_site_admissible(&session, site, TemplateIdObserver::CXX20),
+                    Err(R::AdlGained { row: Some(DependentRow::Subst { .. }), .. })
+                ),
+                "compat={compat}: concept-body failure row must refuse AdlGained on Subst row"
+            );
+        });
+        if let (Some(orig), Some(edit)) = (
+            clang_run(compat, "-std=c++20", "adv_req_concept_gain_orig", concept_gain),
+            clang_run(compat, "-std=c++20", "adv_req_concept_gain_edit", concept_gain_edited),
+        ) {
+            assert_eq!(
+                (orig, edit),
+                (2, 1),
+                "compat={compat}: concept-body AdlGained should flip exit 2 -> 1"
+            );
+        }
+
+        // Refusing twin 3: concept-body and requires-clause failure rows narrow.
+        parse_dep(compat, "-std=c++20", true, &[], req_narrow, |fe| {
+            let concept_site = dep_ref_at_nth(fe, req_narrow, "g(t, 0);", 0, "", RefRole::Expr);
+            let clause_site = dep_ref_at_nth(fe, req_narrow, "g(t, 0);", 1, "", RefRole::Expr);
+            let op = openings_named(fe, "legacy")[1];
+            let session = cut_two(
+                fe,
+                req_narrow,
+                op,
+                "// CUT",
+                SplitSide::Retained,
+                SplitSide::Moved,
+                "modern",
+            );
+            assert_eq!(
+                dependent_site_admissible(&session, concept_site, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence(N::FailedResolutionNarrowed)),
+                "compat={compat}: narrowed concept-body failure row must refuse"
+            );
+            assert_eq!(
+                dependent_site_admissible(&session, clause_site, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence(N::FailedResolutionNarrowed)),
+                "compat={compat}: narrowed requires-clause failure row must refuse"
+            );
+        });
+        if let (Some(orig), Some(edit)) = (
+            clang_run(compat, "-std=c++20", "adv_req_narrow_orig", req_narrow),
+            clang_run(compat, "-std=c++20", "adv_req_narrow_edit", req_narrow_edited),
+        ) {
+            assert_eq!(
+                (orig, edit),
+                (30, 3),
+                "compat={compat}: narrowed concept and clause failure rows should flip exit 30 -> 3"
+            );
+        }
     }
 }
 
+/// `[basic.lookup.argdep]/4.2`, `[namespace.memdef]/3`, `[temp.dep.candidate]/1`:
+/// hidden friends of a moved class and class template specialization follow
+/// their befriending class through ADL.
 #[test]
 fn adv_hidden_friend_and_class_template_spec_friend() {
     let src = "\
@@ -1910,9 +2233,34 @@ int main() { return call_hf(modern::X{}) + call_bhf(modern::Box<int>{}); }
             );
         });
         assert_clang_matches(compat, "-std=c++20", "adv_hf", src, edited);
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            src,
+            "hf(t)",
+            "",
+            edited,
+            "hf(t)",
+            "",
+            RefRole::Expr,
+        );
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            src,
+            "bhf(t)",
+            "",
+            edited,
+            "bhf(t)",
+            "",
+            RefRole::Expr,
+        );
     }
 }
 
+/// `[basic.lookup.argdep]/3-4`, `[temp.dep.candidate]/1`, `[over.match.best]`:
+/// renaming a namespace onto an existing namespace that already declares a
+/// matching function template exposes a new ADL candidate (`AdlGained`).
 #[test]
 fn adv_type_moves_next_to_existing_function() {
     let src = "\
@@ -1948,6 +2296,10 @@ int main() { return holder(legacy::X{}); }
     }
 }
 
+/// `[basic.lookup.argdep]/3`, `[namespace.def.inline]`, `[temp.dep.candidate]/1`:
+/// associated namespaces include enclosing and nested inline namespaces in both
+/// directions; separating them refuses `SelectedLost`, while moving both
+/// together certifies and preserves behavior.
 #[test]
 fn adv_inline_namespaces_both_directions() {
     // Direction A: X in inline namespace, candidate in enclosing namespace.
@@ -2032,11 +2384,30 @@ int main() { return holder(modern::X{}); }
                 );
             });
             assert_clang_matches(compat, "-std=c++20", &format!("adv_inline_{tag}"), src, edited);
+            assert_edited_rows_preserved(
+                compat,
+                "-std=c++20",
+                src,
+                "f(t)",
+                "",
+                edited,
+                "f(t)",
+                "",
+                RefRole::Expr,
+            );
         }
     }
 }
 
+/// `[namespace.udecl]`, `[basic.lookup.argdep]/3-4`, `[temp.dep.candidate]/1`:
+/// a namespace-scope `using`-declaration moving with its holder keeps its
+/// definition-set key; leaving it behind certifies when ADL still selects the
+/// target, and refuses `SelectedLost` when selection depended on ordinary lookup.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers using-declaration moving, staying with ADL, and ordinary-only refusal with oracles"
+)]
 fn adv_using_declaration_moves_vs_stays() {
     let with_adl = "\
 namespace impl {
@@ -2050,6 +2421,33 @@ template <class T>
 int holder(T t) { return u(t); }
 }
 int main() { return legacy::holder(impl::X{}); }
+";
+    let with_adl_tog_edited = "\
+namespace impl {
+struct X {};
+int u(X) { return 5; }
+}
+namespace modern {
+using impl::u;
+// CUT
+template <class T>
+int holder(T t) { return u(t); }
+}
+int main() { return modern::holder(impl::X{}); }
+";
+    let with_adl_stay_edited = "\
+namespace impl {
+struct X {};
+int u(X) { return 5; }
+}
+namespace legacy {
+using impl::u;
+}
+namespace modern {
+template <class T>
+int holder(T t) { return u(t); }
+}
+int main() { return modern::holder(impl::X{}); }
 ";
     let ord_only = "\
 namespace impl {
@@ -2091,6 +2489,36 @@ int main() { return legacy::holder(0); }
                 dependent_site_admissible(&s_stay, site, TemplateIdObserver::CXX20).unwrap();
             assert_eq!(lost_stay.definition.len(), 1);
         });
+        assert_clang_matches(compat, "-std=c++20", "adv_udecl_tog", with_adl, with_adl_tog_edited);
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            with_adl,
+            "u(t)",
+            "",
+            with_adl_tog_edited,
+            "u(t)",
+            "",
+            RefRole::Expr,
+        );
+        assert_clang_matches(
+            compat,
+            "-std=c++20",
+            "adv_udecl_stay",
+            with_adl,
+            with_adl_stay_edited,
+        );
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            with_adl,
+            "u(t)",
+            "",
+            with_adl_stay_edited,
+            "u(t)",
+            "",
+            RefRole::Expr,
+        );
 
         // Ordinary-only selection when using-decl stays behind -> SelectedLost.
         parse_dep(compat, "-std=c++20", true, &[], ord_only, |fe| {
@@ -2116,7 +2544,15 @@ int main() { return legacy::holder(0); }
     }
 }
 
+/// `[namespace.udir]/2`, `[basic.lookup.unqual]`, `[basic.scope.scope]/4`:
+/// a namespace-scope `using`-directive exposed after moving refuses `Gained`,
+/// a sibling block-scope `using`-directive is out of scope and certifies, and
+/// a block-scope declaration of the callee name refuses `NoEvidence`.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers namespace-scope directive, sibling block directive with oracle, and local decl"
+)]
 fn adv_namespace_scope_using_directive_and_block_scope_edges() {
     let ns_udir = "\
 namespace extra {
@@ -2149,6 +2585,24 @@ int holder(T t) {
 }
 }
 int main() { return legacy::inner::holder(legacy::inner::X{}); }
+";
+    let sibling_block_edited = "\
+namespace legacy::util {
+template <class T>
+int f(T, int) { return 9; }
+}
+namespace legacy::inner {
+struct X {};
+int f(X, long) { return 1; }
+}
+namespace modern::inner {
+template <class T>
+int holder(T t) {
+  { using namespace legacy::util; }
+  return f(t, 0);
+}
+}
+int main() { return modern::inner::holder(legacy::inner::X{}); }
 ";
     let local_decl = "\
 namespace legacy {
@@ -2192,6 +2646,24 @@ int main() { return 0; }
                 "compat={compat}: sibling block directive must not be visible"
             );
         });
+        assert_clang_matches(
+            compat,
+            "-std=c++20",
+            "adv_sibling_block",
+            sibling_block,
+            sibling_block_edited,
+        );
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            sibling_block,
+            "f(t, 0)",
+            "",
+            sibling_block_edited,
+            "f(t, 0)",
+            "",
+            RefRole::Expr,
+        );
 
         parse_dep(compat, "-std=c++20", true, &[], local_decl, |fe| {
             let site = dep_ref_at(fe, local_decl, "f(t, 0)", "", RefRole::Expr);
@@ -2208,7 +2680,15 @@ int main() { return 0; }
     }
 }
 
+/// `[over.match.oper]/3.2`, `[over.match.oper]/3.4`, `[over.match.built]`,
+/// `[basic.lookup.argdep]/3`: C++20 spaceship rewrite + built-in `<` and member
+/// `operator+` certify when non-member losses do not drop the selection and
+/// refuse `Gained` when a new non-member operator enters scope.
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "covers spaceship/built-in and member operator Ok cases with oracles plus gained refusal"
+)]
 fn adv_operators_spaceship_builtin_and_member() {
     let spaceship = "\
 namespace std {
@@ -2234,6 +2714,31 @@ bool lt(T a, T b) { return a < b; }
 }
 int main() { return (legacy::lt(legacy::X{1}, legacy::X{2}) && legacy::lt(1, 2)) ? 0 : 1; }
 ";
+    let spaceship_edited = "\
+namespace std {
+struct strong_ordering {
+  int v;
+  static const strong_ordering less;
+  static const strong_ordering equal;
+  static const strong_ordering greater;
+  friend constexpr bool operator<(strong_ordering o, int) { return o.v < 0; }
+};
+inline constexpr strong_ordering strong_ordering::less{-1};
+inline constexpr strong_ordering strong_ordering::equal{0};
+inline constexpr strong_ordering strong_ordering::greater{1};
+}
+namespace legacy {
+struct X { int v; };
+std::strong_ordering operator<=>(X a, X b) {
+  return a.v < b.v ? std::strong_ordering::less : std::strong_ordering::equal;
+}
+}
+namespace modern {
+template <class T>
+bool lt(T a, T b) { return a < b; }
+}
+int main() { return (modern::lt(legacy::X{1}, legacy::X{2}) && modern::lt(1, 2)) ? 0 : 1; }
+";
     let member_op = "\
 namespace legacy {
 struct M {
@@ -2247,6 +2752,21 @@ template <class T>
 int add(T a, int b) { return a + b; }
 }
 int main() { return legacy::add(legacy::M{2}, 3); }
+";
+    let member_op_edited = "\
+namespace legacy {
+struct M {
+  int v;
+  int operator+(int x) const { return v + x; }
+};
+struct Other {};
+int operator+(Other, int) { return 0; }
+}
+namespace modern {
+template <class T>
+int add(T a, int b) { return a + b; }
+}
+int main() { return modern::add(legacy::M{2}, 3); }
 ";
     let member_op_gained =
         format!("template <class T> int operator+(T, long) {{ return 99; }}\n{member_op}");
@@ -2269,6 +2789,18 @@ int main() { return legacy::add(legacy::M{2}, 3); }
             assert_eq!(lost.definition.len(), 1);
             assert!(lost.adl.is_empty());
         });
+        assert_clang_matches(compat, "-std=c++20", "adv_spaceship", spaceship, spaceship_edited);
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            spaceship,
+            "a < b",
+            "a ",
+            spaceship_edited,
+            "a < b",
+            "a ",
+            RefRole::Operator,
+        );
 
         parse_dep(compat, "-std=c++20", true, &[], member_op, |fe| {
             let site = dep_ref_at(fe, member_op, "a + b", "a ", RefRole::Operator);
@@ -2287,6 +2819,18 @@ int main() { return legacy::add(legacy::M{2}, 3); }
                 dependent_site_admissible(&session, site, TemplateIdObserver::CXX20).unwrap();
             assert_eq!(lost.definition.len(), 1);
         });
+        assert_clang_matches(compat, "-std=c++20", "adv_member_op", member_op, member_op_edited);
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            member_op,
+            "a + b",
+            "a ",
+            member_op_edited,
+            "a + b",
+            "a ",
+            RefRole::Operator,
+        );
 
         parse_dep(compat, "-std=c++20", true, &[], &member_op_gained, |fe| {
             let site = dep_ref_at(fe, &member_op_gained, "a + b", "a ", RefRole::Operator);
@@ -2308,6 +2852,9 @@ int main() { return legacy::add(legacy::M{2}, 3); }
     }
 }
 
+/// `[temp.variadic]`, `[expr.prim.fold]`, `[basic.lookup.argdep]/3`: every pack
+/// element's recorded row is checked, so losing the ADL target for any pack
+/// element refuses `SelectedLost`.
 #[test]
 fn adv_pack_fold_selected_lost() {
     let src = "\
@@ -2341,6 +2888,9 @@ int main() { return sum(ns1::A{}, ns2::B{}); }
     }
 }
 
+/// `[temp.param]`, `[temp.deduct.general]/8`: default template arguments are
+/// spliced patterns in selection coverage, so both resolved and failed forms
+/// fail closed with `Uncovered::SplicedPattern`.
 #[test]
 fn adv_default_template_argument_resolved_and_failed() {
     let resolved = "\
@@ -2407,6 +2957,10 @@ int main() { return legacy::inner::holder<legacy::X>(0); }
     }
 }
 
+/// `[basic.lookup.argdep]/1`, `[temp.dep.candidate]/1`, `[basic.lookup.unqual]`:
+/// a parenthesized callee `(f)(t)` disables ADL (`AllInstantiations` when moved
+/// together, `SelectedLost` when separated from `f`); qualified, member, and
+/// class-scope sites refuse `NotASite`.
 #[test]
 fn adv_reach_parenthesized_none_and_not_a_site() {
     let paren = "\
@@ -2419,6 +2973,17 @@ template <class T>
 int holder(T t) { return (f)(t); }
 }
 int main() { return legacy::holder(legacy::X{}); }
+";
+    let paren_edited = "\
+namespace modern {
+struct X {};
+int f(X) { return 1; }
+int f(int) { return 2; }
+// CUT
+template <class T>
+int holder(T t) { return (f)(t); }
+}
+int main() { return modern::holder(modern::X{}); }
 ";
     let not_sites = "\
 namespace legacy {
@@ -2452,6 +3017,18 @@ struct C {
                 Err(R::SelectedLost { .. })
             ));
         });
+        assert_clang_matches(compat, "-std=c++20", "adv_paren_tog", paren, paren_edited);
+        assert_edited_rows_preserved(
+            compat,
+            "-std=c++20",
+            paren,
+            "(f)(t)",
+            "(",
+            paren_edited,
+            "(f)(t)",
+            "(",
+            RefRole::Expr,
+        );
 
         parse_dep(compat, "-std=c++20", true, &[], not_sites, |fe| {
             let s =
@@ -2470,6 +3047,10 @@ struct C {
     }
 }
 
+/// `[temp.constr.decl]`, `[temp.names]/3`, `[basic.lookup.unqual]`: precedence
+/// across twin members is deterministic, returning definition-set `Gained`
+/// identically from either member even when template-id basis and selection
+/// loss also occur.
 #[test]
 fn adv_determinism_precedence_across_group_members() {
     // Both a definition-set `Gained` (global `ok`) AND a `TemplateIdBasis`
