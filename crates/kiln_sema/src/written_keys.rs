@@ -11739,7 +11739,7 @@ impl Sema<'_, '_> {
                 let _ = self.key_scopes.body_closure_memo.insert(first, completed);
             }
             memo_callees.clear();
-            let Some(f) = work.pop() else { return None };
+            let f = work.pop()?;
             if self.body_missed(f) {
                 return Some(ExtentChargeEvent::FunctionBody);
             }
@@ -11753,7 +11753,10 @@ impl Sema<'_, '_> {
                     self.ast.definition(p).unwrap_or(p)
                 });
             let body = self.ast.decls.function(def).and_then(|x| x.body);
-            if self.key_scopes.miss_gen == generation
+            // A pending body bit must replay each read in its original
+            // holder, including reads before a walk exhausts its budget.
+            if !self.late_body_pending()
+                && self.key_scopes.miss_gen == generation
                 && let Some(body) = body
                 && self.body_memo_function(f)
             {
@@ -11834,6 +11837,10 @@ impl Sema<'_, '_> {
     /// definitions and the implicit callees of special member functions.
     fn body_memo_function(&self, f: DeclId) -> bool {
         self.kind_of(f) == DeclKind::Function
+            // A namespace function does not read a class selection bit.
+            && self.ast.semantic_parent(f).is_none_or(|parent| {
+                matches!(self.kind_of(parent), DeclKind::TranslationUnit | DeclKind::Namespace)
+            })
             && !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
             && self.ast.function_pattern(f) == f
             && !self.written_tl_patterns.contains_key(&f)
