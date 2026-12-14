@@ -71,7 +71,7 @@ pub use requal::{
     SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
     SplitRedeclaration, SplitRedeclarations, SplitReopenChain, SplitReopenComponent,
     SplitReopenGroup, SplitSegmentRefusal, SplitSide, TemplateIdObserver, TemplateIdParseRefusal,
-    TemplateIdSite, UnchangedDeclarator, placement_certificate, requal_admissible,
+    TemplateIdSite, UnchangedDeclarator, UnplacedMember, placement_certificate, requal_admissible,
     respell_admissible, respell_admissible_projected, respell_member_declarator_admissible,
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,

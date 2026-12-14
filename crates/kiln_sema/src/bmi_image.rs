@@ -267,7 +267,14 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
 /// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
 /// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
-pub(crate) const IMAGE_VERSION: u32 = 212;
+/// Version 212 (WP-5165) carries the unit's quiet-window count and parsed
+/// template argument-list spans (`arg_lists`) in `refs`, after
+/// `keys_left_out`, and the selection-coverage region parts (`DeclType`,
+/// `EnumBase`, `Contract`, `Body`, `Members`, `FunctionDefault`) in its
+/// regions.
+/// Version 213 (WP-5243) carries written template-id recognition records in
+/// `refs` when written-reference keys are enabled.
+pub(crate) const IMAGE_VERSION: u32 = 213;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

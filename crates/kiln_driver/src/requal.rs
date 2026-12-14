@@ -73,7 +73,7 @@ use scopes::{Frame, ScopeSet, scope_set};
 use signature::SignaturePositions;
 pub use split::{
     OpeningWrapSegment, RetainedNamespaceLookup, SplitReopenChain, SplitReopenComponent,
-    SplitReopenGroup, SplitSegmentRefusal,
+    SplitReopenGroup, SplitSegmentRefusal, UnplacedMember,
 };
 pub use template_id::{
     TemplateIdObserver, TemplateIdParseRefusal, TemplateIdSite, template_id_parse_admissible,
@@ -95,6 +95,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    unplaced_members: Box<[UnplacedMember]>,
     split_reopen_chains: Vec<SplitReopenChain>,
     checking_ool_body: Cell<bool>,
     placements: Vec<(DeclId, Loc)>,
@@ -143,6 +144,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            unplaced_members: Box::default(),
             split_reopen_chains: Vec::new(),
             checking_ool_body: Cell::new(false),
             placements: Vec::new(),
@@ -275,6 +277,14 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         added: &[AddedUsingDirective<'_>],
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, (edited_openings, segments), new_root, added, None)
+            .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
+    }
+
+    /// Members in cut openings that could not be placed. Queries that depend
+    /// on one of these members refuse with `NoEvidence`.
+    #[must_use]
+    pub fn unplaced_members(&self) -> &[UnplacedMember] {
+        &self.unplaced_members
     }
 
     /// Constructs one complete alternative of a namespace split with a
@@ -293,6 +303,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         pair: SplitDirectivePair<'_>,
     ) -> Result<Self, SplitSegmentRefusal> {
         split::build_split_session(ast, sm, pp, openings, new_root, added, Some(pair))
+            .map_err(|refusal| split::locate_refusal(ast, sm, openings.0, openings.1, refusal))
     }
 
     /// Checks whether the prospective moved counterpart of a retained nested
@@ -1490,8 +1501,7 @@ fn check_namespace_spelling_impl(
         }
         return check_conversion_spelling(session, row, &original, replaced, target, rooted);
     }
-    // WP-5135: a call whose lookup ran argument-dependent lookup can be
-    // certified once qualified, by its candidates (`adl_call`).
+    // Compare candidates when the written call ran argument-dependent lookup.
     let found_kind = lookup_kind(session.ast, id, row, declarative);
     let adl_call = matches!(found_kind, Err(R::HiddenEntity))
         && adl_call::is_adl_call(session, row, &original);
@@ -1525,9 +1535,7 @@ fn check_namespace_spelling_impl(
     }
     let unchanged = replaced == 0 && path.is_empty() && !rooted && (keep_root || !original.rooted);
     let rooted = rooted || (unchanged && original.rooted);
-    if adl_call && !rooted && path.is_empty() {
-        return Err(R::HiddenEntity);
-    }
+    let adl_as_written = adl_call && !rooted && path.is_empty();
     let definition =
         if rooted || needs_ownership { written_definition_kind(session, id, row) } else { None };
     if rooted && definition.is_some_and(is_tag_definition_kind) {
@@ -1562,6 +1570,14 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if adl_as_written {
+        if !scopes.is_only(row.enclosing.unwrap_or(session.ast.tu)) {
+            return Err(R::HiddenEntity);
+        }
+        adl_call::check_unqualified_call(session, (id, row), &original, scopes.first)?;
+        lookup.check_added_conflicts().map_err(lookup_refusal)?;
+        return Ok(path);
+    }
     let original_lookup = session.original_lookup()?;
     let expected = if adl_call {
         OriginalFound {

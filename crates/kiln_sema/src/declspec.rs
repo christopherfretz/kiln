@@ -843,6 +843,9 @@ pub struct Declarator {
     /// That nested-name-specifier as written (`A<T>::` of a
     /// [temp.friend]/5 friend `template<class T> friend void A<T>::f();`).
     pub qualifier_nns: Option<NnsId>,
+    /// Written-reference run of the class partial's template arguments in
+    /// a qualified member declarator-id (§18.18). Recorded with keys on.
+    pub partial_args_refs: Option<(u32, u32)>,
     /// That nested-name-specifier begins with the global `::`
     /// (`A (::N::x);`): clang's walk of its prefixes for a `Global`
     /// specifier.
@@ -1209,6 +1212,7 @@ impl Declarator {
             name: None,
             qualifier: None,
             qualifier_nns: None,
+            partial_args_refs: None,
             chunks: Vec::new(),
             returned_type_refs: Vec::new(),
             bit_width: None,

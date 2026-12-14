@@ -762,9 +762,9 @@ impl Sema<'_, '_> {
         } else {
             Vec::new()
         };
-        let refs_on = self.ast.written_refs.is_on();
-        self.ast.written_refs.set_on(false);
-        let pattern_nodes = self.ast.written_refs.set_pattern_nodes(false);
+        // A quiet window (spec/ast.md §18.18): a comparison of the
+        // redeclaration's constraints.
+        let quiet = self.ast.written_refs.enter_quiet();
         let mut m = kiln_source::fx::FxHashMap::default();
         self.in_inst_context(pending.inst_ctx, |s| {
             let mut scope = crate::scope::Scope::new(crate::scope::ScopeKind::TemplateParams, None);
@@ -805,8 +805,7 @@ impl Sema<'_, '_> {
             s.ast.templates.dependent_depth = prev_dep_depth;
             let _ = s.scopes.pop();
         });
-        self.ast.written_refs.set_pattern_nodes(pattern_nodes);
-        self.ast.written_refs.set_on(refs_on);
+        self.ast.written_refs.leave_quiet(quiet);
         self.friend_cmp_constraints = m;
     }
 

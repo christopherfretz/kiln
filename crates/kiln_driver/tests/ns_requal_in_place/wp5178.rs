@@ -1167,12 +1167,6 @@ fn fail_closed_refusal_matrix() {
             R::UnsupportedForm,
         ),
         (
-            "empty-header-macro",
-            "#define EMPTY_VIS\nnamespace EMPTY_VIS legacy {\nint a();\nint b();\n}\n",
-            "int b();",
-            R::UnsupportedForm,
-        ),
-        (
             "export-namespace-braceless",
             "export module m;\nexport namespace legacy {\nint a();\nint b();\n}\n",
             "int b();",

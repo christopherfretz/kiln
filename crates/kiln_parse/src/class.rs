@@ -741,6 +741,7 @@ impl Parser<'_, '_> {
         let outer_lead = self.ext_lead.take();
         if self.at(Punct::LBrace) {
             let open = self.bump().span.lo;
+            let members_mark = self.s.written_ref_len();
             self.with_decl_order_exempt(|p| {
                 while !p.at(Punct::RBrace) && !p.at_eof() {
                     p.parse_member_declaration();
@@ -757,6 +758,7 @@ impl Parser<'_, '_> {
                     p.expect_closing(Punct::RBrace, Punct::LBrace, open);
                 }
             });
+            self.s.note_member_spec_region(r, members_mark);
             self.ext_body(Some(r), open);
             // clang `ParseCXXMemberSpecification`: GNU attributes after
             // the `}` appertain to the class.
@@ -1008,6 +1010,9 @@ impl Parser<'_, '_> {
                 p.s.end_default_arg_uses(mark, arg);
                 p.s.act_on_end_delayed_default_arg();
                 p.s.claim_written_refs(wmark, params.get(i).copied());
+                if let (Some(&param), Some(wmark)) = (params.get(i), wmark) {
+                    p.s.note_function_default_region(param, wmark.entries);
+                }
                 p.finish_replay();
             });
         }
@@ -1162,8 +1167,11 @@ impl Parser<'_, '_> {
         self.s.act_on_start_body_extent(f);
         let templated = self.s.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX);
         let reads = self.s.begin_part_reads(kiln_sema::PartRead::Body, templated);
+        let body_wmark = self.s.written_ref_len();
         // No mangled type holds a function body (spec/ast.md §18.12.8).
         self.in_mangle_region(true, |p| p.parse_function_definition_body(f, ctor));
+        // The body's part for selection coverage (spec/ast.md §18.18).
+        self.s.note_body_region(f, body_wmark);
         self.s.end_part_reads(reads, kiln_sema::PartRead::Body, Some(f));
         self.s.act_on_finish_body_extent(f);
         self.s.act_on_finish_definition_body(suspended);
