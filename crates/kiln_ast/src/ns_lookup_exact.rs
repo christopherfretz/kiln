@@ -29,8 +29,9 @@ mod split;
 use split::OpeningSplit;
 pub use split::{
     BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport, SplitNomination,
-    SplitNomineeEmptiness, SplitRedeclaration, SplitRedeclarations, SplitSegment, SplitSide,
-    SplitUsingDirective, is_split_instantiation_backing, split_decl_file_spans,
+    SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations,
+    SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
+    is_split_instantiation_backing, split_decl_file_spans,
 };
 
 /// A namespace's identity and structure in a checked lookup projection.

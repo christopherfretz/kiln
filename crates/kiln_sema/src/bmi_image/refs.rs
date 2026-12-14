@@ -35,18 +35,20 @@ use crate::written_keys::{LateEdge, LateNode};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
-    FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
-    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
-    REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
-    ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
-    RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
-    SEARCH_FLAGS, SEARCH_MEMBER, SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION,
-    SUBST_NO_ACCOUNT, SelectionPlace, SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit,
-    SubstDelegation, SubstFail, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
-    TOKEN_LESS_DEPENDENT, TokenLessCause, TokenLessId, TokenLessRole, TokenLessSelection,
-    UdirChainId, UdirPath, Unrecorded, WrittenRef, WrittenRefId, search_names, search_reversible,
+    AdlReach, AdlSet, AdlSetId, AssumedTemplateLookup, DeduceRegion, DeduceRegions, DeductionExtra,
+    FailReason, FoundDecl, FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch,
+    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
+    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_PACK_INDEX_QUALIFIER, REF_REVERSED,
+    REF_REWRITTEN, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup,
+    RefQualifier, RefRole, RefUdirPath, RegionPart, RegionSpan, RootSlot, RootTag, Route,
+    RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS, SEARCH_FLAGS, SEARCH_MEMBER,
+    SEARCH_MEMBER_REVERSED, SEARCH_PER_INSTANTIATION, SUBST_NO_ACCOUNT, SelectionPlace,
+    SpecMissFrame, SpecRef, SpecRefId, SubstAccountCommit, SubstDelegation, SubstFail, SubstKeyId,
+    SubstKind, SubstOutcome, SubstRef, TID_FLAGS_MASK, TOKEN_LESS_DEPENDENT, TemplateDeclKind,
+    TemplateIdContext, TemplateIdRecognition, TemplateIdRecognitionBasis, TokenLessCause,
+    TokenLessId, TokenLessRole, TokenLessSelection, UdirChainId, UdirPath, Unrecorded, WrittenRef,
+    WrittenRefId, search_names, search_reversible,
 };
 use kiln_ast::written_refs::{CallerEvent, InstReach, LookupMark, MARK_IMPORTED};
 use kiln_ast::{ArgListId, DeclId, QualType, RawId as _};
@@ -445,6 +447,29 @@ pub(super) struct RefsRec {
     /// The keys that wait on a late charge, each with its edges (at least
     /// one), in the producer's identity order.
     late_keys: Vec<LateKeyRec>,
+    /// Per-written template-id recognition records (spec/ast.md §18.18), with
+    /// `keys_on`.
+    template_ids: Vec<TemplateIdImgRec>,
+}
+
+/// One written template-id recognition record carried in a module image
+/// (spec/ast.md §18.18).
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct TemplateIdImgRec {
+    entry: u32,
+    name_kind: u8,
+    name_val: u32,
+    name_lo: u32,
+    name_hi: u32,
+    langle: u32,
+    rangle: u32,
+    context: u8,
+    flags: u8,
+    enclosing: u32,
+    basis_tag: u8,
+    basis_sub: u8,
+    basis_a: u32,
+    basis_decls: Vec<u32>,
 }
 
 /// One edge of the late-charge graph in an image (spec/ast.md §18.14.11,
@@ -2026,7 +2051,102 @@ impl Writer<'_, '_, '_> {
                 }
             }
         }
+        self.ref_template_ids(map, memos, out);
         key_map
+    }
+
+    /// Carries keys-only written template-id recognition records (§18.18).
+    fn ref_template_ids(&mut self, map: &[u32], memos: &mut RefMemos, out: &mut RefsRec) {
+        let count = self.s.ast.written_refs.template_id_recognitions().len();
+        for i in 0..count {
+            let rec = self.s.ast.written_refs.template_id_recognitions()[i];
+            let Some(img_rec) = self.encode_template_id_rec(&rec, map, memos, out) else {
+                continue;
+            };
+            out.template_ids.push(img_rec);
+        }
+    }
+
+    fn encode_template_id_rec(
+        &mut self,
+        rec: &TemplateIdRecognition,
+        map: &[u32],
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> Option<TemplateIdImgRec> {
+        let entry = match rec.entry {
+            Some(id) => {
+                let mapped = map.get(id.index()).copied().unwrap_or(NONE);
+                if mapped == NONE {
+                    return None;
+                }
+                mapped
+            }
+            None => NONE,
+        };
+        let (name_kind, name_val) = match rec.name {
+            None => (0xFFu8, 0u32),
+            Some(dn) => match self.s.ast.names.view(dn) {
+                DeclNameView::Identifier(sym) => (0u8, self.ref_route_str(sym, memos, out)),
+                DeclNameView::Operator(op) => (1u8, op as u32),
+                DeclNameView::LiteralOperator(sym) => (2u8, self.ref_route_str(sym, memos, out)),
+                _ => (0xFFu8, 0u32),
+            },
+        };
+        let name_lo = self.ref_loc(rec.name_span.lo).ok()?;
+        let name_hi = self.ref_loc(rec.name_span.hi).ok()?;
+        let langle = self.ref_loc(rec.langle).ok()?;
+        let rangle = self.ref_loc(rec.rangle).ok()?;
+        let enclosing = match rec.enclosing {
+            Some(d) => self.ref_word(d)?,
+            None => NONE,
+        };
+        let found_decls: Vec<DeclId> =
+            self.s.ast.written_refs.template_id_found_templates(rec).to_vec();
+        let (basis_tag, basis_sub, basis_a, basis_decls) = match rec.basis {
+            TemplateIdRecognitionBasis::ExplicitTemplateKeyword { keyword_loc } => {
+                (0u8, 0u8, self.ref_loc(keyword_loc).ok()?, Vec::new())
+            }
+            TemplateIdRecognitionBasis::AssumedTemplate { lookup } => {
+                (1u8, lookup as u8, 0, Vec::new())
+            }
+            TemplateIdRecognitionBasis::LookupFoundTemplate { kind, .. } => {
+                let decls =
+                    found_decls.iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
+                (2u8, kind as u8, 0, decls)
+            }
+            TemplateIdRecognitionBasis::ClassMemberTemplate { class, kind, .. } => {
+                let decls =
+                    found_decls.iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
+                let class_w = self.ref_word(class)?;
+                (3u8, kind as u8, class_w, decls)
+            }
+            TemplateIdRecognitionBasis::InjectedClassName { class_template } => {
+                (4u8, 0u8, self.ref_word(class_template)?, Vec::new())
+            }
+            TemplateIdRecognitionBasis::QualifiedMemberOfKnownTemplate { owner_template, kind } => {
+                (5u8, kind as u8, self.ref_word(owner_template)?, Vec::new())
+            }
+            TemplateIdRecognitionBasis::DependentMember => (6u8, 0u8, 0, Vec::new()),
+            TemplateIdRecognitionBasis::SpliceTemplate => (7u8, 0u8, 0, Vec::new()),
+            TemplateIdRecognitionBasis::ErrorRecovery => (8u8, 0u8, 0, Vec::new()),
+        };
+        Some(TemplateIdImgRec {
+            entry,
+            name_kind,
+            name_val,
+            name_lo,
+            name_hi,
+            langle,
+            rangle,
+            context: rec.context as u8,
+            flags: rec.flags,
+            enclosing,
+            basis_tag,
+            basis_sub,
+            basis_a,
+            basis_decls,
+        })
     }
 
     /// The record of root slot `x` (spec/ast.md §18.14.10); `None` when
@@ -2580,6 +2700,28 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     encode_words(b, &t.body_miss);
     encode_late(b, t);
     encode_words(b, &t.selection_miss);
+    encode_template_ids(b, &t.template_ids);
+}
+
+/// Carried written template-id recognition records (§18.18).
+fn encode_template_ids(b: &mut Wr, recs: &[TemplateIdImgRec]) {
+    b.len(recs.len());
+    for rec in recs {
+        b.u32(rec.entry);
+        b.u8(rec.name_kind);
+        b.u32(rec.name_val);
+        b.u32(rec.name_lo);
+        b.u32(rec.name_hi);
+        b.u32(rec.langle);
+        b.u32(rec.rangle);
+        b.u8(rec.context);
+        b.u8(rec.flags);
+        b.u32(rec.enclosing);
+        b.u8(rec.basis_tag);
+        b.u8(rec.basis_sub);
+        b.u32(rec.basis_a);
+        encode_words(b, &rec.basis_decls);
+    }
 }
 
 /// A carried declaration-word set: its length, then each word.
@@ -3167,6 +3309,46 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(4)? {
         t.selection_miss.push(r.u32()?);
     }
+    decode_template_ids(r, &mut t.template_ids)
+}
+
+/// Inverse of [`encode_template_ids`].
+fn decode_template_ids(r: &mut Rd<'_>, out: &mut Vec<TemplateIdImgRec>) -> Res<()> {
+    for _ in 0..r.count(9 * 4 + 5)? {
+        let entry = r.u32()?;
+        let name_kind = r.u8()?;
+        let name_val = r.u32()?;
+        let name_lo = r.u32()?;
+        let name_hi = r.u32()?;
+        let langle = r.u32()?;
+        let rangle = r.u32()?;
+        let context = r.u8()?;
+        let flags = r.u8()?;
+        let enclosing = r.u32()?;
+        let basis_tag = r.u8()?;
+        let basis_sub = r.u8()?;
+        let basis_a = r.u32()?;
+        let mut basis_decls = Vec::new();
+        for _ in 0..r.count(4)? {
+            basis_decls.push(r.u32()?);
+        }
+        out.push(TemplateIdImgRec {
+            entry,
+            name_kind,
+            name_val,
+            name_lo,
+            name_hi,
+            langle,
+            rangle,
+            context,
+            flags,
+            enclosing,
+            basis_tag,
+            basis_sub,
+            basis_a,
+            basis_decls,
+        });
+    }
     Ok(())
 }
 
@@ -3523,7 +3705,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (adl == NONE || adl < ns)
             && (routes == NONE || routes < nrs)
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
-            && RefRole::from_u8(e.role).is_some()
+            && RefRole::from_u8(e.role).is_some_and(|role| {
+                AdlReach::valid_entry(role, e.flags, e.extra_flags, entity != NONE)
+            })
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
             && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
                 || e.role == RefRole::Nns as u8 && entity != NONE)
@@ -3716,6 +3900,51 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && t.member_extent_miss
             .iter()
             .all(|&(c, m)| c != LEX_TU && m != LEX_TU && word_ok(c) && word_ok(m));
+    let mut seen_tid_entries = FxHashSet::default();
+    let ok_template_ids = (t.keys_on || t.template_ids.is_empty())
+        && t.template_ids.iter().all(|rec| {
+            let entry_ok =
+                rec.entry == NONE || (rec.entry < ne && seen_tid_entries.insert(rec.entry));
+            let name_ok = match rec.name_kind {
+                0 | 2 => (rec.name_val as usize) < t.route_strings.len(),
+                1 => {
+                    u8::try_from(rec.name_val).ok().and_then(OverloadedOperator::from_u8).is_some()
+                }
+                0xFF => rec.name_val == 0,
+                _ => false,
+            };
+            let ctx_ok = TemplateIdContext::from_u8(rec.context).is_some();
+            let flags_ok = rec.flags & !TID_FLAGS_MASK == 0;
+            let enc_ok = rec.enclosing == NONE || word_ok(rec.enclosing);
+            let decls_ok = rec.basis_decls.iter().all(|&w| word_ok(w));
+            let basis_ok = match rec.basis_tag {
+                0 => rec.basis_sub == 0 && rec.basis_decls.is_empty(),
+                1 => {
+                    AssumedTemplateLookup::from_u8(rec.basis_sub).is_some()
+                        && rec.basis_a == 0
+                        && rec.basis_decls.is_empty()
+                }
+                2 => {
+                    TemplateDeclKind::from_u8(rec.basis_sub).is_some()
+                        && rec.basis_a == 0
+                        && decls_ok
+                }
+                3 => {
+                    TemplateDeclKind::from_u8(rec.basis_sub).is_some()
+                        && word_ok(rec.basis_a)
+                        && decls_ok
+                }
+                4 => rec.basis_sub == 0 && word_ok(rec.basis_a) && rec.basis_decls.is_empty(),
+                5 => {
+                    TemplateDeclKind::from_u8(rec.basis_sub).is_some()
+                        && word_ok(rec.basis_a)
+                        && rec.basis_decls.is_empty()
+                }
+                6..=8 => rec.basis_sub == 0 && rec.basis_a == 0 && rec.basis_decls.is_empty(),
+                _ => false,
+            };
+            entry_ok && name_ok && ctx_ok && flags_ok && enc_ok && basis_ok
+        });
     if ok_sets_routes
         && ok_entries
         && ok_specs
@@ -3747,6 +3976,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_body_miss
         && ok_selection_miss
         && ok_member_extent_miss
+        && ok_template_ids
         && ok_proto_params
     {
         Ok(())
@@ -4296,6 +4526,7 @@ impl Sema<'_, '_> {
         let qual_paths = self.image_qual_paths(t, &dec);
         let route_ids = self.image_route_sets(t, &dec, &chains, &qual_paths);
         let mut pushed: Vec<WrittenRefId> = Vec::with_capacity(t.entries.len());
+        let keys = self.ast.written_refs.subst_keys_on();
         for e in &t.entries {
             let [lo, hi, entity, found, enclosing, qual, udir, adl, routes] = e.words;
             let qualifier = match qual {
@@ -4312,7 +4543,7 @@ impl Sema<'_, '_> {
                 qualifier,
                 role: RefRole::from_u8(e.role).unwrap_or(RefRole::Expr),
                 flags: e.flags,
-                extra_flags: e.extra_flags,
+                extra_flags: if keys { e.extra_flags } else { e.extra_flags & !REF_ADL_REACH_MASK },
                 how: RefLookup::from_u8(e.how).unwrap_or_default(),
             };
             // An imported entry's mark is `Imported` (spec/ast.md §18.17.5).
@@ -4451,6 +4682,7 @@ impl Sema<'_, '_> {
         }
         if t.keys_on {
             self.image_late(img, tys, cx, t, &dec);
+            self.image_template_ids(cx, t, &pushed, &dec);
         }
         // The class was built again with its members: mark the one
         // instantiated from the pattern member.
@@ -4952,6 +5184,132 @@ impl Sema<'_, '_> {
             for e in events {
                 let _ = self.ast.written_refs.note_inst_caller_event(entity, reach, e);
             }
+        }
+    }
+
+    /// Restores carried written template-id recognition records (§18.18) when
+    /// keys are enabled in the importing unit.
+    #[allow(clippy::too_many_lines, reason = "decodes all TemplateIdRecognitionBasis variants")]
+    fn image_template_ids(
+        &mut self,
+        cx: &RefsCtx<'_>,
+        t: &RefsRec,
+        pushed: &[WrittenRefId],
+        dec: &dyn Fn(u32) -> Option<DeclId>,
+    ) {
+        if !self.ast.written_refs.subst_keys_on() || t.template_ids.is_empty() {
+            return;
+        }
+        let loc = |o: u32| if o == NONE { Loc::INVALID } else { cx.main.get(o) };
+        for rec in &t.template_ids {
+            let entry = if rec.entry == NONE {
+                None
+            } else {
+                let Some(&id) = pushed.get(rec.entry as usize) else { continue };
+                Some(id)
+            };
+            let name = match rec.name_kind {
+                0 => {
+                    let Some(s) = t.route_strings.get(rec.name_val as usize) else { continue };
+                    Some(DeclName::ident(self.ast.symbols().intern(s)))
+                }
+                1 => {
+                    let Some(op) =
+                        u8::try_from(rec.name_val).ok().and_then(OverloadedOperator::from_u8)
+                    else {
+                        continue;
+                    };
+                    Some(DeclName::operator(op))
+                }
+                2 => {
+                    let Some(s) = t.route_strings.get(rec.name_val as usize) else { continue };
+                    Some(DeclName::literal_operator(self.ast.symbols().intern(s)))
+                }
+                0xFF => None,
+                _ => continue,
+            };
+            let Some(context) = TemplateIdContext::from_u8(rec.context) else { continue };
+            let enclosing = if rec.enclosing == NONE {
+                None
+            } else {
+                let Some(d) = dec(rec.enclosing) else { continue };
+                Some(d)
+            };
+            let map_decls =
+                |ws: &[u32]| -> Option<Vec<DeclId>> { ws.iter().map(|&w| dec(w)).collect() };
+            let (basis, found_decls) = match rec.basis_tag {
+                0 => (
+                    TemplateIdRecognitionBasis::ExplicitTemplateKeyword {
+                        keyword_loc: loc(rec.basis_a),
+                    },
+                    Vec::new(),
+                ),
+                1 => {
+                    let Some(lookup) = AssumedTemplateLookup::from_u8(rec.basis_sub) else {
+                        continue;
+                    };
+                    (TemplateIdRecognitionBasis::AssumedTemplate { lookup }, Vec::new())
+                }
+                2 => {
+                    let Some(kind) = TemplateDeclKind::from_u8(rec.basis_sub) else { continue };
+                    let Some(decls) = map_decls(&rec.basis_decls) else { continue };
+                    (
+                        TemplateIdRecognitionBasis::LookupFoundTemplate {
+                            kind,
+                            templates_start: 0,
+                            templates_len: 0,
+                        },
+                        decls,
+                    )
+                }
+                3 => {
+                    let Some(kind) = TemplateDeclKind::from_u8(rec.basis_sub) else { continue };
+                    let Some(class) = dec(rec.basis_a) else { continue };
+                    let Some(decls) = map_decls(&rec.basis_decls) else { continue };
+                    (
+                        TemplateIdRecognitionBasis::ClassMemberTemplate {
+                            class,
+                            kind,
+                            templates_start: 0,
+                            templates_len: 0,
+                        },
+                        decls,
+                    )
+                }
+                4 => {
+                    let Some(class_template) = dec(rec.basis_a) else { continue };
+                    (TemplateIdRecognitionBasis::InjectedClassName { class_template }, Vec::new())
+                }
+                5 => {
+                    let Some(kind) = TemplateDeclKind::from_u8(rec.basis_sub) else { continue };
+                    let Some(owner_template) = dec(rec.basis_a) else { continue };
+                    (
+                        TemplateIdRecognitionBasis::QualifiedMemberOfKnownTemplate {
+                            owner_template,
+                            kind,
+                        },
+                        Vec::new(),
+                    )
+                }
+                6 => (TemplateIdRecognitionBasis::DependentMember, Vec::new()),
+                7 => (TemplateIdRecognitionBasis::SpliceTemplate, Vec::new()),
+                8 => (TemplateIdRecognitionBasis::ErrorRecovery, Vec::new()),
+                _ => continue,
+            };
+            let _ = self.ast.written_refs.record_template_id(
+                TemplateIdRecognition {
+                    entry,
+                    name,
+                    name_span: Span::new(loc(rec.name_lo), loc(rec.name_hi)),
+                    langle: loc(rec.langle),
+                    rangle: loc(rec.rangle),
+                    context,
+                    flags: rec.flags,
+                    enclosing,
+                    basis,
+                },
+                &found_decls,
+            );
         }
     }
 

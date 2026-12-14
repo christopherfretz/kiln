@@ -267,7 +267,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `NodeRec::Oper` in `refs` (`pattern_head(PatternNode::Oper(e, slot))`),
 /// matching `DeclType`/`ExprType`/`ExprRow`/`Base`/`MemInit`.
 /// Version 211 (WP-5214) requires qualified route sets to retain all winning origins.
-pub(crate) const IMAGE_VERSION: u32 = 211;
+/// Version 212 (WP-5249) carries the ADL reach of a dependent pattern entry
+/// in the written-reference section.
+/// Version 213 (WP-5243) carries keys-only written template-id recognition
+/// records (`template_ids`) in the written-reference section (`spec/ast.md`
+/// §18.18).
+pub(crate) const IMAGE_VERSION: u32 = 213;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;
@@ -6020,6 +6025,9 @@ impl Writer<'_, '_, '_> {
         let mut out = Vec::new();
         for (f, t) in &self.s.templ.dependent_member_specs {
             let Some(&rf) = self.recs.get(f) else { continue };
+            if self.s.ast.templates.args_as_written(*f).is_some() {
+                return Err("a dependent member function specialization with explicit arguments");
+            }
             let rt = *self
                 .recs
                 .get(t)

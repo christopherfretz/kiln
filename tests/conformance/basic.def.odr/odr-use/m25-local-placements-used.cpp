@@ -1,6 +1,6 @@
-// WP-5133 odr-use matrix, M25 (used twin): a block-scope variable of a template named in a position the instantiation shares with the definition (a template argument, an array bound), in every placement of the variable.
-// Spec: spec/ast.md §29.6.5 (D3, declared-from edges); the template's variable and each copy an instantiation declares are used. The answer does not depend on the
-// clang level: the clang19/ twin shares this golden.
+// WP-5133 odr-use matrix, M25 (used twin): a block-scope variable of a template named in a template argument or an array bound.
+// Spec: spec/ast.md §29.6.5 (D3). A substituted address witnesses its concrete referent. Declared-from edges roll witnesses up to the pattern.
+// The clang19/ twin shares this golden.
 //@ odr-uses: m25-local-placements-used.odr
 //@ args: -fclang-compat=22 -w
 //@ std: c++26
@@ -89,3 +89,20 @@ template<class T> auto a42() { static int s; return X<&s>{}; }
 auto u42 = a42<int>();
 template<class T> int a43() { static int s; template for (auto v : {1, 2}) { static int t; X<&t> x; X<&s> y; } return 0; }
 int u43 = a43<int>();
+
+// The reads in a11 and a13 do not odr-use p. This reference argument binds p.
+template<int *const &> struct XPR {};
+template<class T> int a44() { static int s; static constexpr int *p = &s; XPR<p> x; return 0; }
+int u44 = a44<int>();
+
+// Trial conversion for the losing overload reads p. The selected overload binds it.
+template<int *, int &> void pick_pointer(float) {}
+template<int *const &Pointer, int &> void pick_pointer(int) {
+  if (!Pointer) __builtin_trap();
+}
+template<class T> void a45() {
+  static int s, t;
+  static constexpr int *p = &s;
+  pick_pointer<p, t>(0);
+}
+template void a45<int>();
