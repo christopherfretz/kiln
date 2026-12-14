@@ -2036,8 +2036,13 @@ using-declarators), `class/inhctor.rs` (the inheriting constructor),
   the base whose constructor is ultimately inherited, clang
   `InheritedConstructorInfo`), every other subobject as a defaulted default
   constructor would. The exception specification is clang's
-  `ComputeInheritingCtorExceptionSpec`. An inherited constexpr
-  constructor or constructor template that is not a copy or move
+  `ComputeInheritingCtorExceptionSpec`. When it is needed ([except.spec]/7,
+  /13), visit every potentially constructed base and member, including
+  intermediate inheriting constructors. An earlier throwing initializer
+  determines the result and later callees' specifications still resolve.
+  `kiln_driver/tests/inherited_ctor_exception_specs.rs` pins the resulting
+  AST for namespace, local and instantiated local classes. An inherited
+  constexpr constructor or constructor template that is not a copy or move
   constructor counts as a constexpr constructor of the derived class for
   the literal-type test ([basic.types.general]/10.5.2, clang `addedMember`
   on a `ConstructorUsingShadowDecl`; `inherited_constexpr_ctor`, WP-241).
