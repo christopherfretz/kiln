@@ -1164,6 +1164,10 @@ impl Types {
         d: DeclId,
         slot: Option<OTy>,
     ) -> OTy {
+        // Lowering a type builds metadata even for a pointer whose pointee
+        // the evaluation never accesses. Semantic uses have their own
+        // read accounting, independent of whether this metadata is cached.
+        let _quiet = kiln_ast::ast::base_read_audit_quiet();
         let ast = bridge.ast();
         if Self::incomplete(ast, d) {
             return self.provisional_slot(c, ast.first(d), slot);

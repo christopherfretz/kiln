@@ -2223,6 +2223,7 @@ impl Sema<'_, '_> {
         let mut found: Vec<(DeclId, QualType)> = Vec::new();
         while let Some(c) = work.pop() {
             let Some(def) = self.ast.definition(c) else { continue };
+            self.note_base_choice_reads(&[self.ast.first(def)]);
             let bases: Vec<QualType> =
                 self.ast.decls.bases(def, &self.ast.lists).map(|b| b.ty).collect();
             for b in bases {

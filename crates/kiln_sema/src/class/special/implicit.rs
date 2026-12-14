@@ -728,6 +728,7 @@ impl Sema<'_, '_> {
     /// DAGs stay linear instead of exponential.
     fn subobjects_have_constexpr_dtor(&self, c: DeclId) -> bool {
         let d = self.class_def(c);
+        self.note_completion_base_read(self.ast.first(d));
         if let Some(&cached) = self.classify_memo.borrow().subobjects_constexpr_dtor.get(&d) {
             return cached;
         }
