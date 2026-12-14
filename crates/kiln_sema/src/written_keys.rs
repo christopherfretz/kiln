@@ -505,13 +505,27 @@ impl LambdaBodyHold {
 }
 
 /// A memoized computation's account in progress
-/// ([`Sema::begin_memo_account`]).
+/// ([`Sema::begin_memo_account`], spec/ast.md §18.14.11, WP-5094).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MemoAccount {
-    seq: u64,
     probe: bool,
     /// The late-wait journal's mark (WP-5121).
     late_mark: usize,
+    /// Length of `base_choice_reads` when the memo compute began (WP-5094):
+    /// inspected without prematurely draining reads belonging to enclosing
+    /// key scopes that have not recorded their binding edges yet.
+    bcr_mark: usize,
+}
+
+/// Active capture frame on [`KeyScopes::memo_frames`] recording whether a
+/// charge went to a holder open before the memo compute began or dropped for
+/// lack of a holder (spec/ast.md §18.14.11, WP-5094).
+#[derive(Clone, Copy, Debug)]
+struct MemoCaptureFrame {
+    scopes_len: usize,
+    extents_len: usize,
+    attempts_len: usize,
+    tainted: bool,
 }
 
 /// An open lazy member extent ([`Sema::begin_member_extent`]).
@@ -844,6 +858,9 @@ struct BaseChoiceRead {
     /// it records the delegation to `class`'s `BaseClause` key by the time
     /// the read is applied, the read is accounted through that edge.
     owner: Option<(KeyScopeId, u32)>,
+    /// Depth of `KeyScopes::memo_frames` when this read was queued (WP-5094):
+    /// draining it later can only taint frames already open at queue time.
+    memo_depth: usize,
 }
 
 /// On-demand instantiation parts governed by Rule X2 (§18.14.11, WP-5026).
@@ -1868,8 +1885,9 @@ pub(crate) struct KeyScopes {
     /// Transient.
     cert_memo: FxHashMap<SubstKeyId, bool>,
     cert_epoch: u32,
-    /// Bumped by every charge a holder takes ([`Self::begin_memo_account`]).
-    charge_seq: u64,
+    /// Active memo-taint capture frames ([`Sema::begin_memo_account`],
+    /// spec/ast.md §18.14.11, WP-5094). Transient.
+    memo_frames: Vec<MemoCaptureFrame>,
     /// Classes a member typedef, alias or alias template of which missed
     /// (rule M): read with the class's bit by a reader that enumerates
     /// members. Transient.
@@ -1909,6 +1927,7 @@ impl KeyScopes {
             && self.current_instantiation_rebuild.is_none()
             && self.image_builds == 0
             && !self.replaying_alias_root
+            && self.memo_frames.is_empty()
     }
 
     /// The scopes below this index are silenced by a suspension.
@@ -3705,7 +3724,7 @@ impl Sema<'_, '_> {
         self.dm_use_key(key);
         match self.selection_home() {
             SelectionHome::Exempt(reason) => {
-                self.ast.written_refs.note_place_incomplete(key, reason);
+                self.note_unplaced_key(key, reason);
                 None
             }
             SelectionHome::Unit => Some(NotedAttempt { key, home: NotedHome::Unit }),
@@ -3813,7 +3832,7 @@ impl Sema<'_, '_> {
             }
         };
         let Some(place) = place else {
-            self.ast.written_refs.note_place_incomplete(a.key, performer.unswept_reason());
+            self.note_unplaced_key(a.key, performer.unswept_reason());
             return;
         };
         if self.key_scopes.verified_inst_patterns.is_some()
@@ -3834,7 +3853,7 @@ impl Sema<'_, '_> {
                 .selection_place_head_mismatch(place, performer.head())
                 .is_some()
         {
-            self.ast.written_refs.note_place_incomplete(a.key, performer.unswept_reason());
+            self.note_unplaced_key(a.key, performer.unswept_reason());
             return;
         }
         self.sink_link(place, a.key, owner);
@@ -4109,9 +4128,7 @@ impl Sema<'_, '_> {
                     // constraint checked in its template's context); the
                     // collector open there belongs to another home.
                     if c.home != Some(cur_home) && !self.is_attempt_key(a.key) {
-                        self.ast
-                            .written_refs
-                            .note_place_incomplete(a.key, PlaceIncomplete::UnsweptAmbient);
+                        self.note_unplaced_key(a.key, PlaceIncomplete::UnsweptAmbient);
                         return;
                     }
                     if !self.key_scopes.fault_no_boundary {
@@ -4152,9 +4169,7 @@ impl Sema<'_, '_> {
                     // base clause or a member declaration) is replayed has
                     // no row to own it: `class-definition`.
                     if !self.is_attempt_key(a.key) && self.in_class_definition_replay() {
-                        self.ast
-                            .written_refs
-                            .note_place_incomplete(a.key, PlaceIncomplete::ClassDefinition);
+                        self.note_unplaced_key(a.key, PlaceIncomplete::ClassDefinition);
                         return;
                     }
                     self.sink_attempt(Performer::unswept(SiteKind::SpecReplay), a);
@@ -4168,9 +4183,85 @@ impl Sema<'_, '_> {
                 } else {
                     PlaceIncomplete::UnsweptHook
                 };
-                self.ast.written_refs.note_place_incomplete(a.key, reason);
+                self.note_unplaced_key(a.key, reason);
             }
         }
+    }
+
+    /// Marks `key` as `PLACE_INCOMPLETE(reason)` and enforces the link rule
+    /// (spec/ast.md §18.14.11, WP-5094): a charged key that cannot be placed
+    /// charges its reader directly unless the reader already delegates to it
+    /// (or D2 exempts a class's own `BaseClause` key from charging that
+    /// class's extent). A certified or still-unsettled key registers a late
+    /// wait on the reader so a later divergence or uncertified closure still
+    /// reaches it.
+    fn note_unplaced_key(&mut self, key: SubstKeyId, reason: PlaceIncomplete) {
+        self.ast.written_refs.note_place_incomplete(key, reason);
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || self.key_scopes.shadow_alias_replays != 0
+            || self.key_scopes.image_builds != 0
+        {
+            return;
+        }
+        let identity = self.ast.written_refs.subst_key(key).delegation();
+        let (holder, tees) = self.extent_holder_tees();
+        if holder == ExtentHolder::Extent && tees.is_empty() {
+            self.conserve_child_key(Some(key), identity);
+            return;
+        }
+        if let ExtentHolder::Key(id) = holder
+            && self.key_scope_reaches_key(id, key)
+            && tees.iter().all(|&t| self.key_scope_reaches_key(t, key))
+        {
+            return;
+        }
+        let (certified, settled) = self.key_certified_settled(key);
+        if !certified && settled {
+            self.note_extent_miss(None, ExtentChargeEvent::ChildKey);
+        } else {
+            self.late_inherit(LateEdge::Key(identity), None);
+        }
+    }
+
+    /// Whether key scope `id` already reaches `target` through its recorded
+    /// delegations (directly or transitively, bounded at 256 keys).
+    fn key_scope_reaches_key(&self, id: KeyScopeId, target: SubstKeyId) -> bool {
+        let Some(s) = self.key_scopes.scopes.get(id.0 as usize) else { return false };
+        if s.delegations.is_empty() {
+            return false;
+        }
+        let refs = &self.ast.written_refs;
+        let mut stack: Vec<SubstKeyId> = Vec::new();
+        for &d in &s.delegations {
+            if let Some(k) = refs.subst_delegation_key(d) {
+                if k == target {
+                    return true;
+                }
+                stack.push(k);
+            }
+        }
+        if stack.is_empty() {
+            return false;
+        }
+        let mut seen: FxHashSet<SubstKeyId> = FxHashSet::default();
+        while let Some(k) = stack.pop() {
+            if seen.len() >= 256 {
+                return false;
+            }
+            if !seen.insert(k) {
+                continue;
+            }
+            for &d in refs.subst_delegations(k) {
+                if let Some(next) = refs.subst_delegation_key(d) {
+                    if next == target {
+                        return true;
+                    }
+                    stack.push(next);
+                }
+            }
+        }
+        false
     }
 
     /// Whether `key` is a `Deduction` or `PartialMatch` key, a candidate a
@@ -4191,7 +4282,7 @@ impl Sema<'_, '_> {
             return false;
         }
         for a in attempts.drain(..) {
-            self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::UnsweptHook);
+            self.note_unplaced_key(a.key, PlaceIncomplete::UnsweptHook);
         }
         true
     }
@@ -4405,7 +4496,7 @@ impl Sema<'_, '_> {
     /// linking them to a wrong arm or enclosing place, and recycles the buffer.
     pub(crate) fn mark_attempts_unplaced(&mut self, attempts: AttemptBuf) {
         for &a in &attempts {
-            self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
+            self.note_unplaced_key(a.key, PlaceIncomplete::Unplaced);
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -6397,6 +6488,7 @@ impl Sema<'_, '_> {
                 ks.deduced_default_attempts.len().wrapping_sub(1),
                 ks.deduced_default_attempts.last().map_or(u32::MAX, |a| a.serial),
             ),
+            ExtentHolder::Repeat => (self.repeat_scope_index(), u32::MAX),
             _ => (usize::MAX, u32::MAX),
         };
         ChargeTarget {
@@ -6406,6 +6498,23 @@ impl Sema<'_, '_> {
             in_default: holder == ExtentHolder::Attempt && self.in_deduced_default_attempt(),
             suppressed: self.is_no_value_suppressed(holder),
         }
+    }
+
+    /// Scope-stack index of the innermost non-recording scope that produced
+    /// `ExtentHolder::Repeat`, or `0` if none is found (fail closed).
+    fn repeat_scope_index(&self) -> usize {
+        for f in self.inst.stack.frames.iter().rev() {
+            if f.key_scope != 0 {
+                let id = KeyScopeId(f.key_scope - 1);
+                if let Some(scope) = self.key_scopes.scopes.get(id.0 as usize)
+                    && charges_constant_evaluation(scope.kind)
+                    && !self.key_scope_records(id)
+                {
+                    return id.0 as usize;
+                }
+            }
+        }
+        0
     }
 
     /// Charges `target` (taken by [`Self::charge_target`] while it was the
@@ -6419,6 +6528,21 @@ impl Sema<'_, '_> {
         expr: Option<ExprId>,
         event: ExtentChargeEvent,
     ) {
+        let memo_limit = self.key_scopes.memo_frames.len();
+        self.apply_extent_charge_with_memo_limit(target, counted, expr, event, memo_limit);
+    }
+
+    fn apply_extent_charge_with_memo_limit(
+        &mut self,
+        target: ChargeTarget,
+        counted: bool,
+        expr: Option<ExprId>,
+        event: ExtentChargeEvent,
+        memo_limit: usize,
+    ) {
+        if memo_limit != 0 && !self.key_scopes.memo_frames.is_empty() {
+            self.taint_memo_frames_up_to(target, expr, memo_limit);
+        }
         if target.suppressed {
             return;
         }
@@ -6475,12 +6599,129 @@ impl Sema<'_, '_> {
             }
             ExtentHolder::Repeat | ExtentHolder::Blocked | ExtentHolder::None => false,
         };
-        if charged {
-            self.key_scopes.charge_seq = self.key_scopes.charge_seq.wrapping_add(1);
-        }
         if charged && counted {
             self.ast.written_refs.note_extent_charge(event);
         }
+    }
+
+    /// Marks every active memo-taint capture frame for which `target` is a
+    /// holder open before the compute began or no holder at all
+    /// (spec/ast.md §18.14.11, WP-5094). For a `Key` holder receiving an
+    /// expression event (`Some(e)`), only an unresolved expression taints the
+    /// frame (a dependent variable already in the scope's rows or a certified
+    /// `VarInit`/`ConstexprBody` delegation does not).
+    fn taint_memo_frames(&mut self, target: ChargeTarget, expr: Option<ExprId>) {
+        let limit = self.key_scopes.memo_frames.len();
+        self.taint_memo_frames_up_to(target, expr, limit);
+    }
+
+    fn taint_memo_frames_up_to(
+        &mut self,
+        target: ChargeTarget,
+        expr: Option<ExprId>,
+        limit: usize,
+    ) {
+        let end = limit.min(self.key_scopes.memo_frames.len());
+        if end == 0 {
+            return;
+        }
+        let outside = |f: &MemoCaptureFrame| match target.holder {
+            ExtentHolder::Key(id) => (id.0 as usize) < f.scopes_len,
+            ExtentHolder::Repeat => target.index < f.scopes_len,
+            ExtentHolder::Extent => target.index < f.extents_len,
+            ExtentHolder::Attempt => target.index < f.attempts_len,
+            ExtentHolder::None | ExtentHolder::Blocked => true,
+        };
+        if !self.key_scopes.memo_frames[..end].iter().any(|f| !f.tainted && outside(f)) {
+            return;
+        }
+        if let (ExtentHolder::Key(id), Some(e)) = (target.holder, expr)
+            && !self.constexpr_lookup_is_unresolved(id, e)
+        {
+            return;
+        }
+        let end = limit.min(self.key_scopes.memo_frames.len());
+        for f in &mut self.key_scopes.memo_frames[..end] {
+            if !f.tainted && outside(f) {
+                f.tainted = true;
+            }
+        }
+    }
+
+    /// Whether a `ScopeEvent::ConstexprLookup(expr)` pushed onto key scope
+    /// `id` is an unresolved miss rather than accounted by a clean variable
+    /// already in `id`'s rows or a certified `VarInit`/`ConstexprBody` key.
+    fn constexpr_lookup_is_unresolved(&mut self, id: KeyScopeId, expr: ExprId) -> bool {
+        let kind = match self.key_scopes.scopes.get(id.0 as usize) {
+            Some(s) => s.kind,
+            None => return true,
+        };
+        let ek = self.ast.exprs.get(expr).kind();
+        if accounts_for_dependent_values(kind)
+            && matches!(ek, ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+        {
+            let d = self.ast.exprs.decl(expr);
+            let in_rows = (self.ast.decls.var(d).is_some()
+                || self.ast.decls.enumerator(d).is_some())
+                && self.key_scopes.scopes[id.0 as usize].rows.iter().any(|r| r.entity == Some(d));
+            if in_rows {
+                let first = self.ast.first(d);
+                if self.templ.extent_miss.contains(&first)
+                    || self
+                        .ast
+                        .instantiated_from(d)
+                        .is_some_and(|p| self.templ.extent_miss.contains(&self.ast.first(p)))
+                {
+                    return true;
+                }
+                if let Some(vi) = self.collect_var_init_delegation(d)
+                    && let Some(k) = self.ast.written_refs.subst_delegation_key(vi)
+                {
+                    if !self.key_certified(k) {
+                        return true;
+                    }
+                    if self.key_scopes.late_journal_depth != 0 {
+                        self.key_scopes.late_journal.push(LateEdge::Key(vi));
+                    }
+                }
+                return false;
+            }
+        }
+        let linked = match ek {
+            ExprKind::CallExpr
+            | ExprKind::CXXMemberCallExpr
+            | ExprKind::CXXOperatorCallExpr
+            | ExprKind::UserDefinedLiteral => {
+                self.callee_decl(expr).and_then(|f| self.collect_constexpr_body_delegation(f))
+            }
+            ExprKind::CXXBindTemporaryExpr => {
+                let ty = self.ast.exprs.get(expr).ty();
+                if self.is_polymorphic_template_spec_type(ty) {
+                    None
+                } else {
+                    self.collect_constexpr_body_delegation(self.ast.exprs.bound_destructor(expr))
+                }
+            }
+            ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
+                let d = self.ast.exprs.decl(expr);
+                if self.kind_of(d).is_function() {
+                    self.collect_constexpr_body_delegation(d)
+                } else {
+                    self.collect_var_init_delegation(d)
+                }
+            }
+            _ => None,
+        };
+        if let Some(del) = linked
+            && let Some(k) = self.ast.written_refs.subst_delegation_key(del)
+            && self.key_certified(k)
+        {
+            if self.key_scopes.late_journal_depth != 0 {
+                self.key_scopes.late_journal.push(LateEdge::Key(del));
+            }
+            return false;
+        }
+        true
     }
 
     /// Copies a charge to the recording `Deduction` scopes `tees` the holder
@@ -6491,6 +6732,10 @@ impl Sema<'_, '_> {
     /// expression it would as the holder.
     fn tee_deduction_charge(&mut self, tees: &[KeyScopeId], expr: Option<ExprId>) {
         for &id in tees {
+            if !self.key_scopes.memo_frames.is_empty() {
+                let target = self.charge_target_for(ExtentHolder::Key(id));
+                self.taint_memo_frames(target, expr);
+            }
             let s = &mut self.key_scopes.scopes[id.0 as usize];
             match expr {
                 Some(e) => s.events.push(ScopeEvent::ConstexprLookup(e)),
@@ -6504,43 +6749,324 @@ impl Sema<'_, '_> {
     }
 
     /// Opens the accounting of a memoized result about to be computed
-    /// (rule O, spec/ast.md §18.14.11): the memo carries whether computing
-    /// it charged, so every later consumer reads the same answer as the
-    /// first. With no holder open (namespace scope), an extent of
-    /// `entity` holds the computation's charges; under a holder they land
-    /// there, counted. Paired with [`Self::end_memo_account`].
+    /// (rule O, spec/ast.md §18.14.11, WP-5068, WP-5094): the memo carries
+    /// one taint bit for charges that reach a holder open before the compute
+    /// began or drop for lack of a holder, so every later consumer reads the
+    /// same answer as the first. When no active unsuppressed holder is open
+    /// (`None`, `Blocked`, `Repeat`, or a `static_assert`-suppressed class
+    /// extent), a probe extent of `entity` holds the computation's charges so
+    /// constant-evaluation walks and base-choice reads run in full. Paired
+    /// with [`Self::end_memo_account`].
     pub(crate) fn begin_memo_account(&mut self, entity: DeclId) -> Option<MemoAccount> {
         if !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
             || self.key_scopes.image_builds != 0
+            || self.key_scopes.shadow_alias_replays != 0
         {
             return None;
         }
-        let held = !matches!(self.extent_holder(), ExtentHolder::None);
-        let probe = !held && self.begin_extent(entity);
+        self.drain_late_reads();
+        let bcr_mark = self.key_scopes.base_choice_reads.borrow().len();
+        let holder = self.extent_holder();
+        let needs_probe =
+            matches!(holder, ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat)
+                || self.is_no_value_suppressed(holder);
+        let probe = needs_probe && self.begin_extent(entity);
+        let frame = MemoCaptureFrame {
+            scopes_len: self.key_scopes.scopes.len(),
+            extents_len: self.key_scopes.extents.len().saturating_sub(usize::from(probe)),
+            attempts_len: self.key_scopes.deduced_default_attempts.len(),
+            tainted: false,
+        };
+        self.key_scopes.memo_frames.push(frame);
         let late_mark = self.late_journal_begin();
-        Some(MemoAccount { seq: self.key_scopes.charge_seq, probe, late_mark })
+        Some(MemoAccount { probe, late_mark, bcr_mark })
     }
 
-    /// Ends [`Self::begin_memo_account`]: whether the computation charged,
-    /// and the one late-wait edge a clear answer keeps (a holder took a
-    /// wait on a late charge while it ran, WP-5121).
+    /// Ends [`Self::begin_memo_account`]: whether the computation charged a
+    /// holder outside itself (or dropped a charge with no holder), and the
+    /// one late-wait edge a clear answer keeps (a holder took a wait on a
+    /// late charge while it ran, WP-5121).
     pub(crate) fn end_memo_account(&mut self, m: Option<MemoAccount>) -> (bool, Option<LateEdge>) {
         let Some(m) = m else { return (false, None) };
+        self.drain_late_reads();
         if m.probe {
-            self.drain_base_choice_reads();
+            let probe_idx = self.key_scopes.extents.len().saturating_sub(1);
+            let probe_serial = self.key_scopes.extents.last().map_or(u32::MAX, |e| e.serial);
+            self.drain_probe_base_choice_reads(m.bcr_mark, probe_idx, probe_serial);
             self.resolve_extent_pending();
-            let missed = self.key_scopes.extents.pop().is_some_and(|e| e.missed);
+            let probe_missed = self.key_scopes.extents.pop().is_some_and(|e| e.missed);
             self.maybe_clear_trait_holders();
             #[cfg(debug_assertions)]
             self.sync_read_audit();
-            let waits = self.late_journal_end(m.late_mark);
-            return (missed, waits.filter(|_| !missed));
+            let frame = self.key_scopes.memo_frames.pop().expect("open memo capture frame");
+            let (bcr_tainted, bcr_waits) = self.inspect_memo_base_choice_reads(m.bcr_mark, frame);
+            let charged = probe_missed || frame.tainted || bcr_tainted;
+            if probe_missed && !self.key_scopes.memo_frames.is_empty() {
+                let target = self.charge_target();
+                self.taint_memo_frames(target, None);
+            }
+            let mut waits = self.late_journal_end(m.late_mark);
+            if !charged && let Some(bw) = bcr_waits {
+                waits = self.merge_late_edges(waits, bw);
+            }
+            return (charged, waits.filter(|_| !charged));
         }
-        self.drain_late_reads();
-        let charged = self.key_scopes.charge_seq != m.seq;
-        let waits = self.late_journal_end(m.late_mark);
+        let frame = self.key_scopes.memo_frames.pop().expect("open memo capture frame");
+        let (bcr_tainted, bcr_waits) = self.inspect_memo_base_choice_reads(m.bcr_mark, frame);
+        let charged = frame.tainted || bcr_tainted;
+        let mut waits = self.late_journal_end(m.late_mark);
+        if !charged && let Some(bw) = bcr_waits {
+            waits = self.merge_late_edges(waits, bw);
+        }
         (charged, waits.filter(|_| !charged))
+    }
+
+    /// Drains only the `base_choice_reads` queued since `bcr_mark` that target
+    /// the closing memo probe extent `(probe_idx, probe_serial)`, leaving
+    /// reads for enclosing holders untouched until those holders close.
+    fn drain_probe_base_choice_reads(
+        &mut self,
+        bcr_mark: usize,
+        probe_idx: usize,
+        probe_serial: u32,
+    ) {
+        let len = self.key_scopes.base_choice_reads.get_mut().len();
+        if bcr_mark >= len {
+            return;
+        }
+        let mut mine = Vec::new();
+        let q = self.key_scopes.base_choice_reads.get_mut();
+        let mut kept = q.split_off(bcr_mark);
+        for r in kept.drain(..) {
+            if r.target.holder == ExtentHolder::Extent
+                && r.target.index == probe_idx
+                && r.target.serial == probe_serial
+            {
+                mine.push(r);
+            } else {
+                q.push(r);
+            }
+        }
+        for r in mine {
+            if r.member || self.base_choice_missed(r.class) {
+                self.apply_base_choice_read(r);
+            } else {
+                self.late_base_choice_read(&r);
+            }
+        }
+    }
+
+    /// Inspects `base_choice_reads` queued since `bcr_mark` without draining
+    /// them: reports whether any read targeting a holder outside `frame` (or
+    /// no holder) is missed, and collects a late-wait edge for any certified
+    /// `BaseClause` key read targeting outside `frame`.
+    fn inspect_memo_base_choice_reads(
+        &mut self,
+        bcr_mark: usize,
+        frame: MemoCaptureFrame,
+    ) -> (bool, Option<LateEdge>) {
+        let len = self.key_scopes.base_choice_reads.get_mut().len();
+        if bcr_mark >= len {
+            return (false, None);
+        }
+        let frame_depth = self.key_scopes.memo_frames.len();
+        let queued: Vec<BaseChoiceRead> =
+            self.key_scopes.base_choice_reads.get_mut()[bcr_mark..].to_vec();
+        let mut tainted = false;
+        let mut wait_edges: Vec<LateEdge> = Vec::new();
+        for r in queued {
+            if r.memo_depth <= frame_depth {
+                continue;
+            }
+            let outside = match r.target.holder {
+                ExtentHolder::Key(id) => (id.0 as usize) < frame.scopes_len,
+                ExtentHolder::Repeat => r.target.index < frame.scopes_len,
+                ExtentHolder::Extent => r.target.index < frame.extents_len,
+                ExtentHolder::Attempt => r.target.index < frame.attempts_len,
+                ExtentHolder::None | ExtentHolder::Blocked => true,
+            };
+            if !outside {
+                continue;
+            }
+            if r.member || self.base_choice_missed(r.class) {
+                tainted = true;
+            } else if let Some((template, args)) = self.base_clause_key_identity(r.class)
+                && self
+                    .ast
+                    .written_refs
+                    .subst_key_of(SubstKind::BaseClause, template, args, 0)
+                    .is_some()
+            {
+                push_late_edge(
+                    &mut wait_edges,
+                    LateEdge::Key(SubstDelegation {
+                        kind: SubstKind::BaseClause,
+                        template,
+                        args,
+                        extra: 0,
+                    }),
+                );
+            }
+        }
+        let waits = (!tainted).then(|| self.late_wrap(&wait_edges)).flatten();
+        (tainted, waits)
+    }
+
+    /// Whether the current reader already accounts for committed
+    /// `Satisfaction` key `k` (`target`) without needing a direct replay of
+    /// `sat_memo_miss` (WP-5094): a recording key scope that delegates to
+    /// `target`, or an extent that already conserved `k`, provided `k` itself
+    /// carries the miss whenever `tainted` is set.
+    pub(crate) fn reader_accounts_sat_key(
+        &mut self,
+        k: SubstKeyId,
+        target: SubstDelegation,
+        tainted: bool,
+    ) -> bool {
+        let key_carries_miss = !self.key_certified(k);
+        if tainted && !key_carries_miss {
+            return false;
+        }
+        let (holder, tees) = self.extent_holder_tees();
+        if !tees.iter().all(|&t| self.key_scope_has_delegation(t, target)) {
+            return false;
+        }
+        match holder {
+            ExtentHolder::Key(id) => self.key_scope_has_delegation(id, target),
+            ExtentHolder::Extent => true,
+            ExtentHolder::Attempt
+            | ExtentHolder::None
+            | ExtentHolder::Blocked
+            | ExtentHolder::Repeat => false,
+        }
+    }
+
+    /// When a cached satisfaction hits a certified committed key `k`
+    /// (`target`) whose current reader neither delegated to `target` nor
+    /// conserved it as an extent, registers a late wait on `k` so a later
+    /// divergence still reaches the reader (WP-5121, WP-5094).
+    pub(crate) fn late_wait_if_undelegated_sat(&mut self, k: SubstKeyId, target: SubstDelegation) {
+        if !self.reader_accounts_sat_key(k, target, false) {
+            self.late_inherit(LateEdge::Key(target), None);
+        }
+    }
+
+    /// Whether key scope `id` records `target` in its delegations.
+    fn key_scope_has_delegation(&self, id: KeyScopeId, target: SubstDelegation) -> bool {
+        self.key_scopes.scopes.get(id.0 as usize).is_some_and(|s| s.has_delegation(target))
+    }
+
+    /// Examines delegations added to `mark`'s recording key scope while an
+    /// atomic constraint ran (WP-5094): returns `(true, None)` if any
+    /// delegated committed key is uncertified (so non-delegating atom-cache
+    /// readers must be tainted), else a merged late-wait edge for any
+    /// committed certified delegations.
+    pub(crate) fn atom_delegations_account_since(
+        &mut self,
+        mark: KeyScopeMark,
+    ) -> (bool, Option<LateEdge>) {
+        let Some(s) = self.key_scopes.scopes.get(mark.index as usize) else {
+            return (false, None);
+        };
+        if s.serial != mark.serial || mark.delegations_len >= s.delegations.len() {
+            return (false, None);
+        }
+        let added: Vec<SubstDelegation> = s.delegations[mark.delegations_len..].to_vec();
+        let mut wait_edges: Vec<LateEdge> = Vec::new();
+        for d in added {
+            if let Some(k) = self.ast.written_refs.subst_delegation_key(d) {
+                if !self.key_certified(k) {
+                    return (true, None);
+                }
+                push_late_edge(&mut wait_edges, LateEdge::Key(d));
+            }
+        }
+        let edge = self.late_wrap(&wait_edges);
+        (false, edge)
+    }
+
+    /// Rule O (spec/ast.md §18.14.11, WP-5094): replays the taint bit (or
+    /// pending late-wait edge) of a cached atomic constraint `key` into the
+    /// current holder, unless `replayed` (`KeyedAtom`) already delivered its
+    /// misses, unresolved expressions, or an uncertified delegation to the
+    /// current recording key scope.
+    pub(crate) fn read_atom_memo_bit(&mut self, key: &AtomKey, replayed: Option<&KeyedAtom>) {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let set = !self.templ.atom_memo_miss.is_empty() && self.templ.atom_memo_miss.contains(key);
+        let late = (!set && !self.templ.atom_memo_late.is_empty())
+            .then(|| self.templ.atom_memo_late.get(key).copied())
+            .flatten();
+        if !set && late.is_none() {
+            return;
+        }
+        if let Some(atom) = replayed
+            && let Some(id) = self.written_key_scope()
+        {
+            let replayed_miss = atom.misses != 0
+                || atom.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
+            if replayed_miss {
+                if set && !self.key_scopes.memo_frames.is_empty() {
+                    let target = self.charge_target_for(ExtentHolder::Key(id));
+                    self.taint_memo_frames(target, None);
+                }
+                if let Some(edge) = late {
+                    self.late_read_edge(edge);
+                }
+                return;
+            }
+            if set
+                && (self.atom_delegations_carry_miss(&atom.delegations)
+                    || self.atom_rows_carry_base_clause_miss(&atom.rows))
+            {
+                return;
+            }
+        }
+        if set {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        } else if let Some(edge) = late {
+            self.late_read_edge(edge);
+        }
+    }
+
+    /// Whether any delegation in `delegations` targets a committed key that
+    /// is not certified.
+    fn atom_delegations_carry_miss(&mut self, delegations: &[SubstDelegation]) -> bool {
+        for &d in delegations {
+            if let Some(k) = self.ast.written_refs.subst_delegation_key(d)
+                && !self.key_certified(k)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether any replayed atom row names or binds a class whose committed
+    /// `BaseClause` key is not certified (so the replaying key scope will
+    /// record that delegation at close rather than needing an extra direct
+    /// miss).
+    fn atom_rows_carry_base_clause_miss(&mut self, rows: &[SubstRef]) -> bool {
+        for row in rows {
+            for c in [row.naming_class, row.entity].into_iter().flatten() {
+                let class = if self.ast.decls.record(c).is_some() {
+                    Some(c)
+                } else {
+                    self.ast.decls.get(c).ctx().filter(|&p| self.ast.decls.record(p).is_some())
+                };
+                if let Some(cls) = class
+                    && let Some((template, args)) = self.base_clause_key_identity(cls)
+                    && let Some(k) =
+                        self.ast.written_refs.subst_key_of(SubstKind::BaseClause, template, args, 0)
+                    && !self.key_certified(k)
+                {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Begins an entity extent for `entity` (H2, §18.14.11, WP-5026).
@@ -8163,11 +8689,19 @@ impl Sema<'_, '_> {
             .written_key_scope()
             .and_then(|id| ks.scopes.get(id.0 as usize).map(|s| (id, s.serial)));
         let tee_targets = self.base_choice_tee_targets(&tees);
+        let memo_depth = ks.memo_frames.len();
         let mut q = ks.base_choice_reads.borrow_mut();
         for &class in through {
             if self.base_choice_candidate(class) {
                 if held {
-                    q.push(BaseChoiceRead { class, member: false, target, counted, owner });
+                    q.push(BaseChoiceRead {
+                        class,
+                        member: false,
+                        target,
+                        counted,
+                        owner,
+                        memo_depth,
+                    });
                 }
                 for &(t, o) in &tee_targets {
                     q.push(BaseChoiceRead {
@@ -8176,6 +8710,7 @@ impl Sema<'_, '_> {
                         target: t,
                         counted: false,
                         owner: o,
+                        memo_depth,
                     });
                 }
             }
@@ -8306,13 +8841,28 @@ impl Sema<'_, '_> {
             return;
         }
         if r.member {
-            self.apply_extent_charge(r.target, r.counted, None, ExtentChargeEvent::MemberBit);
+            self.apply_extent_charge_with_memo_limit(
+                r.target,
+                r.counted,
+                None,
+                ExtentChargeEvent::MemberBit,
+                r.memo_depth,
+            );
             return;
         }
         if self.base_choice_read_delegated(&r) {
+            if r.memo_depth != 0 && !self.key_scopes.memo_frames.is_empty() {
+                self.taint_memo_frames_up_to(r.target, None, r.memo_depth);
+            }
             return;
         }
-        self.apply_extent_charge(r.target, r.counted, None, ExtentChargeEvent::ExtentSummary);
+        self.apply_extent_charge_with_memo_limit(
+            r.target,
+            r.counted,
+            None,
+            ExtentChargeEvent::ExtentSummary,
+            r.memo_depth,
+        );
     }
 
     /// Rule M (spec/ast.md §18.14.11): a class member lookup found the
@@ -8357,9 +8907,17 @@ impl Sema<'_, '_> {
         );
         let counted = ks.shadow_alias_replays == 0 && ks.image_builds == 0;
         let tee_targets = self.base_choice_tee_targets(&tees);
+        let memo_depth = ks.memo_frames.len();
         let mut q = ks.base_choice_reads.borrow_mut();
         if held {
-            q.push(BaseChoiceRead { class: hit, member: true, target, counted, owner: None });
+            q.push(BaseChoiceRead {
+                class: hit,
+                member: true,
+                target,
+                counted,
+                owner: None,
+                memo_depth,
+            });
         }
         for (t, _) in tee_targets {
             q.push(BaseChoiceRead {
@@ -8368,6 +8926,7 @@ impl Sema<'_, '_> {
                 target: t,
                 counted: false,
                 owner: None,
+                memo_depth,
             });
         }
     }
@@ -9704,7 +10263,7 @@ impl Sema<'_, '_> {
         let mut rest = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         for &a in &attempts {
             if self.is_attempt_key(a.key) {
-                self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::ConstEval);
+                self.note_unplaced_key(a.key, PlaceIncomplete::ConstEval);
             } else {
                 push_attempt(&mut rest, a);
             }
@@ -17951,7 +18510,15 @@ impl Sema<'_, '_> {
 
     /// Save the atom's contributions only when it completed all deferred
     /// lookups and its facts are independent of earlier atoms in the key.
-    pub(crate) fn keyed_atom_since(&self, mark: KeyScopeMark, root: RootSlot) -> Option<KeyedAtom> {
+    /// `direct_charged` carries whether the atom's own memo capture observed
+    /// a direct charge to the enclosing holder (even if that holder was
+    /// already missed before the atom began, WP-5094).
+    pub(crate) fn keyed_atom_since(
+        &self,
+        mark: KeyScopeMark,
+        root: RootSlot,
+        direct_charged: bool,
+    ) -> Option<KeyedAtom> {
         let scope = ScopeRef { index: mark.index, serial: mark.serial, flags: 0 };
         let s = self.key_scopes.recording(scope)?;
         let events = s.events.get(mark.events_len..)?;
@@ -17968,12 +18535,20 @@ impl Sema<'_, '_> {
         {
             return None;
         }
+        let mut misses = s.misses.saturating_sub(mark.misses);
+        if misses == 0
+            && mark.misses != 0
+            && direct_charged
+            && !events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)))
+        {
+            misses = 1;
+        }
         Some(KeyedAtom {
             root,
             rows: rows.to_vec(),
             events: events.to_vec(),
             delegations: s.delegations[mark.delegations_len..].to_vec(),
-            misses: s.misses.saturating_sub(mark.misses),
+            misses,
         })
     }
 

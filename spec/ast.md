@@ -15768,8 +15768,29 @@ Over-reporting is acceptable; under-reporting is a defect.
   of its own). **Order independence** (rule O): the account of a holder is a function of what the holder
   consumed, never of what the unit had already computed. A memoized result carries its answer (a bit, or
   a key with an account); every consumer reads that answer where it takes the result, whether or not
-  this consumption computed it: a reused committed key and an alias or satisfaction cache hit take the
-  same edge as a first substitution (the satisfaction cache keeps a miss bit, which a hit reads); a
+  this consumption computed it: a reused committed key and an alias, satisfaction, or atomic-constraint
+  cache hit take the same edge as a first substitution. **Satisfaction and atom cache memo taint**
+  (WP-5068, WP-5094): both the satisfaction cache (`sat_memo_miss`, `LateNode::Sat`) and the atomic
+  constraint cache (`atom_memo_miss`, `atom_memo_late`) keep one taint bit (and, while clear, one
+  late-wait edge) per cached entry, carried in PCH snapshots. Around each cache compute, a capture frame
+  records stack depths (`scopes`, `extents`, `deduced_default_attempts`), flushes queued base-choice and
+  late reads before and after the compute, and marks the entry tainted whenever a charge reaches a holder
+  open before the compute began or drops with no active unsuppressed holder (including when the outer
+  holder is already missed, blocked, repeated, or suppressed by a class `static_assert`, where a probe
+  extent holds the compute so constant-evaluation walks and base-choice reads run in full); charges to an
+  inner holder opened inside the compute belong to that inner entity and do not taint the entry. For an
+  atomic constraint computed under a recording key scope, an uncertified delegation added during the atom
+  also sets the atom's taint bit for non-delegating later readers, while `KeyedAtom` records the atom's
+  direct miss even when the recording scope was already missed. On a cache hit, the taint bit (or late
+  wait) is replayed into the current holder unless the reader already delegates to a committed key that
+  carries the miss (or an extent already conserved that key). **Link rule for unplaced keys** (WP-5094):
+  whenever a committed key cannot be placed (`PLACE_INCOMPLETE`, including `unswept:hook` when a site
+  sheds non-attempt keys such as a constrained constructor's `Satisfaction` key inside `__is_constructible`),
+  if the key is not certified and the current reader does not already reach it through delegations (with
+  D2 still exempting a class's own `BaseClause` key from charging that class's extent), it charges the
+  reader directly; if certified or unsettled it registers a late wait on the reader. Deduction step 1's
+  explicit-argument substitution memo (`explicit_memo`) is disabled whenever substitution keys are on, so
+  its "created no node" check never bypasses completion links (X3) or extent accounting. A
   class being defined is not excused from its members' bits; a member extent reads child keys, sibling
   members and the pattern bit; an on-demand part's bit is read on a memo hit at every holder kind, not
   only where the part is computed. Each holder kind is tested by an order twin: the same reader once as
@@ -15855,11 +15876,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   carries a bit. This rule covers variable initializers only: the other constant-evaluated positions
   of non-template code (an enumerator, an alias, an array bound, a default argument or default member
   initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
-  held by the namespace-scope declaration extent (WP-5062). Not covered (known gaps, `unaccounted=0`
-  while the value flips): a satisfaction answered from the cache charges no reader, on any holder, so
-  the account is order-dependent (a concept-id first checked for another reader; where a declaration
-  extent holds the first check, the reader charges through its bit); a class template's non-type
-  default template argument (`template <class T, int N = X(S{}).v>`); and the body of a non-template
+  held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
+  answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
+  (known gaps, `unaccounted=0` while the value flips): a class template's non-type
+  default template argument (`template <class T, int N = X(S{}).v>`, closed by head bits, WP-5106); and the body of a non-template
   constexpr function called by a variable template's initializer outside a construction's run
   (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the

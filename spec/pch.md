@@ -528,6 +528,12 @@ Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
 and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
 `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
 
+Version 334 (WP-5094) carries `TemplState::atom_memo_miss` and
+`TemplState::atom_memo_late` in the template state alongside
+`ConceptState::atom_cache`, so an atomic-constraint cache hit after the
+prefix replays its taint bit or late wait into the reader just as the
+first evaluation did (spec/ast.md §18.14.11, rule O).
+
 ### SCHEMA_HASH and SHAPE_HASH
 
 `Snap::SCHEMA_HASH` is a compile-time constant per type (spec/snap.md
