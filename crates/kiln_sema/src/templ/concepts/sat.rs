@@ -832,6 +832,9 @@ impl Sema<'_, '_> {
             roots.is_some().then_some(&mut root),
         );
         let (direct_charged, waits) = self.end_memo_account(account);
+        if direct_charged {
+            self.charge_var_init_reads_for_memo();
+        }
         if let Some(roots) = roots.as_mut() {
             roots.push(root);
         }
@@ -846,30 +849,30 @@ impl Sema<'_, '_> {
             && self.errors_so_far() == errors
             && (ok || !mine.is_empty())
         {
-            if let Some(facts) = facts {
-                self.written_memos.atom.insert(k.clone(), facts);
-            }
-            self.record_sat_atom_memo(&k, mark, root, direct_charged, waits);
-            if self.inst.concepts.atom_cache.insert(k, (ok, mine.clone())).is_none() {
-                // A fill in a quiet window keeps no written facts for a
-                // later hit to copy (spec/ast.md §18.19).
-                self.ast.written_refs.note_quiet_fill();
-            }
+            self.record_sat_atom_memo(k, ok, &mine, facts, mark, root, direct_charged, waits);
         }
         recs.extend(mine);
         ok
     }
 
-    /// Persists the written-reference memo taint / late-wait bit and keyed-atom
-    /// replay entry for a freshly cached atomic constraint `k` (WP-5094).
+    /// Persists the written-reference memo taint / late-wait bit, keyed-atom
+    /// replay entry, and `atom_cache` entry for a freshly evaluated atomic
+    /// constraint `k` (WP-5094).
+    #[allow(clippy::too_many_arguments, reason = "internal cache-commit helper for sat_atom")]
     fn record_sat_atom_memo(
         &mut self,
-        k: &AtomKey,
+        k: AtomKey,
+        ok: bool,
+        mine: &[SatRecord],
+        facts: Option<std::sync::Arc<[crate::written_memos::WrittenMemoFact]>>,
         mark: Option<crate::written_keys::KeyScopeMark>,
         root: RootSlot,
         direct_charged: bool,
         mut waits: Option<crate::written_keys::LateEdge>,
     ) {
+        if let Some(facts) = facts {
+            self.written_memos.atom.insert(k.clone(), facts);
+        }
         let mut charged = direct_charged;
         if let Some(m) = mark {
             let (deleg_charged, deleg_wait) = self.atom_delegations_account_since(m);
@@ -886,19 +889,24 @@ impl Sema<'_, '_> {
         if charged {
             let _ = self.templ.atom_memo_miss.insert(k.clone());
             if !self.templ.atom_memo_late.is_empty() {
-                let _ = self.templ.atom_memo_late.remove(k);
+                let _ = self.templ.atom_memo_late.remove(&k);
             }
-        } else if !self.templ.atom_memo_miss.contains(k) {
+        } else if !self.templ.atom_memo_miss.contains(&k) {
             match waits {
                 Some(edge) => {
                     let _ = self.templ.atom_memo_late.insert(k.clone(), edge);
                 }
                 None => {
                     if !self.templ.atom_memo_late.is_empty() {
-                        let _ = self.templ.atom_memo_late.remove(k);
+                        let _ = self.templ.atom_memo_late.remove(&k);
                     }
                 }
             }
+        }
+        if self.inst.concepts.atom_cache.insert(k, (ok, mine.to_vec())).is_none() {
+            // A fill in a quiet window keeps no written facts for a
+            // later hit to copy (spec/ast.md §18.19).
+            self.ast.written_refs.note_quiet_fill();
         }
     }
 

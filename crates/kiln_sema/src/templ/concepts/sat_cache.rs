@@ -97,6 +97,18 @@ impl Sema<'_, '_> {
         let account = cacheable.then(|| self.begin_memo_account(key.0)).flatten();
         let (id, should_cache, facts) = self.with_sub_engine_frame(compute);
         let (charged, waits) = self.end_memo_account(account);
+        if charged {
+            let target = SubstDelegation {
+                kind: SubstKind::Satisfaction,
+                template: self.ast.first(key.0),
+                args: key.1,
+                extra: 0,
+            };
+            let committed = self.ast.written_refs.subst_delegation_key(target);
+            if committed.is_none_or(|k| self.key_certified(k)) {
+                self.charge_var_init_reads_for_memo();
+            }
+        }
         if cacheable && should_cache {
             if charged {
                 let _ = self.templ.sat_memo_miss.insert(key);
@@ -156,6 +168,7 @@ impl Sema<'_, '_> {
             return;
         }
         if set || key_uncertified {
+            self.charge_var_init_reads_for_memo();
             self.note_extent_miss(None, kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary);
         } else if pending {
             self.late_read(node);

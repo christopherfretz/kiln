@@ -15941,14 +15941,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   records stack depths (`scopes`, `extents`, `deduced_default_attempts`), flushes queued base-choice and
   late reads before and after the compute, and marks the entry tainted whenever a charge reaches a holder
   open before the compute began or drops with no active unsuppressed holder (including when the outer
-  holder is already missed, blocked, repeated, or suppressed by a class `static_assert`, where a probe
+  holder is already missed, blocked, repeated, a function-body extent hidden by constant-evaluation walks,
+  or suppressed by a class `static_assert`, where a probe
   extent holds the compute so constant-evaluation walks and base-choice reads run in full); charges to an
   inner holder opened inside the compute belong to that inner entity and do not taint the entry. For an
   atomic constraint computed under a recording key scope, an uncertified delegation added during the atom
   also sets the atom's taint bit for non-delegating later readers, while `KeyedAtom` records the atom's
   direct miss even when the recording scope was already missed. On a cache hit, the taint bit (or late
   wait) is replayed into the current holder unless the reader already delegates to a committed key that
-  carries the miss (or an extent already conserved that key). **Link rule for unplaced keys** (WP-5094):
+  carries the miss (or an extent already conserved that key), and charges any open variable or
+  declaration-part initialization read scope when the hit runs directly inside it (not inside an inner
+  class/member extent or suppressed `static_assert`). A variable template or static data member whose
+  initializer forwards directly to a concept-id does not delegate to a trivial or certified satisfaction
+  key when `sat_memo_miss` is set for that concept-id. **Link rule for unplaced keys** (WP-5094):
   whenever a committed key cannot be placed (`PLACE_INCOMPLETE`, including `unswept:hook` when a site
   sheds non-attempt keys such as a constrained constructor's `Satisfaction` key inside `__is_constructible`),
   if the key is not certified and the current reader does not already reach it through delegations (with
@@ -16043,9 +16048,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
   held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
   answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
-  (known gaps, `unaccounted=0` while the value flips): a class template's non-type
-  default template argument (`template <class T, int N = X(S{}).v>`, closed by head bits, WP-5106); and the body of a non-template
-  constexpr function called by a variable template's initializer outside a construction's run
+  (known gap, `unaccounted=0` while the value flips): the body of a non-template constexpr function
+  called by a variable template's initializer outside a construction's run
   (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
   declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member

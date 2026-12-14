@@ -742,3 +742,255 @@ fn memo_taint_pch_carries_sat_and_atom_bits() {
         }
     }
 }
+
+const VAR_DELEGATE_BODY: &str = r"
+template <class T> constexpr bool vw = Cm<T>;
+template <class T> using AVw = IC<bool, vw<T>>;
+template <class T> constexpr bool vwc = CmC<T>;
+template <class T> using AVwC = IC<bool, vwc<T>>;
+
+template <class T> struct Is { static constexpr bool value = Cm<T>; };
+template <class T> constexpr bool is_v = Is<T>::value;
+template <class T> using AIs = IC<bool, is_v<T>>;
+template <class T> struct IsC { static constexpr bool value = CmC<T>; };
+template <class T> constexpr bool is_vc = IsC<T>::value;
+template <class T> using AIsC = IC<bool, is_vc<T>>;
+
+template <class T> struct Ps : IC<bool, false> {};
+template <class T> struct Ps<T *> : IC<bool, Cm<T>> {};
+template <class T> constexpr bool ps_v = Ps<T>::value;
+template <class T> using APs = IC<bool, ps_v<T>>;
+template <class T> struct PsC : IC<bool, false> {};
+template <class T> struct PsC<T *> : IC<bool, CmC<T>> {};
+template <class T> using APsBaseC = IC<bool, PsC<T>::value>;
+
+// By-name member alias using a tainted cached concept must not over-charge
+// the class itself or an enclosing variable reading only its clean member.
+template <class T> struct CleanLayoutBox {
+  using own = int;
+  using member_alias = IC<int, Cm<T> ? 1 : 2>;
+  int field;
+};
+template <class T> using ALayout = typename CleanLayoutBox<T>::own;
+";
+
+const VAR_DELEGATE_USES: &str = r"
+using k_vw = AVw<D6>;
+using k_vwc = AVwC<D6C>;
+using k_is = AIs<D6>;
+using k_isc = AIsC<D6C>;
+using k_ps = APs<D6 *>;
+using k_psc = APsBaseC<D6C *>;
+using k_lay = ALayout<D6>;
+";
+
+const VAR_DELEGATE_PRIME_VARS: &str = r"
+static_assert(vw<D6> || !vw<D6>);
+static_assert(vwc<D6C> || !vwc<D6C>);
+static_assert(is_v<D6> || !is_v<D6>);
+static_assert(is_vc<D6C> || !is_vc<D6C>);
+static_assert(ps_v<D6 *> || !ps_v<D6 *>);
+static_assert(PsC<D6C *>::value || !PsC<D6C *>::value);
+";
+
+#[test]
+fn memo_taint_var_template_and_trait_v_delegates() {
+    let dir = scratch("written-refs-memo-taint-var-deleg");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for sz in ["-DSZ=int", "-DSZ=long"] {
+            for (tag, prime_sat, prime_vars) in [
+                ("cold", false, false),
+                ("warm_sat", true, false),
+                ("warm_sat_and_var", true, true),
+            ] {
+                let mut src = String::from(PRELUDE);
+                if prime_sat {
+                    src.push_str(PRIMER_SAT);
+                }
+                src.push_str(VAR_DELEGATE_BODY);
+                if prime_vars {
+                    src.push_str(VAR_DELEGATE_PRIME_VARS);
+                }
+                src.push_str(VAR_DELEGATE_USES);
+                let file = format!(
+                    "var_deleg_{tag}_{}_{}.cpp",
+                    if sz.ends_with("long") { "long" } else { "int" },
+                    if compat.ends_with("22") { "22" } else { "19" },
+                );
+                std::fs::write(dir.join(&file), &src).unwrap();
+                let out = run_kiln(
+                    &dir,
+                    &[
+                        "-std=c++20",
+                        compat,
+                        sz,
+                        "-fsyntax-only",
+                        "-fkiln-written-ref-keys",
+                        "-fkiln-dump-written-refs",
+                        &file,
+                    ],
+                );
+                assert_eq!(out.code, 0, "{file}: {}", out.stderr);
+                for dirty in ["AVw", "AIs", "APs"] {
+                    assert_eq!(
+                        find_alias_verdict(&out.stdout, dirty),
+                        KeyVerdict { unaccounted: 1, cert: false },
+                        "{file} ({compat} {sz} {tag}): {dirty} must read unaccounted=1 cert=0\n{}",
+                        out.stdout
+                    );
+                }
+                for clean in ["AVwC", "AIsC", "ALayout"] {
+                    assert_eq!(
+                        find_alias_verdict(&out.stdout, clean),
+                        KeyVerdict { unaccounted: 0, cert: true },
+                        "{file} ({compat} {sz} {tag}): clean {clean} must stay certified\n{}",
+                        out.stdout
+                    );
+                }
+                assert!(
+                    out.stdout.contains("keys  key=base-clause:Ps@")
+                        && out.stdout.contains("unaccounted=1 cert=0"),
+                    "{file} ({compat} {sz} {tag}): partial-trait Ps<D6 *> base-clause must charge\n{}",
+                    out.stdout
+                );
+                assert!(
+                    out.stdout.lines().any(|l| {
+                        l.starts_with("keys  key=base-clause:PsC@")
+                            && l.contains("unaccounted=0 cert=1")
+                    }),
+                    "{file} ({compat} {sz} {tag}): clean partial-trait PsC<D6C *> base-clause must stay certified\n{}",
+                    out.stdout
+                );
+            }
+        }
+    }
+}
+
+const PROBE_EXTENTS_COMMON: &str = r"
+struct PlainNoex { PlainNoex(const void *) noexcept(sizeof(int) == sizeof(SZ)); };
+template <class T> struct PickInt { using type = int; };
+namespace rep_probe {
+  struct Tag {};
+  struct Small {};
+  struct Big {};
+  Small pick(...);
+}
+template <class T> concept CmNoexNone = noexcept(PlainNoex((T *)nullptr));
+template <class T> concept CmNoexBlk = noexcept(PlainNoex((T *)nullptr));
+template <class T> concept CmNoexBody = noexcept(PlainNoex((T *)nullptr));
+template <class T> concept CmNoexRep = noexcept(PlainNoex((T *)nullptr));
+template <class T> concept CmNoexSup = noexcept(PlainNoex((T *)nullptr));
+template <class T> concept CmNoexC = (sizeof(T) > 0);
+";
+
+const PROBE_EXTENTS_PRIMERS: &str = r"
+// 1. ExtentHolder::None (namespace-scope static_assert).
+static_assert(CmNoexNone<int> || !CmNoexNone<int>);
+static_assert(CmNoexC<int> || !CmNoexC<int>);
+
+// 2. ExtentHolder::Blocked (on-demand default function argument).
+template <class U> constexpr bool prime_darg(bool b = CmNoexBlk<typename PickInt<U>::type>) {
+  return b;
+}
+static_assert(prime_darg<int>() || !prime_darg<int>());
+
+// 3. Body extent (`body = true` hidden by `note_key_constexpr_eval`).
+template <class U> constexpr int prime_body() {
+  static_assert(CmNoexBody<typename PickInt<U>::type> || !CmNoexBody<typename PickInt<U>::type>);
+  return 1;
+}
+static_assert(prime_body<int>() == 1);
+
+// 4. ExtentHolder::Repeat (DefaultArg re-substituted under KeyMode::Skip
+//    after an ADL overload addition makes the repeat evaluate CmNoexRep<Big>
+//    for the first time directly under ExtentHolder::Repeat).
+template <class T, bool B = CmNoexRep<decltype(pick(T{}))>>
+struct RepProbe {};
+using rep_first = RepProbe<rep_probe::Tag>;
+namespace rep_probe { Big pick(Tag); }
+using rep_second = RepProbe<rep_probe::Tag>;
+
+// 5. Suppressed class-template static_assert (`begin_no_value_assert`).
+template <class U> struct SupNoex {
+  using own = int;
+  static_assert(CmNoexSup<typename PickInt<U>::type> || !CmNoexSup<typename PickInt<U>::type>);
+};
+SupNoex<int> force_sup_noex;
+";
+
+const PROBE_EXTENTS_USES: &str = r"
+template <class T> using ANone = IC<int, CmNoexNone<T> ? 1 : 2>;
+template <class T> using ABlk = IC<int, CmNoexBlk<T> ? 1 : 2>;
+template <class T> using ABody = IC<int, CmNoexBody<T> ? 1 : 2>;
+template <class T> using ARep = IC<int, CmNoexRep<T> ? 1 : 2>;
+template <class T> using ASup = IC<int, CmNoexSup<T> ? 1 : 2>;
+template <class T> using AClean = IC<int, CmNoexC<T> ? 1 : 2>;
+using kn = ANone<int>;
+using kb = ABlk<int>;
+using kbd = ABody<int>;
+using kr = ARep<rep_probe::Big>;
+using ks = ASup<int>;
+using kc = AClean<int>;
+";
+
+const PROBE_EXTENTS_SUP_CLEAN: &str = r"
+template <class T> using CleanSupNoexOwn = typename T::own;
+using k_sup_own = CleanSupNoexOwn<SupNoex<int>>;
+";
+
+#[test]
+fn memo_taint_probe_extents_none_blocked_repeat_and_suppressed() {
+    let dir = scratch("written-refs-memo-taint-probes");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for sz in ["-DSZ=int", "-DSZ=long"] {
+            for warm in [false, true] {
+                let mut src = format!("{PRELUDE}{PROBE_EXTENTS_COMMON}");
+                if warm {
+                    src.push_str(PROBE_EXTENTS_PRIMERS);
+                    src.push_str(PROBE_EXTENTS_SUP_CLEAN);
+                }
+                src.push_str(PROBE_EXTENTS_USES);
+                let file = format!(
+                    "probes_{}_{}_{}.cpp",
+                    if warm { "warm" } else { "cold" },
+                    if sz.ends_with("long") { "long" } else { "int" },
+                    if compat.ends_with("22") { "22" } else { "19" },
+                );
+                std::fs::write(dir.join(&file), &src).unwrap();
+                let out = run_kiln(
+                    &dir,
+                    &[
+                        "-std=c++20",
+                        compat,
+                        sz,
+                        "-fsyntax-only",
+                        "-fkiln-written-ref-keys",
+                        "-fkiln-dump-written-refs",
+                        &file,
+                    ],
+                );
+                assert_eq!(out.code, 0, "{file}: {}", out.stderr);
+                for dirty in ["ANone", "ABlk", "ABody", "ARep", "ASup"] {
+                    assert_eq!(
+                        find_alias_verdict(&out.stdout, dirty),
+                        KeyVerdict { unaccounted: 1, cert: false },
+                        "{file} ({compat} {sz} warm={warm}): {dirty} must read unaccounted=1 cert=0\n{}",
+                        out.stdout
+                    );
+                }
+                assert_eq!(
+                    find_alias_verdict(&out.stdout, "AClean"),
+                    KeyVerdict { unaccounted: 0, cert: true },
+                    "{file} ({compat} {sz} warm={warm}): AClean must stay certified"
+                );
+                if warm {
+                    assert_eq!(
+                        find_alias_verdict(&out.stdout, "CleanSupNoexOwn"),
+                        KeyVerdict { unaccounted: 0, cert: true },
+                        "{file} ({compat} {sz}): SupNoex<int> must stay clean"
+                    );
+                }
+            }
+        }
+    }
+}

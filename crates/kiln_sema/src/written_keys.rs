@@ -1599,6 +1599,17 @@ fn bump_inst_event_work() {
     INST_EVENT_WORK.with(|c| c.set(c.get().wrapping_add(1)));
 }
 
+/// An open variable or declaration-part initialization read scope (WP-5058,
+/// WP-5094). `extents_len` records `KeyScopes::extents.len()` at entry so memo
+/// taint replayed inside an inner class/member extent opened later does not
+/// over-charge the enclosing variable.
+#[derive(Debug)]
+struct VarReadScope {
+    charged: std::cell::Cell<bool>,
+    scopes_len: usize,
+    extents_len: usize,
+}
+
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
 #[derive(Debug, Default)]
 pub(crate) struct KeyScopes {
@@ -1725,7 +1736,7 @@ pub(crate) struct KeyScopes {
     /// The open variable initialization read scopes (WP-5058), innermost
     /// last: whether each was charged outright ([`VarInitTraitRead::Charge`]).
     /// A trait scope closing inside one hands its reads on to it.
-    var_read_scopes: Vec<std::cell::Cell<bool>>,
+    var_read_scopes: Vec<VarReadScope>,
     /// The open trait-form initializer re-evaluations (WP-5059), outermost
     /// first. Transient.
     trait_init_frames: Vec<TraitInitFrame>,
@@ -6770,8 +6781,14 @@ impl Sema<'_, '_> {
         self.drain_late_reads();
         let bcr_mark = self.key_scopes.base_choice_reads.borrow().len();
         let holder = self.extent_holder();
+        // `note_key_constexpr_eval` hides `body = true` extents, so a memo
+        // computed directly under a body extent needs a non-body probe extent
+        // as well (WP-5094).
+        let body_extent = holder == ExtentHolder::Extent
+            && self.key_scopes.extents.last().is_some_and(|e| e.body);
         let needs_probe =
             matches!(holder, ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat)
+                || body_extent
                 || self.is_no_value_suppressed(holder);
         let probe = needs_probe && self.begin_extent(entity);
         let frame = MemoCaptureFrame {
@@ -7010,9 +7027,12 @@ impl Sema<'_, '_> {
             let replayed_miss = atom.misses != 0
                 || atom.events.iter().any(|ev| matches!(ev, ScopeEvent::ConstexprLookup(_)));
             if replayed_miss {
-                if set && !self.key_scopes.memo_frames.is_empty() {
-                    let target = self.charge_target_for(ExtentHolder::Key(id));
-                    self.taint_memo_frames(target, None);
+                if set {
+                    self.charge_var_init_reads_for_memo();
+                    if !self.key_scopes.memo_frames.is_empty() {
+                        let target = self.charge_target_for(ExtentHolder::Key(id));
+                        self.taint_memo_frames(target, None);
+                    }
                 }
                 if let Some(edge) = late {
                     self.late_read_edge(edge);
@@ -7027,6 +7047,7 @@ impl Sema<'_, '_> {
             }
         }
         if set {
+            self.charge_var_init_reads_for_memo();
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         } else if let Some(edge) = late {
             self.late_read_edge(edge);
@@ -7576,7 +7597,11 @@ impl Sema<'_, '_> {
         let mark = self.key_scopes.class_reads.borrow().len();
         let depth = self.key_scopes.class_read_depth.get();
         self.key_scopes.class_read_depth.set(depth + 1);
-        self.key_scopes.var_read_scopes.push(std::cell::Cell::new(false));
+        self.key_scopes.var_read_scopes.push(VarReadScope {
+            charged: std::cell::Cell::new(false),
+            scopes_len: self.key_scopes.scopes.len(),
+            extents_len: self.key_scopes.extents.len(),
+        });
         Some(VarInitReads { mark })
     }
 
@@ -7639,7 +7664,7 @@ impl Sema<'_, '_> {
         let Some(r) = r else { return false };
         let depth = self.key_scopes.class_read_depth.get();
         self.key_scopes.class_read_depth.set(depth.saturating_sub(1));
-        let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|c| c.get());
+        let charged = self.key_scopes.var_read_scopes.pop().is_some_and(|s| s.charged.get());
         if charged {
             // The enclosing initialization reads this variable's value.
             self.charge_var_init_reads();
@@ -8178,8 +8203,30 @@ impl Sema<'_, '_> {
     /// outright (WP-5058): its variable enters `extent_miss` when it ends.
     fn charge_var_init_reads(&self) {
         if let Some(innermost) = self.key_scopes.var_read_scopes.last() {
-            innermost.set(true);
+            innermost.charged.set(true);
         }
+    }
+
+    /// Charges the innermost open variable or declaration-part read scope when
+    /// a memoized satisfaction or atomic-constraint compute/hit replays a miss
+    /// directly inside that read scope (not inside an inner class/member extent
+    /// or `static_assert`-suppressed extent opened after the read scope began;
+    /// WP-5094).
+    pub(crate) fn charge_var_init_reads_for_memo(&self) {
+        let Some(innermost) = self.key_scopes.var_read_scopes.last() else { return };
+        let target = self.charge_target();
+        if target.suppressed {
+            return;
+        }
+        let inner = match target.holder {
+            ExtentHolder::Key(id) => (id.0 as usize) >= innermost.scopes_len,
+            ExtentHolder::Extent => target.index >= innermost.extents_len,
+            _ => false,
+        };
+        if inner {
+            return;
+        }
+        innermost.charged.set(true);
     }
 
     /// Ends a [`Self::suspend_class_reads_for_trait`] suspension.
@@ -11228,6 +11275,14 @@ impl Sema<'_, '_> {
                                     && !self.delegate_on_extent(holder, decl, deleg)
                                 {
                                     charge = Some(ExtentChargeEvent::VarInit);
+                                } else if deleg.kind == SubstKind::Satisfaction
+                                    && self.ast.written_refs.subst_delegation_key(deleg).is_none()
+                                {
+                                    let node =
+                                        LateNode::Sat(self.ast.first(deleg.template), deleg.args);
+                                    if self.late_pending(node) {
+                                        self.late_read(node);
+                                    }
                                 }
                             }
                             VarInitAccount::Charge => {
@@ -11790,7 +11845,7 @@ impl Sema<'_, '_> {
                 && let Some((source, concrete)) = source.zip(concrete)
             {
                 if let Some(delegation) = self.initializer_concept_account(source, concrete) {
-                    return VarInitAccount::Delegate(delegation);
+                    return self.concept_delegation_var_init_account(delegation);
                 }
                 if info.from_args.is_none()
                     && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
@@ -11823,12 +11878,27 @@ impl Sema<'_, '_> {
                 )
                 .is_some()
         {
-            return VarInitAccount::Delegate(delegation);
+            return self.concept_delegation_var_init_account(delegation);
         }
         if let Some(delegation) = self.collect_var_init_delegation(var) {
             return VarInitAccount::Delegate(delegation);
         }
         VarInitAccount::Charge
+    }
+
+    /// Accounts for a variable initializer that forwards directly to a
+    /// `Satisfaction` delegation `d` (WP-5094): a tainted satisfaction cache
+    /// entry whose miss is not carried by an uncertified committed key must
+    /// charge directly rather than delegate to a trivial or certified key.
+    fn concept_delegation_var_init_account(&self, d: SubstDelegation) -> VarInitAccount {
+        let key = (self.ast.first(d.template), d.args);
+        if !self.templ.sat_memo_miss.is_empty() && self.templ.sat_memo_miss.contains(&key) {
+            let committed = self.ast.written_refs.subst_delegation_key(d);
+            if committed.is_none() || self.delegation_complete(d, 0) {
+                return VarInitAccount::Charge;
+            }
+        }
+        VarInitAccount::Delegate(d)
     }
 
     fn written_var_initializer(&self, var: DeclId) -> Option<ExprId> {
