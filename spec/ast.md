@@ -3736,6 +3736,19 @@ as separately editable when the class comes from the moved primary.
 A kept class redeclaration, class specialization, or explicit instantiation
 still blocks the class move. Member friend declarations require separate
 evidence.
+In a split session a retained static data member or member function of a
+namespace-scope explicit class specialization can respell the namespace
+components of its out-of-line declarator (`[temp.expl.spec]`,
+`[basic.lookup.qual]`, WP-5273). The written template-id and any nested
+class components stay intact. The original qualifier type must identify
+the concrete specialization, projected lookup must find its same primary
+template, and both the member's template arguments and the specialization's
+definition head must keep their bindings. The specialization and its primary
+must stay in their original namespace. The parenthesized rooted form leaves
+plain pointer or reference operators before the new parentheses.
+An unrooted ambiguity still gives `QualifierUnstable`. An alias or
+dependent class qualifier and an owner instantiated from a partial
+specialization cannot supply this proof.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 
