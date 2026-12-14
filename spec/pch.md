@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 334)
+u32 FORMAT_VERSION                      little-endian (now 335)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -524,12 +524,22 @@ pattern entry in two bits of `WrittenRef::extra_flags` and validates
 the entry's reach and lookup state when restoring the written-reference
 section (spec/ast.md §18.12.8).
 
+Version 332 (WP-5243) carries keys-only written template-id recognition
+records (`template_ids` and `template_id_decls`) in `WrittenRefsSection`
+(spec/ast.md §18.18).
+
 Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
 and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
 `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
 
-Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup` (schema
-hash only; wire format unchanged).
+Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup`
+(schema hash only; not serialized, wire format unchanged).
+
+Version 335 (WP-5165) carries the quiet-window count of written
+references (`suspended_instantiations`), module-image entry ranges,
+parsed template argument-list spans (`arg_lists`), and the
+selection-coverage region parts, and adds `Args::dump_selection_coverage`,
+excluded from the identity (spec/ast.md §18.19).
 
 ### SCHEMA_HASH and SHAPE_HASH
 
