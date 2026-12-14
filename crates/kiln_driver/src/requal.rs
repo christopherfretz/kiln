@@ -6,6 +6,7 @@ use std::fmt;
 
 pub use kiln_ast::decl::LinkageLang;
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
+use kiln_ast::decl_extents::DeclEnd;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::expr::{CastKind, ExprKind};
 use kiln_ast::expr_extent::WrittenExtents;
@@ -1556,9 +1557,14 @@ fn check_namespace_spelling_impl(
         return Err(R::DependentName);
     }
     let site_qualifier = if whole_nns { path.as_slice() } else { qualifier.as_slice() };
+    let forward_class = namespace_forward_class_head(session.ast, id, row);
+    let declared_head = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
+        .then(|| refs.declared(id))
+        .flatten()
+        .or(forward_class.map(|(decl, _)| decl));
     let scopes = check_edit_site_with_boundary(
         session,
-        id,
+        declared_head,
         row,
         &original,
         site_qualifier,
@@ -1566,6 +1572,31 @@ fn check_namespace_spelling_impl(
         rooted,
         check_boundary,
     )?;
+    if let Some((_, entity)) = forward_class {
+        // A standalone declaration's target scope is its own namespace
+        // ([dcl.type.elab]/1, [class.name]). An import can make the old
+        // class visible without making this declaration a redeclaration.
+        // Type lookup includes primary class templates in the ownership check.
+        for view in [session.original_lookup()?, lookup] {
+            for enclosing in scopes.iter() {
+                if !view
+                    .owns_at(
+                        original.start,
+                        enclosing,
+                        None,
+                        entity,
+                        LookupKind::Type,
+                        DeclarativeSpelling::Ordinary,
+                    )
+                    .map_err(lookup_refusal)?
+                {
+                    return Err(R::QualifierUnstable);
+                }
+            }
+        }
+        lookup.check_added_conflicts().map_err(lookup_refusal)?;
+        return Ok(path);
+    }
     if adl_as_written {
         if !scopes.is_only(row.enclosing.unwrap_or(session.ast.tu)) {
             return Err(R::HiddenEntity);
@@ -2341,12 +2372,47 @@ fn check_member_class_placement(
     Ok(owner_ns)
 }
 
+/// Finds an unqualified standalone class forward redeclaration and its
+/// namespace member. The written row can be owned by the template pattern.
+fn namespace_forward_class_head(
+    ast: &Ast,
+    id: WrittenRefId,
+    row: &WrittenRef,
+) -> Option<(DeclId, DeclId)> {
+    if row.role != RefRole::Elaborated || row.qualifier.link() != QualLink::None {
+        return None;
+    }
+    let decl = ast.written_refs.declared(id)?;
+    let head = ast.decls.get(decl);
+    if row.enclosing != Some(decl)
+        || !matches!(head.kind(), DeclKind::CXXRecord | DeclKind::ClassTemplate)
+        || head.loc() != row.range.lo
+        || head.has(DeclFlags::INVALID)
+    {
+        return None;
+    }
+    let lexical = in_place::namespace_parent(ast, decl, true)?;
+    if in_place::namespace_parent(ast, decl, false)? != ast.primary_context(lexical)
+        || !ast.decl_extents.rows_of(decl).any(|extent| {
+            extent.name.lo == row.range.lo
+                && extent.end == DeclEnd::Semi
+                && !extent.body.is_valid()
+                && !extent.qual.is_valid()
+        })
+    {
+        return None;
+    }
+    let canonical = |d| ast.first(ast.described_template(d).unwrap_or(d));
+    let entity = canonical(row.entity?);
+    (entity == canonical(decl)).then_some((decl, entity))
+}
+
 /// Proves that the edit site, preprocessing context and lookup scopes
 /// provide enough evidence for the proposed spelling.
 #[expect(clippy::too_many_arguments, reason = "all inputs belong to this exact spelling check")]
 fn check_edit_site_with_boundary(
     session: &RequalSession<'_, '_>,
-    id: WrittenRefId,
+    declared_head: Option<DeclId>,
     row: &WrittenRef,
     original: &WrittenName,
     qualifier: &[Symbol],
@@ -2360,10 +2426,6 @@ fn check_edit_site_with_boundary(
         (!original.rooted).then(|| first(&original.qualifier)),
         (!rooted).then(|| first(qualifier)),
     ];
-    let refs = &session.ast.written_refs;
-    let declared_head = matches!(row.role, RefRole::SpecTarget | RefRole::Redecl)
-        .then(|| refs.declared(id))
-        .flatten();
     let scopes = scope_set(
         session,
         row,

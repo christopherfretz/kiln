@@ -250,7 +250,7 @@ impl<'a> NamespaceDefinition<'a> {
         let (kind, _) = lookup_kind(ast, id, row, true)?;
         let scopes = check_edit_site_with_boundary(
             session,
-            id,
+            Some(declaration),
             row,
             &self.original,
             &self.path,
@@ -661,14 +661,7 @@ impl OpeningLookup<'_, '_, '_> {
         let rooted = form != MemberDeclaratorForm::Unrooted;
         check_namespace_token(ast, original, true)?;
         let scopes = check_edit_site_with_boundary(
-            session,
-            member.class,
-            row,
-            original,
-            path,
-            path,
-            rooted,
-            !rooted,
+            session, None, row, original, path, path, rooted, !rooted,
         )?;
         let lookup = session.original_lookup()?;
         let kind = LookupKind::Nested;

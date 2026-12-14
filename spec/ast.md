@@ -3909,10 +3909,17 @@ does not determine the directive's lexical scope.
 An unqualified declarative head uses its own written opening, including
 its function for a block-scope declaration. A block-scope declarator-id
 or the leading name or result template-id of a deduction guide cannot
-acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). An opaque enum
-declaration likewise requires a simple identifier ([dcl.enum]). The query uses
+acquire a qualifier (`DeclaratorId`, [temp.deduct.guide]). The query uses
 the written `->` to identify the result template-id. Names in its template
-arguments still use the ordinary lookup checks. A qualified non-template
+arguments still use the ordinary lookup checks. An opaque enum
+declaration likewise requires a simple identifier ([dcl.enum]).
+A namespace-scope standalone forward redeclaration of a class, union, or
+primary class template cannot gain a qualifier ([dcl.type.elab]/1,
+[class.name]). Keeping its unqualified name uses the declaration's
+written namespace as the target scope. The original and edited view
+must both contain an earlier declaration of the same entity directly
+in that scope. An imported name does not certify a redeclaration in a
+different namespace (WP-5241). A qualified non-template
 redeclaration in the entity's own namespace gives `GccPortability`,
 including an `extern` redeclaration and a definition. An unrooted enum
 definition can name its own namespace when each qualifier component names
