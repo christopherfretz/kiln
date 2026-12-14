@@ -810,6 +810,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }
             let r: Result<ConstValueId, EvalFailure> = Ok(v);
             self.record_eval_answer(&r);
+            self.note_body_extent_eval_for(e, ctx.kind);
             return r;
         }
         if let Some(f) = ctx.object.and_then(|v| self.host_failed_init(v)) {
@@ -822,6 +823,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // recurses with instantiation, a frame per level (WP-2410).
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| oven.evaluate(b, e, ctx));
+        self.note_body_extent_eval_for(e, ctx.kind);
         if let Some(p) = probe {
             self.carried_record(&p, e, &r);
         }
@@ -855,10 +857,30 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| {
             oven.evaluate_in(b, e, ctx, Some(at))
         });
+        self.note_body_extent_eval_for(e, ctx.kind);
         if r.is_err() && self.host_call_failed() {
             self.note_host_failure_in_sfinae();
         }
         r
+    }
+
+    /// Accounts a compile-time constant evaluation (`eval_const` /
+    /// `eval_const_at`) that bakes its result into a type, template
+    /// argument, enumerator, array bound, `case` label or immediate
+    /// invocation onto an enclosing `constexpr` function's body extent
+    /// (spec/ast.md §18.14.11, WP-5098). `Init` and `IfConstexpr` stay
+    /// hidden from the body extent because their operands remain in the
+    /// body's statements and are walked by the body closure; `StaticAssert`
+    /// cannot change any value.
+    fn note_body_extent_eval_for(&mut self, e: ExprId, kind: kiln_oven::EvalKind) {
+        if !matches!(
+            kind,
+            kiln_oven::EvalKind::Init
+                | kiln_oven::EvalKind::IfConstexpr
+                | kiln_oven::EvalKind::StaticAssert
+        ) {
+            self.note_body_extent_eval(e);
+        }
     }
 
     /// Clears [`Oven::host_failed`] (with a handler, and the Oven in).

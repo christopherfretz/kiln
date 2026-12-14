@@ -11146,7 +11146,22 @@ impl Sema<'_, '_> {
     /// [`Self::note_key_constexpr_eval_walk`] with the body extents of
     /// `constexpr` functions out of the way ([`Self::with_body_extents_hidden`]).
     pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
-        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
+        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root, false));
+    }
+
+    /// [`Self::note_key_constexpr_eval_walk`] directly on an enclosing
+    /// `constexpr` function's body extent (spec/ast.md §18.14.11, WP-5098),
+    /// for compile-time constant evaluations whose operands are baked into
+    /// types, template arguments, enumerators or array bounds and not
+    /// walked again by [`Self::body_stmt_parts`]. Runs after Oven evaluates
+    /// `root`, so any clean function template specialization `root` called
+    /// already has an instantiated body and is walked concretely.
+    pub(crate) fn note_body_extent_eval(&mut self, root: ExprId) {
+        if self.key_scopes.extents.last().is_some_and(|e| e.body && !e.missed)
+            && self.extent_holder() == ExtentHolder::Extent
+        {
+            self.note_key_constexpr_eval_walk(root, true);
+        }
     }
 
     /// Closed root walk for constant evaluations (H5, spec/ast.md §18.14.11,
@@ -11156,18 +11171,19 @@ impl Sema<'_, '_> {
     /// function reference/call/ctor/dtor, default arg/member init, polymorphic
     /// templated construction/temporary, or unlisted node kind.
     #[allow(clippy::too_many_lines, reason = "closed constant-evaluation root walk over ExprKind")]
-    fn note_key_constexpr_eval_walk(&mut self, root: ExprId) {
+    fn note_key_constexpr_eval_walk(&mut self, root: ExprId, for_body: bool) {
         if !self.records_written_refs()
             || !self.ast.written_refs.subst_keys_on()
             || (self.key_scopes.scopes.is_empty()
                 && self.key_scopes.extents.is_empty()
                 && self.key_scopes.deduced_default_attempts.is_empty())
-            || self
-                .inst
-                .stack
-                .frames
-                .last()
-                .is_some_and(|f| f.key_scope == 0 && is_on_demand_frame_kind(f.kind))
+            || (!for_body
+                && self
+                    .inst
+                    .stack
+                    .frames
+                    .last()
+                    .is_some_and(|f| f.key_scope == 0 && is_on_demand_frame_kind(f.kind)))
         {
             return;
         }
@@ -11222,7 +11238,8 @@ impl Sema<'_, '_> {
                     // WP-5033 M1: a T1 / T2 trait evaluated under this
                     // holder already charged it what it read.
                     let trait_proved = self.ast.exprs.get(e).kind() == ExprKind::TypeTraitExpr
-                        && self.trait_evaluated_under(e, holder);
+                        && (self.trait_evaluated_under(e, holder)
+                            || (for_body && trait_reads_extents(self.ast.exprs.type_trait(e))));
                     if !deferred_to_closing_proof
                         && !trait_proved
                         && !self.unevaluated_operand_is_proven(e, owner_kind)
@@ -11242,6 +11259,8 @@ impl Sema<'_, '_> {
                                 && self.record_read_delegation(holder, d, &mut delegated)
                             {
                                 // Delegated.
+                            } else if for_body && self.has_instantiated_body(decl) {
+                                closure.push(decl);
                             } else {
                                 charge = Some(ExtentChargeEvent::FunctionBody);
                             }
@@ -11287,6 +11306,8 @@ impl Sema<'_, '_> {
                                 && self.record_read_delegation(holder, d, &mut delegated)
                             {
                                 // Delegated.
+                            } else if for_body && self.has_instantiated_body(f) {
+                                closure.push(f);
                             } else {
                                 charge = Some(ExtentChargeEvent::FunctionBody);
                             }
@@ -11304,8 +11325,9 @@ impl Sema<'_, '_> {
                     if self.body_missed(ctor) {
                         charge = Some(ExtentChargeEvent::FunctionBody);
                         hard = true;
-                    } else if self.has_dependent_constexpr_definition(ctor)
-                        || self.is_polymorphic_template_spec_type(ty)
+                    } else if self.is_polymorphic_template_spec_type(ty)
+                        || (self.has_dependent_constexpr_definition(ctor)
+                            && !(for_body && self.has_instantiated_body(ctor)))
                     {
                         charge = Some(ExtentChargeEvent::FunctionBody);
                     } else {
@@ -11328,6 +11350,11 @@ impl Sema<'_, '_> {
                             && self.record_read_delegation(holder, d, &mut delegated)
                         {
                             // Delegated.
+                        } else if !self.is_polymorphic_template_spec_type(ty)
+                            && for_body
+                            && self.has_instantiated_body(dtor)
+                        {
+                            closure.push(dtor);
                         } else {
                             charge = Some(ExtentChargeEvent::FunctionBody);
                         }

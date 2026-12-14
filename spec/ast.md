@@ -16185,7 +16185,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its
   body; a non-local variable read in the run whose selection or `VarInit`
   account is not certified charges too. An unevaluated `noexcept` operand outside a run is not
-  descended into.
+  descended into (the namespace-scope declaration extent or dependent-variable `noexcept` rule
+  still charges `noexcept(f())` by default-deny).
   A class template's default member initializer, default argument or ctor-initializer is resolved
   once at its definition, where neither the part's read scope nor its declaration extent sees an
   exception specification computed earlier, so `template <class T> constexpr int w = Dk<int>().v;`
@@ -16200,9 +16201,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   `constexpr bool (*fp)() = &f;`, or a forward-declared function defined before instantiation,
   WP-5098). The run is bounded by the body
   closure's node budget (past it, or at a body statement form the closure does not list, the variable
-  charges). It fails closed: a `noexcept` over a clean exception specification charges, and so does a
-  polymorphic class template specialization's object; a twin that reads nothing stays complete as its
-  key does (a lambda is charged by both).
+  charges). It fails closed: a `noexcept` over a clean exception specification charges, a
+  polymorphic class template specialization's object charges, and a variable initializer calling a
+  clean non-template `constexpr` function whose body calls a function template specialization with
+  a dependent body and no complete `ConstexprBody` key (`constexpr int uses_tmpl() { return mx(1,
+  2); }`) charges fail-closed even though a direct key call (`IC<int, uses_tmpl() + 0 * sizeof(T)>`)
+  walks the instantiated body concretely and stays complete; twins whose body closure reaches no
+  such dependent template call, `noexcept`, or missed body stay complete as their keys do (a lambda
+  is charged by both).
   So a chain of variables of any kind (`constexpr int n = m;`, a static data member, a reference, an
   aggregate, a variable template or a class template's static data member instantiated here or
   earlier) charges each reader. The walk also charges for a read of an enumerator whose enumeration
@@ -16238,9 +16244,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   initialization read scope see the classes they read, but not a partial selection they do not
   record nor an unproved `noexcept` they evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
   ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
-  complete although the value follows the `noexcept`. This is a known limit (WP-5105), pinned
-  open by `extent-part-gaps.cpp`; the member and namespace-scope declaration extents (WP-5068,
-  WP-5062) hold all of these parts but a templated function's body, so only that one stays open. When the scope misses it marks the part's owner: the
+  complete although the value follows the `noexcept`. The member and namespace-scope declaration
+  extents (WP-5068, WP-5062) and body-extent compile-time evaluation accounting (WP-5098) now
+  close all rows of `extent-part-gaps.cpp` (`P5`, `P25`, `P30` included). When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
@@ -16933,18 +16939,35 @@ Over-reporting is acceptable; under-reporting is a defect.
   call whose dynamic path does not execute the missed branch (e.g., an
   untaken `if` branch) still charges conservatively; sibling member
   functions and non-`constexpr` functions stay unaffected.
-  **Variable initializers and static proofs consult `body_miss`** (WP-5098).
-  Combining with WP-5075's `body_miss` bit (no PCH or module image format
-  change), every remaining path that evaluates or proves a non-template
-  `constexpr` function body now consults `body_miss` and walks its body
-  closure: variable initializers outside a constructor run (variable
-  templates of dependent or non-dependent type, static data members,
+  **Variable initializers, compile-time body evaluations, and static proofs
+  consult `body_miss`** (WP-5098). Combining with WP-5075's `body_miss` bit
+  (no PCH or module image format change), every remaining path that evaluates
+  or proves a non-template `constexpr` function body now consults `body_miss`
+  and walks its body closure: variable initializers outside a constructor run
+  (variable templates of dependent or non-dependent type, static data members,
   function pointers initialized to a `constexpr` function, and
   forward-declared functions defined before instantiation), the root
   walk's constructor and destructor arms, `function_body_is_proved`
   (on-demand body / return-type proofs), and `concrete_init_is_proved`.
-  Clean non-template `constexpr` functions, clean recursive calls, and
-  unevaluated calls stay complete.
+  Compile-time constant evaluations inside a `constexpr` function body whose
+  operands are baked into types, specializations, enumerators or bounds and
+  are not walked again by `body_stmt_parts` (a class template argument
+  `H<read_i()>::k`, a local alias `using A = IC<int, read_i()>;`, a local
+  enumerator `enum E { e = read_i() };`, a local array bound
+  `char a[read_i()]`, a `case` label, or an immediate invocation) are also
+  accounted onto the enclosing body extent after Oven finishes evaluating
+  them, so clean evaluations (including clean instantiated function templates
+  called inside them) keep `body_miss` clear while missed ones mark the
+  function in `body_miss`. Clean non-template `constexpr` functions whose body
+  closure reaches no missed body, no unproved `noexcept`, and (for variable
+  initializers) no dependent function template specialization without a
+  complete `ConstexprBody` key stay complete, as do clean recursive calls and
+  unevaluated `sizeof(f())` calls; a variable initializer calling a clean
+  non-template `constexpr` function that calls a dependent function template
+  without a complete `ConstexprBody` key (`constexpr int uses_tmpl() { return
+  mx(1, 2); }`) charges fail-closed while direct key calls stay complete, and
+  `noexcept(f())` in a namespace-scope declaration or variable template
+  initializer still charges by default-deny.
   **Body bits are late-read on every path** (WP-5131). A body that ends
   clear while it waited on a late charge (it conserved a certified key, a
   failed deduction in a call above all, or read a pending bit) leaves its
