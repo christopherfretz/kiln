@@ -480,10 +480,16 @@ struct NsDecl {
     class_body: bool,
 }
 
-/// A lambda body's watch on the extent that holds its reads
-/// ([`Sema::hold_lambda_body`], WP-5089).
+/// The extent recording a lambda body's reads.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct LambdaBodyHold {
+pub(crate) enum LambdaBodyHold {
+    Watch(LambdaBodyWatch),
+    Body(MemberExtent),
+}
+
+/// The watch on an existing extent ([`Sema::hold_lambda_body`], WP-5089).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct LambdaBodyWatch {
     /// The extent's depth and serial: released only while it is the
     /// innermost open extent.
     depth: u32,
@@ -501,7 +507,7 @@ impl LambdaBodyHold {
     /// Whether the body is held out of a namespace-scope declaration's
     /// extent ([`Sema::release_ns_lambda_body`]).
     pub(crate) const fn is_ns(self) -> bool {
-        self.ns
+        matches!(self, Self::Watch(watch) if watch.ns)
     }
 }
 
@@ -9421,7 +9427,12 @@ impl Sema<'_, '_> {
     /// placeholder member's body, an enclosing body). Paired with
     /// [`Self::act_on_finish_body_extent`].
     pub fn act_on_start_body_extent(&mut self, f: DeclId) {
-        let me = (self.extent_events_possible()
+        let extent = self.begin_constexpr_body_extent(f);
+        self.key_scopes.body_extents.push(extent);
+    }
+
+    fn begin_constexpr_body_extent(&mut self, f: DeclId) -> Option<MemberExtent> {
+        (self.extent_events_possible()
             && self
                 .ast
                 .decls
@@ -9435,8 +9446,7 @@ impl Sema<'_, '_> {
                 ext.body = true;
             }
             me
-        });
-        self.key_scopes.body_extents.push(me);
+        })
     }
 
     /// Runs `walk`, the default-deny account of a constant evaluation's root
@@ -9468,10 +9478,18 @@ impl Sema<'_, '_> {
     /// Ends the extent [`Self::act_on_start_body_extent`] opened: a miss
     /// puts `f` in `TemplState::body_miss`.
     pub fn act_on_finish_body_extent(&mut self, f: DeclId) {
-        if let Some(Some(me)) = self.key_scopes.body_extents.pop() {
-            if self.end_member_extent_as(me, None) {
+        if let Some(Some(extent)) = self.key_scopes.body_extents.pop() {
+            self.end_constexpr_body_extent(extent, Some(f));
+        }
+    }
+
+    fn end_constexpr_body_extent(&mut self, extent: MemberExtent, f: Option<DeclId>) {
+        let missed = self.end_member_extent_as(extent, None);
+        let late = self.key_scopes.last_late.take();
+        if let Some(f) = f {
+            if missed {
                 let _ = self.templ.body_miss.insert(self.ast.first(f));
-            } else if let Some(v) = self.key_scopes.last_late.take() {
+            } else if let Some(v) = late {
                 self.late_publish_vertex(LateNode::Body(self.ast.first(f)), v);
             }
         }
@@ -11311,6 +11329,40 @@ impl Sema<'_, '_> {
             }
         }
         false
+    }
+
+    /// Whether this evaluation can read a lambda body through a function
+    /// pointer. A generic lambda body may first instantiate during the
+    /// evaluation, so existing body bits alone cannot decide this.
+    pub(crate) fn observe_indirect_lambda_calls(&self) -> bool {
+        if !self.reach_part_active() || self.ast.exprs.lambdas.is_empty() {
+            return false;
+        }
+        let holder = self.extent_holder();
+        !matches!(holder, ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None)
+            && !self.is_no_value_suppressed(holder)
+    }
+
+    /// Accounts for an executed pointer call to a static lambda call
+    /// operator or to the invoker that forwards to it.
+    pub(crate) fn note_indirect_lambda_call(&mut self, f: DeclId) {
+        let op = match self.ast.closure_thunk(f) {
+            Some(kiln_ast::lambda::ClosureThunk::Invoker { call_op }) => call_op,
+            _ => f,
+        };
+        if self.is_lambda_call_op(op) {
+            self.with_body_extents_hidden(|this| {
+                let holder = this.extent_holder();
+                if !matches!(
+                    holder,
+                    ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None
+                ) && !this.is_no_value_suppressed(holder)
+                    && let Some(ev) = this.body_closure(vec![op], Vec::new(), holder)
+                {
+                    this.note_extent_miss(None, ev);
+                }
+            });
+        }
     }
 
     /// Pushes the virtual member functions of the class of type `ty` (an
@@ -19992,29 +20044,34 @@ impl Sema<'_, '_> {
     /// body is not the closure's declaration: it is held out of the
     /// innermost namespace-scope declaration's extent, as a function body
     /// is (`ns`). Under a deduced return type the extent is the closure's
-    /// own declaration extent. `None` when no extent holds the body's
-    /// reads.
-    pub(crate) fn hold_lambda_body(&mut self) -> Option<LambdaBodyHold> {
+    /// own declaration extent. A body parsed without a holder opens
+    /// its own constexpr body extent, as in an ordinary block.
+    pub(crate) fn hold_lambda_body(&mut self, f: DeclId) -> Option<LambdaBodyHold> {
         let ns = self.ns_decl_innermost().is_some();
-        if !ns && self.extent_holder() != ExtentHolder::Extent {
-            return None;
+        let holder = self.extent_holder();
+        if !ns && holder != ExtentHolder::Extent {
+            return if holder == ExtentHolder::None {
+                self.begin_constexpr_body_extent(f).map(LambdaBodyHold::Body)
+            } else {
+                None
+            };
         }
         let depth = self.key_scopes.extents.len() as u32;
         let e = self.key_scopes.extents.last_mut()?;
-        Some(LambdaBodyHold {
+        Some(LambdaBodyHold::Watch(LambdaBodyWatch {
             depth,
             serial: e.serial,
             before: e.missed,
             charged: std::mem::replace(&mut e.charged, false),
             ns,
-        })
+        }))
     }
 
     /// Ends the watch `hold` ([`Self::hold_lambda_body`]) while its extent
     /// is still the innermost open one: whether the body itself missed.
     /// The extent's `charged` bit keeps the body's charge for an enclosing
     /// lambda's watch.
-    fn take_lambda_body_charge(&mut self, hold: LambdaBodyHold) -> bool {
+    fn take_lambda_body_charge(&mut self, hold: LambdaBodyWatch) -> bool {
         if self.key_scopes.extents.len() != hold.depth as usize {
             return false;
         }
@@ -20045,22 +20102,24 @@ impl Sema<'_, '_> {
         call_op: Option<DeclId>,
         formed: bool,
     ) {
-        if self.take_lambda_body_charge(hold)
-            && formed
-            && let Some(c) = call_op
-        {
-            let _ = self.templ.body_miss.insert(self.ast.first(c));
+        let call_op = call_op.filter(|_| formed);
+        match hold {
+            LambdaBodyHold::Body(extent) => self.end_constexpr_body_extent(extent, call_op),
+            LambdaBodyHold::Watch(watch) => {
+                if self.take_lambda_body_charge(watch)
+                    && let Some(c) = call_op
+                {
+                    let _ = self.templ.body_miss.insert(self.ast.first(c));
+                }
+            }
         }
     }
 
     /// The end of the lambda-expression `lambda` (`None` when its body
     /// failed) whose body under a written return type
     /// [`Self::hold_lambda_body`] held out of the innermost namespace-scope
-    /// declaration's extent. A miss of the body itself goes to the
-    /// closure's call operator, static invoker and conversion function
-    /// ([`Self::insert_held_body_callers`]), so a use naming one (a call,
-    /// wherever the closure came from) charges, and to `body_miss` as in
-    /// [`Self::release_lambda_body`], whatever the declaration read before
+    /// declaration's extent. A miss of the body itself goes to
+    /// `body_miss` as in [`Self::release_lambda_body`], whatever the declaration read before
     /// the body and wherever the lambda-expression is written in it. The
     /// declaration reads the miss too, unless the lambda-expression is in
     /// a declarator's initializer: then the declarator whose whole
@@ -20072,11 +20131,11 @@ impl Sema<'_, '_> {
     pub(crate) fn release_ns_lambda_body(
         &mut self,
         hold: LambdaBodyHold,
-        closure: DeclId,
         call_op: Option<DeclId>,
         lambda: Option<ExprId>,
     ) {
         let Some(i) = self.ns_decl_innermost() else { return };
+        let LambdaBodyHold::Watch(hold) = hold else { return };
         if !self.take_lambda_body_charge(hold) {
             return;
         }
@@ -20089,36 +20148,8 @@ impl Sema<'_, '_> {
             }
             self.key_scopes.ns_decls[i].lambda_bodies.push(lambda);
         }
-        self.insert_held_body_callers(closure, call_op);
         if let Some(c) = call_op {
             let _ = self.templ.body_miss.insert(self.ast.first(c));
-        }
-    }
-
-    /// A held lambda body (under a written return type) missed: puts the
-    /// members that call it, the call operator, the static invoker and the
-    /// conversion to a function pointer (and their templates, for a generic
-    /// lambda), in `extent_miss`. A use naming one (a call, an overload
-    /// candidate, the conversion) charges; the closure type alone does not
-    /// (spec/ast.md §18.14.11).
-    fn insert_held_body_callers(&mut self, closure: DeclId, call_op: Option<DeclId>) {
-        let invoke = self.ast.symbols().intern("__invoke");
-        let targets: Vec<DeclId> = self
-            .ast
-            .decls
-            .members_after(closure, None)
-            .filter(|&m| {
-                let name = self.ast.decls.get(m).name();
-                Some(m) == call_op
-                    || call_op.is_some_and(|c| self.ast.described_template(c) == Some(m))
-                    || name.kind() == kiln_ast::names::DeclNameKind::Conversion
-                    || name.as_operator() == Some(kiln_ast::names::OverloadedOperator::Call)
-                    || name.as_ident() == Some(invoke)
-            })
-            .chain(call_op)
-            .collect();
-        for t in targets {
-            let _ = self.insert_extent_miss(self.ast.first(t));
         }
     }
 

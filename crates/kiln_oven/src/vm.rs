@@ -1816,6 +1816,12 @@ impl Oven {
                     let base = arg!(1);
                     match self.enter(b, callee, pc, pc + 3, fb, base, spl) {
                         Ok(Some((npc, nfb))) => {
+                            if op == Op::CallInd
+                                && self.observe_indirect_calls
+                                && let Some(f) = self.funcs[callee as usize].decl
+                            {
+                                b.observe_indirect_call(f);
+                            }
                             if op == Op::Call && self.funcs[callee as usize].inline {
                                 self.inline_call(pc, callee, base);
                             }
@@ -3095,7 +3101,8 @@ impl Oven {
             return Err(Fault::Depth);
         }
         let nb = fb + base;
-        let memo = f.memo && self.memo.enabled();
+        // A memoized result can hide indirect calls made by this frame.
+        let memo = f.memo && !self.observe_indirect_calls && self.memo.enabled();
         let (entry, nregs, light, structor) =
             (f.entry as usize, f.nregs as usize, f.light, f.structor);
         if memo {

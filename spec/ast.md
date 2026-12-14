@@ -16721,20 +16721,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   body part of the namespace-scope declaration of a variable whose whole initializer is the
   lambda-expression (the variable's type is the closure's, its value the closure object); a miss of
   the body alone charges every other declarator, since a constant evaluation in the declaration may
-  call it (an immediately invoked lambda). The body's miss goes to the closure's call operator,
-  static invoker and conversion function instead, so a use naming one of them (a call, wherever the
-  closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
-  type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
-  its closure charges too (a generic lambda's body only as far as the coverage rule below holds
-  it). The bits are carried by `extent_miss`, so the accounts do not depend on
-  order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
+  call it (an immediately invoked lambda). The miss goes to the call operator's body bit. A
+  constant evaluation that reaches the call operator reads the bit, including a call through a
+  closure object, a copy, a prvalue of its type, or a function pointer. A read of the closure
+  type, call type or invocability that uses only a written signature leaves the body bit unread.
+  Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
   with a deduced return type charges as a whole (a generic lambda's only as far as the coverage rule
-  below holds its body); a closure whose body under a written return type
-  missed charges every use naming its call operator, static invoker or conversion function, even an
-  unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
-  invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
+  below holds its body); and a `constexpr` or `const` variable whose
   initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
   address (`&v`), which do not depend on the initializer.
   Coverage is a rule, not a list. A namespace-scope declaration's extent holds every non-dependent
@@ -16761,23 +16756,24 @@ Over-reporting is acceptable; under-reporting is a defect.
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
   another open extent that is the holder (a class's, an enclosing closure's); under a deduced return
-  type the closure's own declaration extent. A charge that extent takes in that span is the body's own
+  type the closure's own declaration extent. With no open holder, a constexpr lambda's body
+  opens its own body extent, including in an ordinary block. A charge in that span is the body's own
   miss, whatever the extent had taken before. It puts the call operator's first declaration in
   `body_miss`: for a generic lambda (an `auto` parameter, a C++23 explicit object parameter) the
   pattern of the call operator template, which every specialization reads through its pattern, so a
   constant evaluation that calls the operator or any of its specializations charges, whether or not
   the call names it (an overloaded `operator()` on a closure object whose type came from a default
-  template argument names nothing a naming probe sees). Under a namespace-scope declaration the call
-  operator (and its template), static invoker and conversion function also go to `extent_miss`,
-  wherever the lambda-expression is written in the declaration (an initializer, a template-head
-  default argument, an alias-declaration's type), so a use naming one charges. The bits are carried
-  by `body_miss` and `extent_miss` (PCH snapshots and module images): no format change. Not covered:
+  template argument names nothing a naming probe sees). During a constant evaluation, an executed
+  indirect call to the closure's invoker or static call operator reads the call operator's body
+  bit after the callee is prepared. An evaluator watching indirect calls evaluates the call path
+  in full, since a cached value carries no record of that path. PCH snapshots and module images
+  carry `body_miss`. Not covered:
   a body read that raises no charge where it is written (an unproved form over a part an earlier read
   already formed, such as `noexcept` over an exception specification already instantiated) sets no
   bit; only an evaluation's body closure re-checks it (in a concept definition, the definition's own
   walk does, below). The bit is read where `body_miss` is read for any function (a
-  constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
-  the call reads the callers' `extent_miss` bits only.
+  constant evaluation's body closure, a written body's pattern check). A use of the signature
+  alone can still read a declaration extent, including the deduction of a return type.
   **Concept bits** (WP-5125). A concept definition is the holder of its constraint-expression's
   non-dependent reads, which are made under the concept's namespace-scope declaration extent. At the
   end of the constraint-expression a walk reaches every operand of it through a closed visitor (one

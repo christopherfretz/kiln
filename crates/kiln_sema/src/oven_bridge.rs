@@ -374,6 +374,10 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.instantiate_for_oven(f, oven)
     }
 
+    fn observe_indirect_call(&mut self, f: DeclId) {
+        self.sema.note_indirect_lambda_call(f);
+    }
+
     fn is_nothrow(&mut self, f: DeclId, oven: &mut Oven) -> bool {
         if let Some(n) = self.sema.known_nothrow(f) {
             // Resolved in an earlier run: that run's diagnostics and cost
@@ -672,9 +676,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // As is the language mode, for codegen's folds (WP-407).
         let year = Bridge { sema: self, run: None }.cxx_year();
         oven.set_cxx_year(year);
+        let observation = oven.set_indirect_call_observation(self.observe_indirect_lambda_calls());
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
         let r = self.with_sub_engine_frame(|s| f(&mut oven, &mut Bridge { sema: s, run: None }));
         self.inst.eval_loc = saved;
+        let _ = oven.set_indirect_call_observation(observation);
         self.oven = Some(oven);
         self.record_eval_answer(&r);
         r
@@ -796,7 +802,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_key_constexpr_eval(e);
-        if let Some(v) = self.carried_lookup(e, &ctx) {
+        // A carried value does not describe its indirect calls.
+        if !self.observe_indirect_lambda_calls()
+            && let Some(v) = self.carried_lookup(e, &ctx)
+        {
             if self.clang_compat < 22 && self.ast.has_eval_rejected() {
                 let mut bits = self.ast.expr_eval_rejected(e);
                 if let Some(obj) = ctx.object {

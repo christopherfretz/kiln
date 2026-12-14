@@ -40730,14 +40730,13 @@ using u6 = Ctor<T6, Src2>;
 /// closure, through a using-declaration, in a base-specifier or an
 /// elaborated-type-specifier); and the conservative charges `Ret<UD>` and
 /// `AD<int>` (a `constexpr` variable whose initializer missed, read only for
-/// its type or address) and `Inv<..>` (the invocability of a closure whose
-/// body missed), charged while their values do not flip. Last, a constexpr
+/// its type or address), charged while their values do not flip. Last, a constexpr
 /// function's body read by a constant evaluation (`CF<int>`) and a generic
 /// lambda's body whose call operator is specialized after its declaration
 /// ended (`G1<int>`, `G1V<int>`, `G3V<int>`; `P1<int>`, one returned from an
 /// inline function), charged through the body closure (WP-4641) in every
 /// order (WP-5089).
-const WP5062_NS_CHARGED: [&str; 53] = [
+const WP5062_NS_CHARGED: [&str; 52] = [
     "alias:AdlG<Tg>",
     "alias:AdlN<Tn>",
     "alias:FT<int>",
@@ -40774,7 +40773,6 @@ const WP5062_NS_CHARGED: [&str; 53] = [
     "alias:CLF<int>",
     "alias:CLG<int>",
     "alias:CLQ<int>",
-    "alias:Inv<(lambda)>",
     "alias:P5<int>",
     "alias:PS<int>",
     "alias:PV<int>",
@@ -40798,11 +40796,12 @@ const WP5062_NS_CHARGED: [&str; 53] = [
 /// reads, the bindings' clean twins, and a variable holding a closure whose
 /// body under a written return type missed (`Ret<UL>`, `Ret<ULV>`,
 /// `Ret<UK>`, the closure type), calls of a body that did not miss
-/// (`CLZC<int>`, `CLPC<int>`), an alias over a clean type named as a
-/// qualifier (`Ret<UN4>`).
-const WP5062_NS_COMPLETE: [&str; 20] = [
+/// (`CLZC<int>`, `CLPC<int>`), a closure's invocability via its written
+/// signature (`Inv<..>`), and a clean type named as a qualifier (`Ret<UN4>`).
+const WP5062_NS_COMPLETE: [&str; 21] = [
     "alias:CLZC<int>",
     "alias:CLPC<int>",
+    "alias:Inv<(lambda)>",
     "alias:Ret<ULV>",
     "alias:Ret<UK>",
     "alias:Ret<USC>",
@@ -40822,12 +40821,11 @@ const WP5062_NS_COMPLETE: [&str; 20] = [
     "alias:Ret<UI>",
     "alias:Ret<UN4>",
 ];
-/// The lambdas' keys, by enclosing variable or function: written and
-/// deduced return types charge, their clean twins do not, and a body under a
-/// written return type that missed charges the call (conservatively: the
-/// call's type does not read it); a lambda in a function body is the same.
+/// Call type keys by enclosing variable or function. A missed part read by
+/// the written or deduced return type charges, including in a function body.
+/// A miss confined to a body under a written return type leaves the key clear.
 const WP5062_NS_LAMBDAS: [(&str, &str); 6] =
-    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "1"), ("blk()", "1"), ("blkc()", "0")];
+    [("lam", "1"), ("lamc", "0"), ("lamd", "1"), ("lamw", "0"), ("blk()", "1"), ("blkc()", "0")];
 
 /// The account of the `Call` key over the closure of the lambda in
 /// namespace-scope variable or function `var`, read from the dump (the
@@ -40905,7 +40903,7 @@ static_assert(k19::value == {yes} && k20::value == {yes} && k24::value == {yes})
 static_assert(k25::value == {yes} && k26::value == {yes} && __is_same(k27, Meta) == {yes});
 static_assert(__is_same(c1, Meta) && __is_same(c3, Meta) && __is_same(c6, Meta));
 static_assert(__is_same(c7, Meta) && __is_same(c8, Meta) && __is_same(c9, Meta));
-static_assert(__is_same(c12, Meta) && __is_same(o13, Meta) && __is_same(c14, Meta));
+static_assert(__is_same(c12, Meta) && __is_same(c13, Meta) && __is_same(c14, Meta));
 static_assert(__is_same(c15, Meta &) && c16::value && __is_same(c21, Meta));
 static_assert(__is_same(c22, int) && __is_same(c23, int) && __is_same(c27, Meta));
 static_assert(__is_same(k28, Meta) == {yes} && __is_same(k29, Meta &) == {yes});
@@ -40915,7 +40913,7 @@ static_assert(__is_same(o2, const bool *) && __is_same(c32, decltype(lamw)));
 static_assert(k33::value == {yes} && __is_same(k34, IC<bool, {yes}>));
 static_assert(k35::value == {yes} && k36::value == {yes} && k37::value == {yes});
 static_assert(k38::value == {yes} && k39::value == {yes} && k40::value == {yes});
-static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(o44, bool));
+static_assert(k41::value == {yes} && c37::value && c38::value && __is_same(c44, bool));
 static_assert(__is_same(c42, decltype(lamv)) && __is_same(c43, decltype(lamk)));
 static_assert(k45::value == {yes} && k46::value == {yes} && k47::value == {yes});
 static_assert(k48::value == {yes} && k49::value == {yes} && k50::value == {yes});
@@ -40947,6 +40945,98 @@ static_assert(k64::value == {yes});
                     wp5062_lambda_account(&dump, var).as_deref(),
                     Some(account),
                     "{var} sizeof({size}) compat {compat}"
+                );
+            }
+        }
+    }
+}
+
+/// A body read at an executed indirect call must charge even when no
+/// expression on the call path names the closure type. A local lambda
+/// also needs a body bit when its definition has no enclosing holder.
+#[test]
+fn wp5084_lambda_body_reads() {
+    let src = r#"
+template<bool Value> struct Bit { static constexpr bool value = Value; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(ValueType)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+
+inline auto ns = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+inline auto generic = [](auto x) -> bool {
+    using A = typename Reads<decltype(x)>::type;
+    return __is_same(A, int);
+};
+using Pointer = bool (*)();
+constexpr Pointer ptr = +decltype(ns){};
+constexpr bool (*generic_ptr)(long) = decltype(generic){};
+constexpr bool call(Pointer p) { return p(); }
+struct Ctor { bool value; constexpr Ctor(Pointer p) : value(p()) {} };
+
+template<class T> using Immediate = Bit<(+decltype(ns){})() && sizeof(T)>;
+template<class T> using Stored = Bit<ptr() && sizeof(T)>;
+template<class T> using Generic = Bit<generic_ptr(static_cast<long>(sizeof(T)))>;
+template<class T> using Passed = Bit<call(ptr) && sizeof(T)>;
+template<class T> using Constructed = Bit<Ctor(ptr).value && sizeof(T)>;
+template<class T> using Address = Bit<((+decltype(ns){}) != nullptr) && sizeof(T)>;
+template<class T> using Skipped = Bit<(sizeof(T) == 0) && ptr()>;
+using A = Immediate<int>;
+using B = Stored<int>;
+using G = Generic<int>;
+using C = Passed<int>;
+using E = Constructed<int>;
+using N = Address<int>;
+using S = Skipped<int>;
+static_assert(A::value == noexcept(Test<long>()) && B::value == A::value && G::value == A::value);
+static_assert(C::value == A::value && E::value == A::value && N::value && !S::value);
+
+template<class F> using LocalType = decltype(F{}());
+template<class F> using LocalValue = Bit<F{}()>;
+template<class F> using LocalGenericType = decltype(F{}(0));
+template<class F> using LocalGenericValue = Bit<F{}(0)>;
+void ordinary_block() {
+    auto lambda = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+    auto generic = [](auto) -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+    using Type = LocalType<decltype(lambda)>;
+    using GenericType = LocalGenericType<decltype(generic)>;
+    static_assert(decltype(generic){}(0) == noexcept(Test<long>()));
+    using Value = LocalValue<decltype(lambda)>;
+    using GenericValue = LocalGenericValue<decltype(generic)>;
+    static_assert(__is_same(Type, bool) && __is_same(GenericType, bool));
+    static_assert(Value::value == noexcept(Test<long>()) && GenericValue::value == Value::value);
+}
+"#;
+    for compat in [19, 22] {
+        for ty in ["int", "long"] {
+            let twin = src.replace("ValueType", ty);
+            let (accounts, dump) = key_accounts("lambda_body_reads.cpp", &twin, compat);
+            for key in [
+                "Immediate<int>",
+                "Stored<int>",
+                "Generic<int>",
+                "Passed<int>",
+                "Constructed<int>",
+                "LocalValue<(lambda)>",
+                "LocalGenericValue<(lambda)>",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in [
+                "Address<int>",
+                "Skipped<int>",
+                "LocalType<(lambda)>",
+                "LocalGenericType<(lambda)>",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}")),
+                    Some(&Some(0)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
                 );
             }
         }

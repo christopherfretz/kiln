@@ -14858,14 +14858,17 @@ template <class T> using CLZ = IC<bool, lamz() && sizeof(T)>;
 template <class T> using CLZC = IC<bool, lamzc() && sizeof(T)>;
 template <class T> using CLP = IC<bool, decltype(lamv){}() && sizeof(T)>;
 template <class T> using CLPC = IC<bool, decltype(lamvc){}() && sizeof(T)>;
+template <class T> using CLF = IC<bool, (+decltype(lamv){})() && sizeof(T)>;
 struct ULV { decltype(lamv) f() const; };
 using k10 = CLZ<int>;
 using c10 = CLZC<int>;
 using k11 = CLP<int>;
 using c11 = CLPC<int>;
 using c12 = Ret<ULV>;
+using c13 = Call<decltype(lamv)>;
+using k13 = CLF<int>;
 static_assert(!k10::value && c10::value && !k11::value && c11::value);
-static_assert(__is_same(c12, decltype(lamv)));
+static_assert(__is_same(c12, decltype(lamv)) && __is_same(c13, bool) && !k13::value);
 static_assert(__is_same(k1, Meta) && __is_same(c1, Meta) && __is_same(k2, Meta));
 static_assert(__is_same(c2, Meta) && __is_same(k3, Meta) && __is_same(c3, Meta));
 static_assert(__is_same(k4, Meta) && __is_same(c4, Meta) && __is_same(k5, Meta));
@@ -14899,7 +14902,7 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
     };
     for k in [
         "AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>", "DB<int>",
-        "CLZ<int>", "CLP<int>",
+        "CLZ<int>", "CLP<int>", "CLF<int>",
     ] {
         assert_eq!(charged(k).as_deref(), Some("1"), "{k}: {one:?}");
     }
@@ -14923,6 +14926,7 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
     };
     assert_eq!(lambda("lam").as_deref(), Some("1"), "{one:?}");
     assert_eq!(lambda("lamc").as_deref(), Some("0"), "{one:?}");
+    assert_eq!(lambda("lamv").as_deref(), Some("0"), "{one:?}");
     let included = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
     assert_eq!(included, one, "-include");
     let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
