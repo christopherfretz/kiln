@@ -406,7 +406,7 @@ fn check_p2468_ne_stability(
 
 /// Canonical lookup key for a function or function template (normalizing
 /// through `UsingShadow` and template specializations to the primary template).
-fn canonical_fn_key(ast: &Ast, raw: DeclId) -> DeclId {
+pub(super) fn canonical_fn_key(ast: &Ast, raw: DeclId) -> DeclId {
     let d = ast.first(ast.strip_shadow(raw));
     if let Some((_, spec)) = ast.spec_info(d) {
         return ast.first(spec.template);
@@ -426,7 +426,7 @@ fn lookup_fn_keys(
     }
 }
 
-fn entries_fn_keys(ast: &Ast, entries: &[NsLookupEntry]) -> Vec<DeclId> {
+pub(super) fn entries_fn_keys(ast: &Ast, entries: &[NsLookupEntry]) -> Vec<DeclId> {
     let mut keys: Vec<_> = entries
         .iter()
         .filter_map(|e| {
@@ -439,7 +439,7 @@ fn entries_fn_keys(ast: &Ast, entries: &[NsLookupEntry]) -> Vec<DeclId> {
     keys
 }
 
-fn top_namespace_member(ast: &Ast, mut d: DeclId) -> DeclId {
+pub(super) fn top_namespace_member(ast: &Ast, mut d: DeclId) -> DeclId {
     for _ in 0..CHAIN_BOUND {
         let Some(parent) = ast.decls.get(d).ctx() else { break };
         if matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit) {
@@ -461,7 +461,7 @@ fn top_namespace_member(ast: &Ast, mut d: DeclId) -> DeclId {
     ast.first(d)
 }
 
-fn outermost_record_decl(ast: &Ast, mut d: DeclId) -> DeclId {
+pub(super) fn outermost_record_decl(ast: &Ast, mut d: DeclId) -> DeclId {
     for _ in 0..CHAIN_BOUND {
         let Some(parent) = ast.decls.get(d).ctx().filter(|&c| ast.decls.record(c).is_some()) else {
             break;
@@ -473,7 +473,7 @@ fn outermost_record_decl(ast: &Ast, mut d: DeclId) -> DeclId {
 
 /// Returns the unique projected namespace of non-member function `fn_decl`,
 /// handling both ordinary namespace-scope functions and pure hidden friends.
-fn projected_namespace_of_fn(
+pub(super) fn projected_namespace_of_fn(
     ast: &Ast,
     lookup: &NamespaceLookupAt<'_, '_>,
     fn_decl: DeclId,

@@ -41,6 +41,7 @@ use crate::placement::{
 
 mod adl_call;
 mod default_args;
+mod dependent_site;
 mod in_place;
 mod landing;
 mod member;
@@ -52,6 +53,10 @@ mod signature;
 mod split;
 mod split_reopen;
 mod template_id;
+pub use dependent_site::{
+    AdlScope, DependentLost, DependentRow, DependentSiteRefusal, LostAdl, LostDefinition,
+    NoEvidenceReason, dependent_site_admissible,
+};
 pub use in_place::{
     InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
@@ -115,6 +120,7 @@ pub struct RequalSession<'a, 'c> {
     direct_call_callee_locs: OnceCell<Box<[Loc]>>,
     retained_use_memo: RefCell<RetainedUseCache>,
     landing: landing::LandingState,
+    dependent_site: OnceCell<Box<dependent_site::DependentSiteState>>,
     #[cfg(test)]
     retained_use_scans: Cell<usize>,
 }
@@ -162,6 +168,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             direct_call_callee_locs: OnceCell::new(),
             retained_use_memo: RefCell::new(HashMap::new()),
             landing: landing::LandingState::default(),
+            dependent_site: OnceCell::new(),
             #[cfg(test)]
             retained_use_scans: Cell::new(0),
         }

@@ -4246,6 +4246,110 @@ incomplete route, an associated namespace recorded without bringers, or
 a lookup in several scopes keeps `HiddenEntity`. A function declared
 only as a friend has no projected namespace owner.
 
+**As-written certification for dependent unqualified calls and operators
+(WP-5250).** While the existing exact-site spelling queries continue to refuse
+dependent sites with `RequalReason::DependentName`,
+`kiln_driver::dependent_site_admissible(session, site, observer)` answers
+whether a dependent unqualified call `f(t)`, dependent template-id call
+`f<T>(t)`, or dependent operator expression `a + b` can remain as written under
+`session` in `observer`'s C++ standard (`TemplateIdObserver`). It returns
+`Ok(DependentLost)` when certified or a closed `DependentSiteRefusal` otherwise:
+
+- **Sites.** Two kinds of `REF_DEPENDENT` written-reference entries (without
+  `REF_MEMBER`, `REF_INEXACT`, or `REF_WOULD_BE_DEPENDENT`) are eligible:
+  1. `RefRole::Expr` with `REF_DEPENDENT_CALL` set, `QualLink::None`, and a
+     recorded definition found set (`found_at_definition`) without
+     `FOUND_DEPENDENT_BASE` or `FOUND_UNRESOLVED_USING` whose declarations are
+     empty or exclusively namespace-scope functions and function templates
+     (directly or through `UsingShadow`);
+  2. `RefRole::Operator` with `QualLink::None`, a recorded `OperSearch` with
+     `SEARCH_PER_INSTANTIATION`, and (when present) a definition found set
+     meeting the same namespace-scope function condition.
+  All other entries refuse `NoEvidence(NotASite)`.
+- **Selection group and evidence gates.** The query certifies the site's whole
+  selection group (`WrittenRefs::selection_group`, WP-5165), walking members in
+  source order so every member of a group yields the identical result and
+  refusal payload. Before running any lookup, it gates on: C++20 modules off
+  (`ModulesActive`), written-reference keys enabled (`Coverage(KeysOff)`),
+  closed group and `SelectionCoverage::Complete` on every member
+  (`Coverage(CoverageGap)`), editable file-spelled source locations on every
+  member (`MacroSite`), `requires`-expression placement (a member inside a
+  `RequiresExprBody` is answered only when its part is `RegionPart::Constraint`
+  or its holder is a `Concept`, else `UnrecordedRequirement`), and
+  `RouteState::Complete` on every non-built-in, non-`SUBST_DEPENDENT`
+  `SpecRef`/`SubstRef` row of the group (`RoutesIncomplete`).
+- **Definition-set clauses.** For every member in source order and every
+  unqualified searched name in search order (the call name, or each
+  `SEARCH_UNQUALIFIED` operator/rewrite name):
+  - Replaying the original view's lookup (`lookup_with_block_directives` for
+    calls, `lookup_operator_unqualified_with_block_directives` for operators)
+    must reproduce the recorded definition found set (`(first decl, found decl)`
+    preserving `UsingShadow`), else `NoEvidence(RecordMismatch)` (or
+    `NoEvidence(Lookup(_))` when lookup is unanswerable).
+  - The edited view's lookup must have empty or namespace-scope
+    function/function-template shape (no non-function, class/block-scope
+    declaration, ambiguity, or new namespace), else `ShapeChanged`.
+  - Any key gained relative to the original definition set refuses:
+    `GainedExisting` when the gained declaration is not moved by the session
+    and belongs to a destination namespace (or its inline namespace set) that
+    already exists in the original unit, otherwise `Gained`.
+  - Lost definition-set keys are permitted (recorded in
+    `DependentLost::definition`).
+- **Template-id parse basis.** After definition-set clauses, any member with a
+  recorded `TemplateIdRecognition` (WP-5243) must pass
+  `template_id_parse_admissible(session, member, observer)`, refusing
+  `TemplateIdBasis(TemplateIdParseRefusal)` otherwise.
+- **ADL reach and end-of-unit replay.** When `FOUND_ADL` is clear (for example,
+  a parenthesized callee `(f)(t)`) or an operator has no `SEARCH_ADL` name, ADL
+  reach is `None` (`AdlScope::AllInstantiations`). With a fixed associated set
+  (WP-5249), ADL is checked once against that fixed set even with no rows
+  (`AdlScope::AllInstantiations`, reporting `row: None` on `AdlGained` /
+  `LostAdl`). When reach is `Dependent` (including when no reach record is
+  present, the weakest sound claim), ADL is checked per recorded row
+  (`AdlScope::RecordedRows`). Both original (`Ā`) and edited (`Ā'`) ADL sets
+  are replayed via `NamespaceLookupAt::adl_lookup_at_end` over the original
+  and bringer-projected associated namespaces (closed over inline namespaces in
+  the edited view, `[basic.lookup.argdep]/3`) and associated classes (for hidden
+  friends). Replayed sets are validated against the row's recorded routes and
+  operator `OperSearch::adl` found sets (`NoEvidence(RecordMismatch)` on any
+  disagreement).
+- **Source-order guard.** Opening-split sessions and in-place namespace-rename
+  counterfactuals preserve source order. In sessions that reorder declarations
+  (cut-and-paste `add`/`remove` or `rehome_ns`), every declaration in `Ā` and
+  `Ā'` must be unmoved and end at or before the edit front, else
+  `NoEvidence(SourceOrder)`.
+- **Row clauses and refusal order.** Rows are walked in table order (`SpecRef`
+  rows before `SubstRef` rows; `SUBST_DEPENDENT` rows are skipped):
+  1. Replay, associated-set projection, and source-order gates (`NoEvidence`).
+  2. For a resolved non-member, non-`SPEC_BUILTIN` row, the selected function
+     must remain in `Def'` for every member (if `Ordinary`-only), in `Ā'` (if
+     ADL-only), or in either (if found both ways), else `SelectedLost`. Class
+     member operators and `SPEC_BUILTIN` selections have no namespace candidate
+     to retain.
+  3. `Ā' ⊆ Ā` as sets of canonical functions; any new function refuses
+     `AdlGained`.
+  4. For every searched `operator==` name, every non-member `operator==`
+     candidate across `Def`, `Def'`, `Ā`, and `Ā'` must keep the same
+     `[over.match.oper]/4` corresponding `operator!=` suppression status in its
+     namespace at end-of-unit (`direct_namespace_lookup_at_end`), else
+     `RewriteTargetChanged`.
+  5. For a failed resolution row (an entity-less non-`SPEC_BUILTIN` row), both
+     `Def' == Def` (at every member) and `Ā' == Ā` are required so losing a
+     candidate cannot turn an ambiguity or deleted best match into a valid call;
+     any narrowing refuses `NoEvidence(FailedResolutionNarrowed)`.
+- **Certification claim and limits.** `Ok(DependentLost)` certifies that every
+  member's definition lookup finds a function-shaped subset of its original set
+  across all instantiations, every recorded selection selects the same
+  function, every recorded failure keeps the same candidate sets, and (under
+  `AllInstantiations`) the argument-dependent guarantee holds for all
+  instantiations rather than only the unit's recorded rows. Non-callee
+  dependent overload sets, implicit member calls, `requires`-expressions
+  outside constraints/concepts, narrowing on failed resolutions, reordering
+  sessions with candidates past the edit front, active modules, unanswerable
+  macro sites, selection-coverage gaps, block-scope declarations of the
+  searched name, and unproved block-scope `using`-directives refuse
+  `NoEvidence`.
+
 **Default arguments of a function declared in several scopes (WP-5135
 round 2).** A found set compared by entity does not tell which
 declaration a spelling reaches, and declarations of one function in
@@ -4932,6 +5036,37 @@ and C++20 module visibility:
 - **(d) Moved base classes:** Class member lookup operates purely on the record
   hierarchy keyed by class `DeclId`, independent of which namespace any base
   class moves to under a split, rename, or counterfactual view.
+
+###### End-of-unit ADL, end-of-unit direct namespace lookup, and block-scope `using`-directive projection in `NamespaceLookupAt` (WP-5250)
+
+- **`NamespaceLookupAt::adl_lookup_at_end(enclosing, namespaces, associated_classes, name)`**
+  runs the same argument-dependent lookup as `NamespaceLookupAt::adl_lookup`
+  (searching `namespaces`, their inline parents and inline children without
+  `using`-directives per `[basic.lookup.argdep]/3-4`, and hidden friends of
+  `associated_classes` per `[basic.lookup.argdep]/4.2`), with declaration
+  visibility limited at the end of the translation unit rather than at a
+  specific pattern site. Two-phase template instantiation (`[temp.point]`,
+  `[temp.dep.candidate]/1`) can select candidates declared after the template
+  definition, which a site-limited lookup would miss.
+- **`NamespaceLookupAt::direct_namespace_lookup_at_end(enclosing, ns, name)`**
+  runs direct namespace-member lookup in `ns` (without `using`-directives or
+  inline children) at the end-of-unit limit, used for `[over.match.oper]/4`
+  `operator!=` rewrite-target stability on dependent comparisons.
+- **Block-scope `using`-directive projection
+  (`NamespaceLookupAt::lookup_with_block_directives` and
+  `NamespaceLookupAt::lookup_operator_unqualified_with_block_directives`).**
+  For a file-spelled lookup site `at` inside a function body, any block-scope
+  `using`-directive declared in an enclosing `CompoundStmt` strictly before `at`
+  is projected by declaration identity (`ast.using_target(d)` projected through
+  `projected_namespace_target`) into the nearest namespace enclosing both the
+  function's projected namespace and the projected nominee (together with its
+  transitive `using`-directive closure, `[namespace.udir]/2`). Directives
+  declared after `at` or inside a sibling `CompoundStmt` that closed at or
+  before `at` are ignored; any directive whose enclosing block cannot be proved
+  to enclose `at`, any macro-expanded directive or site, and any block-scope
+  declaration of the searched name remain unanswerable (`NsViewError::Unanswerable`).
+  `NamespaceLookupAt::lookup` and `NamespaceLookupAt::lookup_operator_unqualified`
+  retain their conservative block-scope refusal for existing callers.
 
 ###### Projected semantic namespace ownership (WP-4735)
 
