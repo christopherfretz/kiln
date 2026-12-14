@@ -193,40 +193,61 @@ pub(super) fn opening_body_bounds(
         .then_some((body_lo, body_hi))
 }
 
+fn collect_reopen_chain(
+    ast: &Ast,
+    inner: DeclId,
+    root: DeclId,
+) -> Result<(Vec<NamespaceDef>, DeclId), Option<DeclId>> {
+    let mut chain = Vec::new();
+    let mut root_decl = None;
+    // Components above the root that share the root opening's brace group:
+    // the cut closes that `}` and writes them again before the root name.
+    let mut root_group_first = None;
+    let mut cur = inner;
+    while cur != ast.tu {
+        let Some(def) = ast.namespace_def(cur) else {
+            return Err(Some(cur));
+        };
+        if let Some(first) = root_group_first {
+            if def.first_decl != first {
+                break;
+            }
+            chain.push(def);
+        } else {
+            chain.push(def);
+            if ast.primary_context(def.decl) == root {
+                root_decl = Some(def.decl);
+                if def.component_index == 0 {
+                    break;
+                }
+                root_group_first = Some(def.first_decl);
+            }
+        }
+        cur = def.parent;
+    }
+    chain.reverse();
+    let root_decl = root_decl.ok_or(None)?;
+    Ok((chain, root_decl))
+}
+
 pub(super) fn validate_reopen_chain(
     session: &RequalSession<'_, '_>,
     opts: LexOptions,
     (op, inner): (DeclId, DeclId),
     (b, next_side): (Loc, SplitSide),
-    (old_root, new_root): (Symbol, Symbol),
+    (root, old_root, new_root): (DeclId, Symbol, Symbol),
     seg_idx: Option<usize>,
 ) -> Result<SplitReopenChain, SplitSegmentRefusal> {
     use RequalReason as R;
     let ast = session.ast;
     let refuse = |decl, reason| SplitSegmentRefusal::new(seg_idx, Some(op), Some(b), decl, reason);
 
-    let mut chain = Vec::new();
-    let mut cur = inner;
-    while cur != ast.tu {
-        let Some(def) = ast.namespace_def(cur) else {
-            return Err(refuse(Some(cur), R::UnsupportedForm));
-        };
-        chain.push(def);
-        cur = def.parent;
-    }
-    chain.reverse();
-    if chain.is_empty() {
-        return Err(refuse(None, R::UnsupportedForm));
-    }
+    let (chain, root_decl) =
+        collect_reopen_chain(ast, inner, root).map_err(|decl| refuse(decl, R::UnsupportedForm))?;
 
     let groups = group_by_brace(&chain).ok_or_else(|| refuse(Some(inner), R::UnsupportedForm))?;
-    let macro_proof = if chain.iter().any(|d| has_macro_structural_token(*d)) {
-        validate_macro_chain_purity(session, opts, &chain, &groups, (b, next_side), seg_idx)?
-    } else {
-        MacroChainProof::empty(groups.len())
-    };
+    let macro_proof = reopen_macro_proof(session, opts, &chain, &groups, (b, next_side), seg_idx)?;
 
-    let root_decl = chain[0].decl;
     let root_sym = match next_side {
         SplitSide::Moved => new_root,
         SplitSide::Retained => old_root,
@@ -294,6 +315,42 @@ pub(super) fn validate_reopen_chain(
 
     let close_braces = out_groups.len();
     Ok(SplitReopenChain { boundary: b, side: next_side, close_braces, groups: out_groups })
+}
+
+fn reopen_macro_proof(
+    session: &RequalSession<'_, '_>,
+    opts: LexOptions,
+    chain: &[NamespaceDef],
+    groups: &[Vec<NamespaceDef>],
+    cut: (Loc, SplitSide),
+    seg_idx: Option<usize>,
+) -> Result<MacroChainProof, SplitSegmentRefusal> {
+    let has_macro_tokens = chain.iter().any(|d| has_macro_structural_token(*d));
+    if !has_macro_tokens && !chain.iter().any(|def| def.not_spelled) {
+        return Ok(MacroChainProof::empty(groups.len()));
+    }
+    let proof = if has_macro_tokens {
+        validate_macro_chain_purity(session, opts, chain, groups, cut, seg_idx)
+    } else {
+        Ok(MacroChainProof::empty(groups.len()))
+    };
+    if has_macro_tokens && proof.is_ok() {
+        return proof;
+    }
+    let ast = session.ast;
+    if chain.iter().all(|def| {
+        !def.has_attrs
+            && def.inline_kw.is_none()
+            && kept_attrs(ast, def.decl).is_empty()
+            && ast.decls.namespace(ast.primary_context(def.decl)).is_some_and(|ns| !ns.is_inline())
+    }) {
+        // These components can be spelled from their declarations. The
+        // original invocations stay in place, including macros delivering no tokens.
+        let mut proof = MacroChainProof::empty(groups.len());
+        proof.attr_counts.extend(chain.iter().map(|def| (def.decl, 0)));
+        return Ok(proof);
+    }
+    proof
 }
 
 #[allow(clippy::too_many_arguments, reason = "threaded validation context")]
@@ -1251,8 +1308,15 @@ fn validate_macro_chain_purity(
         arg_idents.extend(exp.arg_idents);
     }
 
-    if collected.group_spans[0].is_some() && next_side == SplitSide::Moved {
-        return Err(refuse(groups[0][0].decl, R::UnsupportedForm));
+    if collected.group_spans[0].is_some() {
+        let root = groups[0][0].decl;
+        if next_side == SplitSide::Moved {
+            return Err(refuse(root, R::UnsupportedForm));
+        }
+        if session.header_plan.as_ref().is_some_and(|plan| plan.renames(root)) {
+            // Replaying the edited opener could give this retained segment the moved name.
+            return Err(refuse(root, R::InsideMacroInvocation));
+        }
     }
 
     let group_macros = collected

@@ -519,8 +519,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         new_root: Symbol,
         directives: &[SplitUsingDirective<'_>],
     ) -> Result<Self, NsViewError> {
+        Self::with_rooted_split_segments(ast, sm, None, segments, new_root, directives)
+    }
+
+    /// [`Self::with_split_segments`] for a renamed namespace `root` at any
+    /// depth: the destination root is a new member, named `new_root`, of the
+    /// namespace that encloses `root`. `None` takes the outermost namespace
+    /// of the segments' openings.
+    ///
+    /// # Errors
+    /// The segment partition, root namespace, or a directive's namespace
+    /// binding is uncertain.
+    pub fn with_rooted_split_segments(
+        ast: &'a Ast,
+        sm: &'a SourceManager,
+        root: Option<DeclId>,
+        segments: &[SplitSegment],
+        new_root: Symbol,
+        directives: &[SplitUsingDirective<'_>],
+    ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
-        lookup.split = Some(Box::new(OpeningSplit::with_segments(ast, sm, segments, new_root)?));
+        lookup.split =
+            Some(Box::new(OpeningSplit::with_segments(ast, sm, root, segments, new_root)?));
         lookup.add_split_directives(sm, directives)?;
         Ok(lookup)
     }
@@ -541,7 +561,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     ) -> Result<Self, NsViewError> {
         let mut lookup = Self::new(ast, sm, &NsCounterfactual::NONE)?;
         lookup.view.check_decl(pair.retained_directive)?;
-        let mut split = OpeningSplit::with_segments(ast, sm, segments, new_root)?;
+        let mut split = OpeningSplit::with_segments(ast, sm, None, segments, new_root)?;
         split.set_pair(ast, sm, pair)?;
         lookup.split = Some(Box::new(split));
         if let Some(guard) = pair.guard {
@@ -1119,6 +1139,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         Ok(Some(names))
     }
 
+    /// Spells the named namespaces from `target` up to the translation unit or
+    /// to the first unnamed namespace on the way, outermost first: the
+    /// components a relative spelling of `target` can take its trailing part
+    /// from.
+    ///
+    /// # Errors
+    /// `target` is not a namespace in this view.
+    pub fn tail_path(&self, target: NsRef) -> Result<Vec<Symbol>, NsViewError> {
+        let mut ns = self.namespace(target)?;
+        let ast = self.view.ast;
+        let mut names = Vec::new();
+        while ns != NsRef::Real(ast.tu) {
+            let (Some(name), Some(parent)) = (self.namespace_name(ns), self.parent(ns)) else {
+                break;
+            };
+            names.push(name);
+            ns = parent;
+        }
+        names.reverse();
+        Ok(names)
+    }
+
     fn namespace_name(&self, ns: NsRef) -> Option<Symbol> {
         match (ns, &self.split) {
             (NsRef::New(i), Some(split)) => split.name(i),
@@ -1225,6 +1267,55 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
         self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
+    }
+
+    /// Finds the namespace-scope function candidates contributed by the
+    /// given associated scopes at a call. The inline namespace closure
+    /// participates, independently of using-directives. Each result retains the
+    /// searched namespace for default-argument checks. The caller handles
+    /// hidden friends from the written call's associated classes separately.
+    ///
+    /// # Errors
+    /// A namespace, the call site or a candidate's placement is uncertain.
+    pub fn adl_candidates_at(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        scopes: &[NsRef],
+        name: DeclName,
+    ) -> Result<Vec<PositionedLookup>, NsViewError> {
+        let view = &self.view;
+        view.take_fail();
+        let (_, at) = self.edit_scope(at, enclosing)?;
+        let edges = ExactEdges::for_lookup(self, LookupKind::Ordinary, LookupLimit::Site(at));
+        let mut searched = HashSet::new();
+        let mut results = Vec::new();
+        for &scope in scopes {
+            let mut root = self.namespace(scope)?;
+            while self
+                .split
+                .as_ref()
+                .map_or_else(|| view.is_inline(root), |split| split.is_inline(view.ast, root))
+            {
+                root = self
+                    .parent(root)
+                    .ok_or_else(|| NsViewError::Unanswerable(view.real_above(root)))?;
+            }
+            if searched.insert(root) {
+                let mut candidates = edges.own(root, name);
+                candidates.raw.retain(|&d| {
+                    let kind = view.ast.decls.get(view.ast.strip_shadow(d)).kind();
+                    kind.is_function() || kind == DeclKind::FunctionTemplate
+                });
+                let matches = view.finish(edges.classify(candidates))?;
+                results.push(PositionedLookup {
+                    namespace: Some(root),
+                    found: matches.found,
+                    new_namespaces: matches.new,
+                });
+            }
+        }
+        Ok(results)
     }
 
     /// Unqualified non-member lookup of an operator or literal-operator name

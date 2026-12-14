@@ -1167,12 +1167,6 @@ fn fail_closed_refusal_matrix() {
             R::UnsupportedForm,
         ),
         (
-            "empty-header-macro",
-            "#define EMPTY_VIS\nnamespace EMPTY_VIS legacy {\nint a();\nint b();\n}\n",
-            "int b();",
-            R::UnsupportedForm,
-        ),
-        (
             "export-namespace-braceless",
             "export module m;\nexport namespace legacy {\nint a();\nint b();\n}\n",
             "int b();",
@@ -1513,7 +1507,7 @@ int use_all() { return absl::first_fn() + absl::second_fn(); }
             .unwrap_err();
             assert_eq!(err_rm.reason, R::UnsupportedForm, "c{compat}");
 
-            // Moved -> Retained refuses: segment 0 cannot rename `absl` inside the macro.
+            // Moved -> Retained needs a retained opener that survives renaming `absl`.
             let err_mr = RequalSession::with_split_segments(
                 ast,
                 fe.sm,
@@ -1530,6 +1524,7 @@ int use_all() { return absl::first_fn() + absl::second_fn(); }
             )
             .unwrap_err();
             assert_eq!(err_mr.reason, R::InsideMacroInvocation, "c{compat}");
+            assert_eq!(err_mr.boundary, Some(cut), "c{compat}");
         });
     }
 
