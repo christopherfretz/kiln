@@ -1,7 +1,7 @@
 //! Exact-site lookup data for the lexical halves of an in-place namespace split.
 
 use super::super::{CHAIN_BOUND, Written, is_friend_decl};
-use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt};
+use super::{ExactCandidates, ExactSite, LookupLimit, NamespaceLookupAt, inserted_before_site};
 use crate::attr::{AttrKind, AttrNode};
 use crate::decl::{DeclFlags, DeclKind, DefinitionBits, FriendTarget, LinkageLang, NamespaceData};
 use crate::decl_extents::NamespaceDef;
@@ -312,6 +312,11 @@ pub(super) struct OpeningSplit {
 }
 
 impl OpeningSplit {
+    pub(super) fn clear_lookup_memos(&mut self) {
+        self.written_targets.get_mut().clear();
+        self.renamed.get_mut().clear();
+    }
+
     pub(super) fn is_bounded(&self) -> bool {
         self.bounded
     }
@@ -967,6 +972,47 @@ impl OpeningSplit {
             return Err(NsViewError::InvalidAddedDirective(at));
         }
         Ok(plan.segment_at(sm, at).ns)
+    }
+
+    pub(super) fn insertion_side(
+        &self,
+        lookup: &NamespaceLookupAt<'_, '_>,
+        opening: DeclId,
+        at: Loc,
+        scope: NsRef,
+    ) -> Result<Option<BoundarySide>, NsViewError> {
+        if let Some((ending, starting)) = self.boundary_scopes(opening, at) {
+            return if scope == starting {
+                Ok((starting != ending).then_some(BoundarySide::StartsSegment))
+            } else if scope == ending {
+                Ok(Some(BoundarySide::EndsSegment))
+            } else {
+                Err(NsViewError::Unanswerable(opening))
+            };
+        }
+        (self.opening_at(lookup.view.ast, lookup.source_manager(), opening, at, None)? == scope)
+            .then_some(None)
+            .ok_or(NsViewError::Unanswerable(opening))
+    }
+
+    fn boundary_scopes(&self, opening: DeclId, at: Loc) -> Option<(NsRef, NsRef)> {
+        let plan = self.openings.get(&opening)?;
+        plan.segments
+            .windows(2)
+            .find_map(|pair| (pair[1].start == Some(at)).then_some((pair[0].ns, pair[1].ns)))
+    }
+
+    pub(super) fn site_ends_segment(
+        &self,
+        ast: &Ast,
+        sm: &SourceManager,
+        enclosing: DeclId,
+        at: Loc,
+    ) -> bool {
+        let (_, member, opening) = Self::lexical_member_and_opening(ast, enclosing);
+        self.boundary_scopes(opening, at).is_some_and(|(ending, starting)| {
+            ending != starting && self.decl_scope(ast, sm, member) == Ok(ending)
+        })
     }
 
     fn lexical_member_and_opening(ast: &Ast, d: DeclId) -> (DeclId, DeclId, DeclId) {
@@ -2044,14 +2090,19 @@ impl OpeningSplit {
             }
             if let Some(added) = self.directives.get(&holder) {
                 for directive in added {
-                    if let Some((site_at, before_boundary)) = site_opt {
+                    if let Some((site_at, before_boundary)) = site_opt
+                        && !inserted_before_site(
+                            exact.sm,
+                            directive.at,
+                            directive.starts_segment,
+                            site_at,
+                            before_boundary,
+                        )
+                    {
                         if directive.at == site_at {
-                            if before_boundary && directive.starts_segment {
-                                continue;
-                            }
-                        } else if !is_before_in_tu(exact.sm, directive.at, site_at) {
-                            break;
+                            continue;
                         }
+                        break;
                     }
                     emit(directive.id, directive.target);
                 }

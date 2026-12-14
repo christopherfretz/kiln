@@ -7,8 +7,9 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager};
 
 use super::{
-    CHAIN_BOUND, ClosureOrder, ConflictClass, Friends, NsCounterfactual, NsHeld, NsRef, NsUsingSet,
-    NsViewError, View, Written, is_friend_decl, semantic_namespace, walk_closure,
+    CHAIN_BOUND, ClosureOrder, ConflictClass, Forwarded, Friends, NsCounterfactual, NsHeld, NsRef,
+    NsUsingSet, NsViewError, SyntheticUsing, View, Written, is_friend_decl, semantic_namespace,
+    walk_closure,
 };
 use crate::Ast;
 use crate::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FriendKind};
@@ -16,7 +17,7 @@ use crate::exact_map::is_before_in_tu;
 use crate::ids::DeclId;
 use crate::lookup::{
     BasePath, ClassLookupOptions, LookupEdgeProvider, LookupFlags, LookupKind, NsLookupEntry,
-    NsLookupResult, scope_for_hiding,
+    NsLookupResult, is_tag_kind, scope_for_hiding,
 };
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
@@ -27,12 +28,15 @@ use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
 #[path = "ns_lookup_split.rs"]
 mod split;
 use split::OpeningSplit;
+#[path = "ns_lookup_synthetic.rs"]
+mod synthetic;
 pub use split::{
     BoundarySide, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport, SplitNomination,
     SplitNomineeEmptiness, SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations,
     SplitSegment, SplitSide, SplitUsingDirective, SplitWatchedHead, SplitWatchedQuery,
     is_split_instantiation_backing, split_decl_file_spans,
 };
+use synthetic::{Installed, SyntheticOverlay, inserted_before_site};
 
 /// A namespace's identity and structure in a checked lookup projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +140,8 @@ pub struct PositionedLookup {
     /// Projected namespaces (`NsRef::New`) found by the terminal lookup
     /// alongside or in place of `found`.
     pub new_namespaces: Vec<NsRef>,
+    /// Found entries reached only through a synthetic using-declaration.
+    pub forwarded: Vec<Forwarded>,
 }
 
 /// The declaration order constraint on a lookup. A declaration limit is
@@ -183,6 +189,7 @@ pub(super) struct ExactPositions<'a> {
     source_index: OnceCell<SourceIndex>,
     verified_written: RefCell<HashMap<(DeclId, Option<NsRef>), bool>>,
     verifying_written: RefCell<HashSet<(DeclId, Option<NsRef>)>>,
+    synthetic: Option<Box<SyntheticOverlay>>,
 }
 
 impl ExactPositions<'_> {
@@ -208,6 +215,7 @@ impl<'a> ExactPositions<'a> {
             source_index: OnceCell::new(),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
+            synthetic: None,
         }
     }
 }
@@ -291,11 +299,21 @@ struct SourceIndex {
 struct ExactMatch {
     found: NsLookupResult,
     new: Vec<NsRef>,
+    forwarded: Vec<Forwarded>,
 }
 
 impl ExactMatch {
     fn is_empty(&self) -> bool {
         self.found.is_not_found() && self.new.is_empty()
+    }
+
+    fn positioned(self, namespace: Option<NsRef>) -> PositionedLookup {
+        PositionedLookup {
+            namespace,
+            found: self.found,
+            new_namespaces: self.new,
+            forwarded: self.forwarded,
+        }
     }
 }
 
@@ -303,12 +321,18 @@ impl ExactMatch {
 struct ExactCandidates {
     raw: Vec<DeclId>,
     new: Vec<NsRef>,
+    via: Vec<Forwarded>,
 }
 
 impl ExactCandidates {
     fn extend(&mut self, other: Self) {
         self.raw.extend(other.raw);
         self.new.extend(other.new);
+        self.via.extend(other.via);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.raw.is_empty() && self.new.is_empty() && self.via.is_empty()
     }
 }
 
@@ -322,7 +346,7 @@ struct SplitLookupTrace {
 
 impl SplitLookupTrace {
     fn record_hit(&mut self, holder: NsRef, own: &ExactCandidates) {
-        if !own.raw.is_empty() || !own.new.is_empty() {
+        if !own.is_empty() {
             self.hits.push(holder);
         }
     }
@@ -439,18 +463,82 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             source_index: OnceCell::new(),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
+            synthetic: None,
         });
         let view = View::new_with_positions(ast, cf, Some(exact))?;
-        Ok(Self {
+        Self {
             view,
             split: None,
             cuts: OnceCell::new(),
             last_site: Cell::new(None),
             added_conflicts: OnceCell::new(),
-        })
+        }
+        .with_synthetic_usings(cf.synthetic)
     }
 
-    /// Looks up `name` in `ns` with every opening visible.
+    fn source_manager(&self) -> &SourceManager {
+        self.view.exact.as_ref().expect("exact positions").sm
+    }
+
+    /// Appends synthetic using-declarations in slice order.
+    ///
+    /// The view resolves each brought set at the statement's insertion point,
+    /// with earlier statements installed. The caller certifies placement and
+    /// C++ validity beyond the evidence needed to perform that lookup.
+    ///
+    /// # Errors
+    /// [`NsViewError::InvalidSynthetic`] identifies the first statement whose
+    /// position, scope, spelling or function set cannot be established.
+    pub fn with_synthetic_usings(
+        mut self,
+        synthetic: &[SyntheticUsing<'_>],
+    ) -> Result<Self, NsViewError> {
+        for statement in synthetic {
+            let index = self.view.synthetic_overlay().map_or(0, SyntheticOverlay::len);
+            let installed =
+                Installed::build(&self, statement).ok_or(NsViewError::InvalidSynthetic(index))?;
+            let mut exact = self.view.exact.take().expect("exact positions");
+            exact.synthetic.get_or_insert_with(Box::default).push(installed);
+            exact.verified_written.get_mut().clear();
+            exact.verifying_written.get_mut().clear();
+            self.view = View::init(self.view.ast, self.view.cf, Some(exact))?;
+            self.last_site.set(None);
+            self.added_conflicts.take();
+            if let Some(split) = self.split.as_mut() {
+                split.clear_lookup_memos();
+            }
+        }
+        Ok(self)
+    }
+
+    /// The frozen function declarations brought by `forwarder`, or an empty
+    /// slice for an index outside this view.
+    pub fn synthetic_brought(&self, forwarder: u32) -> &[DeclId] {
+        self.view
+            .synthetic_overlay()
+            .and_then(|overlay| overlay.get(forwarder))
+            .map_or(&[], |item| &item.brought)
+    }
+
+    /// Looks up `name` in `ns` with every opening and synthetic statement visible.
+    ///
+    /// # Errors
+    /// The namespace is invalid or the exact lookup is unanswerable in the view.
+    pub fn lookup_at_end(
+        &self,
+        ns: NsRef,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Result<PositionedLookup, NsViewError> {
+        self.view.take_fail();
+        let ns = self.namespace(ns)?;
+        let matched = self.qualified(ns, name, kind, LookupLimit::EndOfTu);
+        self.view.moved_block_externs(name);
+        self.view.finish(matched.positioned(Some(ns)))
+    }
+
+    /// Looks up `name` in `ns` with every opening visible using the complete
+    /// namespace view. Use [`Self::lookup_at_end`] for synthetic using-declarations.
     ///
     /// # Errors
     /// The namespace is invalid or the lookup is unanswerable in the view.
@@ -459,6 +547,11 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         ns: NsRef,
         name: DeclName,
     ) -> Result<super::NsLookup, NsViewError> {
+        if let Some(index) =
+            self.view.synthetic_overlay().and_then(|overlay| overlay.first_named(name))
+        {
+            return Err(NsViewError::Forwarder(index));
+        }
         super::lookup_complete(&self.view, ns, name)
     }
 
@@ -1309,11 +1402,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     kind.is_function() || kind == DeclKind::FunctionTemplate
                 });
                 let matches = view.finish(edges.classify(candidates))?;
-                results.push(PositionedLookup {
-                    namespace: Some(root),
-                    found: matches.found,
-                    new_namespaces: matches.new,
-                });
+                results.push(matches.positioned(Some(root)));
             }
         }
         Ok(results)
@@ -1357,7 +1446,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         if !found.new.is_empty() {
             return Err(NsViewError::Unanswerable(enclosing));
         }
-        Ok(PositionedLookup { namespace: None, found: found.found, new_namespaces: Vec::new() })
+        Ok(found.positioned(None))
     }
 
     /// Argument-dependent lookup of `name` in the projected associated
@@ -1942,17 +2031,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                         namespace: None,
                         found: NsLookupResult::Found(vec![NsLookupEntry { decl: inj, found: inj }]),
                         new_namespaces: Vec::new(),
+                        forwarded: Vec::new(),
                     }));
                 }
             }
         };
         view.moved_block_externs(name);
         let found = view.finish(found)?;
-        Ok(Some(PositionedLookup {
-            namespace: current,
-            found: found.found,
-            new_namespaces: found.new,
-        }))
+        Ok(Some(found.positioned(current)))
     }
 
     /// Unqualified lookup in a re-entered member declarator at a kept
@@ -2597,7 +2683,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     written: at,
                     moved: None,
                     member_owner: None,
-                    before_boundary: false,
+                    before_boundary: view.synthetic_overlay().is_some()
+                        && split.site_ends_segment(view.ast, exact.sm, enclosing, at),
                 },
             ));
         }
@@ -2692,7 +2779,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             },
             |n, _| {
                 let own = edges.own(n, name);
-                let stopped = !own.new.is_empty() || !own.raw.is_empty();
+                let stopped = !own.is_empty();
                 if let Some(trace) = &trace {
                     trace.borrow_mut().record_hit(n, &own);
                 }
@@ -2789,7 +2876,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 trace.hits.clear();
             }
         }
-        ExactMatch { found: NsLookupResult::NotFound, new: Vec::new() }
+        ExactMatch { found: NsLookupResult::NotFound, new: Vec::new(), forwarded: Vec::new() }
     }
 
     fn parent(&self, ns: NsRef) -> Option<NsRef> {
@@ -3105,12 +3192,24 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
     }
 
     fn own_with_inline(&self, ns: NsRef, name: DeclName, inline: bool) -> ExactCandidates {
-        let view = self.view;
-        if let Some(lookup) = self.split
+        let mut candidates = if let Some(lookup) = self.split
             && let Some(split) = &lookup.split
         {
-            return split.own(lookup, ns, name, self.kind, self.limit, inline);
+            split.own(lookup, ns, name, self.kind, self.limit, inline)
+        } else {
+            self.view_own(ns, name, inline)
+        };
+        if matches!(self.kind, LookupKind::Ordinary | LookupKind::All)
+            && let Some(overlay) = self.view.synthetic_overlay()
+            && overlay.first_named(name).is_some()
+        {
+            self.inject_forwarders(overlay, ns, name, inline, &mut candidates);
         }
+        candidates
+    }
+
+    fn view_own(&self, ns: NsRef, name: DeclName, inline: bool) -> ExactCandidates {
+        let view = self.view;
         if let Err(d) = view.tag_name_stable(name) {
             view.refuse(NsViewError::Unanswerable(d));
             return ExactCandidates::default();
@@ -3169,13 +3268,61 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
         entries
     }
 
+    fn inject_forwarders(
+        &self,
+        overlay: &SyntheticOverlay,
+        ns: NsRef,
+        name: DeclName,
+        inline: bool,
+        candidates: &mut ExactCandidates,
+    ) {
+        let view = self.view;
+        let exact = self.exact();
+        let ns = if self.split.is_some() { ns } else { view.norm(ns) };
+        let inline_holders = if inline {
+            self.split
+                .and_then(|lookup| lookup.split.as_ref())
+                .map_or_else(|| view.inline_set(ns), |split| split.inline_set(view.ast, ns))
+        } else {
+            Vec::new()
+        };
+        for holder in std::iter::once(ns).chain(inline_holders) {
+            for index in overlay.named(holder, name) {
+                let item = overlay.get(index).expect("indexed forwarder");
+                match item.visible(self.limit, exact.sm) {
+                    None => view.refuse(NsViewError::Forwarder(index)),
+                    Some(false) => {}
+                    Some(true) => {
+                        for &brought in &item.brought {
+                            if let Some(decl) =
+                                view.raw_before(brought, self.limit, &exact.module_visibility)
+                            {
+                                candidates.via.push(Forwarded { decl, forwarder: index });
+                            } else {
+                                view.refuse(NsViewError::Forwarder(index));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn classify(&self, mut candidates: ExactCandidates) -> ExactMatch {
         let view = self.view;
         let ast = view.ast;
         let vis = &self.exact().module_visibility;
         candidates.new.sort_unstable();
         candidates.new.dedup();
+        self.canonicalize_forwarded(&mut candidates);
+        let via_decl: HashMap<_, _> = candidates.via.iter().map(|via| (via.decl, *via)).collect();
+        let overlay = view.synthetic_overlay();
         let scope = |d| {
+            if let Some(via) = via_decl.get(&d) {
+                return overlay
+                    .and_then(|overlay| overlay.get(via.forwarder))
+                    .map(|item| item.scope);
+            }
             if let Some(lookup) = self.split
                 && let Some(split) = &lookup.split
             {
@@ -3195,16 +3342,65 @@ impl<'q, 'a, 'c> ExactEdges<'q, 'a, 'c> {
             })
         };
         let filtered = ast.filter_lookup_with_scope(
-            candidates.raw,
+            candidates.raw.into_iter().chain(candidates.via.iter().map(|via| via.decl)),
             self.kind,
             &mut |d| ast.accept_lookup(d, self.kind, ast.lang_c),
             &mut |d| ast.module_visible_redecl(d, vis),
             scope,
         );
-        ExactMatch {
-            found: ast.classify_ns_lookup_with_scope(&filtered, self.kind, scope),
-            new: candidates.new,
+        let found = ast.classify_ns_lookup_with_scope(&filtered, self.kind, scope);
+        let forwarded = found
+            .entries()
+            .iter()
+            .filter_map(|entry| via_decl.get(&entry.found).copied())
+            .collect();
+        ExactMatch { found, new: candidates.new, forwarded }
+    }
+
+    fn canonicalize_forwarded(&self, candidates: &mut ExactCandidates) {
+        if candidates.via.is_empty() {
+            return;
         }
+        let ast = self.view.ast;
+        let entity = |d| ast.first(ast.strip_shadow(d));
+        let vis = &self.exact().module_visibility;
+        let visible_direct = || {
+            candidates.raw.iter().copied().filter_map(|raw| {
+                if ast.decls.hidden_shadow(raw).is_some() {
+                    return None;
+                }
+                ast.module_visible_redecl(raw, vis)
+                    .filter(|&d| ast.accept_lookup(ast.strip_shadow(d), self.kind, ast.lang_c))
+            })
+        };
+        let has_tag =
+            visible_direct().any(|d| is_tag_kind(ast.decls.get(ast.strip_shadow(d)).kind()));
+        let direct: HashSet<_> = visible_direct().map(entity).collect();
+        let mut via_scopes = HashMap::new();
+        let overlay = self.view.synthetic_overlay().expect("forwarded candidates have an overlay");
+        candidates.via.sort_by_key(|via| via.forwarder);
+        candidates.via.retain(|via| {
+            let entity = entity(via.decl);
+            if direct.contains(&entity) {
+                if has_tag {
+                    self.view.refuse(NsViewError::Forwarder(via.forwarder));
+                }
+                return false;
+            }
+            let scope = overlay.get(via.forwarder).expect("indexed forwarder").scope;
+            match via_scopes.entry(entity) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(scope);
+                    true
+                }
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    if has_tag && *entry.get() != scope {
+                        self.view.refuse(NsViewError::Forwarder(via.forwarder));
+                    }
+                    false
+                }
+            }
+        });
     }
 
     fn check_prior_shadows(&self, ns: NsRef, name: DeclName, entries: &[DeclId], inline: bool) {
@@ -3272,6 +3468,28 @@ impl LookupEdgeProvider for ExactEdges<'_, '_, '_> {
 }
 
 impl View<'_, '_> {
+    fn synthetic_overlay(&self) -> Option<&SyntheticOverlay> {
+        self.exact.as_ref()?.synthetic.as_deref()
+    }
+
+    pub(super) fn has_synthetic_named(&self, name: DeclName) -> bool {
+        self.synthetic_overlay().is_some_and(|overlay| overlay.first_named(name).is_some())
+    }
+
+    pub(super) fn check_forwarder_order(
+        &self,
+        ns: NsRef,
+        name: DeclName,
+        limit: Option<DeclId>,
+    ) -> Result<(), NsViewError> {
+        if !self.has_synthetic_named(name) {
+            return Ok(());
+        }
+        let bound = limit.map_or(LookupLimit::BeforeDeclIndex(u32::MAX), LookupLimit::Decl);
+        self.qualified_exact(ns, name, LookupKind::All, bound);
+        self.finish(())
+    }
+
     /// A generated namespace is one opening when every declaration it
     /// receives, directly or under another generated namespace, is pasted
     /// at the same known point in its nearest existing ancestor.
@@ -3558,10 +3776,13 @@ impl View<'_, '_> {
         if let NsRef::Real(d) = ns
             && !self.cf.new_ns.iter().any(|n| DeclName::ident(n.name) == name)
             && self.rename_layout.is_none()
+            && !(matches!(kind, LookupKind::Ordinary | LookupKind::All)
+                && self.has_synthetic_named(name))
         {
             return ExactMatch {
                 found: self.ast.lookup_ns_qualified_with_edges(&edges, d, name, kind),
                 new: Vec::new(),
+                forwarded: Vec::new(),
             };
         }
         // The ordinary AST edge provider is keyed by DeclIds. When a
@@ -3579,7 +3800,7 @@ impl View<'_, '_> {
             |n, out| self.edges(n, Some(limit), &mut |target, _| out.push(target)),
             |n, _| {
                 let own = edges.own(n, name);
-                let stopped = !own.new.is_empty() || !own.raw.is_empty();
+                let stopped = !own.is_empty();
                 candidates.extend(own);
                 stopped
             },
@@ -3638,7 +3859,7 @@ impl View<'_, '_> {
                 return matched;
             }
         }
-        ExactMatch { found: NsLookupResult::NotFound, new: Vec::new() }
+        ExactMatch { found: NsLookupResult::NotFound, new: Vec::new(), forwarded: Vec::new() }
     }
 
     /// True while `written_verified_exact` is actively verifying `(d, added_dest)`

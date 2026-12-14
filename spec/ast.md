@@ -3667,6 +3667,58 @@ can make the introduced declaration visible to the implicit lookup. The
 certificate returns the paste placement, the found declaration and the
 earlier matching tokens checked, all using observer-local IDs and locations.
 
+##### Synthetic using-declarations in exact namespace lookup (WP-5279)
+
+`NamespaceLookupAt::with_synthetic_usings` overlays statements of the form
+`using ::path::name;` on a positional view. An exact counterfactual can also
+provide them through `NsCounterfactual::synthetic`. Each statement identifies
+a uniquely mapped file offset and its namespace in the edited program. At a
+split boundary between two namespaces, its scope selects the ending or
+starting segment. The path consists of namespaces and has at least one
+component. The terminal name is an identifier, operator-function-id or
+literal-operator-id.
+
+Rooted qualified lookup at the insertion point freezes the set of functions
+and function templates the statement brings in ([namespace.udecl]/1,
+[basic.scope.pdecl]/4). Earlier installed statements participate when visible.
+Among statements at the same point and on the same side of a split, an
+inserted using-directive precedes a synthetic using-declaration, and
+synthetic using-declarations follow their order in the supplied slice.
+`synthetic_brought(index)` returns the frozen declarations. Later overloads
+are excluded and later lookups can return a visible redeclaration of a
+brought entity. An unresolved site, qualifier or function set gives
+`InvalidSynthetic(index)`.
+
+For ordinary lookup and `LookupKind::All`, the declarations join the lookup
+contribution of their namespace, including its enclosing inline namespace
+set when the search visits it. This supplies the same name to unqualified,
+qualified, directive-nominated, operator, ADL, and template-name lookup.
+The direct namespace search for a matching `operator!=` during equality
+rewriting reads the same contribution without searching inline children or
+using-directives. Tag, type, namespace and nested-name-specifier lookups
+receive no contribution.
+
+A lookup at a site sees a statement once its insertion has been passed in
+translation-unit order. A token starting at the insertion offset sees the
+statement, except that a site in the segment ending at an offset cannot see
+a statement in the segment starting there. `lookup_at_end` sees all installed
+statements. Declaration-ordered lookups meeting a contributing statement
+give `Forwarder(index)`.
+
+For hiding, a forwarded function uses the namespace that received the
+statement. A direct route and a forwarded route to the same entity give
+one entry, and their coexistence in a classification with a tag of the name
+gives `Forwarder(index)`. `PositionedLookup::forwarded` identifies entries
+reached solely through the overlay by their visible declaration and
+forwarder index. Their `NsLookupEntry` has identical `decl` and `found`
+fields. The entry lists from `adl_lookup` and `direct_namespace_lookup`
+report the declarations alone.
+
+The overlay belongs to the exact view. Installing it invalidates the
+view's lookup memos and adds no declarations, written references or AST
+lookup entries. The caller certifies the placement and the C++ validity of
+the inserted statements.
+
 ##### Namespace qualifier edits at a written site (WP-4047, WP-4068, WP-4069, WP-4309)
 
 `kiln_driver::RequalSession::new(ast, sm, pp, cf)` uses the original

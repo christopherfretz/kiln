@@ -928,6 +928,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     fn edited_lookup(&self) -> Result<&NamespaceLookupAt<'a, 'c>, RequalReason> {
         self.edited
             .get_or_init(|| {
+                // A driver session needs admission and role-aware found keys
+                // before it can use the AST's synthetic lookup overlay.
+                if !self.cf.synthetic.is_empty() {
+                    return Err(NsViewError::InvalidSynthetic(0));
+                }
                 let lookup = NamespaceLookupAt::with_placements(
                     self.ast,
                     self.sm,
