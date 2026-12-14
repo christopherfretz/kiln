@@ -13,7 +13,7 @@ use super::{
     is_split_instantiation_backing, lexical_namespace, opening_contains_loc, opening_has_abi_tag,
     reopen_before_limit, root_namespace_def, skip_cxx_linkage, strictly_after,
 };
-use crate::decl::{DeclFlags, DeclKind, EnumData};
+use crate::decl::{DeclFlags, DeclKind, DefinitionBits, EnumData, FriendTarget};
 use crate::decl_extents::NamespaceDef;
 use crate::lookup::LookupKind;
 use crate::modules::ModuleVisibility;
@@ -106,6 +106,7 @@ struct WatchedFootprint {
     required_starts: Vec<(NsRef, LookupLimit)>,
     touched_inline_primaries: HashSet<DeclId>,
     watched_sites: Vec<(Loc, DeclId)>,
+    watched_enclosing_entities: Vec<DeclId>,
     visited_decls: HashSet<DeclId>,
     pending_decls: VecDeque<DeclId>,
 }
@@ -118,6 +119,7 @@ impl WatchedFootprint {
             required_starts: Vec::new(),
             touched_inline_primaries: HashSet::new(),
             watched_sites: Vec::new(),
+            watched_enclosing_entities: Vec::new(),
             visited_decls: HashSet::new(),
             pending_decls: VecDeque::new(),
         }
@@ -407,6 +409,7 @@ impl<'a, 'c> ProofContext<'a, 'c> {
                 let (scope, exact_site) =
                     self.lookup.edit_scope(head.at, enclosing).map_err(|_| ())?;
                 let limit = LookupLimit::Site(exact_site);
+                self.record_watched_enclosing_scope_chain(fp, enclosing, scope, limit)?;
                 match &head.query {
                     SplitWatchedQuery::NamespacePath { path, rooted, alias_target } => {
                         if path.is_empty() {
@@ -448,6 +451,35 @@ impl<'a, 'c> ProofContext<'a, 'c> {
                     )?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn record_watched_enclosing_scope_chain(
+        &self,
+        fp: &mut WatchedFootprint,
+        enclosing: DeclId,
+        scope: NsRef,
+        limit: LookupLimit,
+    ) -> Result<(), ()> {
+        let mut cur = Some(scope);
+        for _ in 0..CHAIN_BOUND {
+            let Some(ns) = cur else { break };
+            if ns != NsRef::Real(self.ast.tu) {
+                fp.required_starts.push((ns, limit));
+            }
+            cur = self.lookup.parent(ns);
+        }
+        if cur.is_some() {
+            return Err(());
+        }
+        if !matches!(
+            self.ast.decls.get(enclosing).kind(),
+            DeclKind::TranslationUnit | DeclKind::Namespace
+        ) {
+            let semantic = self.ast.enclosing_namespace_by_ctx(enclosing);
+            let member = direct_namespace_member_of(self.ast, enclosing, semantic).ok_or(())?;
+            fp.watched_enclosing_entities.push(member);
         }
         Ok(())
     }
@@ -806,9 +838,14 @@ impl<'a, 'c> ProofContext<'a, 'c> {
 
         for edges in &edges_by_scope[..=winning_idx] {
             for &(dir_id, target) in edges {
-                if let SplitDirectiveId::Written(d) = dir_id
-                    && !self.ast.decls.get(d).has(DeclFlags::IMPLICIT)
-                {
+                let is_implicit = matches!(
+                    dir_id,
+                    SplitDirectiveId::Written(d) if self.ast.decls.get(d).has(DeclFlags::IMPLICIT)
+                );
+                if is_implicit {
+                    continue;
+                }
+                if let SplitDirectiveId::Written(d) = dir_id {
                     fp.enqueue_decl(d);
                 }
                 if target != NsRef::Real(self.ast.tu) {
@@ -830,9 +867,14 @@ impl<'a, 'c> ProofContext<'a, 'c> {
         let mut edges = Vec::new();
         self.collect_edges_for_scope(ns, limit, out, &mut edges)?;
         for (dir_id, target) in edges {
-            if let SplitDirectiveId::Written(d) = dir_id
-                && !self.ast.decls.get(d).has(DeclFlags::IMPLICIT)
-            {
+            let is_implicit = matches!(
+                dir_id,
+                SplitDirectiveId::Written(d) if self.ast.decls.get(d).has(DeclFlags::IMPLICIT)
+            );
+            if is_implicit {
+                continue;
+            }
+            if let SplitDirectiveId::Written(d) = dir_id {
                 fp.enqueue_decl(d);
             }
             if target != NsRef::Real(self.ast.tu) {
@@ -924,11 +966,13 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             return SplitOpeningIndependence::Unknown;
         }
 
-        // Checks 1-6 per unresolved opening.
+        // Check 9: Out-of-line / enclosing semantic entities whose redeclarations
+        // live inside an unresolved opening (moving the opening would re-home or
+        // split the watched head's semantic lookup scope).
+        self.check_watched_enclosing_entities(fp, &mut affected);
+
+        // Checks 1-6 per unresolved opening (always run so Unknown takes precedence).
         for (idx, info) in self.unresolved.iter().enumerate() {
-            if affected[idx] {
-                continue;
-            }
             match self.check_single_unresolved(info, fp) {
                 Ok(true) => affected[idx] = true,
                 Ok(false) => {}
@@ -1065,6 +1109,35 @@ impl<'a, 'c> ProofContext<'a, 'c> {
             }
         }
         Ok(())
+    }
+
+    fn check_watched_enclosing_entities(&self, fp: &WatchedFootprint, affected: &mut [bool]) {
+        let ast = self.ast;
+        let mut mark_entity_redecls = |root_decl: DeclId| {
+            for r in ast.redecls_of(root_decl) {
+                if let Some(lex_ns) = enclosing_lexical_namespace(ast, r)
+                    && let Some(indices) = self.opening_to_inputs.get(&lex_ns)
+                {
+                    for &idx in indices {
+                        affected[idx] = true;
+                    }
+                }
+            }
+        };
+        for &member in &fp.watched_enclosing_entities {
+            mark_entity_redecls(member);
+            let entity = ast.described_template(member).unwrap_or(member);
+            if entity != member {
+                mark_entity_redecls(entity);
+            }
+            let primary_template = ast
+                .spec_info(entity)
+                .map(|(_, info)| info.template)
+                .or_else(|| ast.partial_spec_info(entity).map(|(_, info)| info.template));
+            if let Some(template) = primary_template {
+                mark_entity_redecls(template);
+            }
+        }
     }
 
     fn check_single_unresolved(
@@ -1649,6 +1722,52 @@ fn best_decl_loc(ast: &Ast, sm: &SourceManager, d: DeclId, lex_ns: DeclId) -> Lo
         return raw;
     }
     ast.namespace_def(lex_ns).map_or(Loc::INVALID, |def| def.namespace_kw)
+}
+
+/// Walks `decl` up its semantic ownership chain (skipping friends, lambda
+/// closures, linkage specifications, and exports) to the direct member of
+/// semantic namespace `semantic`, mirroring `OpeningSplit::ool_projected_scope`.
+fn direct_namespace_member_of(ast: &Ast, decl: DeclId, semantic: DeclId) -> Option<DeclId> {
+    let mut cur = decl;
+    for _ in 0..CHAIN_BOUND {
+        if ast.decls.get(cur).kind() == DeclKind::Friend {
+            let FriendTarget::Decl(target) = ast.decls.friend_target(cur) else {
+                return None;
+            };
+            cur = target;
+            continue;
+        }
+        let is_lambda = ast.closure_lambda(cur).is_some()
+            || ast
+                .decls
+                .record(ast.first(cur))
+                .is_some_and(|rec| rec.defn.contains(DefinitionBits::LAMBDA));
+        if is_lambda
+            && let Some(owner) = ast.closure_owner(cur)
+            && owner != cur
+        {
+            cur = owner;
+            continue;
+        }
+        let mut parent = ast.decls.get(cur).ctx()?;
+        while matches!(ast.decls.get(parent).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+            let next = ast.decls.get(parent).ctx()?;
+            if next == parent {
+                break;
+            }
+            parent = next;
+        }
+        if matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
+            && ast.primary_context(parent) == semantic
+        {
+            return Some(cur);
+        }
+        if ast.decls.get(parent).kind() == DeclKind::TranslationUnit {
+            return None;
+        }
+        cur = parent;
+    }
+    None
 }
 
 fn enclosing_lexical_namespace(ast: &Ast, d: DeclId) -> Option<DeclId> {

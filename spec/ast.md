@@ -5032,11 +5032,13 @@ reopen consistency and `abi_tag` preservation), unnamed namespaces
 (`[namespace.unnamed]`), namespace aliases (`[namespace.alias]`, both aliases
 declared in an unresolved opening and unresolved openings reopening an alias
 target), transitive using-directives (`[namespace.udir]`), block-scope `extern`
-declarations (`[basic.link]/6`), and whole-unit alias/directive nominations of
-the prospective moved nominee. Required namespace starts are checked against
-resolved openings outside `unresolved_openings` so an opening that is the sole
-provider of a nominated or matched namespace before a lookup site is not treated
-as independent.
+declarations (`[basic.link]/6`), out-of-line semantic lookup-scope chains and
+enclosing entity redeclarations (`[basic.lookup.unqual]`, `[namespace.memdef]/2`,
+`[class.mfct]/1`), and whole-unit alias/directive nominations of the prospective
+moved nominee. Required namespace starts are checked against resolved openings
+outside `unresolved_openings` so an opening that is the sole provider of a
+nominated, matched, or enclosing semantic namespace before a lookup site is not
+treated as independent.
 
 It returns `SplitOpeningIndependence`:
 
