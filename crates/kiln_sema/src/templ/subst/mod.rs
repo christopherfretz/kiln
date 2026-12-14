@@ -1664,6 +1664,22 @@ impl<'s, 'a, 'sm> Substituter<'s, 'a, 'sm> {
     pub fn template_arg(&mut self, a: TemplateArg, loc: Loc) -> SubstResult<TemplateArg> {
         let flags = self.sema.ast.types.arg_flags(a);
         if !flags.intersects(TypeFlags::DEPENDENT_INSTANTIATION | TypeFlags::UNEXPANDED_PACK) {
+            // An expression naming a template-local declaration
+            // (`ExprDeps::LOCAL`) is not dependent, but it names the
+            // specialization's own declaration: rebuilt, as in a body.
+            match a.view() {
+                ArgView::Expr { expr, .. } if self.needs_rebuild(expr) => {
+                    return self.expr_template_arg(expr);
+                }
+                ArgView::Profile(p) => {
+                    if let Some(e) = self.sema.ast.types.profile_expr(p)
+                        && self.needs_rebuild(e)
+                    {
+                        return self.expr_template_arg(e);
+                    }
+                }
+                _ => {}
+            }
             // A kept expression argument still odr-uses what it names in
             // the instantiation (`s.template f<&C::g>()` in a generic
             // lambda converted `&C::g` in a dependent context; clang's

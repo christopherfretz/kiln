@@ -237,7 +237,7 @@ pub use written_keys::{AttemptBuf, PartRead, ShadowFailedRepeat, TagHeadReads};
 pub use written_keys::{
     inst_event_work, reset_inst_event_work, reset_trait_init_work, trait_init_work,
 };
-pub use written_refs::MeasuredName;
+pub use written_refs::{MeasuredName, TemplateIdCapture, TemplateIdRecordSite};
 
 /// A delayed-typo diagnostic held for the end of its full-expression
 /// ([`Sema::begin_delayed_typos`]): its sequence number and the recovery

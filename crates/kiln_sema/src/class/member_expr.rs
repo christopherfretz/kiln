@@ -895,7 +895,25 @@ impl Sema<'_, '_> {
         let Some(m) = self.ovl.members.remove(&x) else { return x };
         let written = self.ast.types.args(targs).to_vec();
         let locs = std::mem::take(&mut self.templ.arg_locs);
-        let Ok(v) = self.get_var_spec(m.decls[0], &written, &locs, loc) else {
+        let tmpl = self.ast.first(m.decls[0]);
+        let Ok(conv) = self.check_template_args(tmpl, &written, &locs, loc) else {
+            return self.recover_err(&[m.base], loc);
+        };
+        if conv.by_address {
+            self.discard_resolved_nttp_exprs(&written);
+            let args = self.by_address_written_list(targs);
+            let base = if m.arrow { self.arrow_chain_object(m.base) } else { m.base };
+            return self.builder().dependent_member(
+                Some(base),
+                m.arrow,
+                m.name,
+                false,
+                m.nns,
+                Some(args),
+                loc,
+            );
+        }
+        let Ok(v) = self.var_spec_for_converted(tmpl, conv, &written, loc) else {
             return self.recover_err(&[m.base], loc);
         };
         // The specialization is named through the template lookup found

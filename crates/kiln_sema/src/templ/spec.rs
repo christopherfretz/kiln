@@ -25,6 +25,7 @@ use super::SpecHeadTarget;
 use crate::Sema;
 use crate::decl::TagUse;
 use crate::declspec::{DeclSpec, Declarator};
+use crate::templ::args::ConvertedArgs;
 use crate::templ::deduce::{DeducedArgs, Tdk};
 
 /// A declarator-id `v<args>` naming variable template `template` after a
@@ -490,7 +491,17 @@ impl Sema<'_, '_> {
                     }
                     return Ok((None, self.ast.types.elaborated(keyword, None, t)));
                 }
-                let spec = self.get_class_spec(tmpl, args, &locs, name_loc)?;
+                let tmpl = self.ast.first(tmpl);
+                let conv = self.check_template_args(tmpl, args, &locs, name_loc)?;
+                if conv.by_address {
+                    let t = self.by_address_class_type(name, tmpl, args, conv, name_loc);
+                    self.note_written_loc(
+                        crate::templ::written::WrittenKey::Type(t.without_quals()),
+                        name_loc,
+                    );
+                    return Ok((None, self.ast.types.elaborated(keyword, None, t)));
+                }
+                let spec = self.class_spec_for_converted(tmpl, conv, args, name_loc)?;
                 self.diagnose_template_id_use(spec, name_loc);
                 let resolved_list = self.resolved_written_arg_list(args);
                 if !self.tag_matches(spec, keyword) {
@@ -911,7 +922,7 @@ impl Sema<'_, '_> {
         var: bool,
         def: bool,
         range: Span,
-    ) -> Result<crate::templ::args::ConvertedArgs, ()> {
+    ) -> Result<ConvertedArgs, ()> {
         let name_loc = range.lo;
         if self.spec_args_invalid(args) {
             return Err(());
@@ -1161,14 +1172,7 @@ impl Sema<'_, '_> {
         range: Span,
     ) -> Result<DeclId, ()> {
         let name_loc = range.lo;
-        if self.spec_args_invalid(args) {
-            return Err(());
-        }
-        let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
-        let w = self.resolved_written_arg_list(args);
-        if !self.check_spec_scope(tmpl, false, name_loc) {
-            return Err(());
-        }
+        let (spec, w) = self.explicit_class_spec_arguments(tmpl, args, locs, name_loc)?;
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
         match info.kind {
             SpecKind::Undeclared => {}
@@ -1285,6 +1289,38 @@ impl Sema<'_, '_> {
         Ok(spec)
     }
 
+    /// Checks the arguments and keeps the written list for the declaration.
+    /// A dependent member specialization enters the enclosing pattern with
+    /// its substitution still pending.
+    fn explicit_class_spec_arguments(
+        &mut self,
+        tmpl: DeclId,
+        args: &[TemplateArg],
+        locs: &[Loc],
+        loc: Loc,
+    ) -> Result<(DeclId, ArgListId), ()> {
+        if self.spec_args_invalid(args) {
+            return Err(());
+        }
+        let primary = self.ast.first(tmpl);
+        let conv = self.check_template_args(primary, args, locs, loc)?;
+        if conv.by_address {
+            if !self.check_spec_scope(tmpl, false, loc) {
+                self.discard_resolved_nttp_exprs(args);
+                return Err(());
+            }
+            let spec = self.class_specialization_decl(primary, conv, args.len(), loc);
+            let written = self.resolved_written_arg_list(args);
+            return Ok((spec, self.by_address_written_list(written)));
+        }
+        let spec = self.class_spec_for_converted(primary, conv, args, loc)?;
+        let written = self.resolved_written_arg_list(args);
+        if !self.check_spec_scope(tmpl, false, loc) {
+            return Err(());
+        }
+        Ok((spec, written))
+    }
+
     /// The class-key for a redeclaration of explicit specialization `spec`
     /// written with `keyword`: keeps `spec`'s tag across a diagnosed
     /// union/class mismatch, otherwise takes `keyword`'s tag.
@@ -1397,6 +1433,27 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Checks the target arguments of a class or variable explicit
+    /// instantiation. The directive must name a concrete specialization.
+    pub(super) fn explicit_inst_arguments(
+        &mut self,
+        tmpl: DeclId,
+        args: &[TemplateArg],
+        locs: &[Loc],
+        arg_loc: Loc,
+        name_loc: Loc,
+    ) -> Result<ConvertedArgs, ()> {
+        let conv = self.check_template_args(tmpl, args, locs, arg_loc)?;
+        if conv.by_address {
+            self.discard_resolved_nttp_exprs(args);
+            let d =
+                self.diag(DiagId::sema_explicit_inst_not_known, name_loc).arg(self.decl_name(tmpl));
+            self.emit(d);
+            return Err(());
+        }
+        Ok(conv)
+    }
+
     /// `[extern] template class X<args>;` ([temp.explicit]): the
     /// specialization's definition is instantiated, and (an explicit
     /// instantiation definition, [temp.explicit]/10) the definitions of
@@ -1413,7 +1470,9 @@ impl Sema<'_, '_> {
         qual_record: Option<(Loc, Option<kiln_ast::NnsId>)>,
         name_loc: Loc,
     ) -> Result<DeclId, ()> {
-        let spec = self.get_class_spec(tmpl, args, locs, name_loc)?;
+        let primary = self.ast.first(tmpl);
+        let conv = self.explicit_inst_arguments(primary, args, locs, name_loc, name_loc)?;
+        let spec = self.class_spec_for_converted(primary, conv, args, name_loc)?;
         let written_list = self.resolved_written_arg_list(args);
         if let Some((inst_loc, qual_nns)) = qual_record {
             let first = self.note_explicit_inst_named(spec);

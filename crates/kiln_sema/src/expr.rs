@@ -7122,8 +7122,10 @@ impl Sema<'_, '_> {
             // `(f)(x)`, `(f<A>)(x)`, `(&f)(x)`, `(&t)(x)`: parentheses and
             // unary `&` stay around the resolved name (clang's
             // `FixOverloadedFunctionReference`).
+            use crate::overload::call::UnresolvedCall;
             match self.resolve_unresolved_call(callee, args, &braced) {
-                Some((e, adl)) if !self.is_err_expr(e) => {
+                Some(UnresolvedCall::Dependent(dep)) => self.rebuild_parens(callee, dep),
+                Some(UnresolvedCall::Resolved(e, adl)) if !self.is_err_expr(e) => {
                     adl_winner = adl;
                     single = (!addr).then_some(e);
                     if addr {

@@ -6,6 +6,8 @@
 
 mod declarative_verify;
 mod inst_verify;
+mod template_id;
+pub use template_id::{TemplateIdCapture, TemplateIdRecordSite};
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::{ExprFlags, ExprKind};
