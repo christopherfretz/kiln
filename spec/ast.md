@@ -5034,6 +5034,48 @@ or ambiguous component ends replay of that spelling. Evidence that cannot
 establish the site or binding refuses. Clients use the declarator form
 queries to check the other requirements of a complete declarator edit.
 
+###### Unresolved-opening independence for guarded directive pairs (WP-5254)
+
+`RequalSession::split_directive_pair_independence(unresolved_openings,
+watched_heads)` (backed by `NamespaceLookupAt::split_directive_pair_independence`)
+checks whether a supplied set of unresolved lexical namespace openings in a
+reader translation unit cannot change any of:
+
+1. the old and new directive nominations of a `with_split_directive_pair`
+   session (the rooted retained directive, every ordinary added directive, the
+   optional guarded stub and import, and the prospective moved nominee chain);
+2. the binding of any watched retained written head in `watched_heads` (as
+   replayed by `retained_namespace_lookup`);
+3. moved-nominee emptiness of the retained directive's nominee anywhere in that
+   translation unit, including later openings after the directive pair and
+   watched heads.
+
+The proof follows inline namespaces (`[namespace.def.inline]`, including inline
+reopen consistency and `abi_tag` preservation), unnamed namespaces
+(`[namespace.unnamed]`), namespace aliases (`[namespace.alias]`, both aliases
+declared in an unresolved opening and unresolved openings reopening an alias
+target), transitive using-directives (`[namespace.udir]`), block-scope `extern`
+declarations (`[basic.link]/6`), out-of-line semantic lookup-scope chains and
+enclosing entity redeclarations (`[basic.lookup.unqual]`, `[namespace.memdef]/2`,
+`[class.mfct]/1`), and whole-unit alias/directive nominations of the prospective
+moved nominee. Required namespace starts are checked against resolved openings
+outside `unresolved_openings` so an opening that is the sole provider of a
+nominated, matched, or enclosing semantic namespace before a lookup site is not
+treated as independent.
+
+It returns `SplitOpeningIndependence`:
+
+- `Independent` when every supplied opening has complete evidence and none can
+  affect the directive nominations, watched heads, or moved-nominee emptiness;
+- `Affected(openings)` listing each affecting supplied opening in deterministic
+  input order (deduplicated);
+- `Unknown` (fail closed) whenever the session was not built with
+  `with_split_directive_pair`, the translation unit uses a PCH snapshot prefix
+  or imported modules, any supplied opening or nested opening inside it is
+  macro-written, invalid, unclosed, or enclosed in `extern "C"` or `export`, or
+  required lookup, alias, directive, or emptiness evidence is missing or
+  ambiguous.
+
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 
 When `NamespaceLookupAt` checks local and enclosing class scopes before an
@@ -22605,7 +22647,11 @@ odr kinds: any of them makes the entity used.
   specialization is instantiated). A pattern witness alone sets `pattern`
   and the kind `Pattern`. A variable's witness is decided at the end of
   its full-expression, and a constant usable in constant expressions that
-  is only read there leaves none.
+  is only read there leaves none. When a value-dependent template argument
+  in a tracked template body has a known standard lvalue-to-rvalue conversion,
+  reads of local `constexpr` objects are decided at the instantiated
+  full-expression that contains the conversion. Trial conversions for
+  overload candidates leave the pattern witness pending.
 
   A witness is recorded on the entity that the named declaration
   declares, whatever scope the declaration is in. A block-scope `extern`
@@ -22613,13 +22659,15 @@ odr kinds: any of them makes the entity used.
   it redeclares. A block-scope variable that the template defines names
   itself.
 
-  An instantiation that keeps the position (a template argument in a
-  local's type, an array bound, an attribute argument) keeps the
-  declaration of the template definition in it. What the instantiation
-  uses is the entity that its own declaration declares. So each
-  block-scope declaration that an instantiation makes from a declaration
-  of the template definition records a *declared-from edge* between the
-  two entities, when they differ (`OdrUses::note_decl_edge`). The
+  Substituting a dependent naming position forms a witness for the
+  instantiated referent. This includes an argument that depends on the
+  address of a templated entity (spec/sema-templates.md §3.2).
+  When an instantiation reuses the definition's node for a naming
+  position, that node retains the declaration from the template definition.
+  What the instantiation uses is the entity that its own declaration
+  declares. Each block-scope declaration that an instantiation makes from
+  a declaration of the template definition records a *declared-from edge*
+  between the two entities when they differ (`OdrUses::note_decl_edge`). The
   instantiation's entity is its own (the copy of a block-scope variable
   the template defines, one per specialization) or one with linkage (the
   namespace-scope variable of a block-scope `extern` first declared in

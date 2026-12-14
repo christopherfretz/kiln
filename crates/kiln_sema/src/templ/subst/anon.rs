@@ -719,7 +719,7 @@ impl Substituter<'_, '_, '_> {
             }
             None => return Err(()),
         }
-        let conv = crate::templ::args::ConvertedArgs { sugared, canonical };
+        let conv = crate::templ::args::ConvertedArgs { sugared, canonical, by_address: false };
         Ok(self.sema.get_function_spec(it, &conv, at).ok())
     }
 

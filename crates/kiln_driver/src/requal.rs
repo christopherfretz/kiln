@@ -15,8 +15,8 @@ use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::{DeclName, DeclNameKind, DeclNameView};
 pub use kiln_ast::ns_lookup::{
     BoundarySide, ProjectedNamespace, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
-    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitRedeclaration,
-    SplitRedeclarations, SplitSide,
+    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
+    SplitRedeclaration, SplitRedeclarations, SplitSide,
 };
 use kiln_ast::ns_lookup::{
     DeclarativeOwnership, DeclarativeSpelling, NamespaceLookupAt, NsCounterfactual, NsRef,
@@ -413,6 +413,26 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         id: WrittenRefId,
     ) -> Result<RetainedNamespaceLookup, RequalReason> {
         split::retained_namespace_lookup(self, id)
+    }
+
+    /// Checks whether the supplied `unresolved_openings` cannot change:
+    /// 1. the old and new directive nominations of this split directive pair;
+    /// 2. the binding of any watched retained written head in `watched_heads`;
+    /// 3. moved-nominee emptiness of the retained directive's nominee anywhere
+    ///    in this translation unit.
+    ///
+    /// Follows inline namespaces (`[namespace.def.inline]`), namespace aliases
+    /// (`[namespace.alias]`), transitive using-directives (`[namespace.udir]`),
+    /// and later openings for moved-nominee emptiness. Fails closed with
+    /// [`SplitOpeningIndependence::Unknown`] whenever the session was not built
+    /// with [`Self::with_split_directive_pair`] or required evidence is missing.
+    #[must_use]
+    pub fn split_directive_pair_independence(
+        &self,
+        unresolved_openings: &[DeclId],
+        watched_heads: &[WrittenRefId],
+    ) -> SplitOpeningIndependence {
+        split::split_directive_pair_independence(self, unresolved_openings, watched_heads)
     }
 
     /// Returns the certified close/reopen plans for every distinct cut boundary
