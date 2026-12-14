@@ -3355,6 +3355,57 @@ int g = a + b;
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    #[test]
+    fn instantiation_verdict_stays_open_after_native_pch_restore() {
+        use kiln_ast::written_refs::{InstantiationStatus, InstantiationUnknown, RefRole};
+
+        use super::Capture;
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5265-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (header, pch, source) = (d.join("pattern.h"), d.join("pattern.pch"), d.join("use.cpp"));
+        std::fs::write(&header, "template<class T> bool f(T x) { return x == x; }\n").unwrap();
+        std::fs::write(&source, "\n").unwrap();
+        let (header, pch, source) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let flags = [compat, "-fkiln-written-ref-keys", "-fkiln-pch-snapshot"];
+            let err = Capture::default();
+            let rc = crate::run_as(
+                "kiln++",
+                &[
+                    &["-std=c++20", "-fkiln-pp-record"][..],
+                    &flags,
+                    &["-x", "c++-header", header, "-o", pch],
+                ]
+                .concat()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+                crate::Io {
+                    stdout: Box::new(Capture::default()),
+                    stderr: crate::SharedWriter::new(err.clone()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(rc, 0, "{}", err.text());
+            with_restored_pch(pch, source, &flags, |sm, _, ast, _| {
+                let refs = &ast.written_refs;
+                let (site, row) =
+                    refs.iter().find(|(_, row)| row.role == RefRole::Operator).unwrap();
+                assert!(sm.is_snapshot_prefix_loc(row.range.lo));
+                let index = refs.selection_coverage_index(ast, sm);
+                let result = refs.instantiation_verdict(ast, &index, site);
+                assert!(result.pattern.is_some());
+                assert_eq!(
+                    result.status,
+                    InstantiationStatus::Unknown(InstantiationUnknown::Artifact)
+                );
+            });
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     fn with_restored_pch<R>(
         pch_s: &str,
         use_s: &str,

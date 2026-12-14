@@ -12,6 +12,8 @@
 mod alias;
 #[path = "written_refs_selcov_evidence.rs"]
 mod evidence;
+#[path = "written_refs_instantiation.rs"]
+pub(super) mod instantiation;
 
 use std::fmt::Write as _;
 
@@ -309,6 +311,7 @@ pub struct SelectionCoverageIndex {
     unit_miss: Option<u32>,
     /// Instantiation and live-row tables for the substitution-evidence check.
     evidence: evidence::EvidenceIndex,
+    instantiation: instantiation::InstantiationIndex,
 }
 
 impl SelectionCoverageIndex {
@@ -334,6 +337,7 @@ impl SelectionCoverageIndex {
             + self.constraint_roots.capacity() * size_of::<((DeclId, u32), ExprId)>()
             + self.open_keys.capacity() * size_of::<(DeclId, Vec<(SubstKind, SubstKeyId)>)>()
             + self.evidence.heap_bytes()
+            + self.instantiation.heap_bytes()
             + self
                 .open_keys
                 .values()
@@ -1329,6 +1333,7 @@ impl WrittenRefs {
             })
             .collect();
         index.evidence = evidence::build(self, ast, sm);
+        index.instantiation = instantiation::InstantiationIndex::build(self);
         let uncovered_friends_by_record = collect_uncovered_friends(ast);
         for (id, entry) in self.iter() {
             if !index.misses_at.is_empty()

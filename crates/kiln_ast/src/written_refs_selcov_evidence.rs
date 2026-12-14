@@ -50,6 +50,24 @@ pub(super) struct EvidenceIndex {
 }
 
 impl EvidenceIndex {
+    pub(super) fn verdict_witness(&self, ast: &Ast, pattern: DeclId) -> bool {
+        let local = |&d| {
+            let kind = ast
+                .spec_info(d)
+                .map(|(_, spec)| spec.kind)
+                .or_else(|| ast.member_spec_info(d).map(|(_, spec)| spec.kind));
+            kind != Some(SpecKind::ExplicitInstantiationDeclaration)
+        };
+        self.fn_defs.contains_key(&pattern)
+            || [&self.class_insts, &self.fn_specs, &self.var_insts]
+                .iter()
+                .any(|map| map.get(&pattern).is_some_and(|instances| instances.iter().any(local)))
+    }
+
+    pub(super) fn verdict_gap(&self, chain: &[DeclId]) -> bool {
+        self.unclassified_all || chain.iter().any(|d| self.unclassified_patterns.contains(d))
+    }
+
     /// Approximate heap bytes owned by the evidence index.
     pub(super) fn heap_bytes(&self) -> usize {
         let map_vec = |m: &FxHashMap<DeclId, Vec<DeclId>>| -> usize {
@@ -69,7 +87,7 @@ impl EvidenceIndex {
 
 /// Immediate pattern origin of `d`, walking through `instantiated_from`,
 /// `spec_info`, and `member_spec_info` with exhaustive [`SpecKind`] handling.
-fn origin_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
+pub(super) fn origin_of(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some(p) = ast.instantiated_from(d)
         && p != d
     {

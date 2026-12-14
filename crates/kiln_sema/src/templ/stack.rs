@@ -576,6 +576,7 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("push_inst_frame");
         if self.instantiation_stopped() {
+            self.ast.written_refs.note_instantiation_gap();
             return false;
         }
         if self.stack_exhausted() || self.stack_low() {
@@ -585,6 +586,7 @@ impl Sema<'_, '_> {
             let _ = self.stack_ok(crate::stack_guard::StackPhase::Instantiation, poi);
             let _ = self.inst.stack.pop();
             self.inst.fatal = true;
+            self.ast.written_refs.note_instantiation_gap();
             return false;
         }
         let sfinae = match kind {
@@ -623,8 +625,10 @@ impl Sema<'_, '_> {
             self.emit(d);
             let _ = self.inst.stack.pop();
             self.inst.fatal = true;
+            self.ast.written_refs.note_instantiation_gap();
             return false;
         }
+        self.record_instantiation_frame(kind, entity, template);
         if kind.is_instantiation() {
             self.inst.report.open();
         }
@@ -667,6 +671,24 @@ impl Sema<'_, '_> {
         true
     }
 
+    /// Attributes an admitted frame before it becomes the active frame.
+    /// A TU sentinel borrows attribution from the nearest enclosing frame.
+    fn record_instantiation_frame(&mut self, kind: FrameKind, entity: DeclId, template: DeclId) {
+        if kind == FrameKind::MetaSubstitution {
+            self.ast.written_refs.note_instantiation_gap();
+        } else if entity != self.ast.tu && template != self.ast.tu {
+            self.ast.written_refs.note_instantiation_touch(entity, template);
+        } else if let Some(owner) = [entity, template]
+            .into_iter()
+            .chain(self.inst.stack.frames.iter().rev().flat_map(|f| [f.entity, f.template]))
+            .find(|&d| d != self.ast.tu)
+        {
+            self.ast.written_refs.note_instantiation_touch(owner, owner);
+        } else if !self.ast.written_refs.in_quiet_window() {
+            self.ast.written_refs.note_instantiation_gap();
+        }
+    }
+
     /// Counts work that could be reused after recording resumes (§18.19).
     /// A closure allocated by a canonical-root replay is reachable only
     /// through tooling's copy of the root. Its own template and its memo
@@ -680,6 +702,18 @@ impl Sema<'_, '_> {
             return;
         }
         self.ast.written_refs.note_quiet_fill();
+    }
+
+    /// Seals evidence only after the end-of-TU instantiation drain completed.
+    pub fn finish_instantiation_verdict(&mut self) {
+        let complete = self.inst.at_end_of_tu
+            && !self.instantiation_stopped()
+            && self.inst.pending.is_empty()
+            && self.inst.stack.is_empty()
+            && self.vtable_uses.is_empty()
+            && self.special.pending_tid_uses.is_empty()
+            && !self.has_errors();
+        self.ast.seal_instantiation_record(complete);
     }
 
     /// Pops the innermost frame, charging its meter to its template's

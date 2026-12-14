@@ -35,6 +35,7 @@ mod ns_layout;
 mod search;
 #[path = "written_refs_selcov.rs"]
 mod selcov;
+pub use selcov::instantiation::{InstantiationStatus, InstantiationUnknown, InstantiationVerdict};
 pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
@@ -1667,6 +1668,7 @@ pub struct WrittenRefs {
     /// arguments, spec/ast.md §18.8).
     no_nodes: bool,
     selection: SelectionCoverageState,
+    instantiation: selcov::instantiation::InstantiationRecord,
     /// The dump prefixes each line with the raw location of the name's
     /// start (`#<raw> `): the developer switch `KILN_WREF_RAW`, which the
     /// driver reads from the run's environment (spec/driver.md

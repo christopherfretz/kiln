@@ -20747,6 +20747,41 @@ part as before, and a module image withholds a region whose spans are not
 contiguous, which opens the groups of that declaration (`NoRegion`).
 Pairing is computed by the consumer and never carried.
 
+### 18.20 Instantiation verdict for a written operator (WP-5265)
+
+With written-reference keys enabled, a client builds the selection-coverage
+index (§18.19), then calls `WrittenRefs::instantiation_verdict(ast, ix, id)`.
+It returns the canonical source pattern when known and one of
+`NeverInstantiated`, `Instantiated { resolved, discarded }` or `Unknown` with
+a reason. It covers this translation unit and its configuration. The
+supported owners are function templates, function members and member
+function templates of class templates and partial specializations, and
+generic-lambda call-operator templates. Redeclarations and out-of-line
+definitions use the first declaration of the written template or member.
+
+`NeverInstantiated` requires a complete textual observation sealed after
+the pending instantiation and vtable drain and end-of-unit checks. Both
+the independent recorded touches and final AST witnesses must be absent
+for the pattern and its applicable enclosing patterns and template family.
+An observed substitution with no concrete witness gives `Unknown`.
+Explicit instantiation declarations remain absence barriers, including
+those that affect members, unless an independent local instance is
+proved. Keys-off, incomplete, carried-prefix, module and artifact runs
+cannot prove absence. The instantiation record is transient.
+
+An exact pattern's concrete specialization or a selection row can establish
+`Instantiated`. The `resolved` bit records a row for the site or a proved
+twin. The `discarded` bit records a concrete `if constexpr` branch that
+skipped the written site in an instantiated definition. Both bits may be
+set. A macro site does not supply either bit. An instantiated-but-discarded
+operator can have `Complete` selection coverage with zero rows, just like
+an unused template. The verdict distinguishes these cases.
+
+`KILN_VERIFY_WRITTEN_REFS=1` checks that positive witnesses for the verdict
+have an attributed touch in a complete local record. The dual-compatibility
+tests are in `crates/kiln_driver/tests/instantiation_verdict.rs`, with native
+PCH restore also checked in `crates/kiln_driver/src/pch_snapshot.rs`.
+
 ## 19. The declaration-extent table (WP-2090)
 
 An opt-in side table of the source extents of every declaration as

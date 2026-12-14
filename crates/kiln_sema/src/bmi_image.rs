@@ -6893,6 +6893,7 @@ impl Sema<'_, '_> {
         after_preamble: bool,
     ) {
         let Some(&main) = files.first() else { return };
+        self.ast.written_refs.note_instantiation_artifact();
         let len = self.diags.sm().text(main).len();
         let key = self.module_current_key().to_owned();
         let checked = decode_with(bytes, self.ast.written_refs.is_on()).and_then(|img| {

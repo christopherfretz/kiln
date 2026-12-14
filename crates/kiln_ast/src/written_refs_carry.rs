@@ -21,6 +21,7 @@
 //! | `selection.arg_lists` | state: parsed template argument list spans `(head, lo, hi)` (§18.19, WP-5165) |
 //! | `selection.quiet_depth` | transient: the open quiet windows, none at rest |
 //! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.19) |
+//! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
@@ -1192,6 +1193,7 @@ impl WrittenRefs {
         Ok(WrittenRefs {
             on,
             no_nodes: false,
+            instantiation: super::selcov::instantiation::InstantiationRecord::carried(),
             raw_dump: false,
             entries: s.entries,
             declared_max_owner: s.declared.iter().map(|&(_, d)| d.index()).max().unwrap_or(0),

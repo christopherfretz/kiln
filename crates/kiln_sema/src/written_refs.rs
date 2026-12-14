@@ -1948,6 +1948,11 @@ impl Sema<'_, '_> {
                 .arg(message)
                 .emit(self.diags);
         }
+        for at in refs.instantiation_verdict_faults(&self.ast, &index) {
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg("instantiation witness without an attributed touch")
+                .emit(self.diags);
+        }
         self.verify_selection_twins(&index);
         let suspended = refs.suspended_instantiations();
         if suspended != 0 {

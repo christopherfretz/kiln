@@ -79,6 +79,16 @@ pub enum InstantiationStatus {
     Instantiated { resolved: bool, discarded: bool },
     Unknown(InstantiationUnknown),
 }
+
+pub enum InstantiationUnknown {
+    UnsupportedOwner,
+    RecordingOff,
+    OpenUnit,
+    Artifact,
+    ExternDeclaration,
+    IncompleteEvidence,
+    SubstitutionSeen,
+}
 ```
 
 The reason distinguishes an unsupported owner or site, open/failed unit,
@@ -103,8 +113,10 @@ A positive verdict requires an AST witness for the exact pattern or a
 selection row of the site or its proved twins. A touch alone gives
 `Unknown(SubstitutionSeen)`. Filter extern-only concrete links out of the
 positive witnesses. A signature formed solely to match an extern directive
-is part of that obligation. Instantiated members with a proved body or
-independent local specialization/selection can still be positive.
+is part of that obligation. A keyed row alone does not distinguish how
+a specialization subject to an extern was reached. Instantiated members
+with a proved body or independent local specialization/selection can
+still be positive.
 
 The `resolved` bit means the selection group has a row, regardless of which
 other instances were observed. The `discarded` bit means an instantiated
