@@ -145,6 +145,7 @@ impl Sema<'_, '_> {
                     self.emit(d);
                     return None;
                 }
+                self.note_enum_fact_read(t);
                 crate::conv::rank::enum_data(self, t).and_then(|d| d.int_type)?
             }
         })

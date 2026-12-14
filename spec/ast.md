@@ -16079,8 +16079,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. A layout read such as `sizeof(U)` consults the extent of the class or enumeration
-  substituted for `U`, including a miss in a written enum-base (WP-5078). A key that uses only the
-  argument's type identity can keep its certificate. A variable's initializer publishes its miss
+  substituted for `U`, including a miss in a written enum-base (WP-5078). Substituting
+  `__underlying_type(U)` or converting a value to or from an enumeration reads its underlying or
+  promoted type. The read charges for a missed enum-base or, for a non-fixed underlying type, a
+  missed enumerator initializer. A key using a trait such as `std::underlying_type_t<U>` can read
+  that charge through a member extent and delegate it to its caller. These rules also cover
+  `sizeof(__underlying_type(U))` because substitution reads the transform before taking the size.
+  A key that uses only the argument's type identity can keep its certificate.
+  A variable's initializer publishes its miss
   under the first declaration (WP-5058), so a value read bound before the definition sees the bit
   after the definition, including for an out-of-line static data member. Rule H above accounts
   for missed explicit and partial specialization heads where the key reads their selection.

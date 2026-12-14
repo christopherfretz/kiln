@@ -375,3 +375,33 @@ template <class T, class U> struct EarlyPartial { using type = Other; };
 template <class U> using XA13Early = typename EarlyPartial<U, Unrelated>::type;
 using cA13Early = XA13Early<int>;
 template <class T> struct EarlyPartial<T, TrB<long>::type> { using type = Meta; };
+
+// A transform or numeric conversion reads the enum's representation
+// (WP-5111). The alias chain follows the same trait member and alias
+// template path as std::underlying_type_t without including a system header.
+enum class E10 : Pick<noexcept(W<long>()), short, long long>::type {};
+enum class CE10 : long long {};
+template <class U, bool = __is_enum(U)> struct Underlying {};
+template <class U> struct Underlying<U, true> { using type = __underlying_type(U); };
+template <class U> using UnderlyingT = typename Underlying<U>::type;
+template <class U> using A2 = IC<bool, __is_same(__underlying_type(U), char)>;
+template <class U> using A12 = UnderlyingT<U>;
+template <class U> using A16 = IC<bool, __is_same(__underlying_type(U), short)>;
+template <class U> using A17 = IC<unsigned long, sizeof(__underlying_type(U))>;
+template <class U> using A8 = IC<int, (int)(U)300>;
+template <class U> using A8To = IC<U, static_cast<U>(300)>;
+template <class U> using A8From = IC<int, static_cast<int>(U{})>;
+using a2 = A2<E9>;
+using a12 = A12<E9>;
+using a16 = A16<E10>;
+using a17 = A17<E9>;
+using a8 = A8<E9>;
+using a8To = A8To<E9>;
+using a8From = A8From<E10>;
+using c2 = A2<CE9>;
+using c12 = A12<CE9>;
+using c16 = A16<CE10>;
+using c17 = A17<CE9>;
+using c8 = A8<CE9>;
+using c8To = A8To<CE9>;
+using c8From = A8From<CE10>;

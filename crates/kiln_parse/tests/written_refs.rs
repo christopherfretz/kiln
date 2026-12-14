@@ -41105,20 +41105,58 @@ static_assert(gS4::value == {yes} && gS7::value == {yes});
 static_assert(kS8::value == {yes} && kS9::value == {yes} && kS10::value == {yes});
 static_assert(kS11::value == {yes} && kS12::value == {yes});
 static_assert(oLCC::value);
+static_assert(a2::value == {yes} && __is_same(a12, Pick<{yes}, char, int>::type));
+static_assert(a16::value == {yes} && a17::value == ({yes} ? sizeof(char) : sizeof(int)));
+static_assert(a8::value == ({yes} ? 44 : 300) && static_cast<int>(a8To::value) == a8::value);
+static_assert(a8From::value == 0 && c8From::value == 0);
+static_assert(!c2::value && __is_same(c12, int) && !c16::value && c17::value == sizeof(int));
+static_assert(c8::value == 300 && static_cast<int>(c8To::value) == 300);
 "
             );
-            let (accounts, dump) = key_accounts("ns_read_coverage.cpp", &twin, compat);
+            let (tu, _, dump) =
+                parse_written_refs_checked("ns_read_coverage.cpp", &twin, compat, true);
+            let accounts = key_closures_of(&tu.ast);
             for label in WP5062_COVERAGE_CHARGED {
                 assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(1)),
+                    accounts.get(label).map(|&(own, _, _)| own),
+                    Some(Some(1)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             for label in WP5062_COVERAGE_COMPLETE {
                 assert_eq!(
+                    accounts.get(label).map(|&(own, _, _)| own),
+                    Some(Some(0)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (label, own) in [
+                ("alias:A2<E9>", 1),
+                ("alias:A12<E9>", 0),
+                ("alias:A16<E10>", 1),
+                ("alias:A17<E9>", 1),
+                ("alias:A8<E9>", 1),
+                ("alias:A8To<E9>", 1),
+                ("alias:A8From<E10>", 1),
+            ] {
+                assert_eq!(
                     accounts.get(label),
-                    Some(&Some(0)),
+                    Some(&(Some(own), true, false)),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in [
+                "alias:A2<CE9>",
+                "alias:A12<CE9>",
+                "alias:A16<CE10>",
+                "alias:A17<CE9>",
+                "alias:A8<CE9>",
+                "alias:A8To<CE9>",
+                "alias:A8From<CE10>",
+            ] {
+                assert_eq!(
+                    accounts.get(label),
+                    Some(&(Some(0), false, true)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
