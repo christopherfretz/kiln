@@ -296,20 +296,20 @@ pub(super) fn check_retained_specialized_owner(
     // Names in the retained template arguments are looked up at this same
     // lexical site. A split or companion directive can still change them.
     let arguments = Span::new(refs.get(class).range.hi, member_row.range.lo);
-    let rows = session.rows_covering(member, arguments).ok_or(R::NoEvidence)?;
-    let tu = NsRef::Real(ast.tu);
-    for (at, id) in rows {
-        if super::position::contains(session.sm, arguments, at)
-            && !class_steps.contains(&id)
-            && refs.get(id).flags & REF_BUILTIN == 0
-        {
-            respell_admissible(session, id, 0, tu, false)?;
-        }
-    }
+    check_retained_argument_bindings(session, member, arguments, &class_steps)?;
+    check_retained_specialization_definition(session, specialization)
+}
 
+fn check_retained_specialization_definition(
+    session: &RequalSession<'_, '_>,
+    specialization: DeclId,
+) -> Result<(), RequalReason> {
+    use RequalReason as R;
     // A definition outside the template's direct namespace can use a
     // qualified name or an inline-namespace member. Keep its own lookup
     // and declarative ownership, including through new using-directives.
+    let ast = session.ast;
+    let refs = &ast.written_refs;
     let definition = ast.definition(specialization).ok_or(R::NoEvidence)?;
     let extent = ast.decl_extent(definition).ok_or(R::NoEvidence)?;
     let rows = session.rows_covering(definition, extent.name).ok_or(R::NoEvidence)?;
@@ -323,7 +323,28 @@ pub(super) fn check_retained_specialized_owner(
         })
         .ok_or(R::NoEvidence)?
         .1;
-    respell_admissible(session, head, 0, tu, false)?;
+    respell_admissible(session, head, 0, NsRef::Real(ast.tu), false)?;
+    let arguments = Span::new(refs.get(head).range.hi, extent.name.hi);
+    check_retained_argument_bindings(session, definition, arguments, &[])
+}
+
+fn check_retained_argument_bindings(
+    session: &RequalSession<'_, '_>,
+    declaration: DeclId,
+    arguments: Span,
+    class_steps: &[WrittenRefId],
+) -> Result<(), RequalReason> {
+    let ast = session.ast;
+    let rows = session.rows_covering(declaration, arguments).ok_or(RequalReason::NoEvidence)?;
+    let tu = NsRef::Real(ast.tu);
+    for (at, id) in rows {
+        if super::position::contains(session.sm, arguments, at)
+            && !class_steps.contains(&id)
+            && ast.written_refs.get(id).flags & REF_BUILTIN == 0
+        {
+            respell_admissible(session, id, 0, tu, false)?;
+        }
+    }
     Ok(())
 }
 
@@ -353,7 +374,7 @@ pub(super) fn declarator_edit(
     {
         return Err(R::UnsupportedForm);
     }
-    let ptr_operators = ptr_operators(session, declaration, extent)?;
+    let ptr_operators = ptr_operators(session, declaration, extent, form)?;
     let suffix = if variable {
         if form == MemberDeclaratorForm::TrailingReturn {
             return Err(R::TrailingReturnForm);
@@ -411,9 +432,10 @@ fn rooted_declarator_name(kind: DeclKind, name: DeclName) -> bool {
 /// `[dcl.ptr]`, `[dcl.ref]`; WP-4968): each `*` with its attributes and
 /// cv-qualifiers, `&` or `&&` with its attributes, as in `R &ns::f(...)`,
 /// `R *const ns::f(...)` or `R &[[attr]] ns::f(...)`. Empty when the
-/// declarator starts at its declarator-id. A class member's declarator, a
-/// pointer to member (`R X::*ns::f()`), a parenthesized declarator (a
-/// function returning a pointer to function or to an array,
+/// declarator starts at its declarator-id. A retained explicit specialization
+/// can also leave its member's ptr-operators before the new parentheses.
+/// Other class members, a pointer to member (`R X::*ns::f()`), a parenthesized
+/// declarator (a function returning a pointer to function or to an array,
 /// `R (*ns::f())(int)`), an alternative token (`bitand`) or a
 /// vendor qualifier refuse with `UnsupportedForm`; a comment or macro
 /// expansion between them refuses as in the declarator-id.
@@ -421,6 +443,7 @@ fn ptr_operators(
     session: &RequalSession<'_, '_>,
     declaration: DeclId,
     extent: DeclExtent,
+    form: MemberDeclaratorForm,
 ) -> Result<Vec<Token>, RequalReason> {
     use RequalReason as R;
     if extent.own.lo == extent.qual {
@@ -428,10 +451,21 @@ fn ptr_operators(
     }
     let ast = session.ast;
     let decl = ast.decls.get(declaration);
-    if decl.kind() == DeclKind::CXXMethod
-        || decl.ctx().is_none_or(|owner| ast.decls.record(owner).is_some())
-    {
-        return Err(R::UnsupportedForm);
+    let owner = decl.ctx().ok_or(R::UnsupportedForm)?;
+    if decl.kind() == DeclKind::CXXMethod || ast.decls.record(owner).is_some() {
+        let outer_class = std::iter::successors(Some(owner), |&d| ast.decls.get(d).ctx())
+            .take_while(|&d| ast.decls.record(d).is_some())
+            .last();
+        // MemberDeclarator::new has checked the exact retained specialization
+        // for this split. This form leaves the operators in their old scope.
+        if !session.opening_split
+            || form != MemberDeclaratorForm::ParenthesizedRooted
+            || !outer_class
+                .and_then(|d| ast.spec_info(d))
+                .is_some_and(|(_, spec)| spec.kind == SpecKind::ExplicitSpecialization)
+        {
+            return Err(R::UnsupportedForm);
+        }
     }
     if !extent.own.lo.is_file() {
         return Err(R::InsideMacroInvocation);

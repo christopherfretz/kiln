@@ -472,6 +472,9 @@ pub(super) fn owning_class(
     let mut definitions = Vec::new();
     loop {
         let pattern = match ast.spec_info(record) {
+            None if retained_explicit && ast.partial_spec_info(record).is_some() => {
+                return Err(R::MemberSpecialization);
+            }
             None => record,
             Some((_, s))
                 if matches!(s.kind, SpecKind::Undeclared | SpecKind::ImplicitInstantiation)

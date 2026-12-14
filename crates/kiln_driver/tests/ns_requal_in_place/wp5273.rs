@@ -62,6 +62,7 @@ fn cut(
 }
 
 #[test]
+#[allow(clippy::too_many_lines, reason = "Keeps the complete macro-cut and edit sequence together")]
 fn split_retained_specialization_matches_the_downstream_macro_cut() {
     let sources = Sources::new(SLIP_HEADER, SLIP_SOURCE);
     for compat in ["19", "22"] {
@@ -227,6 +228,10 @@ int main() {
 ";
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "Checks the accepted and refused members in the same split"
+)]
 fn split_keeps_only_proved_explicit_class_member_qualifiers() {
     let sources = Sources::new("", MEMBERS);
     for compat in ["19", "22"] {
@@ -361,6 +366,30 @@ using namespace legacy::detail;
 int detail::Keep<Value>::member = 5;
 int main() { return legacy::detail::Keep<legacy::detail::Value>::member - 5; }
 ";
+    retained_argument_lookup(
+        source,
+        "using namespace legacy::detail;",
+        "detail::Keep<Value>::member",
+    );
+}
+
+#[test]
+fn explicit_specialization_rechecks_names_in_the_specialization_definition() {
+    let source = "\
+namespace legacy { namespace detail {
+template<class T> struct Keep { static int member; };
+} namespace args { using Tag = int; } }
+namespace legacy { namespace other { using Tag = float; } }
+using namespace legacy;
+using namespace legacy::args;
+template<> struct detail::Keep<Tag> { static int member; };
+int detail::Keep<int>::member = 5;
+int main() { return legacy::detail::Keep<int>::member - 5; }
+";
+    retained_argument_lookup(source, "using namespace legacy::args;", "detail::Keep<int>::member");
+}
+
+fn retained_argument_lookup(source: &str, directive: &str, declarator: &str) {
     let sources = Sources::new("", source);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {
@@ -370,12 +399,7 @@ int main() { return legacy::detail::Keep<legacy::detail::Value>::member - 5; }
             let moved = ast.namespace_def(opening(fe, "main.cpp", "other")).unwrap().parent;
             let target = NsRef::Real(ast.primary_context(opening(fe, "main.cpp", "detail")));
             let added = AddedUsingDirective {
-                at: at(
-                    fe,
-                    source,
-                    "using namespace legacy::detail;",
-                    "using namespace legacy::detail;".len(),
-                ),
+                at: at(fe, source, directive, directive.len()),
                 written: &[acme, other],
                 rooted: true,
                 target: &[acme, other],
@@ -392,7 +416,7 @@ int main() { return legacy::detail::Keep<legacy::detail::Value>::member - 5; }
                 )
                 .unwrap()
             };
-            let member = terminal(fe, source, "detail::Keep<Value>::member");
+            let member = terminal(fe, source, declarator);
             assert!(respell_admissible(&split(&[]), member, 1, target, true).is_ok());
             assert_eq!(
                 respell_admissible(&split(&[added]), member, 1, target, true),
@@ -401,15 +425,12 @@ int main() { return legacy::detail::Keep<legacy::detail::Value>::member - 5; }
         });
         let edited = source
             .replace("namespace legacy { namespace other", "namespace acme { namespace other")
-            .replace("int detail::Keep<Value>", "int ::legacy::detail::Keep<Value>");
+            .replace(&format!("int {declarator}"), &format!("int ::legacy::{declarator}"));
         clang(&sources, compat, &edited, None);
         clang(
             &sources,
             compat,
-            &edited.replace(
-                "using namespace legacy::detail;",
-                "using namespace legacy::detail;\nusing namespace ::acme::other;",
-            ),
+            &edited.replace(directive, &format!("{directive}\nusing namespace ::acme::other;")),
             Some("ambiguous"),
         );
     }

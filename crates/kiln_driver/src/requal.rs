@@ -1149,7 +1149,7 @@ pub enum RequalReason {
     FriendMemberDeclarator,
     /// Another declaration of the moved class stays in its old namespace.
     KeptClassRedeclaration,
-    /// The class move lacks exact evidence for a member specialization.
+    /// The class move or split lacks exact evidence for a member's specialization.
     MemberSpecialization,
     /// The class move cannot certify lookup within a conversion type-id.
     ConversionTypeLookup,
