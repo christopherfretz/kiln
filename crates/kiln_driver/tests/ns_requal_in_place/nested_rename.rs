@@ -753,6 +753,118 @@ fn a_nested_macro_root_requires_the_new_name_to_survive_rescan() {
     }
 }
 
+#[test]
+fn rule_h_attack_one_definition_cannot_edit_both_top_level_and_nested_roots() {
+    let src = "#define OPEN namespace legacy {\n\
+         OPEN int top = 1; }\n\
+         namespace outer { OPEN int nested = 2; } }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            for (root, other, other_invocation) in [
+                (&["legacy"][..], &["outer", "legacy"][..], "OPEN int nested"),
+                (&["outer", "legacy"][..], &["legacy"][..], "OPEN int top"),
+            ] {
+                let refusal = renamed(fe, root, "acme").unwrap_err();
+                assert_eq!(refusal.reason, R::Landing(LandingReason::LandingDiffers));
+                assert_eq!(refusal.boundary, Some(at(fe, src, other_invocation, 0)));
+                assert_eq!(refusal.decl, Some(namespace(fe, other)));
+            }
+        });
+        let edited = src.replacen("namespace legacy", "namespace acme", 1);
+        clang(
+            &sources,
+            compat,
+            &format!("{edited}int main() {{ return legacy::top + outer::acme::nested - 3; }}"),
+            Some("use of undeclared identifier 'legacy'"),
+        );
+    }
+}
+
+#[test]
+fn rule_h_attack_an_active_redefinition_ties_both_macro_sites() {
+    let src = "#define OPEN namespace outer::legacy {\n\
+         OPEN int a = 1; }\n\
+         #define OPEN namespace outer::legacy {\n\
+         OPEN int b = 2; }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let refusal = renamed(fe, &["outer", "legacy"], "acme").unwrap_err();
+            assert_eq!(refusal.reason, R::Landing(LandingReason::MacroRedefined));
+        });
+        let edited = src.replacen("outer::legacy", "outer::acme", 1);
+        clang(
+            &sources,
+            compat,
+            &format!(
+                "#pragma clang diagnostic error \"-Wmacro-redefined\"\n{edited}int main() {{}}"
+            ),
+            Some("'OPEN' macro redefined"),
+        );
+    }
+}
+
+#[test]
+fn rule_h_attack_undef_separates_top_level_and_nested_macro_sites() {
+    let src = "#define OPEN namespace legacy {\n\
+         OPEN int top = 1; }\n\
+         #undef OPEN\n\
+         #define OPEN namespace outer::legacy {\n\
+         OPEN int nested = 2; }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let session = renamed(fe, &["outer", "legacy"], "acme").unwrap();
+            let [header] = session.renamed_headers() else { panic!("one renamed opening") };
+            let site = at(fe, src, "outer::legacy", "outer::".len());
+            assert_eq!(header.site, site);
+            assert_eq!(session.header_site(site), Ok(1));
+            assert_eq!(
+                session.header_site(at(fe, src, "legacy", 0)),
+                Err(R::Landing(LandingReason::LandingDiffers)),
+            );
+        });
+        let edited = src.replacen("outer::legacy", "outer::acme", 1);
+        clang(
+            &sources,
+            compat,
+            &format!("{edited}int main() {{ return legacy::top + outer::acme::nested - 3; }}"),
+            None,
+        );
+    }
+}
+
+#[test]
+fn rule_h_attack_nested_inline_enclosures_share_the_root_invocation() {
+    let src = "#define OPEN namespace outer::inline v1::inline v2::legacy {\n\
+         OPEN int a = 3; }\n\
+         int read() { return outer::legacy::a; }\n\
+         int main() { return read() - 3; }\n";
+    let independent = "#define OUTER namespace outer::inline v1 {\n\
+         #define OPEN inline namespace v2 { namespace legacy {\n\
+         OUTER OPEN int a = 3; } } }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let session = renamed(fe, &["outer", "v1", "v2", "legacy"], "acme").unwrap();
+            let [header] = session.renamed_headers() else { panic!("one renamed opening") };
+            let site = at(fe, src, "legacy", 0);
+            assert_eq!(header.site, site);
+            assert_eq!(session.header_site(site), Ok(1));
+            let row = row_at(fe, src, "outer::legacy::a", Expr);
+            assert_eq!(ask(fe, &session, row, 2, "outer::acme"), "ok outer::acme");
+        });
+        clang(&sources, compat, &src.replace("legacy", "acme"), None);
+        Sources::new("", independent).check(compat, |fe| {
+            let refusal = renamed(fe, &["outer", "v1", "v2", "legacy"], "acme").unwrap_err();
+            assert_eq!(refusal.reason, R::InsideMacroInvocation);
+            assert_eq!(refusal.boundary, Some(at(fe, independent, "OPEN int", 0)));
+            assert_eq!(refusal.decl, Some(namespace(fe, &["outer", "v1"])));
+        });
+    }
+}
+
 const NAMES_OF_THE_ROOT: &str = "namespace outer { namespace legacy { int f16() { return 16; } }\n\
      namespace user { using namespace legacy; int a() { return f16(); } }\n\
      namespace L1 = legacy;\n\
