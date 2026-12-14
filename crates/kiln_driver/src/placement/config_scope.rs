@@ -11086,6 +11086,7 @@ mod tests {
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
             pure_split_closers: FxHashMap::default(),
+            conditional_members: FxHashMap::default(),
         };
         assert_eq!(
             check_instance_before(&cs, base, base, false),
