@@ -4621,12 +4621,10 @@ certified under strict soundness rules (WP-5178):
   and requires C++20 (`Std::Cxx20`); component 0 cannot be inline
   (`[namespace.def.general]/1`). Top-level `inline namespace` roots at
   translation-unit scope remain refused with `UnsupportedForm`. Whenever an
-  inline namespace participates in a cut split, the split refuses if either
-  projected side's earliest start in translation-unit order is an unedited
-  non-inline opening (preventing either side from silently becoming
-  non-inline). For whole-opening splits with no cuts, a projected side whose
-  earliest opening is non-inline remains non-inline and refuses any later
-  `inline` opening on that side.
+  inline namespace participates in any split (cut or whole-opening; WP-5235),
+  the split refuses if either projected side's earliest start in
+  translation-unit order is an unedited non-inline opening (preventing either
+  side from silently losing inline-ness under `[namespace.def]/5`).
 - **Allowlisted namespace attributes:** Single-component openings in the reopen
   chain carrying only non-implicit, non-pragma attributes from the closed
   allowlist `{visibility, type_visibility, abi_tag, deprecated}` certify and
@@ -4705,10 +4703,11 @@ exists at a lookup limit iff at least one opening or segment of that namespace
 (or of a descendant reopening it along its root-to-run brace chain) starts before
 that limit and is module-visible. Each projected parent carries an implicit
 using-directive edge to its projected unnamed child starting at that side's
-earliest unnamed opening or segment start, and inline namespaces are inline on
-a projected side whenever that side's earliest start is a written `inline`
-opening or a synthesized cut reopen (refusing any later `inline` opening or cut
-reopen on a side whose earliest start was an unedited non-inline opening).
+earliest unnamed opening or segment start, and inline namespaces remain inline
+on every projected side (refusing any split, cut or whole-opening, when a
+projected side's earliest start is an unedited non-inline opening rather than a
+written `inline` opening or a synthesized cut reopen; `[namespace.def]/5`,
+WP-5235).
 
 An opening can extend a namespace through omitted inline parents
 (`[namespace.def.general]/3`, WP-5219). The lexical opening supplies the
@@ -4958,8 +4957,10 @@ anonymous flags. Query successive parents to walk the chain to the translation
 unit. The translation unit has no parent or name and both flags are false.
 An unnamed namespace has a parent and the anonymous flag and has no name
 (`[namespace.unnamed]`). The inline flag follows the first opening of the
-resulting namespace (`[namespace.def.general]`), including when the split
-separates an inline original from a plain reopening. Aliases and merged
+resulting namespace (`[namespace.def.general]`); an in-place split refuses if
+separating an inline original from a plain reopening would leave either
+projected side starting at a non-inline opening (`[namespace.def]/5`, WP-5235).
+Aliases and merged
 namespaces report the canonical target's metadata. Rehomes report the new
 parent. Invalid IDs and unprovable alias bindings or ancestry refuse. IDs
 belong to the session that assigned them.
