@@ -12803,6 +12803,68 @@ int later = UNUSED_OPEN;
     }
 }
 
+/// [cpp.concat], [cpp.rescan], [lex.ppnumber]: only a raw numeric
+/// argument to a proved suffix helper can discharge the paste obligation.
+#[test]
+fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
+    let dir = scratch::scratch("wp5290-literal-suffix-paste");
+    let src = include_str!("fixtures/wp5290-literal-suffix-macros.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+            let verdict = |name| external_macro_neutrality(u.ast, u.sm, u.pp, name);
+            for name in
+                ["NUMBER", "NUMBER_ALIAS", "DIRECT_NUMBER", "DIGRAPH_NUMBER", "REDEFINED_NUMBER"]
+            {
+                assert_eq!(verdict(name), ExternalMacroNeutrality::HeadNeutral, "{compat} {name}");
+            }
+            for name in [
+                "SUFFIX",
+                "PARAMETER",
+                "IDENTIFIER",
+                "UNEXPANDED",
+                "EMPTY",
+                "MULTI_TOKEN",
+                "TWO_ARGS_CALL",
+                "REPEATED_CALL",
+                "KEYWORD_RESULT",
+                "PUNCTUATOR_RESULT",
+                "GNU_RESULT",
+                "FROM_SKIPPED_HELPER",
+                "FROM_PUSHED",
+                "MIXED_NUMBER",
+            ] {
+                assert_eq!(
+                    verdict(name),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
+                    "{compat} {name}"
+                );
+            }
+            assert!(matches!(
+                verdict("NON_NEUTRAL"),
+                ExternalMacroNeutrality::NonNeutral(p) if p.reason == NonNeutralMacroReason::ScopeKeyword
+            ));
+            for options in [
+                PlacementOptions::off(),
+                PlacementOptions::off().with_a6_observed_configurations(true),
+            ] {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "SKIPPED_ROOT",
+                    &options,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        });
+    }
+}
+
 /// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
 /// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
 /// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
@@ -12922,27 +12984,21 @@ int ok = NEUTRAL_NUM;
                     other => panic!("{compat} expected NonNeutral for {cmd_bad}, got {other:?}"),
                 }
             }
-            // Unclosable aliases (undefined target, cycle, paste referent, skipped referent)
+            // Unclosable aliases (undefined target, cycle, skipped referent)
             // stay `Unknown(MacroAlias)`.
-            for alias in [
-                "ALIAS_TO_UNDEF",
-                "ALIAS_FN",
-                "CYC_A",
-                "CYC_B",
-                "ALIAS_TO_PASTE",
-                "ALIAS_TO_SKIPPED",
-            ] {
+            for alias in ["ALIAS_TO_UNDEF", "ALIAS_FN", "CYC_A", "CYC_B", "ALIAS_TO_SKIPPED"] {
                 assert_eq!(
                     external_macro_neutrality(u.ast, u.sm, u.pp, alias),
                     ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
                     "{compat} `{alias}` must be Unknown(MacroAlias)"
                 );
             }
-            // Token paste -> Unknown(TokenPaste).
-            assert_eq!(
-                external_macro_neutrality(u.ast, u.sm, u.pp, "PASTE_M"),
-                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
-            );
+            for name in ["PASTE_M", "ALIAS_TO_PASTE"] {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, name),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
+                );
+            }
             // Skipped `#define` only -> Unknown(SkippedDefine).
             assert_eq!(
                 external_macro_neutrality(u.ast, u.sm, u.pp, "SKIPPED_ONLY"),

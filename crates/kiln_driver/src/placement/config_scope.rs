@@ -13059,6 +13059,51 @@ fn def_provenance(
     NonNeutralMacroProvenance { file, line, loc, reason }
 }
 
+/// Recognizes only a helper whose sole parameter occurs once, as the left
+/// operand of a literal-suffix paste ([cpp.concat], [lex.ppnumber]).
+fn is_literal_suffix_helper(def: &kiln_pp::MacroDef, syms: &Interner) -> bool {
+    let [param] = def.params() else { return false };
+    if def.is_builtin() || !def.is_function_like() || def.is_variadic() {
+        return false;
+    }
+    let mut body = def.body().map(|t| t.kind);
+    let (
+        Some(TokKind::Identifier(left)),
+        Some(TokKind::Punct(Punct::HashHash)),
+        Some(TokKind::Identifier(suffix)),
+        None,
+    ) = (body.next(), body.next(), body.next(), body.next())
+    else {
+        return false;
+    };
+    left == *param
+        && suffix != *param
+        && matches!(
+            syms.as_str(suffix),
+            "u" | "U"
+                | "l"
+                | "L"
+                | "ll"
+                | "LL"
+                | "ul"
+                | "uL"
+                | "Ul"
+                | "UL"
+                | "lu"
+                | "lU"
+                | "Lu"
+                | "LU"
+                | "ull"
+                | "uLL"
+                | "Ull"
+                | "ULL"
+                | "llu"
+                | "llU"
+                | "LLu"
+                | "LLU"
+        )
+}
+
 /// Inspects a single live `Definition` for Part (2) per-command neutrality
 /// without mutating `syms` (WP-5278 / WP-5282).
 ///
@@ -13074,6 +13119,7 @@ fn analyze_pp_def_neutrality<'a>(
     name: &str,
     d: &kiln_pp::Definition,
     all_macro_names: &FxHashSet<&'a str>,
+    literal_suffix_helpers: &FxHashSet<&'a str>,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     if d.def.is_builtin() {
         return if is_fixed_builtin_macro(name) {
@@ -13184,6 +13230,18 @@ fn analyze_pp_def_neutrality<'a>(
                     if is_scope_keyword(s) {
                         has_scope_keyword = true;
                     }
+                    // The argument adjacent to ## is used as written. A
+                    // single pp-number stays a pp-number after suffix
+                    // pasting and its result cannot be rescanned as a name.
+                    if let [_, open, arg, close, ..] = &body[k..]
+                        && open.kind == TokKind::Punct(Punct::LParen)
+                        && arg.kind == TokKind::PpNumber
+                        && close.kind == TokKind::Punct(Punct::RParen)
+                        && literal_suffix_helpers.contains(s)
+                    {
+                        k += 4;
+                        continue;
+                    }
                     if s != name
                         && !matches!(s, "__VA_OPT__" | "__VA_ARGS__")
                         && !is_fixed_builtin_macro(s)
@@ -13248,9 +13306,9 @@ fn analyze_pp_def_neutrality<'a>(
 /// cycle detection:
 /// - Any referenced macro that evaluates to `NonNeutral(prov)` makes the
 ///   referring macro `NonNeutral(prov)` (precedence over `Unknown`).
-/// - Cycles (`A -> B -> A`), unresolved bare aliases, token pastes (`##`), and
-///   references to `Unknown` macros stay `Unknown(MacroAlias)` (or the local
-///   `Unknown` reason).
+/// - Unproved token pastes remain `Unknown(TokenPaste)` through references.
+///   Cycles, unresolved bare aliases and other unresolved references use
+///   `Unknown(MacroAlias)` or retain the local `Unknown` reason.
 /// - If every referenced macro closes to `HeadNeutral` and the body itself is
 ///   balanced and head-neutral, the referring macro closes to `HeadNeutral`.
 struct NeutralityIndex<'a> {
@@ -13261,6 +13319,7 @@ struct NeutralityIndex<'a> {
     skipped_define_names: FxHashSet<&'a str>,
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
+    literal_suffix_helpers: FxHashSet<&'a str>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
 }
 
@@ -13292,6 +13351,15 @@ impl<'a> NeutralityIndex<'a> {
             all_macro_names.insert(ename);
             push_pop_names.insert(ename);
         }
+        let literal_suffix_helpers = defs_by_name
+            .iter()
+            .filter_map(|(&name, defs)| {
+                (!skipped_define_names.contains(name)
+                    && !push_pop_names.contains(name)
+                    && defs.iter().all(|d| is_literal_suffix_helper(&d.def, syms)))
+                .then_some(name)
+            })
+            .collect();
         Self {
             sm,
             syms,
@@ -13300,6 +13368,7 @@ impl<'a> NeutralityIndex<'a> {
             skipped_define_names,
             push_pop_names,
             all_macro_names,
+            literal_suffix_helpers,
             memo: FxHashMap::default(),
         }
     }
@@ -13367,13 +13436,16 @@ impl<'a> NeutralityIndex<'a> {
                     name,
                     d,
                     &self.all_macro_names,
+                    &self.literal_suffix_helpers,
                 );
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
                 }
                 if let Some(u) = unk
-                    && first_unknown.is_none()
+                    && (first_unknown.is_none()
+                        || (u == UnknownNeutralityReason::TokenPaste
+                            && first_unknown == Some(UnknownNeutralityReason::MacroAlias)))
                 {
                     first_unknown = Some(u);
                 }
@@ -13394,7 +13466,7 @@ impl<'a> NeutralityIndex<'a> {
 
         // Close referenced macros transitively; `NonNeutral` always takes
         // precedence over `Unknown`.
-        let mut any_ref_unknown = false;
+        let mut ref_unknown = None;
         let mut hit_cycle = false;
         for ref_name in referenced {
             let (ref_verdict, ref_cycle) = self.eval_local_rec(ref_name, visiting, cycle_unknown);
@@ -13408,8 +13480,11 @@ impl<'a> NeutralityIndex<'a> {
                     self.memo.insert(name, v.clone());
                     return (v, false);
                 }
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste) => {
+                    ref_unknown = Some(UnknownNeutralityReason::TokenPaste);
+                }
                 ExternalMacroNeutrality::Unknown(_) => {
-                    any_ref_unknown = true;
+                    ref_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
                 }
                 ExternalMacroNeutrality::HeadNeutral => {}
             }
@@ -13417,10 +13492,15 @@ impl<'a> NeutralityIndex<'a> {
 
         visiting.remove(name);
 
-        let verdict = if let Some(u) = first_unknown {
+        let unknown = match (first_unknown, ref_unknown) {
+            (
+                Some(UnknownNeutralityReason::MacroAlias),
+                Some(UnknownNeutralityReason::TokenPaste),
+            ) => ref_unknown,
+            _ => first_unknown.or(ref_unknown),
+        };
+        let verdict = if let Some(u) = unknown {
             ExternalMacroNeutrality::Unknown(u)
-        } else if any_ref_unknown {
-            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
         } else if self.skipped_define_names.contains(name) {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
         } else if self.push_pop_names.contains(name) {
