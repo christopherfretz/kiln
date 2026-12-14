@@ -16608,7 +16608,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   caller, for the class and each of its direct and indirect bases (a class derived from a missed
   choice reads it through its base). Its layout, its subobjects, its class-property traits, a
   conversion to a base (overload resolution, a reference binding, `__is_convertible`),
-  `__is_base_of` and an inherited conversion function all come from those choices. Two completions
+  `__is_base_of` and an inherited conversion function all come from those choices.
+  In `extent-trait-base-choice.cpp` (WP-5079), `__is_convertible(D6 *, Meta *)` reads the
+  missed `BaseClause` key of `D6`'s base even though that base declares no members. An
+  indirect base's missed choice charges the trait whether it was instantiated before
+  the trait or during it, and whether or not the conversion succeeds. A pure base
+  choice stays certified in the corresponding one-file cases, and
+  `__is_convertible(D6 *, D6 *)` needs no base choice and stays certified.
+  A declaration image carrying a non-template class with a pure dependent base choice can
+  conservatively charge conversion traits for that class and for fresh consumer specializations
+  that use the same base template (known precision gap, WP-5272).
+  Two completions
   are exempt (`Sema::link_completion_no_base_read`): one requested only to look a member up, which
   rule L charges exactly where the search enters the bases (a nested-name-specifier, both
   completion checks of a member access, and an instantiation mapping a member of the pattern to the
