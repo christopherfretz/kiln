@@ -484,12 +484,14 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 333 (WP-5217) adds prior prefix main files (`prefix_main_files`)
 /// and per-inclusion resolved system origin (`Inclusion::resolved_system`) to
 /// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
-/// Version 334 (WP-5165) carries the quiet-window count of written
+/// Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup`
+/// (schema hash only; not serialized, wire format unchanged).
+/// Version 335 (WP-5165) carries the quiet-window count of written
 /// references (`suspended_instantiations`), module-image entry ranges,
 /// parsed template argument-list spans (`arg_lists`), and the
 /// selection-coverage region parts, and adds `Args::dump_selection_coverage`,
 /// excluded from the identity (`spec/ast.md` §18.19).
-pub(crate) const FORMAT_VERSION: u32 = 334;
+pub(crate) const FORMAT_VERSION: u32 = 335;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
