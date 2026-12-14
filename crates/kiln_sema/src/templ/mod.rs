@@ -3209,7 +3209,7 @@ impl Sema<'_, '_> {
         }
         let Some(tmpl) = self.ast.described_template(func) else {
             // A member of a class template: the span is the function's own
-            // (spec/ast.md §18.18).
+            // (spec/ast.md §18.19).
             if self.ast.decls.get(func).has(DeclFlags::DEPENDENT_CTX)
                 && self.ast.decls.function(func).is_some()
             {
@@ -3233,7 +3233,7 @@ impl Sema<'_, '_> {
     }
 
     /// Appends the selection-coverage spans `add` to written declaration
-    /// `decl`'s region, after the spans it has (spec/ast.md §18.18; keys on
+    /// `decl`'s region, after the spans it has (spec/ast.md §18.19; keys on
     /// and outside instantiation only). The first spans of a declaration
     /// without a region mark it as recorded; an empty `ReturnType` span
     /// does when `add` has none.
@@ -3269,7 +3269,7 @@ impl Sema<'_, '_> {
     /// template (a member of a class template): `ReturnType`, `ParamType`,
     /// `Noexcept`, `Explicit` and its parameters' `DefaultArg`, as
     /// [`Self::note_function_template_region`] records a function
-    /// template's, on `f` itself (spec/ast.md §18.18; keys on only).
+    /// template's, on `f` itself (spec/ast.md §18.19; keys on only).
     pub(crate) fn note_templated_function_region(
         &mut self,
         f: DeclId,
@@ -3340,7 +3340,7 @@ impl Sema<'_, '_> {
     /// Records the declared type of templated variable `var` (a static data
     /// member of a class template, a variable template or a variable in a
     /// templated namespace-scope context) as a `DeclType` span: the
-    /// decl-specifier-seq's type entries (spec/ast.md §18.18; keys on only).
+    /// decl-specifier-seq's type entries (spec/ast.md §18.19; keys on only).
     pub(crate) fn note_templated_var_region(
         &mut self,
         var: DeclId,
@@ -3386,7 +3386,7 @@ impl Sema<'_, '_> {
     }
 
     /// Records the written enum-base `[lo, hi)` of templated enumeration
-    /// `e` as an `EnumBase` span (spec/ast.md §18.18; keys on only).
+    /// `e` as an `EnumBase` span (spec/ast.md §18.19; keys on only).
     pub fn note_enum_base_region(&mut self, e: DeclId, lo: u32, hi: u32) {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
 
@@ -3404,7 +3404,7 @@ impl Sema<'_, '_> {
 
     /// Records the predicates of templated function `f`'s contract
     /// specifiers, `[lo, hi)` each in order, as `Contract` spans on the
-    /// function template `f` describes, else on `f` (spec/ast.md §18.18;
+    /// function template `f` describes, else on `f` (spec/ast.md §18.19;
     /// keys on only).
     pub fn note_contract_regions(&mut self, f: Option<DeclId>, spans: &[(u32, u32)]) {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
@@ -3438,7 +3438,7 @@ impl Sema<'_, '_> {
 
     /// Records the body of function definition `f`, from `wmark`
     /// (mem-initializers included) to the table's end, as a `Body` span
-    /// (spec/ast.md §18.18; keys on only) when `f` is templated or its body
+    /// (spec/ast.md §18.19; keys on only) when `f` is templated or its body
     /// recorded a dependent entry (e.g. a C++26 expansion statement).
     pub fn note_body_region(&mut self, f: DeclId, wmark: u32) {
         use kiln_ast::written_refs::{REF_DEPENDENT, RegionPart, RegionSpan};
@@ -3463,27 +3463,18 @@ impl Sema<'_, '_> {
         );
     }
 
-    /// Records the written member-specification of a class definition as a
-    /// selection-coverage part (spec/ast.md §18.18) when the class is
-    /// templated or its member-specification recorded a dependent entry
-    /// (e.g. a templated friend declaration).
+    /// Records the written member-specification of a templated class
+    /// definition as a selection-coverage part (spec/ast.md §18.19; keys
+    /// on only).
     pub fn note_member_spec_region(&mut self, record: DeclId, lo: u32) {
-        use kiln_ast::written_refs::{REF_DEPENDENT, RegionPart, RegionSpan};
+        use kiln_ast::written_refs::{RegionPart, RegionSpan};
 
-        if !self.ast.written_refs.subst_keys_on() {
-            return;
-        }
-        let hi = self.ast.written_refs.len() as u32;
-        if !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
-            && !self
-                .ast
-                .written_refs
-                .slice(lo as usize..hi as usize)
-                .iter()
-                .any(|e| e.flags & REF_DEPENDENT != 0)
+        if !self.ast.written_refs.subst_keys_on()
+            || !self.ast.decls.get(record).has(DeclFlags::DEPENDENT_CTX)
         {
             return;
         }
+        let hi = self.ast.written_refs.len() as u32;
         self.append_coverage_spans(
             record,
             &[RegionSpan { lo, hi, part: RegionPart::Members, index: 0 }],
@@ -3491,7 +3482,7 @@ impl Sema<'_, '_> {
     }
 
     /// Classifies the written default of a function parameter without
-    /// changing the regions of its function's deduction keys (§18.18).
+    /// changing the regions of its function's deduction keys (§18.19).
     pub fn note_function_default_region(&mut self, param: DeclId, lo: u32) {
         use kiln_ast::written_refs::{RegionPart, RegionSpan};
 

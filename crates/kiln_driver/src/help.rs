@@ -336,6 +336,9 @@ KILN DEVELOPMENT:
   -fkiln-dump-written-refs
                           [kiln] Dump each written name and the declaration
                           it denotes
+  -fkiln-dump-deduction-inputs
+                          [kiln] Dump function-template deduction-input
+                          provenance records
   -fkiln-written-refs     [kiln] Record the written names (for tooling
                           clients; carried in PCHs and module files)
   -fkiln-written-ref-keys [kiln] With the written names, record what each

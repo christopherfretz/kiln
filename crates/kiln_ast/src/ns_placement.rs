@@ -1,7 +1,9 @@
 //! Source and declaration indexes shared by the driver's placement queries.
 
+use std::any::Any;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
 
 use kiln_lex::LexOptions;
 use kiln_source::fx::FxHashMap;
@@ -76,6 +78,16 @@ struct Macro {
     empty: bool,
 }
 
+/// Lazily initialized driver-owned cache slot attached to [`PlacementIndex`].
+#[derive(Default)]
+struct AnyCache(OnceLock<Box<dyn Any + Send + Sync>>);
+
+impl std::fmt::Debug for AnyCache {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.get().is_some() { "AnyCache(Init)" } else { "AnyCache(Empty)" })
+    }
+}
+
 /// Read-only unit index, built lazily from §19 and the source manager.
 #[derive(Debug)]
 pub struct PlacementIndex {
@@ -91,6 +103,8 @@ pub struct PlacementIndex {
     /// Changes to the innermost containing scope in raw location order.
     scopes: Vec<ScopeChange>,
     macros: Vec<Macro>,
+    /// Lazy query-time configuration-scope table cached beside the index.
+    config_scope: AnyCache,
 }
 
 impl Ast {
@@ -141,7 +155,7 @@ impl PlacementIndex {
                         | DeclKind::Export
                 )
             {
-                let lo = opening_edge(sm, extent.full.lo, false);
+                let lo = after_leading_splices(sm, opening_edge(sm, extent.full.lo, false), opts);
                 let hi = opening_edge(sm, extent.full.hi, true);
                 for span in project(sm, &sources, lo, hi, true) {
                     if span.lo < span.hi
@@ -171,8 +185,26 @@ impl PlacementIndex {
             extents.into_iter().map(|(key, list)| (key, normalize_members(sm, list))).collect();
         let included = included_members(ast, sm, &sources, &members);
         let scopes = scope_changes(ast, &scopes);
-        let macros = macro_spans(sm, &sources);
-        Self { stamp, sources, members, included, scopes, macros }
+        let macros = macro_spans(sm, opts, &sources);
+        Self {
+            stamp,
+            sources,
+            members,
+            included,
+            scopes,
+            macros,
+            config_scope: AnyCache::default(),
+        }
+    }
+
+    /// Returns the lazily initialized query-time configuration-scope cache
+    /// attached to this placement index.
+    pub fn config_scope<T: Send + Sync + 'static>(&self, init: impl FnOnce() -> T) -> &T {
+        self.config_scope
+            .0
+            .get_or_init(|| Box::new(init()))
+            .downcast_ref::<T>()
+            .expect("PlacementIndex::config_scope called with inconsistent cache type")
     }
 
     /// Innermost scope at the file position.
@@ -426,7 +458,8 @@ fn namespace_bodies(
     let mut lexical = FxHashMap::default();
     for opening in ast.namespace_defs() {
         let lo = after_lbrace(ast, sm, opts, opening.lbrace);
-        let hi = opening.rbrace.map(|r| opening_edge(sm, r, false));
+        let hi =
+            opening.rbrace.map(|r| after_leading_splices(sm, opening_edge(sm, r, false), opts));
         let spans_files = hi.is_none_or(|hi| sm.same_entry_distance(lo, hi).is_none());
         let wrapped = wrapper(ast, &mut lexical, opening.decl).is_some();
         let Some(hi) = hi.or_else(|| sm.entry_bounds(lo).map(|(_, end)| end)) else {
@@ -456,18 +489,33 @@ fn after_lbrace(ast: &Ast, sm: &SourceManager, opts: LexOptions, brace: Loc) -> 
     }
 }
 
-fn macro_spans(sm: &SourceManager, sources: &PlacementSources) -> Vec<Macro> {
+/// Advances a file location past any consecutive leading Phase-2 line splices
+/// (`\<NL>`, `\<CR><NL>`, `??/<NL>` with trigraphs, etc.) that the lexer keeps
+/// at the start of a token's span when a non-whitespace token follows.
+pub fn after_leading_splices(sm: &SourceManager, loc: Loc, opts: LexOptions) -> Loc {
+    let Some((file, off)) = sm.offset_of(loc) else {
+        return loc;
+    };
+    let end = kiln_lex::skip_line_splices(sm.text(file), off as usize, opts.trigraphs);
+    let delta = u32::try_from(end.saturating_sub(off as usize)).unwrap_or(0);
+    if delta > 0 { loc.with_offset(delta) } else { loc }
+}
+
+fn macro_spans(sm: &SourceManager, opts: LexOptions, sources: &PlacementSources) -> Vec<Macro> {
     let nonempty = sm.macro_output_sites();
     let mut macros: Vec<_> = sm
         .expansion_entries(0)
         .filter(|e| matches!(e.info.kind, ExpansionKind::Macro { .. }))
         .map(|e| {
-            let span = sm.expansion_span(e.info.base);
-            Macro { span, empty: !nonempty.contains(&span.lo) }
+            let raw = sm.expansion_span(e.info.base);
+            let span = Span::new(after_leading_splices(sm, raw.lo, opts), raw.hi);
+            Macro { span, empty: !nonempty.contains(&raw.lo) }
         })
         .chain(sm.empty_macro_invocations().into_iter().map(|raw| {
-            let span = Span::new(opening_edge(sm, raw.lo, false), opening_edge(sm, raw.hi, true));
-            Macro { span, empty: !nonempty.contains(&span.lo) }
+            let raw_lo = opening_edge(sm, raw.lo, false);
+            let span =
+                Span::new(after_leading_splices(sm, raw_lo, opts), opening_edge(sm, raw.hi, true));
+            Macro { span, empty: !nonempty.contains(&raw_lo) }
         }))
         .flat_map(|m| {
             project(sm, sources, m.span.lo, m.span.hi, false)

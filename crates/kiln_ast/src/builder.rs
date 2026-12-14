@@ -1747,6 +1747,91 @@ impl<'a> AstBuilder<'a> {
         }
     }
 
+    /// [temp.dep.constexpr]/5: whether lvalue `e`, the operand of `&`,
+    /// designates a templated entity that is an object with static
+    /// storage duration or a function, so `&e` is value-dependent:
+    /// each specialization of the enclosing template has its own entity
+    /// (a function template's `static int s` in `X<&s>`). clang's
+    /// `computeDependence` for `UnaryOperator` constant-evaluates the
+    /// operand; this follows the designators a constant evaluation can
+    /// see through: parentheses, `.` member access (a static data member
+    /// accessed with `.` is the member itself), subscripts with a
+    /// non-dependent index of an array, and derived-to-base conversions.
+    /// A glvalue that designates one is also what a reference template
+    /// parameter binds to (`R<s>`, `R<arr[1]>`, `R<st.b>`).
+    pub fn designates_templated_static(&self, mut e: ExprId) -> bool {
+        let x = &self.ast.exprs;
+        for _ in 0..256 {
+            let n = x.get(e);
+            match n.kind() {
+                ExprKind::ParenExpr => e = x.operand(e),
+                // A parameter substituted with such an entity (an alias
+                // template's `R<r>` with `r` := `s`).
+                ExprKind::SubstNonTypeTemplateParmExpr => e = x.subst_replacement(e),
+                ExprKind::ImplicitCastExpr
+                    if matches!(
+                        x.cast_kind(e),
+                        CastKind::NoOp | CastKind::DerivedToBase | CastKind::UncheckedDerivedToBase
+                    ) =>
+                {
+                    e = x.operand(e);
+                }
+                ExprKind::ArraySubscriptExpr => {
+                    // `arr[k]` of an array, not `p[k]` through a pointer
+                    // object, with an index that is not template-local.
+                    let [base, idx] = x.operands(e);
+                    let decayed = x.get(base).kind() == ExprKind::ImplicitCastExpr
+                        && x.cast_kind(base) == CastKind::ArrayToPointerDecay;
+                    if !decayed || !self.deps(idx).is_none() {
+                        return false;
+                    }
+                    e = x.operand(base);
+                }
+                ExprKind::MemberExpr => {
+                    let m = x.decl(e);
+                    if self.ast.decls.get(m).kind() == DeclKind::Var {
+                        return self.is_templated_static(m);
+                    }
+                    if n.has(ExprFlags::ARROW) {
+                        return false;
+                    }
+                    e = x.operand(e);
+                }
+                ExprKind::DeclRefExpr => return self.is_templated_static(x.decl(e)),
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether `d` is a templated variable with static storage duration
+    /// (not a function-local automatic variable) or a templated function
+    /// ([temp.pre]/8: declared in a templated entity). A `thread_local`
+    /// variable is left out: it is no permitted result of a constant
+    /// expression ([expr.const]), so clang's evaluation of the operand
+    /// fails and `X<&t>` is rejected in the definition, not per
+    /// specialization.
+    fn is_templated_static(&self, d: DeclId) -> bool {
+        let n = self.ast.decls.get(d);
+        // A first block-scope linkage declaration binds on instantiation.
+        // A redeclaration can already name a nondependent namespace entity.
+        if !n.has(DeclFlags::DEPENDENT_CTX)
+            || !self.ast.decls.get(self.ast.first(d)).has(DeclFlags::DEPENDENT_CTX)
+        {
+            return false;
+        }
+        match n.kind() {
+            DeclKind::Var => {
+                let Some(v) = self.ast.decls.var(d) else { return false };
+                v.spec.tls() == crate::decl::TlsKind::None
+                    && (!self.ast.is_function_local(d)
+                        || self.ast.is_static_local(d)
+                        || v.spec.storage() == VarStorage::Extern)
+            }
+            k => k.is_function(),
+        }
+    }
+
     /// Dependence an id-expression gets from the declaration it names
     /// beyond its type ([temp.dep.constexpr]/2): a non-type template
     /// parameter is value-dependent; so is a potentially-constant variable
@@ -1997,7 +2082,13 @@ impl<'a> AstBuilder<'a> {
             UnaryOp::Real | UnaryOp::Imag | UnaryOp::Extension => self.vk(operand),
             _ => ValueCategory::PRValue,
         };
-        let deps = self.deps(operand) | self.type_deps(ty);
+        let mut deps = self.deps(operand) | self.type_deps(ty);
+        if op == UnaryOp::AddrOf
+            && !deps.contains(ExprDeps::VALUE)
+            && self.designates_templated_static(operand)
+        {
+            deps |= ExprDeps::VALUE_INST;
+        }
         // `__extension__` keeps the operand's object kind too (clang
         // `CreateBuiltinUnaryOp`): `&__extension__ s.bf` is ill-formed.
         let ok = if op == UnaryOp::Extension {

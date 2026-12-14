@@ -108,7 +108,7 @@ impl Sema<'_, '_> {
             self.late_memo_node(crate::written_keys::LateNode::Sat(key.0, key.1), waits);
             if self.inst.concepts.sat_cache.0.insert(key, id).is_none() {
                 // A fill in a quiet window keeps no written facts for a
-                // later hit to copy (spec/ast.md §18.18).
+                // later hit to copy (spec/ast.md §18.19).
                 self.ast.written_refs.note_quiet_fill();
             }
             if let Some(facts) = facts {

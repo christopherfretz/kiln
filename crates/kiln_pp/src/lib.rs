@@ -69,7 +69,8 @@ pub use features::{
 pub use ifeval::IfEval;
 pub use include::{
     EmbedData, EmbedRequest, IncludeKind, IncludeRequest, IncludeResolver, MemoryResolver,
-    NoIncludes, ResolvedInclude,
+    NoIncludes, ResolvedInclude, ResolvedSkippedHeader, SkippedIncludeLookup, SkippedLookupResult,
+    SkippedTargetKey,
 };
 pub use lookups::{Found, Lookup, LookupForm, LookupLog, Trust};
 pub use macros::{AttrMacro, MacroDef, MacroTable};
@@ -105,6 +106,7 @@ pub use record::{NoWritten, Place, Written};
 pub use resolver::{HeaderSearch, SearchEvent, SearchObserver};
 pub use search::{
     Characteristic, DirGroup, DropReason, DroppedDir, HeaderFs, MemoryFs, OverlayFs, RealFs,
-    SearchDir, SearchDirOrigin, SearchDirSpec, SearchList, join_path, parent_dir,
+    SearchDir, SearchDirOrigin, SearchDirSpec, SearchList, SkippedFsProbe, SkippedHeaderFs,
+    join_path, parent_dir,
 };
 pub use snap::{PP_SNAPSHOT_FIELDS, PpFieldClass};

@@ -1,5 +1,5 @@
 //! Opaque template argument-list classification for selection coverage
-//! (spec/ast.md §18.18, WP-5165).
+//! (spec/ast.md §18.19, WP-5165).
 //!
 //! A parsed template argument list `(head, lo, hi)` is *clear* when at least
 //! one written-reference entry starts at `head` and every entry starting at

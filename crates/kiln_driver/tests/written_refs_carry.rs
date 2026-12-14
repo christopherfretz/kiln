@@ -17540,6 +17540,89 @@ fn wp5074_base_choice_reads_carry_through_pch_and_bmi() {
     }
 }
 
+/// Rule B (spec/ast.md §18.14.11, WP-5079): a declaration image can
+/// conservatively charge reads of a pure dependent base choice, including
+/// a fresh consumer specialization; replay certifies both reads (WP-5272).
+#[test]
+fn wp5079_pure_base_choice_declaration_image_precision_gap() {
+    let dir = scratch("wp5079-pure-base-choice");
+    std::fs::write(
+        dir.join("bm4.cppm"),
+        "\
+export module bm4;
+export template <bool B> struct Flag { static constexpr bool value = B; };
+export template <bool B, class A, class C> struct Pick { using type = A; };
+template <class A, class C> struct Pick<false, A, C> { using type = C; };
+export struct Meta {};
+export struct Other {};
+export template <class D> using ToMeta = Flag<__is_convertible(D*, Meta*)>;
+export template <class T, int N> struct CleanH : Pick<__is_same(T, long long), Meta, Other>::type {};
+export template <class T, int N> struct CleanMid : CleanH<T, N> {};
+export struct C6 : CleanH<char, 2> {};
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("use.cpp"),
+        "\
+import bm4;
+using A = ToMeta<C6>;
+using B = ToMeta<CleanMid<char, 0>>;
+static_assert(!A::value && !B::value);
+",
+    )
+    .unwrap();
+
+    let std = "-std=c++20";
+    let keys = "-fkiln-written-ref-keys";
+    let image = "-fkiln-bmi-image";
+    let image_note = "imported 'bm4' from its declaration image";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let built = kiln_verified(
+            &dir,
+            &[std, compat, keys, image, "-v", "--precompile", "bm4.cppm", "-o", "bm4.pcm"],
+        );
+        assert_eq!(built.code, 0, "{compat}: precompile:\n{}", built.stderr);
+        assert!(built.stderr.contains("with a declaration image of"), "{compat}: {}", built.stderr);
+
+        for (mode, has_image, misses, cert) in
+            [(image, true, 1, 0), ("-fno-kiln-bmi-image", false, 0, 1)]
+        {
+            let used = kiln_verified(
+                &dir,
+                &[
+                    std,
+                    compat,
+                    keys,
+                    mode,
+                    "-v",
+                    "-fsyntax-only",
+                    "-fkiln-dump-written-refs",
+                    "-fmodule-file=bm4=bm4.pcm",
+                    "use.cpp",
+                ],
+            );
+            assert_eq!(used.code, 0, "{compat} {mode}:\n{}", used.stderr);
+            assert_eq!(
+                used.stderr.contains(image_note),
+                has_image,
+                "{compat} {mode}:\n{}",
+                used.stderr
+            );
+            for args in ["C6", "CleanMid<char, 0>"] {
+                let account = format!("<{args}> rows=0 unaccounted={misses} cert={cert}");
+                assert!(
+                    used.stdout.lines().any(|line| {
+                        line.starts_with("keys  key=alias:ToMeta@") && line.ends_with(&account)
+                    }),
+                    "{compat} {mode}: expected {account} in:\n{}",
+                    used.stdout
+                );
+            }
+        }
+    }
+}
+
 /// WP-5085 (spec/ast.md §18.14.11): a key that fills a default template
 /// argument takes the charge of the default's `DefaultArg` key, also when
 /// that key comes from a PCH prefix or a module interface (its image and its
@@ -19690,5 +19773,397 @@ fn wp5211_body_nested_lambda_noexcept_carry_through_pch_and_bmi() {
             "{compat} expected declaration image import:\n{img_err}"
         );
         check_wp5211_carry_out(compat, "img_image", &via_image, &PTR_KEYS, false);
+    }
+}
+
+/// WP-5232 (spec/ast.md §18.14.12): deduction-input provenance round-trips
+/// deterministically through PCH snapshots (`FORMAT_VERSION` 335) and C++20
+/// module declaration images (`IMAGE_VERSION` 214) at compat 19 & 22 under
+/// `KILN_VERIFY_WRITTEN_REFS=1`:
+/// - PCH preserves every operand `ExprId`, `TokenLess` place, `complete` flag,
+///   and negative case byte-identically across direct parse and two snapshot
+///   restores.
+/// - BMI preserves full operand `ExprId`s and `complete == true` for carried
+///   inline bodies, and fails closed (`complete == false`, `Other`, no
+///   dangling `ExprId`s) for uncarried non-inline bodies.
+fn assert_wp5232_pch_provenance(ast: &kiln_ast::Ast) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let ident_name = |d| ast.decls.get(d).name().as_ident().map_or("", |s| s.as_str(ast.symbols()));
+    // Check repro failed Deduction key for `operator<<`.
+    let (kid, _) = ast
+        .written_refs
+        .subst_keys()
+        .find(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+        .expect("failed operator<< Deduction key");
+    let places = ast.subst_attempt_places(kid);
+    assert_eq!(places.len(), 1);
+    let inp = ast.subst_deduction_input_at_key(places[0], kid).unwrap();
+    assert!(inp.complete);
+    let params = ast.subst_deduction_input_params(inp);
+    assert_eq!(params.len(), 2);
+    assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+    let t_op = ast.subst_deduction_param_operands(&params[0])[0];
+    assert_eq!(ast.exprs.get(t_op).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(ident_name(ast.exprs.decl(t_op)), "s");
+    assert_eq!(params[1].kind, DeductionParamKind::Deduced);
+    let u_op = ast.subst_deduction_param_operands(&params[1])[0];
+    assert_eq!(ast.exprs.get(u_op).kind(), ExprKind::StringLiteral);
+    assert_eq!(ast.strings.bytes(ast.exprs.string_lit(u_op)), b"legacy::run() failed");
+
+    // Check `pair_fn(a, b)` two-operand deduction.
+    let (pw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "pair_fn"))
+        .expect("pair_fn written ref");
+    let pin = ast
+        .subst_deduction_inputs_at(SelectionPlace::Written(pw))
+        .iter()
+        .map(|&id| ast.subst_deduction_input(id))
+        .find(|d| ident_name(d.template) == "pair_fn")
+        .unwrap();
+    assert!(pin.complete);
+    let p_ops = ast.subst_deduction_param_operands(&ast.subst_deduction_input_params(pin)[0]);
+    assert_eq!(p_ops.len(), 2);
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[0])), "a");
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[1])), "b");
+
+    // Check TokenLess converting-constructor deduction (`take_conv(a)`).
+    let tl_in = ast
+        .subst_deduction_inputs()
+        .map(|(_, d)| d)
+        .find(|d| matches!(d.place, SelectionPlace::TokenLess(_)))
+        .expect("TokenLess converting-ctor deduction input");
+    assert!(tl_in.complete);
+    let tl_params = ast.subst_deduction_input_params(tl_in);
+    assert_eq!(tl_params.len(), 1);
+    assert_eq!(tl_params[0].kind, DeductionParamKind::Deduced);
+    let conv_operand = ast.subst_deduction_param_operands(&tl_params[0])[0];
+    assert_eq!(ast.exprs.get(conv_operand).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(ident_name(ast.exprs.decl(conv_operand)), "a");
+
+    // Check negatives: `with_default` and `pack_fn`.
+    let (dw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "with_default"))
+        .expect("with_default written ref");
+    let din =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(dw))[0]);
+    assert!(!din.complete);
+    assert_eq!(ast.subst_deduction_input_params(din)[1].kind, DeductionParamKind::Default);
+
+    let (kw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "pack_fn"))
+        .expect("pack_fn written ref");
+    let kin =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(kw))[0]);
+    assert!(!kin.complete);
+    assert_eq!(ast.subst_deduction_input_params(kin)[0].kind, DeductionParamKind::Pack);
+}
+
+fn assert_wp5232_bmi_provenance(ast: &kiln_ast::Ast, compat: &str) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    let ident_name = |d| ast.decls.get(d).name().as_ident().map_or("", |s| s.as_str(ast.symbols()));
+    let (kid, _) = ast
+        .written_refs
+        .subst_keys()
+        .find(|(_, k)| k.kind == SubstKind::Deduction && k.outcome == SubstOutcome::Failed)
+        .expect("imported failed operator<< key");
+    let key_inputs: Vec<_> = ast
+        .subst_deduction_inputs_for_key(kid)
+        .iter()
+        .map(|&id| ast.subst_deduction_input(id))
+        .collect();
+    assert_eq!(
+        key_inputs.len(),
+        2,
+        "{compat}: expected both inline (carried) and non-inline (uncarried) places"
+    );
+    let carried = key_inputs
+        .iter()
+        .copied()
+        .find(|d| d.complete)
+        .expect("carried inline_check provenance must remain complete=true");
+    let cparams = ast.subst_deduction_input_params(carried);
+    assert_eq!(cparams[0].kind, DeductionParamKind::Deduced);
+    assert_eq!(cparams[1].kind, DeductionParamKind::Deduced);
+    let cstr = ast.subst_deduction_param_operands(&cparams[1])[0];
+    assert_eq!(ast.exprs.get(cstr).kind(), ExprKind::StringLiteral);
+    assert_eq!(ast.strings.bytes(ast.exprs.string_lit(cstr)), b"legacy::run() failed");
+
+    let uncarried = key_inputs
+        .iter()
+        .copied()
+        .find(|d| !d.complete)
+        .expect("uncarried noninline_check provenance must fail closed complete=false");
+    let uparams = ast.subst_deduction_input_params(uncarried);
+    assert_eq!(uparams[0].kind, DeductionParamKind::Other);
+    assert_eq!(uparams[1].kind, DeductionParamKind::Other);
+    assert!(ast.subst_deduction_param_operands(&uparams[0]).is_empty());
+    assert!(ast.subst_deduction_param_operands(&uparams[1]).is_empty());
+
+    // Carried inline `pair_fn(a, b)` retains BOTH operands [a, b] with complete=true.
+    let (pw, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| r.entity.is_some_and(|e| ident_name(e) == "pair_fn"))
+        .expect("imported pair_fn written ref");
+    let pin =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(pw))[0]);
+    assert!(pin.complete);
+    let p_ops = ast.subst_deduction_param_operands(&ast.subst_deduction_input_params(pin)[0]);
+    assert_eq!(p_ops.len(), 2);
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[0])), "a");
+    assert_eq!(ident_name(ast.exprs.decl(p_ops[1])), "b");
+}
+
+fn run_wp5232_cli(dir: &Path, compat: &str, args: &[&str]) -> (String, String) {
+    let o = Command::new(kilnpp())
+        .args(args)
+        .current_dir(dir)
+        .env("KILN_VERIFY_WRITTEN_REFS", "1")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert_eq!(o.status.code().unwrap_or(-1), 0, "{compat} {args:?}:\n{stderr}");
+    assert!(!stderr.contains("internal check failed"), "{compat} {args:?}:\n{stderr}");
+    (stdout, stderr)
+}
+
+fn assert_wp5232_pch_dump(compat: &str, dump: &str) {
+    assert!(!dump.is_empty(), "{compat}: deduction-inputs dump must be non-empty");
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("place=written:operator@")
+                && l.contains("template=operator<<@")
+                && l.contains("complete=1")
+                && l.contains("DeclRefExpr(s)@")
+                && l.contains("StringLiteral(\"legacy::run() failed\")@")
+        }),
+        "{compat}: missing operator<< provenance line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("template=pair_fn@")
+                && l.contains("complete=1")
+                && l.contains("DeclRefExpr(a)@")
+                && l.contains("DeclRefExpr(b)@")
+        }),
+        "{compat}: missing pair_fn two-operand line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("place=tokenless:converting-ctor@")
+                && l.contains("complete=1")
+                && l.contains("DeclRefExpr(a)@")
+        }),
+        "{compat}: missing TokenLess converting-ctor line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("template=with_default@")
+                && l.contains("complete=0")
+                && l.contains("default]")
+        }),
+        "{compat}: missing with_default negative line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("template=pack_fn@") && l.contains("complete=0") && l.contains("pack(")
+        }),
+        "{compat}: missing pack_fn negative line:\n{dump}"
+    );
+}
+
+#[test]
+fn wp5232_deduction_input_provenance_carry_through_pch() {
+    let hdr = "\
+namespace legacy { int run(); }
+struct Base { Base &operator<<(const char *); };
+struct Stream : Base {};
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+template<class T> void pair_fn(T, T) {}
+struct ConvTarget { template<class T> ConvTarget(T) {} };
+void take_conv(ConvTarget);
+template<class T, class U = int> void with_default(T) {}
+template<class... Args> void pack_fn(Args...) {}
+#define ASSERT_NO_ERROR(x) do { if (x) { Stream s; s << #x \" failed\"; } } while(false)
+inline void check_hdr(int a, int b) {
+    ASSERT_NO_ERROR(legacy::run());
+    pair_fn(a, b);
+    take_conv(a);
+    with_default(a);
+    pack_fn(a, b);
+}
+";
+    let pch_use = "void consumer(int x, int y) { check_hdr(x, y); }\n";
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch(&format!("wp5232-pch{}", &compat[15..]));
+        std::fs::write(dir.join("hdr.h"), hdr).unwrap();
+        std::fs::write(dir.join("direct.cpp"), format!("#include \"hdr.h\"\n{pch_use}")).unwrap();
+        std::fs::write(dir.join("pch_use.cpp"), format!("// prefix\n{pch_use}")).unwrap();
+
+        let direct_args = [
+            "-std=c++20".to_owned(),
+            compat.to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            "-fkiln-written-ref-keys".to_owned(),
+            dir.join("direct.cpp").to_string_lossy().into_owned(),
+        ];
+        let direct_rep = run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+            assert_wp5232_pch_provenance(fe.ast);
+            true
+        })
+        .unwrap();
+        assert_eq!(direct_rep.errors, 0, "{compat}: direct run_front_end had errors");
+        assert_eq!(direct_rep.value, Some(true), "{compat}: direct closure did not execute");
+
+        let (direct_dump, _) = run_wp5232_cli(
+            &dir,
+            compat,
+            &["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-deduction-inputs", "direct.cpp"],
+        );
+        assert_wp5232_pch_dump(compat, &direct_dump);
+
+        let _ = run_wp5232_cli(
+            &dir,
+            compat,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "-x",
+                "c++-header",
+                "hdr.h",
+                "-o",
+                "hdr.pch",
+            ],
+        );
+        let pch_cli = [
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-dump-deduction-inputs",
+            "-include-pch",
+            "hdr.pch",
+            "pch_use.cpp",
+        ];
+        let (pch_dump_1, pch_err_1) = run_wp5232_cli(&dir, compat, &pch_cli);
+        assert!(
+            pch_err_1.contains("snapshot matches; restoring it"),
+            "{compat}: PCH run 1 did not restore snapshot:\n{pch_err_1}"
+        );
+        let (pch_dump_2, pch_err_2) = run_wp5232_cli(&dir, compat, &pch_cli);
+        assert!(
+            pch_err_2.contains("snapshot matches; restoring it"),
+            "{compat}: PCH run 2 did not restore snapshot:\n{pch_err_2}"
+        );
+        assert_eq!(pch_dump_1, direct_dump, "{compat}: PCH run 1 differed from direct compile");
+        assert_eq!(pch_dump_2, direct_dump, "{compat}: PCH run 2 differed from direct compile");
+    }
+}
+
+#[test]
+fn wp5232_deduction_input_provenance_carry_through_bmi() {
+    let mod_src = "\
+export module m_wp5232;
+export {
+namespace legacy { int run(); }
+struct Base { Base &operator<<(const char *); };
+struct Stream : Base {};
+extern Stream global_stream;
+template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
+template<class T> void pair_fn(T, T) {}
+}
+#define ASSERT_NO_ERROR(x) do { if (x) { Stream s; s << #x \" failed\"; } } while(false)
+export inline void inline_check(int a, int b) {
+    ASSERT_NO_ERROR(legacy::run());
+    pair_fn(a, b);
+}
+export void noninline_check() {
+    if (legacy::run()) { global_stream << \"legacy::run() failed\"; }
+}
+";
+    let mod_use =
+        "import m_wp5232;\nvoid entry(int a, int b) { inline_check(a, b); noninline_check(); }\n";
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let dir = scratch(&format!("wp5232-bmi{}", &compat[15..]));
+        std::fs::write(dir.join("m_wp5232.cppm"), mod_src).unwrap();
+        std::fs::write(dir.join("mod_use.cpp"), mod_use).unwrap();
+
+        let (_, pre_err) = run_wp5232_cli(
+            &dir,
+            compat,
+            &[
+                "-std=c++20",
+                compat,
+                "-fkiln-written-refs",
+                "-fkiln-written-ref-keys",
+                "-fkiln-bmi-image",
+                "-v",
+                "--precompile",
+                "m_wp5232.cppm",
+                "-o",
+                "m_wp5232.pcm",
+            ],
+        );
+        assert!(
+            pre_err.contains("with a declaration image of"),
+            "{compat} expected declaration image:\n{pre_err}"
+        );
+        let (bmi_dump, imp_err) = run_wp5232_cli(
+            &dir,
+            compat,
+            &[
+                "-std=c++20",
+                compat,
+                "-fsyntax-only",
+                "-fkiln-dump-deduction-inputs",
+                "-fkiln-bmi-image",
+                "-v",
+                "-fmodule-file=m_wp5232=m_wp5232.pcm",
+                "mod_use.cpp",
+            ],
+        );
+        assert!(
+            imp_err.contains("imported 'm_wp5232' from its declaration image"),
+            "{compat} expected declaration image import:\n{imp_err}"
+        );
+        assert!(
+            bmi_dump.contains("StringLiteral(\"legacy::run() failed\")@")
+                && bmi_dump.contains("complete=0 params=[other, other]"),
+            "{compat} expected carried and fail-closed lines in BMI dump:\n{bmi_dump}"
+        );
+        let bmi_args = [
+            "-std=c++20".to_owned(),
+            compat.to_owned(),
+            "-fsyntax-only".to_owned(),
+            "-fkiln-written-refs".to_owned(),
+            "-fkiln-written-ref-keys".to_owned(),
+            "-fkiln-bmi-image".to_owned(),
+            format!("-fmodule-file=m_wp5232={}", dir.join("m_wp5232.pcm").display()),
+            dir.join("mod_use.cpp").to_string_lossy().into_owned(),
+        ];
+        let bmi_rep = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+            assert_wp5232_bmi_provenance(fe.ast, compat);
+            true
+        })
+        .unwrap();
+        assert_eq!(bmi_rep.errors, 0, "{compat}: BMI run_front_end had errors");
+        assert_eq!(bmi_rep.value, Some(true), "{compat}: BMI closure did not execute");
     }
 }

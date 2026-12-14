@@ -3190,6 +3190,16 @@ impl AstBuilder<'_> {
         TemplateArg::expr(e, Some(p))
     }
 
+    /// A template argument for `e` whose converted value designates a
+    /// templated entity: value-dependent because each specialization of
+    /// its enclosing template has its own entity ([temp.dep.temp]/3).
+    pub fn template_arg_by_address(&mut self, e: ExprId) -> TemplateArg {
+        if !self.deps(e).contains(ExprDeps::VALUE) {
+            self.ast.exprs.mark_value_dependent(e);
+        }
+        self.template_arg_expr(e)
+    }
+
     /// `T::name` / `X<T>::name<args>` / `X<T>::operator()` in an
     /// expression ([temp.dep.expr]/3): `DependentScopeDeclRefExpr`, a
     /// type-dependent lvalue (`b` holds the [`DeclName`]).
