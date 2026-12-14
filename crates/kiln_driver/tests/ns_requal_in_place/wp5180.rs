@@ -1029,3 +1029,761 @@ fn wp5180_non_split_rename_merge_nns_verifies_member_step() {
         clang(&ok_sources, compat, &ok_rooted, None);
     }
 }
+
+/// In a non-split `rename_ns` session, a `RefRole::Nns` prefix of a qualified
+/// direct-call callee delegates to its member step (`[basic.lookup.qual]`,
+/// `[namespace.def]/inline`, `[namespace.udecl]`):
+/// - `legacy::f(0)` where `f` is declared in `legacy::v1` (inline) projects its
+///   `legacy` Nns row to `acme::v1` (`Ok([acme, v1])`), matching the member
+///   step rather than the outer `legacy` namespace alone;
+/// - `legacy::g(0)` where `g` is brought into `legacy` by `using other::g;`
+///   moves with `legacy`, so both its `legacy` Nns row and `g` Expr row project
+///   to `acme` (`Ok([acme])`) and compile and run under clang 19 and 22.
+#[test]
+fn wp5180_non_split_rename_qualified_callee_nns_delegates_to_member_step() {
+    let source = concat!(
+        "namespace other { int g(int) { return 3; } }\n",
+        "namespace legacy {\n",
+        "  inline namespace v1 { int f(int) { return 2; } }\n",
+        "  using other::g;\n",
+        "}\n",
+        "int q = legacy::f(0);\n",
+        "int r = legacy::g(0);\n",
+    );
+    let edited_unrooted = concat!(
+        "namespace other { int g(int) { return 3; } }\n",
+        "namespace acme {\n",
+        "  inline namespace v1 { int f(int) { return 2; } }\n",
+        "  using other::g;\n",
+        "}\n",
+        "int q = acme::v1::f(0);\n",
+        "int r = acme::g(0);\n",
+        "int main() { return (q == 2 && r == 3) ? 0 : 1; }\n",
+    );
+    let edited_rooted = concat!(
+        "namespace other { int g(int) { return 3; } }\n",
+        "namespace acme {\n",
+        "  inline namespace v1 { int f(int) { return 2; } }\n",
+        "  using other::g;\n",
+        "}\n",
+        "int q = ::acme::v1::f(0);\n",
+        "int r = ::acme::g(0);\n",
+        "int main() { return (q == 2 && r == 3) ? 0 : 1; }\n",
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let v1 = ast.primary_context(opening_nth(fe, "v1", 0));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+
+            let q_nns = ref_in(fe, source, "legacy::f(0);", "", RefRole::Nns);
+            let q_expr = ref_in(fe, source, "legacy::f(0);", "legacy::", RefRole::Expr);
+            let r_nns = ref_in(fe, source, "legacy::g(0);", "", RefRole::Nns);
+            let r_expr = ref_in(fe, source, "legacy::g(0);", "legacy::", RefRole::Expr);
+            assert_eq!(session.projected_ref_owner(q_nns), Ok(NsRef::Real(v1)));
+            assert_eq!(session.projected_ref_owner(q_expr), Ok(NsRef::Real(v1)));
+            assert_eq!(session.projected_ref_owner(r_nns), Ok(NsRef::Real(legacy)));
+            assert_eq!(session.projected_ref_owner(r_expr), Ok(NsRef::Real(legacy)));
+            for rooted in [false, true] {
+                for (label, row_id) in [("q_nns", q_nns), ("q_expr", q_expr)] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Ok(syms(fe, &["acme", "v1"])),
+                        "c{compat} inline callee {label} must project to acme::v1 rooted={rooted}"
+                    );
+                }
+                for (label, row_id) in [("r_nns", r_nns), ("r_expr", r_expr)] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Ok(syms(fe, &["acme"])),
+                        "c{compat} moving using-decl {label} must certify acme rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible(&session, row_id, 1, NsRef::Real(legacy), rooted),
+                        Ok(syms(fe, &["acme"])),
+                        "c{compat} moving using-decl callee {label} explicit rooted={rooted}"
+                    );
+                }
+            }
+        });
+        clang(&sources, compat, edited_unrooted, None);
+        clang(&sources, compat, edited_rooted, None);
+    }
+}
+
+/// A namespace-scope `using`-declaration inside an inline namespace of a
+/// renamed namespace (`legacy::v1`) projects to the moving `using`-declaration's
+/// inline namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
+/// `[namespace.def]/inline`), certifying both `acme::v1::g(0)` (projected) and
+/// `acme::g(0)` (outer `legacy` target) on clang 19 and 22. `using enum`
+/// declarations (`DeclKind::UsingEnum`) and split-opening `UsingShadow`s
+/// project cleanly to their moving namespace while failing closed with
+/// `NoEvidence` in edited lookup (since counterfactual `using`-set recomputation
+/// only models namespace-qualified `DeclKind::Using`).
+#[test]
+#[allow(clippy::too_many_lines, reason = "checks rename_ns and split projections with clang 19/22")]
+fn wp5242_moving_using_decl_in_inline_ns_and_using_enum() {
+    let source = concat!(
+        "namespace other {\n",
+        "  int g(int) { return 3; }\n",
+        "  enum Unscoped { UVal = 7 };\n",
+        "  enum class Color { Red = 11, Blue = 22 };\n",
+        "  enum class Shade { Green = 33 };\n",
+        "}\n",
+        "namespace legacy {\n",
+        "  inline namespace v1 {\n",
+        "    using other::g;\n",
+        "    using other::UVal;\n",
+        "    using enum other::Shade;\n",
+        "  }\n",
+        "  using enum other::Color;\n",
+        "}\n",
+        "int a = legacy::g(0);\n",
+        "int b = legacy::v1::g(0);\n",
+        "int u = legacy::UVal;\n",
+        "int c = static_cast<int>(legacy::Red);\n",
+        "int d = static_cast<int>(legacy::Green);\n",
+        "int e = static_cast<int>(legacy::v1::Green);\n",
+    );
+    let edited_unrooted = concat!(
+        "namespace other {\n",
+        "  int g(int) { return 3; }\n",
+        "  enum Unscoped { UVal = 7 };\n",
+        "  enum class Color { Red = 11, Blue = 22 };\n",
+        "  enum class Shade { Green = 33 };\n",
+        "}\n",
+        "namespace acme {\n",
+        "  inline namespace v1 {\n",
+        "    using other::g;\n",
+        "    using other::UVal;\n",
+        "    using enum other::Shade;\n",
+        "  }\n",
+        "  using enum other::Color;\n",
+        "}\n",
+        "int a = acme::v1::g(0);\n",
+        "int a_outer = acme::g(0);\n",
+        "int b = acme::v1::g(0);\n",
+        "int u = acme::v1::UVal;\n",
+        "int u_outer = acme::UVal;\n",
+        "int main() {\n",
+        "  return (a == 3 && a_outer == 3 && b == 3 && u == 7 && u_outer == 7) ? 0 : 1;\n",
+        "}\n",
+    );
+    let edited_rooted = concat!(
+        "namespace other {\n",
+        "  int g(int) { return 3; }\n",
+        "  enum Unscoped { UVal = 7 };\n",
+        "  enum class Color { Red = 11, Blue = 22 };\n",
+        "  enum class Shade { Green = 33 };\n",
+        "}\n",
+        "namespace acme {\n",
+        "  inline namespace v1 {\n",
+        "    using other::g;\n",
+        "    using other::UVal;\n",
+        "    using enum other::Shade;\n",
+        "  }\n",
+        "  using enum other::Color;\n",
+        "}\n",
+        "int a = ::acme::v1::g(0);\n",
+        "int a_outer = ::acme::g(0);\n",
+        "int b = ::acme::v1::g(0);\n",
+        "int u = ::acme::v1::UVal;\n",
+        "int u_outer = ::acme::UVal;\n",
+        "int main() {\n",
+        "  return (a == 3 && a_outer == 3 && b == 3 && u == 7 && u_outer == 7) ? 0 : 1;\n",
+        "}\n",
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let legacy_op = opening(fe, "main.cpp", "legacy");
+            let legacy = ast.primary_context(legacy_op);
+            let v1 = ast.primary_context(opening_nth(fe, "v1", 0));
+            let acme_sym = ast.symbols().intern("acme");
+            let acme = [acme_sym];
+
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let renamed = RequalSession::new(ast, fe.sm, pp, &cf);
+            let split =
+                RequalSession::with_retained_openings(ast, fe.sm, pp, &[legacy_op], acme_sym, &[])
+                    .unwrap();
+
+            let a_nns = ref_in(fe, source, "legacy::g(0);", "", RefRole::Nns);
+            let a_expr = ref_in(fe, source, "legacy::g(0);", "legacy::", RefRole::Expr);
+            let b_leg = ref_in(fe, source, "legacy::v1::g(0);", "", RefRole::Nns);
+            let b_v1 = ref_in(fe, source, "legacy::v1::g(0);", "legacy::", RefRole::Nns);
+            let b_expr = ref_in(fe, source, "legacy::v1::g(0);", "legacy::v1::", RefRole::Expr);
+            let u_nns = ref_in(fe, source, "legacy::UVal;", "", RefRole::Nns);
+            let u_expr = ref_in(fe, source, "legacy::UVal;", "legacy::", RefRole::Expr);
+            let c_nns = ref_in(fe, source, "legacy::Red)", "", RefRole::Nns);
+            let c_expr = ref_in(fe, source, "legacy::Red)", "legacy::", RefRole::Expr);
+            let d_nns = ref_in(fe, source, "legacy::Green)", "", RefRole::Nns);
+            let d_expr = ref_in(fe, source, "legacy::Green)", "legacy::", RefRole::Expr);
+            let e_v1 = ref_in(fe, source, "legacy::v1::Green)", "legacy::", RefRole::Nns);
+            let e_expr = ref_in(fe, source, "legacy::v1::Green)", "legacy::v1::", RefRole::Expr);
+
+            // Non-split `rename_ns`:
+            assert_eq!(renamed.projected_ref_owner(a_nns), Ok(NsRef::Real(v1)));
+            assert_eq!(renamed.projected_ref_owner(a_expr), Ok(NsRef::Real(v1)));
+            assert_eq!(renamed.projected_ref_owner(u_expr), Ok(NsRef::Real(v1)));
+            assert_eq!(renamed.projected_ref_owner(c_expr), Ok(NsRef::Real(legacy)));
+            assert_eq!(renamed.projected_ref_owner(d_expr), Ok(NsRef::Real(v1)));
+
+            // Split projection (`NsRef::New(0)` = `acme`, `NsRef::New(1)` = `acme::v1`):
+            assert_eq!(split.projected_ref_owner(a_nns), Ok(NsRef::New(1)));
+            assert_eq!(split.projected_ref_owner(a_expr), Ok(NsRef::New(1)));
+            assert_eq!(split.projected_ref_owner(c_nns), Ok(NsRef::New(0)));
+            assert_eq!(split.projected_ref_owner(c_expr), Ok(NsRef::New(0)));
+            assert_eq!(split.projected_ref_owner(d_nns), Ok(NsRef::New(1)));
+            assert_eq!(split.projected_ref_owner(d_expr), Ok(NsRef::New(1)));
+
+            for rooted in [false, true] {
+                for row_id in [a_nns, a_expr] {
+                    assert_eq!(
+                        respell_admissible_projected(&renamed, row_id, 1, rooted),
+                        Ok(syms(fe, &["acme", "v1"])),
+                        "c{compat} inline using-decl projected rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible(&renamed, row_id, 1, NsRef::Real(legacy), rooted),
+                        Ok(syms(fe, &["acme"])),
+                        "c{compat} inline using-decl outer acme rooted={rooted}"
+                    );
+                }
+                for row_id in [b_leg, b_v1, b_expr] {
+                    assert_eq!(
+                        respell_admissible_projected(&renamed, row_id, 2, rooted),
+                        Ok(syms(fe, &["acme", "v1"])),
+                        "c{compat} explicit v1 using-decl projected rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible(&renamed, row_id, 1, NsRef::Real(legacy), rooted),
+                        Ok(syms(fe, &["acme"])),
+                        "c{compat} explicit v1 using-decl prefix-only rooted={rooted}"
+                    );
+                }
+                assert_eq!(
+                    respell_admissible_projected(&renamed, u_nns, 1, rooted),
+                    Ok(syms(fe, &["acme"])),
+                    "c{compat} inline using unscoped enumerator Nns rooted={rooted}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&renamed, u_expr, 1, rooted),
+                    Ok(syms(fe, &["acme", "v1"])),
+                    "c{compat} inline using unscoped enumerator Expr rooted={rooted}"
+                );
+                // `using enum` fails closed with `NoEvidence` in counterfactual lookup.
+                for row_id in [c_nns, c_expr, d_nns, d_expr] {
+                    assert_eq!(
+                        respell_admissible_projected(&renamed, row_id, 1, rooted),
+                        Err(R::NoEvidence),
+                        "c{compat} using enum fails closed with NoEvidence rooted={rooted}"
+                    );
+                }
+                for row_id in [e_v1, e_expr] {
+                    assert_eq!(
+                        respell_admissible_projected(&renamed, row_id, 2, rooted),
+                        Err(R::NoEvidence),
+                        "c{compat} explicit v1 using enum fails closed rooted={rooted}"
+                    );
+                }
+                // Split-opening `UsingShadow`s fail closed with `NoEvidence` in split lookup.
+                for row_id in [a_nns, a_expr, c_nns, c_expr, d_nns, d_expr] {
+                    assert_eq!(
+                        respell_admissible_projected(&split, row_id, 1, rooted),
+                        Err(R::NoEvidence),
+                        "c{compat} split using/using-enum fails closed rooted={rooted}"
+                    );
+                }
+            }
+        });
+        clang(&sources, compat, edited_unrooted, None);
+        clang(&sources, compat, edited_rooted, None);
+    }
+}
+
+/// Attack-surface controls for unmoved `using`-declarations
+/// (`[namespace.udecl]`, `[basic.lookup.qual]`, `[namespace.def]/inline`):
+/// - When `stay` / `keep::v1` do NOT move (both in an identity session and when
+///   renaming `other -> acme`), `respell_admissible_projected` on `stay::g(0)`
+///   and `keep::g(0)` (both `Nns` and `Expr` rows) refuses `QualifierUnstable`
+///   rather than bypassing the `UsingShadow` to `acme::g(0)`.
+/// - When `using base::g;` lives in an unmoved `other` reached only through
+///   `using namespace other;` inside a renamed `legacy`, `legacy::g(0)` refuses
+///   `QualifierUnstable` because the `using`-declaration's own namespace did
+///   not move.
+#[test]
+fn wp5242_unmoved_using_decl_and_indirect_udir_refuse() {
+    let source = concat!(
+        "namespace other { int g(int) { return 3; } }\n",
+        "namespace stay { using other::g; }\n",
+        "namespace keep { inline namespace v1 { using other::g; } }\n",
+        "int a = stay::g(0);\n",
+        "int b = keep::g(0);\n",
+    );
+    let indirect_src = concat!(
+        "namespace base { int g(int) { return 3; } }\n",
+        "namespace other { using base::g; }\n",
+        "namespace legacy { using namespace other; }\n",
+        "int r = legacy::g(0);\n",
+    );
+    let sources = Sources::new("", source);
+    let indirect_sources = Sources::new("", indirect_src);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let pp = fe.pp.record().unwrap();
+            let tu = NsRef::Real(ast.tu);
+            let other = ast.primary_context(opening(fe, "main.cpp", "other"));
+            let acme = [ast.symbols().intern("acme")];
+
+            let id_session = RequalSession::new(ast, fe.sm, pp, &NsCounterfactual::NONE);
+            let cf = NsCounterfactual { rename_ns: &[(other, &acme)], ..NsCounterfactual::NONE };
+            let rename_other = RequalSession::new(ast, fe.sm, pp, &cf);
+
+            let stay_nns = ref_in(fe, source, "stay::g(0);", "", RefRole::Nns);
+            let stay_expr = ref_in(fe, source, "stay::g(0);", "stay::", RefRole::Expr);
+            let keep_nns = ref_in(fe, source, "keep::g(0);", "", RefRole::Nns);
+            let keep_expr = ref_in(fe, source, "keep::g(0);", "keep::", RefRole::Expr);
+            let using_stay = ref_in(
+                fe,
+                source,
+                "stay { using other::g;",
+                "stay { using other::",
+                RefRole::UsingDecl,
+            );
+
+            // Unchanged `stay::g(0)` and `keep::g(0)` certify in the identity session.
+            assert_eq!(respell_admissible(&id_session, stay_nns, 0, tu, false), Ok(vec![]));
+            assert_eq!(respell_admissible(&id_session, keep_nns, 0, tu, false), Ok(vec![]));
+
+            for rooted in [false, true] {
+                for (label, row_id) in [
+                    ("stay_nns", stay_nns),
+                    ("stay_expr", stay_expr),
+                    ("keep_nns", keep_nns),
+                    ("keep_expr", keep_expr),
+                ] {
+                    assert_eq!(
+                        respell_admissible_projected(&id_session, row_id, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} identity {label} must refuse bypassing shadow rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible_projected(&rename_other, row_id, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} rename_other {label} must refuse unmoved ns rooted={rooted}"
+                    );
+                }
+                // The `using other::g;` declarator itself still respells `other` -> `acme`.
+                assert_eq!(
+                    respell_admissible_projected(&rename_other, using_stay, 1, rooted),
+                    Ok(syms(fe, &["acme"])),
+                    "c{compat} using other::g declarator certifies acme rooted={rooted}"
+                );
+            }
+        });
+
+        indirect_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let r_nns = ref_in(fe, indirect_src, "legacy::g(0);", "", RefRole::Nns);
+            let r_expr = ref_in(fe, indirect_src, "legacy::g(0);", "legacy::", RefRole::Expr);
+            for rooted in [false, true] {
+                for (label, row_id) in [("r_nns", r_nns), ("r_expr", r_expr)] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} unmoved using-decl via udir {label} must refuse rooted={rooted}"
+                    );
+                }
+            }
+        });
+    }
+}
+
+/// Attack-surface collision refusals for moving `using`-declarations under
+/// `rename_ns` merge (`[namespace.udecl]`, `[basic.lookup.qual]`,
+/// `[namespace.def]/inline`, `[over.match.best]`):
+/// - Merging `legacy` (with `using other::g; int g(double);`) into existing
+///   `acme` containing `int g(int)` refuses `QualifierUnstable` on both `Nns`
+///   and `Expr` rows (both ambiguous-conflict and silent-rebind twins).
+/// - Merging `legacy` (with `using enum other::Color;`) into existing `acme`
+///   containing `int Red` refuses `NoEvidence` (counterfactual lookup does not
+///   recompute `DeclKind::UsingEnum`, failing closed).
+/// - Merging `legacy::v1` (inline, with `using other::g;`) into existing `acme`
+///   with `inline namespace v2 { int g(int); }` refuses outer `acme::g(0)`
+///   (`QualifierUnstable`, clang rejects as ambiguous) while certifying exact
+///   `acme::v1::g(0)` (`Ok([acme, v1])`, clang compiles and runs cleanly).
+#[test]
+#[allow(clippy::too_many_lines, reason = "covers four merge collision twins with clang 19/22")]
+fn wp5242_using_decl_overload_and_rename_merge_collisions_refuse() {
+    let conflict_src = concat!(
+        "namespace other { int g(int) { return 3; } int g(long) { return 4; } }\n",
+        "namespace acme { int g(int) { return 99; } }\n",
+        "namespace legacy { using other::g; int g(double) { return 5; } }\n",
+        "int r = legacy::g(0);\n",
+        "int (*pf)(int) = &legacy::g;\n",
+    );
+    let conflict_bad = format!(
+        "{}\nint main() {{ return (r == 3 && pf(0) == 3) ? 0 : 1; }}\n",
+        conflict_src.replace("legacy", "acme")
+    );
+
+    let rebind_src = concat!(
+        "namespace other { int g(long) { return 4; } }\n",
+        "namespace acme { int g(int) { return 99; } }\n",
+        "namespace legacy { using other::g; }\n",
+        "int r = legacy::g(0);\n",
+    );
+
+    let enum_merge_src = concat!(
+        "namespace other { enum class Color { Red = 1 }; }\n",
+        "namespace acme { int Red = 99; }\n",
+        "namespace legacy { using enum other::Color; }\n",
+        "int r = static_cast<int>(legacy::Red);\n",
+    );
+    let enum_merge_bad = format!(
+        "{}\nint main() {{ return r == 1 ? 0 : 1; }}\n",
+        enum_merge_src.replace("legacy", "acme")
+    );
+
+    let inline_sibling_src = concat!(
+        "namespace other { int g(int) { return 3; } }\n",
+        "namespace acme { inline namespace v2 { int g(int) { return 99; } } }\n",
+        "namespace legacy { inline namespace v1 { using other::g; } }\n",
+        "int r = legacy::g(0);\n",
+    );
+    let inline_sibling_bad = format!(
+        "{}\nint main() {{ return r == 3 ? 0 : 1; }}\n",
+        inline_sibling_src.replace("legacy", "acme")
+    );
+    let inline_sibling_ok = format!(
+        "{}\nint main() {{ return r == 3 ? 0 : 1; }}\n",
+        inline_sibling_src
+            .replacen("namespace legacy", "namespace acme", 1)
+            .replace("legacy::g(0)", "acme::v1::g(0)")
+    );
+
+    let conflict_sources = Sources::new("", conflict_src);
+    let rebind_sources = Sources::new("", rebind_src);
+    let enum_merge_sources = Sources::new("", enum_merge_src);
+    let inline_sibling_sources = Sources::new("", inline_sibling_src);
+
+    for compat in ["19", "22"] {
+        conflict_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let rows = [
+                ("call_nns", ref_in(fe, conflict_src, "legacy::g(0);", "", RefRole::Nns)),
+                ("call_expr", ref_in(fe, conflict_src, "legacy::g(0);", "legacy::", RefRole::Expr)),
+                ("addr_nns", ref_in(fe, conflict_src, "&legacy::g;", "&", RefRole::Nns)),
+                ("addr_expr", ref_in(fe, conflict_src, "&legacy::g;", "&legacy::", RefRole::Expr)),
+            ];
+            for (label, row_id) in rows {
+                for rooted in [false, true] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} conflict {label} projected rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible(&session, row_id, 1, NsRef::Real(legacy), rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} conflict {label} explicit rooted={rooted}"
+                    );
+                }
+            }
+        });
+        clang(&conflict_sources, compat, &conflict_bad, Some("error:"));
+
+        rebind_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let r_nns = ref_in(fe, rebind_src, "legacy::g(0);", "", RefRole::Nns);
+            let r_expr = ref_in(fe, rebind_src, "legacy::g(0);", "legacy::", RefRole::Expr);
+            for rooted in [false, true] {
+                for (label, row_id) in [("r_nns", r_nns), ("r_expr", r_expr)] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} silent rebind {label} must refuse rooted={rooted}"
+                    );
+                }
+            }
+        });
+
+        enum_merge_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let r_nns = ref_in(fe, enum_merge_src, "legacy::Red)", "", RefRole::Nns);
+            let r_expr = ref_in(fe, enum_merge_src, "legacy::Red)", "legacy::", RefRole::Expr);
+            for rooted in [false, true] {
+                for (label, row_id) in [("r_nns", r_nns), ("r_expr", r_expr)] {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::NoEvidence),
+                        "c{compat} using-enum merge collision {label} must refuse rooted={rooted}"
+                    );
+                }
+            }
+        });
+        clang(&enum_merge_sources, compat, &enum_merge_bad, Some("error:"));
+
+        inline_sibling_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+            let r_nns = ref_in(fe, inline_sibling_src, "legacy::g(0);", "", RefRole::Nns);
+            let r_expr = ref_in(fe, inline_sibling_src, "legacy::g(0);", "legacy::", RefRole::Expr);
+            for rooted in [false, true] {
+                for (label, row_id) in [("r_nns", r_nns), ("r_expr", r_expr)] {
+                    assert_eq!(
+                        respell_admissible(&session, row_id, 1, NsRef::Real(legacy), rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} inline sibling outer acme::g {label} must refuse rooted={rooted}"
+                    );
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Ok(syms(fe, &["acme", "v1"])),
+                        "c{compat} inline sibling acme::v1::g {label} certifies rooted={rooted}"
+                    );
+                }
+            }
+        });
+        clang(&inline_sibling_sources, compat, &inline_sibling_bad, Some("error:"));
+        clang(&inline_sibling_sources, compat, &inline_sibling_ok, None);
+    }
+}
+
+/// Class-scope `using`-declarations — including inherited constructors
+/// (`ConstructorUsingShadow`, `[namespace.udecl]`, `[class.inhctor.init]`) and
+/// class-scope member `UsingShadow`s — remain `NotNamespaceMember` even when
+/// their enclosing class's namespace is renamed, while the enclosing namespace
+/// prefix qualifying the class itself still certifies `Ok([acme])`.
+#[test]
+fn wp5242_inherited_constructors_and_class_scope_using_stay_refused() {
+    let source = concat!(
+        "namespace legacy {\n",
+        "  struct Base { Base(int v) : x(v) {} static int sm() { return 8; } int x; };\n",
+        "  struct Derived : Base { using Base::Base; using Base::sm; };\n",
+        "}\n",
+        "int use() {\n",
+        "  legacy::Derived d(7);\n",
+        "  return d.x + legacy::Derived::sm();\n",
+        "}\n",
+    );
+    let edited_unrooted = format!(
+        "{}\nint main() {{ return use() == 15 ? 0 : 1; }}\n",
+        source.replace("legacy", "acme")
+    );
+    let edited_rooted = format!(
+        "{}\nint main() {{ return use() == 15 ? 0 : 1; }}\n",
+        source.replacen("namespace legacy", "namespace acme", 1).replace("legacy::", "::acme::")
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let acme = [ast.symbols().intern("acme")];
+            let cf = NsCounterfactual { rename_ns: &[(legacy, &acme)], ..NsCounterfactual::NONE };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+
+            let ctor_shadow = ast
+                .decls
+                .ids()
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::ConstructorUsingShadow)
+                .expect("ConstructorUsingShadow");
+            let sm_shadow = ast
+                .decls
+                .ids()
+                .find(|&d| ast.decls.get(d).kind() == DeclKind::UsingShadow)
+                .expect("class-scope UsingShadow");
+            assert_eq!(session.projected_owner(ctor_shadow), Err(R::NotNamespaceMember));
+            assert_eq!(session.projected_owner(sm_shadow), Err(R::NotNamespaceMember));
+
+            let using_ctor =
+                ref_in(fe, source, "using Base::Base;", "using Base::", RefRole::UsingDecl);
+            let using_sm =
+                ref_in(fe, source, "using Base::sm;", "using Base::", RefRole::UsingDecl);
+            let derived_sm =
+                ref_in(fe, source, "legacy::Derived::sm()", "legacy::Derived::", RefRole::Expr);
+            let derived_nns = ref_in(fe, source, "legacy::Derived d(7);", "", RefRole::Nns);
+            let sm_leg_nns = ref_in(fe, source, "legacy::Derived::sm()", "", RefRole::Nns);
+
+            assert_eq!(session.projected_ref_owner(using_ctor), Err(R::NotNamespaceMember));
+            assert_eq!(session.projected_ref_owner(using_sm), Err(R::NotNamespaceMember));
+            assert_eq!(session.projected_ref_owner(derived_sm), Err(R::NotNamespaceMember));
+            for rooted in [false, true] {
+                assert_eq!(
+                    respell_admissible_projected(&session, using_ctor, 1, rooted),
+                    Err(R::NotNamespaceMember),
+                    "c{compat} inherited ctor using Base::Base must refuse rooted={rooted}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, using_sm, 1, rooted),
+                    Err(R::NotNamespaceMember),
+                    "c{compat} class-scope using Base::sm must refuse rooted={rooted}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, derived_sm, 2, rooted),
+                    Err(R::NotNamespaceMember),
+                    "c{compat} class-scope Derived::sm() must refuse rooted={rooted}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, derived_nns, 1, rooted),
+                    Ok(syms(fe, &["acme"])),
+                    "c{compat} legacy::Derived Nns certifies acme rooted={rooted}"
+                );
+                assert_eq!(
+                    respell_admissible_projected(&session, sm_leg_nns, 1, rooted),
+                    Ok(syms(fe, &["acme"])),
+                    "c{compat} legacy::Derived::sm() prefix certifies acme rooted={rooted}"
+                );
+            }
+        });
+        clang(&sources, compat, &edited_unrooted, None);
+        clang(&sources, compat, &edited_rooted, None);
+    }
+}
+
+/// Re-homed namespace (`rehome_ns: &[(legacy, NsRef::Real(outer))]`) coverage
+/// for moving and unmoved `using`-declarations (`[namespace.udecl]`,
+/// `[basic.lookup.qual]`, `[namespace.def]/inline`):
+/// - `legacy::g(0)` (via `using other::g;`), `legacy::h(0)` (via
+///   `using ::other::h;`), and `legacy::h2(0)` (via
+///   `inline namespace v1 { using ::other::h2; }`) inside re-homed `legacy`
+///   project `projected_ref_owner` to `Real(legacy)` / `Real(v1)` (matching
+///   plain member `legacy::f(0)`), and `respell_admissible_projected` pins the
+///   exact `Err(NoEvidence)` refusal alongside `legacy::f(0)` (re-homed
+///   namespaces carry no exact file-text opening position under
+///   `LookupLimit::Site`).
+/// - Unmoved `using`-declarations outside `legacy` (`stay::g(0)`, `stay::h(0)`)
+///   keep their underlying target's `projected_ref_owner` (`Real(other)`) and
+///   refuse `QualifierUnstable` on `respell_admissible_projected`, while
+///   unmoved `keep::f(0)` (`using legacy::f;`) keeps `Real(legacy)` and
+///   refuses `NoEvidence` alongside `legacy::f(0)`.
+#[test]
+fn wp5242_rehome_ns_moving_and_unmoved_using_decls() {
+    let source = concat!(
+        "namespace other {\n",
+        "  int g(int) { return 3; }\n",
+        "  int h(int) { return 4; }\n",
+        "  int h2(int) { return 5; }\n",
+        "}\n",
+        "namespace outer {}\n",
+        "namespace legacy {\n",
+        "  int f(int) { return 2; }\n",
+        "  using other::g;\n",
+        "  using ::other::h;\n",
+        "  inline namespace v1 { using ::other::h2; }\n",
+        "}\n",
+        "namespace stay {\n",
+        "  using other::g;\n",
+        "  using ::other::h;\n",
+        "}\n",
+        "namespace keep { using legacy::f; }\n",
+        "int q = legacy::f(0);\n",
+        "int r = legacy::g(0);\n",
+        "int rh = legacy::h(0);\n",
+        "int rh2 = legacy::h2(0);\n",
+        "int sg = stay::g(0);\n",
+        "int sh = stay::h(0);\n",
+        "int kf = keep::f(0);\n",
+    );
+    let sources = Sources::new("", source);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let other = ast.primary_context(opening(fe, "main.cpp", "other"));
+            let outer = ast.primary_context(opening(fe, "main.cpp", "outer"));
+            let legacy = ast.primary_context(opening(fe, "main.cpp", "legacy"));
+            let v1 = ast.primary_context(opening_nth(fe, "v1", 0));
+            let cf = NsCounterfactual {
+                rehome_ns: &[(legacy, NsRef::Real(outer))],
+                ..NsCounterfactual::NONE
+            };
+            let session = RequalSession::new(ast, fe.sm, fe.pp.record().unwrap(), &cf);
+
+            let pair = |needle: &str, prefix: &str| {
+                (
+                    ref_in(fe, source, needle, "", RefRole::Nns),
+                    ref_in(fe, source, needle, prefix, RefRole::Expr),
+                )
+            };
+            let (plain_nns, plain_expr) = pair("legacy::f(0);", "legacy::");
+            let (unrooted_nns, unrooted_expr) = pair("legacy::g(0);", "legacy::");
+            let (global_nns, global_expr) = pair("legacy::h(0);", "legacy::");
+            let (inline_nns, inline_expr) = pair("legacy::h2(0);", "legacy::");
+            let (stay_rel_nns, stay_rel_expr) = pair("stay::g(0);", "stay::");
+            let (stay_abs_nns, stay_abs_expr) = pair("stay::h(0);", "stay::");
+            let (keep_nns, keep_expr) = pair("keep::f(0);", "keep::");
+
+            let rehome_rows = [
+                ("plain_nns", plain_nns, legacy),
+                ("plain_expr", plain_expr, legacy),
+                ("unrooted_nns", unrooted_nns, legacy),
+                ("unrooted_expr", unrooted_expr, legacy),
+                ("global_nns", global_nns, legacy),
+                ("global_expr", global_expr, legacy),
+                ("inline_nns", inline_nns, v1),
+                ("inline_expr", inline_expr, v1),
+                ("keep_nns", keep_nns, legacy),
+                ("keep_expr", keep_expr, legacy),
+            ];
+            let stay_rows = [
+                ("stay_rel_nns", stay_rel_nns),
+                ("stay_rel_expr", stay_rel_expr),
+                ("stay_abs_nns", stay_abs_nns),
+                ("stay_abs_expr", stay_abs_expr),
+            ];
+
+            // Moving `using`-decls in re-homed `legacy` / `legacy::v1` project to
+            // `Real(legacy)` / `Real(v1)`; unmoved `stay` / `keep` keep their target.
+            for (_, row_id, expected) in rehome_rows {
+                assert_eq!(session.projected_ref_owner(row_id), Ok(NsRef::Real(expected)));
+            }
+            for (_, row_id) in stay_rows {
+                assert_eq!(session.projected_ref_owner(row_id), Ok(NsRef::Real(other)));
+            }
+
+            for rooted in [false, true] {
+                for (label, row_id, _) in rehome_rows {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::NoEvidence),
+                        "c{compat} rehome {label} pins NoEvidence rooted={rooted}"
+                    );
+                }
+                for (label, row_id) in stay_rows {
+                    assert_eq!(
+                        respell_admissible_projected(&session, row_id, 1, rooted),
+                        Err(R::QualifierUnstable),
+                        "c{compat} rehome unmoved {label} must refuse rooted={rooted}"
+                    );
+                }
+            }
+        });
+    }
+}
