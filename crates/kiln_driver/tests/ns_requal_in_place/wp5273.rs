@@ -1,4 +1,6 @@
 //! Qualifier edits on members of a retained explicit class specialization.
+//! The specialization and declarator follow [temp.expl.spec] and
+//! [dcl.meaning]. The qualifier must preserve lookup under [basic.lookup.qual].
 
 use kiln_driver::{
     AddedUsingDirective, MemberDeclaratorForm, OpeningWrapSegment, SplitSide, respell_admissible,
@@ -13,7 +15,7 @@ use MemberDeclaratorForm::{ParenthesizedRooted, Unrooted};
 use RequalReason as R;
 use SplitSide::{Moved, Retained};
 
-const SLIP_HEADER: &str = "\
+const MACRO_CUT_HEADER: &str = "\
 #pragma once
 namespace legacy { int moved(); }
 #define OPEN namespace legacy { namespace detail {
@@ -25,7 +27,7 @@ struct Lift { static int value() { return 2; } };
 CLOSE
 ";
 
-const SLIP_SOURCE: &str = "\
+const MACRO_CUT_SOURCE: &str = "\
 #include \"lookup.h\"
 using namespace legacy;
 using namespace legacy::detail;
@@ -64,7 +66,7 @@ fn cut(
 #[test]
 #[allow(clippy::too_many_lines, reason = "Keeps the complete macro-cut and edit sequence together")]
 fn split_retained_specialization_matches_the_downstream_macro_cut() {
-    let sources = Sources::new(SLIP_HEADER, SLIP_SOURCE);
+    let sources = Sources::new(MACRO_CUT_HEADER, MACRO_CUT_SOURCE);
     for compat in ["19", "22"] {
         sources.check(compat, |fe| {
             let ast = fe.ast;
@@ -85,7 +87,7 @@ fn split_retained_specialization_matches_the_downstream_macro_cut() {
             let header_at = fe.sm.expansion_loc(roots[1].namespace_kw);
             let header_base = fe.sm.entry_bounds(header_at).unwrap().0;
             let split_at = header_base
-                .with_offset(u32::try_from(SLIP_HEADER.find("struct Lift").unwrap()).unwrap());
+                .with_offset(u32::try_from(MACRO_CUT_HEADER.find("struct Lift").unwrap()).unwrap());
             let segments = [
                 cut(moved, None, None, Moved),
                 cut(mixed, None, Some(split_at), Retained),
@@ -97,7 +99,7 @@ fn split_retained_specialization_matches_the_downstream_macro_cut() {
                 AddedUsingDirective {
                     at: at(
                         fe,
-                        SLIP_SOURCE,
+                        MACRO_CUT_SOURCE,
                         "using namespace legacy;",
                         "using namespace legacy;".len(),
                     ),
@@ -109,7 +111,7 @@ fn split_retained_specialization_matches_the_downstream_macro_cut() {
                 AddedUsingDirective {
                     at: at(
                         fe,
-                        SLIP_SOURCE,
+                        MACRO_CUT_SOURCE,
                         "using namespace legacy::detail;",
                         "using namespace legacy::detail;".len(),
                     ),
@@ -130,7 +132,7 @@ fn split_retained_specialization_matches_the_downstream_macro_cut() {
             )
             .unwrap();
             assert!(split.unplaced_members().is_empty());
-            let member = terminal(fe, SLIP_SOURCE, "detail::Keep<float>::member");
+            let member = terminal(fe, MACRO_CUT_SOURCE, "detail::Keep<float>::member");
             let owner = NsRef::Real(ast.primary_context(nested));
             let tu = NsRef::Real(ast.tu);
             let expected = [legacy, detail];
@@ -150,15 +152,15 @@ fn split_retained_specialization_matches_the_downstream_macro_cut() {
             assert_eq!(edit.namespace_prefix, expected);
             let offset = |loc| fe.sm.offset_of(loc).unwrap().1 as usize;
             assert_eq!(
-                &SLIP_SOURCE[offset(edit.declarator_id.lo)..offset(edit.declarator_id.hi)],
+                &MACRO_CUT_SOURCE[offset(edit.declarator_id.lo)..offset(edit.declarator_id.hi)],
                 "detail::Keep<float>::member"
             );
 
             let reopen = split.split_reopen_chain(split_at).unwrap().render(ast.symbols());
-            let edited_header = SLIP_HEADER
+            let edited_header = MACRO_CUT_HEADER
                 .replace("namespace legacy { int moved(); }", "namespace acme { int moved(); }")
                 .replace("struct Lift", &format!("{reopen}\nstruct Lift"));
-            let edited = SLIP_SOURCE
+            let edited = MACRO_CUT_SOURCE
                 .replace(
                     "using namespace legacy;",
                     "using namespace legacy;\nusing namespace ::acme;",
