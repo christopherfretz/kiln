@@ -1714,6 +1714,11 @@ impl Oven {
         if a.base == UNBACKED {
             return Err(Freeze::Fault(FailKind::NotConstant));
         }
+        if self.mem.track_var_reads
+            && let Origin::Global(d) | Origin::External(d) = a.origin
+        {
+            self.mem.note_var_read(d);
+        }
         let st = p.space();
         let abs = u64::from(a.base) + u64::from(p.off);
         match info.kind {
@@ -2691,9 +2696,14 @@ impl Oven {
             std::mem::take(&mut self.run.thaw_lets),
             std::mem::take(&mut self.run.thaw_consts),
         );
+        let var_reads0 = self.mem.var_reads_len();
+        let saved_read_floor = self.mem.set_read_vars_floor(var_reads0);
         let host = self.host_enter(mode);
         let r = self.unbound(|o| o.eval_at(b, init, Some(d), top));
         self.host_leave(host);
+        self.mem.set_read_vars_floor(saved_read_floor);
+        let init_read_tracked = self.mem.track_var_reads
+            && self.mem.any_read_var_since(var_reads0, |x| b.var_extent_tracked(x));
         (
             self.run.thaw_depth,
             self.run.thaw_ephemeral,
@@ -2792,6 +2802,15 @@ impl Oven {
                 self.has_unverified_vars = true;
             }
             self.thaw_into(b, cv, p, top);
+            if init_read_tracked && !b.var_extent_tracked(d) {
+                // This variable carries no extent bit of its own yet its lazy
+                // initializer read a tracked variable: keep the resolution
+                // provisional so later evaluations re-observe that read
+                // (WP-5096).
+                self.mark_provisional(g);
+                self.note_thaw_ephemeral(false);
+                self.run.impure += 1;
+            }
             Ok(p)
         } else {
             a.flags = flags::EXTERNAL | flags::CONST;
@@ -2828,6 +2847,10 @@ impl Oven {
         if wave.is_empty() {
             return;
         }
+        // Verification re-evaluates unrelated earlier globals for compat-19
+        // reliance bits; do not attribute their variable reads to the active
+        // evaluation's holder (WP-5096).
+        let saved_track = self.mem.set_track_var_reads(false);
         let max_passes = wave.len().min(8);
         for _ in 0..max_passes {
             let mut changed = false;
@@ -2845,6 +2868,7 @@ impl Oven {
                 break;
             }
         }
+        self.mem.set_track_var_reads(saved_track);
     }
 
     /// Re-evaluates global `g`'s initializer in checked mode to stamp any
@@ -2896,7 +2920,7 @@ impl Oven {
                 oven.run.ub_check,
                 oven.run.contracts_off,
                 oven.run.checking,
-                oven.mem.check_mask,
+                oven.mem.is_checking(),
                 oven.run.rejected,
                 oven.run.lax,
                 oven.mem.lax,
@@ -2942,6 +2966,7 @@ impl Oven {
             oven.ctx_depth -= 1;
             (oven.mem.heap_allocs, oven.mem.ctx) = heap;
             oven.run.nesting -= 1;
+            let saved_mem_checking;
             (
                 oven.run.counters,
                 oven.mem.allocated,
@@ -2955,13 +2980,14 @@ impl Oven {
                 oven.run.ub_check,
                 oven.run.contracts_off,
                 oven.run.checking,
-                oven.mem.check_mask,
+                saved_mem_checking,
                 oven.run.rejected,
                 oven.run.lax,
                 oven.mem.lax,
                 oven.run.charge_var_init,
                 oven.run.var_limit,
             ) = saved;
+            oven.mem.set_checking(saved_mem_checking);
             oven.mem.restore_rejected(saved_mem_rej);
             (r.is_ok(), var_rejected)
         };

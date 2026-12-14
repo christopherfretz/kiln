@@ -93,6 +93,10 @@ struct Pending {
     no_memo0: u64,
     /// `Memory::heap_ops` at entry.
     heap0: u64,
+    /// `Memory::read_vars` length at entry (WP-5096).
+    var_reads0: usize,
+    /// Saved `Memory::read_vars_floor` at entry (WP-5096).
+    var_reads_floor: usize,
 }
 
 /// The state of the running evaluation.
@@ -801,6 +805,7 @@ impl Oven {
                 };
                 while self.run.pending.len() > pend {
                     if let Some(p) = self.run.pending.pop() {
+                        self.mem.set_read_vars_floor(p.var_reads_floor);
                         self.mem.peak = self.mem.peak.max(p.peak_saved);
                         self.mem.arena_peak = self.mem.arena_peak.max(p.arena_saved);
                         self.run.maxd = self.run.maxd.max(p.maxd_saved);
@@ -1129,7 +1134,7 @@ impl Oven {
         let ub_check = std::mem::replace(&mut self.run.ub_check, false);
         let lax = (self.run.lax, self.mem.lax);
         let saved_checking = self.run.checking;
-        let saved_check_mask = self.mem.check_mask;
+        let saved_mem_checking = self.mem.is_checking();
         let saved_rej = self.run.rejected;
         let saved_mem_rej = self.mem.save_rejected();
         self.run.entry = entry;
@@ -1163,7 +1168,7 @@ impl Oven {
             self.mem.rollback(&self.types);
         }
         self.run.checking = saved_checking;
-        self.mem.check_mask = saved_check_mask;
+        self.mem.set_checking(saved_mem_checking);
         self.run.rejected = saved_rej;
         self.mem.restore_rejected(saved_mem_rej);
         self.run.silent = silent;
@@ -1216,6 +1221,7 @@ impl Oven {
                 }
                 while self.run.pending.len() > pend {
                     if let Some(p) = self.run.pending.pop() {
+                        self.mem.set_read_vars_floor(p.var_reads_floor);
                         self.mem.peak = self.mem.peak.max(p.peak_saved);
                         self.mem.arena_peak = self.mem.arena_peak.max(p.arena_saved);
                         self.run.maxd = self.run.maxd.max(p.maxd_saved);
@@ -1876,7 +1882,7 @@ impl Oven {
                     }
                     if fr.memo {
                         phase!(Memo);
-                        self.finish_memo(v);
+                        self.finish_memo(&*b, v);
                     }
                     if self.stack.len() <= self.run.entry {
                         return Ok(());
@@ -3134,6 +3140,8 @@ impl Oven {
                 }
             }
             let (live, arena) = (self.mem.live_bytes(), self.mem.arena());
+            let var_reads0 = self.mem.var_reads_len();
+            let var_reads_floor = self.mem.set_read_vars_floor(var_reads0);
             self.run.pending.push(Pending {
                 key,
                 steps0: c.steps,
@@ -3148,6 +3156,8 @@ impl Oven {
                 impure0: self.run.impure,
                 no_memo0: self.run.no_memo,
                 heap0: self.mem.heap_ops,
+                var_reads0,
+                var_reads_floor,
             });
             if self.run.checking {
                 self.run.pending_rej.push(self.current_rejected().bits());
@@ -3222,8 +3232,18 @@ impl Oven {
         Some(v)
     }
 
-    fn finish_memo(&mut self, result: u128) {
+    fn finish_memo(&mut self, b: &dyn SemaBridge, result: u128) {
         let Some(p) = self.run.pending.pop() else { return };
+        self.mem.set_read_vars_floor(p.var_reads_floor);
+        if self.mem.track_var_reads
+            && self.mem.any_read_var_since(p.var_reads0, |d| b.var_extent_tracked(d))
+        {
+            // A call whose result depended on a variable with a missed or
+            // pending extent bit must not be cached in `Oven::memo`: later
+            // callers must re-read the variable so their own holder probes its
+            // bit (WP-5096).
+            self.run.no_memo += 1;
+        }
         let fold_flags = if self.run.checking {
             let own = self.current_rejected();
             let outer = crate::FoldFlags::from_bits(self.run.pending_rej.pop().unwrap_or(0));

@@ -498,6 +498,14 @@ pub trait SemaBridge {
     fn contract_checks(&self) -> kiln_ast::stmt::ContractChecks {
         kiln_ast::stmt::ContractChecks::default()
     }
+    /// Whether variable `d` has a missed or pending declaration-extent bit or
+    /// class-selection fact (written-ref keys, spec/ast.md §18.14.11, WP-5096):
+    /// a memoizable call that reads such a variable is not cached in
+    /// `Oven::memo`, so later callers probe `d` under their own holder.
+    fn var_extent_tracked(&self, d: DeclId) -> bool {
+        let _ = d;
+        false
+    }
     /// The layout of a complete record (via `kiln_abi`); `None` while the
     /// class is incomplete (no definition, or still being defined).
     fn ensure_layout(&mut self, record: DeclId) -> Option<&RecordLayout>;
@@ -1370,6 +1378,34 @@ impl Oven {
         self.memo.hits
     }
 
+    /// Enables or disables tracking reads of static/global variables
+    /// (`Origin::Global` / `Origin::External`) for written-ref extent probing,
+    /// returning the previous setting (spec/ast.md §18.14.11, WP-5096).
+    #[inline]
+    pub fn set_track_var_reads(&mut self, track: bool) -> bool {
+        self.mem.set_track_var_reads(track)
+    }
+
+    /// Takes the variables read from static/global storage since the last
+    /// [`Oven::take_read_vars`] call.
+    #[inline]
+    pub fn take_read_vars(&mut self) -> Vec<DeclId> {
+        self.mem.take_read_vars()
+    }
+
+    /// Restores a saved variable-read list across a nested evaluation.
+    #[inline]
+    pub fn restore_read_vars(&mut self, vars: Vec<DeclId>) {
+        self.mem.restore_read_vars(vars);
+    }
+
+    /// Sets the variable-read deduplication floor across a nested evaluation,
+    /// returning the previous floor.
+    #[inline]
+    pub fn set_read_vars_floor(&mut self, floor: usize) -> usize {
+        self.mem.set_read_vars_floor(floor)
+    }
+
     /// Opens a transactional trial (spec/oven.md "Trial evaluation",
     /// `TrialMode::Transactional`) around bridge work that may evaluate
     /// nested constants (`std::meta::can_substitute`): every effect is
@@ -1828,7 +1864,7 @@ impl Oven {
             self.verify_unchecked_vars(bridge, base);
         }
         let saved = std::mem::replace(&mut self.checking_next, true);
-        let saved_mask = self.mem.check_mask;
+        let saved_mem_checking = self.mem.is_checking();
         self.mem.set_checking(true);
         let host = self.host_enter(HostMode::Silent);
         let r = match self.leaf_first(bridge, e) {
@@ -1836,7 +1872,7 @@ impl Oven {
             None => self.trial_eval_checked(bridge, e, policy),
         };
         self.host_leave(host);
-        self.mem.check_mask = saved_mask;
+        self.mem.set_checking(saved_mem_checking);
         self.checking_next = saved;
         #[cfg(feature = "op-stats")]
         trial_stats::end(trial, "try_fold_checked", r.is_some(), self.memo.hits);
@@ -1937,7 +1973,7 @@ impl Oven {
         #[cfg(feature = "op-stats")]
         let trial = trial_stats::begin(bridge.ast(), Some(e), self.memo.hits);
         let saved = std::mem::replace(&mut self.checking_next, true);
-        let saved_mask = self.mem.check_mask;
+        let saved_mem_checking = self.mem.is_checking();
         self.mem.set_checking(true);
         let host = self.host_enter(HostMode::Silent);
         let r = match self.leaf_first(bridge, e) {
@@ -1945,7 +1981,7 @@ impl Oven {
             None => self.trial_eval_checked(bridge, e, policy),
         };
         self.host_leave(host);
-        self.mem.check_mask = saved_mask;
+        self.mem.set_checking(saved_mem_checking);
         self.checking_next = saved;
         #[cfg(feature = "op-stats")]
         trial_stats::end(trial, "fold_rvalue_checked", r.is_some(), self.memo.hits);
@@ -2824,7 +2860,7 @@ impl Oven {
             self.run.charge_var_init,
             self.run.var_limit,
             self.run.checking,
-            self.mem.check_mask,
+            self.mem.is_checking(),
             self.run.rejected,
         );
         let saved_mem_rej = self.mem.save_rejected();
@@ -2893,6 +2929,7 @@ impl Oven {
         self.stack.truncate(sp);
         self.ctx_depth -= 1;
         let counters;
+        let saved_mem_checking;
         (
             self.run.silent,
             self.run.enum_check,
@@ -2909,9 +2946,10 @@ impl Oven {
             self.run.charge_var_init,
             self.run.var_limit,
             self.run.checking,
-            self.mem.check_mask,
+            saved_mem_checking,
             self.run.rejected,
         ) = run;
+        self.mem.set_checking(saved_mem_checking);
         self.mem.restore_rejected(saved_mem_rej);
         // A run is not charged for the nested evaluation (§5).
         let steps = if sess.is_some() { steps0 } else { steps1 };

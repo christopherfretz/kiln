@@ -27,7 +27,7 @@
 //! generation is never reached: it marks a pointer that points at
 //! nothing ([`NOWHERE`]).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType, StringLitId};
@@ -928,6 +928,19 @@ pub(crate) struct Memory {
     /// or [`flags::REJECTED_MASK`]) and C-static pointer extensions during
     /// the running evaluation (WP-3772).
     pub rejected_hit: Cell<u8>,
+    /// Record reads of static/global variable objects (`Origin::Global` /
+    /// `Origin::External`) into [`Memory::read_vars`] so sema can probe their
+    /// declaration-extent bits at value-read time (WP-5096). When true,
+    /// [`flags::CONST`] is set in [`Memory::check_mask`] so static reads route
+    /// through [`Memory::check_ordered`] with zero cost when false.
+    pub track_var_reads: bool,
+    /// Static/global variables read while [`Memory::track_var_reads`] was true
+    /// (transient; not snapshotted).
+    pub read_vars: RefCell<Vec<DeclId>>,
+    /// Index in [`Memory::read_vars`] below which consecutive-duplicate
+    /// suppression does not fold, so nested memo frames and `eval_var_init`
+    /// observe every variable read within their own span.
+    pub read_vars_floor: Cell<usize>,
     /// The base subobjects a constructor did not construct
     /// ([`Memory::set_unconstructed`]) in this evaluation, by pointer:
     /// their bytes are outside their lifetime while their derived object
@@ -994,17 +1007,86 @@ impl Memory {
             lax: false,
             check_mask: flags::EXTERNAL,
             rejected_hit: Cell::new(0),
+            track_var_reads: false,
+            read_vars: RefCell::new(Vec::new()),
+            read_vars_floor: Cell::new(0),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         }
     }
 
+    /// Whether `flags::REJECTED_MASK` checking is active (`set_checking`).
+    #[inline]
+    pub fn is_checking(&self) -> bool {
+        self.check_mask & flags::REJECTED_MASK != 0
+    }
+
     /// Enables or disables checking `flags::REJECTED_MASK` on memory reads
-    /// (`check_plain` / `leaf_read`; WP-3772).
+    /// (`check_plain` / `leaf_read`; WP-3772), preserving `flags::CONST` while
+    /// [`Memory::track_var_reads`] is active.
     #[inline]
     pub fn set_checking(&mut self, checking: bool) {
-        self.check_mask =
-            if checking { flags::EXTERNAL | flags::REJECTED_MASK } else { flags::EXTERNAL };
+        self.check_mask = flags::EXTERNAL
+            | if checking { flags::REJECTED_MASK } else { 0 }
+            | if self.track_var_reads { flags::CONST } else { 0 };
+    }
+
+    /// Enables or disables tracking reads of static/global variable objects
+    /// (`Origin::Global` / `Origin::External`), returning the previous setting
+    /// (WP-5096).
+    #[inline]
+    pub fn set_track_var_reads(&mut self, track: bool) -> bool {
+        let prev = self.track_var_reads;
+        self.track_var_reads = track;
+        if track {
+            self.check_mask |= flags::CONST;
+        } else {
+            self.check_mask &= !flags::CONST;
+        }
+        prev
+    }
+
+    /// Notes that static/global variable `d` had its value read during
+    /// constant evaluation (WP-5096).
+    #[inline]
+    pub fn note_var_read(&self, d: DeclId) {
+        let mut vars = self.read_vars.borrow_mut();
+        if vars.len() > self.read_vars_floor.get() && vars.last() == Some(&d) {
+            return;
+        }
+        vars.push(d);
+    }
+
+    /// Current length of [`Memory::read_vars`].
+    #[inline]
+    pub fn var_reads_len(&self) -> usize {
+        self.read_vars.borrow().len()
+    }
+
+    /// Sets [`Memory::read_vars_floor`], returning the previous value.
+    #[inline]
+    pub fn set_read_vars_floor(&self, floor: usize) -> usize {
+        self.read_vars_floor.replace(floor)
+    }
+
+    /// Whether any variable recorded in [`Memory::read_vars`] at or after
+    /// `since` satisfies `pred`.
+    #[inline]
+    pub fn any_read_var_since(&self, since: usize, mut pred: impl FnMut(DeclId) -> bool) -> bool {
+        let vars = self.read_vars.borrow();
+        vars.get(since..).is_some_and(|slice| slice.iter().copied().any(&mut pred))
+    }
+
+    /// Takes the variables recorded in [`Memory::read_vars`].
+    #[inline]
+    pub fn take_read_vars(&mut self) -> Vec<DeclId> {
+        std::mem::take(self.read_vars.get_mut())
+    }
+
+    /// Restores a saved variable-read list across a nested evaluation.
+    #[inline]
+    pub fn restore_read_vars(&mut self, vars: Vec<DeclId>) {
+        *self.read_vars.get_mut() = vars;
     }
 
     /// Records rejected-behaviour reliance observed through [`Memory`].
@@ -1766,13 +1848,20 @@ impl Memory {
             // Only External and Unknown objects are unbacked.
             return Err(MemFault::Stale);
         }
-        if !write && self.check_mask != flags::EXTERNAL {
-            let mut rej = (a.flags >> flags::REJECTED_SHIFT) as u8;
-            if lax_hit {
-                rej |= crate::FoldFlags::LAX_READ.bits();
+        if !write {
+            if self.track_var_reads
+                && let Origin::Global(d) | Origin::External(d) = a.origin
+            {
+                self.note_var_read(d);
             }
-            if rej != 0 {
-                self.note_rejected(crate::FoldFlags::from_bits(rej));
+            if self.is_checking() {
+                let mut rej = (a.flags >> flags::REJECTED_SHIFT) as u8;
+                if lax_hit {
+                    rej |= crate::FoldFlags::LAX_READ.bits();
+                }
+                if rej != 0 {
+                    self.note_rejected(crate::FoldFlags::from_bits(rej));
+                }
             }
         }
         Ok((p.space(), u64::from(a.base) + u64::from(p.off), a))

@@ -16830,10 +16830,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   conjunction whose first is false) still sets the bit.
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
-  charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
+  charges. **Evaluation-time variable probes** (WP-5096): a naming-time probe misses a variable whose
+  name was bound before its declaration got its bit (a forward-declared variable, an out-of-line
+  static data member, an explicit specialization of a variable template, or a pointer, reference,
+  aggregate or structured binding initialized before the definition). Whenever written-ref keys are
+  active and at least one extent bit or selection fact exists or is pending in the unit, constant
+  evaluation tracks every static or global variable whose value is read (through memory reads and
+  object freezes, with zero overhead otherwise and no PCH or module image format change) and probes
+  each read variable's extent bit (its own, its template's or pattern's, its decomposition
+  variable's, and its enclosing classes' selection facts) under the active holder when the evaluation
+  finishes (`Sema::probe_eval_read_vars`). Delegation to an already-charged committed `VarInit` key is
+  preserved where one accounts the variable; a `constexpr` call whose execution read a variable with a
+  set or pending bit is not cached in `Oven::memo` (and a lazy `eval_var_init` of an unmarked
+  variable that read one stays provisional), so later callers observe the read under their own holder
+  regardless of evaluation order. The constant-evaluation root walk and body closure likewise check
+  `var_init_read_missed` on explicit specializations of variable templates. Clean variables carry no
+  bit and take no charge, and taking a pointer without reading the pointee's value does not charge.
+  Open besides, outside the rule (WP-5111; pinned by a test): an
   enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
-  exists. (An explicit or partial specialization declared by a missed argument sets its primary
+  enum-base's extent puts in `extent_miss`, WP-5078). (An explicit or partial specialization declared by a missed argument sets its primary
   template's head bit, below, WP-5106.) Planned: pattern bits for the
   remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
