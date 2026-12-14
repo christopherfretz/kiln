@@ -16385,7 +16385,7 @@ impl Sema<'_, '_> {
     /// `template<class S> struct H : B<S> {}`): clang annotates `H<int>::`
     /// by instantiating `H<int>`, whose base `B<int>` declares `type`;
     /// the lookahead cannot instantiate (WP-802).
-    fn classify_template_member(&self, tmpl: DeclId, name: Symbol) -> NameClass {
+    pub(crate) fn classify_template_member(&self, tmpl: DeclId, name: Symbol) -> NameClass {
         self.classify_template_member_in(tmpl, name, 0)
     }
 
