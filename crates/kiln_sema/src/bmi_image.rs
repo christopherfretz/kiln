@@ -280,7 +280,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// Version 215 (WP-5232) carries function-template deduction-input provenance
 /// (`deduction_inputs`) after `place_attempts` in `refs`, failing closed when
 /// an operand expression lives in an uncarried body.
-pub(crate) const IMAGE_VERSION: u32 = 215;
+/// Version 217 (WP-5081) carries the `value_init_miss` declaration words
+/// after `template_ids` and their pending `InitializerValue` nodes (tag 4).
+pub(crate) const IMAGE_VERSION: u32 = 217;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

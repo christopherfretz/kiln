@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 336)
+u32 FORMAT_VERSION                      little-endian (now 338)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -546,6 +546,10 @@ Version 336 (WP-5232) adds function-template deduction-input provenance
 `subst_deduction_input_operands`) to `WrittenRefsSection`, validated on
 restore for liveness, bounds, completeness invariants, and AST handle ranges
 (spec/ast.md §18.14.12).
+
+Version 338 (WP-5081) carries namespace initializer value misses
+(`TemplState::value_init_miss`) and pending `InitializerValue` waits
+in the late-charge graph (spec/ast.md §18.14.11).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

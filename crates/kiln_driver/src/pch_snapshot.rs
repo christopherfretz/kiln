@@ -494,7 +494,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 336 (WP-5232) adds function-template deduction-input provenance
 /// (`subst_deduction_inputs`, `subst_deduction_input_params`,
 /// `subst_deduction_input_operands`) to `WrittenRefsSection`.
-pub(crate) const FORMAT_VERSION: u32 = 336;
+/// Version 338 (WP-5081) carries namespace initializer value misses
+/// (`TemplState::value_init_miss`) and pending `InitializerValue` waits.
+pub(crate) const FORMAT_VERSION: u32 = 338;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
