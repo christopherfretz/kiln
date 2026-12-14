@@ -468,7 +468,6 @@ pub(super) struct TemplateIdImgRec {
     basis_tag: u8,
     basis_sub: u8,
     basis_a: u32,
-    basis_routes: u32,
     basis_decls: Vec<u32>,
 }
 
@@ -2103,45 +2102,33 @@ impl Writer<'_, '_, '_> {
         };
         let found_decls: Vec<DeclId> =
             self.s.ast.written_refs.template_id_found_templates(rec).to_vec();
-        let (basis_tag, basis_sub, basis_a, basis_routes, basis_decls) = match rec.basis {
+        let (basis_tag, basis_sub, basis_a, basis_decls) = match rec.basis {
             TemplateIdRecognitionBasis::ExplicitTemplateKeyword { keyword_loc } => {
-                (0u8, 0u8, self.ref_loc(keyword_loc).ok()?, NONE, Vec::new())
+                (0u8, 0u8, self.ref_loc(keyword_loc).ok()?, Vec::new())
             }
-            TemplateIdRecognitionBasis::AssumedTemplate { lookup, routes } => {
-                let r = match routes {
-                    Some(rs) => self.ref_key_route_set(rs, memos, out)?,
-                    None => NONE,
-                };
-                (1u8, lookup as u8, 0, r, Vec::new())
+            TemplateIdRecognitionBasis::AssumedTemplate { lookup } => {
+                (1u8, lookup as u8, 0, Vec::new())
             }
-            TemplateIdRecognitionBasis::LookupFoundTemplate { kind, routes, .. } => {
+            TemplateIdRecognitionBasis::LookupFoundTemplate { kind, .. } => {
                 let decls =
                     found_decls.iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
-                let r = match routes {
-                    Some(rs) => self.ref_key_route_set(rs, memos, out)?,
-                    None => NONE,
-                };
-                (2u8, kind as u8, 0, r, decls)
+                (2u8, kind as u8, 0, decls)
             }
-            TemplateIdRecognitionBasis::ClassMemberTemplate { class, kind, routes, .. } => {
+            TemplateIdRecognitionBasis::ClassMemberTemplate { class, kind, .. } => {
                 let decls =
                     found_decls.iter().map(|&d| self.ref_word(d)).collect::<Option<Vec<u32>>>()?;
                 let class_w = self.ref_word(class)?;
-                let r = match routes {
-                    Some(rs) => self.ref_key_route_set(rs, memos, out)?,
-                    None => NONE,
-                };
-                (3u8, kind as u8, class_w, r, decls)
+                (3u8, kind as u8, class_w, decls)
             }
             TemplateIdRecognitionBasis::InjectedClassName { class_template } => {
-                (4u8, 0u8, self.ref_word(class_template)?, NONE, Vec::new())
+                (4u8, 0u8, self.ref_word(class_template)?, Vec::new())
             }
             TemplateIdRecognitionBasis::QualifiedMemberOfKnownTemplate { owner_template, kind } => {
-                (5u8, kind as u8, self.ref_word(owner_template)?, NONE, Vec::new())
+                (5u8, kind as u8, self.ref_word(owner_template)?, Vec::new())
             }
-            TemplateIdRecognitionBasis::DependentMember => (6u8, 0u8, 0, NONE, Vec::new()),
-            TemplateIdRecognitionBasis::SpliceTemplate => (7u8, 0u8, 0, NONE, Vec::new()),
-            TemplateIdRecognitionBasis::ErrorRecovery => (8u8, 0u8, 0, NONE, Vec::new()),
+            TemplateIdRecognitionBasis::DependentMember => (6u8, 0u8, 0, Vec::new()),
+            TemplateIdRecognitionBasis::SpliceTemplate => (7u8, 0u8, 0, Vec::new()),
+            TemplateIdRecognitionBasis::ErrorRecovery => (8u8, 0u8, 0, Vec::new()),
         };
         Some(TemplateIdImgRec {
             entry,
@@ -2157,7 +2144,6 @@ impl Writer<'_, '_, '_> {
             basis_tag,
             basis_sub,
             basis_a,
-            basis_routes,
             basis_decls,
         })
     }
@@ -2733,7 +2719,6 @@ fn encode_template_ids(b: &mut Wr, recs: &[TemplateIdImgRec]) {
         b.u8(rec.basis_tag);
         b.u8(rec.basis_sub);
         b.u32(rec.basis_a);
-        b.u32(rec.basis_routes);
         encode_words(b, &rec.basis_decls);
     }
 }
@@ -3328,7 +3313,7 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
 
 /// Inverse of [`encode_template_ids`].
 fn decode_template_ids(r: &mut Rd<'_>, out: &mut Vec<TemplateIdImgRec>) -> Res<()> {
-    for _ in 0..r.count(10 * 4 + 5)? {
+    for _ in 0..r.count(9 * 4 + 5)? {
         let entry = r.u32()?;
         let name_kind = r.u8()?;
         let name_val = r.u32()?;
@@ -3342,7 +3327,6 @@ fn decode_template_ids(r: &mut Rd<'_>, out: &mut Vec<TemplateIdImgRec>) -> Res<(
         let basis_tag = r.u8()?;
         let basis_sub = r.u8()?;
         let basis_a = r.u32()?;
-        let basis_routes = r.u32()?;
         let mut basis_decls = Vec::new();
         for _ in 0..r.count(4)? {
             basis_decls.push(r.u32()?);
@@ -3361,7 +3345,6 @@ fn decode_template_ids(r: &mut Rd<'_>, out: &mut Vec<TemplateIdImgRec>) -> Res<(
             basis_tag,
             basis_sub,
             basis_a,
-            basis_routes,
             basis_decls,
         });
     }
@@ -3930,47 +3913,31 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             let ctx_ok = TemplateIdContext::from_u8(rec.context).is_some();
             let flags_ok = rec.flags & !TID_FLAGS_MASK == 0;
             let enc_ok = rec.enclosing == NONE || word_ok(rec.enclosing);
-            let route_ok =
-                rec.basis_routes == NONE || (rec.basis_routes as usize) < t.route_sets.len();
             let decls_ok = rec.basis_decls.iter().all(|&w| word_ok(w));
             let basis_ok = match rec.basis_tag {
-                0 => rec.basis_sub == 0 && rec.basis_routes == NONE && rec.basis_decls.is_empty(),
+                0 => rec.basis_sub == 0 && rec.basis_decls.is_empty(),
                 1 => {
                     AssumedTemplateLookup::from_u8(rec.basis_sub).is_some()
                         && rec.basis_a == 0
-                        && route_ok
                         && rec.basis_decls.is_empty()
                 }
                 2 => {
                     TemplateDeclKind::from_u8(rec.basis_sub).is_some()
                         && rec.basis_a == 0
-                        && route_ok
                         && decls_ok
                 }
                 3 => {
                     TemplateDeclKind::from_u8(rec.basis_sub).is_some()
                         && word_ok(rec.basis_a)
-                        && route_ok
                         && decls_ok
                 }
-                4 => {
-                    rec.basis_sub == 0
-                        && word_ok(rec.basis_a)
-                        && rec.basis_routes == NONE
-                        && rec.basis_decls.is_empty()
-                }
+                4 => rec.basis_sub == 0 && word_ok(rec.basis_a) && rec.basis_decls.is_empty(),
                 5 => {
                     TemplateDeclKind::from_u8(rec.basis_sub).is_some()
                         && word_ok(rec.basis_a)
-                        && rec.basis_routes == NONE
                         && rec.basis_decls.is_empty()
                 }
-                6..=8 => {
-                    rec.basis_sub == 0
-                        && rec.basis_a == 0
-                        && rec.basis_routes == NONE
-                        && rec.basis_decls.is_empty()
-                }
+                6..=8 => rec.basis_sub == 0 && rec.basis_a == 0 && rec.basis_decls.is_empty(),
                 _ => false,
             };
             entry_ok && name_ok && ctx_ok && flags_ok && enc_ok && basis_ok
@@ -4711,7 +4678,7 @@ impl Sema<'_, '_> {
         }
         if t.keys_on {
             self.image_late(img, tys, cx, t, &dec);
-            self.image_template_ids(cx, t, &pushed, &dec, &route_ids);
+            self.image_template_ids(cx, t, &pushed, &dec);
         }
         // The class was built again with its members: mark the one
         // instantiated from the pattern member.
@@ -5225,7 +5192,6 @@ impl Sema<'_, '_> {
         t: &RefsRec,
         pushed: &[WrittenRefId],
         dec: &dyn Fn(u32) -> Option<DeclId>,
-        route_ids: &[Option<RouteSetId>],
     ) {
         if !self.ast.written_refs.subst_keys_on() || t.template_ids.is_empty() {
             return;
@@ -5265,13 +5231,6 @@ impl Sema<'_, '_> {
                 let Some(d) = dec(rec.enclosing) else { continue };
                 Some(d)
             };
-            let map_route = |r: u32| -> Option<Option<RouteSetId>> {
-                if r == NONE {
-                    Some(None)
-                } else {
-                    Some(Some(route_ids.get(r as usize).copied().flatten()?))
-                }
-            };
             let map_decls =
                 |ws: &[u32]| -> Option<Vec<DeclId>> { ws.iter().map(|&w| dec(w)).collect() };
             let (basis, found_decls) = match rec.basis_tag {
@@ -5285,17 +5244,14 @@ impl Sema<'_, '_> {
                     let Some(lookup) = AssumedTemplateLookup::from_u8(rec.basis_sub) else {
                         continue;
                     };
-                    let Some(routes) = map_route(rec.basis_routes) else { continue };
-                    (TemplateIdRecognitionBasis::AssumedTemplate { lookup, routes }, Vec::new())
+                    (TemplateIdRecognitionBasis::AssumedTemplate { lookup }, Vec::new())
                 }
                 2 => {
                     let Some(kind) = TemplateDeclKind::from_u8(rec.basis_sub) else { continue };
-                    let Some(routes) = map_route(rec.basis_routes) else { continue };
                     let Some(decls) = map_decls(&rec.basis_decls) else { continue };
                     (
                         TemplateIdRecognitionBasis::LookupFoundTemplate {
                             kind,
-                            routes,
                             templates_start: 0,
                             templates_len: 0,
                         },
@@ -5305,13 +5261,11 @@ impl Sema<'_, '_> {
                 3 => {
                     let Some(kind) = TemplateDeclKind::from_u8(rec.basis_sub) else { continue };
                     let Some(class) = dec(rec.basis_a) else { continue };
-                    let Some(routes) = map_route(rec.basis_routes) else { continue };
                     let Some(decls) = map_decls(&rec.basis_decls) else { continue };
                     (
                         TemplateIdRecognitionBasis::ClassMemberTemplate {
                             class,
                             kind,
-                            routes,
                             templates_start: 0,
                             templates_len: 0,
                         },

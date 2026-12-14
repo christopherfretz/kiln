@@ -19426,40 +19426,39 @@ template instantiation frames) produces one `TemplateIdRecognition`:
 | variant | meaning |
 |---|---|
 | `ExplicitTemplateKeyword { keyword_loc }` | preceded by an explicit `template` disambiguator (`[temp.names]/5`, e.g. `x.template f<>`, `T::template M<>`, `ns::template f<>`, `template [: r :]<>`) |
-| `AssumedTemplate { lookup, routes }` | unqualified expression name assumed to be a function template under `[temp.names]/3` (P0846); `lookup` is `AssumedTemplateLookup::Empty` or `FunctionsOnly`, and `routes` uses §18.16's `RouteSetId` vocabulary |
-| `LookupFoundTemplate { kind, routes, templates_start, templates_len }` | ordinary or qualified lookup in a namespace, translation-unit, or template-parameter scope found template declaration(s) of `TemplateDeclKind` (`Class`, `TypeAlias`, `Function`, `Variable`, `Concept`, `TemplateTemplateParam`); the minimal deduplicated set of first declarations is read via `WrittenRefs::template_id_found_templates`, and their visibility routes via `WrittenRefs::template_id_routes` (§18.16) |
-| `ClassMemberTemplate { class, kind, routes, templates_start, templates_len }` | member template found in non-dependent class scope `class` (unqualified inside class/member-function scope, explicit `x.f<>`/`p->f<>` member access, or class-qualified `S::f<>`) |
+| `AssumedTemplate { lookup }` | unqualified expression name assumed to be a function template under `[temp.names]/3` (P0846); `lookup` is `AssumedTemplateLookup::Empty` or `FunctionsOnly` |
+| `LookupFoundTemplate { kind, templates_start, templates_len }` | ordinary or qualified lookup in a namespace, translation-unit, or template-parameter scope found template declaration(s) of `TemplateDeclKind` (`Class`, `TypeAlias`, `Function`, `Variable`, `Concept`, `TemplateTemplateParam`); the full deduplicated set of found first declarations is read via `WrittenRefs::template_id_found_templates` |
+| `ClassMemberTemplate { class, kind, templates_start, templates_len }` | member template found in non-dependent class scope `class` (unqualified inside class/member-function scope, explicit `x.f<>`/`p->f<>` member access, or class-qualified `S::f<>`); found first declarations are read via `WrittenRefs::template_id_found_templates` |
 | `InjectedClassName { class_template }` | injected-class-name of an enclosing class template or base specialization (`[temp.local]/1`) |
 | `QualifiedMemberOfKnownTemplate { owner_template, kind }` | member template classified on an uninstantiated class/alias template specialization (`X<int>::M<U>`, `typedef X<int> T; T::M<U>`) |
 | `DependentMember` | member template of a dependent scope or object recognized without `template` (`this->f<>` on the current instantiation, `p->~X<T>()`, dependent `typename T::X<>`) |
 | `SpliceTemplate` | C++26 reflection splice template-id without an explicit `template` keyword (`[: r :]<>` in type position, `typename [: r :]<>`) |
 | `ErrorRecovery` | ill-formed template-id parsed only for diagnostic recovery |
 
-Capture reuses the parser's already-computed name classification (`NameClass`
-or resolved template `DeclId`) and expression overload sets
-(`UnresolvedLookupExpr` / member overload set) rather than running a second
-provenance lookup, recording the full deduplicated set of found template first
-declarations. Visibility routes (`RouteSetId`) and injected-class-name
-provenance are inherited from the linked written reference (§18.16), with direct
-ordinary (`RouteKind::Ordinary`) and class-member (`RouteKind::Member`) routes
-recorded in O(1) whenever §18.16 intentionally skips a redundant walk. Capture
-suspends lookup-time marks (§18.17) so recording never perturbs mark snapshots,
-and `WrittenRefs::truncate` rolls back template-id records along with tentative
-parse entries.
+Each template-id recognition record holds the site, angle extent, recognition
+basis, and full deduplicated `found_templates` set, and carries **no lookup
+routes**. Visibility of a found template is answered by the linked written
+reference's own §18.16 ordinary-lookup row and by
+`template_id_parse_admissible`'s projected lookup (§18.18.4). Capture reuses
+the parser's already-computed name classification (`NameClass` or resolved
+template `DeclId`) and expression overload sets (`UnresolvedLookupExpr` /
+member overload set) rather than running a second provenance lookup, suspends
+lookup-time marks (§18.17) so recording never perturbs mark snapshots, and
+rolls back with tentative parses via `WrittenRefs::truncate`.
 
 #### 18.18.3 Carriage in PCH snapshots and module images
 
 - **PCH snapshots.** `WrittenRefsSection` carries `template_ids` and
   `template_id_decls` (snapshot `FORMAT_VERSION` 331) when `keys_on` is true;
   restore validates that both are empty when `keys_on` is false, that every
-  flag bit, `WrittenRefId`, `RouteSetId`, `DeclId`, and pool slice is in range,
-  and that linked `WrittenRefId`s are unique. Restoring with keys off drops
-  all template-id records; restoring a keys-off prefix with keys on leaves
-  them empty and records `Unrecorded::PrefixKeys`, causing queries on prefix
-  sites to fail closed with `TemplateIdParseRefusal::NoEvidence`.
+  flag bit, `WrittenRefId`, `DeclId`, and pool slice is in range, and that
+  linked `WrittenRefId`s are unique. Restoring with keys off drops all
+  template-id records; restoring a keys-off prefix with keys on leaves them
+  empty and records `Unrecorded::PrefixKeys`, causing queries on prefix sites
+  to fail closed with `TemplateIdParseRefusal::NoEvidence`.
 - **Module images.** `RefsRec` carries `template_ids` (`IMAGE_VERSION` 212)
-  gated on `keys_on`, validating all tags, words, names, and route sets on
-  decode and restoring them into the importing unit when its keys flag is on.
+  gated on `keys_on`, validating all tags, words, and names on decode and
+  restoring them into the importing unit when its keys flag is on.
 - **Memory.** `Ast::memory()` adds `written_refs.template_ids` only when
   `subst_keys_on()` is true.
 

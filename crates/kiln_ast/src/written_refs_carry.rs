@@ -837,7 +837,6 @@ impl WrittenRefs {
             return Ok(TemplateIdTable::default());
         }
         let n_entries = s.entries.len();
-        let n_routes = s.route_sets.len();
         let n_decls = s.template_id_decls.len();
         let mut seen_entries = FxHashSet::default();
         for rec in &s.template_ids {
@@ -848,11 +847,6 @@ impl WrittenRefs {
                 && (e.index() >= n_entries || !seen_entries.insert(e))
             {
                 return Err("template-id recognition entry out of range or duplicated");
-            }
-            if let Some(rs) = rec.route_set()
-                && (rs.0.get() as usize) > n_routes
-            {
-                return Err("template-id recognition route set out of range");
             }
             if let Some((start, len)) = rec.found_templates_range()
                 && (start as usize).saturating_add(usize::from(len)) > n_decls
@@ -4345,7 +4339,6 @@ mod tests {
         ast.written_refs.set_on(true);
         ast.written_refs.set_keys_on(true);
         let eid = ast.written_refs.push(entry(RefQualifier::NONE)).unwrap();
-        let rs = ast.written_refs.intern_routes(&[DeclName::EMPTY], &[], ROUTES_COMPLETE);
         let rec = TemplateIdRecognition {
             entry: Some(eid),
             name: Some(DeclName::EMPTY),
@@ -4357,7 +4350,6 @@ mod tests {
             enclosing: Some(tu),
             basis: TemplateIdRecognitionBasis::LookupFoundTemplate {
                 kind: TemplateDeclKind::Function,
-                routes: Some(rs),
                 templates_start: 0,
                 templates_len: 0,
             },
@@ -4387,18 +4379,11 @@ mod tests {
 
         // Validation catches corrupt sections.
         let base = ast.written_refs.section();
-        let bad_cases: [(&str, Mutate); 5] = [
+        let bad_cases: [(&str, Mutate); 4] = [
             ("keys off with template_ids", |s| s.keys_on = false),
             ("unknown flags", |s| s.template_ids[0].flags = 0x80),
             ("entry out of range", |s| {
                 s.template_ids[0].entry = Some(WrittenRefId::from_index(99));
-            }),
-            ("route set out of range", |s| {
-                if let TemplateIdRecognitionBasis::LookupFoundTemplate { routes, .. } =
-                    &mut s.template_ids[0].basis
-                {
-                    *routes = Some(RouteSetId(std::num::NonZeroU32::new(99).unwrap()));
-                }
             }),
             ("found_templates slice out of range", |s| {
                 if let TemplateIdRecognitionBasis::LookupFoundTemplate { templates_len, .. } =

@@ -9,7 +9,7 @@ use kiln_ast::Ast;
 use kiln_ast::DeclId;
 use kiln_ast::ns_lookup::{NsCounterfactual, SplitSide};
 use kiln_ast::written_refs::{
-    AssumedTemplateLookup, RouteKind, RouteState, TemplateDeclKind, TemplateIdContext,
+    AssumedTemplateLookup, RouteKind, TemplateDeclKind, TemplateIdContext,
     TemplateIdRecognitionBasis, WrittenRefId,
 };
 use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
@@ -310,7 +310,6 @@ int main() {
                     ..
                 }
             ));
-            assert_eq!(fe.ast.written_refs.template_id_route_state(rec), RouteState::Complete);
             assert!(!fe.ast.written_refs.template_id_found_templates(rec).is_empty());
 
             let session = cut_two_segments(
@@ -869,15 +868,16 @@ int main() { return modern::run({}) == int(sizeof(int)) ? 0 : 1; }
             parse_with(&dir, compat, "-std=c++20", true, &src, |fe| {
                 let id = ref_at(fe, &src, "pick<int>(t)", "");
                 let rec = fe.ast.written_refs.template_id_recognition(id).unwrap();
-                assert_eq!(fe.ast.written_refs.template_id_route_state(rec), RouteState::Complete);
-                let routes = fe.ast.written_refs.template_id_routes(rec);
-                assert!(!routes.is_empty(), "{tag} routes must be recorded");
+                assert_eq!(fe.ast.written_refs.template_id_found_templates(rec).len(), 1);
+                // Visibility routes live on the linked written reference's §18.16 row.
+                let routes = fe.ast.written_refs.routes(id);
+                assert!(!routes.is_empty(), "{tag} written-ref routes must be recorded");
                 if tag == "udir" {
                     assert!(
                         routes
                             .iter()
                             .any(|rt| matches!(rt.kind, RouteKind::Ordinary { udir: Some(_), .. })),
-                        "using-directive route must be recorded"
+                        "using-directive route must be recorded on written ref"
                     );
                 } else {
                     assert!(
@@ -885,7 +885,7 @@ int main() { return modern::run({}) == int(sizeof(int)) ? 0 : 1; }
                             fe.ast.decls.get(rt.found).kind()
                                 == kiln_ast::decl::DeclKind::UsingShadow
                         }),
-                        "using-declaration shadow route must be recorded"
+                        "using-declaration shadow route must be recorded on written ref"
                     );
                 }
                 let session = cut_two_segments(
@@ -1181,11 +1181,9 @@ value_type readNext(const void* memory, endianness e) {
                 restored.written_refs.template_id_found_templates(rec),
                 fe.ast.written_refs.template_id_found_templates(orig_rec)
             );
-            assert_eq!(
-                restored.written_refs.template_id_routes(rec),
-                fe.ast.written_refs.template_id_routes(orig_rec)
-            );
-            assert_eq!(restored.written_refs.template_id_route_state(rec), RouteState::Complete);
+            assert_eq!(rec.langle, orig_rec.langle);
+            assert_eq!(rec.rangle, orig_rec.rangle);
+            assert_eq!(rec.basis, orig_rec.basis);
 
             // Restore with keys OFF: drops all template-id recognition records.
             let mut restored_off: Ast = kiln_snap::from_bytes(&ast_bytes).unwrap();
@@ -1639,9 +1637,9 @@ int probe(int a, int b) {
 #[test]
 #[allow(
     clippy::too_many_lines,
-    reason = "verifies overloaded found sets and direct/member routes across C++17 and C++20"
+    reason = "verifies overloaded found sets and class-member recognition across C++17 and C++20"
 )]
-fn overloaded_found_templates_and_direct_member_routes() {
+fn overloaded_found_templates_and_class_members() {
     let dir = ScratchDir::new("overloaded-routes");
     let src = "\
 namespace legacy {
@@ -1687,71 +1685,44 @@ int use_all(const M& m) {
                 2,
                 "compat={compat}: g<int>(1) must record both function templates"
             );
-            assert_eq!(
-                fe.ast.written_refs.template_id_route_state(g_rec),
-                RouteState::Complete,
-                "compat={compat}: g<int>(1) must have complete routes"
-            );
-            assert!(
-                !fe.ast.written_refs.template_id_routes(g_rec).is_empty(),
-                "compat={compat}: g<int>(1) routes must be non-empty"
-            );
 
-            // `B<int>`: direct ordinary route recorded without duplicate walk.
+            // `B<int>`: class template found set.
             let b_rec = fe.ast.written_refs.template_id_recognition(b_id).unwrap();
             assert_eq!(fe.ast.written_refs.template_id_found_templates(b_rec).len(), 1);
-            assert_eq!(
-                fe.ast.written_refs.template_id_route_state(b_rec),
-                RouteState::Complete,
-                "compat={compat}: B<int> must have complete routes"
-            );
-            assert!(
-                fe.ast
-                    .written_refs
-                    .template_id_routes(b_rec)
-                    .iter()
-                    .any(|rt| matches!(rt.kind, RouteKind::Ordinary { .. })),
-                "compat={compat}: B<int> must carry Ordinary route"
-            );
+            assert!(matches!(
+                b_rec.basis,
+                TemplateIdRecognitionBasis::LookupFoundTemplate {
+                    kind: TemplateDeclKind::Class,
+                    ..
+                }
+            ));
 
-            // `M::v<int>`: class-member route recorded without duplicate walk.
+            // `M::v<int>`: class-member variable template found set.
             let member_var_rec =
                 fe.ast.written_refs.template_id_recognition(member_var_id).unwrap();
             assert_eq!(fe.ast.written_refs.template_id_found_templates(member_var_rec).len(), 1);
-            assert_eq!(
-                fe.ast.written_refs.template_id_route_state(member_var_rec),
-                RouteState::Complete,
-                "compat={compat}: M::v<int> must have complete routes"
-            );
-            assert!(
-                fe.ast
-                    .written_refs
-                    .template_id_routes(member_var_rec)
-                    .iter()
-                    .any(|rt| matches!(rt.kind, RouteKind::Member { .. })),
-                "compat={compat}: M::v<int> must carry Member route"
-            );
+            assert!(matches!(
+                member_var_rec.basis,
+                TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    kind: TemplateDeclKind::Variable,
+                    ..
+                }
+            ));
 
-            // `m.h<int>(1)`: both member function templates + member routes.
+            // `m.h<int>(1)`: both member function templates recorded.
             let member_fn_rec = fe.ast.written_refs.template_id_recognition(member_fn_id).unwrap();
             assert_eq!(
                 fe.ast.written_refs.template_id_found_templates(member_fn_rec).len(),
                 2,
                 "compat={compat}: m.h<int>(1) must record both member function templates"
             );
-            assert_eq!(
-                fe.ast.written_refs.template_id_route_state(member_fn_rec),
-                RouteState::Complete,
-                "compat={compat}: m.h<int>(1) must have complete routes"
-            );
-            assert!(
-                fe.ast
-                    .written_refs
-                    .template_id_routes(member_fn_rec)
-                    .iter()
-                    .any(|rt| matches!(rt.kind, RouteKind::Member { .. })),
-                "compat={compat}: m.h<int>(1) must carry Member route"
-            );
+            assert!(matches!(
+                member_fn_rec.basis,
+                TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    kind: TemplateDeclKind::Function,
+                    ..
+                }
+            ));
 
             // Split: move `use_all` into `modern`, keeping `g`, `B`, `M` in `legacy`.
             let session = cut_two_segments(
@@ -1854,5 +1825,331 @@ int probe(int a, const int* arr, const Sub& sub) {
                 );
             }
         });
+    }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins found_templates, bases, C++17/C++20 verdicts, and clang 19/22 oracles across inline namespace, TTP, inherited members, and overloads"
+)]
+fn inline_ns_ttp_inherited_and_overloaded_found_sets_with_clang_oracles() {
+    let dir = ScratchDir::new("inline-ttp-inherited");
+    let src = "\
+namespace legacy {
+  inline namespace v1 {
+    template <typename T> struct IB { int v = 1; };
+    template <typename T> int ig(T) { return 1; }
+  }
+  struct Base {
+    template <typename T> static int sf() { return 4; }
+    template <class T> struct NB { int v = 5; };
+  };
+  template <typename T> int g3(T) { return 1; }
+  template <typename T, typename U> int g3(T, U) { return 2; }
+  template <typename T> int h2(T) { return 1; }
+  template <typename T, typename U> int h2(T, U) { return 2; }
+  struct M2 {
+    template <typename T> static int sh(T) { return 1; }
+    template <typename T, typename U> static int sh(T, U) { return 2; }
+  };
+  // CUT
+  template <template <class> class TT> struct Holder { TT<int> m; };
+  struct D : Base {
+    int use_d() { NB<int> n; return sf<int>() + n.v; }
+  };
+  int use() {
+    IB<int> ib;
+    int (*p2)(int) = &h2<int>;
+    D d;
+    return ib.v + p2(1) + g3<int>(1) + M2::sh<int>(1) + d.sf<int>() + ig<int>(1);
+  }
+}
+";
+    for compat in ["19", "22"] {
+        parse_with(&dir, compat, "-std=c++20", true, src, |fe| {
+            let ttp_site = ref_at(fe, src, "TT<int> m;", "");
+            let nested_base_site = ref_at(fe, src, "NB<int> n;", "");
+            let inherited_sf_site = ref_at(fe, src, "sf<int>() + n.v;", "");
+            let inline_class_site = ref_at(fe, src, "IB<int> ib;", "");
+            let addr_overload_site = ref_at(fe, src, "&h2<int>;", "&");
+            let call_overload_site = ref_at(fe, src, "g3<int>(1)", "");
+            let qual_static_site = ref_at(fe, src, "M2::sh<int>(1)", "M2::");
+            let member_sf_site = ref_at(fe, src, "d.sf<int>()", "d.");
+            let inline_fn_site = ref_at(fe, src, "ig<int>(1);", "");
+
+            // 1. Pin basis and full deduplicated found_templates counts.
+            let ttp_rec = fe.ast.written_refs.template_id_recognition(ttp_site).unwrap();
+            assert!(matches!(
+                ttp_rec.basis,
+                TemplateIdRecognitionBasis::LookupFoundTemplate {
+                    kind: TemplateDeclKind::TemplateTemplateParam,
+                    ..
+                }
+            ));
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(ttp_rec).len(), 1);
+
+            let nested_base_rec =
+                fe.ast.written_refs.template_id_recognition(nested_base_site).unwrap();
+            assert!(matches!(
+                nested_base_rec.basis,
+                TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    kind: TemplateDeclKind::Class,
+                    ..
+                }
+            ));
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(nested_base_rec).len(), 1);
+
+            let inherited_sf_rec =
+                fe.ast.written_refs.template_id_recognition(inherited_sf_site).unwrap();
+            assert!(matches!(
+                inherited_sf_rec.basis,
+                TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    kind: TemplateDeclKind::Function,
+                    ..
+                }
+            ));
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(inherited_sf_rec).len(), 1);
+
+            let inline_class_rec =
+                fe.ast.written_refs.template_id_recognition(inline_class_site).unwrap();
+            assert!(matches!(
+                inline_class_rec.basis,
+                TemplateIdRecognitionBasis::LookupFoundTemplate {
+                    kind: TemplateDeclKind::Class,
+                    ..
+                }
+            ));
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(inline_class_rec).len(), 1);
+
+            let addr_overload_rec =
+                fe.ast.written_refs.template_id_recognition(addr_overload_site).unwrap();
+            assert!(matches!(
+                addr_overload_rec.basis,
+                TemplateIdRecognitionBasis::LookupFoundTemplate {
+                    kind: TemplateDeclKind::Function,
+                    ..
+                }
+            ));
+            assert_eq!(
+                fe.ast.written_refs.template_id_found_templates(addr_overload_rec).len(),
+                2,
+                "compat={compat}: &h2<int> must record both function templates"
+            );
+
+            let call_overload_rec =
+                fe.ast.written_refs.template_id_recognition(call_overload_site).unwrap();
+            assert!(matches!(
+                call_overload_rec.basis,
+                TemplateIdRecognitionBasis::LookupFoundTemplate {
+                    kind: TemplateDeclKind::Function,
+                    ..
+                }
+            ));
+            assert_eq!(
+                fe.ast.written_refs.template_id_found_templates(call_overload_rec).len(),
+                2,
+                "compat={compat}: g3<int>(1) must record both function templates"
+            );
+
+            let qual_static_rec =
+                fe.ast.written_refs.template_id_recognition(qual_static_site).unwrap();
+            assert!(matches!(
+                qual_static_rec.basis,
+                TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    kind: TemplateDeclKind::Function,
+                    ..
+                }
+            ));
+            assert_eq!(
+                fe.ast.written_refs.template_id_found_templates(qual_static_rec).len(),
+                2,
+                "compat={compat}: M2::sh<int>(1) must record both static member templates"
+            );
+
+            let member_sf_rec =
+                fe.ast.written_refs.template_id_recognition(member_sf_site).unwrap();
+            assert!(matches!(
+                member_sf_rec.basis,
+                TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    kind: TemplateDeclKind::Function,
+                    ..
+                }
+            ));
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(member_sf_rec).len(), 1);
+
+            let inline_fn_rec =
+                fe.ast.written_refs.template_id_recognition(inline_fn_site).unwrap();
+            assert!(matches!(
+                inline_fn_rec.basis,
+                TemplateIdRecognitionBasis::LookupFoundTemplate {
+                    kind: TemplateDeclKind::Function,
+                    ..
+                }
+            ));
+            assert_eq!(fe.ast.written_refs.template_id_found_templates(inline_fn_rec).len(), 1);
+
+            // 2. Retained in `legacy`: every site certifies in both C++17 and C++20.
+            let retained = cut_two_segments(
+                fe,
+                src,
+                "legacy",
+                "// CUT",
+                SplitSide::Retained,
+                SplitSide::Retained,
+                "modern",
+                &[],
+            );
+            for site in [
+                ttp_site,
+                nested_base_site,
+                inherited_sf_site,
+                inline_class_site,
+                addr_overload_site,
+                call_overload_site,
+                qual_static_site,
+                member_sf_site,
+                inline_fn_site,
+            ] {
+                assert_eq!(
+                    template_id_parse_admissible(&retained, site, TemplateIdObserver::CXX17),
+                    Ok(()),
+                    "compat={compat}: retained site must certify in C++17"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&retained, site, TemplateIdObserver::CXX20),
+                    Ok(()),
+                    "compat={compat}: retained site must certify in C++20"
+                );
+            }
+
+            // 3. Split: move `Holder`, `D`, and `use` into `modern` while keeping
+            // `v1`, `Base`, `g3`, `h2`, `M2` in `legacy`.
+            let split = cut_two_segments(
+                fe,
+                src,
+                "legacy",
+                "// CUT",
+                SplitSide::Retained,
+                SplitSide::Moved,
+                "modern",
+                &[],
+            );
+            // Template-template-param `TT<int>`, inherited class members `NB<int>`
+            // and `sf<int>()`, and explicit member access `d.sf<int>()` certify in
+            // both C++17 and C++20.
+            for site in [ttp_site, nested_base_site, inherited_sf_site, member_sf_site] {
+                assert_eq!(
+                    template_id_parse_admissible(&split, site, TemplateIdObserver::CXX17),
+                    Ok(()),
+                    "compat={compat}: TTP / class-member site must certify in C++17"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&split, site, TemplateIdObserver::CXX20),
+                    Ok(()),
+                    "compat={compat}: TTP / class-member site must certify in C++20"
+                );
+            }
+            // Inline-namespace class template `IB<int>`, non-call `&h2<int>`, and
+            // class-qualified `M2::sh<int>(1)` refuse in BOTH C++17 and C++20.
+            for site in [inline_class_site, addr_overload_site, qual_static_site] {
+                assert_eq!(
+                    template_id_parse_admissible(&split, site, TemplateIdObserver::CXX17),
+                    Err(R::NoTemplateFound),
+                    "compat={compat}: IB / &h2 / M2::sh must refuse in C++17"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&split, site, TemplateIdObserver::CXX20),
+                    Err(R::NoTemplateFound),
+                    "compat={compat}: IB / &h2 / M2::sh must refuse in C++20"
+                );
+            }
+            // Unqualified call-position function templates `g3<int>(1)` and
+            // `ig<int>(1)` refuse in C++17 (`RequiresCxx20AssumedTemplate`) and
+            // certify parse admissibility in C++20 (`Ok(())`).
+            for site in [call_overload_site, inline_fn_site] {
+                assert_eq!(
+                    template_id_parse_admissible(&split, site, TemplateIdObserver::CXX17),
+                    Err(R::RequiresCxx20AssumedTemplate),
+                    "compat={compat}: g3 / ig call must refuse in C++17"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&split, site, TemplateIdObserver::CXX20),
+                    Ok(()),
+                    "compat={compat}: g3 / ig call certifies C++20 parse admissibility"
+                );
+            }
+        });
+
+        // 4. Clang 19 & 22 oracles:
+        // (a) Retained program compiles and runs in C++17 and C++20.
+        let retained_prog = format!(
+            "{src}\nint main() {{ legacy::Holder<legacy::IB> h; return (h.m.v == 1 && legacy::use() == 9 && legacy::D{{}}.use_d() == 9) ? 0 : 1; }}\n"
+        );
+        for std_flag in ["-std=c++17", "-std=c++20"] {
+            if let Some(code) = clang_compile_and_run(
+                &dir,
+                compat,
+                std_flag,
+                &format!("inline-retained-{}", &std_flag[5..]),
+                &retained_prog,
+            ) {
+                assert_eq!(code, 0, "clang++-{compat} {std_flag} retained program failed");
+            }
+        }
+        // (b) Moved TTP (`Holder`), inherited members (`D : legacy::Base`), and
+        // `d.sf<int>()` compile and run in C++17 and C++20.
+        let moved_ok_prog = "\
+namespace legacy {
+  inline namespace v1 { template <typename T> struct IB { int v = 1; }; }
+  struct Base {
+    template <typename T> static int sf() { return 4; }
+    template <class T> struct NB { int v = 5; };
+  };
+}
+namespace modern {
+  template <template <class> class TT> struct Holder { TT<int> m; };
+  struct D : legacy::Base {
+    int use_d() { NB<int> n; return sf<int>() + n.v; }
+  };
+  int call_member(D d) { return d.sf<int>() + d.use_d(); }
+}
+int main() {
+  modern::Holder<legacy::IB> h;
+  return (h.m.v == 1 && modern::call_member(modern::D{}) == 13) ? 0 : 1;
+}
+";
+        for std_flag in ["-std=c++17", "-std=c++20"] {
+            if let Some(code) = clang_compile_and_run(
+                &dir,
+                compat,
+                std_flag,
+                &format!("inline-moved-ok-{}", &std_flag[5..]),
+                moved_ok_prog,
+            ) {
+                assert_eq!(code, 0, "clang++-{compat} {std_flag} moved-ok program failed");
+            }
+        }
+        // (c) Moved `IB<int>`, `&h2<int>`, and `M2::sh<int>(1)` fail in C++17 & C++20.
+        let moved_bad_prog = "\
+namespace legacy {
+  inline namespace v1 { template <typename T> struct IB { int v = 1; }; }
+  template <typename T> int h2(T) { return 1; }
+  struct M2 { template <typename T> static int sh(T) { return 1; } };
+}
+namespace modern {
+  int f() { IB<int> ib; int (*p)(int) = &h2<int>; return ib.v + p(1) + M2::sh<int>(1); }
+}
+";
+        for std_flag in ["-std=c++17", "-std=c++20"] {
+            clang_must_fail(
+                &dir,
+                compat,
+                std_flag,
+                &[],
+                &format!("inline-moved-bad-{}", &std_flag[5..]),
+                moved_bad_prog,
+            );
+        }
     }
 }

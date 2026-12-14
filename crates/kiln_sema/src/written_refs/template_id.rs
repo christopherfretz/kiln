@@ -6,9 +6,11 @@
 //! parses do zero extra work and allocate nothing.
 //!
 //! Capture reuses the parser's existing name classification (`NameClass` or
-//! resolved template `DeclId`) rather than running a second provenance lookup;
-//! visibility routes (`RouteSetId`) and injected-class-name provenance are
-//! inherited in O(1) from the linked [`WrittenRefId`] once recorded.
+//! resolved template `DeclId`) and expression overload sets rather than
+//! running a second provenance lookup. Template-id recognition records carry
+//! no lookup routes; visibility of found templates is answered by the linked
+//! written reference's §18.16 row and by `template_id_parse_admissible`
+//! (§18.18.4).
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::ExprKind;
@@ -16,9 +18,8 @@ use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::templates::TtpKind;
 use kiln_ast::written_refs::{
-    AssumedTemplateLookup, QualPath, REF_DEPENDENT, ROUTES_COMPLETE, RefLookup, Route, RouteKind,
-    TemplateDeclKind, TemplateIdContext, TemplateIdRecognition, TemplateIdRecognitionBasis,
-    TemplateIdRecognitionId, WrittenRefId,
+    AssumedTemplateLookup, RefLookup, TemplateDeclKind, TemplateIdContext, TemplateIdRecognition,
+    TemplateIdRecognitionBasis, TemplateIdRecognitionId, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId};
 use kiln_source::{Loc, Span};
@@ -82,8 +83,7 @@ impl Sema<'_, '_> {
     }
 
     /// Captures the parse-time recognition basis directly from the parser's
-    /// already-computed [`NameClass`] without running any additional lookup or
-    /// route walk.
+    /// already-computed [`NameClass`] without running any additional lookup.
     #[must_use]
     pub fn capture_template_id_from_class(
         &self,
@@ -123,7 +123,6 @@ impl Sema<'_, '_> {
                 if qual_resolved.is_none() {
                     TemplateIdCapture::fixed(TemplateIdRecognitionBasis::AssumedTemplate {
                         lookup: AssumedTemplateLookup::Empty,
-                        routes: None,
                     })
                 } else if qual_resolved.is_some_and(|q| {
                     self.kind_of(q) == DeclKind::CXXRecord && self.has_dependent_bases(q)
@@ -137,7 +136,6 @@ impl Sema<'_, '_> {
                 if qual_resolved.is_none() {
                     TemplateIdCapture::fixed(TemplateIdRecognitionBasis::AssumedTemplate {
                         lookup: AssumedTemplateLookup::FunctionsOnly,
-                        routes: None,
                     })
                 } else {
                     TemplateIdCapture::fixed(TemplateIdRecognitionBasis::ErrorRecovery)
@@ -156,7 +154,7 @@ impl Sema<'_, '_> {
 
     /// Captures the parse-time recognition basis directly from an already
     /// resolved template declaration `tmpl` without running any additional
-    /// lookup or route walk.
+    /// lookup.
     #[must_use]
     pub fn capture_template_id_from_decl(
         &self,
@@ -195,7 +193,7 @@ impl Sema<'_, '_> {
     /// Captures the parse-time recognition basis for an operator-function-id
     /// or literal-operator-id template-id where no `NameClass` was computed
     /// beforehand. Uses a non-provenance lookup with suspended lookup-time
-    /// marks; routes are inherited from the linked written reference.
+    /// marks.
     #[must_use]
     pub fn capture_template_id_operator(
         &self,
@@ -239,10 +237,7 @@ impl Sema<'_, '_> {
                     TemplateIdRecognitionBasis::ErrorRecovery
                 }
             } else {
-                TemplateIdRecognitionBasis::AssumedTemplate {
-                    lookup: AssumedTemplateLookup::Empty,
-                    routes: None,
-                }
+                TemplateIdRecognitionBasis::AssumedTemplate { lookup: AssumedTemplateLookup::Empty }
             };
             return Some(TemplateIdCapture::fixed(basis));
         }
@@ -257,14 +252,13 @@ impl Sema<'_, '_> {
         {
             return Some(TemplateIdCapture::fixed(TemplateIdRecognitionBasis::AssumedTemplate {
                 lookup: AssumedTemplateLookup::FunctionsOnly,
-                routes: None,
             }));
         }
         Some(TemplateIdCapture::fixed(TemplateIdRecognitionBasis::ErrorRecovery))
     }
 
     /// Captures a member-access template-id (`e.template f<args>`, `e.f<args>`,
-    /// `this->f<args>`) without allocating or building duplicate route sets.
+    /// `this->f<args>`) without allocating.
     #[must_use]
     pub fn capture_member_template_id(
         &self,
@@ -306,7 +300,6 @@ impl Sema<'_, '_> {
                             basis: TemplateIdRecognitionBasis::ClassMemberTemplate {
                                 class,
                                 kind,
-                                routes: None,
                                 templates_start: 0,
                                 templates_len: 0,
                             },
@@ -348,9 +341,8 @@ impl Sema<'_, '_> {
     }
 
     /// Links a previously committed template-id recognition record to its
-    /// [`WrittenRefId`] once the written-reference entry is created, inheriting
-    /// its §18.16 route set and injected-class-name provenance without running
-    /// another lookup.
+    /// [`WrittenRefId`] once the written-reference entry is created, upgrading
+    /// injected-class-name provenance without running another lookup.
     pub fn link_template_id_entry(
         &mut self,
         tid: Option<TemplateIdRecognitionId>,
@@ -360,9 +352,10 @@ impl Sema<'_, '_> {
     }
 
     /// Expression-site variant of [`Self::link_template_id_entry`] that also
-    /// inspects the parser's already-built expression node (`UnresolvedLookupExpr`
-    /// or member overload) to capture the full deduplicated function-template
-    /// overload set and member routes without running another lookup.
+    /// inspects the parser's already-built expression node
+    /// (`UnresolvedLookupExpr` or member overload) to capture the full
+    /// deduplicated function-template overload set without running another
+    /// lookup.
     pub fn link_template_id_expr_entry(
         &mut self,
         tid: Option<TemplateIdRecognitionId>,
@@ -372,10 +365,6 @@ impl Sema<'_, '_> {
         self.link_template_id_entry_impl(tid, entry, expr);
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "links entry, upgrades injected class names, collects full overload set, and attaches routes"
-    )]
     fn link_template_id_entry_impl(
         &mut self,
         tid: Option<TemplateIdRecognitionId>,
@@ -391,8 +380,6 @@ impl Sema<'_, '_> {
             return;
         };
         let basis = rec.basis;
-        let rec_name = rec.name;
-        let is_qualified = rec.is_qualified();
         let first_tmpl = self.ast.written_refs.template_id_found_templates(rec).first().copied();
 
         // Upgrade to InjectedClassName when written_refs provenance detected
@@ -414,21 +401,11 @@ impl Sema<'_, '_> {
             return;
         }
 
-        let peeled = expr.map(|x| self.peel_written_expr(x));
-        let ule = peeled.and_then(|x| {
-            if self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr {
-                Some(x)
-            } else {
-                self.ovl.template_id_refs.get(&x).copied()
-            }
-        });
-        let member_ovl = peeled.and_then(|x| self.member_overload(x));
-
         // For function template-ids, record the full deduplicated set of found
         // FunctionTemplate first-declarations from the parser's existing
         // UnresolvedLookupExpr / member overload / definition-time found set
         // without running another lookup.
-        if matches!(
+        if !matches!(
             basis,
             TemplateIdRecognitionBasis::LookupFoundTemplate {
                 kind: TemplateDeclKind::Function,
@@ -438,117 +415,53 @@ impl Sema<'_, '_> {
                 ..
             }
         ) {
-            let mut extra = Vec::new();
-            if let Some(u) = ule {
-                for (decl, _) in self.ast.unresolved_found_pairs(u) {
-                    let d = self.ast.strip_shadow(decl);
-                    if self.kind_of(d) == DeclKind::FunctionTemplate {
-                        let first = self.ast.first(d);
-                        if Some(first) != first_tmpl && !extra.contains(&first) {
-                            extra.push(first);
-                        }
-                    }
-                }
-            } else if let Some(ovl) = member_ovl {
-                for &raw in self.member_overload_decls(ovl) {
-                    let d = self.ast.strip_shadow(raw);
-                    if self.kind_of(d) == DeclKind::FunctionTemplate {
-                        let first = self.ast.first(d);
-                        if Some(first) != first_tmpl && !extra.contains(&first) {
-                            extra.push(first);
-                        }
-                    }
-                }
-            } else if let Some(fs) = self.ast.written_refs.found_at_definition(entry)
-                && fs.decls.len() > 1
-            {
-                for fd in fs.decls {
-                    let d = self.ast.strip_shadow(fd.decl);
-                    if self.kind_of(d) == DeclKind::FunctionTemplate {
-                        let first = self.ast.first(d);
-                        if Some(first) != first_tmpl && !extra.contains(&first) {
-                            extra.push(first);
-                        }
-                    }
-                }
-            }
-            if !extra.is_empty() {
-                self.ast.written_refs.append_template_id_found_templates(tid, &extra);
-            }
+            return;
         }
-
-        // Inherit the written reference's §18.16 route set (or pattern ordinary
-        // routes for dependent function template-ids) without re-walking.
-        let inherited = self.ast.written_refs.route_set_id(entry).or_else(|| {
-            if r.flags & REF_DEPENDENT != 0 {
-                first_tmpl.and_then(|d| self.ast.written_refs.pattern_ord_route_set_id(entry, d))
+        let peeled = expr.map(|x| self.peel_written_expr(x));
+        let ule = peeled.and_then(|x| {
+            if self.ast.exprs.get(x).kind() == ExprKind::UnresolvedLookupExpr {
+                Some(x)
             } else {
-                None
+                self.ovl.template_id_refs.get(&x).copied()
             }
         });
-        if let Some(rs) = inherited {
-            self.ast.written_refs.set_template_id_routes(tid, rs);
-            return;
-        }
-
-        // A non-dependent deferred call (`UnresolvedLookupExpr` awaiting
-        // `resolve_written_call`) will populate `route_set_id(entry)` when its
-        // call resolves; `WrittenRefs::template_id_route_set` inherits it then.
-        let is_deferred_ule = ule.is_some() && r.entity.is_none() && (r.flags & REF_DEPENDENT == 0);
-        if is_deferred_ule {
-            return;
-        }
-
-        // Synthesize minimal O(1) routes when §18.16 intentionally skipped a
-        // redundant provenance walk (direct unqualified templates with no
-        // using-directive/shadow and class-member templates).
-        let Some(name) = rec_name else {
-            return;
-        };
-        match basis {
-            TemplateIdRecognitionBasis::ClassMemberTemplate { class, .. } => {
-                let mut routes = Vec::new();
-                if let Some(ovl) = member_ovl {
-                    for &raw in self.member_overload_decls(ovl) {
-                        if self.template_decl_kind_of(self.ast.strip_shadow(raw)).is_some() {
-                            let rt = Route { found: raw, kind: RouteKind::Member { class } };
-                            if !routes.contains(&rt) {
-                                routes.push(rt);
-                            }
-                        }
+        let member_ovl = peeled.and_then(|x| self.member_overload(x));
+        let mut extra = Vec::new();
+        if let Some(u) = ule {
+            for (decl, _) in self.ast.unresolved_found_pairs(u) {
+                let d = self.ast.strip_shadow(decl);
+                if self.kind_of(d) == DeclKind::FunctionTemplate {
+                    let first = self.ast.first(d);
+                    if Some(first) != first_tmpl && !extra.contains(&first) {
+                        extra.push(first);
                     }
                 }
-                if routes.is_empty()
-                    && let Some(found) = r.found.or(r.entity).or(first_tmpl)
-                {
-                    routes.push(Route { found, kind: RouteKind::Member { class } });
-                }
-                if !routes.is_empty() {
-                    let rs = self.ast.written_refs.intern_routes(&[name], &routes, ROUTES_COMPLETE);
-                    self.ast.written_refs.set_template_id_routes(tid, rs);
-                }
             }
-            TemplateIdRecognitionBasis::LookupFoundTemplate { .. } if !is_qualified => {
-                if let Some(found) = r.found.or(r.entity).or(first_tmpl)
-                    && let Some(ctx) = self.ast.decls.get(found).ctx()
-                {
-                    let scope = self.ast.first(ctx);
-                    let rt = Route {
-                        found,
-                        kind: RouteKind::Ordinary { scope, udir: None, path: QualPath::EMPTY },
-                    };
-                    let rs = self.ast.written_refs.intern_routes(&[name], &[rt], ROUTES_COMPLETE);
-                    self.ast.written_refs.set_template_id_routes(tid, rs);
+        } else if let Some(ovl) = member_ovl {
+            for &raw in self.member_overload_decls(ovl) {
+                let d = self.ast.strip_shadow(raw);
+                if self.kind_of(d) == DeclKind::FunctionTemplate {
+                    let first = self.ast.first(d);
+                    if Some(first) != first_tmpl && !extra.contains(&first) {
+                        extra.push(first);
+                    }
                 }
             }
-            TemplateIdRecognitionBasis::AssumedTemplate {
-                lookup: AssumedTemplateLookup::Empty,
-                ..
-            } => {
-                let rs = self.ast.written_refs.intern_routes(&[name], &[], ROUTES_COMPLETE);
-                self.ast.written_refs.set_template_id_routes(tid, rs);
+        } else if let Some(fs) = self.ast.written_refs.found_at_definition(entry)
+            && fs.decls.len() > 1
+        {
+            for fd in fs.decls {
+                let d = self.ast.strip_shadow(fd.decl);
+                if self.kind_of(d) == DeclKind::FunctionTemplate {
+                    let first = self.ast.first(d);
+                    if Some(first) != first_tmpl && !extra.contains(&first) {
+                        extra.push(first);
+                    }
+                }
             }
-            _ => {}
+        }
+        if !extra.is_empty() {
+            self.ast.written_refs.append_template_id_found_templates(tid, &extra);
         }
     }
 
@@ -573,37 +486,36 @@ impl Sema<'_, '_> {
                 class_template: first,
             });
         }
-        if let Some(q) = qual_resolved {
-            if let Some(cls) = self.written_class_of(q) {
+        if kind != TemplateDeclKind::TemplateTemplateParam {
+            if let Some(q) = qual_resolved {
+                if let Some(cls) = self.written_class_of(q) {
+                    return TemplateIdCapture {
+                        basis: TemplateIdRecognitionBasis::ClassMemberTemplate {
+                            class: self.ast.first(cls),
+                            kind,
+                            templates_start: 0,
+                            templates_len: 0,
+                        },
+                        found_template: Some(first),
+                    };
+                }
+            } else if let Some(cls) =
+                self.ast.decls.get(first).ctx().and_then(|c| self.written_class_of(c))
+            {
                 return TemplateIdCapture {
                     basis: TemplateIdRecognitionBasis::ClassMemberTemplate {
                         class: self.ast.first(cls),
                         kind,
-                        routes: None,
                         templates_start: 0,
                         templates_len: 0,
                     },
                     found_template: Some(first),
                 };
             }
-        } else if let Some(cls) =
-            self.ast.decls.get(first).ctx().and_then(|c| self.written_class_of(c))
-        {
-            return TemplateIdCapture {
-                basis: TemplateIdRecognitionBasis::ClassMemberTemplate {
-                    class: self.ast.first(cls),
-                    kind,
-                    routes: None,
-                    templates_start: 0,
-                    templates_len: 0,
-                },
-                found_template: Some(first),
-            };
         }
         TemplateIdCapture {
             basis: TemplateIdRecognitionBasis::LookupFoundTemplate {
                 kind,
-                routes: None,
                 templates_start: 0,
                 templates_len: 0,
             },
