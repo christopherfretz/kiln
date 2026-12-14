@@ -5155,10 +5155,24 @@ Ownership projection fails closed:
   non-callee, `UsingDecl`, or dependent written references whose overload
   candidate set spans multiple projected namespaces — refuse with
   `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
-- `UsingShadow` and `UsingEnum` follow their underlying target entity, and
-  `Using` checks every introduced shadow's target (never returning the
-  using-declaration's own namespace when the underlying entity moved elsewhere,
-  and refusing with `QualifierUnstable` if its shadows diverge).
+- In `projected_owner`, `UsingShadow` and `UsingEnum` follow their underlying
+  target entity, and `Using` checks every introduced shadow's target (never
+  returning the using-declaration's own namespace when the underlying entity
+  moved elsewhere, and refusing with `QualifierUnstable` if its shadows
+  diverge). In `projected_ref_owner` (and therefore
+  `respell_admissible_projected`, including `RefRole::Nns` prefix rows
+  delegating to their member step), when a `RouteKind::Qualified` or
+  `RouteKind::Ordinary` route (or a `closed_qualified_call` element) finds a
+  namespace-scope `UsingShadow` whose owning `Using` or `UsingEnum` declaration
+  moves with a renamed, re-homed, or split namespace in the session (including
+  inside an inline or nested namespace of a renamed, re-homed, or split
+  namespace), ownership follows that `using`-declaration's projected semantic
+  namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
+  `[namespace.def]/inline`, WP-5242), while still failing closed if the
+  underlying target entity itself is split or unanswerable, if the
+  `using`-declaration's owning namespace does not move, or if the shadow is
+  class-scope (including inherited constructors `ConstructorUsingShadow`) or
+  block-scope.
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.
