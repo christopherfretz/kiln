@@ -73,6 +73,7 @@ use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
 pub use failure::{EvalFailure, FailKind, Note, Overflow};
+pub use reclaim::OvenExprMark;
 
 /// Behaviour a checked non-silent manifest evaluation at `-fclang-compat=22`
 /// rejects that a silent fold relied on to produce its value (spec/oven.md
@@ -1057,6 +1058,9 @@ pub struct Oven {
     pub(crate) step_stop: u64,
     /// The open evaluation session, if any (spec/eval-session.md).
     pub(crate) sess: Option<Box<session::SessionState>>,
+    /// Transient Class J scratch-expression rollback state (never serialized;
+    /// WP-5207).
+    pub(crate) scratch_rollback: reclaim::OvenScratchRollback,
 }
 
 /// The inclusive cost of the nested evaluations run so far by the running
@@ -1155,6 +1159,7 @@ impl Oven {
             hooks: hooks::Hooks::default(),
             step_stop: budget.steps,
             sess: None,
+            scratch_rollback: reclaim::OvenScratchRollback::default(),
         }
     }
 

@@ -1264,23 +1264,25 @@ impl Sema<'_, '_> {
     /// `requires C<T>` of the partial specialization `A<T*>` matched by
     /// `A<int*>`. False when neither keeps its pattern's constraints.
     fn correspond_substituted(&mut self, own: DeclId, target: DeclId) -> bool {
-        let mut cmp = kiln_source::fx::FxHashMap::default();
-        for d in [own, target] {
-            if let Some((pt, outer)) = self.kept_constraints(d) {
-                let m = self.cmp_constraints_of(d, pt, outer);
-                cmp.extend(m);
+        self.with_scratch_exprs(|s| {
+            let mut cmp = kiln_source::fx::FxHashMap::default();
+            for d in [own, target] {
+                if let Some((pt, outer)) = s.kept_constraints(d) {
+                    let m = s.cmp_constraints_of(d, pt, outer);
+                    cmp.extend(m);
+                }
             }
-        }
-        if cmp.is_empty() {
-            return false;
-        }
-        for (&k, &v) in &self.friend_cmp_constraints {
-            cmp.entry(k).or_insert(v);
-        }
-        let saved = std::mem::replace(&mut self.friend_cmp_constraints, cmp);
-        let ok = self.signatures_correspond(target, own, true);
-        self.friend_cmp_constraints = saved;
-        ok
+            if cmp.is_empty() {
+                return false;
+            }
+            for (&k, &v) in &s.friend_cmp_constraints {
+                cmp.entry(k).or_insert(v);
+            }
+            let saved = std::mem::replace(&mut s.friend_cmp_constraints, cmp);
+            let ok = s.signatures_correspond(target, own, true);
+            s.friend_cmp_constraints = saved;
+            ok
+        })
     }
 
     /// For [`Self::member_hides_using_target`]: whether the enclosing

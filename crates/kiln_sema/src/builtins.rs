@@ -3629,6 +3629,48 @@ pub(crate) struct SrcLocCache {
     pub(crate) satisfying: Option<(DeclId, Option<DeclId>)>,
 }
 
+/// Snapshot of [`SrcLocCache`] expression-holding extents for guarded scratch
+/// expression rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SrcLocExprMark {
+    strings: usize,
+    deferred: usize,
+    image_uses: usize,
+}
+
+impl SrcLocCache {
+    pub(crate) fn expr_mark(&self) -> SrcLocExprMark {
+        SrcLocExprMark {
+            strings: self.strings.len(),
+            deferred: self.deferred.len(),
+            image_uses: self.image_uses.len(),
+        }
+    }
+
+    pub(crate) fn unchanged_since(&self, mark: &SrcLocExprMark) -> bool {
+        self.strings.len() == mark.strings
+            && self.deferred.len() == mark.deferred
+            && self.image_uses.len() == mark.image_uses
+    }
+
+    /// Asserts no table on [`SrcLocCache`] retains a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207). Exhaustive over every field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { impl_decl: _, strings, param_kinds: _, deferred, image_uses, satisfying: _ } =
+            self;
+        for &e in strings.values() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in SrcLocCache::strings");
+        }
+        for &(e, _) in deferred {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in SrcLocCache::deferred");
+        }
+        for &(e, _, _, _) in image_uses {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in SrcLocCache::image_uses");
+        }
+    }
+}
+
 /// The bit of `SourceLocKind::SourceLocStruct` in a kinds mask.
 const SRC_LOC_STRUCT_BIT: u8 = 1 << SourceLocKind::SourceLocStruct as u8;
 

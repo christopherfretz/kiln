@@ -697,6 +697,113 @@ pub struct TemplState {
     pub(crate) conv_written_ret: kiln_source::fx::FxHashMap<DeclId, QualType>,
 }
 
+impl TemplState {
+    pub(crate) fn forget_expr_range(&mut self, first: u32, last: u32) {
+        if !self.fold_ellipsis.is_empty() {
+            for raw in first..=last {
+                self.fold_ellipsis.remove(&ExprId::new(raw));
+            }
+        }
+    }
+
+    /// Asserts no field of [`TemplState`] retains a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207). Exhaustive over every field.
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive field destructuring audit")]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            heads: _,
+            expansions_open: _,
+            entering_context: _,
+            head_mismatch: _,
+            ttp_written_expansion: _,
+            member_head_default: _,
+            nttp_default_parse: _,
+            dependent_subst_frame: _,
+            conv_spelling: _,
+            conv_done: _,
+            sat_spelling: _,
+            default_rest: _,
+            cur: _,
+            invented: _,
+            req_ctx: _,
+            default_locs: _,
+            expanded_packs: _,
+            local_template: _,
+            nttp_elem: _,
+            arg_locs: _,
+            arg_locs_depth: _,
+            r_angle: _,
+            explicit_spec: _,
+            explicit_spec_c_linkage: _,
+            explicit_inst: _,
+            explicit_inst_named: _,
+            typo_corrected: _,
+            member_spec: _,
+            spec_headers: _,
+            spec_own_header: _,
+            explicit_depth: _,
+            fn_def_next: _,
+            rejected_defaulted_friend_spec: _,
+            partial_order: _,
+            fn_spec_failures: _,
+            fn_spec_failed_gen: _,
+            class_partial_ambig_gen: _,
+            fn_spec_unformed: _,
+            extent_miss: _,
+            selection_miss: _,
+            exc_spec_miss: _,
+            body_miss: _,
+            sat_memo_miss: _,
+            late: _,
+            body_invalid: _,
+            pattern_friend_fn_defs: _,
+            explicit_pending: _,
+            dependent_member_specs: _,
+            suppressed_diags: _,
+            deduction_diags: _,
+            self_typed_var_specs: _,
+            deduce_poi: _,
+            explicit_nondep: _,
+            pack_elements: _,
+            fold_ellipsis,
+            decltype_scope: _,
+            unmatched_qualifier: _,
+            member_scope: _,
+            member_dependent_chain: _,
+            relooked_nns: _,
+            ctad_guides: _,
+            ctad_name_locs: _,
+            ctad_var_type_locs: _,
+            ctad_site: _,
+            ctad_origin: _,
+            ctad_class_params: _,
+            ctad_alias: _,
+            ctad_inherited: _,
+            ctad_alias_cache: _,
+            keyless_ttps: _,
+            alias_using_loc: _,
+            written_locs: _,
+            nns_component_locs: _,
+            written_locs_exp: _,
+            leading_type_locs: _,
+            specialized_signature_sources: _,
+            partial_arg_ends: _,
+            nested_params: _,
+            tag_keyword_locs: _,
+            trailing_arrow: _,
+            decl_type_spans: _,
+            conv_written_ret: _,
+        } = self;
+        for &e in fold_ellipsis.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TemplState::fold_ellipsis after rollback"
+            );
+        }
+    }
+}
+
 /// Transient scratch state for capturing and committing overload-set /
 /// braced-init-list resolutions during NTTP conversion (WP-3826).
 #[derive(Debug, Default)]
@@ -747,9 +854,84 @@ impl NttpResolveScratch {
             && self.deduced_explicit.is_empty()
             && self.resolved_exprs.is_empty()
     }
+
+    pub(crate) fn expr_mark(&self) -> NttpExprMark {
+        NttpExprMark {
+            capture: self.capture.len(),
+            deduced_explicit: self.deduced_explicit.len(),
+            resolved_exprs: self.resolved_exprs.len(),
+        }
+    }
+
+    pub(crate) fn unchanged_since(&self, mark: &NttpExprMark) -> bool {
+        self.capture.len() == mark.capture
+            && self.deduced_explicit.len() == mark.deduced_explicit
+            && self.resolved_exprs.len() == mark.resolved_exprs
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { capture, deduced_explicit, resolved_exprs } = self;
+        for c in capture {
+            c.assert_no_dangling_expr_ids(limit);
+        }
+        for c in deduced_explicit.values() {
+            c.assert_no_dangling_expr_ids(limit);
+        }
+        for (&k, &v) in resolved_exprs {
+            assert!(
+                k.index() <= limit && v.index() <= limit,
+                "dangling ExprId ({k:?}, {v:?}) > {limit} in NttpResolveScratch::resolved_exprs"
+            );
+        }
+    }
+}
+
+/// Snapshot of [`NttpResolveScratch`] extents for guarded scratch expression
+/// rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct NttpExprMark {
+    capture: usize,
+    deduced_explicit: usize,
+    resolved_exprs: usize,
 }
 
 impl NttpCapture {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            owned_exprs,
+            inst_depth: _,
+            capture_repoints: _,
+            retargeted_spec: _,
+            refs,
+            exprs,
+            repoints,
+            confirms,
+        } = self;
+        for &e in owned_exprs {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in NttpCapture::owned_exprs");
+        }
+        for &(e, _, _, _) in refs {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in NttpCapture::refs");
+        }
+        for &(a, b) in exprs {
+            assert!(
+                a.index() <= limit && b.index() <= limit,
+                "dangling ExprId ({a:?}, {b:?}) in NttpCapture::exprs"
+            );
+        }
+        for &(a, b) in repoints {
+            assert!(
+                a.index() <= limit && b.index() <= limit,
+                "dangling ExprId ({a:?}, {b:?}) in NttpCapture::repoints"
+            );
+        }
+        for &e in confirms {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in NttpCapture::confirms");
+        }
+    }
+
     pub(crate) fn for_expr(e: ExprId, inst_depth: usize, capture_repoints: bool) -> Self {
         Self {
             owned_exprs: vec![e],
@@ -971,6 +1153,110 @@ pub struct InstState {
     /// classes given a typedef/alias linkage name inside instantiations
     /// (WP-4263).
     pub(crate) anon_window: anon_window::AnonWindowGraph,
+}
+
+/// Snapshot of [`InstState`] expression-holding extents for guarded scratch
+/// expression rollback (WP-5207).
+#[derive(Debug)]
+pub(crate) struct InstExprMark {
+    deferred_default_uses: usize,
+    deferred_nsdmis: usize,
+    type_attr_locs: usize,
+    concepts: concepts::ConceptExprMark,
+}
+
+impl InstState {
+    pub(crate) fn expr_mark(&self) -> InstExprMark {
+        InstExprMark {
+            deferred_default_uses: self.deferred_default_uses.len(),
+            deferred_nsdmis: self.deferred_nsdmis.len(),
+            type_attr_locs: self.type_attr_locs.len(),
+            concepts: self.concepts.expr_mark(),
+        }
+    }
+
+    pub(crate) fn can_rollback_exprs(&self, mark: &InstExprMark, limit: u32) -> bool {
+        if self.deferred_default_uses.len() != mark.deferred_default_uses
+            || self.deferred_nsdmis.len() != mark.deferred_nsdmis
+        {
+            return false;
+        }
+        self.concepts.can_rollback_exprs(&mark.concepts, limit)
+    }
+
+    pub(crate) fn forget_expr_range(&mut self, mark: &InstExprMark, first: u32, last: u32) {
+        if self.type_attr_locs.len() != mark.type_attr_locs {
+            for raw in first..=last {
+                self.type_attr_locs.remove(&ExprId::new(raw));
+            }
+        }
+        self.concepts.forget_expr_range(&mark.concepts, first, last);
+    }
+
+    /// Asserts no field of [`InstState`] retains a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207). Exhaustive over every field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            stack: _,
+            meta_calls: _,
+            limits: _,
+            pending: _,
+            sfinae: _,
+            body_errors: _,
+            checked_decl_errors: _,
+            alias_cache: _,
+            report: _,
+            fatal: _,
+            selecting: _,
+            queued: _,
+            drain_capture: _,
+            default_arg_uses: _,
+            deferred_default_uses,
+            template_arg_uses: _,
+            deferred_inits: _,
+            deferred_nsdmis,
+            nsdmi_ctx: _,
+            member_defs: _,
+            undefined_var_uses: _,
+            quiet_pending: _,
+            at_end_of_tu: _,
+            deferring_init: _,
+            undefined_diagnosed: _,
+            suppress_next_error: _,
+            suppress_access: _,
+            template_id_loc: _,
+            eval_loc: _,
+            guard: _,
+            stack_exhausted: _,
+            concepts,
+            lazy_defaults: _,
+            type_attr_locs,
+            nullability_locs: _,
+            anon_window: _,
+        } = self;
+        for &e in deferred_default_uses.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in InstState::deferred_default_uses"
+            );
+        }
+        for &(_, init) in deferred_nsdmis.values() {
+            if let Some(e) = init {
+                assert!(
+                    e.index() <= limit,
+                    "dangling ExprId {e:?} > {limit} in InstState::deferred_nsdmis"
+                );
+            }
+        }
+        for &e in type_attr_locs.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in InstState::type_attr_locs"
+            );
+        }
+        concepts.assert_no_dangling_expr_ids(limit);
+    }
 }
 
 impl Sema<'_, '_> {

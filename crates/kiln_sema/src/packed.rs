@@ -21,7 +21,7 @@ use crate::Sema;
 /// in bytes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Misaligned {
-    member: ExprId,
+    pub(crate) member: ExprId,
     class: DeclId,
     field: DeclId,
     align: u64,

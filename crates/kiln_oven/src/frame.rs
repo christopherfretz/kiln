@@ -112,6 +112,21 @@ impl FrameState {
     pub(crate) fn stub_funcs(&self) -> impl Iterator<Item = u32> + '_ {
         self.stubs.values().flatten().map(|&(_, f)| f)
     }
+
+    pub(crate) fn remove_stub(&mut self, key: &(ExprId, FrameHow)) {
+        self.stubs.remove(key);
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { binds: _, how: _, target: _, bytes: _, stubs } = self;
+        for &(e, _) in stubs.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in FrameState::stubs after rollback"
+            );
+        }
+    }
 }
 
 impl Oven {
@@ -420,7 +435,11 @@ impl Oven {
             return f;
         }
         let f = self.compile_frame(b, e, &decls, how);
-        self.frame.stubs.entry((e, how)).or_default().push((decls, f));
+        let list = self.frame.stubs.entry((e, how)).or_default();
+        if list.is_empty() && self.scratch_rollback.floor.is_some_and(|f| e.index() > f) {
+            self.scratch_rollback.frame_stubs_journal.push((e, how));
+        }
+        list.push((decls, f));
         f
     }
 

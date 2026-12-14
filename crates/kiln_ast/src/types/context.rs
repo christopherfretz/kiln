@@ -1816,6 +1816,245 @@ impl TypeContext {
     }
 }
 
+/// Snapshot of [`TypeContext`] extents for scratch expression rollback
+/// (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TypeExprMark {
+    nodes_len: usize,
+    args_len: usize,
+    nns_len: usize,
+    names_len: usize,
+    profiles_len: usize,
+    exc_protos_len: usize,
+    arg_origins_len: usize,
+    expr_origins_len: usize,
+    alias_converted_len: usize,
+    pack_bounds_len: usize,
+    inst_bounds_len: usize,
+    vla_star_bound: Option<ExprId>,
+}
+
+impl TypeContext {
+    /// Snapshots type-arena extents for scratch expression rollback (WP-5207).
+    pub(crate) fn expr_mark(&self) -> TypeExprMark {
+        TypeExprMark {
+            nodes_len: self.store.nodes.len(),
+            args_len: self.args.args.len(),
+            nns_len: self.nns.entries.len(),
+            names_len: self.names.entries.len(),
+            profiles_len: self.profiles.entries.len(),
+            exc_protos_len: self.exc_protos.len(),
+            arg_origins_len: self.arg_origins.len(),
+            expr_origins_len: self.expr_origins.len(),
+            alias_converted_len: self.alias_converted.len(),
+            pack_bounds_len: self.pack_bounds.len(),
+            inst_bounds_len: self.inst_bounds.len(),
+            vla_star_bound: self.vla_star_bound,
+        }
+    }
+
+    /// True if any type, argument list, nested-name-specifier, template name,
+    /// profile, or side map added since `mark` references an [`ExprId`] with
+    /// index `>` `expr_limit` (WP-5207).
+    pub(crate) fn has_expr_after(&self, mark: &TypeExprMark, expr_limit: u32) -> bool {
+        if self.exc_protos.len() != mark.exc_protos_len
+            || self.arg_origins.len() != mark.arg_origins_len
+            || self.expr_origins.len() != mark.expr_origins_len
+            || self.alias_converted.len() != mark.alias_converted_len
+            || self.pack_bounds.len() != mark.pack_bounds_len
+            || self.inst_bounds.len() != mark.inst_bounds_len
+            || self.vla_star_bound != mark.vla_star_bound
+        {
+            return true;
+        }
+        let hit = |e: ExprId| e.index() > expr_limit;
+        for idx in mark.profiles_len..self.profiles.entries.len() {
+            if self.profiles.entries[idx].first_expr.is_some_and(hit) {
+                return true;
+            }
+        }
+        for idx in mark.names_len..self.names.entries.len() {
+            match self.template_name_view(TemplateNameId::new(idx as u32)) {
+                super::names::TemplateName::Splice { expr, profile } => {
+                    if hit(expr) || profile.and_then(|p| self.profile_expr(p)).is_some_and(hit) {
+                        return true;
+                    }
+                }
+                super::names::TemplateName::SpliceProfile(p) => {
+                    if self.profile_expr(p).is_some_and(hit) {
+                        return true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for a in &self.args.args[mark.args_len..] {
+            match a.view() {
+                ArgView::Expr { expr, profile } => {
+                    if hit(expr) || profile.and_then(|p| self.profile_expr(p)).is_some_and(hit) {
+                        return true;
+                    }
+                }
+                ArgView::Profile(p) => {
+                    if self.profile_expr(p).is_some_and(hit) {
+                        return true;
+                    }
+                }
+                ArgView::Type(_)
+                | ArgView::Value { .. }
+                | ArgView::Pack(_)
+                | ArgView::Template(_)
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Null => {}
+            }
+        }
+        for idx in mark.nns_len..self.nns.entries.len() {
+            if let super::nns::Nns::Splice(e) = self.nns_view(NnsId::new(idx as u32))
+                && hit(e)
+            {
+                return true;
+            }
+        }
+        for idx in mark.nodes_len..self.store.nodes.len() {
+            if self.type_node_has_expr_after(TypeId::new(idx as u32), expr_limit) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn type_node_has_expr_after(&self, ty: TypeId, expr_limit: u32) -> bool {
+        let hit = |e: ExprId| e.index() > expr_limit;
+        let hit_op = |o: ExprOperand| match o {
+            ExprOperand::Expr(e) => hit(e),
+            ExprOperand::Profile(p) => self.profile_expr(p).is_some_and(hit),
+        };
+        match self.view(ty) {
+            TypeView::BitInt { width_expr, .. }
+            | TypeView::Vector { size_expr: width_expr, .. } => width_expr.is_some_and(hit),
+            TypeView::ConstantArray(a) => a.size_expr.is_some_and(hit),
+            TypeView::VariableArray { size, .. } | TypeView::Decltype { expr: size, .. } => {
+                hit(size)
+            }
+            TypeView::DependentBitInt { width: op, .. }
+            | TypeView::DependentSizedArray { size: op, .. }
+            | TypeView::DependentVector { size: op, .. }
+            | TypeView::DependentAddrSpace { space: op, .. }
+            | TypeView::PackIndexing { index: op, .. }
+            | TypeView::Splice { operand: op, .. } => hit_op(op),
+            TypeView::DependentDecltype(p) => self.profile_expr(p).is_some_and(hit),
+            TypeView::TypeOf { operand, .. } => match operand {
+                TypeOfOperand::Expr(e) => hit(e),
+                TypeOfOperand::Profile(p) => self.profile_expr(p).is_some_and(hit),
+                TypeOfOperand::Type(_) => false,
+            },
+            TypeView::Function(p) => match self.exc_spec(&p) {
+                ExcSpec::NoexceptExpr { expr, value } => {
+                    hit(expr)
+                        || matches!(value, NoexceptValue::Dependent(prof)
+                            if self.profile_expr(prof).is_some_and(hit))
+                }
+                ExcSpec::DependentNoexcept(prof) => self.profile_expr(prof).is_some_and(hit),
+                ExcSpec::None
+                | ExcSpec::Nothrow
+                | ExcSpec::DynamicNone
+                | ExcSpec::NothrowAttr
+                | ExcSpec::BasicNoexcept
+                | ExcSpec::Dynamic(_)
+                | ExcSpec::Deferred(_) => false,
+            },
+            TypeView::Invalid
+            | TypeView::Builtin(_)
+            | TypeView::Record(_)
+            | TypeView::Enum(_)
+            | TypeView::Pointer(_)
+            | TypeView::LValueRef(_)
+            | TypeView::RValueRef(_)
+            | TypeView::IncompleteArray(_)
+            | TypeView::Paren(_)
+            | TypeView::Complex(_)
+            | TypeView::Atomic(_)
+            | TypeView::ExtQual { .. }
+            | TypeView::PackExpansion { .. }
+            | TypeView::Typedef { .. }
+            | TypeView::Using { .. }
+            | TypeView::InjectedClassName { .. }
+            | TypeView::SubstTemplateTypeParm { .. }
+            | TypeView::QualifiedArray { .. }
+            | TypeView::MemberPointer { .. }
+            | TypeView::Elaborated { .. }
+            | TypeView::DependentName { .. }
+            | TypeView::DependentTemplateSpecialization { .. }
+            | TypeView::TemplateSpecialization { .. }
+            | TypeView::SubstTemplateTypeParmPack { .. }
+            | TypeView::UnaryTransform { .. }
+            | TypeView::Auto { .. }
+            | TypeView::DeducedTemplateSpecialization { .. }
+            | TypeView::Attributed { .. }
+            | TypeView::Decayed { .. }
+            | TypeView::TemplateTypeParm(_)
+            | TypeView::CanonTemplateTypeParm { .. }
+            | TypeView::UnresolvedUsing(_) => false,
+        }
+    }
+
+    /// Asserts no expression-holding side table on [`TypeContext`] retains a
+    /// rolled-back [`ExprId`] above `limit` (WP-5207). Exhaustive over every
+    /// field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            store: _,
+            intern: _,
+            names: _,
+            name_decls: _,
+            dependent_templates: _,
+            first_dtst_names: _,
+            dtst_first_spelling: _,
+            exc_protos: _,
+            arg_origins: _,
+            reflection_arg_keys: _,
+            expr_origins,
+            pack_bounds,
+            inst_bounds,
+            alias_converted: _,
+            nns: _,
+            args: _,
+            profiles: _,
+            profile_scratch: _,
+            target: _,
+            opts: _,
+            exhausted: _,
+            vla_star_bound,
+            param_abis: _,
+        } = self;
+        for &e in expr_origins.values() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::expr_origins"
+            );
+        }
+        for &e in pack_bounds {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::pack_bounds"
+            );
+        }
+        for &e in inst_bounds {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::inst_bounds"
+            );
+        }
+        if let Some(e) = *vla_star_bound {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} > {limit} in TypeContext::vla_star_bound"
+            );
+        }
+    }
+}
+
 impl HeapSize for TypeContext {
     fn heap_bytes(&self) -> MemReport {
         self.memory()

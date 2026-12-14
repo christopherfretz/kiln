@@ -41,6 +41,7 @@ pub use intern::take_rebuild_time;
 pub use profile_expr::{DepthShift, EquivScratch, ProfileRemap};
 
 pub use args::{ArgKind, ArgView, TemplateArg};
+pub(crate) use context::TypeExprMark;
 pub use context::{
     AliasConvertedArgs, ExprOperand, FIRST_USER_TYPE, TypeContext, TypeOfOperand, TypeOptions,
     TypeView,

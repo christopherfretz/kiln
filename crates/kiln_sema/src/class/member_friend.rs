@@ -1193,7 +1193,7 @@ impl Sema<'_, '_> {
         if levels.substituted() != levels.depth() {
             return None;
         }
-        Some(self.member_friend_constraints_equivalent(mf, t, e, levels))
+        Some(self.with_scratch_exprs(|s| s.member_friend_constraints_equivalent(mf, t, e, levels)))
     }
 
     fn member_friend_constraints_equivalent(

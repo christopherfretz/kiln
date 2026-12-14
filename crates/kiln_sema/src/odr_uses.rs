@@ -402,7 +402,7 @@ fn odr_closure_outside_body(ast: &kiln_ast::Ast, u: DeclId) -> bool {
 /// ([`Sema::queue_odr_pattern_var`]).
 #[derive(Clone, Copy, Debug, kiln_snap::Snap)]
 pub(crate) struct PatternVar {
-    e: ExprId,
+    pub(crate) e: ExprId,
     d: DeclId,
     loc: Loc,
     holder: Option<DeclId>,

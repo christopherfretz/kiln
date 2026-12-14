@@ -559,6 +559,179 @@ pub(crate) struct OverloadScratch {
     pub ambiguous_member_template: Option<kiln_ast::ExprId>,
 }
 
+/// Snapshot of [`OverloadScratch`] extents for guarded scratch expression
+/// rollback (WP-5207).
+#[derive(Debug)]
+pub(crate) struct OvlExprMark {
+    lists: usize,
+    nondep_ics: usize,
+    single_specs: usize,
+}
+
+impl OverloadScratch {
+    pub(crate) fn expr_mark(&self) -> OvlExprMark {
+        OvlExprMark {
+            lists: self.lists.len(),
+            nondep_ics: self.nondep_ics.len(),
+            single_specs: self.single_specs.len(),
+        }
+    }
+
+    pub(crate) fn can_rollback_exprs(&self, mark: &OvlExprMark) -> bool {
+        self.lists.len() == mark.lists
+            && self.nondep_ics.len() == mark.nondep_ics
+            && self.single_specs.len() == mark.single_specs
+    }
+
+    pub(crate) fn forget_expr_range(
+        &mut self,
+        first: u32,
+        last: u32,
+        members_changed: bool,
+        template_id_refs_changed: bool,
+    ) {
+        let in_range = |e: kiln_ast::ExprId| e.index() >= first && e.index() <= last;
+        if !self.ule_found.is_empty() {
+            for raw in first..=last {
+                self.ule_found.remove(&kiln_ast::ExprId::new(raw));
+            }
+        }
+        if members_changed && !self.members.is_empty() {
+            for raw in first..=last {
+                self.members.remove(&kiln_ast::ExprId::new(raw));
+            }
+        }
+        if template_id_refs_changed && !self.template_id_refs.is_empty() {
+            for raw in first..=last {
+                self.template_id_refs.remove(&kiln_ast::ExprId::new(raw));
+            }
+        }
+        if !self.template_id_numbers.is_empty() {
+            for raw in first..=last {
+                self.template_id_numbers.remove(&kiln_ast::ExprId::new(raw));
+            }
+        }
+        if self.adl_single.is_some_and(in_range) {
+            self.adl_single = None;
+        }
+        if self.binding_get.is_some_and(in_range) {
+            self.binding_get = None;
+        }
+        if self.resolved_member.is_some_and(in_range) {
+            self.resolved_member = None;
+        }
+        if self.ambiguous_member_template.is_some_and(in_range) {
+            self.ambiguous_member_template = None;
+        }
+        for s in &mut self.pool {
+            s.args.clear();
+            s.object = None;
+        }
+        if let Some(f) = self.failed.as_ref() {
+            let mut dangling = f.object.as_ref().and_then(|o| o.expr).is_some_and(in_range);
+            if !dangling {
+                for a in &f.args {
+                    if a.expr.is_some_and(in_range) {
+                        dangling = true;
+                        break;
+                    }
+                }
+            }
+            if dangling {
+                self.failed = None;
+            }
+        }
+    }
+
+    /// Asserts no field of [`OverloadScratch`] retains a rolled-back
+    /// [`ExprId`](kiln_ast::ExprId) above `limit` (WP-5207). Exhaustive over
+    /// every field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            pool,
+            lists,
+            stats: _,
+            failed,
+            ule_found,
+            members,
+            template_id_refs,
+            template_id_numbers,
+            nondep_ics,
+            udc_depth: _,
+            adl_single,
+            single_specs,
+            binding_get,
+            resolved_member,
+            conv_types: _,
+            builtin_memo: _,
+            ambiguous_member_template,
+        } = self;
+        for s in pool.iter().chain(failed.iter()) {
+            for a in &s.args {
+                if let Some(e) = a.expr {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} in OverloadCandidateSet::args"
+                    );
+                }
+            }
+            if let Some(e) = s.object.as_ref().and_then(|o| o.expr) {
+                assert!(
+                    e.index() <= limit,
+                    "dangling ExprId {e:?} in OverloadCandidateSet::object"
+                );
+            }
+        }
+        for l in lists {
+            l.assert_no_dangling_expr_ids(limit);
+        }
+        for &e in ule_found.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in OverloadScratch::ule_found");
+        }
+        for (&e, m) in members {
+            assert!(
+                e.index() <= limit && m.base.index() <= limit,
+                "dangling ExprId ({e:?}, {:?}) in OverloadScratch::members",
+                m.base
+            );
+        }
+        for (&k, &v) in template_id_refs {
+            assert!(
+                k.index() <= limit && v.index() <= limit,
+                "dangling ExprId ({k:?}, {v:?}) in OverloadScratch::template_id_refs"
+            );
+        }
+        for &e in template_id_numbers.keys() {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in OverloadScratch::template_id_numbers"
+            );
+        }
+        for &(e, _) in nondep_ics {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in OverloadScratch::nondep_ics");
+        }
+        for s in single_specs {
+            assert!(
+                s.callee.index() <= limit && s.set.index() <= limit,
+                "dangling ExprId ({:?}, {:?}) in OverloadScratch::single_specs",
+                s.callee,
+                s.set
+            );
+        }
+        for (name, opt) in [
+            ("adl_single", *adl_single),
+            ("binding_get", *binding_get),
+            ("resolved_member", *resolved_member),
+            ("ambiguous_member_template", *ambiguous_member_template),
+        ] {
+            if let Some(e) = opt {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in OverloadScratch::{name}");
+            }
+        }
+    }
+}
+
 /// An overloaded member access `b.f` / `b->f` / implicit `this->f`
 /// (spec/sema-overload.md §2.3).
 #[derive(Clone, Debug, kiln_snap::Snap)]

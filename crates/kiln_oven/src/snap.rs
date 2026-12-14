@@ -154,6 +154,9 @@ impl Oven {
             // spec/eval-session.md §11.
             return busy("sess: an evaluation session is open");
         }
+        if self.scratch_rollback.depth != 0 {
+            return busy("scratch_rollback: a scratch expression window is open");
+        }
         if !self.stack.is_empty() || !self.cleanups.is_empty() {
             return busy("stack: call frames are live");
         }
@@ -309,6 +312,7 @@ impl Oven {
             hooks: _,
             step_stop: _,
             sess: _,
+            scratch_rollback: _,
         } = self;
         macro_rules! put {
             ($($f:ident),*) => {$(
@@ -527,6 +531,7 @@ impl Oven {
         self.refl_seen = refl_seen;
         self.dms = dms;
         self.udesig = udesig;
+        self.scratch_rollback.clear();
         self.has_unverified_vars =
             self.mem.statics.iter().any(|a| a.flags & mem::flags::UNVERIFIED_INIT != 0);
         self.last_rejected = crate::FoldFlags::NONE;

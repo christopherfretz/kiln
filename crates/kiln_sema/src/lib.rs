@@ -298,6 +298,148 @@ pub(crate) struct PendingFriendCmp {
     pub(crate) pairs: Vec<(DeclId, DeclId)>,
 }
 
+/// Reference-counted in-process override enabling the exhaustive debug-build
+/// rollback audit without mutating process environment variables (WP-5207).
+#[cfg(debug_assertions)]
+static FORCE_EXPR_ROLLBACK_AUDIT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+#[cfg(debug_assertions)]
+fn expr_rollback_audit_enabled() -> bool {
+    static ENV: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENV.get_or_init(|| {
+        std::env::var_os("KILN_AUDIT_EXPR_ROLLBACK").as_deref() == Some(std::ffi::OsStr::new("1"))
+    }) || FORCE_EXPR_ROLLBACK_AUDIT.load(std::sync::atomic::Ordering::Relaxed) > 0
+}
+
+/// RAII guard enabling the exhaustive debug-build expression-rollback
+/// invariant audit ([`Sema::assert_no_dangling_expr_ids`]) for tests without
+/// mutating process environment variables (WP-5207).
+#[cfg(debug_assertions)]
+#[derive(Debug)]
+pub struct ScopedExprRollbackAudit(());
+
+#[cfg(debug_assertions)]
+impl ScopedExprRollbackAudit {
+    /// Enables the rollback audit until this guard is dropped.
+    #[must_use]
+    pub fn enter() -> Self {
+        FORCE_EXPR_ROLLBACK_AUDIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(())
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Drop for ScopedExprRollbackAudit {
+    fn drop(&mut self) {
+        FORCE_EXPR_ROLLBACK_AUDIT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Counters for scratch-expression rollback windows ([`Sema::rollback_stats`];
+/// WP-5207).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RollbackStats {
+    /// Total scratch-expression windows entered (`with_scratch_exprs`).
+    pub windows: u64,
+    /// Windows that rolled back at least one scratch expression.
+    pub rolled_back: u64,
+    /// Windows that allocated scratch expressions whose rollback was refused
+    /// by a guard.
+    pub refused: u64,
+    /// Whole-table scan items visited by rollback mark, guard, or eviction
+    /// logic (contract invariant: always `0`).
+    pub scanned: u64,
+}
+
+/// Transient rollback tracking state on [`Sema`] (never serialized; WP-5207).
+#[derive(Debug, Default)]
+pub(crate) struct ExprRollbackState {
+    /// Nesting depth of open `with_scratch_exprs` windows.
+    pub(crate) depth: u32,
+    /// Outermost open window's `expr_limit` (`None` when `depth == 0`).
+    pub(crate) floor: Option<u32>,
+    /// Class X inversion counter for `OverloadScratch::members`.
+    pub(crate) members_inv: u64,
+    /// Monotone insert counter for `OverloadScratch::members` (skips eviction
+    /// loop when unchanged).
+    pub(crate) members_gen: u64,
+    /// Class X inversion counter for `OverloadScratch::template_id_refs`.
+    pub(crate) template_id_refs_inv: u64,
+    /// Monotone insert counter for `OverloadScratch::template_id_refs` (skips
+    /// eviction loop when unchanged).
+    pub(crate) template_id_refs_gen: u64,
+    /// Class X inversion counter for `ConceptState::deferred_requires`.
+    pub(crate) deferred_requires_inv: u64,
+    /// Class J journal for `ConceptState::atom_cache` keys with `e > floor`.
+    pub(crate) atom_cache_journal: Vec<templ::concepts::AtomKey>,
+    /// Class J journal for `ConceptState::used_params` keys with `e > floor`.
+    pub(crate) used_params_journal: Vec<(ExprId, u16)>,
+    /// Rollback window counters.
+    pub(crate) stats: RollbackStats,
+}
+
+/// Reused constraint-equivalence buffer and transient scratch-expression
+/// rollback tracking state on [`Sema`] (`FieldClass::Scratch`; never
+/// serialized; WP-5207).
+#[derive(Debug, Default)]
+pub(crate) struct EquivRollbackScratch {
+    pub(crate) equiv: std::cell::RefCell<kiln_ast::types::EquivScratch>,
+    pub(crate) rollback: ExprRollbackState,
+}
+
+/// Snapshot of AST, Oven, and Sema expression-owning state for guarded
+/// rollback of scratch expressions ([`Sema::with_scratch_exprs`]; WP-5207).
+#[derive(Debug)]
+pub(crate) struct SemaExprRollbackMark {
+    ast: kiln_ast::ast::ExprRollbackMark,
+    oven: Option<kiln_oven::OvenExprMark>,
+    oven_entered: bool,
+    imm: consteval::ImmExprMark,
+    srcloc: builtins::SrcLocExprMark,
+    special: class::SpecialExprMark,
+    ovl: overload::OvlExprMark,
+    nttp_resolve: templ::NttpExprMark,
+    inst: templ::InstExprMark,
+    func: Option<stmt::FnExprMark>,
+    members_inv: u64,
+    members_gen: u64,
+    template_id_refs_inv: u64,
+    template_id_refs_gen: u64,
+    deferred_requires_inv: u64,
+    fold_ellipsis: usize,
+    expr_errors: usize,
+    splice_objects: usize,
+    atom_cache_journal_len: usize,
+    used_params_journal_len: usize,
+    fn_saved: usize,
+    mem_inits: (usize, usize),
+    image_texprs_built: usize,
+    exc_disabled_pattern: usize,
+    consteval_only_pattern: usize,
+    default_leaves: usize,
+    volatile_assigns: usize,
+    odr_pattern_vars: usize,
+    misaligned: usize,
+    braced_args: usize,
+    friend_cmp_constraints: usize,
+    conv_walk_stack: usize,
+    inherited_defaults: usize,
+    designator_rewarn: usize,
+    null_deref_rewarn: usize,
+    null_compare_rewarn: usize,
+    vararg_recheck: usize,
+    diagnose_if_recheck: usize,
+    null_deref_seen: usize,
+    std_non_addr_warned: usize,
+    written_lists: usize,
+    deferred_call_refs: usize,
+    typo_exprs: usize,
+    delayed_typos: usize,
+    spec_failures: usize,
+    copied_exc_marks: usize,
+}
+
 /// The semantic-analysis state of one translation unit (spec/sema.md §1).
 ///
 /// `'a` is the borrow of the diagnostics engine and `'sm` the source
@@ -1337,7 +1479,7 @@ pub struct Sema<'a, 'sm> {
     /// items carry the context location.
     pub(crate) conv_walk_stack: Vec<(ExprId, Loc, bool)>,
     /// The reused buffers of [`Sema::exprs_equivalent`] (WP-645).
-    pub(crate) equiv_scratch: std::cell::RefCell<kiln_ast::types::EquivScratch>,
+    pub(crate) equiv_scratch: EquivRollbackScratch,
     /// The reused argument and option buffers of call-candidate
     /// deductions, one entry per nesting level (WP-657).
     pub(crate) cand_scratch: Vec<(Vec<overload::ArgInfo>, Vec<overload::IcsOptions>)>,
@@ -2021,7 +2163,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             imported_bodies_walked: kiln_source::fx::FxHashSet::default(),
             inst_outer_anchor: None,
             conv_walk_stack: Vec::new(),
-            equiv_scratch: std::cell::RefCell::default(),
+            equiv_scratch: EquivRollbackScratch::default(),
             cand_scratch: Vec::new(),
             deduce_scratch: Vec::new(),
             delegating: Vec::new(),
@@ -2765,6 +2907,840 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.emit(self.diag(id, loc));
     }
 
+    /// Scratch-expression rollback counters for this translation unit
+    /// (WP-5207).
+    pub fn rollback_stats(&self) -> RollbackStats {
+        self.equiv_scratch.rollback.stats
+    }
+
+    /// Inserts an overloaded member record into `ovl.members` (Class X:
+    /// bumps the inversion counter if `m.base` is not strictly older than
+    /// `key`; WP-5207).
+    pub(crate) fn insert_ovl_member(&mut self, key: ExprId, m: overload::OvlMember) {
+        self.equiv_scratch.rollback.members_gen =
+            self.equiv_scratch.rollback.members_gen.wrapping_add(1);
+        if m.base.index() >= key.index() {
+            self.equiv_scratch.rollback.members_inv =
+                self.equiv_scratch.rollback.members_inv.wrapping_add(1);
+        }
+        let _ = self.ovl.members.insert(key, m);
+    }
+
+    /// Inserts a template-id reference into `ovl.template_id_refs` (Class X:
+    /// bumps the inversion counter if `ule` is not strictly older than `key`;
+    /// WP-5207).
+    pub(crate) fn insert_template_id_ref(&mut self, key: ExprId, ule: ExprId) {
+        self.equiv_scratch.rollback.template_id_refs_gen =
+            self.equiv_scratch.rollback.template_id_refs_gen.wrapping_add(1);
+        if ule.index() >= key.index() {
+            self.equiv_scratch.rollback.template_id_refs_inv =
+                self.equiv_scratch.rollback.template_id_refs_inv.wrapping_add(1);
+        }
+        let _ = self.ovl.template_id_refs.insert(key, ule);
+    }
+
+    /// Inserts a deferred requires record into
+    /// `inst.concepts.deferred_requires` (Class X: bumps the inversion counter
+    /// if `d.pattern` is not strictly older than `key`; WP-5207).
+    pub(crate) fn insert_deferred_requires(
+        &mut self,
+        key: ExprId,
+        d: templ::concepts::DeferredRequires,
+    ) {
+        if d.pattern.index() >= key.index() {
+            self.equiv_scratch.rollback.deferred_requires_inv =
+                self.equiv_scratch.rollback.deferred_requires_inv.wrapping_add(1);
+        }
+        self.inst.concepts.deferred_requires.insert(key, d);
+    }
+
+    /// Inserts an atom satisfaction cache entry into
+    /// `inst.concepts.atom_cache` (Class J: journals keys above the outermost
+    /// open scratch floor; WP-5207).
+    pub(crate) fn insert_atom_cache(
+        &mut self,
+        k: templ::concepts::AtomKey,
+        val: (bool, Vec<templ::concepts::SatRecord>),
+    ) {
+        if self.equiv_scratch.rollback.floor.is_some_and(|f| k.0.index() > f) {
+            self.equiv_scratch.rollback.atom_cache_journal.push(k.clone());
+        }
+        self.inst.concepts.atom_cache.insert(k, val);
+    }
+
+    /// Inserts a used-parameter mask into `inst.concepts.used_params`
+    /// (Class J: journals keys above the outermost open scratch floor;
+    /// WP-5207).
+    pub(crate) fn insert_used_params(&mut self, e: ExprId, level: u16, val: Option<u64>) {
+        if self.equiv_scratch.rollback.floor.is_some_and(|f| e.index() > f) {
+            self.equiv_scratch.rollback.used_params_journal.push((e, level));
+        }
+        self.inst.concepts.used_params.insert((e, level), val);
+    }
+
+    /// Runs `f` inside a guarded scratch-expression window (WP-5207).
+    ///
+    /// Brackets `pending_odr` and `potential_caps` around `f`, tracks the
+    /// outermost window floor for Class J journals, and rolls back expressions
+    /// allocated during `f` when all guards pass. On refusal (or when no
+    /// expressions were allocated), all bracketed `pending_odr` /
+    /// `potential_caps` entries are restored so behaviour equals not rolling
+    /// back.
+    pub(crate) fn with_scratch_exprs<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let saved_odr = std::mem::take(&mut self.pending_odr);
+        let saved_caps = std::mem::take(&mut self.potential_caps);
+        let mark = self.enter_scratch_exprs();
+        let limit = mark.ast.expr_limit();
+        let out = f(self);
+        let scratch_odr = std::mem::replace(&mut self.pending_odr, saved_odr);
+        let scratch_caps = std::mem::replace(&mut self.potential_caps, saved_caps);
+        let rolled_back = self.exit_scratch_exprs(mark);
+        if rolled_back {
+            self.pending_odr.extend(scratch_odr.into_iter().filter(|e| e.index() <= limit));
+            self.potential_caps.extend(scratch_caps.into_iter().filter(|e| e.index() <= limit));
+        } else {
+            self.pending_odr.extend(scratch_odr);
+            self.potential_caps.extend(scratch_caps);
+        }
+        out
+    }
+
+    /// Opens a scratch-expression window and snapshots AST, Oven, and Sema
+    /// expression-owning state ([`Self::with_scratch_exprs`]; WP-5207).
+    fn enter_scratch_exprs(&mut self) -> SemaExprRollbackMark {
+        let ast = self.ast.expr_rollback_mark();
+        let limit = ast.expr_limit();
+        if self.equiv_scratch.rollback.depth == 0 {
+            self.equiv_scratch.rollback.floor = Some(limit);
+        }
+        self.equiv_scratch.rollback.depth += 1;
+        self.equiv_scratch.rollback.stats.windows += 1;
+        let oven = self.oven.as_deref_mut().map(|o| o.enter_scratch(limit));
+        let oven_entered = oven.is_some();
+        SemaExprRollbackMark {
+            ast,
+            oven,
+            oven_entered,
+            imm: self.imm.expr_mark(),
+            srcloc: self.srcloc.expr_mark(),
+            special: self.special.expr_mark(),
+            ovl: self.ovl.expr_mark(),
+            nttp_resolve: self.nttp_resolve.expr_mark(),
+            inst: self.inst.expr_mark(),
+            func: self.func.as_ref().map(stmt::FnState::expr_mark),
+            members_inv: self.equiv_scratch.rollback.members_inv,
+            members_gen: self.equiv_scratch.rollback.members_gen,
+            template_id_refs_inv: self.equiv_scratch.rollback.template_id_refs_inv,
+            template_id_refs_gen: self.equiv_scratch.rollback.template_id_refs_gen,
+            deferred_requires_inv: self.equiv_scratch.rollback.deferred_requires_inv,
+            fold_ellipsis: self.templ.fold_ellipsis.len(),
+            expr_errors: self.expr_errors.len(),
+            splice_objects: self.splice_objects.len(),
+            atom_cache_journal_len: self.equiv_scratch.rollback.atom_cache_journal.len(),
+            used_params_journal_len: self.equiv_scratch.rollback.used_params_journal.len(),
+            fn_saved: self.fn_saved.len(),
+            mem_inits: self.mem_inits.expr_counts(),
+            image_texprs_built: self.image_texprs.built_len(),
+            exc_disabled_pattern: self.exc_disabled_pattern.len(),
+            consteval_only_pattern: self.consteval_only_pattern.len(),
+            default_leaves: self.default_leaves.len(),
+            volatile_assigns: self.volatile_assigns.len(),
+            odr_pattern_vars: self.odr_pattern_vars.len(),
+            misaligned: self.misaligned.len(),
+            braced_args: self.braced_args.len(),
+            friend_cmp_constraints: self.friend_cmp_constraints.len(),
+            conv_walk_stack: self.conv_walk_stack.len(),
+            inherited_defaults: self.inherited_defaults.len(),
+            designator_rewarn: self.designator_rewarn.len(),
+            null_deref_rewarn: self.null_deref_rewarn.len(),
+            null_compare_rewarn: self.null_compare_rewarn.len(),
+            vararg_recheck: self.vararg_recheck.len(),
+            diagnose_if_recheck: self.diagnose_if_recheck.len(),
+            null_deref_seen: self.null_deref_seen.len(),
+            std_non_addr_warned: self.std_non_addr_warned.len(),
+            written_lists: self.written_lists.len(),
+            deferred_call_refs: self.deferred_call_refs.len(),
+            typo_exprs: self.typo_exprs.len(),
+            delayed_typos: self.delayed_typos.len(),
+            spec_failures: self.spec_failures.len(),
+            copied_exc_marks: self.copied_exc_marks.len(),
+        }
+    }
+
+    /// True if rolling back expressions above `limit` cannot dangle any
+    /// persistent Sema or Oven state recorded since `mark` (WP-5207).
+    fn can_rollback_exprs(&self, mark: &SemaExprRollbackMark, limit: u32) -> bool {
+        let oven_ok = match (self.oven.as_deref(), mark.oven.as_ref()) {
+            (Some(oven), Some(m)) => oven.can_rollback_exprs(Some(m), limit),
+            (None, None) => true,
+            _ => false,
+        };
+        let func_ok = match (&self.func, &mark.func) {
+            (Some(f), Some(m)) => f.unchanged_since(m),
+            (None, None) => true,
+            _ => false,
+        };
+        oven_ok
+            && func_ok
+            && self.equiv_scratch.rollback.members_inv == mark.members_inv
+            && self.equiv_scratch.rollback.template_id_refs_inv == mark.template_id_refs_inv
+            && self.equiv_scratch.rollback.deferred_requires_inv == mark.deferred_requires_inv
+            && self.eval_replay.as_deref().is_none_or(|r| !r.has_expr_after(limit))
+            && self.fn_saved.len() == mark.fn_saved
+            && self.mem_inits.expr_counts() == mark.mem_inits
+            && self.image_texprs.built_len() == mark.image_texprs_built
+            && !self.bmi.has_expr_after(limit)
+            && self.imm.unchanged_since(&mark.imm)
+            && self.srcloc.unchanged_since(&mark.srcloc)
+            && self.special.unchanged_since(&mark.special, limit)
+            && self.ovl.can_rollback_exprs(&mark.ovl)
+            && self.nttp_resolve.unchanged_since(&mark.nttp_resolve)
+            && self.inst.can_rollback_exprs(&mark.inst, limit)
+            && self.exc_disabled_pattern.len() == mark.exc_disabled_pattern
+            && self.consteval_only_pattern.len() == mark.consteval_only_pattern
+            && self.default_leaves.len() == mark.default_leaves
+            && self.volatile_assigns.len() == mark.volatile_assigns
+            && self.odr_pattern_vars.len() == mark.odr_pattern_vars
+            && self.misaligned.len() == mark.misaligned
+            && self.braced_args.len() == mark.braced_args
+            && self.friend_cmp_constraints.len() == mark.friend_cmp_constraints
+            && self.conv_walk_stack.len() == mark.conv_walk_stack
+            && self.inherited_defaults.len() == mark.inherited_defaults
+            && self.designator_rewarn.len() == mark.designator_rewarn
+            && self.null_deref_rewarn.len() == mark.null_deref_rewarn
+            && self.null_compare_rewarn.len() == mark.null_compare_rewarn
+            && self.vararg_recheck.len() == mark.vararg_recheck
+            && self.diagnose_if_recheck.len() == mark.diagnose_if_recheck
+            && self.null_deref_seen.len() == mark.null_deref_seen
+            && self.std_non_addr_warned.len() == mark.std_non_addr_warned
+            && self.written_lists.len() == mark.written_lists
+            && self.deferred_call_refs.len() == mark.deferred_call_refs
+            && self.typo_exprs.len() == mark.typo_exprs
+            && self.delayed_typos.len() == mark.delayed_typos
+            && self.spec_failures.len() == mark.spec_failures
+            && self.copied_exc_marks.len() == mark.copied_exc_marks
+            && self.deferring_template_id_use.is_none()
+            && self.extend_collector.is_none()
+            && self.vararg_copying.is_none()
+            && self
+                .arith_warning
+                .as_ref()
+                .and_then(|w| w.recovered)
+                .is_none_or(|e| e.index() <= limit)
+    }
+
+    /// Evicts Class J concept journals and Class K `Sema` maps over
+    /// `first..=last` after an AST rollback (WP-5207).
+    fn evict_sema_expr_range(
+        &mut self,
+        atom_start: usize,
+        used_start: usize,
+        expr_errors_prev: usize,
+        splice_objects_prev: usize,
+        first: u32,
+        last: u32,
+    ) {
+        let in_range = |e: ExprId| e.index() >= first && e.index() <= last;
+        {
+            let j = &mut self.equiv_scratch.rollback.atom_cache_journal;
+            let start = atom_start.min(j.len());
+            let mut write = start;
+            for read in start..j.len() {
+                if in_range(j[read].0) {
+                    self.inst.concepts.atom_cache.remove(&j[read]);
+                } else {
+                    if write != read {
+                        j.swap(write, read);
+                    }
+                    write += 1;
+                }
+            }
+            j.truncate(write);
+        }
+        {
+            let j = &mut self.equiv_scratch.rollback.used_params_journal;
+            let start = used_start.min(j.len());
+            let mut write = start;
+            for read in start..j.len() {
+                let key = j[read];
+                if in_range(key.0) {
+                    self.inst.concepts.used_params.remove(&key);
+                } else {
+                    j[write] = key;
+                    write += 1;
+                }
+            }
+            j.truncate(write);
+        }
+        if !self.odr_implicit_refs.is_empty() {
+            for raw in first..=last {
+                self.odr_implicit_refs.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.ref_odr_at_build.is_empty() {
+            for raw in first..=last {
+                self.ref_odr_at_build.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.member_refs.is_empty() {
+            for raw in first..=last {
+                self.member_refs.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.elided_ctors.is_empty() {
+            for raw in first..=last {
+                self.elided_ctors.remove(&ExprId::new(raw));
+            }
+        }
+        if self.expr_errors.len() != expr_errors_prev {
+            for raw in first..=last {
+                self.expr_errors.remove(&ExprId::new(raw));
+            }
+        }
+        if !self.constant_outer_cleanups.is_empty() {
+            for raw in first..=last {
+                self.constant_outer_cleanups.remove(&ExprId::new(raw));
+            }
+        }
+        if self.splice_objects.len() != splice_objects_prev {
+            for raw in first..=last {
+                self.splice_objects.remove(&ExprId::new(raw));
+            }
+        }
+    }
+
+    /// Closes a scratch-expression window, rolling back allocated expressions
+    /// when all guards pass, and clearing outermost Class J journals (WP-5207).
+    fn exit_scratch_exprs(&mut self, mark: SemaExprRollbackMark) -> bool {
+        let limit = mark.ast.expr_limit();
+        let allocated = self.ast.exprs.len() > limit as usize;
+        let oven_entered = mark.oven_entered;
+        let atom_start = mark.atom_cache_journal_len;
+        let used_start = mark.used_params_journal_len;
+        let mut rolled_back = false;
+        if allocated {
+            if self.can_rollback_exprs(&mark, limit)
+                && let Some((first, last)) = self.ast.rollback_exprs(mark.ast)
+            {
+                rolled_back = true;
+                self.equiv_scratch.rollback.stats.rolled_back += 1;
+                if let (Some(oven), Some(om)) = (self.oven.as_deref_mut(), mark.oven) {
+                    oven.forget_expr_range(om, first, last);
+                }
+                self.begin_memo.set(expr::BeginMemo::default());
+                self.walk_stack.borrow_mut().clear();
+                for (args, _) in &mut self.cand_scratch {
+                    args.clear();
+                }
+                let members_changed = self.equiv_scratch.rollback.members_gen != mark.members_gen;
+                let tids_changed =
+                    self.equiv_scratch.rollback.template_id_refs_gen != mark.template_id_refs_gen;
+                self.ovl.forget_expr_range(first, last, members_changed, tids_changed);
+                if self.templ.fold_ellipsis.len() != mark.fold_ellipsis {
+                    self.templ.forget_expr_range(first, last);
+                }
+                self.inst.forget_expr_range(&mark.inst, first, last);
+                self.evict_sema_expr_range(
+                    atom_start,
+                    used_start,
+                    mark.expr_errors,
+                    mark.splice_objects,
+                    first,
+                    last,
+                );
+            } else {
+                self.equiv_scratch.rollback.stats.refused += 1;
+            }
+        }
+        if oven_entered && let Some(oven) = self.oven.as_deref_mut() {
+            oven.exit_scratch();
+        }
+        debug_assert!(self.equiv_scratch.rollback.depth > 0);
+        self.equiv_scratch.rollback.depth = self.equiv_scratch.rollback.depth.saturating_sub(1);
+        if self.equiv_scratch.rollback.depth == 0 {
+            self.equiv_scratch.rollback.floor = None;
+            self.equiv_scratch.rollback.atom_cache_journal.clear();
+            self.equiv_scratch.rollback.used_params_journal.clear();
+        }
+        #[cfg(debug_assertions)]
+        if rolled_back && expr_rollback_audit_enabled() {
+            self.assert_no_dangling_expr_ids(limit);
+        }
+        rolled_back
+    }
+
+    /// Asserts that NO `ExprId`-keyed or `ExprId`-holding table on [`Sema`],
+    /// [`Ast`], [`Oven`], [`templ::InstState`], or
+    /// [`templ::concepts::ConceptState`] retains an [`ExprId`] above `limit`
+    /// (WP-5207). Exhaustive over every field of `Sema` so adding a new
+    /// `ExprId` table forces an update here.
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive 339-field destructuring audit")]
+    pub fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            ast,
+            diags: _,
+            target: _,
+            abi: _,
+            layout_cache: _,
+            sections: _,
+            ambient: _,
+            no_sanitize_not_global: _,
+            attr_spellings: _,
+            traits: _,
+            exceptions: _,
+            exc_disabled_seen: _,
+            exc_disabled_pattern,
+            rtti: _,
+            access_control: _,
+            reflection: _,
+            consteval_only_pattern,
+            consteval_only_inits: _,
+            immediate_vars: _,
+            early_odr_uses: _,
+            odr_pattern_vars,
+            odr_dmi: _,
+            default_leaves,
+            subst_expr_depth: _,
+            call_recovery: _,
+            subst_template_id: _,
+            coro_aligned_allocation: _,
+            lax_vector_conversions: _,
+            range_lifetime_extension: _,
+            expansion_element_init: _,
+            expansion_vars: _,
+            gnu: _,
+            lex_opts: _,
+            gnu89_inline: _,
+            c: _,
+            clang_compat: _,
+            cf_protection_branch: _,
+            sve: _,
+            sve_vector_bits: _,
+            aarch64_cpu_valid: _,
+            target_features: _,
+            x86_features: _,
+            target_attr_features: _,
+            nns_start: _,
+            nns_shadowed_typedef: _,
+            gnu_lib_builtins: _,
+            no_builtin: _,
+            no_builtin_fns: _,
+            freestanding: _,
+            contracts: _,
+            sized_deallocation: _,
+            aligned_allocation: _,
+            contract_checks: _,
+            short_enums: _,
+            char8: _,
+            lib_builtin_name: _,
+            clang_constexpr_builtin: _,
+            nc_strict_only: _,
+            no_builtin_pending: _,
+            fp: _,
+            fp_eval_on_command_line: _,
+            complex_promoted: _,
+            complex_div_unmet: _,
+            recent_toks: _,
+            written_walk_prov,
+            cfg_dump: _,
+            cfg_stats: _,
+            full_deduction: _,
+            full_redecl_scan: _,
+            tu_prefix: _,
+            redecl_index: _,
+            explicit_memo: _,
+            permissive: _,
+            cfg_out: _,
+            cfg_max_elems: _,
+            cfg_body,
+            uninit_scratch,
+            inferred_noreturn: _,
+            gsl_inferred_pointers: _,
+            in_typedef_instantiation: _,
+            scopes: _,
+            ctx: _,
+            func,
+            unevaluated: _,
+            mangled_types: _,
+            unmangled_region: _,
+            held_region: _,
+            address_operand: _,
+            deref_after_amp: _,
+            volatile_assigns,
+            decltype_calls: _,
+            agg_error_mark: _,
+            agg_excess: _,
+            agg_list_end: _,
+            immediate: _,
+            constant_full_expr: _,
+            capture_reads_variable: _,
+            discarding_init: _,
+            std: _,
+            pending_odr,
+            odr_implicit_at: _,
+            odr_holder_fn: _,
+            odr_implicit_refs,
+            ref_odr_at_build,
+            potential_caps,
+            misaligned,
+            imm,
+            defining: _,
+            suspended_defining: _,
+            pattern_member_access: _,
+            invalid_defining: _,
+            enums: _,
+            local_externs: _,
+            c_param_tags: _,
+            dropped_qualified_locals: _,
+            vis_namespaces: _,
+            missing_typename_fns: _,
+            extern_c: _,
+            oven,
+            host_calls: _,
+            global_ops: _,
+            braced_args,
+            prototype_params: _,
+            declarator_records: _,
+            unowned_params: _,
+            requires_param_scopes: _,
+            concept_uses: _,
+            decomp_written: _,
+            written_tl_patterns: _,
+            written_tl_claimant: _,
+            binding_packs: _,
+            shadow_ctor: _,
+            binding_pack_elems: _,
+            refs_minus_assign: _,
+            attr_macros: _,
+            declared_returns: _,
+            handler_type_locs: _,
+            type_spec_locs: _,
+            inline_fn_begin_locs: _,
+            ref_locs: _,
+            inner_chunk_locs: _,
+            pending_chunk_loc: _,
+            constexpr_begin_locs: _,
+            friend_fn_decls: _,
+            pending_qualified_friend: _,
+            pending_unsupported_friend: _,
+            pending_friend_class_head: _,
+            pending_friend_class_qual: _,
+            virt_spec_locs: _,
+            instantiating_friend_template: _,
+            delayed_bodies: _,
+            friend_cmp_constraints,
+            pending_friend_cmp,
+            friend_template_apart: _,
+            constinit_locs: _,
+            ref_usable: _,
+            auto_referent: _,
+            empty_loop_bodies: _,
+            group_placeholders: _,
+            deferring_call_ref: _,
+            deferring_template_id_use,
+            classified_call_ref: _,
+            declarator_int_recovery: _,
+            declarator_declares_fn: _,
+            declarator_field: _,
+            declarator_distant_exc: _,
+            after_def_prev: _,
+            after_def_held: _,
+            unknown_attr_held: _,
+            unknown_attrs_reported: _,
+            pending_param_abis: _,
+            this_watch: _,
+            pending_alias_vla: _,
+            reverse_using_shadows: _,
+            va_list_type: _,
+            int128_typedefs: _,
+            ext_vector_typedefs: _,
+            splice_fast: _,
+            typeid_operands: _,
+            meta_subst: _,
+            spare_oven,
+            eval_replay,
+            key_scopes,
+            alias_guide_scope: _,
+            spec_key_kind: _,
+            written_memos,
+            lmarks: _,
+            nttp_resolve,
+            ovl,
+            trailing_notes: _,
+            omitted_inits: _,
+            failures: _,
+            emitted_failures: _,
+            extensions_silenced: _,
+            designator_rewarn,
+            null_deref_rewarn,
+            null_compare_rewarn,
+            vararg_recheck,
+            diagnose_if_recheck,
+            any_diagnose_if: _,
+            null_deref_seen,
+            std_non_addr_warned,
+            designator_pending: _,
+            designated_depth: _,
+            written_lists,
+            deferred_call_refs,
+            classes: _,
+            suspended_classes: _,
+            implicit_declared: _,
+            special,
+            delayed_access: _,
+            delayed_access_depth: _,
+            delayed_deprecations: _,
+            delayed_diag_seq: _,
+            depr_points: _,
+            depr_init: _,
+            member_depr_init: _,
+            exempt_next_delay: _,
+            explicit_conv: _,
+            cast_ignores_base_access: _,
+            dependent_access: _,
+            speculative_friend: _,
+            std_meta_ns: _,
+            access_failed: _,
+            replaying_access: _,
+            requires_access_replay: _,
+            init_entity: _,
+            arith_warning,
+            init_var: _,
+            access_ctx: _,
+            access_checks: _,
+            cleanup: _,
+            cleanup_saved: _,
+            cleanup_marks: _,
+            constant_outer_cleanups,
+            synth: _,
+            vtable_uses: _,
+            vtables_used: _,
+            vtable_finals: _,
+            module_vtables: _,
+            synth_noted: _,
+            walk_stack,
+            classify_memo: _,
+            begin_memo,
+            imported_bodies_walked: _,
+            inst_outer_anchor: _,
+            conv_walk_stack,
+            equiv_scratch,
+            cand_scratch,
+            deduce_scratch: _,
+            delegating: _,
+            c_tentatives: _,
+            undefined_used: _,
+            undefined_used_seen: _,
+            ctor_entity: _,
+            ctor_diag_ty: _,
+            direct_list_entity: _,
+            list_param_note: _,
+            list_ctor_active: _,
+            ref_temp_note: _,
+            mem_inits,
+            extend_collector,
+            diag_capture: _,
+            subst_ledger: _,
+            delayed_typos,
+            typo_delay: _,
+            typo_count: _,
+            typo_exprs,
+            dropped_typos: _,
+            open_specs: _,
+            spec_failures,
+            spec_exempt: _,
+            range_for_outer_depth: _,
+            inst_outer_scopes: _,
+            vararg_copying,
+            cond_typo_at: _,
+            pending_cond_typo: _,
+            expr_errors,
+            delete_cxx26: _,
+            unparsed_exc: _,
+            delayed_exc_equiv: _,
+            unparsed_default_args: _,
+            uninstantiated_exc: _,
+            copied_exc_marks,
+            dyn_exc_rparen: _,
+            implicit_exc_dtors: _,
+            uninstantiated_annots: _,
+            base_annotation_packs: _,
+            annot_of_attr: _,
+            annot_copyable: _,
+            fn_saved,
+            member_refs,
+            splice_objects,
+            oper_override: _,
+            elided_ctors,
+            temp_copy_second_step: _,
+            friend_tag: _,
+            pending_friend_tag_binding: _,
+            extraneous_tag_head: _,
+            nested_tag: _,
+            declarator_type_invalid: _,
+            declspec_restrict_error: _,
+            friend_class_template: _,
+            friend_late_exc: _,
+            member_friends: _,
+            inherited_defaults,
+            inherited_aligned: _,
+            inh_ctors: _,
+            inh_ctor_base: _,
+            anon_namespaces: _,
+            nsdmi_this: _,
+            subst_closures: _,
+            contract_ctx: _,
+            has_contracts: _,
+            post_param_diagnosed: _,
+            post_param_pattern_locs: _,
+            friend_pattern_prev: _,
+            pattern_friend_class_firsts: _,
+            initializing: _,
+            inst_enable_if: _,
+            templ,
+            image_texprs,
+            inst,
+            abstract_noted: _,
+            long_double_reported: _,
+            srcloc,
+            meta_names: _,
+            meta_members: _,
+            meta_packed_elems: _,
+            lambdas,
+            lambda_base: _,
+            lambda_packs: _,
+            lambda_mangle: _,
+            size_t_sugar: _,
+            signed_size_t_sugar: _,
+            ptrdiff_t_sugar: _,
+            modules: _,
+            bmi,
+            declspec_nulls: _,
+        } = self;
+        ast.assert_no_dangling_expr_ids(limit);
+        if let Some(o) = oven.as_deref() {
+            o.assert_no_dangling_expr_ids(limit);
+        }
+        if let Some(o) = spare_oven.as_deref() {
+            o.assert_no_dangling_expr_ids(limit);
+        }
+        imm.assert_no_dangling_expr_ids(limit);
+        inst.assert_no_dangling_expr_ids(limit);
+        ovl.assert_no_dangling_expr_ids(limit);
+        special.assert_no_dangling_expr_ids(limit);
+        srcloc.assert_no_dangling_expr_ids(limit);
+        templ.assert_no_dangling_expr_ids(limit);
+        nttp_resolve.assert_no_dangling_expr_ids(limit);
+        bmi.assert_no_dangling_expr_ids(limit);
+        image_texprs.assert_no_dangling_expr_ids(limit);
+        mem_inits.assert_no_dangling_expr_ids(limit);
+        cfg_body.assert_no_dangling_expr_ids(limit);
+        uninit_scratch.assert_no_dangling_expr_ids(limit);
+        written_walk_prov.assert_no_dangling_expr_ids(limit);
+        key_scopes.assert_no_dangling_expr_ids(limit);
+        written_memos.assert_no_dangling_expr_ids(limit);
+        begin_memo.get().assert_no_dangling_expr_ids(limit);
+        if let Some(r) = eval_replay.as_deref() {
+            r.assert_no_dangling_expr_ids(limit);
+        }
+        if let Some(f) = func {
+            f.assert_no_dangling_expr_ids(limit);
+        }
+        for sf in fn_saved {
+            if let Some(f) = &sf.func {
+                f.assert_no_dangling_expr_ids(limit);
+            }
+        }
+        for l in lambdas {
+            l.assert_no_dangling_expr_ids(limit);
+        }
+        macro_rules! chk_iter {
+            ($name:literal, $it:expr) => {
+                for e in $it {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} > {limit} in Sema::{} after rollback",
+                        $name
+                    );
+                }
+            };
+        }
+        chk_iter!("exc_disabled_pattern", exc_disabled_pattern.iter().copied());
+        chk_iter!("consteval_only_pattern", consteval_only_pattern.iter().copied());
+        chk_iter!("default_leaves", default_leaves.values().flatten().copied());
+        chk_iter!("volatile_assigns", volatile_assigns.iter().copied());
+        chk_iter!("pending_odr", pending_odr.iter().copied());
+        chk_iter!("odr_implicit_refs", odr_implicit_refs.iter().copied());
+        chk_iter!("ref_odr_at_build", ref_odr_at_build.iter().copied());
+        chk_iter!("potential_caps", potential_caps.iter().copied());
+        chk_iter!("odr_pattern_vars", odr_pattern_vars.iter().map(|v| v.e));
+        chk_iter!("misaligned", misaligned.iter().map(|m| m.member));
+        for (e, list) in braced_args {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::braced_args");
+            list.assert_no_dangling_expr_ids(limit);
+        }
+        for (&k, &v) in friend_cmp_constraints {
+            assert!(
+                k.index() <= limit && v.index() <= limit,
+                "dangling ExprId ({k:?}, {v:?}) in Sema::friend_cmp_constraints"
+            );
+        }
+        if let Some(e) = pending_friend_cmp.as_ref().and_then(|p| p.req) {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::pending_friend_cmp");
+        }
+        chk_iter!("deferring_template_id_use", deferring_template_id_use.iter().copied());
+        chk_iter!("designator_rewarn", designator_rewarn.keys().copied());
+        chk_iter!("null_deref_rewarn", null_deref_rewarn.keys().copied());
+        chk_iter!("null_compare_rewarn", null_compare_rewarn.keys().copied());
+        chk_iter!("vararg_recheck", vararg_recheck.keys().copied());
+        for (&e, (_, args, _)) in diagnose_if_recheck {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::diagnose_if_recheck");
+            chk_iter!("diagnose_if_recheck args", args.iter().copied());
+        }
+        chk_iter!("null_deref_seen", null_deref_seen.iter().map(|&(e, _)| e));
+        chk_iter!("std_non_addr_warned", std_non_addr_warned.iter().copied());
+        chk_iter!("written_lists", written_lists.values().copied());
+        chk_iter!("deferred_call_refs", deferred_call_refs.iter().map(|&(e, _)| e));
+        chk_iter!("constant_outer_cleanups", constant_outer_cleanups.keys().copied());
+        chk_iter!("walk_stack", walk_stack.borrow().iter().copied());
+        chk_iter!("conv_walk_stack", conv_walk_stack.iter().map(|&(e, _, _)| e));
+        for (args, _) in cand_scratch {
+            chk_iter!("cand_scratch", args.iter().filter_map(|a| a.expr));
+        }
+        if let Some(v) = extend_collector {
+            chk_iter!("extend_collector", v.iter().copied());
+        }
+        chk_iter!("delayed_typos", delayed_typos.iter().map(|h| h.expr));
+        chk_iter!("typo_exprs", typo_exprs.iter().copied());
+        chk_iter!("spec_failures", spec_failures.iter().map(|&(e, _)| e));
+        chk_iter!("vararg_copying", vararg_copying.iter().copied());
+        chk_iter!("expr_errors", expr_errors.iter().copied());
+        chk_iter!("copied_exc_marks", copied_exc_marks.values().copied());
+        chk_iter!("member_refs", member_refs.keys().copied());
+        chk_iter!("splice_objects", splice_objects.iter().copied());
+        chk_iter!("elided_ctors", elided_ctors.keys().copied());
+        if let Some(e) = arith_warning.as_ref().and_then(|w| w.recovered) {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::arith_warning");
+        }
+        for arg in inherited_defaults.values() {
+            if let kiln_ast::types::ArgView::Expr { expr, .. } = arg.view() {
+                assert!(
+                    expr.index() <= limit,
+                    "dangling ExprId {expr:?} in Sema::inherited_defaults"
+                );
+            }
+        }
+        chk_iter!(
+            "rollback.atom_cache_journal",
+            equiv_scratch.rollback.atom_cache_journal.iter().map(|(e, _)| *e)
+        );
+        chk_iter!(
+            "rollback.used_params_journal",
+            equiv_scratch.rollback.used_params_journal.iter().map(|&(e, _)| e)
+        );
+    }
+
     /// `q` as clang prints a type argument: `'T'`, or `'T' (aka 'int')`
     /// when the canonical spelling differs.
     /// A vector type adds ` (vector of N 'E' values)` (clang's
@@ -2915,4 +3891,194 @@ fn is_sfinae_failure(id: DiagId) -> bool {
 /// (an error, default-error warning, or SFINAE-failure-class diagnostic).
 fn is_failure_diag(id: DiagId) -> bool {
     id.class() == DiagClass::Error || id.is_default_error() || is_sfinae_failure(id)
+}
+
+#[cfg(test)]
+mod rollback_contract_tests {
+    use std::path::{Path, PathBuf};
+
+    fn workspace_root() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("workspace root")
+            .to_path_buf()
+    }
+
+    /// Strips `//` line comments and string literals from `src` (replacing
+    /// their contents with spaces while keeping newlines) so brace matching
+    /// and token checks inspect only code.
+    fn strip_comments_and_strings(src: &str) -> String {
+        let bytes = src.as_bytes();
+        let mut out = String::with_capacity(src.len());
+        let mut i = 0;
+        while i < bytes.len() {
+            if bytes[i] == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    out.push(' ');
+                    i += 1;
+                }
+            } else if bytes[i] == b'"' {
+                out.push('"');
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        out.push(' ');
+                        out.push(' ');
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        out.push('"');
+                        i += 1;
+                        break;
+                    } else {
+                        out.push(if bytes[i] == b'\n' { '\n' } else { ' ' });
+                        i += 1;
+                    }
+                }
+            } else {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+        }
+        out
+    }
+
+    /// Extracts the body of `fn <name>` (including signature and `{ ... }`)
+    /// from stripped source `code`.
+    fn extract_fn_body<'a>(code: &'a str, fn_name: &str) -> Option<&'a str> {
+        let needle = format!("fn {fn_name}");
+        let mut offset = 0;
+        while let Some(pos) = code[offset..].find(&needle) {
+            let start = offset + pos;
+            let after = start + needle.len();
+            let next_ok = code.as_bytes().get(after).is_some_and(|&b| b == b'(' || b == b'<');
+            if next_ok {
+                let brace_rel = code[after..].find('{')?;
+                let mut depth = 0usize;
+                for (i, ch) in code[after + brace_rel..].char_indices() {
+                    match ch {
+                        '{' => depth += 1,
+                        '}' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                return Some(&code[start..=after + brace_rel + i]);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                return None;
+            }
+            offset = after;
+        }
+        None
+    }
+
+    fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let p = entry.expect("dir entry").path();
+            if p.is_dir() {
+                collect_rs_files(&p, out);
+            } else if p.extension().is_some_and(|e| e == "rs") {
+                out.push(p);
+            }
+        }
+    }
+
+    /// Source lint enforcing the scratch-expression rollback cost contract
+    /// (spec/ast.md §5.1, WP-5207):
+    /// 1. Rollback mark, guard, and eviction functions across `kiln_sema`,
+    ///    `kiln_oven`, and `kiln_ast` must contain zero `.retain(` calls and
+    ///    zero whole-table `.iter().any(` / `.keys().any(` / `.values().any(`
+    ///    / `.iter().all(` scans.
+    /// 2. Class X and Class J `Sema` maps must only be inserted through their
+    ///    single tracking helper in `crates/kiln_sema/src/lib.rs`.
+    #[test]
+    fn rollback_contract_forbids_whole_table_scans_and_bypassed_inserts() {
+        let root = workspace_root();
+        let targets: &[(&str, &[&str])] = &[
+            (
+                "crates/kiln_sema/src/lib.rs",
+                &[
+                    "with_scratch_exprs",
+                    "enter_scratch_exprs",
+                    "can_rollback_exprs",
+                    "evict_sema_expr_range",
+                    "exit_scratch_exprs",
+                ],
+            ),
+            (
+                "crates/kiln_sema/src/overload/mod.rs",
+                &["expr_mark", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            (
+                "crates/kiln_sema/src/templ/concepts/mod.rs",
+                &["expr_mark", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            (
+                "crates/kiln_sema/src/templ/mod.rs",
+                &["expr_mark", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            ("crates/kiln_sema/src/bmi_ast.rs", &["has_expr_after"]),
+            ("crates/kiln_sema/src/session.rs", &["has_expr_after"]),
+            (
+                "crates/kiln_oven/src/reclaim.rs",
+                &["enter_scratch", "exit_scratch", "can_rollback_exprs", "forget_expr_range"],
+            ),
+            ("crates/kiln_oven/src/frame.rs", &["remove_stub"]),
+            (
+                "crates/kiln_ast/src/ast.rs",
+                &["expr_rollback_mark", "can_rollback_exprs", "rollback_exprs"],
+            ),
+            ("crates/kiln_ast/src/expr.rs", &["mark", "rollback_to", "remove_expr_range"]),
+            (
+                "crates/kiln_ast/src/templates.rs",
+                &["expr_mark", "non_expr_unchanged", "rollback_requires", "remove_expr_range"],
+            ),
+        ];
+        let forbidden =
+            [".retain(", ".iter().any(", ".keys().any(", ".values().any(", ".iter().all("];
+        for &(rel, fns) in targets {
+            let src = std::fs::read_to_string(root.join(rel))
+                .unwrap_or_else(|e| panic!("failed to read {rel}: {e}"));
+            let code = strip_comments_and_strings(&src);
+            for &fn_name in fns {
+                let body = extract_fn_body(&code, fn_name)
+                    .unwrap_or_else(|| panic!("missing fn `{fn_name}` in {rel}"));
+                for pat in forbidden {
+                    assert!(
+                        !body.contains(pat),
+                        "rollback contract violation: `{rel}` fn `{fn_name}` contains forbidden whole-table scan `{pat}`"
+                    );
+                }
+            }
+        }
+
+        // Verify Class X and Class J Sema map inserts only occur inside their
+        // single helper in `crates/kiln_sema/src/lib.rs`.
+        let mut files = Vec::new();
+        collect_rs_files(&root.join("crates/kiln_sema/src"), &mut files);
+        let tracked = [
+            ".ovl.members.insert(",
+            ".ovl.template_id_refs.insert(",
+            ".inst.concepts.deferred_requires.insert(",
+            ".inst.concepts.atom_cache.insert(",
+            ".inst.concepts.used_params.insert(",
+        ];
+        let helper_file = root.join("crates/kiln_sema/src/lib.rs");
+        for file in files {
+            if file == helper_file {
+                continue;
+            }
+            let src = std::fs::read_to_string(&file).expect("read sema source");
+            let code = strip_comments_and_strings(&src);
+            for pat in tracked {
+                assert!(
+                    !code.contains(pat),
+                    "rollback contract violation: `{}` bypasses single insert helper with `{pat}`",
+                    file.display()
+                );
+            }
+        }
+    }
 }

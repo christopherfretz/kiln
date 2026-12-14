@@ -111,6 +111,34 @@ pub enum InitValue {
     List(#[snap(cycle)] InitList),
 }
 
+impl InitList {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        for item in &self.items {
+            for d in &item.designator {
+                match *d {
+                    Designator::Field(..) => {}
+                    Designator::Index(e, _) => {
+                        assert!(e.index() <= limit, "dangling ExprId {e:?} in InitList designator");
+                    }
+                    Designator::Range(a, b, _, _) => {
+                        assert!(
+                            a.index() <= limit && b.index() <= limit,
+                            "dangling ExprId ({a:?}, {b:?}) in InitList range designator"
+                        );
+                    }
+                }
+            }
+            match &item.value {
+                InitValue::Expr(e) => {
+                    assert!(e.index() <= limit, "dangling ExprId {e:?} in InitList item");
+                }
+                InitValue::List(sub) => sub.assert_no_dangling_expr_ids(limit),
+            }
+        }
+    }
+}
+
 impl InitValue {
     fn loc(&self, s: &Sema<'_, '_>) -> Loc {
         match self {

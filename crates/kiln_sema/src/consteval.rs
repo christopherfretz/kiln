@@ -179,6 +179,156 @@ pub(crate) struct ImmState {
     pattern_const_eval_calls: FxHashSet<ExprId>,
 }
 
+/// Snapshot of [`ImmState`] expression-holding extents for scratch expression
+/// rollback (WP-5207).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ImmExprMark {
+    candidates: usize,
+    refs: usize,
+    shared_refs: usize,
+    default_uses: usize,
+    prefolded: usize,
+    after_var: usize,
+    early: usize,
+    early_values: usize,
+    point_dependent: usize,
+    early_defaults: usize,
+    default_use_locs: usize,
+    nested_use_locs: usize,
+    host_failed: usize,
+    pattern_const_eval_calls: usize,
+}
+
+impl ImmState {
+    pub(crate) fn expr_mark(&self) -> ImmExprMark {
+        ImmExprMark {
+            candidates: self.pending.candidates.len(),
+            refs: self.pending.refs.len(),
+            shared_refs: self.pending.shared_refs.len(),
+            default_uses: self.pending.default_uses.len(),
+            prefolded: self.pending.prefolded.len(),
+            after_var: self.after_var.len(),
+            early: self.early.len(),
+            early_values: self.early_values.len(),
+            point_dependent: self.point_dependent.len(),
+            early_defaults: self.early_defaults.len(),
+            default_use_locs: self.default_use_locs.len(),
+            nested_use_locs: self.nested_use_locs.len(),
+            host_failed: self.host_failed.len(),
+            pattern_const_eval_calls: self.pattern_const_eval_calls.len(),
+        }
+    }
+
+    pub(crate) fn unchanged_since(&self, mark: &ImmExprMark) -> bool {
+        self.pending.candidates.len() == mark.candidates
+            && self.pending.refs.len() == mark.refs
+            && self.pending.shared_refs.len() == mark.shared_refs
+            && self.pending.default_uses.len() == mark.default_uses
+            && self.pending.prefolded.len() == mark.prefolded
+            && self.after_var.len() == mark.after_var
+            && self.early.len() == mark.early
+            && self.early_values.len() == mark.early_values
+            && self.point_dependent.len() == mark.point_dependent
+            && self.early_defaults.len() == mark.early_defaults
+            && self.default_use_locs.len() == mark.default_use_locs
+            && self.nested_use_locs.len() == mark.nested_use_locs
+            && self.host_failed.len() == mark.host_failed
+            && self.pattern_const_eval_calls.len() == mark.pattern_const_eval_calls
+    }
+
+    /// Asserts no field of [`ImmState`] or [`ImmPending`] retains a
+    /// rolled-back [`ExprId`] above `limit` (WP-5207). Exhaustive over every
+    /// field.
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            pending,
+            reasons: _,
+            after_var,
+            early,
+            early_values,
+            point_dependent,
+            early_defaults,
+            default_use_locs,
+            nested_use_locs,
+            host_failed,
+            last_pure: _,
+            pattern_const_eval_calls,
+        } = self;
+        let ImmPending {
+            candidates,
+            refs,
+            shared_refs,
+            const_eval: _,
+            template_arg: _,
+            var_init: _,
+            var_defer: _,
+            shared_var: _,
+            default_init: _,
+            default_uses,
+            member_init: _,
+            prefolded,
+        } = pending;
+        for &(e, _) in candidates {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmPending::candidates");
+        }
+        for &e in refs {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmPending::refs");
+        }
+        for &e in shared_refs {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmPending::shared_refs");
+        }
+        for u in default_uses {
+            assert!(
+                u.expr.index() <= limit,
+                "dangling ExprId {:?} in ImmPending::default_uses",
+                u.expr
+            );
+        }
+        for (e, _) in prefolded {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmPending::prefolded");
+        }
+        for &(_, e, _, _) in after_var {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::after_var");
+        }
+        for (e, _) in early {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::early");
+        }
+        for &e in early_values.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::early_values");
+        }
+        for &e in point_dependent {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::point_dependent");
+        }
+        for (e, res) in early_defaults {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::early_defaults");
+            if let Some(v) = res {
+                for (c, _) in v {
+                    assert!(
+                        c.index() <= limit,
+                        "dangling ExprId {c:?} in ImmState::early_defaults"
+                    );
+                }
+            }
+        }
+        for &e in default_use_locs.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::default_use_locs");
+        }
+        for &e in nested_use_locs.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::nested_use_locs");
+        }
+        for (e, _) in host_failed {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in ImmState::host_failed");
+        }
+        for &e in pattern_const_eval_calls {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in ImmState::pattern_const_eval_calls"
+            );
+        }
+    }
+}
+
 /// The results of the immediate invocations of a default argument or
 /// default member initializer at a use ([`ImmState::early_defaults`]).
 type DefaultResults = Vec<(ExprId, Result<ConstValueId, EvalFailure>)>;
@@ -928,7 +1078,7 @@ impl Sema<'_, '_> {
     /// [`Sema::eval_default_invocation`]).
     fn keep_default_value(&mut self, u: ExprId, at: Option<ExprId>, c: ExprId, v: ConstValueId) {
         if at.is_some() {
-            self.ast.exprs.note_use_immediate(u, c, v);
+            self.ast.note_use_immediate(u, c, v);
         } else {
             self.ast.exprs.set_default_immediate_value(c, v);
         }

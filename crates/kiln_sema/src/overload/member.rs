@@ -62,7 +62,7 @@ impl Sema<'_, '_> {
             naming_class: m.naming,
         };
         self.ast.exprs.set_member_overload(e, x).expect("a fresh member access");
-        self.ovl.members.insert(e, m);
+        self.insert_ovl_member(e, m);
     }
 
     /// [temp.dep.expr]/5: the overloaded member access `e` (a set with a

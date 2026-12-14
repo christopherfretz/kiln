@@ -323,7 +323,7 @@ impl Substituter<'_, '_, '_> {
             pairs: self.pairs.clone(),
             pack: self.pack_index.map(|i| (i, self.pack.expanding.as_ref().map_or(0, |e| e.0))),
         };
-        self.sema.inst.concepts.deferred_requires.insert(x, d);
+        self.sema.insert_deferred_requires(x, d);
         x
     }
 

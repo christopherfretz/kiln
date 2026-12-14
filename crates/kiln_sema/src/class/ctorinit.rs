@@ -50,6 +50,36 @@ pub(crate) struct MemInitState {
     pattern_failed: bool,
 }
 
+impl MemInitState {
+    pub(crate) fn expr_counts(&self) -> (usize, usize) {
+        (self.inits.len(), self.pattern.len())
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { ctor: _, inits, count: _, any_errors: _, skip: _, pattern, pattern_failed: _ } =
+            self;
+        for c in inits {
+            assert!(c.init.index() <= limit, "dangling ExprId {:?} in MemInitState::inits", c.init);
+        }
+        for p in pattern {
+            match &p.init {
+                PatternMemInitArgs::Paren { args, .. } => {
+                    for &e in args {
+                        assert!(
+                            e.index() <= limit,
+                            "dangling ExprId {e:?} in MemInitState::pattern"
+                        );
+                    }
+                }
+                PatternMemInitArgs::List(e) => {
+                    assert!(e.index() <= limit, "dangling ExprId {e:?} in MemInitState::pattern");
+                }
+            }
+        }
+    }
+}
+
 /// What a mem-initializer-id names.
 enum Named {
     /// A non-static data member (or a member of an anonymous member).

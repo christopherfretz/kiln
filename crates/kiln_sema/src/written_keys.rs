@@ -1893,6 +1893,36 @@ pub(crate) struct KeyScopes {
 }
 
 impl KeyScopes {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        for &e in self.trait_holders.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScopes::trait_holders");
+        }
+        for &e in &self.var_scope_traits {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScopes::var_scope_traits");
+        }
+        for &e in self.local_expr_rows.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScopes::local_expr_rows");
+        }
+        for &e in self.local_expr_types.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScopes::local_expr_types");
+        }
+        for &e in self.expr_attempts.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScopes::expr_attempts");
+        }
+        for &e in self.expr_token_less.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScopes::expr_token_less");
+        }
+        for (e, _) in self.atoms.keys() {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScopes::atoms");
+        }
+        for s in &self.scopes {
+            for &e in &s.pending_exprs {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in KeyScope::pending_exprs");
+            }
+        }
+    }
+
     /// No scope open and none suspended (the pool is scratch).
     pub(crate) fn at_rest(&self) -> bool {
         self.scopes.is_empty()

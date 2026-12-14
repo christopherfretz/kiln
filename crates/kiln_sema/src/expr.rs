@@ -4432,7 +4432,7 @@ impl Sema<'_, '_> {
                 if let Some(&b) = self.ast.templates.expr_begin.get(x) {
                     let _ = self.ast.templates.expr_begin.insert(ule, b);
                 }
-                let _ = self.ovl.template_id_refs.insert(r, ule);
+                self.insert_template_id_ref(r, ule);
             }
             let r = self.rebuild_parens(e, r);
             return Some(self.address_of(r, loc));
@@ -10129,5 +10129,14 @@ impl Default for BeginMemo {
         // The slots past `len` are never read.
         let unused = (ExprId::new(1), Loc::default());
         BeginMemo { known: [unused; BEGIN_MEMO], len: 0, next: 0, stamp: 0 }
+    }
+}
+
+impl BeginMemo {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        for &(e, _) in &self.known[..self.len] {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in Sema::begin_memo after rollback");
+        }
     }
 }

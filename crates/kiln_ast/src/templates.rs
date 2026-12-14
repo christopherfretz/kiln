@@ -691,7 +691,237 @@ impl Default for TemplateTables {
     }
 }
 
+/// Snapshot of [`TemplateTables`] extents for scratch expression rollback
+/// (WP-5207).
+#[derive(Debug)]
+pub(crate) struct TemplateExprMark {
+    param_lists: usize,
+    infos: usize,
+    parms: usize,
+    requirements: usize,
+    requires: usize,
+    defaults: usize,
+    trailing_requires: usize,
+    pattern_mem_inits: usize,
+    specs: usize,
+    partials: usize,
+    args_as_written: usize,
+    spec_written_args: usize,
+    explicit_inst_qualifiers: usize,
+    explicit_inst_types: usize,
+    param_object_values: usize,
+    expr_map_lens: [usize; 15],
+}
+
 impl TemplateTables {
+    /// Snapshots template table extents for scratch expression rollback
+    /// (WP-5207).
+    pub(crate) fn expr_mark(&self) -> TemplateExprMark {
+        TemplateExprMark {
+            param_lists: self.param_lists.len(),
+            infos: self.infos.len(),
+            parms: self.parms.len(),
+            requirements: self.requirements.len(),
+            requires: self.requires.len(),
+            defaults: self.defaults.len(),
+            trailing_requires: self.trailing_requires.len(),
+            pattern_mem_inits: self.pattern_mem_inits.len(),
+            specs: self.specs.len(),
+            partials: self.partials.len(),
+            args_as_written: self.args_as_written.len(),
+            spec_written_args: self.spec_written_args.len(),
+            explicit_inst_qualifiers: self.explicit_inst_qualifiers.len(),
+            explicit_inst_types: self.explicit_inst_types.len(),
+            param_object_values: self.param_object_values.len(),
+            expr_map_lens: [
+                self.expr_targs.len(),
+                self.expr_nns.len(),
+                self.expr_begin.len(),
+                self.size_of_pack_origin.len(),
+                self.size_of_pack_partial.len(),
+                self.pack_index_origin.len(),
+                self.pack_index_written.len(),
+                self.member_op_loc.len(),
+                self.pseudo_dtor_name.len(),
+                self.pseudo_dtor_first.len(),
+                self.template_kw.len(),
+                self.unresolved_found.len(),
+                self.dependent_using_owner.len(),
+                self.dependent_member_found.len(),
+                self.oper_lookups.len(),
+            ],
+        }
+    }
+
+    /// True if no non-expression-keyed template table gained or mutated an
+    /// expression-owning entry since `mark`.
+    pub(crate) fn non_expr_unchanged(&self, mark: &TemplateExprMark) -> bool {
+        self.param_lists.len() == mark.param_lists
+            && self.infos.len() == mark.infos
+            && self.parms.len() == mark.parms
+            && self.defaults.len() == mark.defaults
+            && self.trailing_requires.len() == mark.trailing_requires
+            && self.pattern_mem_inits.len() == mark.pattern_mem_inits
+            && self.specs.len() == mark.specs
+            && self.partials.len() == mark.partials
+            && self.args_as_written.len() == mark.args_as_written
+            && self.spec_written_args.len() == mark.spec_written_args
+            && self.explicit_inst_qualifiers.len() == mark.explicit_inst_qualifiers
+            && self.explicit_inst_types.len() == mark.explicit_inst_types
+            && self.param_object_values.len() == mark.param_object_values
+    }
+
+    /// Truncates `RequiresExpr` side records created since `mark`.
+    pub(crate) fn rollback_requires(&mut self, mark: &TemplateExprMark) {
+        self.requires.truncate(mark.requires);
+        self.requirements.truncate(mark.requirements);
+    }
+
+    /// Removes expression-keyed side-map entries in `first..=last` for every
+    /// write-once map whose length grew since `mark` (WP-5207).
+    pub(crate) fn remove_expr_range(&mut self, mark: &TemplateExprMark, first: u32, last: u32) {
+        let prev = &mark.expr_map_lens;
+        macro_rules! rm {
+            ($($idx:literal => $m:ident),+ $(,)?) => {
+                $(if self.$m.len() != prev[$idx] {
+                    for raw in first..=last {
+                        let _ = self.$m.remove(ExprId::new(raw));
+                    }
+                })+
+            };
+        }
+        rm!(
+            0 => expr_targs,
+            1 => expr_nns,
+            2 => expr_begin,
+            3 => size_of_pack_origin,
+            4 => size_of_pack_partial,
+            5 => pack_index_origin,
+            6 => pack_index_written,
+            7 => member_op_loc,
+            8 => pseudo_dtor_name,
+            9 => pseudo_dtor_first,
+            10 => template_kw,
+            11 => unresolved_found,
+            12 => dependent_using_owner,
+            13 => dependent_member_found,
+        );
+        if self.oper_lookups.len() != prev[14] {
+            for raw in first..=last {
+                self.oper_lookups.remove_expr(ExprId::new(raw));
+            }
+        }
+    }
+
+    /// Asserts no expression-keyed or expression-holding table in
+    /// [`TemplateTables`] retains a rolled-back [`ExprId`] above `limit`
+    /// (WP-5207).
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive field destructuring audit")]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            param_lists: _,
+            infos: _,
+            parms: _,
+            requirements: _,
+            requires: _,
+            defaults: _,
+            inherited_defaults: _,
+            trailing_requires,
+            pattern_mem_inits: _,
+            expr_targs,
+            expr_nns,
+            oper_lookups,
+            expr_begin,
+            size_of_pack_origin,
+            size_of_pack_partial,
+            pack_index_origin,
+            pack_index_written,
+            member_op_loc,
+            pseudo_dtor_name,
+            pseudo_dtor_first,
+            template_kw,
+            unresolved_found,
+            dependent_using_owner,
+            dependent_member_found,
+            ttp_owner: _,
+            member_like_friend: _,
+            anon_window_tags: _,
+            pattern_next: _,
+            dependent_depth: _,
+            specs: _,
+            member_specs: _,
+            explicit_inst_qualifiers: _,
+            explicit_inst_types: _,
+            explicit_member_insts: _,
+            end_of_tu_defs: _,
+            ref_var_insts: _,
+            moved_class_insts: _,
+            written_args: _,
+            args_as_written: _,
+            spec_written_args: _,
+            late_explicit_insts: _,
+            late_explicit_set: _,
+            preferred_named: _,
+            specializations: _,
+            spec_order: _,
+            instantiated_from: _,
+            member_map: _,
+            partials: _,
+            shapes: _,
+            partials_of: _,
+            partial_map: _,
+            param_objects: _,
+            param_object_values: _,
+        } = self;
+        macro_rules! chk_keys {
+            ($($m:ident),+ $(,)?) => {
+                $(for (e, _) in $m.iter() {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} > {limit} in TemplateTables::{} after rollback",
+                        stringify!($m)
+                    );
+                })+
+            };
+        }
+        chk_keys!(
+            expr_targs,
+            expr_nns,
+            expr_begin,
+            size_of_pack_origin,
+            size_of_pack_partial,
+            pack_index_origin,
+            pack_index_written,
+            member_op_loc,
+            pseudo_dtor_name,
+            pseudo_dtor_first,
+            template_kw,
+            unresolved_found,
+            dependent_using_owner,
+            dependent_member_found,
+        );
+        for (_, &v) in trailing_requires.iter() {
+            assert!(
+                v.index() <= limit,
+                "dangling ExprId {v:?} > {limit} in TemplateTables::trailing_requires"
+            );
+        }
+        for (_, &v) in pack_index_origin.iter() {
+            assert!(
+                v.index() <= limit,
+                "dangling ExprId {v:?} > {limit} in TemplateTables::pack_index_origin value"
+            );
+        }
+        for (_, &v) in pack_index_written.iter() {
+            assert!(
+                v.index() <= limit,
+                "dangling ExprId {v:?} > {limit} in TemplateTables::pack_index_written value"
+            );
+        }
+        oper_lookups.assert_no_dangling_expr_ids(limit);
+    }
+
     /// The largest template parameter list index (the snapshot range
     /// check).
     pub(crate) fn max_param_list(&self) -> usize {
@@ -2117,6 +2347,7 @@ impl AstBuilder<'_> {
         let i = self.ast.decls.get(d).data() as usize;
         if let Some(p) = self.ast.templates.parms.get_mut(i) {
             p.constraint = Some(c);
+            self.ast.template_expr_attach_gen = self.ast.template_expr_attach_gen.wrapping_add(1);
         }
     }
 
@@ -2126,6 +2357,7 @@ impl AstBuilder<'_> {
     pub fn set_param_list_requires(&mut self, l: TemplateParamListId, e: ExprId) {
         if let Some(p) = self.ast.templates.param_lists.get_mut(l.index() as usize) {
             p.requires = Some(e);
+            self.ast.template_expr_attach_gen = self.ast.template_expr_attach_gen.wrapping_add(1);
         }
     }
 
@@ -2137,6 +2369,7 @@ impl AstBuilder<'_> {
             && let Some(i) = self.ast.templates.infos.get_mut(n.data() as usize)
         {
             i.constraint = Some(e);
+            self.ast.template_expr_attach_gen = self.ast.template_expr_attach_gen.wrapping_add(1);
         }
     }
 

@@ -180,6 +180,25 @@ pub(crate) struct BmiState {
     pub(crate) record_image: bool,
 }
 
+impl BmiState {
+    pub(crate) fn has_expr_after(&self, limit: u32) -> bool {
+        for t in &self.tables {
+            if t.ix.has_expr_after(limit) {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { recorder: _, tables, hits: _, record_image: _ } = self;
+        for t in tables {
+            t.ix.assert_no_dangling_expr_ids(limit);
+        }
+    }
+}
+
 impl std::fmt::Debug for BmiState {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("BmiState")

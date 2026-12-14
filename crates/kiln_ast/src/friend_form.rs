@@ -744,6 +744,7 @@ impl DeclArena {
             && let Some(row) = self.friend_forms.get_mut(i as usize)
         {
             row.requires = Some(requires);
+            self.bump_decl_gen();
         }
     }
 

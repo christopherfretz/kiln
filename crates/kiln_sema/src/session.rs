@@ -461,6 +461,73 @@ pub(crate) struct Replay {
     meta_ops: FxHashSet<MetaOp>,
     /// Content words in the records' keys (for [`KeptMemory::replay`]).
     key_words: usize,
+    /// Highest 1-based [`kiln_ast::ExprId`] index of any `Key::Atom` stored in
+    /// `records` (monotone Class G guard for scratch expression rollback;
+    /// WP-5207).
+    max_atom_expr: u32,
+}
+
+impl Replay {
+    /// True if any recorded `Key::Atom` references an expression above
+    /// `limit` (WP-5207).
+    #[inline]
+    pub(crate) fn has_expr_after(&self, limit: u32) -> bool {
+        self.max_atom_expr > limit
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            records,
+            done,
+            charged,
+            windows,
+            loose: _,
+            count: _,
+            meta_ops: _,
+            key_words: _,
+            max_atom_expr,
+        } = self;
+        assert!(
+            *max_atom_expr <= limit,
+            "dangling max_atom_expr {max_atom_expr} > {limit} in session::Replay"
+        );
+        for k in records.keys().chain(done.iter()).chain(charged.iter()) {
+            if let Key::Atom(e, _) = *k {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in session::Replay");
+            }
+        }
+        for r in records.values() {
+            for k in &r.kids {
+                if let Key::Atom(e, _) = *k {
+                    assert!(e.index() <= limit, "dangling ExprId {e:?} in session::Replay::kids");
+                }
+            }
+            for s in &r.segs {
+                if let Seg::Child(Key::Atom(e, _), _) = s {
+                    assert!(e.index() <= limit, "dangling ExprId {e:?} in session::Replay::segs");
+                }
+            }
+        }
+        for w in windows {
+            for (k, _, _, _) in &w.children {
+                if let Key::Atom(e, _) = *k {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} in session::Replay::windows.children"
+                    );
+                }
+            }
+            for k in &w.kids {
+                if let Key::Atom(e, _) = *k {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} in session::Replay::windows.kids"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// A run's state on the bridge.
@@ -629,7 +696,10 @@ impl Replay {
                 self.meta_ops.insert(*op);
                 self.key_words += words.len();
             }
-            Key::Atom(_, args) => self.key_words += args.len(),
+            Key::Atom(e, args) => {
+                self.max_atom_expr = self.max_atom_expr.max(e.index());
+                self.key_words += args.len();
+            }
             _ => {}
         }
         if let Some(p) = self.windows.last_mut() {

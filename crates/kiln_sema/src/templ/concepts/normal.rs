@@ -102,6 +102,29 @@ impl NormTable {
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty()
     }
+
+    /// True if any atomic node interned at or after `from` references an
+    /// [`ExprId`] above `limit` (WP-5207).
+    pub(crate) fn has_expr_after(&self, from: usize, limit: u32) -> bool {
+        self.nodes[from..]
+            .iter()
+            .any(|n| matches!(*n, NormNode::Atomic { expr, .. } if expr.index() > limit))
+    }
+
+    /// Asserts no interned normal-form atom holds a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207).
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self { nodes, map: _, pack_sets: _, pack_map: _ } = self;
+        for n in nodes {
+            if let NormNode::Atomic { expr, .. } = *n {
+                assert!(
+                    expr.index() <= limit,
+                    "dangling ExprId {expr:?} > {limit} in NormTable::nodes after rollback"
+                );
+            }
+        }
+    }
 }
 
 use kiln_ast::DeclId;

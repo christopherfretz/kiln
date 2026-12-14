@@ -75,7 +75,7 @@ impl Sema<'_, '_> {
         }
         let mut u = Used { level: Some(u32::from(level)), ..Used::default() };
         let r = self.used_in_expr(e, &mut u, 0).map(|()| u.mask);
-        self.inst.concepts.used_params.insert((e, level), r);
+        self.insert_used_params(e, level, r);
         r
     }
 

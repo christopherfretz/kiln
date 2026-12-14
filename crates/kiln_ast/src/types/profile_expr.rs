@@ -141,27 +141,33 @@ pub(crate) enum Work {
 }
 
 /// Optional read-only remapping overlay applied during shifted equivalence
-/// comparison ([`Ast::exprs_equivalent_shifted_remapped_in`]; WP-5193):
+/// comparison ([`Ast::exprs_equivalent_shifted_remapped_in`]; WP-5193, WP-5207):
 /// - `decls`: maps pattern declarations (e.g. an enclosing class template's
 ///   member `S<T>::ok`) to their instantiated counterparts (`S<int>::ok`).
 /// - `parms`: maps pattern function parameters (`ParmVar`) to their
 ///   already-substituted types.
+/// - `type_args`: maps enclosing template type parameters `(depth, index)` to
+///   their already-substituted canonical target types (e.g. `T -> int` for
+///   `requires C<T>` vs `requires C<int>`).
 #[derive(Clone, Copy, Default, Debug)]
 pub struct ProfileRemap<'a> {
     /// `(pattern_decl, instantiated_decl)` pairs.
     pub decls: &'a [(DeclId, DeclId)],
     /// `(pattern_parm_var, substituted_type)` pairs.
     pub parms: &'a [(DeclId, QualType)],
+    /// `(enclosing_depth, param_index, target_type)` triples.
+    pub type_args: &'a [(u16, u16, QualType)],
 }
 
 impl ProfileRemap<'_> {
     /// Empty remapping (no substitutions).
-    pub const NONE: ProfileRemap<'static> = ProfileRemap { decls: &[], parms: &[] };
+    pub const NONE: ProfileRemap<'static> = ProfileRemap { decls: &[], parms: &[], type_args: &[] };
 
-    /// True if no declaration or parameter remappings are present.
+    /// True if no declaration, parameter, or enclosing type-argument remappings
+    /// are present.
     #[inline]
     pub const fn is_empty(&self) -> bool {
-        self.decls.is_empty() && self.parms.is_empty()
+        self.decls.is_empty() && self.parms.is_empty() && self.type_args.is_empty()
     }
 }
 
@@ -172,6 +178,7 @@ struct ProfileWalk<'a> {
     mode: Option<DepthShift>,
     remap: ProfileRemap<'a>,
     remap_decls_active: bool,
+    target_nesting: u32,
     failed: bool,
 }
 
@@ -374,7 +381,7 @@ impl Ast {
         if !shift.is_active() && remap.is_empty() {
             return self.exprs_equivalent_in(a, b, s);
         }
-        let decls_active = !remap.decls.is_empty();
+        let decls_active = !remap.decls.is_empty() || !remap.type_args.is_empty();
         s.a.clear();
         s.b.clear();
         if !self.profile_walk_mode(
@@ -458,7 +465,15 @@ impl Ast {
     ) -> bool {
         stack.clear();
         stack.push(root);
-        let mut w = ProfileWalk { out, stack, mode, remap, remap_decls_active, failed: false };
+        let mut w = ProfileWalk {
+            out,
+            stack,
+            mode,
+            remap,
+            remap_decls_active,
+            target_nesting: 0,
+            failed: false,
+        };
         while let Some(item) = w.stack.pop() {
             if w.failed {
                 return false;
@@ -471,10 +486,14 @@ impl Ast {
                 Work::TargetType(q) => {
                     let saved = w.mode;
                     w.mode = Some(DepthShift::NONE);
+                    w.target_nesting += 1;
                     w.stack.push(Work::RestoreMode(saved));
                     w.stack.push(Work::Type(q));
                 }
-                Work::RestoreMode(saved) => w.mode = saved,
+                Work::RestoreMode(saved) => {
+                    w.mode = saved;
+                    w.target_nesting -= 1;
+                }
                 Work::Args(l) => self.profile_args_shifted(l, &mut w),
                 Work::Nns(n) => self.profile_nns_shifted(n, &mut w),
                 Work::TemplateName(tn) => self.profile_tname_shifted(tn, &mut w),
@@ -553,6 +572,32 @@ impl Ast {
     fn profile_type_shifted(&self, q: QualType, w: &mut ProfileWalk<'_>) {
         let shift = w.mode.unwrap_or(DepthShift::NONE);
         let c = self.types.canonical(q);
+        if w.target_nesting == 0 && !w.remap.type_args.is_empty() {
+            let key = match self.types.view(c.ty()) {
+                TypeView::CanonTemplateTypeParm { depth, index, pack: false } => {
+                    u16::try_from(depth).ok().zip(u16::try_from(index).ok())
+                }
+                TypeView::TemplateTypeParm(decl) => {
+                    self.template_parm(decl).filter(|p| !p.pack).map(|p| (p.depth, p.index))
+                }
+                _ => None,
+            };
+            if let Some((d, i)) = key
+                && let Some(&(_, _, rep)) =
+                    w.remap.type_args.iter().find(|&&(rd, ri, _)| rd == d && ri == i)
+            {
+                let mapped = if c.quals_bits() == 0 || self.types.is_reference(rep) {
+                    rep
+                } else if self.types.is_array(rep) {
+                    w.failed = true;
+                    return;
+                } else {
+                    QualType::new(rep.ty(), rep.quals_bits() | c.quals_bits())
+                };
+                w.stack.push(Work::TargetType(mapped));
+                return;
+            }
+        }
         if !w.remap_decls_active
             && !self.types.qflags(c).intersects(TypeFlags::DEPENDENT_INSTANTIATION)
         {

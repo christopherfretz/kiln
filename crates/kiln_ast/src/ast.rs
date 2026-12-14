@@ -176,6 +176,13 @@ pub struct Ast {
     /// Transient generation counter bumped on every change to
     /// `eval_rejected.exprs` (never serialized; WP-3772).
     pub(crate) eval_rejected_gen: u64,
+    /// Transient generation counter bumped on in-place template constraint
+    /// attachment (never serialized; WP-5207).
+    pub(crate) template_expr_attach_gen: u64,
+    /// Transient inversion counter bumped whenever a Class X cold map inserts
+    /// a value holding an [`ExprId`] not older than its key (never serialized;
+    /// WP-5207).
+    pub(crate) cold_expr_inversions: u64,
     /// Number of declarations restored from a PCH snapshot prefix (0 for a
     /// fresh source unit; never serialized; WP-4534).
     pub(crate) restored_decls: u32,
@@ -228,7 +235,320 @@ pub struct InstantiationMeter {
 /// answers: only a left-recursive chain is longer.
 pub const BEGIN_SHALLOW: usize = 16;
 
+/// Snapshot of [`Ast`] expression-owning extents for guarded rollback of
+/// scratch expressions created during constraint satisfaction or equivalence
+/// checks (WP-5207).
+#[derive(Debug)]
+pub struct ExprRollbackMark {
+    exprs: crate::expr::ExprArenaMark,
+    decls: crate::decl::DeclExprMark,
+    templates: crate::templates::TemplateExprMark,
+    types: crate::types::TypeExprMark,
+    consts: crate::consts::ConstMark,
+    stmts_len: usize,
+    attrs_len: usize,
+    annots_len: usize,
+    reflections_len: usize,
+    contract_sites_len: usize,
+    fn_names_predefined_len: usize,
+    template_expr_attach_gen: u64,
+    cold_expr_inversions: u64,
+    eval_rejected_gen: u64,
+}
+
+impl ExprRollbackMark {
+    /// Highest valid 1-based [`ExprId`] index before the rolled-back scratch
+    /// range (0 when the arena was empty at the mark).
+    pub fn expr_limit(&self) -> u32 {
+        (self.exprs.nodes - 1) as u32
+    }
+}
+
 impl Ast {
+    /// Snapshots AST extents for guarded scratch expression rollback
+    /// ([`Self::rollback_exprs`]; WP-5207).
+    pub fn expr_rollback_mark(&self) -> ExprRollbackMark {
+        ExprRollbackMark {
+            exprs: self.exprs.mark(),
+            decls: self.decls.expr_mark(),
+            templates: self.templates.expr_mark(),
+            types: self.types.expr_mark(),
+            consts: self.consts.mark(),
+            stmts_len: self.stmts.len(),
+            attrs_len: self.attrs.len(),
+            annots_len: self.annots.len(),
+            reflections_len: self.reflections.len(),
+            contract_sites_len: self.contract_sites.len(),
+            fn_names_predefined_len: self.fn_names.predefined_len(),
+            template_expr_attach_gen: self.template_expr_attach_gen,
+            cold_expr_inversions: self.cold_expr_inversions,
+            eval_rejected_gen: self.eval_rejected_gen,
+        }
+    }
+
+    /// True if rolling back expressions allocated since `mark` cannot dangle
+    /// any persistent declaration, statement, type, constant, attribute,
+    /// annotation, reflection, lambda, template table, or written-refs root
+    /// (WP-5207).
+    pub fn can_rollback_exprs(&self, mark: &ExprRollbackMark) -> bool {
+        if self.exprs.len() < mark.exprs.nodes {
+            // `mark.exprs.nodes == self.exprs.len() + 1` when nothing was added.
+            return false;
+        }
+        if self.written_refs.is_on() {
+            return false;
+        }
+        let expr_limit = mark.expr_limit();
+        if self.exprs.lambdas.len() != mark.exprs.lambdas
+            || self.stmts.len() != mark.stmts_len
+            || self.attrs.len() != mark.attrs_len
+            || self.annots.len() != mark.annots_len
+            || self.reflections.len() != mark.reflections_len
+            || self.contract_sites.len() != mark.contract_sites_len
+            || self.fn_names.predefined_len() != mark.fn_names_predefined_len
+            || self.template_expr_attach_gen != mark.template_expr_attach_gen
+            || self.cold_expr_inversions != mark.cold_expr_inversions
+            || !self.decls.new_decls_expr_free(&mark.decls)
+            || !self.templates.non_expr_unchanged(&mark.templates)
+        {
+            return false;
+        }
+        !self.types.has_expr_after(&mark.types, expr_limit)
+            && !self.consts.has_expr_after(&mark.consts, expr_limit)
+    }
+
+    /// Rolls back scratch expressions allocated since `mark` when
+    /// [`Self::can_rollback_exprs`] holds, truncating `exprs`,
+    /// `templates.requires`/`requirements`, and removing rolled-back
+    /// expression keys from all cold/template/eval-rejected side maps. Returns
+    /// `Some((first_raw, last_raw))` (inclusive 1-based `ExprId` indices) on
+    /// rollback, else `None` (WP-5207).
+    #[allow(clippy::needless_pass_by_value, reason = "consumes one-shot non-Copy rollback mark")]
+    pub fn rollback_exprs(&mut self, mark: ExprRollbackMark) -> Option<(u32, u32)> {
+        if !self.can_rollback_exprs(&mark) {
+            return None;
+        }
+        let range @ (first, last) = self.exprs.rollback_to(mark.exprs)?;
+        self.templates.rollback_requires(&mark.templates);
+        self.templates.remove_expr_range(&mark.templates, first, last);
+        if self.eval_rejected_gen != mark.eval_rejected_gen
+            && let Some(rej) = self.eval_rejected.as_mut()
+        {
+            for raw in first..=last {
+                if rej.exprs.remove(&ExprId::new(raw)).is_some() {
+                    self.eval_rejected_gen = self.eval_rejected_gen.wrapping_add(1);
+                }
+            }
+        }
+        Some(range)
+    }
+
+    #[inline]
+    fn note_cold_expr_inversion(&mut self, key: ExprId, value: ExprId) {
+        if value.index() >= key.index() {
+            self.cold_expr_inversions = self.cold_expr_inversions.wrapping_add(1);
+        }
+    }
+
+    /// Records `syntactic` as the written form of `semantic` (§5.6; Class X
+    /// rollback tracking).
+    pub fn set_syntactic_list(&mut self, semantic: ExprId, syntactic: ExprId) {
+        self.note_cold_expr_inversion(semantic, syntactic);
+        self.exprs.set_syntactic_list(semantic, syntactic);
+    }
+
+    /// Records `rewritten` as the rebuilt initializer of `CXXDefaultArgExpr` /
+    /// `CXXDefaultInitExpr` `e` (Class X rollback tracking).
+    ///
+    /// # Errors
+    /// If a rewritten initializer is already recorded for `e`.
+    pub fn set_default_arg_rewritten(
+        &mut self,
+        e: ExprId,
+        rewritten: ExprId,
+    ) -> Result<(), crate::slot::AlreadySet> {
+        self.note_cold_expr_inversion(e, rewritten);
+        self.exprs.set_default_arg_rewritten(e, rewritten)
+    }
+
+    /// Records the value `v` of immediate invocation `c` at use `u` (Class X
+    /// rollback tracking).
+    pub fn note_use_immediate(&mut self, u: ExprId, c: ExprId, v: ConstValueId) {
+        self.note_cold_expr_inversion(u, c);
+        self.exprs.note_use_immediate(u, c, v);
+    }
+
+    /// Records `ArrayTraitExtra` on `e` (Class X rollback tracking).
+    ///
+    /// # Errors
+    /// If already recorded for `e`.
+    pub fn set_array_trait(
+        &mut self,
+        e: ExprId,
+        extra: crate::expr::ArrayTraitExtra,
+    ) -> Result<(), crate::slot::AlreadySet> {
+        if let Some(dim) = extra.dim {
+            self.note_cold_expr_inversion(e, dim);
+        }
+        self.exprs.cold.array_trait.insert(e, extra)
+    }
+
+    /// Records designators on `DesignatedInitExpr` `e` (Class X rollback
+    /// tracking).
+    ///
+    /// # Errors
+    /// If already recorded for `e`.
+    pub fn set_designators(
+        &mut self,
+        e: ExprId,
+        designators: Box<[crate::expr::Designator]>,
+    ) -> Result<(), crate::slot::AlreadySet> {
+        for d in &designators {
+            match *d {
+                crate::expr::Designator::Field { .. } => {}
+                crate::expr::Designator::Index { index, .. } => {
+                    self.note_cold_expr_inversion(e, index);
+                }
+                crate::expr::Designator::Range { first, last, .. } => {
+                    self.note_cold_expr_inversion(e, first);
+                    self.note_cold_expr_inversion(e, last);
+                }
+            }
+        }
+        self.exprs.cold.designators.insert(e, designators)
+    }
+
+    /// Records `OffsetOfExpr` evaluation steps on `e` (Class X rollback
+    /// tracking).
+    ///
+    /// # Errors
+    /// If already recorded for `e`.
+    pub fn set_offsetof_layout(
+        &mut self,
+        e: ExprId,
+        steps: Box<[crate::expr::OffsetofStep]>,
+    ) -> Result<(), crate::slot::AlreadySet> {
+        for s in &steps {
+            if let crate::expr::OffsetofStep::Index { index, .. } = *s {
+                self.note_cold_expr_inversion(e, index);
+            }
+        }
+        self.exprs.cold.offsetof_layout.insert(e, steps)
+    }
+
+    /// Records a dependent `OffsetOfExpr` pattern on `e` (Class X rollback
+    /// tracking).
+    ///
+    /// # Errors
+    /// If already recorded for `e`.
+    pub fn set_offsetof_pattern(
+        &mut self,
+        e: ExprId,
+        operand: crate::QualType,
+        comps: Box<[crate::expr::OffsetofComponent]>,
+    ) -> Result<(), crate::slot::AlreadySet> {
+        for c in &comps {
+            if let crate::expr::OffsetofComponent::Index { index, .. } = *c {
+                self.note_cold_expr_inversion(e, index);
+            }
+        }
+        self.exprs.cold.offsetof_pattern.insert(e, (operand, comps))
+    }
+
+    /// Records the pattern origin of a substituted pack-indexing element `e`
+    /// (Class X rollback tracking).
+    ///
+    /// # Errors
+    /// If already recorded for `e`.
+    pub fn set_pack_index_origin(
+        &mut self,
+        e: ExprId,
+        origin: ExprId,
+    ) -> Result<(), crate::slot::AlreadySet> {
+        self.note_cold_expr_inversion(e, origin);
+        self.templates.pack_index_origin.insert(e, origin)
+    }
+
+    /// Records the substituted index of a pack-indexing element `e` (Class X
+    /// rollback tracking).
+    ///
+    /// # Errors
+    /// If already recorded for `e`.
+    pub fn set_pack_index_written(
+        &mut self,
+        e: ExprId,
+        written: ExprId,
+    ) -> Result<(), crate::slot::AlreadySet> {
+        self.note_cold_expr_inversion(e, written);
+        self.templates.pack_index_written.insert(e, written)
+    }
+
+    /// Asserts that no expression-keyed table on [`Ast`] retains a rolled-back
+    /// [`ExprId`] above `limit` (WP-5207). Exhaustive over every `Ast` field
+    /// so newly added `ExprId` tables cannot drift silently.
+    #[cfg(debug_assertions)]
+    pub fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            types,
+            decls: _,
+            exprs,
+            stmts: _,
+            attrs: _,
+            annots: _,
+            lists: _,
+            strings: _,
+            names: _,
+            lookup: _,
+            redecls: _,
+            templates,
+            consts: _,
+            reflections: _,
+            layouts: _,
+            virtuals: _,
+            vtables: _,
+            cmp_categories: _,
+            tu: _,
+            modules: _,
+            contract_semantic: _,
+            lang_c: _,
+            availability_target: _,
+            freestanding: _,
+            contract_sites: _,
+            written_refs,
+            decl_extents: _,
+            placement_lex_options: _,
+            placement_index: _,
+            clause_extents: _,
+            fn_names,
+            split_greaters: _,
+            builtin_literals: _,
+            static_init_facts: _,
+            odr_uses: _,
+            eval_rejected,
+            dependent_libraries: _,
+            instance_id: _,
+            eval_rejected_gen: _,
+            template_expr_attach_gen: _,
+            cold_expr_inversions: _,
+            restored_decls: _,
+            symbols: _,
+            inst: _,
+        } = self;
+        assert!(!written_refs.is_on(), "rollback must not run while written_refs is on");
+        exprs.assert_no_dangling_expr_ids(limit);
+        templates.assert_no_dangling_expr_ids(limit);
+        types.assert_no_dangling_expr_ids(limit);
+        fn_names.assert_no_dangling_expr_ids(limit);
+        if let Some(rej) = eval_rejected.as_deref() {
+            for &e in rej.exprs.keys() {
+                assert!(
+                    e.index() <= limit,
+                    "dangling ExprId {e:?} > {limit} in Ast::eval_rejected::exprs after rollback"
+                );
+            }
+        }
+    }
+
     /// The location of the last token of `e` (clang's `getEndLoc`): the
     /// stored closing token (`)`, `}`) when there is one, else the end of
     /// the last operand for a node that ends with one (a binary or prefix
@@ -701,6 +1021,8 @@ impl Ast {
             dependent_libraries: Vec::new(),
             instance_id: next_ast_id(),
             eval_rejected_gen: 0,
+            template_expr_attach_gen: 0,
+            cold_expr_inversions: 0,
             restored_decls: 0,
             symbols,
             inst: InstantiationMeter::default(),

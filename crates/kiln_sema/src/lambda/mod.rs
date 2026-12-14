@@ -338,6 +338,80 @@ pub(crate) struct LambdaScope {
     exception_lambdas: Vec<LambdaId>,
 }
 
+impl LambdaScope {
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            id: _,
+            closure: _,
+            call_op: _,
+            depth: _,
+            saved_ctx: _,
+            declarator_lexical_ctx: _,
+            saved_pending_odr,
+            saved_pending_tid_uses,
+            saved_potential_caps,
+            saved_cleanup: _,
+            saved_unevaluated: _,
+            saved_decltype_calls: _,
+            saved_immediate: _,
+            saved_imm: _,
+            saved_extend,
+            saved_ctor_entity: _,
+            saved_mangle_site: _,
+            body_open: _,
+            head_extent: _,
+            body_hold: _,
+            has_packs: _,
+            packs: _,
+            explicit_constexpr: _,
+            heads: _,
+            saved_invented: _,
+            scope_base: _,
+            call_template: _,
+            cap_tys: _,
+            init_caps: _,
+            init_cap_vars: _,
+            contract_caps: _,
+            cap_use: _,
+            cap_ranges: _,
+            shadowing: _,
+            saved_dependent_depth: _,
+            capture_failed: _,
+            vla_bounds,
+            first_expr: _,
+            post_params: _,
+            exception_spec_open: _,
+            exception_lambdas: _,
+        } = self;
+        for &e in saved_pending_odr {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in LambdaScope::saved_pending_odr");
+        }
+        for u in saved_pending_tid_uses {
+            assert!(
+                u.ule.index() <= limit && u.at.index() <= limit,
+                "dangling ExprId ({:?}, {:?}) in LambdaScope::saved_pending_tid_uses",
+                u.ule,
+                u.at
+            );
+        }
+        for &e in saved_potential_caps {
+            assert!(
+                e.index() <= limit,
+                "dangling ExprId {e:?} in LambdaScope::saved_potential_caps"
+            );
+        }
+        if let Some(ext) = saved_extend {
+            for &e in ext {
+                assert!(e.index() <= limit, "dangling ExprId {e:?} in LambdaScope::saved_extend");
+            }
+        }
+        for &e in vla_bounds {
+            assert!(e.index() <= limit, "dangling ExprId {e:?} in LambdaScope::vla_bounds");
+        }
+    }
+}
+
 impl Sema<'_, '_> {
     /// The *lambda-introducer* `intro`: creates the closure type, an
     /// unnamed class in the innermost enclosing context

@@ -1673,6 +1673,259 @@ pub struct ColdExprData {
     pub string_token_locs: ColdMap<ExprId, ListId>,
 }
 
+impl ColdExprData {
+    /// Snapshots the entry counts of all 24 write-once cold maps so
+    /// [`Self::remove_expr_range`] skips maps that received zero inserts
+    /// during a scratch window (WP-5207). Exhaustive over every field.
+    pub(crate) fn lens(&self) -> [usize; 24] {
+        let Self {
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        } = self;
+        [
+            end_loc.len(),
+            member_extra.len(),
+            member_overload.len(),
+            designators.len(),
+            syntactic_list.len(),
+            array_trait.len(),
+            trait_rhs_loc.len(),
+            source_loc.len(),
+            string_maker.len(),
+            default_imm.len(),
+            use_imm.len(),
+            union_field.len(),
+            cast_written.len(),
+            compound_literal_written.len(),
+            dtor_written_type.len(),
+            conv_written_type.len(),
+            offsetof_pattern.len(),
+            offsetof_layout.len(),
+            offsetof_designator.len(),
+            splice_args.len(),
+            default_arg_rewritten.len(),
+            fp_round.len(),
+            fp_env.len(),
+            string_token_locs.len(),
+        ]
+    }
+
+    /// Removes cold side-map entries keyed in `first..=last` for every cold
+    /// map whose length grew since `prev` (for scratch expression rollback;
+    /// WP-5207). Exhaustive over every field so newly added maps cannot be
+    /// missed.
+    pub(crate) fn remove_expr_range(&mut self, prev: &[usize; 24], first: u32, last: u32) {
+        let Self {
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        } = self;
+        macro_rules! rm {
+            ($($idx:literal => $m:ident),+ $(,)?) => {
+                $(if $m.len() != prev[$idx] {
+                    for raw in first..=last {
+                        let _ = $m.remove(ExprId::new(raw));
+                    }
+                })+
+            };
+        }
+        rm!(
+            0 => end_loc,
+            1 => member_extra,
+            2 => member_overload,
+            3 => designators,
+            4 => syntactic_list,
+            5 => array_trait,
+            6 => trait_rhs_loc,
+            7 => source_loc,
+            8 => string_maker,
+            9 => default_imm,
+            10 => use_imm,
+            11 => union_field,
+            12 => cast_written,
+            13 => compound_literal_written,
+            14 => dtor_written_type,
+            15 => conv_written_type,
+            16 => offsetof_pattern,
+            17 => offsetof_layout,
+            18 => offsetof_designator,
+            19 => splice_args,
+            20 => default_arg_rewritten,
+            21 => fp_round,
+            22 => fp_env,
+            23 => string_token_locs,
+        );
+    }
+
+    /// Asserts no cold expression map retains a rolled-back [`ExprId`] above
+    /// `limit` (WP-5207). Exhaustive over every field.
+    #[cfg(debug_assertions)]
+    #[allow(clippy::too_many_lines, reason = "exhaustive field destructuring audit")]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        } = self;
+        macro_rules! chk_keys {
+            ($($m:ident),+ $(,)?) => {
+                $(for (e, _) in $m.iter() {
+                    assert!(
+                        e.index() <= limit,
+                        "dangling ExprId {e:?} > {limit} in ColdExprData::{} after rollback",
+                        stringify!($m)
+                    );
+                })+
+            };
+        }
+        chk_keys!(
+            end_loc,
+            member_extra,
+            member_overload,
+            designators,
+            syntactic_list,
+            array_trait,
+            trait_rhs_loc,
+            source_loc,
+            string_maker,
+            default_imm,
+            use_imm,
+            union_field,
+            cast_written,
+            compound_literal_written,
+            dtor_written_type,
+            conv_written_type,
+            offsetof_pattern,
+            offsetof_layout,
+            offsetof_designator,
+            splice_args,
+            default_arg_rewritten,
+            fp_round,
+            fp_env,
+            string_token_locs,
+        );
+        for (_, &v) in syntactic_list.iter() {
+            assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in syntactic_list");
+        }
+        for (_, &v) in default_arg_rewritten.iter() {
+            assert!(v.index() <= limit, "dangling ExprId {v:?} > {limit} in default_arg_rewritten");
+        }
+        for (_, v) in array_trait.iter() {
+            assert!(
+                v.dim.is_none_or(|e| e.index() <= limit),
+                "dangling ExprId {:?} > {limit} in array_trait.dim",
+                v.dim
+            );
+        }
+        for (_, v) in use_imm.iter() {
+            for u in v {
+                assert!(
+                    u.invocation.index() <= limit,
+                    "dangling ExprId {:?} > {limit} in use_imm",
+                    u.invocation
+                );
+            }
+        }
+        for (_, ds) in designators.iter() {
+            for d in ds {
+                match *d {
+                    Designator::Field { .. } => {}
+                    Designator::Index { index, .. } => {
+                        assert!(index.index() <= limit, "dangling ExprId {index:?} in designators");
+                    }
+                    Designator::Range { first, last, .. } => {
+                        assert!(
+                            first.index() <= limit && last.index() <= limit,
+                            "dangling ExprId {first:?}..{last:?} in designators"
+                        );
+                    }
+                }
+            }
+        }
+        for (_, (_, cs)) in offsetof_pattern.iter() {
+            for c in cs {
+                if let OffsetofComponent::Index { index, .. } = *c {
+                    assert!(
+                        index.index() <= limit,
+                        "dangling ExprId {index:?} in offsetof_pattern"
+                    );
+                }
+            }
+        }
+        for (_, steps) in offsetof_layout.iter() {
+            for s in steps {
+                if let OffsetofStep::Index { index, .. } = *s {
+                    assert!(index.index() <= limit, "dangling ExprId {index:?} in offsetof_layout");
+                }
+            }
+        }
+    }
+}
+
 /// Iterator over the source-order string-literal token locations of a
 /// `StringLiteral` expression ([`ExprArena::string_token_locs`],
 /// [`crate::Ast::string_token_locs`]; clang's
@@ -2003,10 +2256,83 @@ fn push_side<T>(v: &mut Vec<T>, x: T) -> u32 {
 /// `CXXReflectExpr`'s `aux` tag for a dependent qualified-name operand.
 const REFLECT_DEPENDENT_NAME: u8 = crate::reflect::Reflectee::DEPENDENT_NAME_TAG;
 
+/// Snapshot of [`ExprArena`] extents for scratch expression rollback (WP-5207).
+#[derive(Debug)]
+pub struct ExprArenaMark {
+    pub(crate) nodes: usize,
+    cond_arms: usize,
+    declref_extras: usize,
+    compound_assigns: usize,
+    init_lists: usize,
+    news: usize,
+    pub(crate) lambdas: usize,
+    cold_lens: [usize; 24],
+}
+
 impl ExprArena {
     /// An arena holding only the dummies.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Snapshots the arena's current extents for [`Self::rollback_to`].
+    pub fn mark(&self) -> ExprArenaMark {
+        ExprArenaMark {
+            nodes: self.nodes.len(),
+            cond_arms: self.cond_arms.len(),
+            declref_extras: self.declref_extras.len(),
+            compound_assigns: self.compound_assigns.len(),
+            init_lists: self.init_lists.len(),
+            news: self.news.len(),
+            lambdas: self.lambdas.len(),
+            cold_lens: self.cold.lens(),
+        }
+    }
+
+    /// Truncates expressions and side records allocated since `mark` and drops
+    /// their cold-map entries. Returns `Some((first_raw, last_raw))` (inclusive
+    /// 1-based `ExprId` indices) when at least one expression was rolled back.
+    #[allow(clippy::needless_pass_by_value, reason = "consumes one-shot non-Copy rollback mark")]
+    pub(crate) fn rollback_to(&mut self, mark: ExprArenaMark) -> Option<(u32, u32)> {
+        let cur = self.nodes.len();
+        if cur <= mark.nodes {
+            return None;
+        }
+        debug_assert_eq!(self.lambdas.len(), mark.lambdas);
+        self.nodes.truncate(mark.nodes);
+        self.cond_arms.truncate(mark.cond_arms);
+        self.declref_extras.truncate(mark.declref_extras);
+        self.compound_assigns.truncate(mark.compound_assigns);
+        self.init_lists.truncate(mark.init_lists);
+        self.news.truncate(mark.news);
+        let first = mark.nodes as u32;
+        let last = (cur - 1) as u32;
+        self.cold.remove_expr_range(&mark.cold_lens, first, last);
+        Some((first, last))
+    }
+
+    /// Asserts no expression table or cold map holds a rolled-back [`ExprId`]
+    /// above `limit` (WP-5207).
+    #[cfg(debug_assertions)]
+    pub(crate) fn assert_no_dangling_expr_ids(&self, limit: u32) {
+        let Self {
+            nodes,
+            cond_arms: _,
+            declref_extras: _,
+            compound_assigns: _,
+            init_lists: _,
+            news: _,
+            lambdas: _,
+            cold,
+            round_scope: _,
+            fp_env_scope: _,
+        } = self;
+        assert!(
+            nodes.len() - 1 <= limit as usize,
+            "ExprArena len {} > limit {limit} after rollback",
+            nodes.len() - 1
+        );
+        cold.assert_no_dangling_expr_ids(limit);
     }
 
     /// The number of expressions.
@@ -2846,7 +3172,7 @@ impl ExprArena {
     ///
     /// # Panics
     /// If `e` is neither kind.
-    pub fn set_default_arg_rewritten(
+    pub(crate) fn set_default_arg_rewritten(
         &mut self,
         e: ExprId,
         rewritten: ExprId,
@@ -3165,7 +3491,7 @@ impl ExprArena {
     /// Records the value `v` of immediate invocation `c` at use `u`
     /// ([`ExprArena::use_immediates`]; the first one for `c` wins: the
     /// use is evaluated in one context).
-    pub fn note_use_immediate(&mut self, u: ExprId, c: ExprId, v: ConstValueId) {
+    pub(crate) fn note_use_immediate(&mut self, u: ExprId, c: ExprId, v: ConstValueId) {
         let x = UseImmediate { invocation: c, value: v };
         match self.cold.use_imm.get(u) {
             None => {
@@ -3316,7 +3642,7 @@ impl ExprArena {
     }
 
     /// Records `syntactic` as the written form of `semantic` (§5.6).
-    pub fn set_syntactic_list(&mut self, semantic: ExprId, syntactic: ExprId) {
+    pub(crate) fn set_syntactic_list(&mut self, semantic: ExprId, syntactic: ExprId) {
         let _ = self.cold.syntactic_list.insert(semantic, syntactic);
     }
 
