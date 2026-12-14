@@ -14,10 +14,11 @@ use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
-    AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT,
-    REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark,
-    RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
+    AdlReach, AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl,
+    PatternNode, QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER,
+    REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault,
+    RefLookup, RefMark, RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId,
+    WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -887,9 +888,17 @@ impl Sema<'_, '_> {
         if r.flags & REF_DEPENDENT == 0 {
             return;
         }
+        let n = *self.ast.exprs.get(x);
+        if n.kind() == ExprKind::UnresolvedLookupExpr
+            && r.role == RefRole::Expr
+            && r.held_by_mangled_type().is_none()
+        {
+            // An unresolved function name can be taken by address. Call
+            // formation replaces this baseline if ADL can use arguments.
+            self.ast.written_refs.note_adl_reach(id, AdlReach::None);
+        }
         // The definition lookup's kind: the entry's syntax.
         let how = WrittenRef { entity: Some(self.ast.tu), ..r }.default_how();
-        let n = *self.ast.exprs.get(x);
         let (decls, found, naming, mut flags) =
             match n.kind() {
                 ExprKind::UnresolvedLookupExpr => {
@@ -3742,7 +3751,7 @@ impl Sema<'_, '_> {
     /// time, whether a type that can be mangled holds it (spec/ast.md
     /// §18.12.8, WP-5114): held unless the parser is in a region no
     /// mangled type holds and outside every construct one may hold.
-    fn note_written_dependent_call(&mut self, callee: ExprId) {
+    fn note_written_dependent_call(&mut self, callee: ExprId, args: &[ExprId], call: ExprId) {
         if !self.inst.stack.is_empty() {
             return;
         }
@@ -3750,17 +3759,80 @@ impl Sema<'_, '_> {
         let Some(w) = self.ast.written_refs.pattern_entry(PatternNode::Expr(c)) else {
             return;
         };
+        let r = self.ast.written_refs.get(w);
+        if r.flags & REF_DEPENDENT == 0 || r.entity.is_some() {
+            return;
+        }
         let held = self.held_region || self.mangled_types != 0 || !self.unmangled_region;
-        self.ast.written_refs.note_dependent_call(w, held);
+        let reach = self.ast.written_refs.subst_keys_on().then(|| {
+            if r.qualifier.link() != QualLink::None || r.flags & REF_MEMBER != 0 {
+                AdlReach::None
+            } else {
+                self.written_call_adl_reach(callee, args, call)
+            }
+        });
+        self.ast.written_refs.note_dependent_call(w, held, reach);
+    }
+
+    /// ADL requires an unparenthesized unqualified-id ([basic.lookup.argdep]).
+    /// Test the written callee's shape and use the finished callee's ordinary
+    /// lookup gate when call formation turned a direct reference into a set.
+    fn written_call_adl_reach(&self, callee: ExprId, args: &[ExprId], call: ExprId) -> AdlReach {
+        let exprs = &self.ast.exprs;
+        if args.is_empty()
+            || !matches!(
+                exprs.get(callee).kind(),
+                ExprKind::UnresolvedLookupExpr | ExprKind::DeclRefExpr
+            )
+            || exprs.get(call).kind() != ExprKind::CallExpr
+        {
+            return AdlReach::None;
+        }
+        let n = exprs.get(exprs.callee(call));
+        if n.kind() != ExprKind::UnresolvedLookupExpr || n.aux() == 0 {
+            return AdlReach::None;
+        }
+        // Count only written arguments. Use the dependent call's rebuilt
+        // braced lists, which retain nested initializer clauses.
+        let rebuilt = self.ast.lists.iter::<ExprId>(exprs.call_args(call));
+        if args.iter().zip(rebuilt).any(|(&written, arg)| {
+            let e = if exprs.get(written).kind() == ExprKind::InitListExpr { arg } else { written };
+            self.written_adl_arg_dependent(e)
+        }) {
+            AdlReach::Dependent
+        } else {
+            AdlReach::Fixed
+        }
+    }
+
+    fn written_adl_arg_dependent(&self, e: ExprId) -> bool {
+        let exprs = &self.ast.exprs;
+        let n = exprs.get(e);
+        // A pack expansion can also change the argument count while its
+        // pattern has a fixed type.
+        self.expr_is_type_dependent(e)
+            || self.ast.types.is_dependent(n.ty())
+            || n.kind() == ExprKind::PackExpansionExpr
+            || n.kind() == ExprKind::InitListExpr
+                && self
+                    .ast
+                    .lists
+                    .iter::<ExprId>(exprs.init_list_inits(e))
+                    .any(|item| self.written_adl_arg_dependent(item))
     }
 
     /// Computes and interns the route set for a direct (non-overloaded)
     /// unqualified call (`act_on_call`, WP-3885, WP-4789) when recording is on.
-    pub(crate) fn note_written_direct_call(&mut self, callee: ExprId) {
+    pub(crate) fn note_written_direct_call(
+        &mut self,
+        callee: ExprId,
+        args: &[ExprId],
+        call: ExprId,
+    ) {
         if !self.records_written_refs() {
             return;
         }
-        self.note_written_dependent_call(callee);
+        self.note_written_dependent_call(callee, args, call);
         if !self.inst.stack.is_empty() {
             let c = self.written_target_peeled(callee);
             let n = *self.ast.exprs.get(c);
