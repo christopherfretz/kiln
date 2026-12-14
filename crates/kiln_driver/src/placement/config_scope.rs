@@ -11,12 +11,15 @@ use kiln_ast::{Ast, DeclId};
 use kiln_lex::{
     Interner, LexMode, LexOptions, LexSeverity, Lexer, Punct, TokFlags, TokKind, Token,
 };
-use kiln_pp::{CondIx, CondKind, CondOutcome, IncKind, IncOutcome, PpRecord};
+use kiln_pp::{
+    CondIx, CondKind, CondOutcome, IncKind, IncOutcome, PpRecord, ResolvedSkippedHeader,
+    SkippedIncludeLookup, SkippedLookupResult, SkippedTargetKey,
+};
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
-use super::{PlacementReason, condition_stack};
+use super::{PlacementAssumptions, PlacementReason, condition_stack};
 
 /// A witnessing conditional `(chain_opener, offending_arm)`.
 type CondWitness = (CondIx, CondIx);
@@ -288,6 +291,14 @@ struct NameEntry {
     /// All read user `#define` sites of this name while every definition stays
     /// pure `}+` closing braces (or empty).
     pure_closer_defs: Vec<SplitMacroDefSite>,
+    /// Single physical `(FileId, byte_offset)` where this user macro was
+    /// `#define`d, if every read `#define` of it occurred at the exact same
+    /// site (strict A4 include-guard check).
+    single_def_site: Option<(FileId, u32)>,
+    /// True if this macro was `#define`d at more than one physical site (or
+    /// via `-D`, skipped `#include`, etc.), violating strict A4 ("defined only
+    /// by its own `#define`").
+    multiple_def_sites: bool,
 }
 
 impl NameEntry {
@@ -384,10 +395,14 @@ impl NameTable {
     }
 
     fn mark_tested(&mut self, sym: Symbol, witness: CondWitness) {
+        self.mark_tested_opt(sym, Some(witness));
+    }
+
+    fn mark_tested_opt(&mut self, sym: Symbol, witness: Option<CondWitness>) {
         let e = self.entries.entry(sym).or_default();
         e.tested = true;
         if e.tested_witness.is_none() {
-            e.tested_witness = Some(witness);
+            e.tested_witness = witness;
         }
     }
 
@@ -411,6 +426,7 @@ impl NameTable {
         unstable_def: bool,
         witness: Option<CondWitness>,
         def_site: Option<DefineSiteInfo>,
+        def_phys: Option<(FileId, u32)>,
     ) {
         if parsed.spelled_defined {
             self.note_defined_in_body(witness);
@@ -424,6 +440,14 @@ impl NameTable {
         let pure_opener_braces = is_pure_ns_opener_or_empty(interner, &canon);
         let pure_rbrace_braces = is_pure_rbraces_or_empty(&canon);
         let e = self.entries.entry(name).or_default();
+        match (def_phys, e.single_def_site) {
+            (Some(site), None) if !e.multiple_def_sites => e.single_def_site = Some(site),
+            (Some(site), Some(prev)) if prev == site => {}
+            _ => {
+                e.multiple_def_sites = true;
+                e.single_def_site = None;
+            }
+        }
         if e.user_def {
             if e.first_canon.as_ref().is_some_and(|first| *first != canon) {
                 e.unstable_evidence = true;
@@ -1088,6 +1112,12 @@ struct InstanceScan {
     dead_ifndef_guard: Option<Symbol>,
     /// `#define` / `#undef` directives in source order (Rule E provably-dead check).
     macro_ops: Vec<MacroOp>,
+    /// Certification assumptions recorded at directive/include sites in source
+    /// order (WP-5271).
+    assumptions: Vec<(Loc, PlacementAssumptions)>,
+    /// Union of all certification assumptions relied upon anywhere in this
+    /// instance and its entered children (WP-5271).
+    all_assumptions: PlacementAssumptions,
 }
 
 impl InstanceScan {
@@ -1125,6 +1155,18 @@ impl InstanceScan {
         self.hazards.first().copied()
     }
 
+    fn assumptions_in(&self, lo: Loc, at: Loc) -> PlacementAssumptions {
+        let start = self.assumptions.partition_point(|&(loc, _)| loc < lo);
+        let mut out = PlacementAssumptions::NONE;
+        for &(loc, a) in &self.assumptions[start..] {
+            if loc >= at {
+                break;
+            }
+            out.insert(a);
+        }
+        out
+    }
+
     fn is_inside_closed_chain_in(&self, loc: Loc, g_lo: Loc, g_hi: Loc) -> bool {
         self.closed_chains.iter().any(|c| {
             g_lo <= c.opener_hash
@@ -1144,6 +1186,15 @@ struct ScanTarget {
     enclosing_guard: Option<CondIx>,
 }
 
+/// Skipped `#include` queued during Pass 1 for discovery once all live user
+/// instances have recorded their candidate include guards.
+struct PendingSkippedInc {
+    includer_file: FileId,
+    hash: Loc,
+    parsed_hdr: Option<(String, bool)>,
+    ng: Option<CondWitness>,
+}
+
 /// Pass-1 deferred guard and `#if`-expression records resolved once the whole
 /// unit's definitions have been collected.
 #[derive(Default)]
@@ -1156,12 +1207,18 @@ struct Pass1Deferred {
     /// Bare identifiers in non-guard `#if`/`#elif` expressions (joined to E if
     /// the identifier has no read definition anywhere in the unit).
     bare_if_idents: Vec<(Symbol, CondWitness)>,
+    /// Bare identifiers in `#if`/`#elif` expressions inside skipped `#include`
+    /// closures (joined to E if the identifier has no read definition).
+    skipped_bare_if_idents: Vec<(Symbol, Option<CondWitness>)>,
     /// Bare identifiers in a candidate guard's `#if` expression (joined to E
     /// only if the guard fails confirmation and the identifier has no def).
     guard_if_idents: Vec<(CondIx, Symbol, CondWitness)>,
     /// Skipped non-`#embed` `#include`/`#include_next`/`#import` sites
     /// `(parent_base, hash)` in user instances (for Rule E).
     skipped_inc_sites: Vec<(Loc, Loc)>,
+    /// Skipped `#include` sites queued during Pass 1 for discovery once all
+    /// live user instances have recorded their candidate include guards.
+    skipped_inc_to_discover: Vec<PendingSkippedInc>,
 }
 
 /// Classification of an inclusion site for Rule E (single entry).
@@ -1220,6 +1277,14 @@ pub(crate) struct ConfigScopeIndex {
     known_entered_bases: FxHashSet<Loc>,
     /// Whether every entered instance of `FileId` ends at a declaration boundary.
     file_ends_at_boundary: FxHashMap<FileId, bool>,
+    /// Union of skipped-include assumptions across entered instances of `FileId`.
+    file_assumptions: FxHashMap<FileId, PlacementAssumptions>,
+    /// Non-prefix live entered user instances of `FileId` that establish a
+    /// strict A4 guard shield or unconditional `#pragma once`: `(base, sigma)`.
+    file_live_shielded_instances: FxHashMap<FileId, Vec<(Loc, Loc)>>,
+    /// Skipped `#include` sites certified non-`Open` for Rule E, with their
+    /// certification assumptions `(parent_base, hash, assumptions)`.
+    rule_e_skipped_assumptions: Vec<(Loc, Loc, PlacementAssumptions)>,
     /// True if an unanalyzable `push_macro`/`pop_macro` marked all names unstable.
     all_unstable: bool,
     /// Macro names targeted by `push_macro`/`pop_macro`.
@@ -1233,6 +1298,1203 @@ pub(crate) struct ConfigScopeIndex {
     /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop
     /// taint, mapped to all their read `#define` sites.
     pure_split_closers: FxHashMap<String, Vec<SplitMacroDefSite>>,
+}
+
+/// Bounds for transitive skipped-`#include` lex verification (WP-5271).
+/// Exceeding any bound fails closed (treats the skipped `#include` as non-inert).
+const MAX_SKIPPED_DEPTH: usize = 64;
+const MAX_SKIPPED_FILES: usize = 512;
+const MAX_SKIPPED_BYTES: usize = 4 * 1024 * 1024;
+const MAX_SKIPPED_TOKENS: usize = 1_000_000;
+
+/// Pass-1 resolution of a skipped `#include` site in a user instance.
+enum SkippedIncSiteResolution {
+    Opaque,
+    NotFound,
+    PlatformSystem { sm_file: Option<FileId> },
+    UserHeader { root: SkippedTargetKey },
+}
+
+/// One `#include` edge encountered while lexing a skipped non-platform header.
+#[derive(Clone)]
+enum SkippedChildEdge {
+    Opaque,
+    NotFound,
+    PlatformSystem { sm_file: Option<FileId> },
+    UserHeader(SkippedTargetKey),
+}
+
+/// Pass-1 raw lex output for one unique skipped non-platform header (memoized
+/// per canonical [`SkippedTargetKey`]).
+struct SkippedFileRaw {
+    sm_file: Option<FileId>,
+    budget_exceeded: bool,
+    has_lex_error: bool,
+    events: Vec<ScanEvent>,
+    cond_kinds: Vec<CondKind>,
+    child_edges: Vec<SkippedChildEdge>,
+    macro_ops: Vec<(Symbol, bool)>,
+}
+
+/// Compact boundary-effect instruction stream for one skipped header, used to
+/// compute exact cycle-safe [`BoundaryEffect`] fixpoints over the skipped
+/// include graph.
+#[derive(Clone)]
+enum BoundaryOp {
+    Set(BoundaryEffect),
+    Child(SkippedTargetKey),
+    PushCond,
+    NextArm { is_else: bool },
+    PopCond,
+}
+
+/// Local (single-file) Phase-2 evaluation of one skipped non-platform header.
+struct SkippedFileLocal {
+    local_inert: bool,
+    live_children: Vec<SkippedTargetKey>,
+    direct_sm_files: Vec<FileId>,
+    direct_assumptions: PlacementAssumptions,
+    boundary_ops: Vec<BoundaryOp>,
+}
+
+/// Finalized transitive Phase-2 summary for one skipped non-platform header.
+#[derive(Clone)]
+struct SkippedFileSummary {
+    inert: bool,
+    impossible_unresolvable: bool,
+    boundary: BoundaryEffect,
+    sm_files: Vec<FileId>,
+    macro_ops: Vec<(Symbol, bool)>,
+    assumptions: PlacementAssumptions,
+}
+
+/// Finalized Phase-2 evaluation of one skipped `#include` site in a user instance.
+enum SkippedSiteEval {
+    Unresolvable,
+    PlatformSystem {
+        sm_file: Option<FileId>,
+    },
+    InertUser {
+        impossible_unresolvable: bool,
+        boundary: BoundaryEffect,
+        sm_files: Vec<FileId>,
+        macro_ops: Vec<(Symbol, bool)>,
+        assumptions: PlacementAssumptions,
+    },
+    NonInert,
+}
+
+/// Memoized, cycle-safe, bounded skipped-`#include` cache shared across Pass 1
+/// and Pass 2 of [`ConfigScopeIndex::build`] (WP-5271).
+struct SkippedHeaderCache {
+    scratch_sm: SourceManager,
+    files: FxHashMap<SkippedTargetKey, SkippedFileRaw>,
+    visiting: FxHashSet<SkippedTargetKey>,
+    sites: FxHashMap<Loc, SkippedIncSiteResolution>,
+    files_lexed: usize,
+    bytes_lexed: usize,
+    tokens_lexed: usize,
+}
+
+impl SkippedHeaderCache {
+    fn new() -> Self {
+        Self {
+            scratch_sm: SourceManager::new(),
+            files: FxHashMap::default(),
+            visiting: FxHashSet::default(),
+            sites: FxHashMap::default(),
+            files_lexed: 0,
+            bytes_lexed: 0,
+            tokens_lexed: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn discover_site(
+        &mut self,
+        sm: &SourceManager,
+        lookup: Option<&dyn SkippedIncludeLookup>,
+        interner: &Interner,
+        opts: LexOptions,
+        includer_file: FileId,
+        site_hash: Loc,
+        header: Option<&(String, bool)>,
+        witness: Option<CondWitness>,
+        file_guard_sites: &FxHashMap<FileId, (u32, u32)>,
+        table: &mut NameTable,
+        deferred: &mut Pass1Deferred,
+    ) {
+        let (Some(lookup), Some((name, angled))) = (lookup, header) else {
+            self.sites.insert(site_hash, SkippedIncSiteResolution::Opaque);
+            return;
+        };
+        let includer_name = sm.include_search_name(includer_file);
+        let res = match lookup.resolve_skipped(sm, name, *angled, Some(includer_name)) {
+            SkippedLookupResult::NotFound => SkippedIncSiteResolution::NotFound,
+            SkippedLookupResult::PlatformSystem { sm_file } => {
+                SkippedIncSiteResolution::PlatformSystem { sm_file }
+            }
+            SkippedLookupResult::Opaque => SkippedIncSiteResolution::Opaque,
+            SkippedLookupResult::Found(hdr) => {
+                let root = hdr.key.clone();
+                if self.lex_transitive(
+                    sm,
+                    lookup,
+                    interner,
+                    opts,
+                    hdr,
+                    witness,
+                    file_guard_sites,
+                    table,
+                    deferred,
+                    0,
+                ) {
+                    SkippedIncSiteResolution::UserHeader { root }
+                } else {
+                    SkippedIncSiteResolution::Opaque
+                }
+            }
+        };
+        self.sites.insert(site_hash, res);
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    fn lex_transitive(
+        &mut self,
+        sm: &SourceManager,
+        lookup: &dyn SkippedIncludeLookup,
+        interner: &Interner,
+        opts: LexOptions,
+        hdr: ResolvedSkippedHeader,
+        witness: Option<CondWitness>,
+        file_guard_sites: &FxHashMap<FileId, (u32, u32)>,
+        table: &mut NameTable,
+        deferred: &mut Pass1Deferred,
+        depth: usize,
+    ) -> bool {
+        if self.files.contains_key(&hdr.key) || self.visiting.contains(&hdr.key) {
+            return true;
+        }
+        if depth >= MAX_SKIPPED_DEPTH
+            || self.files_lexed >= MAX_SKIPPED_FILES
+            || self.bytes_lexed.saturating_add(hdr.text.len()) > MAX_SKIPPED_BYTES
+            || self.tokens_lexed >= MAX_SKIPPED_TOKENS
+        {
+            return false;
+        }
+        let Ok(sfid) = self.scratch_sm.add_virtual(&hdr.search_name, hdr.text.to_string()) else {
+            return false;
+        };
+        let Some(len) = self.scratch_sm.file_len(sfid) else {
+            return false;
+        };
+        let sbase = self.scratch_sm.loc(sfid, 0);
+        let own_guard = hdr.sm_file.and_then(|fid| file_guard_sites.get(&fid).copied());
+        self.files_lexed += 1;
+        self.bytes_lexed += hdr.text.len();
+        self.visiting.insert(hdr.key.clone());
+
+        let mut events = Vec::new();
+        let mut cond_kinds = Vec::new();
+        let mut child_edges = Vec::new();
+        let mut macro_ops = Vec::new();
+        let mut budget_exceeded = false;
+        let mut has_lex_error = false;
+        let mut pending_children: Vec<(usize, String, bool)> = Vec::new();
+
+        {
+            let mut lexer =
+                Lexer::new_in_range(&self.scratch_sm, interner, sfid, 0..len, sbase, opts);
+            lexer.set_start_of_line(true);
+            lexer.set_keep_comments(false);
+            lexer.set_record_comments(false);
+
+            loop {
+                let tok = lexer.next();
+                let before_errs = events.len();
+                drain_lex_errors(&mut lexer, &mut events);
+                if events.len() != before_errs {
+                    has_lex_error = true;
+                }
+                if tok.kind == TokKind::Eof {
+                    break;
+                }
+                self.tokens_lexed += 1;
+                if self.tokens_lexed > MAX_SKIPPED_TOKENS {
+                    budget_exceeded = true;
+                    break;
+                }
+                if tok.kind == TokKind::Punct(Punct::Hash)
+                    && tok.flags.contains(TokFlags::START_OF_LINE)
+                {
+                    let hash = tok.span.lo;
+                    let hash_off = self.scratch_sm.offset_of(hash).map(|(_, o)| o);
+                    lexer.set_in_directive(true);
+                    let dir_tok = lexer.next();
+                    match dir_tok.kind {
+                        TokKind::Eod | TokKind::Eof => {
+                            events.push(ScanEvent::InertDir { hash });
+                        }
+                        TokKind::PpNumber => {
+                            consume_to_eod(&mut lexer, dir_tok.kind);
+                            events.push(ScanEvent::InertDir { hash });
+                        }
+                        TokKind::Identifier(id) => {
+                            let kw = interner.as_str(id);
+                            if let Some(ck) = parse_cond_kind(kw) {
+                                let (tested, bare_if, _) =
+                                    scan_cond_tested_names(&mut lexer, interner, ck);
+                                let is_own_guard_opener =
+                                    own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
+                                if !is_own_guard_opener {
+                                    for sym in tested {
+                                        table.mark_tested_opt(sym, witness);
+                                    }
+                                    for sym in bare_if {
+                                        deferred.skipped_bare_if_idents.push((sym, witness));
+                                    }
+                                }
+                                cond_kinds.push(ck);
+                                events
+                                    .push(ScanEvent::Cond { hash, cond_ix: CondIx::from_index(0) });
+                            } else {
+                                match kw {
+                                    "define" => {
+                                        let def_phys = hdr.sm_file.zip(hash_off);
+                                        let is_own_guard_def = own_guard
+                                            .is_some_and(|(_, doff)| hash_off == Some(doff));
+                                        let defined_name = parse_user_define_into_table(
+                                            &self.scratch_sm,
+                                            interner,
+                                            &mut lexer,
+                                            opts,
+                                            table,
+                                            false,
+                                            false,
+                                            !is_own_guard_def,
+                                            witness,
+                                            None,
+                                            def_phys,
+                                        );
+                                        if let Some(sym) = defined_name {
+                                            macro_ops.push((sym, true));
+                                            events.push(ScanEvent::InertDir { hash });
+                                        } else {
+                                            events.push(ScanEvent::NonInertDir { hash });
+                                        }
+                                    }
+                                    "undef" => {
+                                        let target = lexer.next();
+                                        if let TokKind::Identifier(sym) = target.kind {
+                                            table.mark_user_undef(sym, witness);
+                                            macro_ops.push((sym, false));
+                                        }
+                                        consume_to_eod(&mut lexer, target.kind);
+                                        events.push(ScanEvent::InertDir { hash });
+                                    }
+                                    "include" | "include_next" | "import" | "embed" => {
+                                        let ik = match kw {
+                                            "include" => IncDirKind::Include,
+                                            "include_next" => IncDirKind::IncludeNext,
+                                            "import" => IncDirKind::Import,
+                                            _ => IncDirKind::Embed,
+                                        };
+                                        let (is_header_name, operand_idents, parsed_hdr) =
+                                            scan_include_operand(
+                                                &self.scratch_sm,
+                                                &mut lexer,
+                                                opts,
+                                            );
+                                        if ik == IncDirKind::Embed {
+                                            events.push(ScanEvent::NonInertDir { hash });
+                                        } else {
+                                            let edge_idx = child_edges.len();
+                                            child_edges.push(SkippedChildEdge::Opaque);
+                                            if ik == IncDirKind::Include
+                                                && let Some((cname, cangled)) = parsed_hdr
+                                            {
+                                                pending_children.push((edge_idx, cname, cangled));
+                                            }
+                                            events.push(ScanEvent::Include {
+                                                hash,
+                                                kind: ik,
+                                                is_header_name,
+                                                operand_idents,
+                                            });
+                                        }
+                                    }
+                                    "pragma" => {
+                                        let (inert, _) = scan_pragma_directive(
+                                            &self.scratch_sm,
+                                            interner,
+                                            &mut lexer,
+                                            opts,
+                                            table,
+                                            witness,
+                                        );
+                                        if inert {
+                                            events.push(ScanEvent::InertDir { hash });
+                                        } else {
+                                            events.push(ScanEvent::NonInertDir { hash });
+                                        }
+                                    }
+                                    "error" | "warning" => {
+                                        consume_to_eod(&mut lexer, dir_tok.kind);
+                                        let _ = lexer.take_diagnostics();
+                                        events.push(ScanEvent::InertDir { hash });
+                                    }
+                                    "line" => {
+                                        consume_to_eod(&mut lexer, dir_tok.kind);
+                                        events.push(ScanEvent::InertDir { hash });
+                                    }
+                                    _ => {
+                                        consume_to_eod(&mut lexer, dir_tok.kind);
+                                        events.push(ScanEvent::NonInertDir { hash });
+                                    }
+                                }
+                            }
+                        }
+                        _ => {
+                            consume_to_eod(&mut lexer, dir_tok.kind);
+                            events.push(ScanEvent::NonInertDir { hash });
+                        }
+                    }
+                    lexer.set_in_directive(false);
+                    let before_errs = events.len();
+                    drain_lex_errors(&mut lexer, &mut events);
+                    if events.len() != before_errs {
+                        has_lex_error = true;
+                    }
+                    continue;
+                }
+
+                match tok.kind {
+                    TokKind::Identifier(sym) => {
+                        table.used_in_body_or_running.insert(sym);
+                        if matches!(interner.as_str(sym), "push_macro" | "pop_macro") {
+                            table.mark_all_unstable(witness);
+                        }
+                        events.push(ScanEvent::Ident { span: tok.span, sym });
+                    }
+                    TokKind::Punct(punct) => {
+                        events.push(ScanEvent::Punct { punct, hi: tok.span.hi });
+                    }
+                    TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
+                        inspect_string_for_pragma_macro(
+                            &self.scratch_sm,
+                            interner,
+                            tok,
+                            opts,
+                            table,
+                            witness,
+                            None,
+                        );
+                        let pragma_inert =
+                            decode_simple_string_literal(&self.scratch_sm, tok, opts)
+                                .is_some_and(|d| is_inert_u_pragma_decoded(&d));
+                        events.push(ScanEvent::StringTok { pragma_inert });
+                    }
+                    TokKind::PpNumber => {
+                        events.push(ScanEvent::PpNumber(tok.span));
+                    }
+                    TokKind::CharLit(_) => {
+                        events.push(ScanEvent::CharLit);
+                    }
+                    TokKind::Unknown => {
+                        has_lex_error = true;
+                        events.push(ScanEvent::LexError { at: tok.span.lo });
+                    }
+                    _ => {
+                        events.push(ScanEvent::OtherTok);
+                    }
+                }
+            }
+        }
+
+        if !budget_exceeded {
+            for (edge_idx, cname, cangled) in pending_children {
+                let edge = match lookup.resolve_skipped(sm, &cname, cangled, Some(&hdr.search_name))
+                {
+                    SkippedLookupResult::NotFound => SkippedChildEdge::NotFound,
+                    SkippedLookupResult::PlatformSystem { sm_file } => {
+                        SkippedChildEdge::PlatformSystem { sm_file }
+                    }
+                    SkippedLookupResult::Opaque => SkippedChildEdge::Opaque,
+                    SkippedLookupResult::Found(chdr) => {
+                        let ckey = chdr.key.clone();
+                        if self.lex_transitive(
+                            sm,
+                            lookup,
+                            interner,
+                            opts,
+                            chdr,
+                            witness,
+                            file_guard_sites,
+                            table,
+                            deferred,
+                            depth + 1,
+                        ) {
+                            SkippedChildEdge::UserHeader(ckey)
+                        } else {
+                            SkippedChildEdge::Opaque
+                        }
+                    }
+                };
+                child_edges[edge_idx] = edge;
+            }
+        }
+
+        self.visiting.remove(&hdr.key);
+        self.files.insert(
+            hdr.key,
+            SkippedFileRaw {
+                sm_file: hdr.sm_file,
+                budget_exceeded,
+                has_lex_error,
+                events,
+                cond_kinds,
+                child_edges,
+                macro_ops,
+            },
+        );
+        !budget_exceeded
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn evaluate_all(
+        &self,
+        interner: &Interner,
+        opts: LexOptions,
+        table: &NameTable,
+        pragma_op_sym: Symbol,
+        va_opt_sym: Symbol,
+        defined_sym: Symbol,
+    ) -> FxHashMap<Loc, SkippedSiteEval> {
+        if self.sites.is_empty() {
+            return FxHashMap::default();
+        }
+
+        // Step 2a: compute `impossible_map` via monotone fixpoint over
+        // top-level (cond_depth == 0) `NotFound` / `UserHeader` edges.
+        let mut top_level_children: FxHashMap<&SkippedTargetKey, Vec<&SkippedTargetKey>> =
+            FxHashMap::default();
+        let mut impossible_map: FxHashMap<&SkippedTargetKey, bool> = FxHashMap::default();
+        let mut cond_balanced: FxHashMap<&SkippedTargetKey, bool> = FxHashMap::default();
+
+        for (key, raw) in &self.files {
+            let mut depth = 0usize;
+            let mut balanced = !raw.budget_exceeded && !raw.has_lex_error;
+            let mut direct_not_found = false;
+            let mut top_children = Vec::new();
+            let mut c_idx = 0usize;
+            let mut e_idx = 0usize;
+            for ev in &raw.events {
+                match ev {
+                    ScanEvent::Cond { .. } => {
+                        let ck = raw.cond_kinds[c_idx];
+                        c_idx += 1;
+                        match ck {
+                            CondKind::If | CondKind::Ifdef | CondKind::Ifndef => depth += 1,
+                            CondKind::Elif
+                            | CondKind::Elifdef
+                            | CondKind::Elifndef
+                            | CondKind::Else => {
+                                if depth == 0 {
+                                    balanced = false;
+                                }
+                            }
+                            CondKind::Endif => {
+                                if depth == 0 {
+                                    balanced = false;
+                                } else {
+                                    depth -= 1;
+                                }
+                            }
+                        }
+                    }
+                    ScanEvent::Include { .. } => {
+                        let edge = &raw.child_edges[e_idx];
+                        e_idx += 1;
+                        if depth == 0 {
+                            match edge {
+                                SkippedChildEdge::NotFound => direct_not_found = true,
+                                SkippedChildEdge::UserHeader(ck) => top_children.push(ck),
+                                SkippedChildEdge::Opaque
+                                | SkippedChildEdge::PlatformSystem { .. } => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            if depth != 0 {
+                balanced = false;
+            }
+            cond_balanced.insert(key, balanced);
+            impossible_map.insert(key, balanced && direct_not_found);
+            top_level_children.insert(key, top_children);
+        }
+
+        loop {
+            let mut changed = false;
+            for (key, children) in &top_level_children {
+                if !cond_balanced.get(key).copied().unwrap_or(false)
+                    || impossible_map.get(key).copied().unwrap_or(false)
+                {
+                    continue;
+                }
+                if children.iter().any(|ck| impossible_map.get(ck).copied().unwrap_or(false)) {
+                    impossible_map.insert(key, true);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // Step 2b: evaluate each unique skipped file locally (ONCE per file)
+        // against the finalized `NameTable`.
+        let mut local_eval: FxHashMap<&SkippedTargetKey, SkippedFileLocal> = FxHashMap::default();
+        for (key, raw) in &self.files {
+            local_eval.insert(
+                key,
+                eval_skipped_file_local(
+                    &self.scratch_sm,
+                    interner,
+                    opts,
+                    table,
+                    pragma_op_sym,
+                    va_opt_sym,
+                    defined_sym,
+                    raw,
+                    &impossible_map,
+                ),
+            );
+        }
+
+        // Step 2c: exact monotone fixpoint for `BoundaryEffect` over the
+        // skipped include graph (starts at conservative `NonBoundary`).
+        let mut boundary_map: FxHashMap<&SkippedTargetKey, BoundaryEffect> = self
+            .files
+            .keys()
+            .map(|k| {
+                let init = if impossible_map.get(k).copied().unwrap_or(false) {
+                    BoundaryEffect::Transparent
+                } else {
+                    BoundaryEffect::NonBoundary
+                };
+                (k, init)
+            })
+            .collect();
+        loop {
+            let mut changed = false;
+            for (key, local) in &local_eval {
+                if impossible_map.get(key).copied().unwrap_or(false) || !local.local_inert {
+                    continue;
+                }
+                let next = eval_boundary_ops(&local.boundary_ops, &boundary_map);
+                let prev = boundary_map[key];
+                if next != prev && boundary_rank(next) > boundary_rank(prev) {
+                    boundary_map.insert(key, next);
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // Step 2d: memoize transitive `SkippedFileSummary` per root key.
+        let mut summaries: FxHashMap<&SkippedTargetKey, SkippedFileSummary> = FxHashMap::default();
+        let mut results: FxHashMap<Loc, SkippedSiteEval> = FxHashMap::default();
+        for (&hash, res) in &self.sites {
+            let eval = match res {
+                SkippedIncSiteResolution::Opaque => SkippedSiteEval::NonInert,
+                SkippedIncSiteResolution::NotFound => SkippedSiteEval::Unresolvable,
+                SkippedIncSiteResolution::PlatformSystem { sm_file } => {
+                    SkippedSiteEval::PlatformSystem { sm_file: *sm_file }
+                }
+                SkippedIncSiteResolution::UserHeader { root } => {
+                    let summary = summaries
+                        .entry(root)
+                        .or_insert_with(|| {
+                            build_skipped_file_summary(
+                                root,
+                                &self.files,
+                                &local_eval,
+                                &impossible_map,
+                                &boundary_map,
+                            )
+                        })
+                        .clone();
+                    if summary.inert {
+                        SkippedSiteEval::InertUser {
+                            impossible_unresolvable: summary.impossible_unresolvable,
+                            boundary: summary.boundary,
+                            sm_files: summary.sm_files,
+                            macro_ops: summary.macro_ops,
+                            assumptions: summary.assumptions,
+                        }
+                    } else {
+                        SkippedSiteEval::NonInert
+                    }
+                }
+            };
+            results.insert(hash, eval);
+        }
+        results
+    }
+}
+
+fn boundary_rank(b: BoundaryEffect) -> u8 {
+    match b {
+        BoundaryEffect::NonBoundary => 0,
+        BoundaryEffect::Transparent => 1,
+        BoundaryEffect::EndsAtBoundary => 2,
+    }
+}
+
+fn seq_boundary(a: BoundaryEffect, b: BoundaryEffect) -> BoundaryEffect {
+    match b {
+        BoundaryEffect::Transparent => a,
+        BoundaryEffect::EndsAtBoundary => BoundaryEffect::EndsAtBoundary,
+        BoundaryEffect::NonBoundary => BoundaryEffect::NonBoundary,
+    }
+}
+
+fn join_boundary(a: BoundaryEffect, b: BoundaryEffect) -> BoundaryEffect {
+    match (a, b) {
+        (BoundaryEffect::NonBoundary, _) | (_, BoundaryEffect::NonBoundary) => {
+            BoundaryEffect::NonBoundary
+        }
+        (BoundaryEffect::EndsAtBoundary, BoundaryEffect::EndsAtBoundary) => {
+            BoundaryEffect::EndsAtBoundary
+        }
+        _ => BoundaryEffect::Transparent,
+    }
+}
+
+fn eval_boundary_ops(
+    ops: &[BoundaryOp],
+    boundary_map: &FxHashMap<&SkippedTargetKey, BoundaryEffect>,
+) -> BoundaryEffect {
+    struct BFrame {
+        entry: BoundaryEffect,
+        joined: Option<BoundaryEffect>,
+        has_else: bool,
+    }
+    let mut cur = BoundaryEffect::Transparent;
+    let mut stack: Vec<BFrame> = Vec::new();
+    for op in ops {
+        match op {
+            BoundaryOp::Set(b) => cur = seq_boundary(cur, *b),
+            BoundaryOp::Child(k) => {
+                let cb = boundary_map.get(k).copied().unwrap_or(BoundaryEffect::NonBoundary);
+                cur = seq_boundary(cur, cb);
+            }
+            BoundaryOp::PushCond => {
+                stack.push(BFrame { entry: cur, joined: None, has_else: false });
+            }
+            BoundaryOp::NextArm { is_else } => {
+                if let Some(frame) = stack.last_mut() {
+                    frame.joined = Some(match frame.joined {
+                        Some(prev) => join_boundary(prev, cur),
+                        None => cur,
+                    });
+                    if *is_else {
+                        frame.has_else = true;
+                    }
+                    cur = frame.entry;
+                } else {
+                    return BoundaryEffect::NonBoundary;
+                }
+            }
+            BoundaryOp::PopCond => {
+                if let Some(frame) = stack.pop() {
+                    let mut out = match frame.joined {
+                        Some(prev) => join_boundary(prev, cur),
+                        None => cur,
+                    };
+                    if !frame.has_else {
+                        out = join_boundary(out, frame.entry);
+                    }
+                    cur = out;
+                } else {
+                    return BoundaryEffect::NonBoundary;
+                }
+            }
+        }
+    }
+    if !stack.is_empty() {
+        return BoundaryEffect::NonBoundary;
+    }
+    cur
+}
+
+#[allow(clippy::struct_excessive_bools)]
+struct SkippedCondFrame {
+    brace_depth: i32,
+    brace_min: i32,
+    arm_non_inert: bool,
+    arm_has_lex_error: bool,
+    arm_impossible_unresolvable: bool,
+    arm_children: Vec<SkippedTargetKey>,
+    arm_sm_files: Vec<FileId>,
+    arm_assumptions: PlacementAssumptions,
+    arm_bops_start: usize,
+    chain_non_inert: bool,
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn eval_skipped_file_local(
+    scratch_sm: &SourceManager,
+    interner: &Interner,
+    opts: LexOptions,
+    table: &NameTable,
+    pragma_op_sym: Symbol,
+    va_opt_sym: Symbol,
+    defined_sym: Symbol,
+    raw: &SkippedFileRaw,
+    impossible_map: &FxHashMap<&SkippedTargetKey, bool>,
+) -> SkippedFileLocal {
+    let mut direct_sm_files = Vec::new();
+    if let Some(f) = raw.sm_file {
+        direct_sm_files.push(f);
+    }
+    if raw.budget_exceeded {
+        return SkippedFileLocal {
+            local_inert: false,
+            live_children: Vec::new(),
+            direct_sm_files,
+            direct_assumptions: PlacementAssumptions::NONE,
+            boundary_ops: vec![BoundaryOp::Set(BoundaryEffect::NonBoundary)],
+        };
+    }
+
+    let mut top_non_inert = raw.has_lex_error;
+    let mut top_brace_depth = 0i32;
+    let mut top_brace_min = 0i32;
+    let mut live_children: Vec<SkippedTargetKey> = Vec::new();
+    let mut direct_assumptions = PlacementAssumptions::NONE;
+    let mut boundary_ops: Vec<BoundaryOp> = Vec::new();
+    let mut stack: Vec<SkippedCondFrame> = Vec::new();
+
+    let mut c_idx = 0usize;
+    let mut e_idx = 0usize;
+    let events = &raw.events;
+    let mut i = 0usize;
+
+    let finish_skipped_arm =
+        |frame: &mut SkippedCondFrame,
+         boundary_ops: &mut Vec<BoundaryOp>,
+         live_children: &mut Vec<SkippedTargetKey>,
+         direct_sm_files: &mut Vec<FileId>,
+         direct_assumptions: &mut PlacementAssumptions| {
+            if frame.arm_impossible_unresolvable && !frame.arm_has_lex_error {
+                // Impossible arm under A1/A3'-unresolvable: discard its local
+                // non-inert markers and treat its boundary effect as Transparent.
+                boundary_ops.truncate(frame.arm_bops_start);
+                direct_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                return;
+            }
+            if frame.arm_non_inert || frame.brace_depth != 0 || frame.brace_min < 0 {
+                frame.chain_non_inert = true;
+            }
+            live_children.append(&mut frame.arm_children);
+            direct_sm_files.append(&mut frame.arm_sm_files);
+            direct_assumptions.insert(frame.arm_assumptions);
+        };
+
+    while i < events.len() {
+        match &events[i] {
+            ScanEvent::Cond { .. } => {
+                let ck = raw.cond_kinds[c_idx];
+                c_idx += 1;
+                match ck {
+                    CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
+                        boundary_ops.push(BoundaryOp::PushCond);
+                        let arm_bops_start = boundary_ops.len();
+                        stack.push(SkippedCondFrame {
+                            brace_depth: 0,
+                            brace_min: 0,
+                            arm_non_inert: false,
+                            arm_has_lex_error: false,
+                            arm_impossible_unresolvable: false,
+                            arm_children: Vec::new(),
+                            arm_sm_files: Vec::new(),
+                            arm_assumptions: PlacementAssumptions::NONE,
+                            arm_bops_start,
+                            chain_non_inert: false,
+                        });
+                    }
+                    CondKind::Elif | CondKind::Elifdef | CondKind::Elifndef | CondKind::Else => {
+                        if let Some(frame) = stack.last_mut() {
+                            finish_skipped_arm(
+                                frame,
+                                &mut boundary_ops,
+                                &mut live_children,
+                                &mut direct_sm_files,
+                                &mut direct_assumptions,
+                            );
+                            boundary_ops
+                                .push(BoundaryOp::NextArm { is_else: ck == CondKind::Else });
+                            frame.brace_depth = 0;
+                            frame.brace_min = 0;
+                            frame.arm_non_inert = false;
+                            frame.arm_has_lex_error = false;
+                            frame.arm_impossible_unresolvable = false;
+                            frame.arm_children.clear();
+                            frame.arm_sm_files.clear();
+                            frame.arm_assumptions = PlacementAssumptions::NONE;
+                            frame.arm_bops_start = boundary_ops.len();
+                        } else {
+                            top_non_inert = true;
+                        }
+                    }
+                    CondKind::Endif => {
+                        if let Some(mut frame) = stack.pop() {
+                            finish_skipped_arm(
+                                &mut frame,
+                                &mut boundary_ops,
+                                &mut live_children,
+                                &mut direct_sm_files,
+                                &mut direct_assumptions,
+                            );
+                            boundary_ops.push(BoundaryOp::PopCond);
+                            if frame.chain_non_inert {
+                                if let Some(outer) = stack.last_mut() {
+                                    outer.arm_non_inert = true;
+                                } else {
+                                    top_non_inert = true;
+                                }
+                            }
+                        } else {
+                            top_non_inert = true;
+                        }
+                    }
+                }
+                i += 1;
+            }
+            ScanEvent::Include { .. } => {
+                let edge = &raw.child_edges[e_idx];
+                e_idx += 1;
+                match edge {
+                    SkippedChildEdge::Opaque => {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.arm_non_inert = true;
+                        } else {
+                            top_non_inert = true;
+                        }
+                        boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
+                    }
+                    SkippedChildEdge::NotFound => {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.arm_impossible_unresolvable = true;
+                            frame.arm_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                        } else {
+                            direct_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                        }
+                    }
+                    SkippedChildEdge::PlatformSystem { sm_file } => {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.arm_assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+                            if let Some(f) = *sm_file {
+                                frame.arm_sm_files.push(f);
+                            }
+                        } else {
+                            direct_assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+                            if let Some(f) = *sm_file {
+                                direct_sm_files.push(f);
+                            }
+                        }
+                    }
+                    SkippedChildEdge::UserHeader(ck) => {
+                        let child_imp = impossible_map.get(ck).copied().unwrap_or(false);
+                        if child_imp {
+                            if let Some(frame) = stack.last_mut() {
+                                frame.arm_impossible_unresolvable = true;
+                                frame
+                                    .arm_assumptions
+                                    .insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                            } else {
+                                direct_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                            }
+                        } else {
+                            if let Some(frame) = stack.last_mut() {
+                                frame.arm_children.push(ck.clone());
+                                frame
+                                    .arm_assumptions
+                                    .insert(PlacementAssumptions::R1_TRANSITIVE_LEX);
+                            } else {
+                                live_children.push(ck.clone());
+                                direct_assumptions.insert(PlacementAssumptions::R1_TRANSITIVE_LEX);
+                            }
+                            boundary_ops.push(BoundaryOp::Child(ck.clone()));
+                        }
+                    }
+                }
+                i += 1;
+            }
+            ScanEvent::InertDir { .. } => {
+                i += 1;
+            }
+            ScanEvent::NonInertDir { .. } => {
+                if let Some(frame) = stack.last_mut() {
+                    frame.arm_non_inert = true;
+                } else {
+                    top_non_inert = true;
+                }
+                i += 1;
+            }
+            ScanEvent::LexError { .. } => {
+                if let Some(frame) = stack.last_mut() {
+                    frame.arm_has_lex_error = true;
+                    frame.arm_non_inert = true;
+                } else {
+                    top_non_inert = true;
+                }
+                boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
+                i += 1;
+            }
+            &ScanEvent::Punct { punct, .. } => {
+                match punct {
+                    Punct::LBrace => {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.brace_depth += 1;
+                        } else {
+                            top_brace_depth += 1;
+                        }
+                        boundary_ops.push(BoundaryOp::Set(BoundaryEffect::EndsAtBoundary));
+                    }
+                    Punct::RBrace => {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.brace_depth -= 1;
+                            frame.brace_min = frame.brace_min.min(frame.brace_depth);
+                        } else {
+                            top_brace_depth -= 1;
+                            top_brace_min = top_brace_min.min(top_brace_depth);
+                        }
+                        boundary_ops.push(BoundaryOp::Set(BoundaryEffect::EndsAtBoundary));
+                    }
+                    Punct::Semi => {
+                        boundary_ops.push(BoundaryOp::Set(BoundaryEffect::EndsAtBoundary));
+                    }
+                    _ => {
+                        boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
+                    }
+                }
+                i += 1;
+            }
+            ScanEvent::StringTok { .. }
+            | ScanEvent::PpNumber(_)
+            | ScanEvent::CharLit
+            | ScanEvent::OtherTok => {
+                boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
+                i += 1;
+            }
+            &ScanEvent::Ident { sym, .. } => {
+                if sym == pragma_op_sym
+                    && let [
+                        ScanEvent::Punct { punct: Punct::LParen, .. },
+                        ScanEvent::StringTok { pragma_inert },
+                        ScanEvent::Punct { punct: Punct::RParen, .. },
+                        ..,
+                    ] = &events[i + 1..]
+                {
+                    if !*pragma_inert {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.arm_non_inert = true;
+                        } else {
+                            top_non_inert = true;
+                        }
+                    }
+                    i += 4;
+                    continue;
+                }
+
+                let Some(entry) = table.entries.get(&sym).filter(|e| e.has_def() || e.is_open())
+                else {
+                    boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
+                    i += 1;
+                    continue;
+                };
+
+                let mut is_hot = entry.hot;
+                let mut is_unstable = entry.unstable || table.all_unstable;
+
+                let mut next_i = i + 1;
+                let mut num_groups = 0u32;
+                let mut all_groups_literal_only = true;
+                let mut first_group_pp_mask = 0u64;
+                let mut first_group_all_pp = false;
+                let mut arg_hot = false;
+                let mut arg_unstable = false;
+                let mut arg_stopped = false;
+                while matches!(
+                    events.get(next_i),
+                    Some(ScanEvent::Punct { punct: Punct::LParen, .. })
+                ) {
+                    num_groups += 1;
+                    let arg_scan = scan_macro_group(events, next_i, table, va_opt_sym);
+                    next_i = arg_scan.end_i;
+                    if num_groups == 1 {
+                        first_group_pp_mask = arg_scan.piece_pp_mask;
+                        first_group_all_pp = arg_scan.all_pieces_end_pp_number;
+                    }
+                    all_groups_literal_only &= arg_scan.literal_only;
+                    if arg_scan.hot_cause.is_some() {
+                        arg_hot = true;
+                        is_hot = true;
+                    }
+                    if arg_scan.has_unstable {
+                        arg_unstable = true;
+                        is_unstable = true;
+                    }
+                    if arg_scan.stopped_early {
+                        arg_stopped = true;
+                        break;
+                    }
+                }
+
+                let static_paste_closed = entry.static_paste_eligible
+                    && !arg_hot
+                    && !arg_unstable
+                    && !arg_stopped
+                    && entry.first_canon.as_ref().is_some_and(|canon| {
+                        eval_static_paste_mention(
+                            scratch_sm,
+                            interner,
+                            opts,
+                            table,
+                            pragma_op_sym,
+                            va_opt_sym,
+                            defined_sym,
+                            canon,
+                            events,
+                            i + 1,
+                            num_groups,
+                        )
+                    });
+                if static_paste_closed {
+                    is_hot = false;
+                    is_unstable = false;
+                } else if entry.paste_star {
+                    let closed = !entry.unclosable_paste
+                        && if num_groups == 0 {
+                            !entry.any_func_like
+                        } else if entry.paste_lhs_all {
+                            num_groups == 1 && all_groups_literal_only && first_group_all_pp
+                        } else if entry.paste_lhs_params != 0 {
+                            num_groups == 1
+                                && all_groups_literal_only
+                                && (first_group_pp_mask & entry.paste_lhs_params)
+                                    == entry.paste_lhs_params
+                        } else {
+                            all_groups_literal_only
+                        };
+                    if !closed {
+                        is_hot = true;
+                    }
+                }
+
+                if is_hot {
+                    if let Some(frame) = stack.last_mut() {
+                        frame.arm_non_inert = true;
+                    } else {
+                        top_non_inert = true;
+                    }
+                }
+
+                let beff = if !is_unstable && !entry.paste_star {
+                    entry.boundary_effect
+                } else {
+                    BoundaryEffect::NonBoundary
+                };
+                if beff != BoundaryEffect::Transparent {
+                    boundary_ops.push(BoundaryOp::Set(beff));
+                }
+
+                i = next_i;
+            }
+        }
+    }
+
+    let local_inert =
+        !top_non_inert && stack.is_empty() && top_brace_depth == 0 && top_brace_min >= 0;
+
+    SkippedFileLocal {
+        local_inert,
+        live_children,
+        direct_sm_files,
+        direct_assumptions,
+        boundary_ops,
+    }
+}
+
+fn build_skipped_file_summary(
+    root: &SkippedTargetKey,
+    files: &FxHashMap<SkippedTargetKey, SkippedFileRaw>,
+    local_eval: &FxHashMap<&SkippedTargetKey, SkippedFileLocal>,
+    impossible_map: &FxHashMap<&SkippedTargetKey, bool>,
+    boundary_map: &FxHashMap<&SkippedTargetKey, BoundaryEffect>,
+) -> SkippedFileSummary {
+    if impossible_map.get(root).copied().unwrap_or(false) {
+        return SkippedFileSummary {
+            inert: true,
+            impossible_unresolvable: true,
+            boundary: BoundaryEffect::Transparent,
+            sm_files: Vec::new(),
+            macro_ops: Vec::new(),
+            assumptions: PlacementAssumptions::A1_A3_UNRESOLVABLE,
+        };
+    }
+
+    let mut visited: FxHashSet<&SkippedTargetKey> = FxHashSet::default();
+    let mut worklist: Vec<&SkippedTargetKey> = vec![root];
+    let mut inert = true;
+    let mut sm_files_set: FxHashSet<FileId> = FxHashSet::default();
+    let mut macro_ops: Vec<(Symbol, bool)> = Vec::new();
+    let mut assumptions = PlacementAssumptions::R1_TRANSITIVE_LEX;
+
+    while let Some(k) = worklist.pop() {
+        if !visited.insert(k) {
+            continue;
+        }
+        let (Some(raw), Some(loc)) = (files.get(k), local_eval.get(k)) else {
+            inert = false;
+            break;
+        };
+        if !loc.local_inert {
+            inert = false;
+            break;
+        }
+        assumptions.insert(loc.direct_assumptions);
+        for &f in &loc.direct_sm_files {
+            sm_files_set.insert(f);
+        }
+        macro_ops.extend(raw.macro_ops.iter().copied());
+        for ck in &loc.live_children {
+            if !visited.contains(ck) {
+                worklist.push(ck);
+            }
+        }
+    }
+
+    let boundary = if inert {
+        boundary_map.get(root).copied().unwrap_or(BoundaryEffect::NonBoundary)
+    } else {
+        BoundaryEffect::NonBoundary
+    };
+
+    SkippedFileSummary {
+        inert,
+        impossible_unresolvable: false,
+        boundary,
+        sm_files: sm_files_set.into_iter().collect(),
+        macro_ops,
+        assumptions,
+    }
 }
 
 impl ConfigScopeIndex {
@@ -1250,6 +2512,9 @@ impl ConfigScopeIndex {
                 inc_sites: Vec::new(),
                 known_entered_bases: FxHashSet::default(),
                 file_ends_at_boundary: FxHashMap::default(),
+                file_assumptions: FxHashMap::default(),
+                file_live_shielded_instances: FxHashMap::default(),
+                rule_e_skipped_assumptions: Vec::new(),
                 all_unstable: true,
                 pragma_pushed_or_popped: FxHashSet::default(),
                 pure_split_openers: FxHashMap::default(),
@@ -1473,6 +2738,39 @@ impl ConfigScopeIndex {
             raw_instances.push(raw);
         }
 
+        // Collect every live user file's candidate include-guard `(opener_off,
+        // define_off)` so transitive lexing of a skipped `#include` that
+        // reaches a live guarded file preserves that file's own include guard.
+        let mut file_guard_sites: FxHashMap<FileId, (u32, u32)> = FxHashMap::default();
+        for raw in &raw_instances {
+            if let (Some((opener, _)), Some(def_hash)) =
+                (raw.top_guard_candidate, raw.direct_guard_define_hash)
+                && let (Some((fid, opener_off)), Some((dfid, def_off))) =
+                    (sm.offset_of(pp.cond(opener).hash), sm.offset_of(def_hash))
+                && fid == dfid
+            {
+                file_guard_sites.insert(fid, (opener_off, def_off));
+            }
+        }
+        let mut skipped_cache = SkippedHeaderCache::new();
+        let skipped_lookup = pp.skipped_include_lookup().map(AsRef::as_ref);
+        let skipped_to_discover = std::mem::take(&mut deferred.skipped_inc_to_discover);
+        for pending in skipped_to_discover {
+            skipped_cache.discover_site(
+                sm,
+                skipped_lookup,
+                &interner,
+                opts,
+                pending.includer_file,
+                pending.hash,
+                pending.parsed_hdr.as_ref(),
+                pending.ng,
+                &file_guard_sites,
+                &mut table,
+                &mut deferred,
+            );
+        }
+
         // Confirm include guards: a guard is confirmed only if its macro has an
         // empty replacement list and appears in no body or running text;
         // otherwise its operand joins E and enclosed definitions become unstable.
@@ -1505,6 +2803,11 @@ impl ConfigScopeIndex {
                 table.mark_tested(sym, w);
             }
         }
+        for &(sym, w) in &deferred.skipped_bare_if_idents {
+            if !table.entries.get(&sym).is_some_and(NameEntry::has_def) {
+                table.mark_tested_opt(sym, w);
+            }
+        }
 
         // Propagate conditional witnesses for macros whose bodies contain
         // `push_macro`/`pop_macro` strings when mentioned inside a conditional arm.
@@ -1513,6 +2816,21 @@ impl ConfigScopeIndex {
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // unstable*, BoundaryEffect, fixed_braces).
         table.finalize(&interner);
+
+        let pragma_op_sym = interner.intern("_Pragma");
+        let va_opt_sym = interner.intern("__VA_OPT__");
+        let defined_sym = interner.intern("defined");
+
+        // Evaluate all discovered skipped `#include` sites against the finalized
+        // `NameTable` (memoized per canonical target key, cycle-safe, bounded).
+        let skipped_inc_results = skipped_cache.evaluate_all(
+            &interner,
+            opts,
+            &table,
+            pragma_op_sym,
+            va_opt_sym,
+            defined_sym,
+        );
 
         // Collect all Rule E sites through one classifier (`site_kind`).
         let mut inc_sites: Vec<IncSite> = Vec::new();
@@ -1586,8 +2904,51 @@ impl ConfigScopeIndex {
             }
             inc_sites.push(IncSite { parent_base, hash, entered_base, kind });
         }
+        let mut rule_e_skipped_assumptions: Vec<(Loc, Loc, PlacementAssumptions)> = Vec::new();
         for &(parent_base, hash) in &deferred.skipped_inc_sites {
-            inc_sites.push(IncSite { parent_base, hash, entered_base: None, kind: SiteKind::Open });
+            match skipped_inc_results.get(&hash) {
+                Some(SkippedSiteEval::Unresolvable) => {
+                    rule_e_skipped_assumptions.push((
+                        parent_base,
+                        hash,
+                        PlacementAssumptions::A1_A3_UNRESOLVABLE,
+                    ));
+                }
+                Some(SkippedSiteEval::PlatformSystem { sm_file }) => {
+                    if let Some(fid) = *sm_file {
+                        inc_sites.push(IncSite {
+                            parent_base,
+                            hash,
+                            entered_base: None,
+                            kind: SiteKind::Known(fid),
+                        });
+                    }
+                    rule_e_skipped_assumptions.push((
+                        parent_base,
+                        hash,
+                        PlacementAssumptions::A2_PLATFORM,
+                    ));
+                }
+                Some(SkippedSiteEval::InertUser { sm_files, assumptions, .. }) => {
+                    for &fid in sm_files {
+                        inc_sites.push(IncSite {
+                            parent_base,
+                            hash,
+                            entered_base: None,
+                            kind: SiteKind::Known(fid),
+                        });
+                    }
+                    rule_e_skipped_assumptions.push((parent_base, hash, *assumptions));
+                }
+                Some(SkippedSiteEval::NonInert) | None => {
+                    inc_sites.push(IncSite {
+                        parent_base,
+                        hash,
+                        entered_base: None,
+                        kind: SiteKind::Open,
+                    });
+                }
+            }
         }
 
         // Pass 2: finalize user instances in DESCENDING `base` order so every
@@ -1597,7 +2958,10 @@ impl ConfigScopeIndex {
         for (inner_base, outer_opener, gsym) in guard_skipped_reentries {
             let valid = confirmed_guards.contains(&outer_opener)
                 && !table.all_unstable
-                && table.entries.get(&gsym).is_some_and(|e| e.user_def && !e.unstable);
+                && table
+                    .entries
+                    .get(&gsym)
+                    .is_some_and(|e| e.user_def && !e.unstable && !e.multiple_def_sites);
             instances.insert(
                 inner_base,
                 InstanceScan {
@@ -1620,12 +2984,11 @@ impl ConfigScopeIndex {
                     shield_at: None,
                     dead_ifndef_guard: None,
                     macro_ops: Vec::new(),
+                    assumptions: Vec::new(),
+                    all_assumptions: PlacementAssumptions::NONE,
                 },
             );
         }
-        let pragma_op_sym = interner.intern("_Pragma");
-        let va_opt_sym = interner.intern("__VA_OPT__");
-        let defined_sym = interner.intern("defined");
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
         for raw in &raw_instances {
@@ -1646,20 +3009,35 @@ impl ConfigScopeIndex {
                 &open_operand_hashes,
                 &tu_system_instances,
                 &system_includes_user,
+                &skipped_inc_results,
                 &instances,
                 raw,
             );
             instances.insert(base, scan);
         }
 
-        // Build per-file boundary map for H4 checks on guard-/once-skipped includes.
+        // Build per-file boundary, assumption, and live shielded-instance maps
+        // for H4 checks on guard-/once-skipped includes.
         let mut file_ends_at_boundary: FxHashMap<FileId, bool> = FxHashMap::default();
+        let mut file_assumptions: FxHashMap<FileId, PlacementAssumptions> = FxHashMap::default();
+        let mut file_live_shielded_instances: FxHashMap<FileId, Vec<(Loc, Loc)>> =
+            FxHashMap::default();
         for &(file, _) in &sys_files {
             file_ends_at_boundary.entry(file).or_insert(true);
         }
         for (&base, scan) in &instances {
             if let Some((f, _)) = sm.offset_of(base) {
                 *file_ends_at_boundary.entry(f).or_insert(true) &= scan.ends_at_boundary;
+                file_assumptions
+                    .entry(f)
+                    .or_insert(PlacementAssumptions::NONE)
+                    .insert(scan.all_assumptions);
+                if !prefix_bases.contains(&base)
+                    && !scan.row_mismatch
+                    && let Some(sigma) = scan.shield_at
+                {
+                    file_live_shielded_instances.entry(f).or_default().push((base, sigma));
+                }
             }
         }
 
@@ -1715,6 +3093,9 @@ impl ConfigScopeIndex {
             inc_sites,
             known_entered_bases,
             file_ends_at_boundary,
+            file_assumptions,
+            file_live_shielded_instances,
+            rule_e_skipped_assumptions,
             all_unstable: table.all_unstable,
             pragma_pushed_or_popped: table.pragma_pushed_or_popped,
             pure_split_openers,
@@ -1806,7 +3187,7 @@ pub(crate) fn check_config_scope_with_exemptions(
     at: Loc,
     outer_first: Option<DeclId>,
     exempt_pairs: &[(Loc, &str, &str)],
-) -> Result<(), (PlacementReason, HazardCause)> {
+) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
     let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
     if cs.has_bmi_image {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
@@ -1843,22 +3224,33 @@ pub(crate) fn check_config_scope_with_exemptions(
         None
     };
 
+    let mut assumptions = PlacementAssumptions::NONE;
+
     // R1 + R2 + R3 for `[floor.unwrap_or(base), at)` in the queried instance.
-    check_instance_in_span_exempt(cs, base, floor, at, &exempt_locs)?;
+    assumptions.insert(check_instance_in_span_exempt(cs, base, floor, at, &exempt_locs)?);
 
     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
-    check_gap_r4(pp, cs, base, at_gap_lo, at, &exempt_locs)?;
+    assumptions.insert(check_gap_r4(sm, pp, index, cs, base, at_gap_lo, at, &exempt_locs)?);
 
     // R4 for every enclosing namespace opening `O` of `at` (from `outer`
     // inwards, including `outer`, when `outer_first` is `Some`).
-    check_enclosing_openings_r4(ast, sm, pp, index, cs, opening, outer_first, &exempt_locs)?;
+    assumptions.insert(check_enclosing_openings_r4(
+        ast,
+        sm,
+        pp,
+        index,
+        cs,
+        opening,
+        outer_first,
+        &exempt_locs,
+    )?);
 
     if outer_first.is_some() {
-        return Ok(());
+        return Ok(assumptions);
     }
 
     // Rule E (entry uniqueness) for every file on `at`'s includer path.
-    check_rule_e_on_includer_path(sm, pp, index, cs, base)?;
+    assumptions.insert(check_rule_e_on_includer_path(sm, pp, index, cs, base)?);
 
     // Walk up the includer chain to the translation-unit root.
     let mut cur_base = base;
@@ -1879,11 +3271,11 @@ pub(crate) fn check_config_scope_with_exemptions(
                 HazardCause::SystemIncludesUserText,
             ));
         }
-        check_instance_before(cs, parent_base, hash)?;
+        assumptions.insert(check_instance_before(cs, parent_base, hash)?);
         // R4 for the `#include` site on the includer path.
         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
-        check_gap_r4(pp, cs, parent_base, g_lo, hash, &[])?;
+        assumptions.insert(check_gap_r4(sm, pp, index, cs, parent_base, g_lo, hash, &[])?);
         cur_base = parent_base;
     }
 
@@ -1905,7 +3297,7 @@ pub(crate) fn check_config_scope_with_exemptions(
         if cs.tu_system_instances.contains(&pbase) {
             continue;
         }
-        check_prefix_instance(cs, pbase, pbase.with_offset(len))?;
+        assumptions.insert(check_prefix_instance(cs, pbase, pbase.with_offset(len))?);
     }
     for inc in pp.incs() {
         if inc.kind != IncKind::CommandLine {
@@ -1928,10 +3320,10 @@ pub(crate) fn check_config_scope_with_exemptions(
             continue;
         }
         let Some(len) = sm.file_len(cmd_file) else { continue };
-        check_prefix_instance(cs, cmd_base, cmd_base.with_offset(len))?;
+        assumptions.insert(check_prefix_instance(cs, cmd_base, cmd_base.with_offset(len))?);
     }
 
-    Ok(())
+    Ok(assumptions)
 }
 
 /// Detects a recursive re-entry of `file` while an outer instance of `file` on
@@ -2292,7 +3684,7 @@ fn check_rule_e_on_includer_path(
     index: &PlacementIndex,
     cs: &ConfigScopeIndex,
     base: Loc,
-) -> Result<(), (PlacementReason, HazardCause)> {
+) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
     let path = build_includer_path(sm, index, base);
 
     // E0: every path directive is a known site.
@@ -2307,7 +3699,17 @@ fn check_rule_e_on_includer_path(
 
     // Walk leaf to root with horizon `h` (initially end of TU).
     let mut horizon: Option<Vec<(Loc, Loc)>> = None;
+    let mut assumptions = PlacementAssumptions::NONE;
     for (idx, step) in path.iter().enumerate() {
+        for &(p_base, hash, a) in &cs.rule_e_skipped_assumptions {
+            if let Some(hp) = &horizon {
+                let sp = tu_path(sm, index, p_base, hash);
+                if tu_cmp_paths(cs, &sp, hp) != std::cmp::Ordering::Less {
+                    continue;
+                }
+            }
+            assumptions.insert(a);
+        }
         let mut k_paths: Vec<Vec<(Loc, Loc)>> = Vec::new();
         for site in &cs.inc_sites {
             if site.entered_base == Some(step.base) {
@@ -2358,29 +3760,29 @@ fn check_rule_e_on_includer_path(
         }
         horizon = Some(sigma_path);
     }
-    Ok(())
+    Ok(assumptions)
 }
 
 fn check_prefix_instance(
     cs: &ConfigScopeIndex,
     base: Loc,
     end: Loc,
-) -> Result<(), (PlacementReason, HazardCause)> {
-    check_instance_before(cs, base, end)?;
+) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
+    let assumptions = check_instance_before(cs, base, end)?;
     if !cs.tu_system_instances.contains(&base)
         && let Some(inst) = cs.instances.get(&base)
         && !inst.ends_at_boundary
     {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     }
-    Ok(())
+    Ok(assumptions)
 }
 
 fn check_instance_before(
     cs: &ConfigScopeIndex,
     base: Loc,
     at: Loc,
-) -> Result<(), (PlacementReason, HazardCause)> {
+) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
     check_instance_in_span_exempt(cs, base, None, at, &[])
 }
 
@@ -2390,12 +3792,12 @@ fn check_instance_in_span_exempt(
     floor: Option<Loc>,
     at: Loc,
     exempt_locs: &[Loc],
-) -> Result<(), (PlacementReason, HazardCause)> {
+) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
     if cs.system_includes_user.contains(&base) {
         return Err((PlacementReason::SystemIncludesUserText, HazardCause::SystemIncludesUserText));
     }
     if cs.tu_system_instances.contains(&base) {
-        return Ok(());
+        return Ok(PlacementAssumptions::NONE);
     }
     let Some(inst) = cs.instances.get(&base) else {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
@@ -2409,7 +3811,7 @@ fn check_instance_in_span_exempt(
         };
         return Err((reason, h.cause));
     }
-    Ok(())
+    Ok(inst.assumptions_in(lo, at))
 }
 
 /// Computes the start `g_lo` of R4's gap `G` preceding namespace opening `decl`
@@ -2451,7 +3853,8 @@ fn check_enclosing_openings_r4(
     opening: DeclId,
     stop_at_outer: Option<DeclId>,
     exempt_locs: &[Loc],
-) -> Result<(), (PlacementReason, HazardCause)> {
+) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
+    let mut assumptions = PlacementAssumptions::NONE;
     let mut cur = opening;
     while cur != ast.tu {
         let Some(def) = ast.decl_extents.namespace_def(ast, cur) else {
@@ -2493,27 +3896,116 @@ fn check_enclosing_openings_r4(
         // When `{` itself came from a macro invocation (e.g. `BEGIN_V`),
         // extend `g_hi` past the invocation so H3 inspects that mention too.
         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
-        check_gap_r4(pp, cs, o_base, g_lo, g_hi, exempt_locs)?;
+        assumptions.insert(check_gap_r4(sm, pp, index, cs, o_base, g_lo, g_hi, exempt_locs)?);
 
         if stop_at_outer == Some(cur) {
             break;
         }
         cur = def.parent;
     }
-    Ok(())
+    Ok(assumptions)
+}
+
+/// Outermost-to-innermost enclosing conditional arms at `loc` within instance
+/// `base`, excluding `base`'s own strict A4 `sound_guard_opener`.
+fn non_guard_conds(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    cs: &ConfigScopeIndex,
+    base: Loc,
+    loc: Loc,
+) -> Vec<CondIx> {
+    let guard = cs.instances.get(&base).and_then(|ins| ins.sound_guard_opener);
+    let mut stack: Vec<CondIx> = condition_stack(sm, pp, base, loc)
+        .filter(|&c| {
+            let opener = pp.cond(c).opener().unwrap_or(c);
+            guard != Some(opener)
+        })
+        .collect();
+    stack.reverse();
+    stack
+}
+
+/// Returns true iff a guard-skipped or `#pragma once`-skipped re-entry of
+/// `target_file` at `(parent_base, hash)` is guaranteed to be skipped in every
+/// admissible configuration `C'` (contributing zero tokens) because an earlier
+/// live entry `e_base` of `target_file` establishes a strict A4 include guard
+/// or unconditional `#pragma once` shield `σ` that dominates `(parent_base, hash)`.
+fn is_guard_reentry_guaranteed_skipped(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    cs: &ConfigScopeIndex,
+    parent_base: Loc,
+    hash: Loc,
+    target_file: FileId,
+) -> bool {
+    let Some(candidates) = cs.file_live_shielded_instances.get(&target_file) else {
+        return false;
+    };
+    let s_path = tu_path(sm, index, parent_base, hash);
+    if s_path.is_empty() {
+        return false;
+    }
+    for &(e_base, sigma_loc) in candidates {
+        let e_path = tu_path(sm, index, e_base, sigma_loc);
+        if e_path.is_empty() || e_path[0].0 != s_path[0].0 {
+            continue;
+        }
+        let mut lca_idx = 0usize;
+        let max_common = e_path.len().min(s_path.len());
+        while lca_idx + 1 < max_common && e_path[lca_idx + 1].0 == s_path[lca_idx + 1].0 {
+            lca_idx += 1;
+        }
+        let lca_base = e_path[lca_idx].0;
+        let e_loc = e_path[lca_idx].1;
+        let s_loc = s_path[lca_idx].1;
+        if e_loc >= s_loc {
+            continue;
+        }
+        let e_conds = non_guard_conds(sm, pp, cs, lca_base, e_loc);
+        let s_conds = non_guard_conds(sm, pp, cs, lca_base, s_loc);
+        if !s_conds.starts_with(&e_conds) {
+            continue;
+        }
+        let mut chain_ok = true;
+        for j in (lca_idx + 1)..e_path.len() {
+            let step_base = e_path[j].0;
+            if !cs.known_entered_bases.contains(&step_base) || cs.prefix_bases.contains(&step_base)
+            {
+                chain_ok = false;
+                break;
+            }
+            if j > lca_idx + 1 {
+                let p_base = e_path[j - 1].0;
+                let p_loc = e_path[j - 1].1;
+                if !non_guard_conds(sm, pp, cs, p_base, p_loc).is_empty() {
+                    chain_ok = false;
+                    break;
+                }
+            }
+        }
+        if chain_ok {
+            return true;
+        }
+    }
+    false
 }
 
 /// Checks R4 rules H2, H3, and H4 on gap `[g_lo, g_hi)` within instance `base`.
+#[allow(clippy::too_many_arguments)]
 fn check_gap_r4(
+    sm: &SourceManager,
     pp: &PpRecord,
+    index: &PlacementIndex,
     cs: &ConfigScopeIndex,
     base: Loc,
     g_lo: Loc,
     g_hi: Loc,
     exempt_locs: &[Loc],
-) -> Result<(), (PlacementReason, HazardCause)> {
+) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
     if cs.tu_system_instances.contains(&base) {
-        return Ok(());
+        return Ok(PlacementAssumptions::NONE);
     }
     let Some(inst) = cs.instances.get(&base) else {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
@@ -2522,8 +4014,10 @@ fn check_gap_r4(
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     }
     if g_hi < g_lo {
-        return Ok(());
+        return Ok(PlacementAssumptions::NONE);
     }
+
+    let mut assumptions = PlacementAssumptions::NONE;
 
     // H3 also covers a mention that supplies the last token of the previous
     // sibling (`m.hi == g_lo`), even when `g_lo == g_hi`.
@@ -2541,7 +4035,7 @@ fn check_gap_r4(
     }
 
     if g_hi == g_lo {
-        return Ok(());
+        return Ok(assumptions);
     }
 
     // H2: every conditional chain with a directive in `G` has ALL its
@@ -2590,9 +4084,11 @@ fn check_gap_r4(
         }
     }
 
-    // H4 (guard-/once-skipped includes): a skipped `#include` in `G` could be
-    // entered at this site in another configuration, so the entered instance
-    // of that file must also end at a declaration boundary.
+    // H4 (guard-/once-skipped includes): a skipped `#include` in `G` is
+    // admissible if either every entered instance of that file ends at a
+    // declaration boundary, OR a dominating prior unconditional live entry
+    // already established a strict A4 include guard or unconditional `#pragma
+    // once` shield so this re-entry contributes zero tokens in every `C'`.
     let s_start = inst.skipped_guard_children.partition_point(|&(h, _)| h < g_lo);
     for &(hash, opt_file) in &inst.skipped_guard_children[s_start..] {
         if hash >= g_hi {
@@ -2601,13 +4097,27 @@ fn check_gap_r4(
         if inst.is_inside_closed_chain_in(hash, g_lo, g_hi) {
             continue;
         }
-        let ok = opt_file.and_then(|f| cs.file_ends_at_boundary.get(&f).copied()).unwrap_or(false);
-        if !ok {
+        let boundary_ok =
+            opt_file.and_then(|f| cs.file_ends_at_boundary.get(&f).copied()).unwrap_or(false);
+        if boundary_ok {
+            if let Some(f) = opt_file
+                && let Some(&a) = cs.file_assumptions.get(&f)
+            {
+                assumptions.insert(a);
+            }
+        } else if let Some(f) = opt_file
+            && is_guard_reentry_guaranteed_skipped(sm, pp, index, cs, base, hash, f)
+        {
+            assumptions.insert(PlacementAssumptions::A4_GUARD_REENTRY);
+            if let Some(&a) = cs.file_assumptions.get(&f) {
+                assumptions.insert(a);
+            }
+        } else {
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         }
     }
 
-    Ok(())
+    Ok(assumptions)
 }
 
 fn opening_edge(sm: &SourceManager, at: Loc, end: bool) -> Loc {
@@ -2755,7 +4265,7 @@ fn lex_builtin_buffer(
                         if in_cmdline {
                             let _ = parse_user_define_into_table(
                                 sm, interner, &mut lexer, opts, table, true, false, true, None,
-                                None,
+                                None, None,
                             );
                         } else {
                             parse_platform_define_into_table(interner, &mut lexer, table);
@@ -3015,6 +4525,7 @@ fn lex_user_instance(
                                     in_prefix || ng.is_some(),
                                     ng,
                                     Some((base, hash, cond_arm_path)),
+                                    sm.offset_of(hash),
                                 );
                                 if let Some(sym) = defined_name {
                                     let (guard_only_cond, in_other_cond) =
@@ -3066,13 +4577,25 @@ fn lex_user_instance(
                                     "import" => IncDirKind::Import,
                                     _ => IncDirKind::Embed,
                                 };
-                                let (is_header_name, operand_idents) =
-                                    scan_include_operand(&mut lexer);
+                                let (is_header_name, operand_idents, parsed_hdr) =
+                                    scan_include_operand(sm, &mut lexer, opts);
                                 let is_skipped = cond_stack
                                     .iter()
                                     .any(|f| pp.cond(f.cur_arm).outcome() != CondOutcome::Taken);
                                 if is_skipped && ik != IncDirKind::Embed {
                                     deferred.skipped_inc_sites.push((base, hash));
+                                    if ik == IncDirKind::Include {
+                                        let ng = current_non_guard_witness(
+                                            &cond_stack,
+                                            enclosing_non_guard,
+                                        );
+                                        deferred.skipped_inc_to_discover.push(PendingSkippedInc {
+                                            includer_file: file,
+                                            hash,
+                                            parsed_hdr,
+                                            ng,
+                                        });
+                                    }
                                 }
                                 events.push(ScanEvent::Include {
                                     hash,
@@ -3518,16 +5041,34 @@ fn consume_to_eod(lexer: &mut Lexer<'_>, last: TokKind) {
     }
 }
 
-fn scan_include_operand(lexer: &mut Lexer<'_>) -> (bool, Vec<Symbol>) {
+fn scan_include_operand(
+    sm: &SourceManager,
+    lexer: &mut Lexer<'_>,
+    opts: LexOptions,
+) -> (bool, Vec<Symbol>, Option<(String, bool)>) {
     lexer.set_mode(LexMode::HeaderName);
     let first = lexer.next();
     lexer.set_mode(LexMode::Normal);
     if matches!(first.kind, TokKind::Eod | TokKind::Eof) {
-        return (false, Vec::new());
+        return (false, Vec::new(), None);
     }
     if first.kind == TokKind::HeaderName {
-        consume_to_eod(lexer, first.kind);
-        return (true, Vec::new());
+        let trailing = lexer.next();
+        let clean_eod = matches!(trailing.kind, TokKind::Eod | TokKind::Eof);
+        if !clean_eod {
+            consume_to_eod(lexer, trailing.kind);
+        }
+        let parsed = clean_eod.then(|| sm.span_text(first.span)).flatten().and_then(|raw| {
+            let cleaned = kiln_lex::clean(raw, first.kind, opts.trigraphs);
+            if cleaned.len() >= 3 && cleaned.starts_with('<') && cleaned.ends_with('>') {
+                Some((cleaned[1..cleaned.len() - 1].to_owned(), true))
+            } else if cleaned.len() >= 3 && cleaned.starts_with('"') && cleaned.ends_with('"') {
+                Some((cleaned[1..cleaned.len() - 1].to_owned(), false))
+            } else {
+                None
+            }
+        });
+        return (true, Vec::new(), parsed);
     }
     let mut idents = Vec::new();
     let mut cur = first;
@@ -3540,7 +5081,7 @@ fn scan_include_operand(lexer: &mut Lexer<'_>) -> (bool, Vec<Symbol>) {
         }
         cur = lexer.next();
     }
-    (false, idents)
+    (false, idents, None)
 }
 
 /// Lightweight token kind used for Rule B & Rule P analysis on a `#define` body.
@@ -3914,6 +5455,7 @@ fn parse_user_define_into_table(
     unstable_def: bool,
     witness: Option<CondWitness>,
     def_site: Option<DefineSiteInfo>,
+    def_phys: Option<(FileId, u32)>,
 ) -> Option<Symbol> {
     let name_tok = lexer.next();
     let TokKind::Identifier(name) = name_tok.kind else {
@@ -3997,6 +5539,7 @@ fn parse_user_define_into_table(
         unstable_def,
         witness,
         def_site,
+        def_phys,
     );
     Some(name)
 }
@@ -4368,6 +5911,9 @@ struct CondFrame {
     brace_depth: i32,
     brace_min: i32,
     used_live_fixed_macro: bool,
+    arm_non_inert_witness: Option<(CondWitness, HazardCause)>,
+    arm_has_lex_error: bool,
+    arm_impossible_unresolvable: bool,
     non_inert_witness: Option<(CondWitness, HazardCause)>,
     entry_boundary: bool,
     all_arms_boundary: bool,
@@ -4393,6 +5939,7 @@ fn analyze_instance(
     open_operand_hashes: &FxHashSet<Loc>,
     tu_system_instances: &FxHashSet<Loc>,
     system_includes_user: &FxHashSet<Loc>,
+    skipped_inc_results: &FxHashMap<Loc, SkippedSiteEval>,
     done_children: &FxHashMap<Loc, InstanceScan>,
     raw: &RawInstance,
 ) -> InstanceScan {
@@ -4400,7 +5947,10 @@ fn analyze_instance(
         raw.direct_guard_define_hash.is_some()
             && confirmed_guards.contains(&opener)
             && !table.all_unstable
-            && table.entries.get(&gsym).is_some_and(|e| e.user_def && !e.unstable)
+            && table
+                .entries
+                .get(&gsym)
+                .is_some_and(|e| e.user_def && !e.unstable && !e.multiple_def_sites)
     });
     let sound_guard_opener = sound_guard.map(|(opener, _)| opener);
     let guard_shield = sound_guard.and(raw.direct_guard_define_hash);
@@ -4433,9 +5983,11 @@ fn analyze_instance(
             shield_at: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
+            assumptions: Vec::new(),
+            all_assumptions: PlacementAssumptions::NONE,
         };
     }
-    let macro_ops: Vec<MacroOp> = raw
+    let mut macro_ops: Vec<MacroOp> = raw
         .macro_ops
         .iter()
         .map(|op| MacroOp {
@@ -4456,6 +6008,8 @@ fn analyze_instance(
     let mut entered_children: Vec<EnteredChild> = Vec::new();
     let mut entered_sys_children: Vec<Loc> = Vec::new();
     let mut skipped_guard_children: Vec<(Loc, Option<FileId>)> = Vec::new();
+    let mut assumptions: Vec<(Loc, PlacementAssumptions)> = Vec::new();
+    let mut all_assumptions = PlacementAssumptions::NONE;
 
     let mut cond_stack: Vec<CondFrame> = Vec::new();
     let mut at_boundary = true;
@@ -4474,10 +6028,10 @@ fn analyze_instance(
                 let opener = crow.opener().unwrap_or(cond_ix);
                 dirs.push(DirLoc { hash, witness: Some((opener, cond_ix)) });
                 cond_rows.push(CondRowRecord { hash, cond_ix });
-                cond_boundary.insert(cond_ix, at_boundary);
 
                 match ck {
                     CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
+                        cond_boundary.insert(cond_ix, at_boundary);
                         let is_guard = confirmed_guards.contains(&cond_ix);
                         let arm_is_live = crow.outcome() == CondOutcome::Taken;
                         cond_stack.push(CondFrame {
@@ -4489,6 +6043,9 @@ fn analyze_instance(
                             brace_depth: 0,
                             brace_min: 0,
                             used_live_fixed_macro: false,
+                            arm_non_inert_witness: None,
+                            arm_has_lex_error: false,
+                            arm_impossible_unresolvable: false,
                             non_inert_witness: None,
                             entry_boundary: at_boundary,
                             all_arms_boundary: true,
@@ -4497,8 +6054,9 @@ fn analyze_instance(
                     }
                     CondKind::Elif | CondKind::Elifdef | CondKind::Elifndef | CondKind::Else => {
                         if let Some(frame) = cond_stack.last_mut() {
-                            finish_arm_check(sm, pp, index, frame);
-                            frame.all_arms_boundary &= at_boundary;
+                            let arm_boundary = finish_arm_check(sm, pp, index, frame, at_boundary);
+                            cond_boundary.insert(cond_ix, arm_boundary);
+                            frame.all_arms_boundary &= arm_boundary;
                             if ck == CondKind::Else {
                                 frame.has_else = true;
                             }
@@ -4507,8 +6065,12 @@ fn analyze_instance(
                             frame.brace_depth = 0;
                             frame.brace_min = 0;
                             frame.used_live_fixed_macro = false;
+                            frame.arm_non_inert_witness = None;
+                            frame.arm_has_lex_error = false;
+                            frame.arm_impossible_unresolvable = false;
                             at_boundary = frame.entry_boundary;
                         } else {
+                            cond_boundary.insert(cond_ix, at_boundary);
                             hazards.push(Hazard {
                                 at: hash,
                                 witness: Some((opener, cond_ix)),
@@ -4519,7 +6081,9 @@ fn analyze_instance(
                     }
                     CondKind::Endif => {
                         if let Some(mut frame) = cond_stack.pop() {
-                            finish_arm_check(sm, pp, index, &mut frame);
+                            let arm_boundary =
+                                finish_arm_check(sm, pp, index, &mut frame, at_boundary);
+                            cond_boundary.insert(cond_ix, arm_boundary);
                             closed_chains.push(ClosedChain {
                                 opener_hash: frame.chain_lo,
                                 endif_hash: hash,
@@ -4531,13 +6095,14 @@ fn analyze_instance(
                                 if let Some(outer) =
                                     cond_stack.iter_mut().rev().find(|f| !f.is_guard)
                                 {
-                                    outer.non_inert_witness.get_or_insert((w, cause));
+                                    outer.arm_non_inert_witness.get_or_insert((w, cause));
                                 }
                             }
                             at_boundary = frame.all_arms_boundary
-                                && at_boundary
+                                && arm_boundary
                                 && (frame.has_else || frame.entry_boundary);
                         } else {
+                            cond_boundary.insert(cond_ix, at_boundary);
                             hazards.push(Hazard {
                                 at: hash,
                                 witness: Some((opener, cond_ix)),
@@ -4556,11 +6121,54 @@ fn analyze_instance(
                 dirs.push(DirLoc { hash, witness: None });
 
                 if !all_live {
-                    mark_innermost_non_guard_non_inert(
-                        &mut cond_stack,
-                        HazardCause::SkippedInclude,
-                    );
-                    at_boundary = false;
+                    match skipped_inc_results.get(&hash) {
+                        Some(SkippedSiteEval::Unresolvable) => {
+                            let a = PlacementAssumptions::A1_A3_UNRESOLVABLE;
+                            assumptions.push((hash, a));
+                            all_assumptions.insert(a);
+                            if let Some(frame) = cond_stack.last_mut() {
+                                frame.arm_impossible_unresolvable = true;
+                            }
+                        }
+                        Some(SkippedSiteEval::PlatformSystem { .. }) => {
+                            let a = PlacementAssumptions::A2_PLATFORM;
+                            assumptions.push((hash, a));
+                            all_assumptions.insert(a);
+                        }
+                        Some(SkippedSiteEval::InertUser {
+                            impossible_unresolvable,
+                            boundary,
+                            macro_ops: skipped_mops,
+                            assumptions: a,
+                            ..
+                        }) => {
+                            assumptions.push((hash, *a));
+                            all_assumptions.insert(*a);
+                            for &(sym, is_define) in skipped_mops {
+                                macro_ops.push(MacroOp {
+                                    hash,
+                                    sym,
+                                    is_define,
+                                    unconditional: false,
+                                });
+                            }
+                            if *impossible_unresolvable && let Some(frame) = cond_stack.last_mut() {
+                                frame.arm_impossible_unresolvable = true;
+                            }
+                            match boundary {
+                                BoundaryEffect::Transparent => {}
+                                BoundaryEffect::EndsAtBoundary => at_boundary = true,
+                                BoundaryEffect::NonBoundary => at_boundary = false,
+                            }
+                        }
+                        Some(SkippedSiteEval::NonInert) | None => {
+                            mark_innermost_non_guard_non_inert(
+                                &mut cond_stack,
+                                HazardCause::SkippedInclude,
+                            );
+                            at_boundary = false;
+                        }
+                    }
                     i += 1;
                     continue;
                 }
@@ -4608,6 +6216,10 @@ fn analyze_instance(
                             at_boundary = true;
                         } else if let Some(child) = done_children.get(&child_base) {
                             entered_children.push(EnteredChild { hash, child_base });
+                            if !child.all_assumptions.is_empty() {
+                                assumptions.push((hash, child.all_assumptions));
+                                all_assumptions.insert(child.all_assumptions);
+                            }
                             if let Some(h) = child.first_hazard_any() {
                                 hazards.push(Hazard {
                                     at: hash,
@@ -4674,8 +6286,9 @@ fn analyze_instance(
             }
             &ScanEvent::LexError { at } => {
                 if let Some(frame) = cond_stack.iter_mut().rev().find(|f| !f.is_guard) {
+                    frame.arm_has_lex_error = true;
                     frame
-                        .non_inert_witness
+                        .arm_non_inert_witness
                         .get_or_insert(((frame.chain, frame.cur_arm), HazardCause::Other));
                 } else if all_live {
                     hazards.push(Hazard { at, witness: None, cause: HazardCause::Other });
@@ -4879,7 +6492,7 @@ fn analyze_instance(
                         frame.used_live_fixed_macro = true;
                     } else {
                         frame
-                            .non_inert_witness
+                            .arm_non_inert_witness
                             .get_or_insert(((frame.chain, frame.cur_arm), cause));
                     }
                 } else if all_live {
@@ -4932,6 +6545,8 @@ fn analyze_instance(
 
     hazards.sort_unstable_by_key(|h| h.at);
     unterminated.sort_unstable_by_key(|h| h.at);
+    macro_ops.sort_by_key(|op| op.hash);
+    assumptions.sort_by_key(|&(loc, _)| loc);
 
     InstanceScan {
         row_mismatch: false,
@@ -4953,6 +6568,8 @@ fn analyze_instance(
         shield_at,
         dead_ifndef_guard: raw.dead_ifndef_guard,
         macro_ops,
+        assumptions,
+        all_assumptions,
     }
 }
 
@@ -5249,9 +6866,18 @@ fn finish_arm_check(
     pp: &PpRecord,
     index: &PlacementIndex,
     frame: &mut CondFrame,
-) {
+    at_boundary: bool,
+) -> bool {
     if frame.is_guard {
-        return;
+        return at_boundary;
+    }
+    if !frame.arm_is_live && frame.arm_impossible_unresolvable && !frame.arm_has_lex_error {
+        // Under A1 + A3', an arm that unconditionally executes an unresolvable
+        // literal `#include` can never be live in any well-formed `C'`.
+        return frame.entry_boundary;
+    }
+    if let Some(w) = frame.arm_non_inert_witness {
+        frame.non_inert_witness.get_or_insert(w);
     }
     if frame.brace_depth != 0 || frame.brace_min < 0 {
         frame.non_inert_witness.get_or_insert(((frame.chain, frame.cur_arm), HazardCause::RuleB1));
@@ -5266,11 +6892,12 @@ fn finish_arm_check(
                 .get_or_insert(((frame.chain, frame.cur_arm), HazardCause::RuleB1));
         }
     }
+    at_boundary
 }
 
 fn mark_innermost_non_guard_non_inert(cond_stack: &mut [CondFrame], cause: HazardCause) {
     if let Some(frame) = cond_stack.iter_mut().rev().find(|f| !f.is_guard) {
-        frame.non_inert_witness.get_or_insert(((frame.chain, frame.cur_arm), cause));
+        frame.arm_non_inert_witness.get_or_insert(((frame.chain, frame.cur_arm), cause));
     }
 }
 
@@ -5877,6 +7504,8 @@ mod tests {
                 shield_at: None,
                 dead_ifndef_guard: None,
                 macro_ops: Vec::new(),
+                assumptions: Vec::new(),
+                all_assumptions: PlacementAssumptions::NONE,
             },
         );
         let cs = ConfigScopeIndex {
@@ -5890,6 +7519,9 @@ mod tests {
             inc_sites: Vec::new(),
             known_entered_bases: FxHashSet::default(),
             file_ends_at_boundary: FxHashMap::default(),
+            file_assumptions: FxHashMap::default(),
+            file_live_shielded_instances: FxHashMap::default(),
+            rule_e_skipped_assumptions: Vec::new(),
             all_unstable: false,
             pragma_pushed_or_popped: FxHashSet::default(),
             pure_split_openers: FxHashMap::default(),
@@ -5939,6 +7571,8 @@ mod tests {
             shield_at: None,
             dead_ifndef_guard: None,
             macro_ops: Vec::new(),
+            assumptions: Vec::new(),
+            all_assumptions: PlacementAssumptions::NONE,
         };
 
         // At TU scope (`lo == base`), the earlier ordinary hazard wins over a

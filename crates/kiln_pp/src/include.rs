@@ -6,9 +6,79 @@
 //! (`#include`) and WP-016 (`#embed`); they plug in by implementing
 //! this trait. [`MemoryResolver`] is an in-memory resolver for tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use kiln_source::{FileId, SourceManager, Span};
+
+/// Canonical identity of a resolved skipped `#include` target (WP-5271).
+/// Used for cycle detection, memoization, and matching against live `FileId`s
+/// in `SourceManager`.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum SkippedTargetKey {
+    /// Already known in the TU's `SourceManager` (loaded, lazy, or identified).
+    File(FileId),
+    /// Regular disk file identified by canonical path.
+    Disk(PathBuf),
+    /// Overlay-created virtual file identified by its stable overlay identity.
+    Overlay(String),
+    /// In-memory file (`MemoryResolver` / `MemoryFs`) identified by `(space, path)`.
+    Memory(u8, String),
+}
+
+/// One resolved, readable non-platform skipped `#include` target (WP-5271).
+#[derive(Clone, Debug)]
+pub struct ResolvedSkippedHeader {
+    /// Canonical identity for memoization and cycle detection.
+    pub key: SkippedTargetKey,
+    /// The `FileId` in the TU's `SourceManager`, if this file is already known
+    /// to `sm` (live entered, guard-skipped, identified, or virtual).
+    pub sm_file: Option<FileId>,
+    /// Path/name used as `include_search_name` when resolving nested `"..."`
+    /// includes inside this header.
+    pub search_name: String,
+    /// Decoded UTF-8 source text.
+    pub text: Arc<str>,
+}
+
+/// Result of resolving a literal `#include` directive for skipped-include
+/// analysis (WP-5271), without mutating the preprocessor or `SourceManager`.
+#[derive(Clone, Debug)]
+pub enum SkippedLookupResult {
+    /// Resolved to a readable non-platform file to be verified by bounded
+    /// transitive lexing.
+    Found(ResolvedSkippedHeader),
+    /// Literal angle `#include <...>` resolved to a system or toolchain
+    /// resource-dir header (platform text under A2'(i); not read or lexed).
+    PlatformSystem {
+        /// Existing `FileId` in `sm`, if this file is already known to `sm`.
+        sm_file: Option<FileId>,
+    },
+    /// Search completed cleanly across this run's include search path and no
+    /// matching file exists (A1/A3'-unresolvable).
+    NotFound,
+    /// Lookup could not prove non-existence or could not read/decode the file
+    /// (e.g. unsupported resolver, I/O error, non-UTF-8, size limit, or overlay
+    /// loader failure). Callers must fail closed.
+    Opaque,
+}
+
+/// Read-only, side-effect-free `#include` lookup snapshot attached to a
+/// [`crate::PpRecord`] for post-preprocessing skipped-include analysis (WP-5271).
+pub trait SkippedIncludeLookup: std::fmt::Debug + Send + Sync {
+    /// Resolves a literal `#include "name"` (`angled = false`) or
+    /// `#include <name>` (`angled = true`) from an includer whose search path
+    /// name is `includer_search_name`, using the exact same search rules as live
+    /// `#include` without mutating `sm`.
+    fn resolve_skipped(
+        &self,
+        sm: &SourceManager,
+        name: &str,
+        angled: bool,
+        includer_search_name: Option<&str>,
+    ) -> SkippedLookupResult;
+}
 
 /// Which construct asked for a file.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -210,6 +280,13 @@ pub trait IncludeResolver {
         let _ = (sm, file, main_dir);
         None
     }
+
+    /// Returns a standalone read-only snapshot of this resolver's `#include`
+    /// lookup state for post-preprocessing skipped-include analysis (WP-5271).
+    /// Returns `None` if unsupported (callers fail closed).
+    fn skipped_include_lookup(&self) -> Option<Arc<dyn SkippedIncludeLookup>> {
+        None
+    }
 }
 
 /// The resolver installed by default: finds nothing. `#include` then
@@ -243,13 +320,26 @@ impl IncludeResolver for NoIncludes {
 ///
 /// `#include_next` from a header found at index `i` finds only
 /// `next_headers` entries (a second "directory" at index `i + 1`).
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct MemoryResolver {
     headers: HashMap<String, String>,
     system_headers: HashMap<String, String>,
     next_headers: HashMap<String, String>,
     resources: HashMap<String, Vec<u8>>,
-    loaded: HashMap<(u8, String), FileId>,
+    loaded: Arc<Mutex<HashMap<(u8, String), FileId>>>,
+}
+
+impl Clone for MemoryResolver {
+    fn clone(&self) -> Self {
+        let loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        Self {
+            headers: self.headers.clone(),
+            system_headers: self.system_headers.clone(),
+            next_headers: self.next_headers.clone(),
+            resources: self.resources.clone(),
+            loaded: Arc::new(Mutex::new(loaded)),
+        }
+    }
 }
 
 impl MemoryResolver {
@@ -287,7 +377,8 @@ impl MemoryResolver {
     }
 
     fn load(&mut self, sm: &SourceManager, dir: u8, name: &str, text: &str) -> Option<FileId> {
-        if let Some(&f) = self.loaded.get(&(dir, name.to_string())) {
+        let mut loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&f) = loaded.get(&(dir, name.to_string())) {
             if sm.is_loaded(f) {
                 return Some(f);
             }
@@ -295,17 +386,65 @@ impl MemoryResolver {
             return Some(f);
         }
         let f = sm.add_virtual(name, text.to_string()).ok()?;
-        self.loaded.insert((dir, name.to_string()), f);
+        loaded.insert((dir, name.to_string()), f);
         Some(f)
     }
 
     fn identify(&mut self, sm: &SourceManager, dir: u8, name: &str) -> FileId {
-        if let Some(&f) = self.loaded.get(&(dir, name.to_string())) {
+        let mut loaded = self.loaded.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(&f) = loaded.get(&(dir, name.to_string())) {
             return f;
         }
         let f = sm.add_identified_virtual(name);
-        self.loaded.insert((dir, name.to_string()), f);
+        loaded.insert((dir, name.to_string()), f);
         f
+    }
+}
+
+#[derive(Debug)]
+struct MemorySkippedLookup {
+    headers: HashMap<String, Arc<str>>,
+    system_headers: HashSet<String>,
+    loaded: Arc<Mutex<HashMap<(u8, String), FileId>>>,
+}
+
+impl SkippedIncludeLookup for MemorySkippedLookup {
+    fn resolve_skipped(
+        &self,
+        sm: &SourceManager,
+        name: &str,
+        angled: bool,
+        _includer_search_name: Option<&str>,
+    ) -> SkippedLookupResult {
+        if let Some(text) = self.headers.get(name) {
+            let sm_file = self
+                .loaded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&(0, name.to_owned()))
+                .copied()
+                .or_else(|| sm.file_ids().find(|&f| sm.is_virtual(f) && sm.file_name(f) == name));
+            let key = sm_file.map_or_else(
+                || SkippedTargetKey::Memory(0, name.to_owned()),
+                SkippedTargetKey::File,
+            );
+            return SkippedLookupResult::Found(ResolvedSkippedHeader {
+                key,
+                sm_file,
+                search_name: name.to_owned(),
+                text: Arc::clone(text),
+            });
+        }
+        if angled && self.system_headers.contains(name) {
+            let sm_file = self
+                .loaded
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&(1, name.to_owned()))
+                .copied();
+            return SkippedLookupResult::PlatformSystem { sm_file };
+        }
+        SkippedLookupResult::NotFound
     }
 }
 
@@ -406,5 +545,17 @@ impl IncludeResolver for MemoryResolver {
             return SkippedIncResolution::Found(self.identify(sm, 1, name));
         }
         SkippedIncResolution::NotFound
+    }
+
+    fn skipped_include_lookup(&self) -> Option<Arc<dyn SkippedIncludeLookup>> {
+        Some(Arc::new(MemorySkippedLookup {
+            headers: self
+                .headers
+                .iter()
+                .map(|(k, v)| (k.clone(), Arc::<str>::from(v.as_str())))
+                .collect(),
+            system_headers: self.system_headers.keys().cloned().collect(),
+            loaded: Arc::clone(&self.loaded),
+        }))
     }
 }

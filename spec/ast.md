@@ -2994,6 +2994,13 @@ is equivalent to passing `outer = ast.tu`.
 `FrontEnd::placement_admissible(file, offset)` and
 `FrontEnd::placement_admissible_in(file, offset, outer)` read the same
 evidence from the run and return `NoRecord` when the run omitted the record.
+`placement_admissible_with_evidence`, `placement_admissible_in_with_evidence`,
+`FrontEnd::placement_admissible_with_evidence`, and
+`FrontEnd::placement_admissible_in_with_evidence` return a `PlacementEvidence`
+pairing `Placement` with `PlacementAssumptions` recording which step-7
+skipped-include or guard-reentry assumptions (`A1/A3'-unresolvable`,
+`A2'-platform`, `R1-transitive-lex`, `A4-guard-reentry`) were relied upon
+(WP-5271).
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3232,12 +3239,46 @@ The position must satisfy each step in order.
      with fixed balanced braces inside a live `Taken` arm whose parsed
      enclosing opening is unchanged), no lexer error, and only inert
      directives (conditionals, `#define`, `#undef`, `#error`, `#warning`,
-     `#line`/linemarkers, null `#`, known scope-free `#pragma`s, or a live
-     balanced hazard-free `#include` with a stable operand). A skipped
-     `#include`/`#include_next`/`#import`/`#embed`, unknown directive, or
-     unterminated chain is non-inert, placing a hazard at `#endif` (or the
-     opener if unterminated) for every later `at` in that instance (`at`
-     inside the chain's own live arm remains admissible).
+     `#line`/linemarkers, null `#`, known scope-free `#pragma`s, a live
+     balanced hazard-free `#include` with a stable operand, or a certified
+     skipped literal `#include`). A skipped `#include` (literal `"..."` or
+     `<...>` header-name only — `#include_next`, `#import`, `#embed`, and
+     macro-form `#include` remain non-inert) is certified inert without
+     preprocessing the alternative configuration under three rules (WP-5271),
+     using the unit's read-only include-search snapshot (no resolver fails
+     closed):
+     1. **`A1/A3'-unresolvable`:** A literal `#include` (quoted or angle)
+        that definitively resolves to no file on this run's include search
+        path (A3') cannot succeed in any well-formed `C'` (A1). An inactive
+        arm (without lex errors) that unconditionally executes such an
+        unresolvable `#include` — directly or at top level of an
+        unconditionally included skipped user header — is impossible/inert
+        and boundary-neutral (`Transparent`).
+     2. **`A2'-platform`:** A literal angle `#include <...>` (not quoted
+        `"..."`) resolving to a system or toolchain resource-dir header
+        (`Characteristic::is_system()` or toolchain origin) is platform text
+        under A2'(i), assumed balanced with no user macro effects and no
+        non-system entries without reading or lexing the file, and is
+        boundary-neutral (`Transparent`).
+     3. **`R1-transitive-lex`:** Any other literal `#include` resolving to a
+        readable non-platform UTF-8 regular file is verified by cycle-safe,
+        bounded (depth, file count, byte, and token budgets; any bound hit
+        fails closed), per-file memoized transitive lexing. Every `#define`,
+        `#undef`, `push_macro`/`pop_macro`, and non-guard tested identifier
+        in the transitive closure feeds the unit's `NameTable` as a
+        conditional non-guard definition/undef before `finalize` (preserving
+        a live guarded file's own include guard), and the target and all its
+        reachable children must satisfy R1's exact inertness rules (brace
+        balance with non-negative prefix depth across every arm and top
+        level, no `Hot` mention including macros defined inside the skipped
+        closure, no lex error, and only inert directives, applying rules
+        (1)–(3) recursively), with its exact cycle-safe `BoundaryEffect`
+        updating declaration-boundary tracking for H2.
+     Any other skipped inclusion (`#include_next`, `#import`, `#embed`,
+     macro-form `#include`, unreadable/opaque target, or exceeded budget),
+     unknown directive, or unterminated chain is non-inert, placing a hazard
+     at `#endif` (or the opener if unterminated) for every later `at` in
+     that instance (`at` inside the chain's own live arm remains admissible).
    - **R2 (Shared text):** A live mention `m` before `at` not inside a chain
      closed before `at` is a hazard if `Hot(m)` and `Unstable(m)`.
    - **R3 (Inclusions):** Every entered non-TU-system `#include` before `at`
@@ -3258,9 +3299,18 @@ The position must satisfy each step in order.
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
      platform and open names); and (**H4**) every entered user `#include` in
-     `G` (and any PCH / `-include` prefix), as well as the entered instance
-     of any guard- or once-skipped `#include` in `G`, ends at a declaration
-     boundary or is empty.
+     `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
+     is empty, and every guard- or once-skipped `#include` of file `f` in `G`
+     either has every entered instance of `f` ending at a declaration
+     boundary or is dominated by an earlier non-prefix live entry of `f`
+     (same root, strictly earlier in their lowest common ancestor instance
+     under a prefix of `s`'s non-guard conditional stack, with every step
+     below the LCA a known non-prefix site outside non-guard conditionals)
+     that established a strict A4 include guard (empty replacement, single
+     physical `#define` site, unused in bodies/running text, never
+     `#undef`'d or conditionally defined, whole file wrapped by the guard)
+     or an effective unconditional `#pragma once` (`A4-guard-reentry`,
+     WP-5271).
    - **Rule E (single entry):** The *path* of `at` is the chain of file
      instances from the main file to `at`'s file. A path file `f` has an
      *entry* `e(f)`: the start of the translation unit for the main file,
@@ -3279,9 +3329,16 @@ The position must satisfy each step in order.
        by guard or once, and its operand is a header-name, or a macro form
        whose identifiers, closing over read definitions, are all Fixed and
        include no built-in macro (`__FILE__`, `__LINE__`, `__COUNTER__`,
-       `__INCLUDE_LEVEL__`, ...). Every other site is *open*: skipped by a
-       conditional, `#include_next`, any other operand, or no entered or
-       skipped file. An open site may enter any file in `C'`, and any text
+       `__INCLUDE_LEVEL__`, ...). A skipped literal `#include` certified
+       under R1 (WP-5271) is likewise not *open*: an `A1/A3'-unresolvable`
+       site enters no file; an `A2'-platform` site enters at most its
+       resolved `SourceManager` file (if any, by A2'(i)); and an
+       `R1-transitive-lex` site is *known* for every `SourceManager` file
+       `g` in its reachable transitive closure (preserving `ConditionalEntry`
+       whenever a skipped `#include` directly or transitively reaches a path
+       file before its shield). Every other site is *open*: uncertified
+       skipped inclusion, `#include_next`, any other operand, or no entered
+       or skipped file. An open site may enter any file in `C'`, and any text
        this run did not read.
      - **E0:** every path directive is a known site.
      - Walk the path from `at`'s file up to the main file with a *horizon*
@@ -3442,13 +3499,16 @@ The position must satisfy each step in order.
      **H1** forbids directives inside `outer`'s head, **H2** requires every
      conditional directive in `G(outer)` to sit at a declaration boundary
      (catching braceless `extern "C"` / `extern "C++"` / `export` arms,
-     `struct`-or-`namespace` heads, and unread `#include`s directly preceding
-     `outer` without a separating declaration), **H3** requires every mention
-     in `G(outer)` outside a closed chain (and any mention supplying the last
-     token of the previous lexical sibling) to be stable (catching unstable
-     prefix macros such as `PFX namespace legacy {`), and **H4** requires
-     every entered or guard-/once-skipped user `#include` in `G(outer)` to end
-     at a declaration boundary or be empty.
+     `struct`-or-`namespace` heads, and uncertified or non-boundary skipped
+     `#include`s directly preceding `outer` without a separating declaration),
+     **H3** requires every mention in `G(outer)` outside a closed chain (and
+     any mention supplying the last token of the previous lexical sibling) to
+     be stable (catching unstable prefix macros such as
+     `PFX namespace legacy {`), and **H4** requires every entered user
+     `#include` in `G(outer)` to end at a declaration boundary or be empty,
+     and every guard- or once-skipped `#include` in `G(outer)` to either end
+     at a declaration boundary or be dominated by an earlier non-prefix live
+     entry establishing a strict A4 guard or unconditional `#pragma once`.
    Because edits within `outer` close and reopen only the openings from `outer`
    inwards, text strictly before `G(outer)` shifts `outer` and its halves
    alike, while anything in `G(outer)`, `outer`'s head, or `outer`'s body
