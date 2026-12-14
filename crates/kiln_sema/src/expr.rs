@@ -8513,19 +8513,23 @@ impl Sema<'_, '_> {
     ) -> bool {
         // The layout read is a variable initialization's read (WP-5058).
         self.note_var_init_type_read(ty);
-        self.check_trait_operand_named(kind, Self::trait_name(kind), ty, loc, range)
+        self.check_trait_operand_named(kind, Self::trait_name(kind), ty, loc, range, false)
     }
 
-    /// [`Self::check_trait_operand`] with the operator spelled `name` in
-    /// the diagnostics (`alignas(type-id)`, [dcl.align]/3: as
-    /// `alignas(alignof(type-id))`; clang `CheckAlignasTypeArgument`).
-    pub(crate) fn check_trait_operand_named(
+    /// [dcl.align]/3: `alignas(type-id)` uses the type's alignment after
+    /// validating it as an alignof operand (clang `CheckAlignasTypeArgument`).
+    pub(crate) fn check_alignas_type_operand(&mut self, ty: QualType, loc: Loc) -> bool {
+        self.check_trait_operand_named(TraitKind::AlignOf, "alignas", ty, loc, None, true)
+    }
+
+    fn check_trait_operand_named(
         &mut self,
         kind: TraitKind,
         name: &'static str,
         ty: QualType,
         loc: Loc,
         range: Option<kiln_source::Span>,
+        reads_alignment: bool,
     ) -> bool {
         if self.is_error_type(ty) {
             return false;
@@ -8586,7 +8590,11 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
-        let _ = self.query_type_size_align(check);
+        if reads_alignment {
+            let _ = self.query_type_size_align(check);
+        } else {
+            self.record_trait_operand_layout(check);
+        }
         true
     }
 
