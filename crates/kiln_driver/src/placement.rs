@@ -491,6 +491,24 @@ pub enum ExternalMacroNeutrality {
     Unknown(UnknownNeutralityReason),
 }
 
+/// Result of [`external_macro_neutrality_with_options`]: the per-command
+/// head-neutrality verdict paired with any certification assumptions and
+/// waived non-live skipped `#include` sites relied upon under A6
+/// (spec/ast.md §4.3.1, WP-5282).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalMacroNeutralityEvidence {
+    /// Per-command head-neutrality verdict for the queried macro name.
+    pub verdict: ExternalMacroNeutrality,
+    /// Certification assumptions relied upon. Contains
+    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] if and only if one
+    /// or more never-entered skipped `#include` sites were waived under A6.
+    pub assumptions: PlacementAssumptions,
+    /// Complete set of waived non-live skipped `#include` sites (or
+    /// [`AssumedObservedArms::Unknown`] if any waived site could not be stably
+    /// identified) relied upon under A6.
+    pub assumed_observed_arms: AssumedObservedArms,
+}
+
 /// Why a file offset cannot be certified as a place for a paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PlacementReason {
@@ -665,6 +683,14 @@ pub fn placement_admissible_in_with_options(
 /// Requires a [`kiln_pp::PpRecordScope::Full`] preprocessing record; returns
 /// [`ExternalMacroNeutrality::Unknown`] with
 /// [`UnknownNeutralityReason::IncompleteRecord`] otherwise.
+///
+/// Uses default options (A6 OFF): any never-entered skipped `#include`
+/// (including inside a skipped conditional arm or false `#if __has_include`)
+/// returns [`ExternalMacroNeutrality::Unknown`] with
+/// [`UnknownNeutralityReason::NeverEnteredHeader`]. Use
+/// [`external_macro_neutrality_with_options`] with
+/// [`PlacementOptions::with_a6`] to opt into waiving non-live skipped `#include`
+/// sites with exact per-answer waived-site evidence.
 #[must_use]
 pub fn external_macro_neutrality(
     ast: &Ast,
@@ -673,6 +699,29 @@ pub fn external_macro_neutrality(
     name: &str,
 ) -> ExternalMacroNeutrality {
     config_scope::external_macro_neutrality(ast, sm, pp, name)
+}
+
+/// Like [`external_macro_neutrality`], accepting caller opt-in
+/// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
+/// (spec/ast.md §4.3.1, WP-5282).
+///
+/// When `options.a6_observed_configurations` is `false`, returns the exact same
+/// verdict as [`external_macro_neutrality`] with empty assumptions and
+/// [`AssumedObservedArms::None`]. When `true`, never-entered `#include` sites
+/// inside skipped conditional arms (including false `#if __has_include(...)`
+/// groups) may be waived under A6, recording
+/// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] and every waived
+/// [`WaivedArmTarget::SkippedInclude`] site in
+/// [`ExternalMacroNeutralityEvidence::assumed_observed_arms`].
+#[must_use]
+pub fn external_macro_neutrality_with_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    name: &str,
+    options: &PlacementOptions,
+) -> ExternalMacroNeutralityEvidence {
+    config_scope::external_macro_neutrality_with_options(ast, sm, pp, name, options)
 }
 
 /// Returns every macro name observed in this compile command that is proven
@@ -1070,6 +1119,27 @@ impl crate::front_end::FrontEnd<'_, '_> {
             return ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord);
         };
         external_macro_neutrality(self.ast, self.sm, pp, name)
+    }
+
+    /// Like [`Self::external_macro_neutrality`], accepting caller opt-in
+    /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
+    /// (spec/ast.md §4.3.1, WP-5282).
+    #[must_use]
+    pub fn external_macro_neutrality_with_options(
+        &self,
+        name: &str,
+        options: &PlacementOptions,
+    ) -> ExternalMacroNeutralityEvidence {
+        let Some(pp) = self.pp.record() else {
+            return ExternalMacroNeutralityEvidence {
+                verdict: ExternalMacroNeutrality::Unknown(
+                    UnknownNeutralityReason::IncompleteRecord,
+                ),
+                assumptions: PlacementAssumptions::NONE,
+                assumed_observed_arms: AssumedObservedArms::None,
+            };
+        };
+        external_macro_neutrality_with_options(self.ast, self.sm, pp, name, options)
     }
 
     /// Returns every macro name observed in this compile command that is proven

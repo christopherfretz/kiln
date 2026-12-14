@@ -3029,10 +3029,11 @@ assumptions, assumed external-macro sets, and assumed observed arms through
 `RequalSession::assumed_observed_arms`,
 `RequalSession::split_cut_assumed_observed_arms`, and
 `RequalSession::directive_assumed_observed_arms` (WP-5275, WP-5278, WP-5282).
-`external_macro_neutrality`, `non_neutral_external_macros`,
-`FrontEnd::external_macro_neutrality`, and
+`external_macro_neutrality`, `external_macro_neutrality_with_options`,
+`non_neutral_external_macros`, `FrontEnd::external_macro_neutrality`,
+`FrontEnd::external_macro_neutrality_with_options`, and
 `FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
-query over a full preprocessing record (WP-5278).
+query over a full preprocessing record (WP-5278, WP-5282).
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3179,10 +3180,15 @@ The position must satisfy each step in order.
      `external_macro_neutrality(ast, sm, pp, name)` (and
      `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
      across a compile command's full preprocessing record (`PpRecord::defs()`,
-     `undefs()`, `skipped_macros()`, `stack_events()`, and live `incs()`),
-     returning:
+     `undefs()`, `skipped_macros()`, `stack_events()`, `incs()`, and
+     `skipped_inclusions()`) with default options (A6 OFF).
+     `external_macro_neutrality_with_options(ast, sm, pp, name, options)` (and
+     `FrontEnd::external_macro_neutrality_with_options(name, options)`) accepts
+     `PlacementOptions` and returns `ExternalMacroNeutralityEvidence { verdict,
+     assumptions, assumed_observed_arms }`:
      - `ExternalMacroNeutrality::NonNeutral(NonNeutralMacroProvenance)` (always
-       taking precedence over `Unknown`) with `file`, 1-based `line`, `loc`,
+       taking precedence over `Unknown`, with empty assumptions and
+       `AssumedObservedArms::None`) with `file`, 1-based `line`, `loc`,
        and `NonNeutralMacroReason` when any live definition observed in the
        command has a scope/linkage/module keyword, unbalanced braces/Rule-B
        violation, unbalanced `()`/`[]`, non-inert `_Pragma`, `defined` in body,
@@ -3196,20 +3202,31 @@ The position must satisfy each step in order.
        non-neutral branch, or a reference to a macro whose own verdict is
        `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
        a skipped `#define` (`skipped_macros`, which carries no replacement
-       list), `push_macro`/`pop_macro`, a live `#include` in `pp.incs()` whose
-       body was not entered and recorded in this command (such as `NotFound`,
-       `DepthLimit`, `Malformed`, or a guard-/once-skipped re-entry of a file
-       never entered in this record), an opaque builtin, or an incomplete /
-       `Structure`-only / PCH-restored / precompiled record (`TRUNCATED`,
-       `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+       list), `push_macro`/`pop_macro`, a never-entered `#include`
+       (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
+       `pp.incs()` whose body was not entered and recorded in this command—such
+       as `NotFound`, `DepthLimit`, `Malformed`, or a guard-/once-skipped
+       re-entry of a file never entered in this record—or, when A6 is OFF, any
+       unentered `#include` in `pp.skipped_inclusions()`, including skipped
+       conditional arms and false `#if __has_include(...)` groups), an opaque
+       builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
+       record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
-       no skipped `#define` or unentered live `#include` could supply an unseen
-       definition in this command; headers inside skipped conditional arms or
-       false `#if __has_include(...)` groups are never entered by this command
-       and define nothing in it, while move-invariance checks independently
-       refuse any edit that would flip arm liveness).
+       no skipped `#define` or unentered `#include` could supply an unseen
+       definition). When `options.a6_observed_configurations` is `true` and the
+       only remaining never-entered headers are skipped `#include` sites in
+       `pp.skipped_inclusions()` (skipped conditional arms or false
+       `#if __has_include(...)` groups) none of which were live in another
+       inclusion instance of this command, `external_macro_neutrality_with_options`
+       waives them under A6, returns `HeadNeutral`, sets
+       `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`, and lists every waived
+       site as `WaivedArmTarget::SkippedInclude` in `assumed_observed_arms` (or
+       `AssumedObservedArms::Unknown` if any waived site lacks stable
+       provenance). Live unentered inclusions in `pp.incs()` and skipped
+       `#include` sites that were live in another inclusion instance of the same
+       command still return `Unknown(NeverEnteredHeader)` even with A6 ON.
      `non_neutral_external_macros(ast, sm, pp)` (and
      `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
      the command proven `NonNeutral` (including transitive macro-reference
@@ -3262,6 +3279,15 @@ The position must satisfy each step in order.
        opening while A6 waives and lists every non-live sibling arm (including
        an untaken implicit `#else` arm) whose differing delta caused the
        cross-configuration mismatch.
+     - **Multiply-included headers (command-wide live-arm check):** A6 computes
+       the command-wide set of conditional arms (including taken implicit
+       `#else` arms) and `#include` sites that were live in **any** inclusion
+       instance of the current compile command. If a header is included multiple
+       times taking different arms across inclusion instances and waiving a
+       hazard in one instance would require listing an arm (or `#include` site)
+       that was live in another inclusion instance, kiln **fails closed** and
+       refuses (same refusal as A6 OFF) rather than ever listing a live arm as
+       waived.
      - **Move-invariance preservation:** A6 does NOT disable or weaken any
        move-invariance check (`exact_path` directive-sequence and macro-binding
        verification, or `RequalSession` split-cut `macro_state_stable` checks):

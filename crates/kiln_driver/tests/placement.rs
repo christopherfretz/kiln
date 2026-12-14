@@ -13,9 +13,10 @@ use kiln_driver::{
     AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality, NonNeutralMacroReason,
     Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason as R,
     UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
-    non_neutral_external_macros, placement_admissible, placement_admissible_in,
-    placement_admissible_in_with_evidence, placement_admissible_in_with_options,
-    placement_admissible_with_evidence, placement_admissible_with_options,
+    external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
+    placement_admissible_in, placement_admissible_in_with_evidence,
+    placement_admissible_in_with_options, placement_admissible_with_evidence,
+    placement_admissible_with_options,
 };
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions};
@@ -11624,26 +11625,41 @@ int ok = NEUTRAL_NUM;
     }
 
     // 2. Skipped-arm `#include`s and false `#if __has_include(...)` misses
-    //    (WP-5282): headers never entered in THIS compile command define
-    //    nothing in it, so absent/neutral names return `HeadNeutral`, while
-    //    proven `NonNeutral` still reports `NonNeutral`, and `Structure` scope
-    //    still returns `Unknown(IncompleteRecord)`.
+    //    (WP-5282):
+    //    - A6 OFF (`external_macro_neutrality` / `PlacementOptions::off()`):
+    //      returns `Unknown(NeverEnteredHeader)` for absent/neutral names,
+    //      with empty assumptions and `AssumedObservedArms::None`.
+    //    - A6 ON (`external_macro_neutrality_with_options(..., &with_a6())`):
+    //      returns `HeadNeutral` with `A6_OBSERVED_CONFIGURATIONS` and EVERY
+    //      waived skipped `#include` site listed as `WaivedArmTarget::SkippedInclude`.
+    //    - Proven `NonNeutral` still reports `NonNeutral` with NO A6 tag, and
+    //      `Structure` scope stays `Unknown(IncompleteRecord)` under both.
     std::fs::write(dir.join("never_entered.h"), "#define HIDDEN_BAD namespace h {\n").unwrap();
-    let skipped_cases = [
+    let a6_off = PlacementOptions::off();
+    let a6_on = PlacementOptions::with_a6();
+    let skipped_cases: &[(&str, &str, &[&str])] = &[
         (
             "literal_skipped_include",
             "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include \"never_entered.h\"\n#endif\nint x = OK_M;\n",
+            &["#include \"never_entered.h\""],
         ),
         (
             "macro_form_skipped_include",
             "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include NEVER_HDR_MACRO\n#endif\nint x = OK_M;\n",
+            &["#include NEVER_HDR_MACRO"],
         ),
         (
             "has_include_miss",
             "#define OK_M 1\n#define BAD_M namespace q {\n#if __has_include(\"no_such_hdr.h\")\n#include \"no_such_hdr.h\"\n#endif\nint x = OK_M;\n",
+            &["#include \"no_such_hdr.h\""],
+        ),
+        (
+            "both_skipped_arm_and_has_include_miss",
+            "#define OK_M 1\n#define BAD_M namespace q {\n#ifdef ALT\n#include \"never_entered.h\"\n#endif\n#if __has_include(\"no_such_hdr.h\")\n#include \"no_such_hdr.h\"\n#endif\nint x = OK_M;\n",
+            &["#include \"never_entered.h\"", "#include \"no_such_hdr.h\""],
         ),
     ];
-    for (label, src) in skipped_cases {
+    for &(label, src, expected_incs) in skipped_cases {
         for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
             with_front_end(
                 dir.as_ref(),
@@ -11652,24 +11668,92 @@ int ok = NEUTRAL_NUM;
                 src,
                 PpRecordScope::Full,
                 |u| {
-                    assert_eq!(
-                        external_macro_neutrality(u.ast, u.sm, u.pp, "ABSENT_M"),
-                        ExternalMacroNeutrality::HeadNeutral,
-                        "{label} {compat} absent name with only skipped-arm includes must be HeadNeutral"
-                    );
-                    assert_eq!(
-                        external_macro_neutrality(u.ast, u.sm, u.pp, "OK_M"),
-                        ExternalMacroNeutrality::HeadNeutral,
-                        "{label} {compat} neutral name with only skipped-arm includes must be HeadNeutral"
-                    );
-                    match external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_M") {
-                        ExternalMacroNeutrality::NonNeutral(p) => {
-                            assert_eq!(p.line, 2);
-                            assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                    for query in ["ABSENT_M", "OK_M", "HIDDEN_BAD"] {
+                        // A6 OFF: Unknown(NeverEnteredHeader).
+                        assert_eq!(
+                            external_macro_neutrality(u.ast, u.sm, u.pp, query),
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::NeverEnteredHeader
+                            ),
+                            "{label} {compat} A6 OFF `{query}` must be Unknown(NeverEnteredHeader)"
+                        );
+                        let off_ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, query, &a6_off,
+                        );
+                        assert_eq!(
+                            off_ev.verdict,
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::NeverEnteredHeader
+                            ),
+                            "{label} {compat} A6 OFF with_options `{query}`"
+                        );
+                        assert_eq!(off_ev.assumptions, PlacementAssumptions::NONE);
+                        assert_eq!(off_ev.assumed_observed_arms, AssumedObservedArms::None);
+
+                        // A6 ON: HeadNeutral + A6 tag + exact SkippedInclude site(s).
+                        let on_ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, query, &a6_on,
+                        );
+                        assert_eq!(
+                            on_ev.verdict,
+                            ExternalMacroNeutrality::HeadNeutral,
+                            "{label} {compat} A6 ON `{query}` must be HeadNeutral"
+                        );
+                        assert_eq!(
+                            on_ev.assumptions,
+                            PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                            "{label} {compat} A6 ON `{query}` must carry A6 tag"
+                        );
+                        let waived = on_ev
+                            .assumed_observed_arms
+                            .known()
+                            .expect("A6 ON must list known SkippedInclude site(s)");
+                        assert_eq!(
+                            waived.len(),
+                            expected_incs.len(),
+                            "{label} {compat} `{query}` waived sites: {waived:?}"
+                        );
+                        for (idx, &inc_txt) in expected_incs.iter().enumerate() {
+                            let expected_lo = u32::try_from(src.find(inc_txt).unwrap()).unwrap();
+                            let expected_hi = expected_lo + u32::try_from(inc_txt.len()).unwrap();
+                            let expected_cid = u32::try_from(idx).unwrap();
+                            assert!(
+                                waived.iter().any(|t| matches!(
+                                    t,
+                                    WaivedArmTarget::SkippedInclude {
+                                        file,
+                                        chain_id,
+                                        arm_index: 0,
+                                        byte_range,
+                                        include_text,
+                                    } if file.ends_with("unit.cpp")
+                                        && *chain_id == expected_cid
+                                        && *byte_range == (expected_lo, expected_hi)
+                                        && include_text == inc_txt
+                                )),
+                                "{label} {compat} `{query}` missing SkippedInclude `{inc_txt}` in {waived:?}"
+                            );
                         }
-                        other => {
-                            panic!("{label} {compat} BAD_M must still be NonNeutral, got {other:?}")
+                    }
+
+                    // Proven NonNeutral wins under both A6 OFF and A6 ON, with NO A6 tag.
+                    for opts in [&a6_off, &a6_on] {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "BAD_M", opts,
+                        );
+                        match ev.verdict {
+                            ExternalMacroNeutrality::NonNeutral(p) => {
+                                assert_eq!(p.line, 2);
+                                assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                            }
+                            other => {
+                                panic!(
+                                    "{label} {compat} BAD_M must still be NonNeutral, got {other:?}"
+                                )
+                            }
                         }
+                        assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
                     }
                 },
             );
@@ -11680,14 +11764,78 @@ int ok = NEUTRAL_NUM;
                 src,
                 PpRecordScope::Structure,
                 |u| {
-                    assert_eq!(
-                        external_macro_neutrality(u.ast, u.sm, u.pp, "ABSENT_M"),
-                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord),
-                        "{label} {compat} Structure scope must stay Unknown(IncompleteRecord)"
-                    );
+                    for opts in [&a6_off, &a6_on] {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "ABSENT_M", opts,
+                        );
+                        assert_eq!(
+                            ev.verdict,
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::IncompleteRecord
+                            ),
+                            "{label} {compat} Structure scope must stay Unknown(IncompleteRecord)"
+                        );
+                        assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                    }
                 },
             );
         }
+    }
+
+    // 3. Clean TU with A6 ON: no skipped includes -> NO A6 tag emitted (biconditional sync).
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            "#define OK_M 1\nint x = OK_M;\n",
+            PpRecordScope::Full,
+            |u| {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "ABSENT_M", &a6_on);
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            },
+        );
+    }
+
+    // 4. Unidentifiable skipped include site (`<stdin>`) with A6 ON ->
+    //    `HeadNeutral` + `A6_OBSERVED_CONFIGURATIONS` + `AssumedObservedArms::Unknown`.
+    {
+        let stdin_src =
+            "#define OK_M 1\n#ifdef ALT\n#include \"never_entered.h\"\n#endif\nint x = OK_M;\n";
+        let sm = SourceManager::new();
+        let symbols = Arc::new(Interner::new());
+        let file = sm.add_virtual("<stdin>", stdin_src.to_owned()).unwrap();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions { std: Std::Cxx17, decl_extents: true, ..Default::default() };
+        let mut po = PpOptions::new(Std::Cxx17);
+        po.pp_record = true;
+        po.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &symbols, po);
+        pp.set_include_resolver(Box::new(MemoryResolver::new()));
+        pp.enter_main_file(file);
+        let (tu, pp) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&symbols),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "{:?}", sink.take());
+        let rec = pp.record().expect("record enabled");
+        assert_eq!(
+            external_macro_neutrality(&tu.ast, &sm, rec, "ABSENT_M"),
+            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+        );
+        let on_ev = external_macro_neutrality_with_options(&tu.ast, &sm, rec, "ABSENT_M", &a6_on);
+        assert_eq!(on_ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+        assert_eq!(on_ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        assert_eq!(on_ev.assumed_observed_arms, AssumedObservedArms::Unknown);
     }
 }
 
@@ -12554,4 +12702,218 @@ namespace legacy {
     assert_eq!(known.union(&AssumedObservedArms::None), known);
     assert_eq!(known.union(&AssumedObservedArms::Unknown), AssumedObservedArms::Unknown);
     assert_eq!(AssumedObservedArms::Unknown.union(&known), AssumedObservedArms::Unknown);
+}
+
+/// WP-5282: A header included multiple times in one compile command taking
+/// different arms across inclusion instances MUST fail closed under A6 —
+/// an arm (or `#include` site) live in ANY inclusion instance of the command
+/// is NEVER listed as a waived non-live arm.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5282_a6_multiply_included_header_fails_closed() {
+    let dir = scratch::scratch("wp5282-a6-multi-inc");
+    let a6_off = PlacementOptions::off();
+    let a6_on = PlacementOptions::with_a6();
+
+    // 1. Two-arm header included twice: arm 0 (`#ifdef OPEN_IT`) live in 1st
+    //    inclusion, arm 1 (`#else`) live in 2nd inclusion.
+    std::fs::write(dir.join("h.h"), "#ifdef OPEN_IT\nnamespace hh {\n#else\n}\n#endif\n").unwrap();
+    let src_two_arm = "int head0;\n#define OPEN_IT\n#include \"h.h\"\nint x;\n#undef OPEN_IT\n#include \"h.h\"\nint tail;\n";
+    let at_x = before(src_two_arm, "int x;");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_two_arm,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(u.at_opts(at_x, &a6_off), Err(R::OpeningSpansFiles));
+                assert_eq!(u.at_opts(at_x, &a6_on), Err(R::OpeningSpansFiles));
+                for off in [78, 79, 88, 89] {
+                    assert!(
+                        matches!(
+                            u.at_opts(off, &a6_off),
+                            Err(R::ConditionalArmChangesScope { .. })
+                        ),
+                        "{compat} offset {off} A6 OFF must refuse ConditionalArmChangesScope, got {:?}",
+                        u.at_opts(off, &a6_off)
+                    );
+                    assert!(
+                        matches!(u.at_opts(off, &a6_on), Err(R::ConditionalArmChangesScope { .. })),
+                        "{compat} offset {off} A6 ON must ALSO refuse (never waive an arm live in another inclusion), got {:?}",
+                        u.at_opts(off, &a6_on)
+                    );
+                }
+            },
+        );
+    }
+
+    // 2. `#elif` header included twice:
+    //    (a) Different arms live across inclusions (`MODE=1` then `MODE=2`) ->
+    //        MUST REFUSE under A6 ON.
+    //    (b) Same arm live in both inclusions (`MODE=3` both times; arms 0 & 1
+    //        never live in either inclusion) -> A6 OFF refuses, A6 ON certifies
+    //        and lists ONLY arms 0 and 1 (never arm 2).
+    std::fs::write(
+        dir.join("m.h"),
+        "#if MODE == 1\nnamespace m1 {\n#elif MODE == 2\n}\n#else\nint m3_decl;\n#endif\n",
+    )
+    .unwrap();
+    let src_elif_diff = "\
+int head0;
+#define MODE 1
+#include \"m.h\"
+int mid;
+#undef MODE
+#define MODE 2
+#include \"m.h\"
+int tail;
+";
+    let at_elif_mid = before(src_elif_diff, "int mid;");
+    let at_elif_tail = before(src_elif_diff, "int tail;");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_elif_diff,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(u.at_opts(at_elif_mid, &a6_off), Err(R::OpeningSpansFiles));
+                assert_eq!(u.at_opts(at_elif_mid, &a6_on), Err(R::OpeningSpansFiles));
+                assert!(
+                    matches!(
+                        u.at_opts(at_elif_tail, &a6_off),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{compat} #elif multi-inc tail A6 OFF must refuse"
+                );
+                assert!(
+                    matches!(
+                        u.at_opts(at_elif_tail, &a6_on),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{compat} #elif multi-inc tail A6 ON must refuse, got {:?}",
+                    u.at_opts(at_elif_tail, &a6_on)
+                );
+            },
+        );
+    }
+
+    std::fs::write(
+        dir.join("m_same.h"),
+        "#if MODE == 1\nnamespace m1 {\n#elif MODE == 2\n}\n#else\nextern int m3_ok;\n#endif\n",
+    )
+    .unwrap();
+    let src_elif_same = "\
+#define MODE 3
+#include \"m_same.h\"
+#include \"m_same.h\"
+namespace legacy {
+  int move();
+  int stay();
+}
+";
+    let at_same_stay = before(src_elif_same, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_elif_same,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(at_same_stay, &a6_off).is_err());
+                let ev = u
+                    .at_opts(at_same_stay, &a6_on)
+                    .unwrap_or_else(|e| panic!("{compat} same-arm multi-inc A6 ON: {e:?}"));
+                assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+                let arms = ev.assumed_observed_arms.known().expect("known waived arms");
+                assert_eq!(arms.len(), 2, "{compat} expected only arms 0 & 1: {arms:?}");
+                assert!(arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { file, chain_id: 0, arm_index: 0, condition_text, .. }
+                        if file.ends_with("m_same.h") && condition_text == "#if MODE == 1"
+                )));
+                assert!(arms.iter().any(|t| matches!(
+                    t,
+                    WaivedArmTarget::ConditionalArm { file, chain_id: 0, arm_index: 1, condition_text, .. }
+                        if file.ends_with("m_same.h") && condition_text == "#elif MODE == 2"
+                )));
+            },
+        );
+    }
+
+    // 3. Implicit `#else` header included twice (arm 0 live in 1st inclusion,
+    //    implicit `#else` live in 2nd inclusion) -> MUST REFUSE under A6 ON.
+    std::fs::write(dir.join("imp.h"), "#ifdef OPEN_IT\nnamespace hh {\n#endif\n").unwrap();
+    let src_imp_multi = "\
+#define OPEN_IT
+#include \"imp.h\"
+int x;
+#undef OPEN_IT
+#include \"imp.h\"
+int y;
+}
+int tail;
+";
+    let at_imp_y = before(src_imp_multi, "int y;");
+    let at_imp_tail = before(src_imp_multi, "int tail;");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_imp_multi,
+            PpRecordScope::Full,
+            |u| {
+                assert_eq!(u.at_opts(at_imp_y, &a6_off), Err(R::OpeningSpansFiles));
+                assert_eq!(u.at_opts(at_imp_y, &a6_on), Err(R::OpeningSpansFiles));
+                assert!(u.at_opts(at_imp_tail, &a6_off).is_err());
+                assert!(
+                    matches!(
+                        u.at_opts(at_imp_tail, &a6_on),
+                        Err(R::ConditionalArmChangesScope { .. })
+                    ),
+                    "{compat} implicit-else multi-inc tail A6 ON must refuse, got {:?}",
+                    u.at_opts(at_imp_tail, &a6_on)
+                );
+            },
+        );
+    }
+
+    // 4. Macro-form `#include` site in a header included twice: live in 1st
+    //    inclusion, skipped in 2nd inclusion -> `external_macro_neutrality_with_options`
+    //    with A6 ON MUST fail closed to `Unknown(NeverEnteredHeader)`.
+    std::fs::write(dir.join("leaf.h"), "#define LEAF_OK 1\n").unwrap();
+    std::fs::write(dir.join("inc_twice.h"), "#ifdef DO_INC\n#include HDR_NAME\n#endif\n").unwrap();
+    let src_inc_twice = "\
+#define HDR_NAME \"leaf.h\"
+#define DO_INC
+#include \"inc_twice.h\"
+#undef DO_INC
+#include \"inc_twice.h\"
+int done = LEAF_OK;
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            src_inc_twice,
+            PpRecordScope::Full,
+            |u| {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "ABSENT_M", &a6_on);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader),
+                    "{compat} multiply-included macro #include site live elsewhere must fail closed"
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            },
+        );
+    }
 }

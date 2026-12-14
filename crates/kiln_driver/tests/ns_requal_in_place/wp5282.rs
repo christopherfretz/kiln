@@ -13,7 +13,8 @@ use kiln_driver::front_end::{FrontEndOptions, run_front_end};
 use kiln_driver::{
     AddedUsingDirective, AssumedExternalMacros, AssumedObservedArms, BoundarySide,
     ExternalMacroNeutrality, OpeningWrapSegment, PlacementAssumptions, PlacementOptions,
-    RequalReason, RequalSession, SplitSide, WaivedArmTarget, external_macro_neutrality,
+    RequalReason, RequalSession, SplitSide, UnknownNeutralityReason, WaivedArmTarget,
+    external_macro_neutrality, external_macro_neutrality_with_options,
     placement_admissible_with_options,
 };
 
@@ -392,8 +393,10 @@ VER_END
     // 2. Declaration move across `#define OTHER_OS` / `#undef OTHER_OS` that
     //    flips whether `#ifdef OTHER_OS / #include "never_entered.h" / #endif`
     //    is live in THIS compile command:
-    //    - `external_macro_neutrality` returns `HeadNeutral` for an absent name
-    //      (the skipped `#include` was never entered in P);
+    //    - A6 OFF `external_macro_neutrality` returns `Unknown(NeverEnteredHeader)`;
+    //    - A6 ON `external_macro_neutrality_with_options` returns `HeadNeutral`
+    //      with `A6_OBSERVED_CONFIGURATIONS` and `SkippedInclude` for
+    //      `#include "never_entered.h"`;
     //    - `placement_admissible_with_options(..., &a6_on)` certifies the paste
     //      position inside `namespace dest`;
     //    - Yet moving the declaration containing `#ifdef OTHER_OS` across
@@ -439,13 +442,29 @@ int moved_fn() {
         let report = run_front_end("kiln++", &cl, fe_opts.clone(), |fe| {
             let pp = fe.pp.record().unwrap();
             let main_fid = fe.main_file.unwrap();
-            // `external_macro_neutrality` returns `HeadNeutral` for an absent
-            // macro despite the skipped-arm `#include "never_entered.h"`.
+            // A6 OFF: `external_macro_neutrality` stays `Unknown(NeverEnteredHeader)`.
             assert_eq!(
                 external_macro_neutrality(fe.ast, fe.sm, pp, "TOTALLY_ABSENT"),
-                ExternalMacroNeutrality::HeadNeutral,
-                "{compat} absent macro with skipped-arm include must be HeadNeutral"
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader),
+                "{compat} A6 OFF absent macro with skipped-arm include must be Unknown(NeverEnteredHeader)"
             );
+            // A6 ON: `external_macro_neutrality_with_options` returns `HeadNeutral`
+            // with `A6_OBSERVED_CONFIGURATIONS` and lists `#include "never_entered.h"`.
+            let on_ev = external_macro_neutrality_with_options(
+                fe.ast,
+                fe.sm,
+                pp,
+                "TOTALLY_ABSENT",
+                &a6_on,
+            );
+            assert_eq!(on_ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(on_ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            let waived = on_ev.assumed_observed_arms.known().expect("known skipped include");
+            assert!(waived.iter().any(|t| matches!(
+                t,
+                WaivedArmTarget::SkippedInclude { include_text, .. }
+                    if include_text == "#include \"never_entered.h\""
+            )));
             // Destination paste position inside `namespace dest {` is admissible
             // under both A6 OFF and A6 ON (before `#undef OTHER_OS`).
             let paste_off = u32::try_from(move_src.find("}\n#undef OTHER_OS").unwrap()).unwrap();
