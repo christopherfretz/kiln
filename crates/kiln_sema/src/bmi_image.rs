@@ -272,7 +272,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `keys_left_out`, and the selection-coverage region parts (`DeclType`,
 /// `EnumBase`, `Contract`, `Body`, `Members`, `FunctionDefault`) in its
 /// regions.
-pub(crate) const IMAGE_VERSION: u32 = 212;
+/// Version 213 (WP-5252) validates `REF_IN_REQUIRES` in `WrittenRef::extra_flags`
+/// (`REF_EXTRA_MASK`) for entries written inside a `requires`-expression.
+pub(crate) const IMAGE_VERSION: u32 = 213;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

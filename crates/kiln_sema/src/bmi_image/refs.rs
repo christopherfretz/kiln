@@ -7052,6 +7052,10 @@ mod tests {
         table(&mut no_entity).entries[0].words[2] = NONE;
         assert!(decode(&encode(&no_entity)).is_err(), "would-be-dependent without an entity");
         assert!(decode_with(&encode(&no_entity), false).is_ok());
+
+        let mut in_req = with_table();
+        table(&mut in_req).entries[0].extra_flags = kiln_ast::written_refs::REF_IN_REQUIRES;
+        assert_eq!(decode(&encode(&in_req)).as_ref(), Ok(&in_req));
     }
 
     #[test]

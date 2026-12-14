@@ -2038,6 +2038,26 @@ mod tests {
     }
 
     #[test]
+    fn in_requires_extra_flag_round_trips() {
+        use crate::written_refs::REF_IN_REQUIRES;
+
+        let mut ast = new_ast();
+        ast.written_refs.set_on(true);
+        let e = WrittenRef {
+            flags: REF_DEPENDENT,
+            extra_flags: REF_IN_REQUIRES,
+            ..entry(RefQualifier::NONE)
+        };
+        let id = ast.written_refs.push(e).expect("on");
+        assert!(ast.written_refs.get(id).in_requires_expr());
+        let bytes = put(&ast);
+        let mut back = new_ast();
+        back.get_written_refs(&mut Reader::new(&bytes), (true, false), 0).expect("read");
+        assert!(back.written_refs.get(id).in_requires_expr());
+        assert_eq!(back.written_refs.get(id).extra_flags, REF_IN_REQUIRES);
+    }
+
+    #[test]
     fn dependent_type_member_pattern_round_trips() {
         use crate::written_refs::DependentLookupKind;
 

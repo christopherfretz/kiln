@@ -14,9 +14,10 @@ use kiln_ast::names::{DeclName, OverloadedOperator as OO};
 use kiln_ast::types::{ArgView, Nns, TemplateName, TypeFlags, TypeView};
 use kiln_ast::written_refs::{
     AdlSet, FOUND_ADL, FOUND_DEPENDENT_BASE, FOUND_UNRESOLVED_USING, FoundDecl, PatternNode,
-    QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_INEXACT,
-    REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault, RefLookup, RefMark,
-    RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId, WrittenRef, WrittenRefId,
+    QualLink, QualPath, QualStep, REF_DEPENDENT, REF_DEPENDENT_TYPE_MEMBER, REF_IN_REQUIRES,
+    REF_INEXACT, REF_MEMBER, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RangeFault,
+    RefLookup, RefMark, RefQualifier, RefRole, RefUdirPath, Route, RouteKind, RouteSetId,
+    WrittenRef, WrittenRefId,
 };
 use kiln_ast::{DeclId, ExprId, NnsId, QualType};
 use kiln_diag::DiagId;
@@ -6232,7 +6233,7 @@ impl Sema<'_, '_> {
         let MeasuredName { written, range, exact } = at;
         let written_lo = written.lo;
         let flags = if exact { flags } else { flags | REF_INEXACT };
-        let extra_flags = if flags & REF_DEPENDENT != 0
+        let mut extra_flags = if flags & REF_DEPENDENT != 0
             && entity.is_none()
             && self.ast.written_refs.is_dependent_type_qualifier(qualifier)
         {
@@ -6240,6 +6241,9 @@ impl Sema<'_, '_> {
         } else {
             0
         };
+        if !self.templ.req_ctx.is_empty() {
+            extra_flags |= REF_IN_REQUIRES;
+        }
         let mut r = WrittenRef {
             range,
             entity,

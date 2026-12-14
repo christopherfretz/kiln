@@ -105,6 +105,11 @@ pub enum Uncovered {
     /// A dependent entry in a declaration attribute or alignment specifier
     /// (`alignas`, `enable_if`, etc.) of a redeclared entity (§18.18).
     DeclAttribute,
+    /// A dependent entry inside a `requires`-expression outside a covering
+    /// `Constraint` part of its own entity (§18.18, WP-5252): failed lookups
+    /// inside such a `requires`-expression settle the requirement to `false`
+    /// without recording a specialization row, a satisfaction key, or a miss.
+    RequiresExpr,
 }
 
 /// Why a pattern site's selections may be missing from the rows of its
@@ -189,6 +194,7 @@ impl CoverageGap {
             CoverageGap::Uncovered { kind: Uncovered::DeclAttribute } => {
                 "uncovered(decl-attribute)"
             }
+            CoverageGap::Uncovered { kind: Uncovered::RequiresExpr } => "uncovered(requires-expr)",
             CoverageGap::Miss { .. } => "miss",
             CoverageGap::KeyAccount { .. } => "key-account",
         }
@@ -409,11 +415,13 @@ fn is_template_parm(ast: &Ast, d: DeclId) -> bool {
     )
 }
 
-/// `d` lifted from a function or template parameter to what declares it.
+/// `d` lifted from a function, template, or `requires`-expression parameter
+/// (and its `RequiresExprBody` scope) to what declares it.
 fn lift_parm(ast: &Ast, mut d: DeclId) -> DeclId {
-    for _ in 0..8 {
+    for _ in 0..16 {
         match ast.decls.get(d).kind() {
             DeclKind::ParmVar
+            | DeclKind::RequiresExprBody
             | DeclKind::TemplateTypeParm
             | DeclKind::NonTypeTemplateParm
             | DeclKind::TemplateTemplateParm => match ast.decls.get(d).ctx() {
@@ -1059,12 +1067,16 @@ fn enclosed_in_alias_template_pattern(ast: &Ast, mut d: DeclId) -> bool {
     false
 }
 
-/// The position of function parameter `p` in its function's parameter
-/// list.
-fn param_position(ast: &Ast, p: DeclId) -> Option<usize> {
+/// The position of a function or `requires`-expression parameter in its
+/// parameter list, tagged so function and `requires`-expression parameters
+/// never align with each other.
+fn param_position(ast: &Ast, p: DeclId) -> Option<(bool, usize)> {
     let f = ast.decls.get(p).ctx()?;
+    if ast.decls.get(f).kind() == DeclKind::RequiresExprBody {
+        return ast.decls.param(p).map(|pd| (true, usize::from(pd.index)));
+    }
     let params = ast.decls.function(f)?.params;
-    ast.lists.iter::<DeclId>(params).position(|q| q == p)
+    ast.lists.iter::<DeclId>(params).position(|q| q == p).map(|i| (false, i))
 }
 
 impl WrittenRefs {
@@ -1239,10 +1251,9 @@ impl WrittenRefs {
             if is_member_friend_site(self, ast, sm, owner, id, &every_spec_by_record) {
                 index.member_friend[id.index()] = true;
             }
+            let part = self.pattern_part_of(&index, id);
             let lacks_part = Self::redeclared(ast, owner)
-                && self
-                    .pattern_part_of(&index, id)
-                    .is_none_or(|p| !Self::part_covers_owner(ast, p, owner));
+                && part.is_none_or(|p| !Self::part_covers_owner(ast, p, owner));
             if lacks_part
                 && !index.member_friend[id.index()]
                 && is_decl_attr_site(self, ast, sm, owner, id)
@@ -1261,6 +1272,8 @@ impl WrittenRefs {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::DiscardedAliasArg);
             } else if index.spliced_pattern[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::SplicedPattern);
+            } else if self.is_uncovered_requires_site(ast, id, part.as_ref()) {
+                index.uncovered_holders.entry(entity).or_insert(Uncovered::RequiresExpr);
             }
             if lacks_part && !index.member_friend[id.index()] && !index.decl_attr[id.index()] {
                 index.unclassified_holders.entry(entity).or_insert(owner);
@@ -1626,6 +1639,27 @@ impl WrittenRefs {
         out
     }
 
+    /// Whether dependent entry `id` lies inside a `requires`-expression outside
+    /// a covering `Constraint` part of its own entity (§18.18, WP-5252): failed
+    /// lookups there settle the requirement to `false` without recording a
+    /// specialization row, a satisfaction key, or a miss.
+    fn is_uncovered_requires_site(
+        &self,
+        ast: &Ast,
+        id: WrittenRefId,
+        part: Option<&PatternPart>,
+    ) -> bool {
+        if !self.get(id).in_requires_expr() {
+            return false;
+        }
+        !part.is_some_and(|p| {
+            p.span.part == RegionPart::Constraint
+                && self
+                    .site_owner(ast, id)
+                    .is_some_and(|owner| Self::part_covers_owner(ast, *p, owner))
+        })
+    }
+
     /// The not-covered kind of site `id` (§18.9.1, §18.18), if it is one.
     fn uncovered_kind(
         &self,
@@ -1661,6 +1695,9 @@ impl WrittenRefs {
             }
             if ix.spliced_pattern.get(id.index()).copied().unwrap_or(false) {
                 return Some(Uncovered::SplicedPattern);
+            }
+            if self.is_uncovered_requires_site(ast, id, part) {
+                return Some(Uncovered::RequiresExpr);
             }
         }
         None

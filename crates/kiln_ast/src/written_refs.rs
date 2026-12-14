@@ -367,12 +367,16 @@ pub const REF_DEPENDENT_CALL: u8 = 8;
 /// noexcept-specifier or declarator type), or its position is not known to
 /// be unmangled (fail closed; spec/ast.md §18.12.8). Dumped `held`.
 pub const REF_CALL_HELD: u8 = 16;
+/// [`WrittenRef::extra_flags`]: this entry was written lexically inside a
+/// `requires`-expression (spec/ast.md §18.18, WP-5252).
+pub const REF_IN_REQUIRES: u8 = 32;
 /// All valid bits of [`WrittenRef::extra_flags`].
 pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT
     | REF_PACK_INDEX_QUALIFIER
     | REF_DEPENDENT_TYPE_MEMBER
     | REF_DEPENDENT_CALL
-    | REF_CALL_HELD;
+    | REF_CALL_HELD
+    | REF_IN_REQUIRES;
 
 /// A lookup deferred until instantiation of a written template pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -1174,6 +1178,13 @@ impl WrittenRef {
         } else {
             Some(self.extra_flags & REF_CALL_HELD != 0)
         }
+    }
+
+    /// Whether this entry was written lexically inside a `requires`-expression
+    /// (spec/ast.md §18.18, WP-5252).
+    #[inline]
+    pub const fn in_requires_expr(&self) -> bool {
+        self.extra_flags & REF_IN_REQUIRES != 0
     }
 
     /// The `how` the entry's other fields imply (spec/ast.md §18.7.5):
