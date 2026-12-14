@@ -37,7 +37,7 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{FileId, Loc, SourceManager, Span};
 
 use crate::placement::{
-    AssumedExternalMacros, PlacementAssumptions, PlacementOptions, is_live,
+    AssumedExternalMacros, AssumedObservedArms, PlacementAssumptions, PlacementOptions, is_live,
     placement_admissible_with_base_and_options, precedes_line_splice, source_instances,
 };
 
@@ -92,15 +92,18 @@ struct BoundaryCache {
 
 static DEFAULT_PLACEMENT_OPTIONS: PlacementOptions = PlacementOptions::off();
 static ASSUMED_EXTERNAL_MACROS_NONE: AssumedExternalMacros = AssumedExternalMacros::None;
+static ASSUMED_OBSERVED_ARMS_NONE: AssumedObservedArms = AssumedObservedArms::None;
 
-/// Heap-allocated step-7 placement options and assumed external-macro sets
-/// kept behind `Option<Box<...>>` so `size_of::<RequalSession>()` stays compact
-/// (WP-5278).
+/// Heap-allocated step-7 placement options, assumed external-macro sets (A5),
+/// and assumed non-live conditional arms (A6) kept behind `Option<Box<...>>`
+/// so `size_of::<RequalSession>()` stays compact (WP-5278, WP-5282).
 #[derive(Clone, Debug, Default)]
 struct RequalPlacementState {
     options: PlacementOptions,
     split_cut_or_paste_assumed: AssumedExternalMacros,
     directive_assumed: AssumedExternalMacros,
+    split_cut_or_paste_observed_arms: AssumedObservedArms,
+    directive_observed_arms: AssumedObservedArms,
 }
 
 /// The finished unit and proposed namespace edits for exact-site spelling
@@ -274,6 +277,41 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .map_or(&ASSUMED_EXTERNAL_MACROS_NONE, |s| &s.directive_assumed)
     }
 
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 across all placement,
+    /// split-cut, and added-directive checks performed during session
+    /// construction (WP-5282).
+    #[must_use]
+    pub fn assumed_observed_arms(&self) -> AssumedObservedArms {
+        let Some(state) = self.placement_state.as_deref() else {
+            return AssumedObservedArms::None;
+        };
+        state.split_cut_or_paste_observed_arms.union(&state.directive_observed_arms)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 by split-cut boundary
+    /// certification during session construction (WP-5282).
+    #[must_use]
+    pub fn split_cut_assumed_observed_arms(&self) -> &AssumedObservedArms {
+        if !self.opening_split {
+            return &ASSUMED_OBSERVED_ARMS_NONE;
+        }
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.split_cut_or_paste_observed_arms)
+    }
+
+    /// Returns the complete set of non-live conditional arms and skipped
+    /// `#include` sites assumed not taken under A6 by added using-directive
+    /// site certification during session construction (WP-5282).
+    #[must_use]
+    pub fn directive_assumed_observed_arms(&self) -> &AssumedObservedArms {
+        self.placement_state
+            .as_deref()
+            .map_or(&ASSUMED_OBSERVED_ARMS_NONE, |s| &s.directive_observed_arms)
+    }
+
     /// Uses the actual, independently admissible paste offsets for added
     /// declarations. Each location belongs to the destination opening in
     /// this unit. An addition without a supplied offset may have unknown
@@ -312,6 +350,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         let mut actuals = Vec::with_capacity(placements.len());
         let mut assumptions = PlacementAssumptions::NONE;
         let mut assumed_macros = AssumedExternalMacros::None;
+        let mut assumed_arms = AssumedObservedArms::None;
         for &(decl, at) in placements {
             let (file, offset) = sm.offset_of(at).ok_or(R::NoEvidence)?;
             let (ev, live_base) =
@@ -320,6 +359,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             let actual = ev.placement;
             assumptions.insert(ev.assumptions);
             assumed_macros.merge(&ev.assumed_external_macros);
+            assumed_arms.merge(&ev.assumed_observed_arms);
             let passed_base = Loc::from_raw(at.to_raw() - offset);
             // Accept either the exact entered inclusion instance or the
             // buffer's own `SourceManager::loc(file, offset)` range (for
@@ -334,13 +374,18 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             canonical.push((decl, live_at));
             actuals.push((decl, actual));
         }
-        let placement_state = if *options == DEFAULT_PLACEMENT_OPTIONS && assumed_macros.is_none() {
+        let placement_state = if *options == DEFAULT_PLACEMENT_OPTIONS
+            && assumed_macros.is_none()
+            && assumed_arms.is_none()
+        {
             None
         } else {
             Some(Box::new(RequalPlacementState {
                 options: options.clone(),
                 split_cut_or_paste_assumed: assumed_macros,
                 directive_assumed: AssumedExternalMacros::None,
+                split_cut_or_paste_observed_arms: assumed_arms,
+                directive_observed_arms: AssumedObservedArms::None,
             }))
         };
         let session = Self {

@@ -3000,28 +3000,35 @@ evidence from the run and return `NoRecord` when the run omitted the record.
 pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptions
 (`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
 `A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
-`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`) were
-relied upon (WP-5271, WP-5274, WP-5275) and `AssumedExternalMacros` recording
-the complete set of canonical external-macro names assumed head-neutral under
-A5 (WP-5278). `placement_admissible_with_options`,
-`placement_admissible_in_with_options`,
+`R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`,
+`A6-observed-configurations`) were relied upon (WP-5271, WP-5274, WP-5275,
+WP-5282), `AssumedExternalMacros` recording the complete set of canonical
+external-macro names assumed head-neutral under A5 (WP-5278), and
+`AssumedObservedArms` recording the complete set of non-live conditional arms
+and skipped `#include` sites assumed not taken under A6 (WP-5282).
+`placement_admissible_with_options`, `placement_admissible_in_with_options`,
 `FrontEnd::placement_admissible_with_options`, and
 `FrontEnd::placement_admissible_in_with_options` accept `&PlacementOptions`
 whose `a5: A5ExternalMacroPolicy` field defaults to `A5ExternalMacroPolicy::Off`
-and supports per-name allowlists (`PlacementOptions::with_a5_allowlist`) and
-discovery mode (`PlacementOptions::with_a5_discover_all`) (WP-5274, WP-5278).
-`RequalSession` likewise accepts `PlacementOptions` via
+(supporting per-name allowlists via `PlacementOptions::with_a5_allowlist` and
+discovery mode via `PlacementOptions::with_a5_discover_all`, WP-5274, WP-5278)
+and whose `a6_observed_configurations: bool` field defaults to `false`
+(`PlacementOptions::with_a6`, `PlacementOptions::with_a6_observed_configurations`,
+WP-5282). `RequalSession` likewise accepts `PlacementOptions` via
 `with_placement_options`, `with_placements_options`,
 `with_retained_openings_options`, `with_split_segments_options`,
 `with_nested_split_segments_options`, and `with_split_directive_pair_options`
 (defaulting to `PlacementOptions::off()`) and exposes the relied-upon
-assumptions and assumed external-macro sets through
+assumptions, assumed external-macro sets, and assumed observed arms through
 `RequalSession::placement_assumptions`,
 `RequalSession::split_cut_placement_assumptions`,
 `RequalSession::directive_placement_assumptions`,
 `RequalSession::assumed_external_macros`,
-`RequalSession::split_cut_assumed_external_macros`, and
-`RequalSession::directive_assumed_external_macros` (WP-5275, WP-5278).
+`RequalSession::split_cut_assumed_external_macros`,
+`RequalSession::directive_assumed_external_macros`,
+`RequalSession::assumed_observed_arms`,
+`RequalSession::split_cut_assumed_observed_arms`, and
+`RequalSession::directive_assumed_observed_arms` (WP-5275, WP-5278, WP-5282).
 `external_macro_neutrality`, `non_neutral_external_macros`,
 `FrontEnd::external_macro_neutrality`, and
 `FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
@@ -3168,30 +3175,106 @@ The position must satisfy each step in order.
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
 
-     **Per-command external-macro neutrality query (WP-5278):**
+     **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
      `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
      across a compile command's full preprocessing record (`PpRecord::defs()`,
-     `undefs()`, `skipped_macros()`, `stack_events()`, `skipped_inclusions()`,
-     and `incs()`), returning:
+     `undefs()`, `skipped_macros()`, `stack_events()`, and live `incs()`),
+     returning:
      - `ExternalMacroNeutrality::NonNeutral(NonNeutralMacroProvenance)` (always
        taking precedence over `Unknown`) with `file`, 1-based `line`, `loc`,
        and `NonNeutralMacroReason` when any live definition observed in the
        command has a scope/linkage/module keyword, unbalanced braces/Rule-B
        violation, unbalanced `()`/`[]`, non-inert `_Pragma`, `defined` in body,
-       or mixed object/function-like definitions;
+       mixed object/function-like definitions, or transitively references a
+       macro that evaluates to `NonNeutral` (inheriting that referent's
+       provenance; cycle-safe via an active visiting stack);
      - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
-       neutrality cannot be proven because of token pasting (`##`), a macro
-       alias, a skipped `#define` (`skipped_macros`, which carries no
-       replacement list), `push_macro`/`pop_macro`, a never-entered header
-       (skipped or failed `#include`), an opaque builtin, or an incomplete /
-       `Structure`-only / precompiled record;
-     - `ExternalMacroNeutrality::HeadNeutral` when every observed definition is
-       head-neutral (including proven absence when no skipped `#define` or
-       never-entered header could supply an unseen definition).
+       neutrality cannot be proven for this compile command because of token
+       pasting (`##`), an unclosable macro alias (`UnknownNeutralityReason::MacroAlias`:
+       a bare alias to an undefined name, a reference cycle `A -> B -> A` with no
+       non-neutral branch, or a reference to a macro whose own verdict is
+       `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
+       a skipped `#define` (`skipped_macros`, which carries no replacement
+       list), `push_macro`/`pop_macro`, a live `#include` in `pp.incs()` whose
+       body was not entered and recorded in this command (such as `NotFound`,
+       `DepthLimit`, `Malformed`, or a guard-/once-skipped re-entry of a file
+       never entered in this record), an opaque builtin, or an incomplete /
+       `Structure`-only / PCH-restored / precompiled record (`TRUNCATED`,
+       `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+     - `ExternalMacroNeutrality::HeadNeutral` when every observed live
+       definition is head-neutral and every macro referenced in its replacement
+       list closes transitively to `HeadNeutral` (including proven absence when
+       no skipped `#define` or unentered live `#include` could supply an unseen
+       definition in this command; headers inside skipped conditional arms or
+       false `#if __has_include(...)` groups are never entered by this command
+       and define nothing in it, while move-invariance checks independently
+       refuse any edit that would flip arm liveness).
      `non_neutral_external_macros(ast, sm, pp)` (and
      `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
-     the command proven `NonNeutral` with its provenance.
+     the command proven `NonNeutral` (including transitive macro-reference
+     closure) with its provenance.
+   - **A6 (`A6-observed-configurations`, caller opt-in, OFF by default; WP-5282).**
+     Controlled by `PlacementOptions::a6_observed_configurations: bool`
+     (`false` by default; when `false`, step-7 behavior and evidence are
+     byte-for-byte unchanged). When `true`, step 7 waives scope-neutrality
+     hazards that arise **solely** from conditional arms **not live in this
+     compile command**, under the caller's closed-world obligation that every
+     listed waived arm is either observed as live in another compile command
+     that certifies the same edit or confirmed dead across the caller's target
+     configurations.
+
+     **Per-answer waived-arm evidence (`AssumedObservedArms`) and completeness:**
+     Every certified answer records `AssumedObservedArms` (`None`,
+     `Known(BTreeSet<WaivedArmTarget>)`, or `Unknown`) alongside
+     `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS` (set if and only if an
+     A6 waiver was relied upon). Each `WaivedArmTarget` is either:
+     - `WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, byte_range, condition_text }`:
+       a non-live conditional arm identified by its source file name, 0-based
+       file-local conditional chain index in physical source order, 0-based arm
+       index (`0` for `#if`/`#ifdef`/`#ifndef`, `1..` for `#elif*`/`#else`, or
+       the number of explicit arms for an untaken implicit `#else` arm keyed at
+       its closing `#endif`), decoded byte range `(start, end)` of the
+       controlling directive, and exact trimmed source slice (or
+       `"implicit #else"`).
+     - `WaivedArmTarget::SkippedInclude { file, chain_id, arm_index, byte_range, include_text }`:
+       a skipped `#include` / `#include_next` / `#import` directive inside a
+       non-live conditional arm whose target header was never entered, listing
+       the `#include` site's file, enclosing non-live `(chain_id, arm_index)`,
+       byte range, and exact directive text.
+
+     If an A6-waived arm or skipped `#include` site cannot be stably identified
+     (for example due to an unnamed / `<stdin>` buffer, non-file location, or
+     incomplete conditional linkage), kiln returns
+     `AssumedObservedArms::Unknown` rather than a partial set.
+
+     **Live-arm, move-invariance, and A5-composition invariants:**
+     - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
+       running text: steps 1–6 (`NotMemberBoundary`, `InsideComment`,
+       `InsideDirective`, `InsideMacroInvocation`, `SkippedGroup`,
+       `OpeningSpansFiles`, `InsideLinkageOrExport`, `OuterNotEnclosing`),
+       live lex errors, live failed/opaque `#include`s, live `NonInertDir` /
+       non-inert `_Pragma`, live macro redefinitions/`#undef`s, live Rule-B
+       violations, `SystemIncludesUserText`, `DefinedInMacro`, BMI images, and
+       unterminated chains still refuse identically with A6 on. When a live arm
+       changes brace depth (e.g. `#ifdef ALT / namespace alt { / #else / ... / #endif`
+       under `-DALT`), all live AST/lexical/R4 checks still verify the live
+       opening while A6 waives and lists every non-live sibling arm (including
+       an untaken implicit `#else` arm) whose differing delta caused the
+       cross-configuration mismatch.
+     - **Move-invariance preservation:** A6 does NOT disable or weaken any
+       move-invariance check (`exact_path` directive-sequence and macro-binding
+       verification, or `RequalSession` split-cut `macro_state_stable` checks):
+       a move or split crossing `#define`/`#undef` that flips which conditional
+       arm is live in this command still refuses with A6 on.
+     - **A5 + A6 composition:** Knowing which conditional arms are live does not
+       pin the replacement list of an *open* external (`-D` / definedness-tested)
+       macro, so A6 alone NEVER waives `entry.is_open()` hazards (only A5 can).
+       When both A5 (`Allowlist` / `DiscoverAll`) and A6 are enabled, hazards
+       requiring both (including an A5 open macro in a unit that also has an
+       uncertified skipped `#include` in a non-live arm) compose cleanly and
+       report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
+       `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.

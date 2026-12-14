@@ -75,6 +75,11 @@ impl PlacementAssumptions {
     /// mentions, no lex errors, and no non-inert directives) closed all `d`
     /// braces strictly before `at` (WP-5275).
     pub const R1_EQUAL_DELTA_CHAIN: Self = Self(1 << 8);
+    /// **`A6-observed-configurations`**: caller opt-in assumption that
+    /// conditional arms not live in this compile command are never taken
+    /// without being observed by another compile command in the caller's
+    /// closed world (WP-5282).
+    pub const A6_OBSERVED_CONFIGURATIONS: Self = Self(1 << 9);
 
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
@@ -129,6 +134,9 @@ impl PlacementAssumptions {
         }
         if self.contains(Self::R1_EQUAL_DELTA_CHAIN) {
             out.push("R1-equal-delta-chain");
+        }
+        if self.contains(Self::A6_OBSERVED_CONFIGURATIONS) {
+            out.push("A6-observed-configurations");
         }
         out
     }
@@ -216,8 +224,113 @@ pub enum A5ExternalMacroPolicy {
     DiscoverAll,
 }
 
+/// One non-live conditional arm or skipped `#include` site waived under A6
+/// (`A6-observed-configurations`, spec/ast.md §4.3.1, WP-5282).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WaivedArmTarget {
+    /// A conditional arm that was NOT live in this compile command (including
+    /// an untaken implicit `#else` arm, keyed at its closing `#endif`).
+    ConditionalArm {
+        /// Source file name containing the conditional chain.
+        file: String,
+        /// 0-based conditional chain index within `file` in physical source order.
+        chain_id: u32,
+        /// 0-based arm index within the chain (`0` for `#if`/`#ifdef`/`#ifndef`,
+        /// `1..` for `#elif*`/`#else`, or the number of explicit arms for an
+        /// untaken implicit `#else` arm).
+        arm_index: u32,
+        /// Decoded byte range `(start, end)` of the waived arm's controlling
+        /// directive (or `#endif` for an implicit `#else`) in `file`.
+        byte_range: (u32, u32),
+        /// Exact trimmed source slice of the controlling directive line
+        /// (`#ifdef FOO`, `#elif ...`, `#else`), or `"implicit #else"` for an
+        /// untaken implicit `#else` arm.
+        condition_text: String,
+    },
+    /// A skipped `#include` (or `#include_next` / `#import`) directive inside a
+    /// non-live conditional arm whose target header was never entered.
+    SkippedInclude {
+        /// Source file name containing the skipped `#include` directive.
+        file: String,
+        /// 0-based conditional chain index of the enclosing non-live arm in `file`.
+        chain_id: u32,
+        /// 0-based arm index of the enclosing non-live arm in `chain_id`.
+        arm_index: u32,
+        /// Decoded byte range `(start, end)` of the `#include ...` directive line
+        /// in `file`.
+        byte_range: (u32, u32),
+        /// Exact trimmed source slice of the skipped `#include ...` directive.
+        include_text: String,
+    },
+}
+
+/// Complete set of non-live conditional arms and skipped `#include` sites
+/// assumed not taken under A6 (`A6-observed-configurations`, spec/ast.md
+/// §4.3.1, WP-5282).
+///
+/// Completeness is the soundness property: if A6 was relied upon and kiln
+/// cannot stably identify every relied-upon waived arm or skipped include site
+/// (for example due to missing source text, unmapped file identity, or
+/// incomplete conditional linkage), it returns [`Self::Unknown`] rather than a
+/// partial set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AssumedObservedArms {
+    /// No A6 observed-configuration waiver was relied upon (empty set).
+    #[default]
+    None,
+    /// Complete, closed, deterministic set of waived non-live conditional arms
+    /// and skipped `#include` sites for this answer.
+    Known(BTreeSet<WaivedArmTarget>),
+    /// A6 was relied upon, but at least one waived arm or skipped include site
+    /// could not be stably identified. Never treat this as an empty or partial
+    /// set.
+    Unknown,
+}
+
+impl AssumedObservedArms {
+    /// True when no A6 observed-configuration waiver was relied upon.
+    #[must_use]
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// True when A6 was relied upon and the waived arm set could not be closed.
+    #[must_use]
+    pub const fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+
+    /// Returns the complete waived-arm set when closed (`Known`).
+    #[must_use]
+    pub const fn known(&self) -> Option<&BTreeSet<WaivedArmTarget>> {
+        match self {
+            Self::Known(arms) => Some(arms),
+            Self::None | Self::Unknown => None,
+        }
+    }
+
+    /// Merges `other` into `self` (`None` is identity; `Unknown` absorbs).
+    pub fn merge(&mut self, other: &Self) {
+        match (&mut *self, other) {
+            (_, Self::None) | (Self::Unknown, _) => {}
+            (Self::None, Self::Known(b)) if b.is_empty() => {}
+            (Self::None, _) => *self = other.clone(),
+            (_, Self::Unknown) => *self = Self::Unknown,
+            (Self::Known(a), Self::Known(b)) => a.extend(b.iter().cloned()),
+        }
+    }
+
+    /// Returns the union of `self` and `other`.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let mut out = self.clone();
+        out.merge(other);
+        out
+    }
+}
+
 /// Caller opt-in options for step-7 placement certification
-/// (spec/ast.md §4.3.1, WP-5274, WP-5278).
+/// (spec/ast.md §4.3.1, WP-5274, WP-5278, WP-5282).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PlacementOptions {
     /// **A5 (`A5-external-defs-neutral`, [`A5ExternalMacroPolicy::Off`] by
@@ -227,47 +340,77 @@ pub struct PlacementOptions {
     /// together with the complete relied-upon set in
     /// [`PlacementEvidence::assumed_external_macros`].
     pub a5: A5ExternalMacroPolicy,
+    /// **A6 (`A6-observed-configurations`, `false` by default; WP-5282):**
+    /// when `true`, waives step-7 scope-neutrality hazards arising solely from
+    /// conditional arms that were NOT live in this compile command, leaving
+    /// every live-arm and move-invariance check in force. Every certified
+    /// answer that relies on A6 carries
+    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] together with the
+    /// complete relied-upon waived arm set in
+    /// [`PlacementEvidence::assumed_observed_arms`].
+    pub a6_observed_configurations: bool,
 }
 
 impl PlacementOptions {
-    /// Default options with A5 disabled.
+    /// Default options with A5 and A6 disabled.
     #[must_use]
     pub const fn off() -> Self {
-        Self { a5: A5ExternalMacroPolicy::Off }
+        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: false }
     }
 
-    /// Enables A5 ONLY for the named external macros.
+    /// Enables A5 ONLY for the named external macros (with A6 off).
     #[must_use]
     pub fn with_a5_allowlist<I, S>(names: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
     {
-        Self { a5: A5ExternalMacroPolicy::Allowlist(names.into_iter().map(Into::into).collect()) }
+        Self {
+            a5: A5ExternalMacroPolicy::Allowlist(names.into_iter().map(Into::into).collect()),
+            a6_observed_configurations: false,
+        }
     }
 
-    /// Enables A5 discovery mode: waives eligible open macros and reports the
-    /// complete relied-upon name set (or [`AssumedExternalMacros::Unknown`]) so
-    /// callers can verify each name externally and replay with
-    /// [`Self::with_a5_allowlist`].
+    /// Enables A5 discovery mode (with A6 off): waives eligible open macros and
+    /// reports the complete relied-upon name set (or
+    /// [`AssumedExternalMacros::Unknown`]) so callers can verify each name
+    /// externally and replay with [`Self::with_a5_allowlist`].
     #[must_use]
     pub const fn with_a5_discover_all() -> Self {
-        Self { a5: A5ExternalMacroPolicy::DiscoverAll }
+        Self { a5: A5ExternalMacroPolicy::DiscoverAll, a6_observed_configurations: false }
+    }
+
+    /// Enables A6 (`A6-observed-configurations`) with A5 off (WP-5282).
+    #[must_use]
+    pub const fn with_a6() -> Self {
+        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: true }
+    }
+
+    /// Sets A6 (`A6-observed-configurations`) on `self` (WP-5282).
+    #[must_use]
+    pub const fn with_a6_observed_configurations(mut self, enabled: bool) -> Self {
+        self.a6_observed_configurations = enabled;
+        self
     }
 }
 
 /// A certified paste position together with the step-7 certification
-/// assumptions and complete assumed external-macro name set relied upon
-/// (spec/ast.md §4.3.1, WP-5271, WP-5278).
+/// assumptions, complete assumed external-macro name set (A5), and complete
+/// assumed non-live arm set (A6) relied upon
+/// (spec/ast.md §4.3.1, WP-5271, WP-5278, WP-5282).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlacementEvidence {
     /// The certified opening and adjacent members.
     pub placement: Placement,
-    /// Step-7 skipped-include, guard-reentry, and macro assumptions relied upon.
+    /// Step-7 skipped-include, guard-reentry, macro, and observed-arm
+    /// assumptions relied upon.
     pub assumptions: PlacementAssumptions,
     /// Complete set of canonical external-macro names assumed head-neutral
     /// under A5 for this answer (WP-5278).
     pub assumed_external_macros: AssumedExternalMacros,
+    /// Complete set of non-live conditional arms and skipped `#include` sites
+    /// assumed not taken under A6 for this answer (WP-5282).
+    pub assumed_observed_arms: AssumedObservedArms,
 }
 
 /// Why a macro definition is proven non-head-neutral across a compile command
@@ -606,6 +749,7 @@ fn placement_admissible_in_with_evidence_and_base(
             placement,
             assumptions: step7.assumptions,
             assumed_external_macros: step7.assumed_external_macros,
+            assumed_observed_arms: step7.assumed_observed_arms,
         },
         base,
     ))
@@ -692,8 +836,9 @@ pub(crate) fn placement_admissible_lexical(
 /// Step 7 of [`placement_admissible`], allowing callers (such as in-place split
 /// cut validation) to pass `(opener_loc, opener_name, closer_name)` tuples for
 /// paired macro openers proved by `validate_reopen_chain` together with
-/// [`PlacementOptions`], returning the step-7 [`PlacementAssumptions`] and
-/// complete [`AssumedExternalMacros`] relied upon (WP-5275, WP-5278).
+/// [`PlacementOptions`], returning the step-7 [`PlacementAssumptions`],
+/// complete [`AssumedExternalMacros`], and complete [`AssumedObservedArms`]
+/// relied upon (WP-5275, WP-5278, WP-5282).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_placement_config_scope_exempt(
     ast: &Ast,
@@ -705,7 +850,7 @@ pub(crate) fn check_placement_config_scope_exempt(
     at: Loc,
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
-) -> Result<(PlacementAssumptions, AssumedExternalMacros), PlacementReason> {
+) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms), PlacementReason> {
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
@@ -722,7 +867,7 @@ pub(crate) fn check_placement_config_scope_exempt(
         exempt_pairs,
         options,
     )
-    .map(|ev| (ev.assumptions, ev.assumed_external_macros))
+    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms))
     .map_err(|(reason, _)| reason)
 }
 
