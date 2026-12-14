@@ -1371,16 +1371,8 @@ impl Preprocessor<'_, '_> {
         // merging), replays. A header that does not decode is used
         // anyway: sema then reports the file as corrupt ("The reader").
         if let Some(h) = bmi::image_header(&bytes) {
-            if let Some(expected) = self.modules.as_ref().and_then(|m| m.opts.image_version)
-                && h.version != expected
-            {
-                self.log_image(
-                    key,
-                    Some(format!(
-                        "its declaration image version is {}, expected {expected}",
-                        h.version
-                    )),
-                );
+            if let Some(why) = self.image_version_mismatch(h.version) {
+                self.log_image(key, Some(why));
                 return Some(c);
             }
             if c.files[0].path != h.main {
@@ -1471,6 +1463,12 @@ impl Preprocessor<'_, '_> {
         });
         self.queue(Marker::UnitEnd { key: key.to_owned(), image: None });
         None
+    }
+
+    fn image_version_mismatch(&self, version: u32) -> Option<String> {
+        let expected = self.modules.as_ref()?.opts.image_version?;
+        (version != expected)
+            .then(|| format!("its declaration image version is {version}, expected {expected}"))
     }
 
     /// Marks `names` (an image's gated names) seen from now on, so that a
