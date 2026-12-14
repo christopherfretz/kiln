@@ -63,22 +63,41 @@ struct Hazard {
     /// `PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`.
     waived_by_a5: bool,
     /// If `Some(until)`, active only for queries `at <= until` (cancelled for
-    /// every query strictly after `until`, used for paired conditional chains
-    /// and paired linkage macros).
+    /// every query strictly after `until`, used for paired conditional chains,
+    /// paired linkage macros, and equal-delta chains).
     cancelled_after: Option<Loc>,
+    /// If `Some(until)`, cancelled strictly after `until` ONLY when A5
+    /// (`a5_external_defs_neutral`) is enabled (used when a paired linkage
+    /// macro relies on an externally open head-neutral helper under A5).
+    cancelled_after_a5: Option<Loc>,
 }
 
 impl Hazard {
     const fn new(at: Loc, witness: Option<CondWitness>, cause: HazardCause) -> Self {
-        Self { at, witness, cause, waived_by_a5: false, cancelled_after: None }
+        Self {
+            at,
+            witness,
+            cause,
+            waived_by_a5: false,
+            cancelled_after: None,
+            cancelled_after_a5: None,
+        }
     }
 
     const fn a5_waivable(at: Loc, witness: Option<CondWitness>, cause: HazardCause) -> Self {
-        Self { at, witness, cause, waived_by_a5: true, cancelled_after: None }
+        Self {
+            at,
+            witness,
+            cause,
+            waived_by_a5: true,
+            cancelled_after: None,
+            cancelled_after_a5: None,
+        }
     }
 }
 
 /// A macro mention recorded in an instance's running text (for R4 / H3).
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Clone, Copy, Debug)]
 struct MentionRecord {
     lo: Loc,
@@ -88,6 +107,13 @@ struct MentionRecord {
     /// True iff this mention is a matched closer of a paired linkage/scope
     /// macro at a declaration boundary (admitted by H3 with `R1_PAIRED_CHAINS`).
     matched_paired_closer: bool,
+    /// True iff this mention is a matched closer of a paired linkage/scope
+    /// macro that relies on A5 for a nested head-neutral helper macro.
+    matched_paired_closer_a5: bool,
+    /// True iff this mention is a locally-Fixed, non-hot, Rule-B-clean user
+    /// macro invocation whose expansion is guaranteed to end at a declaration
+    /// boundary (`;` or `}`) in every configuration `C'` (WP-5275).
+    guaranteed_boundary: bool,
 }
 
 /// A directive location recorded in an instance (for R4 / H1).
@@ -230,6 +256,18 @@ struct SplitMacroDefSite {
     brace_count: usize,
 }
 
+/// Definition site of a Rule 3 paired linkage/scope opener or closer macro
+/// arm, recording any nested object-like helper macro references (WP-5275).
+#[derive(Clone)]
+struct PairedMacroDefSite {
+    instance_base: Loc,
+    def_hash: Loc,
+    cond_arm_path: CondArmPath,
+    brace_count: usize,
+    helpers: Vec<Symbol>,
+    trailing_helpers: Vec<Symbol>,
+}
+
 /// Whole-unit properties of a macro name `n` across all read files.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
@@ -262,9 +300,21 @@ struct NameEntry {
     /// Any read user `#define` body contained a scope/linkage/module keyword
     /// (`namespace`, `extern`, `inline`, `using`, `export`, `module`, `import`).
     has_scope_keyword: bool,
+    /// Any read user `#define` body contained a type/template head keyword
+    /// (`class`, `struct`, `union`, `enum`, `template`), closed over `body_refs`
+    /// (for equal-delta chain soundness guards, WP-5275).
+    has_type_head_keyword: bool,
     /// Any read user `#define` body contained a `_Pragma` that was not a known
-    /// scope-free pragma (fails Rule 1 head-neutrality).
+    /// scope-free diagnostic pragma (fails Rule 1 head-neutrality).
     has_non_inert_pragma: bool,
+    /// True iff every read user `#define` of this macro is object-like and
+    /// produces zero C++ tokens (empty, allowlisted diagnostic `_Pragma(...)`,
+    /// or recursive zero-C++-token helper macros), tracked for Rule 3 paired
+    /// macro boundary preservation (WP-5275).
+    all_defs_zero_cpp_tokens: bool,
+    zero_cpp_token_refs: Vec<Symbol>,
+    /// True iff any read user `#define` failed the zero-C++-token check.
+    non_zero_cpp_token_def: bool,
     /// Base comma-capability (`cc(n)`): `,` or variadic parameter at an exposed
     /// position in any read definition; closed to `cc*` in `finalize`.
     cc: bool,
@@ -304,6 +354,8 @@ struct NameEntry {
     /// taint still sets `hot_a5`.
     hot_a5: bool,
     hot_cause: Option<HazardCause>,
+    /// Local instability of this name itself (before closing over `body_refs`).
+    unstable_local: bool,
     unstable: bool,
     unstable_witness: Option<CondWitness>,
     /// True iff this name or any identifier in its transitive `body_refs`
@@ -313,6 +365,10 @@ struct NameEntry {
     fixed_braces: Option<(i32, i32)>,
     /// Declaration-boundary effect for fixed, non-paste user macros.
     boundary_effect: BoundaryEffect,
+    /// Guaranteed declaration-boundary effect for locally-Fixed, non-hot,
+    /// non-paste, Rule-B-clean user macros (even when a body identifier is a
+    /// non-hot transparent platform or head-neutral macro, WP-5275).
+    guaranteed_boundary_effect: BoundaryEffect,
     /// Eligible for Rule P static paste evaluation: unique non-variadic user
     /// `#define` with `##`, otherwise Fixed (ignoring `has_paste`), Rule-B-clean,
     /// and all body identifiers Fixed, non-hot, non-paste, and non-open.
@@ -325,20 +381,27 @@ struct NameEntry {
     /// object-like namespace-opener sequence `[inline] namespace ... {`.
     non_pure_ns_opener_def: bool,
     /// Any read user `#define` of this name was neither empty nor a pure
-    /// object-like linkage/namespace/brace opener (`extern "..." {`,
-    /// `[inline] namespace ... {`, or `{`) for Rule 3 paired macros.
+    /// object-like linkage/namespace/brace opener (with optional allowlisted
+    /// diagnostic `_Pragma` and object-like helper macros) for Rule 3 paired macros.
     non_pure_paired_opener_def: bool,
     /// Any read user `#define` of this name was neither empty nor pure `}+`.
     non_pure_rbrace_def: bool,
+    /// Any read user `#define` of this name was neither empty nor a pure
+    /// object-like `}+` closer (with optional allowlisted diagnostic `_Pragma`
+    /// and object-like helper macros) for Rule 3 paired macros.
+    non_pure_paired_closer_def: bool,
     /// All read user `#define` sites of this name while every definition stays
     /// a pure `[inline] namespace ... {` opener (or empty).
     pure_opener_defs: Vec<SplitMacroDefSite>,
     /// All read user `#define` sites of this name while every definition stays
-    /// a pure linkage/namespace/brace opener (or empty) for Rule 3 paired macros.
-    pure_paired_opener_defs: Vec<SplitMacroDefSite>,
+    /// a pure linkage/namespace/brace opener (with optional helpers) for Rule 3.
+    pure_paired_opener_defs: Vec<PairedMacroDefSite>,
     /// All read user `#define` sites of this name while every definition stays
     /// pure `}+` closing braces (or empty).
     pure_closer_defs: Vec<SplitMacroDefSite>,
+    /// All read user `#define` sites of this name while every definition stays
+    /// a pure `}+` closer (with optional helpers) for Rule 3.
+    pure_paired_closer_defs: Vec<PairedMacroDefSite>,
     /// Single physical `(FileId, byte_offset)` where this user macro was
     /// `#define`d, if every read `#define` of it occurred at the exact same
     /// site (strict A4 include-guard check).
@@ -496,7 +559,33 @@ impl NameTable {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
+    fn record_paired_def_site(
+        info: Option<(usize, Vec<Symbol>, Vec<Symbol>)>,
+        site: Option<DefineSiteInfo>,
+        non_pure: &mut bool,
+        defs: &mut Vec<PairedMacroDefSite>,
+    ) {
+        if let (
+            Some((brace_count, helpers, trailing_helpers)),
+            Some((instance_base, def_hash, cond_arm_path)),
+        ) = (info, site)
+            && !*non_pure
+        {
+            defs.push(PairedMacroDefSite {
+                instance_base,
+                def_hash,
+                cond_arm_path,
+                brace_count,
+                helpers,
+                trailing_helpers,
+            });
+        } else {
+            *non_pure = true;
+            defs.clear();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
     fn record_user_define(
         &mut self,
         interner: &Interner,
@@ -520,8 +609,10 @@ impl NameTable {
             self.used_in_body_or_running.insert(r);
         }
         let pure_opener_braces = is_pure_ns_opener_or_empty(interner, &canon);
-        let pure_paired_opener_braces = is_pure_linkage_or_ns_opener_or_empty(interner, &canon);
+        let pure_paired_opener = parse_paired_opener_def(interner, &canon);
         let pure_rbrace_braces = is_pure_rbraces_or_empty(&canon);
+        let pure_paired_closer = parse_paired_closer_def(interner, &canon);
+        let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
         let e = self.entries.entry(name).or_default();
         match (def_phys, e.single_def_site) {
@@ -551,18 +642,36 @@ impl NameTable {
             &mut e.non_pure_ns_opener_def,
             &mut e.pure_opener_defs,
         );
-        Self::record_split_def_site(
-            pure_paired_opener_braces,
+        Self::record_paired_def_site(
+            pure_paired_opener,
             def_site.clone(),
             &mut e.non_pure_paired_opener_def,
             &mut e.pure_paired_opener_defs,
         );
         Self::record_split_def_site(
             pure_rbrace_braces,
-            def_site,
+            def_site.clone(),
             &mut e.non_pure_rbrace_def,
             &mut e.pure_closer_defs,
         );
+        Self::record_paired_def_site(
+            pure_paired_closer,
+            def_site,
+            &mut e.non_pure_paired_closer_def,
+            &mut e.pure_paired_closer_defs,
+        );
+        if let Some(zrefs) = zero_cpp_refs
+            && !e.non_zero_cpp_token_def
+        {
+            for r in zrefs {
+                if !e.zero_cpp_token_refs.contains(&r) {
+                    e.zero_cpp_token_refs.push(r);
+                }
+            }
+        } else {
+            e.non_zero_cpp_token_def = true;
+            e.zero_cpp_token_refs.clear();
+        }
         e.any_func_like |= parsed.func_like;
         e.any_obj_like |= !parsed.func_like;
         e.breaks_b1 |= parsed.breaks_b1;
@@ -570,6 +679,7 @@ impl NameTable {
         e.paren_unbalanced |= parsed.paren_unbalanced;
         e.bracket_unbalanced |= parsed.bracket_unbalanced;
         e.has_scope_keyword |= parsed.has_scope_keyword;
+        e.has_type_head_keyword |= parsed.has_type_head_keyword;
         e.has_non_inert_pragma |= has_non_inert_pragma;
         e.cc |= parsed.cc;
         e.has_paste |= parsed.has_paste;
@@ -803,12 +913,13 @@ impl NameTable {
             let is_open = e.is_open();
 
             // Base `unstable(n)`.
-            e.unstable = is_open
+            e.unstable_local = is_open
                 || e.platform_def
                 || e.paren_unbalanced
                 || (!is_platform && e.has_paste)
                 || e.unstable_evidence
                 || self.all_unstable;
+            e.unstable = e.unstable_local;
             if is_open && e.unstable_witness.is_none() {
                 e.unstable_witness = e.tested_witness;
             }
@@ -845,14 +956,15 @@ impl NameTable {
                 } else {
                     HazardCause::PlatformPaste
                 });
-            } else if !is_platform && e.unstable && fails_hn {
+            } else if !is_platform && e.unstable_local && fails_hn {
                 e.hot = true;
                 e.hot_a5 = true;
                 e.hot_cause = Some(HazardCause::Other);
             }
         }
 
-        // 3. Fixpoint closure of `hot*`, `hot_a5*`, `unstable*`, and
+        // 3. Fixpoint closure of `hot*`, `hot_a5*`, `unstable*`,
+        //    `has_scope_keyword`, `has_type_head_keyword`, and
         //    `uses_ft_exempted` over `body_refs`.
         loop {
             let mut changed = false;
@@ -866,6 +978,7 @@ impl NameTable {
                 let mut add_witness = None;
                 let mut add_ft = false;
                 let mut add_scope_kw = false;
+                let mut add_type_kw = false;
                 for r in refs {
                     if let Some(re) = self.entries.get(&r) {
                         if re.hot {
@@ -889,11 +1002,18 @@ impl NameTable {
                         if re.has_scope_keyword {
                             add_scope_kw = true;
                         }
+                        if re.has_type_head_keyword {
+                            add_type_kw = true;
+                        }
                     }
                 }
                 let e = self.entries.get_mut(&sym).expect("key exists");
                 if add_scope_kw && !e.has_scope_keyword {
                     e.has_scope_keyword = true;
+                    changed = true;
+                }
+                if add_type_kw && !e.has_type_head_keyword {
+                    e.has_type_head_keyword = true;
                     changed = true;
                 }
                 if add_unstable && !e.unstable {
@@ -906,7 +1026,12 @@ impl NameTable {
                     e.unstable_witness = add_witness;
                     changed = true;
                 }
-                if !is_platform && e.unstable && e.fails_head_neutral_local() {
+                // Only locally unstable user macros become `hot` when failing
+                // local head-neutrality; a locally-Fixed, Rule-B-clean user
+                // macro whose body references a non-hot transparent platform
+                // or head-neutral macro keeps its fixed brace/head structure
+                // (WP-5275).
+                if !is_platform && e.unstable_local && e.fails_head_neutral_local() {
                     add_hot = true;
                     add_hot_a5 = true;
                 }
@@ -923,6 +1048,41 @@ impl NameTable {
                 }
                 if add_ft && !e.uses_ft_exempted {
                     e.uses_ft_exempted = true;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // 3a. Fixpoint for `all_defs_zero_cpp_tokens` (used by Rule 3 paired
+        //     closers to certify boundary preservation through helper macros).
+        for &sym in &syms {
+            let e = self.entries.get_mut(&sym).expect("key exists");
+            e.all_defs_zero_cpp_tokens = e.user_def
+                && !e.non_zero_cpp_token_def
+                && !e.any_func_like
+                && !e.platform_def
+                && !e.is_open()
+                && !e.has_undef
+                && !e.has_paste
+                && !self.all_unstable
+                && !self.pragma_pushed_or_popped.contains(&sym);
+        }
+        loop {
+            let mut changed = false;
+            for &sym in &syms {
+                if !self.entries[&sym].all_defs_zero_cpp_tokens {
+                    continue;
+                }
+                let refs = self.entries[&sym].zero_cpp_token_refs.clone();
+                if refs
+                    .iter()
+                    .any(|r| !self.entries.get(r).is_some_and(|re| re.all_defs_zero_cpp_tokens))
+                {
+                    self.entries.get_mut(&sym).expect("key exists").all_defs_zero_cpp_tokens =
+                        false;
                     changed = true;
                 }
             }
@@ -953,14 +1113,139 @@ impl NameTable {
             self.entries.get_mut(&sym).expect("key exists").static_paste_eligible = eligible;
         }
 
-        // 4. Compute `BoundaryEffect` and `fixed_braces` for fixed user macros.
+        // 4. Compute `BoundaryEffect`, `guaranteed_boundary_effect`, and
+        //    `fixed_braces` for fixed / locally-fixed user macros.
         for &sym in &syms {
             let eff = self.compute_boundary_effect(interner, sym, &mut FxHashSet::default());
+            let geff =
+                self.compute_guaranteed_boundary_effect(interner, sym, &mut FxHashSet::default());
             let fb = self.compute_fixed_braces(sym, &mut FxHashSet::default());
             if let Some(e) = self.entries.get_mut(&sym) {
                 e.boundary_effect = eff;
+                e.guaranteed_boundary_effect = geff;
                 e.fixed_braces = fb;
             }
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn compute_guaranteed_boundary_effect(
+        &self,
+        interner: &Interner,
+        sym: Symbol,
+        visiting: &mut FxHashSet<Symbol>,
+    ) -> BoundaryEffect {
+        let Some(e) = self.entries.get(&sym) else {
+            return BoundaryEffect::NonBoundary;
+        };
+        if !e.user_def
+            || e.unstable_local
+            || e.paste_star
+            || e.breaks_b()
+            || e.hot
+            || e.has_non_inert_pragma
+        {
+            return BoundaryEffect::NonBoundary;
+        }
+        let Some(def) = &e.first_canon else {
+            return BoundaryEffect::NonBoundary;
+        };
+        if !visiting.insert(sym) {
+            return BoundaryEffect::NonBoundary;
+        }
+        let mut saw_non_transparent = false;
+        let mut at_boundary = false;
+        let mut k = 0usize;
+        while k < def.tokens.len() {
+            // Allowlisted diagnostic `_Pragma("...")` produces zero C++ tokens.
+            if let [
+                CanonTok::Ident(id),
+                CanonTok::Punct(Punct::LParen),
+                CanonTok::Other(lit),
+                CanonTok::Punct(Punct::RParen),
+                ..,
+            ] = &def.tokens[k..]
+                && interner.as_str(*id) == "_Pragma"
+                && decode_cleaned_string_literal(lit).is_some_and(|d| {
+                    is_known_diagnostic_u_pragma_decoded(&d)
+                        || parse_pragma_string_macro_name(&d).is_some()
+                })
+            {
+                k += 4;
+                continue;
+            }
+            match &def.tokens[k] {
+                CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace) => {
+                    saw_non_transparent = true;
+                    at_boundary = true;
+                    k += 1;
+                }
+                CanonTok::Ident(id) if !def.params.contains(id) => {
+                    if let Some(ce) = self.entries.get(id).filter(|ce| {
+                        ce.user_def
+                            && !ce.unstable_local
+                            && !ce.paste_star
+                            && !ce.breaks_b()
+                            && !ce.hot
+                            && !ce.has_non_inert_pragma
+                    }) {
+                        let (is_call, next_k) = if ce.any_func_like {
+                            if matches!(def.tokens.get(k + 1), Some(CanonTok::Punct(Punct::LParen)))
+                            {
+                                let mut depth = 1u32;
+                                let mut j = k + 2;
+                                while j < def.tokens.len() && depth > 0 {
+                                    match def.tokens[j] {
+                                        CanonTok::Punct(Punct::LParen) => depth += 1,
+                                        CanonTok::Punct(Punct::RParen) => depth -= 1,
+                                        _ => {}
+                                    }
+                                    j += 1;
+                                }
+                                if depth == 0 { (true, j) } else { (false, k + 1) }
+                            } else {
+                                (false, k + 1)
+                            }
+                        } else {
+                            (true, k + 1)
+                        };
+                        if is_call {
+                            match self.compute_guaranteed_boundary_effect(interner, *id, visiting) {
+                                BoundaryEffect::Transparent => {}
+                                BoundaryEffect::EndsAtBoundary => {
+                                    saw_non_transparent = true;
+                                    at_boundary = true;
+                                }
+                                BoundaryEffect::NonBoundary => {
+                                    saw_non_transparent = true;
+                                    at_boundary = false;
+                                }
+                            }
+                        } else {
+                            saw_non_transparent = true;
+                            at_boundary = false;
+                        }
+                        k = next_k;
+                    } else {
+                        saw_non_transparent = true;
+                        at_boundary = false;
+                        k += 1;
+                    }
+                }
+                _ => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    k += 1;
+                }
+            }
+        }
+        visiting.remove(&sym);
+        if !saw_non_transparent {
+            BoundaryEffect::Transparent
+        } else if at_boundary {
+            BoundaryEffect::EndsAtBoundary
+        } else {
+            BoundaryEffect::NonBoundary
         }
     }
 
@@ -995,7 +1280,10 @@ impl NameTable {
                 ..,
             ] = &def.tokens[k..]
                 && interner.as_str(*id) == "_Pragma"
-                && decode_cleaned_string_literal(lit).is_some_and(|d| is_inert_u_pragma_decoded(&d))
+                && decode_cleaned_string_literal(lit).is_some_and(|d| {
+                    is_known_diagnostic_u_pragma_decoded(&d)
+                        || parse_pragma_string_macro_name(&d).is_some()
+                })
             {
                 k += 4;
                 continue;
@@ -1141,6 +1429,14 @@ struct CondWrapperCall {
 struct PairedMacroSig {
     arms: Vec<(Loc, CondArmPath, usize)>,
     def_sites: Vec<(Loc, Loc)>,
+    /// True iff any nested head-neutral helper macro relied on A5
+    /// (`a5_external_defs_neutral`).
+    needs_a5: bool,
+    /// True iff any arm referenced a head-neutral helper macro.
+    uses_helper: bool,
+    /// True iff every trailing helper after the last `}` (or in a 0-brace arm)
+    /// is proved zero-C++-tokens (boundary-preserving for R4 H3).
+    boundary_preserving: bool,
 }
 
 /// Token/directive events collected during Pass 1 for a single user instance.
@@ -1158,6 +1454,7 @@ enum ScanEvent {
     MacroOp {
         hash: Loc,
         sym: Symbol,
+        is_define: bool,
     },
     InertDir {
         hash: Loc,
@@ -1324,6 +1621,10 @@ impl InstanceScan {
             if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
                 continue;
             }
+            if a5 && h.cancelled_after_a5.is_some_and(|until| until < at) {
+                a5_used = true;
+                continue;
+            }
             if a5 && h.waived_by_a5 {
                 a5_used = true;
                 continue;
@@ -1335,6 +1636,10 @@ impl InstanceScan {
         let mut ordinary: Option<Hazard> = None;
         for h in self.hazards[start..].iter().take_while(|h| h.at < at) {
             if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
+                continue;
+            }
+            if a5 && h.cancelled_after_a5.is_some_and(|until| until < at) {
+                a5_used = true;
                 continue;
             }
             if a5 && h.waived_by_a5 {
@@ -1361,7 +1666,10 @@ impl InstanceScan {
         }
         self.hazards
             .iter()
-            .find(|h| h.cancelled_after.is_none() && !(a5 && h.waived_by_a5))
+            .find(|h| {
+                h.cancelled_after.is_none()
+                    && !(a5 && (h.waived_by_a5 || h.cancelled_after_a5.is_some()))
+            })
             .copied()
     }
 
@@ -1571,9 +1879,11 @@ enum BoundaryOp {
 /// Local (single-file) Phase-2 evaluation of one skipped non-platform header.
 struct SkippedFileLocal {
     local_inert: bool,
+    local_inert_a5: bool,
     live_children: Vec<SkippedTargetKey>,
     direct_sm_files: Vec<FileId>,
     direct_assumptions: PlacementAssumptions,
+    direct_assumptions_a5: PlacementAssumptions,
     boundary_ops: Vec<BoundaryOp>,
 }
 
@@ -1581,11 +1891,13 @@ struct SkippedFileLocal {
 #[derive(Clone)]
 struct SkippedFileSummary {
     inert: bool,
+    inert_a5: bool,
     impossible_unresolvable: bool,
     boundary: BoundaryEffect,
     sm_files: Vec<FileId>,
     macro_ops: Vec<(Symbol, bool)>,
     assumptions: PlacementAssumptions,
+    assumptions_a5: PlacementAssumptions,
 }
 
 /// Finalized Phase-2 evaluation of one skipped `#include` site in a user instance.
@@ -1596,6 +1908,15 @@ enum SkippedSiteEval {
     },
     InertUser {
         impossible_unresolvable: bool,
+        boundary: BoundaryEffect,
+        sm_files: Vec<FileId>,
+        macro_ops: Vec<(Symbol, bool)>,
+        assumptions: PlacementAssumptions,
+    },
+    /// Inert only when opt-in A5 (`a5_external_defs_neutral`) is enabled
+    /// (every hazard in the skipped header's closure is an A5-waivable open
+    /// head-neutral mention, WP-5275).
+    InertUserA5 {
         boundary: BoundaryEffect,
         sm_files: Vec<FileId>,
         macro_ops: Vec<(Symbol, bool)>,
@@ -1821,7 +2142,11 @@ impl SkippedHeaderCache {
                                         );
                                         if let Some(sym) = defined_name {
                                             macro_ops.push((sym, true));
-                                            events.push(ScanEvent::MacroOp { hash, sym });
+                                            events.push(ScanEvent::MacroOp {
+                                                hash,
+                                                sym,
+                                                is_define: true,
+                                            });
                                         } else {
                                             events.push(ScanEvent::NonInertDir { hash });
                                         }
@@ -1836,7 +2161,11 @@ impl SkippedHeaderCache {
                                         }
                                         consume_to_eod(&mut lexer, target.kind);
                                         if let Some(sym) = undef_sym {
-                                            events.push(ScanEvent::MacroOp { hash, sym });
+                                            events.push(ScanEvent::MacroOp {
+                                                hash,
+                                                sym,
+                                                is_define: false,
+                                            });
                                         } else {
                                             events.push(ScanEvent::InertDir { hash });
                                         }
@@ -1939,8 +2268,12 @@ impl SkippedHeaderCache {
                             None,
                         );
                         let pragma_inert =
-                            decode_simple_string_literal(&self.scratch_sm, tok, opts)
-                                .is_some_and(|d| is_inert_u_pragma_decoded(&d));
+                            decode_simple_string_literal(&self.scratch_sm, tok, opts).is_some_and(
+                                |d| {
+                                    is_known_diagnostic_u_pragma_decoded(&d)
+                                        || parse_pragma_string_macro_name(&d).is_some()
+                                },
+                            );
                         events.push(ScanEvent::StringTok { pragma_inert });
                     }
                     TokKind::PpNumber => {
@@ -2008,6 +2341,17 @@ impl SkippedHeaderCache {
             },
         );
         !budget_exceeded
+    }
+
+    /// True iff any skipped `#include` site (or transitive child edge) could
+    /// not be lexed into `NameTable` (`Opaque` or `budget_exceeded`), meaning
+    /// unread `#define`s could exist outside the unit's macro table.
+    fn has_any_unread_include(&self) -> bool {
+        self.sites.values().any(|r| matches!(r, SkippedIncSiteResolution::Opaque))
+            || self.files.values().any(|raw| {
+                raw.budget_exceeded
+                    || raw.child_edges.iter().any(|e| matches!(e, SkippedChildEdge::Opaque))
+            })
     }
 
     #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -2142,7 +2486,9 @@ impl SkippedHeaderCache {
         loop {
             let mut changed = false;
             for (key, local) in &local_eval {
-                if impossible_map.get(key).copied().unwrap_or(false) || !local.local_inert {
+                if impossible_map.get(key).copied().unwrap_or(false)
+                    || !(local.local_inert || local.local_inert_a5)
+                {
                     continue;
                 }
                 let next = eval_boundary_ops(&local.boundary_ops, &boundary_map);
@@ -2187,6 +2533,13 @@ impl SkippedHeaderCache {
                             sm_files: summary.sm_files,
                             macro_ops: summary.macro_ops,
                             assumptions: summary.assumptions,
+                        }
+                    } else if summary.inert_a5 {
+                        SkippedSiteEval::InertUserA5 {
+                            boundary: summary.boundary,
+                            sm_files: summary.sm_files,
+                            macro_ops: summary.macro_ops,
+                            assumptions: summary.assumptions_a5,
                         }
                     } else {
                         SkippedSiteEval::NonInert
@@ -2284,13 +2637,95 @@ fn eval_boundary_ops(
     cur
 }
 
-/// Per-arm brace & purity summary for Rule 3 paired identical-condition chains.
+/// Per-arm brace & purity summary for Rule 3 paired identical-condition chains
+/// and WP-5275 equal-delta chains.
+#[allow(clippy::struct_excessive_bools)]
 struct ChainArmSummary {
     cond: Option<NormArmCond>,
     brace_depth: i32,
     brace_min: i32,
     has_non_brace_hazard: bool,
+    has_non_block_head_keyword: bool,
+    is_impossible: bool,
     arm_boundary: bool,
+}
+
+/// Checks whether a non-guard conditional chain with explicit `#else` has the
+/// exact same positive brace delta `d > 0` across every arm, with non-negative
+/// prefix depth, no non-brace hazards, and no non-block head keywords
+/// (`namespace`, `extern`, `export`, `class`, `struct`, `union`, `enum`,
+/// `module`, `import`, `template`) or `#include`s (WP-5275).
+fn classify_equal_delta_chain(arms: &[ChainArmSummary], has_else: bool) -> Option<i32> {
+    if !has_else || arms.len() < 2 {
+        return None;
+    }
+    let first = &arms[0];
+    if first.is_impossible
+        || first.has_non_brace_hazard
+        || first.has_non_block_head_keyword
+        || first.brace_min < 0
+        || first.brace_depth <= 0
+    {
+        return None;
+    }
+    let d = first.brace_depth;
+    for arm in &arms[1..] {
+        if arm.is_impossible
+            || arm.has_non_brace_hazard
+            || arm.has_non_block_head_keyword
+            || arm.brace_min < 0
+            || arm.brace_depth != d
+        {
+            return None;
+        }
+    }
+    Some(d)
+}
+
+/// Tracks whether a conditional arm's body consists solely of `#undef M`
+/// (used to certify `#ifdef M / #undef M / #endif` as unconditionally undefining `M`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArmUndefState {
+    Empty,
+    Undef(Symbol),
+    Other,
+}
+
+/// Returns `Some(m)` iff a single-arm conditional chain has condition `#ifdef m`
+/// / `#if defined(m)` / `#if defined m` and body consisting solely of `#undef m`,
+/// guaranteeing `m` is undefined after `#endif` in every configuration `C'`.
+fn is_single_arm_ifdef_undef(
+    cond: Option<&NormArmCond>,
+    defined_sym: Symbol,
+    arm_undef_only: ArmUndefState,
+) -> Option<Symbol> {
+    let ArmUndefState::Undef(target) = arm_undef_only else {
+        return None;
+    };
+    let NormArmCond::Expr { tokens, .. } = cond? else {
+        return None;
+    };
+    if let [
+        NormTok::Ident(d),
+        NormTok::Punct(Punct::LParen),
+        NormTok::Ident(m),
+        NormTok::Punct(Punct::RParen),
+    ] = tokens.as_slice()
+        && *d == defined_sym
+        && *m == target
+    {
+        Some(target)
+    } else {
+        None
+    }
+}
+
+/// Pending open braces from a certified equal-delta conditional chain waiting
+/// for their matching closing `}`s in the enclosing block (WP-5275).
+struct PendingEqualDelta {
+    hazard_idx: Option<usize>,
+    depth_to_close: i32,
+    tainted: bool,
 }
 
 /// Checks whether `arms` can serve as the opening half `C1` of a paired chain.
@@ -2387,19 +2822,28 @@ struct SkippedCondFrame {
     paren_depth: i32,
     bracket_depth: i32,
     arm_paren_or_bracket_bad: bool,
+    arm_has_non_block_head_kw: bool,
     arm_ends_boundary: bool,
     arm_non_inert: bool,
+    arm_non_inert_a5: bool,
     arm_has_lex_error: bool,
     arm_impossible_unresolvable: bool,
     arm_children: Vec<SkippedTargetKey>,
     arm_sm_files: Vec<FileId>,
     arm_assumptions: PlacementAssumptions,
+    arm_assumptions_a5: PlacementAssumptions,
     arm_bops_start: usize,
+    arm_undef_only: ArmUndefState,
+    has_else: bool,
     chain_non_inert: bool,
+    chain_non_inert_a5: bool,
     chain_arms: Vec<ChainArmSummary>,
     chain_macro_ops: Vec<Symbol>,
     chain_opaque_macro_effect: bool,
     pending_chains: Vec<SkippedPendingChain>,
+    pending_equal_deltas: Vec<PendingEqualDelta>,
+    known_undef: FxHashSet<Symbol>,
+    chain_defined_syms: FxHashSet<Symbol>,
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -2422,14 +2866,17 @@ fn eval_skipped_file_local(
     if raw.budget_exceeded {
         return SkippedFileLocal {
             local_inert: false,
+            local_inert_a5: false,
             live_children: Vec::new(),
             direct_sm_files,
             direct_assumptions: PlacementAssumptions::NONE,
+            direct_assumptions_a5: PlacementAssumptions::NONE,
             boundary_ops: vec![BoundaryOp::Set(BoundaryEffect::NonBoundary)],
         };
     }
 
     let mut top_non_inert = raw.has_lex_error;
+    let mut top_non_inert_a5 = raw.has_lex_error;
     let mut top_brace_depth = 0i32;
     let mut top_brace_min = 0i32;
     let mut live_children: Vec<SkippedTargetKey> = Vec::new();
@@ -2438,9 +2885,12 @@ fn eval_skipped_file_local(
     } else {
         PlacementAssumptions::NONE
     };
+    let mut direct_assumptions_a5 = direct_assumptions;
     let mut boundary_ops: Vec<BoundaryOp> = Vec::new();
     let mut stack: Vec<SkippedCondFrame> = Vec::new();
     let mut top_pending_chains: Vec<SkippedPendingChain> = Vec::new();
+    let mut top_pending_equal_deltas: Vec<PendingEqualDelta> = Vec::new();
+    let mut top_known_undef: FxHashSet<Symbol> = FxHashSet::default();
 
     let mut c_idx = 0usize;
     let mut e_idx = 0usize;
@@ -2452,21 +2902,27 @@ fn eval_skipped_file_local(
          boundary_ops: &mut Vec<BoundaryOp>,
          live_children: &mut Vec<SkippedTargetKey>,
          direct_sm_files: &mut Vec<FileId>,
-         direct_assumptions: &mut PlacementAssumptions| {
-            if !frame.pending_chains.is_empty() {
+         direct_assumptions: &mut PlacementAssumptions,
+         direct_assumptions_a5: &mut PlacementAssumptions| {
+            if !frame.pending_chains.is_empty() || !frame.pending_equal_deltas.is_empty() {
                 frame.arm_non_inert = true;
+                frame.arm_non_inert_a5 = true;
                 frame.pending_chains.clear();
+                frame.pending_equal_deltas.clear();
             }
             if frame.arm_impossible_unresolvable && !frame.arm_has_lex_error {
                 // Impossible arm under A1/A3'-unresolvable: discard its local
                 // non-inert markers and treat its boundary effect as Transparent.
                 boundary_ops.truncate(frame.arm_bops_start);
                 direct_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                direct_assumptions_a5.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
                 frame.chain_arms.push(ChainArmSummary {
                     cond: frame.cur_cond.take(),
                     brace_depth: 0,
                     brace_min: 0,
                     has_non_brace_hazard: true,
+                    has_non_block_head_keyword: true,
+                    is_impossible: true,
                     arm_boundary: true,
                 });
                 return;
@@ -2481,14 +2937,20 @@ fn eval_skipped_file_local(
                 brace_depth: frame.brace_depth,
                 brace_min: frame.brace_min,
                 has_non_brace_hazard,
+                has_non_block_head_keyword: frame.arm_has_non_block_head_kw,
+                is_impossible: false,
                 arm_boundary: frame.arm_ends_boundary,
             });
             if frame.arm_non_inert || frame.brace_depth != 0 || frame.brace_min < 0 {
                 frame.chain_non_inert = true;
             }
+            if frame.arm_non_inert_a5 || frame.brace_depth != 0 || frame.brace_min < 0 {
+                frame.chain_non_inert_a5 = true;
+            }
             live_children.append(&mut frame.arm_children);
             direct_sm_files.append(&mut frame.arm_sm_files);
             direct_assumptions.insert(frame.arm_assumptions);
+            direct_assumptions_a5.insert(frame.arm_assumptions_a5);
         };
 
     while i < events.len() {
@@ -2499,6 +2961,12 @@ fn eval_skipped_file_local(
                 c_idx += 1;
                 match ck {
                     CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
+                        if let Some(outer) = stack.last_mut() {
+                            outer.arm_undef_only = ArmUndefState::Other;
+                        }
+                        let inherited_undef = stack
+                            .last()
+                            .map_or_else(|| top_known_undef.clone(), |f| f.known_undef.clone());
                         boundary_ops.push(BoundaryOp::PushCond);
                         let arm_bops_start = boundary_ops.len();
                         stack.push(SkippedCondFrame {
@@ -2508,22 +2976,35 @@ fn eval_skipped_file_local(
                             paren_depth: 0,
                             bracket_depth: 0,
                             arm_paren_or_bracket_bad: false,
+                            arm_has_non_block_head_kw: false,
                             arm_ends_boundary: true,
                             arm_non_inert: false,
+                            arm_non_inert_a5: false,
                             arm_has_lex_error: false,
                             arm_impossible_unresolvable: false,
                             arm_children: Vec::new(),
                             arm_sm_files: Vec::new(),
                             arm_assumptions: PlacementAssumptions::NONE,
+                            arm_assumptions_a5: PlacementAssumptions::NONE,
                             arm_bops_start,
+                            arm_undef_only: ArmUndefState::Empty,
+                            has_else: false,
                             chain_non_inert: false,
+                            chain_non_inert_a5: false,
                             chain_arms: Vec::new(),
                             chain_macro_ops: Vec::new(),
                             chain_opaque_macro_effect: false,
                             pending_chains: Vec::new(),
+                            pending_equal_deltas: Vec::new(),
+                            known_undef: inherited_undef,
+                            chain_defined_syms: FxHashSet::default(),
                         });
                     }
                     CondKind::Elif | CondKind::Elifdef | CondKind::Elifndef | CondKind::Else => {
+                        let parent_undef = stack.len().checked_sub(2).map_or_else(
+                            || top_known_undef.clone(),
+                            |idx| stack[idx].known_undef.clone(),
+                        );
                         if let Some(frame) = stack.last_mut() {
                             finish_skipped_arm(
                                 frame,
@@ -2531,40 +3012,82 @@ fn eval_skipped_file_local(
                                 &mut live_children,
                                 &mut direct_sm_files,
                                 &mut direct_assumptions,
+                                &mut direct_assumptions_a5,
                             );
                             boundary_ops
                                 .push(BoundaryOp::NextArm { is_else: ck == CondKind::Else });
+                            if ck == CondKind::Else {
+                                frame.has_else = true;
+                            }
                             frame.cur_cond = norm;
                             frame.brace_depth = 0;
                             frame.brace_min = 0;
                             frame.paren_depth = 0;
                             frame.bracket_depth = 0;
                             frame.arm_paren_or_bracket_bad = false;
+                            frame.arm_has_non_block_head_kw = false;
                             frame.arm_ends_boundary = true;
                             frame.arm_non_inert = false;
+                            frame.arm_non_inert_a5 = false;
                             frame.arm_has_lex_error = false;
                             frame.arm_impossible_unresolvable = false;
                             frame.arm_children.clear();
                             frame.arm_sm_files.clear();
                             frame.arm_assumptions = PlacementAssumptions::NONE;
+                            frame.arm_assumptions_a5 = PlacementAssumptions::NONE;
                             frame.arm_bops_start = boundary_ops.len();
+                            frame.arm_undef_only = ArmUndefState::Other;
+                            frame.known_undef = parent_undef;
                         } else {
                             top_non_inert = true;
+                            top_non_inert_a5 = true;
                         }
                     }
                     CondKind::Endif => {
                         if let Some(mut frame) = stack.pop() {
+                            let single_arm_undef = if frame.chain_arms.is_empty() && !frame.has_else
+                            {
+                                is_single_arm_ifdef_undef(
+                                    frame.cur_cond.as_ref(),
+                                    defined_sym,
+                                    frame.arm_undef_only,
+                                )
+                            } else {
+                                None
+                            };
                             finish_skipped_arm(
                                 &mut frame,
                                 &mut boundary_ops,
                                 &mut live_children,
                                 &mut direct_sm_files,
                                 &mut direct_assumptions,
+                                &mut direct_assumptions_a5,
                             );
                             boundary_ops.push(BoundaryOp::PopCond);
+                            // Propagate `#define` invalidations and unconditional
+                            // `#ifdef M / #undef M / #endif` to enclosing scope.
+                            let parent_undef = stack
+                                .last_mut()
+                                .map_or(&mut top_known_undef, |f| &mut f.known_undef);
+                            if frame.chain_opaque_macro_effect {
+                                parent_undef.clear();
+                            } else {
+                                for s in &frame.chain_defined_syms {
+                                    parent_undef.remove(s);
+                                }
+                            }
+                            if let Some(m) = single_arm_undef
+                                && !table.all_unstable
+                                && !table.pragma_pushed_or_popped.contains(&m)
+                            {
+                                parent_undef.insert(m);
+                            }
                             // Propagate macro ops from inner chain to enclosing frames.
                             for outer in &mut stack {
                                 outer.chain_macro_ops.extend(frame.chain_macro_ops.iter().copied());
+                                outer
+                                    .chain_defined_syms
+                                    .extend(frame.chain_defined_syms.iter().copied());
                                 outer.chain_opaque_macro_effect |= frame.chain_opaque_macro_effect;
                                 for p in &mut outer.pending_chains {
                                     if frame.chain_opaque_macro_effect
@@ -2599,6 +3122,44 @@ fn eval_skipped_file_local(
                                     parent_pending.pop();
                                     direct_assumptions
                                         .insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+                                    direct_assumptions_a5
+                                        .insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+                                } else if let Some(d) =
+                                    classify_equal_delta_chain(&frame.chain_arms, frame.has_else)
+                                {
+                                    // Equal-delta chain: add `+d` braces to enclosing
+                                    // scope and require matching closing `}`s.
+                                    if let Some(outer) = stack.last_mut() {
+                                        outer.brace_depth += d;
+                                        for p in &mut outer.pending_chains {
+                                            p.between_brace_depth += d;
+                                        }
+                                        for eq in &mut outer.pending_equal_deltas {
+                                            eq.depth_to_close += d;
+                                        }
+                                        outer.pending_equal_deltas.push(PendingEqualDelta {
+                                            hazard_idx: None,
+                                            depth_to_close: d,
+                                            tainted: false,
+                                        });
+                                    } else {
+                                        top_brace_depth += d;
+                                        for p in &mut top_pending_chains {
+                                            p.between_brace_depth += d;
+                                        }
+                                        for eq in &mut top_pending_equal_deltas {
+                                            eq.depth_to_close += d;
+                                        }
+                                        top_pending_equal_deltas.push(PendingEqualDelta {
+                                            hazard_idx: None,
+                                            depth_to_close: d,
+                                            tainted: false,
+                                        });
+                                    }
+                                    direct_assumptions
+                                        .insert(PlacementAssumptions::R1_EQUAL_DELTA_CHAIN);
+                                    direct_assumptions_a5
+                                        .insert(PlacementAssumptions::R1_EQUAL_DELTA_CHAIN);
                                 } else if let Some(deps) = classify_opening_chain_deps(
                                     table,
                                     interner,
@@ -2619,13 +3180,26 @@ fn eval_skipped_file_local(
                                     }
                                     if let Some(outer) = stack.last_mut() {
                                         outer.arm_non_inert = true;
+                                        if frame.chain_non_inert_a5 {
+                                            outer.arm_non_inert_a5 = true;
+                                            for eq in &mut outer.pending_equal_deltas {
+                                                eq.tainted = true;
+                                            }
+                                        }
                                     } else {
                                         top_non_inert = true;
+                                        if frame.chain_non_inert_a5 {
+                                            top_non_inert_a5 = true;
+                                            for eq in &mut top_pending_equal_deltas {
+                                                eq.tainted = true;
+                                            }
+                                        }
                                     }
                                 }
                             }
                         } else {
                             top_non_inert = true;
+                            top_non_inert_a5 = true;
                         }
                     }
                 }
@@ -2634,11 +3208,17 @@ fn eval_skipped_file_local(
             ScanEvent::Include { .. } => {
                 let edge = &raw.child_edges[e_idx];
                 e_idx += 1;
-                // Any child include inside a skipped header may define/undef macros
-                // conservatively tainting open chains unless unresolvable.
+                if let Some(frame) = stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                    frame.arm_has_non_block_head_kw = true;
+                }
+                // Any non-unresolvable child include inside a skipped header may
+                // define/undef macros, clearing `known_undef` and tainting open chains.
                 let mark_opaque = !matches!(edge, SkippedChildEdge::NotFound);
                 if mark_opaque {
+                    top_known_undef.clear();
                     for f in &mut stack {
+                        f.known_undef.clear();
                         f.chain_opaque_macro_effect = true;
                         for p in &mut f.pending_chains {
                             p.between_tainted = true;
@@ -2652,9 +3232,17 @@ fn eval_skipped_file_local(
                     SkippedChildEdge::Opaque => {
                         if let Some(frame) = stack.last_mut() {
                             frame.arm_non_inert = true;
+                            frame.arm_non_inert_a5 = true;
                             frame.arm_ends_boundary = false;
+                            for eq in &mut frame.pending_equal_deltas {
+                                eq.tainted = true;
+                            }
                         } else {
                             top_non_inert = true;
+                            top_non_inert_a5 = true;
+                            for eq in &mut top_pending_equal_deltas {
+                                eq.tainted = true;
+                            }
                         }
                         boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
                     }
@@ -2662,18 +3250,24 @@ fn eval_skipped_file_local(
                         if let Some(frame) = stack.last_mut() {
                             frame.arm_impossible_unresolvable = true;
                             frame.arm_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                            frame
+                                .arm_assumptions_a5
+                                .insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
                         } else {
                             direct_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                            direct_assumptions_a5.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
                         }
                     }
                     SkippedChildEdge::PlatformSystem { sm_file } => {
                         if let Some(frame) = stack.last_mut() {
                             frame.arm_assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+                            frame.arm_assumptions_a5.insert(PlacementAssumptions::A2_PLATFORM);
                             if let Some(f) = *sm_file {
                                 frame.arm_sm_files.push(f);
                             }
                         } else {
                             direct_assumptions.insert(PlacementAssumptions::A2_PLATFORM);
+                            direct_assumptions_a5.insert(PlacementAssumptions::A2_PLATFORM);
                             if let Some(f) = *sm_file {
                                 direct_sm_files.push(f);
                             }
@@ -2687,8 +3281,13 @@ fn eval_skipped_file_local(
                                 frame
                                     .arm_assumptions
                                     .insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                                frame
+                                    .arm_assumptions_a5
+                                    .insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
                             } else {
                                 direct_assumptions.insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
+                                direct_assumptions_a5
+                                    .insert(PlacementAssumptions::A1_A3_UNRESOLVABLE);
                             }
                         } else {
                             if let Some(frame) = stack.last_mut() {
@@ -2696,10 +3295,15 @@ fn eval_skipped_file_local(
                                 frame
                                     .arm_assumptions
                                     .insert(PlacementAssumptions::R1_TRANSITIVE_LEX);
+                                frame
+                                    .arm_assumptions_a5
+                                    .insert(PlacementAssumptions::R1_TRANSITIVE_LEX);
                                 frame.arm_ends_boundary = false;
                             } else {
                                 live_children.push(ck.clone());
                                 direct_assumptions.insert(PlacementAssumptions::R1_TRANSITIVE_LEX);
+                                direct_assumptions_a5
+                                    .insert(PlacementAssumptions::R1_TRANSITIVE_LEX);
                             }
                             boundary_ops.push(BoundaryOp::Child(ck.clone()));
                         }
@@ -2707,7 +3311,27 @@ fn eval_skipped_file_local(
                 }
                 i += 1;
             }
-            &ScanEvent::MacroOp { sym, .. } => {
+            &ScanEvent::MacroOp { sym, is_define, .. } => {
+                if is_define {
+                    if let Some(frame) = stack.last_mut() {
+                        frame.arm_undef_only = ArmUndefState::Other;
+                        frame.known_undef.remove(&sym);
+                        frame.chain_defined_syms.insert(sym);
+                    } else {
+                        top_known_undef.remove(&sym);
+                    }
+                } else if let Some(frame) = stack.last_mut() {
+                    if !table.all_unstable && !table.pragma_pushed_or_popped.contains(&sym) {
+                        frame.known_undef.insert(sym);
+                    }
+                    frame.arm_undef_only = match frame.arm_undef_only {
+                        ArmUndefState::Empty => ArmUndefState::Undef(sym),
+                        ArmUndefState::Undef(prev) if prev == sym => ArmUndefState::Undef(sym),
+                        _ => ArmUndefState::Other,
+                    };
+                } else if !table.all_unstable && !table.pragma_pushed_or_popped.contains(&sym) {
+                    top_known_undef.insert(sym);
+                }
                 for f in &mut stack {
                     f.chain_macro_ops.push(sym);
                     for p in &mut f.pending_chains {
@@ -2727,6 +3351,10 @@ fn eval_skipped_file_local(
                 i += 1;
             }
             ScanEvent::NonInertDir { .. } => {
+                top_known_undef.clear();
+                for f in &mut stack {
+                    f.known_undef.clear();
+                }
                 for p in stack
                     .last_mut()
                     .map_or(&mut top_pending_chains, |f| &mut f.pending_chains)
@@ -2735,13 +3363,26 @@ fn eval_skipped_file_local(
                     p.between_tainted = true;
                 }
                 if let Some(frame) = stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
                     frame.arm_non_inert = true;
+                    frame.arm_non_inert_a5 = true;
+                    for eq in &mut frame.pending_equal_deltas {
+                        eq.tainted = true;
+                    }
                 } else {
                     top_non_inert = true;
+                    top_non_inert_a5 = true;
+                    for eq in &mut top_pending_equal_deltas {
+                        eq.tainted = true;
+                    }
                 }
                 i += 1;
             }
             ScanEvent::LexError { .. } => {
+                top_known_undef.clear();
+                for f in &mut stack {
+                    f.known_undef.clear();
+                }
                 for p in stack
                     .last_mut()
                     .map_or(&mut top_pending_chains, |f| &mut f.pending_chains)
@@ -2750,16 +3391,28 @@ fn eval_skipped_file_local(
                     p.between_tainted = true;
                 }
                 if let Some(frame) = stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
                     frame.arm_has_lex_error = true;
                     frame.arm_non_inert = true;
+                    frame.arm_non_inert_a5 = true;
                     frame.arm_ends_boundary = false;
+                    for eq in &mut frame.pending_equal_deltas {
+                        eq.tainted = true;
+                    }
                 } else {
                     top_non_inert = true;
+                    top_non_inert_a5 = true;
+                    for eq in &mut top_pending_equal_deltas {
+                        eq.tainted = true;
+                    }
                 }
                 boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
                 i += 1;
             }
             &ScanEvent::Punct { punct, .. } => {
+                if let Some(frame) = stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                }
                 match punct {
                     Punct::LBrace => {
                         if let Some(frame) = stack.last_mut() {
@@ -2768,10 +3421,16 @@ fn eval_skipped_file_local(
                             for p in &mut frame.pending_chains {
                                 p.between_brace_depth += 1;
                             }
+                            for eq in &mut frame.pending_equal_deltas {
+                                eq.depth_to_close += 1;
+                            }
                         } else {
                             top_brace_depth += 1;
                             for p in &mut top_pending_chains {
                                 p.between_brace_depth += 1;
+                            }
+                            for eq in &mut top_pending_equal_deltas {
+                                eq.depth_to_close += 1;
                             }
                         }
                         boundary_ops.push(BoundaryOp::Set(BoundaryEffect::EndsAtBoundary));
@@ -2786,6 +3445,22 @@ fn eval_skipped_file_local(
                                 p.between_brace_min =
                                     p.between_brace_min.min(p.between_brace_depth);
                             }
+                            let mut any_tainted_close = false;
+                            frame.pending_equal_deltas.retain_mut(|eq| {
+                                eq.depth_to_close -= 1;
+                                if eq.depth_to_close <= 0 {
+                                    if eq.tainted {
+                                        any_tainted_close = true;
+                                    }
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                            if any_tainted_close {
+                                frame.arm_non_inert = true;
+                                frame.arm_non_inert_a5 = true;
+                            }
                         } else {
                             top_brace_depth -= 1;
                             top_brace_min = top_brace_min.min(top_brace_depth);
@@ -2793,6 +3468,22 @@ fn eval_skipped_file_local(
                                 p.between_brace_depth -= 1;
                                 p.between_brace_min =
                                     p.between_brace_min.min(p.between_brace_depth);
+                            }
+                            let mut any_tainted_close = false;
+                            top_pending_equal_deltas.retain_mut(|eq| {
+                                eq.depth_to_close -= 1;
+                                if eq.depth_to_close <= 0 {
+                                    if eq.tainted {
+                                        any_tainted_close = true;
+                                    }
+                                    false
+                                } else {
+                                    true
+                                }
+                            });
+                            if any_tainted_close {
+                                top_non_inert = true;
+                                top_non_inert_a5 = true;
                             }
                         }
                         boundary_ops.push(BoundaryOp::Set(BoundaryEffect::EndsAtBoundary));
@@ -2851,12 +3542,16 @@ fn eval_skipped_file_local(
             | ScanEvent::CharLit
             | ScanEvent::OtherTok => {
                 if let Some(frame) = stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
                     frame.arm_ends_boundary = false;
                 }
                 boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
                 i += 1;
             }
             &ScanEvent::Ident { sym, .. } => {
+                if let Some(frame) = stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                }
                 if sym == pragma_op_sym
                     && let [
                         ScanEvent::Punct { punct: Punct::LParen, .. },
@@ -2868,11 +3563,40 @@ fn eval_skipped_file_local(
                     if !*pragma_inert {
                         if let Some(frame) = stack.last_mut() {
                             frame.arm_non_inert = true;
+                            frame.arm_non_inert_a5 = true;
+                            for eq in &mut frame.pending_equal_deltas {
+                                eq.tainted = true;
+                            }
                         } else {
                             top_non_inert = true;
+                            top_non_inert_a5 = true;
+                            for eq in &mut top_pending_equal_deltas {
+                                eq.tainted = true;
+                            }
                         }
                     }
                     i += 4;
+                    continue;
+                }
+
+                if is_non_block_head_keyword(interner.as_str(sym))
+                    && let Some(frame) = stack.last_mut()
+                {
+                    frame.arm_has_non_block_head_kw = true;
+                }
+
+                // If `sym` is locally provably `#undef`'d (unconditional `#undef`
+                // or `#ifdef M / #undef M / #endif` with no intervening `#define`
+                // or `#include`), it cannot expand as a macro in any `C'`.
+                let locally_undef = !table.all_unstable
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && stack.last().map_or(&top_known_undef, |f| &f.known_undef).contains(&sym);
+                if locally_undef {
+                    if let Some(frame) = stack.last_mut() {
+                        frame.arm_ends_boundary = false;
+                    }
+                    boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
+                    i += 1;
                     continue;
                 }
 
@@ -2883,8 +3607,13 @@ fn eval_skipped_file_local(
                             frame
                                 .arm_assumptions
                                 .insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
+                            frame
+                                .arm_assumptions_a5
+                                .insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
                         } else {
                             direct_assumptions
+                                .insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
+                            direct_assumptions_a5
                                 .insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
                         }
                     }
@@ -2896,7 +3625,14 @@ fn eval_skipped_file_local(
                     continue;
                 };
 
+                if (entry.has_scope_keyword || entry.has_type_head_keyword)
+                    && let Some(frame) = stack.last_mut()
+                {
+                    frame.arm_has_non_block_head_kw = true;
+                }
+
                 let mut is_hot = entry.hot;
+                let mut is_hot_a5 = entry.hot_a5;
                 let mut is_unstable = entry.unstable || table.all_unstable;
 
                 let mut next_i = i + 1;
@@ -2923,6 +3659,9 @@ fn eval_skipped_file_local(
                     if arg_scan.hot_cause.is_some() {
                         arg_hot = true;
                         is_hot = true;
+                    }
+                    if arg_scan.hot_a5_cause.is_some() {
+                        is_hot_a5 = true;
                     }
                     if arg_scan.has_unstable {
                         arg_unstable = true;
@@ -2958,6 +3697,7 @@ fn eval_skipped_file_local(
                     });
                 if static_paste_closed {
                     is_hot = false;
+                    is_hot_a5 = false;
                     is_unstable = false;
                 } else if entry.paste_star {
                     let closed = !entry.unclosable_paste
@@ -2975,6 +3715,7 @@ fn eval_skipped_file_local(
                         };
                     if !closed {
                         is_hot = true;
+                        is_hot_a5 = true;
                     }
                 }
 
@@ -2986,6 +3727,7 @@ fn eval_skipped_file_local(
                     && (num_groups == 0 || arg_stopped || arg_scope_kw_or_bracket)
                 {
                     is_hot = true;
+                    is_hot_a5 = true;
                 }
 
                 if is_hot {
@@ -2998,8 +3740,27 @@ fn eval_skipped_file_local(
                     }
                     if let Some(frame) = stack.last_mut() {
                         frame.arm_non_inert = true;
+                        if is_hot_a5 {
+                            frame.arm_non_inert_a5 = true;
+                            for eq in &mut frame.pending_equal_deltas {
+                                eq.tainted = true;
+                            }
+                        } else {
+                            frame
+                                .arm_assumptions_a5
+                                .insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+                        }
                     } else {
                         top_non_inert = true;
+                        if is_hot_a5 {
+                            top_non_inert_a5 = true;
+                            for eq in &mut top_pending_equal_deltas {
+                                eq.tainted = true;
+                            }
+                        } else {
+                            direct_assumptions_a5
+                                .insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+                        }
                     }
                 } else if !entry.is_platform() && entry.user_def && is_unstable {
                     let mut a = PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO;
@@ -3008,13 +3769,26 @@ fn eval_skipped_file_local(
                     }
                     if let Some(frame) = stack.last_mut() {
                         frame.arm_assumptions.insert(a);
+                        frame.arm_assumptions_a5.insert(a);
                     } else {
                         direct_assumptions.insert(a);
+                        direct_assumptions_a5.insert(a);
                     }
                 }
 
                 let beff = if !is_unstable && !entry.paste_star {
                     entry.boundary_effect
+                } else if !is_hot
+                    && !arg_hot
+                    && !arg_stopped
+                    && !arg_scope_kw_or_bracket
+                    && entry.user_def
+                    && !entry.unstable_local
+                    && !entry.paste_star
+                    && !entry.breaks_b()
+                    && (!entry.any_func_like || num_groups == 1)
+                {
+                    entry.guaranteed_boundary_effect
                 } else {
                     BoundaryEffect::NonBoundary
                 };
@@ -3034,18 +3808,23 @@ fn eval_skipped_file_local(
         }
     }
 
-    if !top_pending_chains.is_empty() {
+    if !top_pending_chains.is_empty() || !top_pending_equal_deltas.is_empty() {
         top_non_inert = true;
+        top_non_inert_a5 = true;
     }
 
     let local_inert =
         !top_non_inert && stack.is_empty() && top_brace_depth == 0 && top_brace_min >= 0;
+    let local_inert_a5 =
+        !top_non_inert_a5 && stack.is_empty() && top_brace_depth == 0 && top_brace_min >= 0;
 
     SkippedFileLocal {
         local_inert,
+        local_inert_a5,
         live_children,
         direct_sm_files,
         direct_assumptions,
+        direct_assumptions_a5,
         boundary_ops,
     }
 }
@@ -3060,20 +3839,24 @@ fn build_skipped_file_summary(
     if impossible_map.get(root).copied().unwrap_or(false) {
         return SkippedFileSummary {
             inert: true,
+            inert_a5: true,
             impossible_unresolvable: true,
             boundary: BoundaryEffect::Transparent,
             sm_files: Vec::new(),
             macro_ops: Vec::new(),
             assumptions: PlacementAssumptions::A1_A3_UNRESOLVABLE,
+            assumptions_a5: PlacementAssumptions::A1_A3_UNRESOLVABLE,
         };
     }
 
     let mut visited: FxHashSet<&SkippedTargetKey> = FxHashSet::default();
     let mut worklist: Vec<&SkippedTargetKey> = vec![root];
     let mut inert = true;
+    let mut inert_a5 = true;
     let mut sm_files_set: FxHashSet<FileId> = FxHashSet::default();
     let mut macro_ops: Vec<(Symbol, bool)> = Vec::new();
     let mut assumptions = PlacementAssumptions::R1_TRANSITIVE_LEX;
+    let mut assumptions_a5 = PlacementAssumptions::R1_TRANSITIVE_LEX;
 
     while let Some(k) = worklist.pop() {
         if !visited.insert(k) {
@@ -3081,13 +3864,18 @@ fn build_skipped_file_summary(
         }
         let (Some(raw), Some(loc)) = (files.get(k), local_eval.get(k)) else {
             inert = false;
+            inert_a5 = false;
             break;
         };
         if !loc.local_inert {
             inert = false;
+        }
+        if !loc.local_inert_a5 {
+            inert_a5 = false;
             break;
         }
         assumptions.insert(loc.direct_assumptions);
+        assumptions_a5.insert(loc.direct_assumptions_a5);
         for &f in &loc.direct_sm_files {
             sm_files_set.insert(f);
         }
@@ -3099,7 +3887,7 @@ fn build_skipped_file_summary(
         }
     }
 
-    let boundary = if inert {
+    let boundary = if inert || inert_a5 {
         boundary_map.get(root).copied().unwrap_or(BoundaryEffect::NonBoundary)
     } else {
         BoundaryEffect::NonBoundary
@@ -3107,11 +3895,13 @@ fn build_skipped_file_summary(
 
     SkippedFileSummary {
         inert,
+        inert_a5,
         impossible_unresolvable: false,
         boundary,
         sm_files: sm_files_set.into_iter().collect(),
         macro_ops,
         assumptions,
+        assumptions_a5,
     }
 }
 
@@ -3498,15 +4288,16 @@ impl ConfigScopeIndex {
             defined_sym,
         );
 
-        let any_uncertified_skipped_include =
-            deferred.skipped_inc_sites.iter().any(|&(_, hash)| {
-                matches!(skipped_inc_results.get(&hash), Some(SkippedSiteEval::NonInert) | None)
-            });
+        // True iff any skipped `#include` site or transitive child could not
+        // be lexed into `NameTable` (`Opaque` or `budget_exceeded`), so unseen
+        // `#define`s could exist outside the unit's macro table.
+        let any_unread_skipped_include = skipped_cache.has_any_unread_include();
 
         // Build Rule 3 certified paired linkage/scope macro tables (e.g.
-        // `C_BEGIN` / `C_END` defined 1-to-1 across arms of the same chain).
+        // `C_BEGIN` / `C_END` defined 1-to-1 across arms of the same chain,
+        // optionally referencing head-neutral helper macros).
         let (paired_macro_openers, paired_macro_closers) =
-            build_paired_macro_tables(&table, any_uncertified_skipped_include);
+            build_paired_macro_tables(&table, any_unread_skipped_include);
 
         // Collect all Rule E sites through one classifier (`site_kind`).
         let mut inc_sites: Vec<IncSite> = Vec::new();
@@ -3605,7 +4396,10 @@ impl ConfigScopeIndex {
                         PlacementAssumptions::A2_PLATFORM,
                     ));
                 }
-                Some(SkippedSiteEval::InertUser { sm_files, assumptions, .. }) => {
+                Some(
+                    SkippedSiteEval::InertUser { sm_files, assumptions, .. }
+                    | SkippedSiteEval::InertUserA5 { sm_files, assumptions, .. },
+                ) => {
                     for &fid in sm_files {
                         inc_sites.push(IncSite {
                             parent_base,
@@ -3691,7 +4485,7 @@ impl ConfigScopeIndex {
                 &tu_system_instances,
                 &system_includes_user,
                 &skipped_inc_results,
-                any_uncertified_skipped_include,
+                any_unread_skipped_include,
                 &paired_macro_openers,
                 &paired_macro_closers,
                 ft_sites,
@@ -3917,7 +4711,7 @@ pub(crate) fn check_config_scope_with_exemptions(
     assumptions.insert(check_instance_in_span_exempt(cs, base, floor, at, &exempt_locs, a5)?);
 
     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
-    assumptions.insert(check_gap_r4(sm, pp, index, cs, base, at_gap_lo, at, &exempt_locs)?);
+    assumptions.insert(check_gap_r4(sm, pp, index, cs, base, at_gap_lo, at, &exempt_locs, a5)?);
 
     // R4 for every enclosing namespace opening `O` of `at` (from `outer`
     // inwards, including `outer`, when `outer_first` is `Some`).
@@ -3930,6 +4724,7 @@ pub(crate) fn check_config_scope_with_exemptions(
         opening,
         outer_first,
         &exempt_locs,
+        a5,
     )?);
 
     if outer_first.is_some() {
@@ -3962,7 +4757,7 @@ pub(crate) fn check_config_scope_with_exemptions(
         // R4 for the `#include` site on the includer path.
         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
-        assumptions.insert(check_gap_r4(sm, pp, index, cs, parent_base, g_lo, hash, &[])?);
+        assumptions.insert(check_gap_r4(sm, pp, index, cs, parent_base, g_lo, hash, &[], a5)?);
         cur_base = parent_base;
     }
 
@@ -4554,6 +5349,7 @@ fn check_enclosing_openings_r4(
     opening: DeclId,
     stop_at_outer: Option<DeclId>,
     exempt_locs: &[Loc],
+    a5: bool,
 ) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
     let mut assumptions = PlacementAssumptions::NONE;
     let mut cur = opening;
@@ -4597,7 +5393,7 @@ fn check_enclosing_openings_r4(
         // When `{` itself came from a macro invocation (e.g. `BEGIN_V`),
         // extend `g_hi` past the invocation so H3 inspects that mention too.
         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
-        assumptions.insert(check_gap_r4(sm, pp, index, cs, o_base, g_lo, g_hi, exempt_locs)?);
+        assumptions.insert(check_gap_r4(sm, pp, index, cs, o_base, g_lo, g_hi, exempt_locs, a5)?);
 
         if stop_at_outer == Some(cur) {
             break;
@@ -4694,7 +5490,7 @@ fn is_guard_reentry_guaranteed_skipped(
 }
 
 /// Checks R4 rules H2, H3, and H4 on gap `[g_lo, g_hi)` within instance `base`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn check_gap_r4(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -4704,6 +5500,7 @@ fn check_gap_r4(
     g_lo: Loc,
     g_hi: Loc,
     exempt_locs: &[Loc],
+    a5: bool,
 ) -> Result<PlacementAssumptions, (PlacementReason, HazardCause)> {
     if cs.tu_system_instances.contains(&base) {
         return Ok(PlacementAssumptions::NONE);
@@ -4729,6 +5526,14 @@ fn check_gap_r4(
         }
         if m.matched_paired_closer {
             assumptions.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+            continue;
+        }
+        if m.matched_paired_closer_a5 && a5 {
+            assumptions.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+            assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+            continue;
+        }
+        if m.guaranteed_boundary {
             continue;
         }
         if m.unstable
@@ -5260,7 +6065,7 @@ fn lex_user_instance(
                                     if let Some(g) = cand_guard {
                                         deferred.defs_in_candidate_guard.push((sym, g));
                                     }
-                                    events.push(ScanEvent::MacroOp { hash, sym });
+                                    events.push(ScanEvent::MacroOp { hash, sym, is_define: true });
                                 } else {
                                     events.push(ScanEvent::NonInertDir { hash });
                                 }
@@ -5285,7 +6090,7 @@ fn lex_user_instance(
                                 }
                                 consume_to_eod(&mut lexer, target.kind);
                                 if let Some(sym) = undef_sym {
-                                    events.push(ScanEvent::MacroOp { hash, sym });
+                                    events.push(ScanEvent::MacroOp { hash, sym, is_define: false });
                                 } else {
                                     events.push(ScanEvent::InertDir { hash });
                                 }
@@ -5394,8 +6199,10 @@ fn lex_user_instance(
             TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
                 let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
                 inspect_string_for_pragma_macro(sm, interner, tok, opts, table, ng, None);
-                let pragma_inert = decode_simple_string_literal(sm, tok, opts)
-                    .is_some_and(|d| is_inert_u_pragma_decoded(&d));
+                let pragma_inert = decode_simple_string_literal(sm, tok, opts).is_some_and(|d| {
+                    is_known_diagnostic_u_pragma_decoded(&d)
+                        || parse_pragma_string_macro_name(&d).is_some()
+                });
                 events.push(ScanEvent::StringTok { pragma_inert });
             }
             TokKind::PpNumber => {
@@ -5663,8 +6470,8 @@ fn pure_feature_test_wrapper_arity(interner: &Interner, canon: &CanonDef) -> Opt
         .then_some(canon.params.len())
 }
 
-/// Returns true iff `canon` contains a `_Pragma` token that is not a known
-/// scope-free non-macro-stack `_Pragma("...")`.
+/// Returns true iff `canon` contains a `_Pragma` token that is not an
+/// allowlisted scope-free diagnostic `_Pragma("...")` (WP-5275).
 fn body_has_non_inert_pragma(interner: &Interner, canon: &CanonDef) -> bool {
     let toks = &canon.tokens;
     let mut k = 0usize;
@@ -5679,9 +6486,7 @@ fn body_has_non_inert_pragma(interner: &Interner, canon: &CanonDef) -> bool {
                 ..,
             ] = &toks[k + 1..]
                 && let Some(decoded) = decode_cleaned_string_literal(lit)
-                && is_inert_u_pragma_decoded(&decoded)
-                && !decoded.contains("push_macro")
-                && !decoded.contains("pop_macro")
+                && is_known_diagnostic_u_pragma_decoded(&decoded)
             {
                 k += 4;
                 continue;
@@ -5693,24 +6498,91 @@ fn body_has_non_inert_pragma(interner: &Interner, canon: &CanonDef) -> bool {
     false
 }
 
-/// Returns `Some(brace_count)` iff `canon` is an object-like empty definition
-/// (`Some(0)`) or one or more pure linkage/namespace/brace openers
-/// (`extern "..." {`, `[inline] namespace [ident (:: [inline] ident)*] {`, or
-/// `{`) for Rule 3 paired macros (WP-5274).
-fn is_pure_linkage_or_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) -> Option<usize> {
+/// Returns true iff `s` is a valid bare object-like helper macro identifier
+/// inside a Rule 3 paired opener/closer macro arm (not a scope/type/template
+/// keyword or preprocessing operator).
+fn is_paired_helper_ident(s: &str) -> bool {
+    !is_scope_keyword(s)
+        && !is_type_head_keyword(s)
+        && !matches!(s, "_Pragma" | "defined" | "__VA_OPT__" | "typedef" | "static_assert")
+}
+
+/// Returns `Some(helper_refs)` iff `canon` is an object-like definition whose
+/// body produces zero C++ tokens (empty, allowlisted diagnostic `_Pragma(...)`,
+/// or bare object-like helper macro identifiers).
+fn parse_zero_cpp_tokens_def(interner: &Interner, canon: &CanonDef) -> Option<Vec<Symbol>> {
     if canon.func_like || canon.variadic {
         return None;
     }
     let toks = &canon.tokens;
-    if toks.is_empty() {
-        return Some(0);
-    }
-    let mut braces = 0usize;
+    let mut refs = Vec::new();
     let mut i = 0usize;
     while i < toks.len() {
+        if let [
+            CanonTok::Ident(id),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Other(lit),
+            CanonTok::Punct(Punct::RParen),
+            ..,
+        ] = &toks[i..]
+            && interner.as_str(*id) == "_Pragma"
+            && decode_cleaned_string_literal(lit)
+                .is_some_and(|d| is_known_diagnostic_u_pragma_decoded(&d))
+        {
+            i += 4;
+            continue;
+        }
+        if let CanonTok::Ident(id) = toks[i]
+            && is_paired_helper_ident(interner.as_str(id))
+        {
+            if !refs.contains(&id) {
+                refs.push(id);
+            }
+            i += 1;
+            continue;
+        }
+        return None;
+    }
+    Some(refs)
+}
+
+/// Returns `Some((brace_count, helpers, trailing_helpers))` iff `canon` is an
+/// object-like empty definition (`0` braces) or a sequence of pure linkage/
+/// namespace/brace openers (`extern "..." {`,
+/// `[inline] namespace [ident (:: [inline] ident)*] {`, or `{`), allowlisted
+/// diagnostic `_Pragma("...")`, and bare object-like helper macro identifiers
+/// for Rule 3 paired macros (WP-5274, WP-5275).
+fn parse_paired_opener_def(
+    interner: &Interner,
+    canon: &CanonDef,
+) -> Option<(usize, Vec<Symbol>, Vec<Symbol>)> {
+    if canon.func_like || canon.variadic {
+        return None;
+    }
+    let toks = &canon.tokens;
+    let mut braces = 0usize;
+    let mut helpers = Vec::new();
+    let mut trailing_helpers = Vec::new();
+    let mut i = 0usize;
+    while i < toks.len() {
+        if let [
+            CanonTok::Ident(id),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Other(lit),
+            CanonTok::Punct(Punct::RParen),
+            ..,
+        ] = &toks[i..]
+            && interner.as_str(*id) == "_Pragma"
+            && decode_cleaned_string_literal(lit)
+                .is_some_and(|d| is_known_diagnostic_u_pragma_decoded(&d))
+        {
+            i += 4;
+            continue;
+        }
         match toks.get(i) {
             Some(CanonTok::Punct(Punct::LBrace)) => {
                 braces += 1;
+                trailing_helpers.clear();
                 i += 1;
             }
             Some(CanonTok::Ident(id)) if interner.as_str(*id) == "extern" => {
@@ -5722,12 +6594,11 @@ fn is_pure_linkage_or_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) 
                     return None;
                 }
                 braces += 1;
+                trailing_helpers.clear();
                 i += 3;
             }
-            _ => {
-                if let Some(CanonTok::Ident(s)) = toks.get(i)
-                    && interner.as_str(*s) == "inline"
-                {
+            Some(CanonTok::Ident(id)) if matches!(interner.as_str(*id), "inline" | "namespace") => {
+                if interner.as_str(*id) == "inline" {
                     i += 1;
                 }
                 let Some(CanonTok::Ident(ns)) = toks.get(i) else {
@@ -5762,25 +6633,90 @@ fn is_pure_linkage_or_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) 
                     return None;
                 }
                 braces += 1;
+                trailing_helpers.clear();
                 i += 1;
             }
+            Some(CanonTok::Ident(id)) if is_paired_helper_ident(interner.as_str(*id)) => {
+                if !helpers.contains(id) {
+                    helpers.push(*id);
+                }
+                if !trailing_helpers.contains(id) {
+                    trailing_helpers.push(*id);
+                }
+                i += 1;
+            }
+            _ => return None,
         }
     }
-    Some(braces)
+    Some((braces, helpers, trailing_helpers))
+}
+
+/// Returns `Some((brace_count, helpers, trailing_helpers))` iff `canon` is an
+/// object-like empty definition (`0` braces) or a sequence of `}`, allowlisted
+/// diagnostic `_Pragma("...")`, and bare object-like helper macro identifiers
+/// for Rule 3 paired macros (WP-5275).
+fn parse_paired_closer_def(
+    interner: &Interner,
+    canon: &CanonDef,
+) -> Option<(usize, Vec<Symbol>, Vec<Symbol>)> {
+    if canon.func_like || canon.variadic {
+        return None;
+    }
+    let toks = &canon.tokens;
+    let mut braces = 0usize;
+    let mut helpers = Vec::new();
+    let mut trailing_helpers = Vec::new();
+    let mut i = 0usize;
+    while i < toks.len() {
+        if let [
+            CanonTok::Ident(id),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Other(lit),
+            CanonTok::Punct(Punct::RParen),
+            ..,
+        ] = &toks[i..]
+            && interner.as_str(*id) == "_Pragma"
+            && decode_cleaned_string_literal(lit)
+                .is_some_and(|d| is_known_diagnostic_u_pragma_decoded(&d))
+        {
+            i += 4;
+            continue;
+        }
+        match toks.get(i) {
+            Some(CanonTok::Punct(Punct::RBrace)) => {
+                braces += 1;
+                trailing_helpers.clear();
+                i += 1;
+            }
+            Some(CanonTok::Ident(id)) if is_paired_helper_ident(interner.as_str(*id)) => {
+                if !helpers.contains(id) {
+                    helpers.push(*id);
+                }
+                if !trailing_helpers.contains(id) {
+                    trailing_helpers.push(*id);
+                }
+                i += 1;
+            }
+            _ => return None,
+        }
+    }
+    Some((braces, helpers, trailing_helpers))
 }
 
 /// Builds Rule 3 certified paired opener/closer macro tables (`C_BEGIN` / `C_END`)
 /// whose definitions form a 1-to-1 arm bijection with equal brace counts in a
-/// single conditional chain, with no `#undef`, prefix, `##`, open, or
-/// `push_macro`/`pop_macro` taint (WP-5274).
+/// single conditional chain, optionally referencing head-neutral object-like
+/// helper macros, with no `#undef`, prefix, `##`, open, or
+/// `push_macro`/`pop_macro` taint (WP-5274, WP-5275).
+#[allow(clippy::too_many_lines)]
 fn build_paired_macro_tables(
     table: &NameTable,
-    any_uncertified_skipped_include: bool,
+    any_unread_skipped_include: bool,
 ) -> (FxHashMap<Symbol, PairedMacroSig>, FxHashMap<Symbol, PairedMacroSig>) {
-    if table.all_unstable || any_uncertified_skipped_include {
+    if table.all_unstable || any_unread_skipped_include {
         return (FxHashMap::default(), FxHashMap::default());
     }
-    let build_sig = |defs: &[SplitMacroDefSite]| -> Option<PairedMacroSig> {
+    let build_sig = |defs: &[PairedMacroDefSite]| -> Option<PairedMacroSig> {
         if defs.is_empty() || !defs.iter().any(|d| d.brace_count > 0) {
             return None;
         }
@@ -5793,6 +6729,9 @@ fn build_paired_macro_tables(
         let chain_opener = first.cond_arm_path[path_len - 1].0;
         let mut arms: Vec<(Loc, CondArmPath, usize)> = Vec::with_capacity(defs.len());
         let mut def_sites: Vec<(Loc, Loc)> = Vec::with_capacity(defs.len());
+        let mut needs_a5 = false;
+        let mut uses_helper = false;
+        let mut boundary_preserving = true;
         for d in defs {
             if d.instance_base != first.instance_base
                 || d.cond_arm_path.len() != path_len
@@ -5800,6 +6739,33 @@ fn build_paired_macro_tables(
                 || d.cond_arm_path[path_len - 1].0 != chain_opener
             {
                 return None;
+            }
+            for &h in &d.helpers {
+                uses_helper = true;
+                let he = table.entries.get(&h)?;
+                if he.any_func_like
+                    || he.has_undef
+                    || he.fails_head_neutral_local()
+                    || he.has_scope_keyword
+                    || table.pragma_pushed_or_popped.contains(&h)
+                {
+                    return None;
+                }
+                if he.hot {
+                    if he.hot_a5 {
+                        return None;
+                    }
+                    needs_a5 = true;
+                }
+            }
+            for &th in &d.trailing_helpers {
+                let Some(he) = table.entries.get(&th) else {
+                    boundary_preserving = false;
+                    continue;
+                };
+                if !he.all_defs_zero_cpp_tokens && (!he.is_open() || he.hot_a5) {
+                    boundary_preserving = false;
+                }
             }
             arms.push((d.instance_base, d.cond_arm_path.clone(), d.brace_count));
             def_sites.push((d.instance_base, d.def_hash));
@@ -5810,7 +6776,7 @@ fn build_paired_macro_tables(
                 return None;
             }
         }
-        Some(PairedMacroSig { arms, def_sites })
+        Some(PairedMacroSig { arms, def_sites, needs_a5, uses_helper, boundary_preserving })
     };
 
     let mut cand_openers: Vec<(Symbol, PairedMacroSig)> = Vec::new();
@@ -5830,14 +6796,13 @@ fn build_paired_macro_tables(
         }
         if !e.non_pure_paired_opener_def
             && !e.pure_paired_opener_defs.is_empty()
-            && e.body_refs.iter().all(|r| !table.entries.contains_key(r))
             && let Some(sig) = build_sig(&e.pure_paired_opener_defs)
         {
             cand_openers.push((sym, sig));
         }
-        if !e.non_pure_rbrace_def
-            && !e.pure_closer_defs.is_empty()
-            && let Some(sig) = build_sig(&e.pure_closer_defs)
+        if !e.non_pure_paired_closer_def
+            && !e.pure_paired_closer_defs.is_empty()
+            && let Some(sig) = build_sig(&e.pure_paired_closer_defs)
         {
             cand_closers.push((sym, sig));
         }
@@ -6274,6 +7239,7 @@ struct ParsedBody {
     paren_unbalanced: bool,
     bracket_unbalanced: bool,
     has_scope_keyword: bool,
+    has_type_head_keyword: bool,
     cc: bool,
     has_paste: bool,
     paste_lhs_params: u64,
@@ -6366,6 +7332,7 @@ fn analyze_define_body(
     let mut paren_unbalanced = false;
     let mut bracket_unbalanced = false;
     let mut has_scope_keyword = false;
+    let mut has_type_head_keyword = false;
     let mut breaks_b1 = false;
     let mut breaks_b2 = false;
     let mut cc = false;
@@ -6479,6 +7446,9 @@ fn analyze_define_body(
                     if is_scope_keyword(interner.as_str(sym)) {
                         has_scope_keyword = true;
                     }
+                    if is_type_head_keyword(interner.as_str(sym)) {
+                        has_type_head_keyword = true;
+                    }
                     if !body_refs.contains(&sym) {
                         body_refs.push(sym);
                     }
@@ -6514,6 +7484,7 @@ fn analyze_define_body(
         paren_unbalanced,
         bracket_unbalanced,
         has_scope_keyword,
+        has_type_head_keyword,
         cc,
         has_paste,
         paste_lhs_params,
@@ -6937,26 +7908,65 @@ fn inspect_string_for_pragma_macro(
     }
 }
 
-/// Returns true iff a decoded `_Pragma(...)` string names `push_macro`,
-/// `pop_macro`, or a known scope-free pragma.
-fn is_inert_u_pragma_decoded(decoded: &str) -> bool {
-    fn word(src: &str) -> (&str, &str) {
-        let end = src
-            .bytes()
-            .position(|b| !(b.is_ascii_alphanumeric() || b == b'_'))
-            .unwrap_or(src.len());
-        (&src[..end], src[end..].trim_start())
+/// Returns true iff a decoded `_Pragma(...)` string is one of the strictly
+/// allowlisted scope-free diagnostic pragmas (WP-5275):
+/// - `clang diagnostic push` / `pop`
+/// - `clang diagnostic ignored|warning|error "..."`
+/// - `GCC diagnostic push` / `pop`
+/// - `GCC diagnostic ignored|warning|error "..."`
+///
+/// Rejects `push_macro`, `pop_macro`, `once`, or any unrecognized pragma.
+fn is_known_diagnostic_u_pragma_decoded(decoded: &str) -> bool {
+    fn next_word(src: &str) -> (&str, &str) {
+        let s = src.trim_start();
+        let end =
+            s.bytes().position(|b| !(b.is_ascii_alphanumeric() || b == b'_')).unwrap_or(s.len());
+        (&s[..end], &s[end..])
     }
-    let s = decoded.trim();
-    if s.is_empty() {
-        return true;
+    let (vendor, rest) = next_word(decoded);
+    if !matches!(vendor, "clang" | "GCC") {
+        return false;
     }
-    let (first, rest) = word(s);
-    if matches!(first, "push_macro" | "pop_macro") {
-        return true;
+    if !rest.starts_with(char::is_whitespace) {
+        return false;
     }
-    let (second, _) = word(rest);
-    is_known_scope_free_pragma(first, (!second.is_empty()).then_some(second))
+    let (diag, rest) = next_word(rest);
+    if diag != "diagnostic" || !rest.starts_with(char::is_whitespace) {
+        return false;
+    }
+    let (action, rest) = next_word(rest);
+    match action {
+        "push" | "pop" => rest.trim().is_empty(),
+        "ignored" | "warning" | "error" => {
+            if !rest.starts_with(char::is_whitespace) {
+                return false;
+            }
+            let tail = rest.trim();
+            let Some(after_open) = tail.strip_prefix('"') else {
+                return false;
+            };
+            let mut chars = after_open.chars();
+            let mut inner = String::new();
+            let mut closed = false;
+            while let Some(c) = chars.next() {
+                if c == '"' {
+                    closed = true;
+                    break;
+                }
+                if c == '\\' {
+                    inner.push(c);
+                    let Some(esc) = chars.next() else {
+                        return false;
+                    };
+                    inner.push(esc);
+                } else {
+                    inner.push(c);
+                }
+            }
+            closed && chars.as_str().trim().is_empty() && unescape_c_string(&inner).is_some()
+        }
+        _ => false,
+    }
 }
 
 /// Decodes a cleaned string or raw-string literal (as stored in `CanonTok::Other`).
@@ -7177,11 +8187,13 @@ struct CondFrame {
     paren_depth: i32,
     bracket_depth: i32,
     arm_paren_or_bracket_bad: bool,
+    arm_has_non_block_head_kw: bool,
     used_live_fixed_macro: bool,
     arm_non_inert_witness: Option<(CondWitness, HazardCause)>,
     arm_non_inert_a5_witness: Option<(CondWitness, HazardCause)>,
     arm_has_lex_error: bool,
     arm_impossible_unresolvable: bool,
+    arm_undef_only: ArmUndefState,
     non_inert_witness: Option<(CondWitness, HazardCause)>,
     non_inert_a5_witness: Option<(CondWitness, HazardCause)>,
     entry_boundary: bool,
@@ -7189,8 +8201,11 @@ struct CondFrame {
     has_else: bool,
     chain_arms: Vec<ChainArmSummary>,
     chain_macro_ops: Vec<Symbol>,
+    chain_defined_syms: FxHashSet<Symbol>,
     chain_opaque_macro_effect: bool,
     pending_pairs: Vec<PendingPair>,
+    pending_equal_deltas: Vec<PendingEqualDelta>,
+    known_undef: FxHashSet<Symbol>,
 }
 
 /// Returns the `pending_pairs` stack of the innermost enclosing non-guard
@@ -7203,6 +8218,20 @@ fn current_pending_pairs<'a>(
         &mut frame.pending_pairs
     } else {
         top_pending_pairs
+    }
+}
+
+/// Returns the `pending_equal_deltas` stack of the innermost enclosing
+/// non-guard conditional frame, or `top_pending_equal_deltas` if outside all
+/// non-guard frames.
+fn current_pending_equal_deltas<'a>(
+    cond_stack: &'a mut [CondFrame],
+    top_pending_equal_deltas: &'a mut Vec<PendingEqualDelta>,
+) -> &'a mut Vec<PendingEqualDelta> {
+    if let Some(frame) = cond_stack.iter_mut().rev().find(|f| !f.is_guard) {
+        &mut frame.pending_equal_deltas
+    } else {
+        top_pending_equal_deltas
     }
 }
 
@@ -7334,6 +8363,8 @@ fn analyze_instance(
 
     let mut cond_stack: Vec<CondFrame> = Vec::new();
     let mut top_pending_pairs: Vec<PendingPair> = Vec::new();
+    let mut top_pending_equal_deltas: Vec<PendingEqualDelta> = Vec::new();
+    let mut top_known_undef: FxHashSet<Symbol> = FxHashSet::default();
     let mut at_boundary = true;
     let mut top_brace_depth = 0i32;
     let mut top_brace_min = 0i32;
@@ -7356,6 +8387,12 @@ fn analyze_instance(
 
                 match ck {
                     CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
+                        if let Some(outer) = cond_stack.last_mut() {
+                            outer.arm_undef_only = ArmUndefState::Other;
+                        }
+                        let inherited_undef = cond_stack
+                            .last()
+                            .map_or_else(|| top_known_undef.clone(), |f| f.known_undef.clone());
                         cond_boundary.insert(cond_ix, at_boundary);
                         let is_guard = confirmed_guards.contains(&cond_ix);
                         let arm_is_live = crow.outcome() == CondOutcome::Taken;
@@ -7371,11 +8408,13 @@ fn analyze_instance(
                             paren_depth: 0,
                             bracket_depth: 0,
                             arm_paren_or_bracket_bad: false,
+                            arm_has_non_block_head_kw: false,
                             used_live_fixed_macro: false,
                             arm_non_inert_witness: None,
                             arm_non_inert_a5_witness: None,
                             arm_has_lex_error: false,
                             arm_impossible_unresolvable: false,
+                            arm_undef_only: ArmUndefState::Empty,
                             non_inert_witness: None,
                             non_inert_a5_witness: None,
                             entry_boundary: at_boundary,
@@ -7383,11 +8422,18 @@ fn analyze_instance(
                             has_else: false,
                             chain_arms: Vec::new(),
                             chain_macro_ops: Vec::new(),
+                            chain_defined_syms: FxHashSet::default(),
                             chain_opaque_macro_effect: false,
                             pending_pairs: Vec::new(),
+                            pending_equal_deltas: Vec::new(),
+                            known_undef: inherited_undef,
                         });
                     }
                     CondKind::Elif | CondKind::Elifdef | CondKind::Elifndef | CondKind::Else => {
+                        let parent_undef = cond_stack.len().checked_sub(2).map_or_else(
+                            || top_known_undef.clone(),
+                            |idx| cond_stack[idx].known_undef.clone(),
+                        );
                         if let Some(frame) = cond_stack.last_mut() {
                             let arm_boundary = finish_arm_check(sm, pp, index, frame, at_boundary);
                             cond_boundary.insert(cond_ix, arm_boundary);
@@ -7403,11 +8449,14 @@ fn analyze_instance(
                             frame.paren_depth = 0;
                             frame.bracket_depth = 0;
                             frame.arm_paren_or_bracket_bad = false;
+                            frame.arm_has_non_block_head_kw = false;
                             frame.used_live_fixed_macro = false;
                             frame.arm_non_inert_witness = None;
                             frame.arm_non_inert_a5_witness = None;
                             frame.arm_has_lex_error = false;
                             frame.arm_impossible_unresolvable = false;
+                            frame.arm_undef_only = ArmUndefState::Other;
+                            frame.known_undef = parent_undef;
                             at_boundary = frame.entry_boundary;
                         } else {
                             cond_boundary.insert(cond_ix, at_boundary);
@@ -7421,6 +8470,16 @@ fn analyze_instance(
                     }
                     CondKind::Endif => {
                         if let Some(mut frame) = cond_stack.pop() {
+                            let single_arm_undef = if frame.chain_arms.is_empty() && !frame.has_else
+                            {
+                                is_single_arm_ifdef_undef(
+                                    frame.cur_cond.as_ref(),
+                                    defined_sym,
+                                    frame.arm_undef_only,
+                                )
+                            } else {
+                                None
+                            };
                             let arm_boundary =
                                 finish_arm_check(sm, pp, index, &mut frame, at_boundary);
                             cond_boundary.insert(cond_ix, arm_boundary);
@@ -7428,9 +8487,30 @@ fn analyze_instance(
                                 opener_hash: frame.chain_lo,
                                 endif_hash: hash,
                             });
+                            // Propagate `#define` invalidations and unconditional
+                            // `#ifdef M / #undef M / #endif` to enclosing scope.
+                            let parent_undef = cond_stack
+                                .last_mut()
+                                .map_or(&mut top_known_undef, |f| &mut f.known_undef);
+                            if frame.chain_opaque_macro_effect {
+                                parent_undef.clear();
+                            } else {
+                                for s in &frame.chain_defined_syms {
+                                    parent_undef.remove(s);
+                                }
+                            }
+                            if let Some(m) = single_arm_undef
+                                && !table.all_unstable
+                                && !table.pragma_pushed_or_popped.contains(&m)
+                            {
+                                parent_undef.insert(m);
+                            }
                             // Propagate inner chain's macro ops to all enclosing frames & open pairs.
                             for outer in &mut cond_stack {
                                 outer.chain_macro_ops.extend(frame.chain_macro_ops.iter().copied());
+                                outer
+                                    .chain_defined_syms
+                                    .extend(frame.chain_defined_syms.iter().copied());
                                 outer.chain_opaque_macro_effect |= frame.chain_opaque_macro_effect;
                                 for p in &mut outer.pending_pairs {
                                     if frame.chain_opaque_macro_effect {
@@ -7456,6 +8536,7 @@ fn analyze_instance(
                             {
                                 let a5_waivable = frame.non_inert_a5_witness.is_none()
                                     && !any_uncertified_skipped_include;
+                                let outer_live = cond_stack.iter().all(|f| f.arm_is_live);
                                 let parent_pending =
                                     current_pending_pairs(&mut cond_stack, &mut top_pending_pairs);
                                 // Check if this chain closes the top pending opening chain.
@@ -7485,6 +8566,50 @@ fn analyze_instance(
                                     assumptions
                                         .push((hash, PlacementAssumptions::R1_PAIRED_CHAINS));
                                     all_assumptions.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+                                } else if let Some(d) =
+                                    classify_equal_delta_chain(&frame.chain_arms, frame.has_else)
+                                {
+                                    // Equal-delta chain: every arm opens the exact
+                                    // same `d > 0` statement/block braces with no
+                                    // head keywords. Record a hazard active until
+                                    // the matching `d` closing `}`s arrive.
+                                    let hazard_idx = if outer_live {
+                                        let hidx = hazards.len();
+                                        hazards.push(Hazard::new(
+                                            hash,
+                                            Some(w),
+                                            HazardCause::RuleB1,
+                                        ));
+                                        Some(hidx)
+                                    } else {
+                                        None
+                                    };
+                                    for p in parent_pending.iter_mut() {
+                                        p.add_braces(d, 0);
+                                    }
+                                    if let Some(outer) =
+                                        cond_stack.iter_mut().rev().find(|f| !f.is_guard)
+                                    {
+                                        outer.brace_depth += d;
+                                    } else if outer_live {
+                                        top_brace_depth += d;
+                                    }
+                                    let parent_eqs = current_pending_equal_deltas(
+                                        &mut cond_stack,
+                                        &mut top_pending_equal_deltas,
+                                    );
+                                    for eq in parent_eqs.iter_mut() {
+                                        eq.depth_to_close += d;
+                                    }
+                                    parent_eqs.push(PendingEqualDelta {
+                                        hazard_idx,
+                                        depth_to_close: d,
+                                        tainted: false,
+                                    });
+                                    assumptions
+                                        .push((hash, PlacementAssumptions::R1_EQUAL_DELTA_CHAIN));
+                                    all_assumptions
+                                        .insert(PlacementAssumptions::R1_EQUAL_DELTA_CHAIN);
                                 } else if let Some(deps) = classify_opening_chain_deps(
                                     table,
                                     interner,
@@ -7512,6 +8637,12 @@ fn analyze_instance(
                                     if a5_waivable {
                                         hazards.push(Hazard::a5_waivable(hash, Some(w), cause));
                                     } else {
+                                        for eq in current_pending_equal_deltas(
+                                            &mut cond_stack,
+                                            &mut top_pending_equal_deltas,
+                                        ) {
+                                            eq.tainted = true;
+                                        }
                                         hazards.push(Hazard::new(hash, Some(w), cause));
                                     }
                                     if let Some(outer) =
@@ -7549,6 +8680,10 @@ fn analyze_instance(
                 let kind = *kind;
                 let is_header_name = *is_header_name;
                 dirs.push(DirLoc { hash, witness: None });
+                if let Some(frame) = cond_stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                    frame.arm_has_non_block_head_kw = true;
+                }
 
                 if !all_live {
                     match skipped_inc_results.get(&hash) {
@@ -7561,6 +8696,10 @@ fn analyze_instance(
                             }
                         }
                         Some(SkippedSiteEval::PlatformSystem { .. }) => {
+                            top_known_undef.clear();
+                            for f in &mut cond_stack {
+                                f.known_undef.clear();
+                            }
                             let a = PlacementAssumptions::A2_PLATFORM;
                             assumptions.push((hash, a));
                             all_assumptions.insert(a);
@@ -7580,6 +8719,12 @@ fn analyze_instance(
                             assumptions: a,
                             ..
                         }) => {
+                            if !*impossible_unresolvable {
+                                top_known_undef.clear();
+                                for f in &mut cond_stack {
+                                    f.known_undef.clear();
+                                }
+                            }
                             assumptions.push((hash, *a));
                             all_assumptions.insert(*a);
                             for &(sym, is_define) in skipped_mops {
@@ -7592,6 +8737,9 @@ fn analyze_instance(
                                 });
                                 for f in &mut cond_stack {
                                     f.chain_macro_ops.push(sym);
+                                    if is_define {
+                                        f.chain_defined_syms.insert(sym);
+                                    }
                                     for p in &mut f.pending_pairs {
                                         p.note_macro_op(sym);
                                     }
@@ -7609,16 +8757,70 @@ fn analyze_instance(
                                 BoundaryEffect::NonBoundary => at_boundary = false,
                             }
                         }
+                        Some(SkippedSiteEval::InertUserA5 {
+                            boundary,
+                            macro_ops: skipped_mops,
+                            assumptions: a,
+                            ..
+                        }) => {
+                            top_known_undef.clear();
+                            for f in &mut cond_stack {
+                                f.known_undef.clear();
+                            }
+                            assumptions.push((hash, *a));
+                            all_assumptions.insert(*a);
+                            for &(sym, is_define) in skipped_mops {
+                                all_macro_ops.insert(sym);
+                                macro_ops.push(MacroOp {
+                                    hash,
+                                    sym,
+                                    is_define,
+                                    unconditional: false,
+                                });
+                                for f in &mut cond_stack {
+                                    f.chain_macro_ops.push(sym);
+                                    if is_define {
+                                        f.chain_defined_syms.insert(sym);
+                                    }
+                                    for p in &mut f.pending_pairs {
+                                        p.note_macro_op(sym);
+                                    }
+                                }
+                                for p in &mut top_pending_pairs {
+                                    p.note_macro_op(sym);
+                                }
+                            }
+                            mark_innermost_non_guard_non_inert(
+                                &mut cond_stack,
+                                HazardCause::OpenByTest,
+                                any_uncertified_skipped_include,
+                            );
+                            match boundary {
+                                BoundaryEffect::Transparent => {}
+                                BoundaryEffect::EndsAtBoundary => at_boundary = true,
+                                BoundaryEffect::NonBoundary => at_boundary = false,
+                            }
+                        }
                         Some(SkippedSiteEval::NonInert) | None => {
+                            top_known_undef.clear();
+                            for f in &mut cond_stack {
+                                f.known_undef.clear();
+                            }
                             has_opaque_macro_effect = true;
                             for f in &mut cond_stack {
                                 f.chain_opaque_macro_effect = true;
                                 for p in &mut f.pending_pairs {
                                     p.taint();
                                 }
+                                for eq in &mut f.pending_equal_deltas {
+                                    eq.tainted = true;
+                                }
                             }
                             for p in &mut top_pending_pairs {
                                 p.taint();
+                            }
+                            for eq in &mut top_pending_equal_deltas {
+                                eq.tainted = true;
                             }
                             mark_innermost_non_guard_non_inert(
                                 &mut cond_stack,
@@ -7630,6 +8832,11 @@ fn analyze_instance(
                     }
                     i += 1;
                     continue;
+                }
+
+                top_known_undef.clear();
+                for f in &mut cond_stack {
+                    f.known_undef.clear();
                 }
 
                 // R3: macro-form operand must be all fixed (no unstable/platform/open/builtin ident).
@@ -7731,21 +8938,24 @@ fn analyze_instance(
                             let h_std = child.first_hazard_any(false);
                             let h_a5 = child.first_hazard_any(true);
                             if let Some(h) = h_std {
-                                let waivable = h_a5.is_none() && !any_uncertified_skipped_include;
-                                if waivable {
+                                let h_std_waivable = (h.waived_by_a5
+                                    || h.cancelled_after_a5.is_some())
+                                    && !any_uncertified_skipped_include;
+                                if h_std_waivable {
                                     hazards.push(Hazard::a5_waivable(hash, h.witness, h.cause));
                                 } else {
                                     hazards.push(Hazard::new(hash, h.witness, h.cause));
                                 }
                                 if let Some(h2) = h_a5
-                                    && h2.at != h.at
+                                    && (h_std_waivable || h2.at != h.at)
                                 {
                                     hazards.push(Hazard::new(hash, h2.witness, h2.cause));
                                 }
+                                let child_non_waivable = h_a5.is_some() || !h_std_waivable;
                                 mark_innermost_non_guard_non_inert(
                                     &mut cond_stack,
                                     h.cause,
-                                    !waivable,
+                                    child_non_waivable,
                                 );
                             }
                             if child.top_brace_depth != 0
@@ -7841,9 +9051,29 @@ fn analyze_instance(
                 }
                 i += 1;
             }
-            &ScanEvent::MacroOp { hash, sym } => {
+            &ScanEvent::MacroOp { hash, sym, is_define } => {
                 dirs.push(DirLoc { hash, witness: None });
                 all_macro_ops.insert(sym);
+                if is_define {
+                    if let Some(frame) = cond_stack.last_mut() {
+                        frame.arm_undef_only = ArmUndefState::Other;
+                        frame.known_undef.remove(&sym);
+                        frame.chain_defined_syms.insert(sym);
+                    } else {
+                        top_known_undef.remove(&sym);
+                    }
+                } else if let Some(frame) = cond_stack.last_mut() {
+                    if !table.all_unstable && !table.pragma_pushed_or_popped.contains(&sym) {
+                        frame.known_undef.insert(sym);
+                    }
+                    frame.arm_undef_only = match frame.arm_undef_only {
+                        ArmUndefState::Empty => ArmUndefState::Undef(sym),
+                        ArmUndefState::Undef(prev) if prev == sym => ArmUndefState::Undef(sym),
+                        _ => ArmUndefState::Other,
+                    };
+                } else if !table.all_unstable && !table.pragma_pushed_or_popped.contains(&sym) {
+                    top_known_undef.insert(sym);
+                }
                 for f in &mut cond_stack {
                     f.chain_macro_ops.push(sym);
                     for p in &mut f.pending_pairs {
@@ -7861,15 +9091,39 @@ fn analyze_instance(
             }
             &ScanEvent::NonInertDir { hash } => {
                 dirs.push(DirLoc { hash, witness: None });
+                top_known_undef.clear();
+                for f in &mut cond_stack {
+                    f.known_undef.clear();
+                }
+                if let Some(frame) = cond_stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                }
                 mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                 for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                     p.taint();
                 }
+                for eq in
+                    current_pending_equal_deltas(&mut cond_stack, &mut top_pending_equal_deltas)
+                {
+                    eq.tainted = true;
+                }
                 i += 1;
             }
             &ScanEvent::LexError { at } => {
+                top_known_undef.clear();
+                for f in &mut cond_stack {
+                    f.known_undef.clear();
+                }
+                if let Some(frame) = cond_stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                }
                 for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                     p.taint();
+                }
+                for eq in
+                    current_pending_equal_deltas(&mut cond_stack, &mut top_pending_equal_deltas)
+                {
+                    eq.tainted = true;
                 }
                 if let Some(frame) = cond_stack.iter_mut().rev().find(|f| !f.is_guard) {
                     frame.arm_has_lex_error = true;
@@ -7885,11 +9139,20 @@ fn analyze_instance(
                 at_boundary = false;
                 i += 1;
             }
-            &ScanEvent::Punct { punct, .. } => {
+            &ScanEvent::Punct { punct, hi } => {
+                if let Some(frame) = cond_stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                }
                 match punct {
                     Punct::LBrace => {
                         for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                             p.add_braces(1, 0);
+                        }
+                        for eq in current_pending_equal_deltas(
+                            &mut cond_stack,
+                            &mut top_pending_equal_deltas,
+                        ) {
+                            eq.depth_to_close += 1;
                         }
                         if let Some(frame) = cond_stack.last_mut()
                             && !frame.is_guard
@@ -7903,6 +9166,32 @@ fn analyze_instance(
                     Punct::RBrace => {
                         for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                             p.add_braces(-1, -1);
+                        }
+                        let mut any_tainted_eq_close = false;
+                        for eq in current_pending_equal_deltas(
+                            &mut cond_stack,
+                            &mut top_pending_equal_deltas,
+                        ) {
+                            eq.depth_to_close -= 1;
+                            if eq.depth_to_close <= 0 {
+                                if eq.tainted {
+                                    any_tainted_eq_close = true;
+                                } else if let Some(hidx) = eq.hazard_idx {
+                                    hazards[hidx].cancelled_after = Some(hi);
+                                }
+                            }
+                        }
+                        current_pending_equal_deltas(
+                            &mut cond_stack,
+                            &mut top_pending_equal_deltas,
+                        )
+                        .retain(|eq| eq.depth_to_close > 0);
+                        if any_tainted_eq_close {
+                            mark_innermost_non_guard_non_inert(
+                                &mut cond_stack,
+                                HazardCause::RuleB1,
+                                true,
+                            );
                         }
                         if let Some(frame) = cond_stack.last_mut()
                             && !frame.is_guard
@@ -7962,10 +9251,16 @@ fn analyze_instance(
             | &ScanEvent::PpNumber(_)
             | &ScanEvent::CharLit
             | &ScanEvent::OtherTok => {
+                if let Some(frame) = cond_stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                }
                 at_boundary = false;
                 i += 1;
             }
             &ScanEvent::Ident { span, sym } => {
+                if let Some(frame) = cond_stack.last_mut() {
+                    frame.arm_undef_only = ArmUndefState::Other;
+                }
                 // `_Pragma("...")` is a preprocessing operator producing zero
                 // C++ tokens; preserve `at_boundary` and check arm inertness.
                 if sym == pragma_op_sym
@@ -7986,8 +9281,33 @@ fn analyze_instance(
                         for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                             p.taint();
                         }
+                        for eq in current_pending_equal_deltas(
+                            &mut cond_stack,
+                            &mut top_pending_equal_deltas,
+                        ) {
+                            eq.tainted = true;
+                        }
                     }
                     i += 4;
+                    continue;
+                }
+
+                if is_non_block_head_keyword(interner.as_str(sym))
+                    && let Some(frame) = cond_stack.last_mut()
+                {
+                    frame.arm_has_non_block_head_kw = true;
+                }
+
+                // Locally provably `#undef`'d identifier cannot expand as a macro.
+                let locally_undef = !table.all_unstable
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && cond_stack
+                        .last()
+                        .map_or(&top_known_undef, |f| &f.known_undef)
+                        .contains(&sym);
+                if locally_undef {
+                    at_boundary = false;
+                    i += 1;
                     continue;
                 }
 
@@ -8003,6 +9323,12 @@ fn analyze_instance(
                     i += 1;
                     continue;
                 };
+
+                if (entry.has_scope_keyword || entry.has_type_head_keyword)
+                    && let Some(frame) = cond_stack.last_mut()
+                {
+                    frame.arm_has_non_block_head_kw = true;
+                }
 
                 let mut is_hot = entry.hot;
                 let mut is_hot_a5 = entry.hot_a5;
@@ -8155,21 +9481,46 @@ fn analyze_instance(
                                 && sig.arms == csig.arms
                         );
                         if matched_close {
-                            if let Some(PendingPair::Macro { hazard_idx, .. }) =
-                                parent_pending.pop()
-                                && let Some(hidx) = hazard_idx
-                            {
-                                hazards[hidx].cancelled_after = Some(mention_hi);
+                            let (open_needs_a5, open_uses_helper) = match parent_pending.pop() {
+                                Some(PendingPair::Macro { hazard_idx, sig: osig, .. }) => {
+                                    let needs_a5 = osig.needs_a5 || csig.needs_a5;
+                                    if let Some(hidx) = hazard_idx {
+                                        if needs_a5 {
+                                            hazards[hidx].cancelled_after_a5 = Some(mention_hi);
+                                        } else {
+                                            hazards[hidx].cancelled_after = Some(mention_hi);
+                                        }
+                                    }
+                                    (needs_a5, osig.uses_helper)
+                                }
+                                _ => (csig.needs_a5, false),
+                            };
+                            let needs_a5 = open_needs_a5 || csig.needs_a5;
+                            let uses_helper = open_uses_helper || csig.uses_helper;
+                            let mut a = PlacementAssumptions::R1_PAIRED_CHAINS;
+                            if uses_helper {
+                                a.insert(PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO);
                             }
-                            assumptions.push((mention_hi, PlacementAssumptions::R1_PAIRED_CHAINS));
-                            all_assumptions.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+                            assumptions.push((mention_hi, a));
+                            all_assumptions.insert(a);
+                            if needs_a5 && !all_live {
+                                mark_innermost_non_guard_non_inert(
+                                    &mut cond_stack,
+                                    HazardCause::OpenByTest,
+                                    any_uncertified_skipped_include,
+                                );
+                            }
+                            let boundary_ok = at_boundary && csig.boundary_preserving;
                             mentions.push(MentionRecord {
                                 lo: span.lo,
                                 hi: mention_hi,
-                                unstable: !at_boundary,
-                                witness: if at_boundary { None } else { witness },
-                                matched_paired_closer: at_boundary,
+                                unstable: !boundary_ok,
+                                witness: if boundary_ok { None } else { witness },
+                                matched_paired_closer: boundary_ok && !needs_a5,
+                                matched_paired_closer_a5: boundary_ok && needs_a5,
+                                guaranteed_boundary: false,
                             });
+                            at_boundary = boundary_ok;
                             i = next_i;
                             continue;
                         }
@@ -8216,6 +9567,8 @@ fn analyze_instance(
                             unstable: true,
                             witness: w,
                             matched_paired_closer: false,
+                            matched_paired_closer_a5: false,
+                            guaranteed_boundary: false,
                         });
                         // Opener expands either to `{` (boundary) or empty (preserves `at_boundary`).
                         i = next_i;
@@ -8268,12 +9621,29 @@ fn analyze_instance(
                     all_assumptions.insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
                 }
 
+                // Locally-Fixed, non-hot, Rule-B-clean user macro invocation
+                // whose expansion is guaranteed to end at `;` or `}` in every
+                // configuration `C'` (even when its body mentions a non-hot
+                // transparent platform macro such as `static_assert`, WP-5275).
+                let guaranteed_boundary = !is_hot
+                    && !arg_hot
+                    && !arg_stopped
+                    && !arg_scope_kw_or_bracket
+                    && entry.user_def
+                    && !entry.unstable_local
+                    && !entry.paste_star
+                    && !entry.breaks_b()
+                    && (!entry.any_func_like || num_groups == 1)
+                    && matches!(entry.guaranteed_boundary_effect, BoundaryEffect::EndsAtBoundary);
+
                 mentions.push(MentionRecord {
                     lo: span.lo,
                     hi: mention_hi,
                     unstable: is_unstable,
                     witness,
                     matched_paired_closer: false,
+                    matched_paired_closer_a5: false,
+                    guaranteed_boundary,
                 });
 
                 // R1: check `Hot` mention inside any non-guard conditional arm.
@@ -8290,12 +9660,22 @@ fn analyze_instance(
                         for p in &mut frame.pending_pairs {
                             p.add_braces(d, m);
                         }
+                        if d != 0 || m < 0 {
+                            for eq in &mut frame.pending_equal_deltas {
+                                eq.tainted = true;
+                            }
+                        }
                         frame.brace_min = frame.brace_min.min(frame.brace_depth + m);
                         frame.brace_depth += d;
                         frame.used_live_fixed_macro = true;
                     } else {
                         for p in &mut frame.pending_pairs {
                             p.taint();
+                        }
+                        if is_hot_a5 || any_uncertified_skipped_include {
+                            for eq in &mut frame.pending_equal_deltas {
+                                eq.tainted = true;
+                            }
                         }
                         frame
                             .arm_non_inert_witness
@@ -8314,6 +9694,14 @@ fn analyze_instance(
                         for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
                             p.add_braces(d, m);
                         }
+                        if d != 0 || m < 0 {
+                            for eq in current_pending_equal_deltas(
+                                &mut cond_stack,
+                                &mut top_pending_equal_deltas,
+                            ) {
+                                eq.tainted = true;
+                            }
+                        }
                         top_brace_min = top_brace_min.min(top_brace_depth + m);
                         top_brace_depth += d;
                     } else if is_hot {
@@ -8321,6 +9709,12 @@ fn analyze_instance(
                             p.taint();
                         }
                         if is_hot_a5 || any_uncertified_skipped_include {
+                            for eq in current_pending_equal_deltas(
+                                &mut cond_stack,
+                                &mut top_pending_equal_deltas,
+                            ) {
+                                eq.tainted = true;
+                            }
                             has_opaque_top_hot = true;
                         }
                     }
@@ -8346,7 +9740,7 @@ fn analyze_instance(
                         BoundaryEffect::NonBoundary => at_boundary = false,
                     }
                 } else {
-                    at_boundary = false;
+                    at_boundary = guaranteed_boundary;
                 }
 
                 i = next_i;
@@ -8354,7 +9748,7 @@ fn analyze_instance(
         }
     }
 
-    if !top_pending_pairs.is_empty() {
+    if !top_pending_pairs.is_empty() || !top_pending_equal_deltas.is_empty() {
         has_opaque_top_hot = true;
     }
 
@@ -8572,6 +9966,30 @@ fn is_scope_keyword(s: &str) -> bool {
     matches!(s, "namespace" | "extern" | "inline" | "using" | "export" | "module" | "import")
 }
 
+/// Type / template declaration-head keywords disallowed inside equal-delta
+/// conditional arms (WP-5275).
+fn is_type_head_keyword(s: &str) -> bool {
+    matches!(s, "class" | "struct" | "union" | "enum" | "template")
+}
+
+/// Any declaration-context head keyword (scope, linkage, export, module, or
+/// type/template head) forbidden inside equal-delta conditional arms (WP-5275).
+fn is_non_block_head_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "namespace"
+            | "extern"
+            | "export"
+            | "class"
+            | "struct"
+            | "union"
+            | "enum"
+            | "module"
+            | "import"
+            | "template"
+    )
+}
+
 /// Returns `Some(brace_count)` iff `canon` is an object-like empty definition
 /// (`Some(0)`) or one or more pure `[inline] namespace [ident (:: [inline] ident)*] {`
 /// openers (no declarations, attributes, closing braces, `extern`, or `##`).
@@ -8695,6 +10113,7 @@ fn finish_arm_check(
 ) -> bool {
     if frame.is_guard {
         frame.pending_pairs.clear();
+        frame.pending_equal_deltas.clear();
         return at_boundary;
     }
     if let Some(first_unpaired) = frame.pending_pairs.first() {
@@ -8706,6 +10125,12 @@ fn finish_arm_check(
         frame.arm_non_inert_a5_witness.get_or_insert((w, HazardCause::RuleB1));
         frame.pending_pairs.clear();
     }
+    if !frame.pending_equal_deltas.is_empty() {
+        let w = (frame.chain, frame.cur_arm);
+        frame.arm_non_inert_witness.get_or_insert((w, HazardCause::RuleB1));
+        frame.arm_non_inert_a5_witness.get_or_insert((w, HazardCause::RuleB1));
+        frame.pending_equal_deltas.clear();
+    }
     if !frame.arm_is_live && frame.arm_impossible_unresolvable && !frame.arm_has_lex_error {
         // Under A1 + A3', an arm that unconditionally executes an unresolvable
         // literal `#include` can never be live in any well-formed `C'`.
@@ -8714,6 +10139,8 @@ fn finish_arm_check(
             brace_depth: 0,
             brace_min: 0,
             has_non_brace_hazard: true,
+            has_non_block_head_keyword: true,
+            is_impossible: true,
             arm_boundary: true,
         });
         return frame.entry_boundary;
@@ -8729,6 +10156,8 @@ fn finish_arm_check(
         brace_depth: frame.brace_depth,
         brace_min: frame.brace_min,
         has_non_brace_hazard,
+        has_non_block_head_keyword: frame.arm_has_non_block_head_kw,
+        is_impossible: false,
         arm_boundary: at_boundary,
     });
     if let Some(w) = frame.arm_non_inert_witness {
@@ -9238,6 +10667,8 @@ fn add_unclosed_live_expansion_hazards(
                 unstable: true,
                 witness: None,
                 matched_paired_closer: false,
+                matched_paired_closer_a5: false,
+                guaranteed_boundary: false,
             });
             dirty_bases.insert(inst_base);
         }
@@ -9273,6 +10704,8 @@ fn add_unclosed_live_expansion_hazards(
                 unstable: true,
                 witness: None,
                 matched_paired_closer: false,
+                matched_paired_closer_a5: false,
+                guaranteed_boundary: false,
             });
             dirty_bases.insert(inst_base);
         }
