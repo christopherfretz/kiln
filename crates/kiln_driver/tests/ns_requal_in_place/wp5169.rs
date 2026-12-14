@@ -350,10 +350,9 @@ namespace outer_al = legacy::sys::v2;
             assert!(matches!(system.namespace, NsRef::New(_)));
             assert_eq!(system.name, Some(sym("sys")));
             assert_eq!(session.projected_namespace(NsRef::Real(alias("inner"))), Ok(version));
-            assert_eq!(
-                session.projected_namespace(NsRef::Real(alias("outer_al"))),
-                Err(RequalReason::NoEvidence)
-            );
+            // `legacy::sys::v2` moved whole and `outer_al`'s respelling
+            // (`acme::sys::v2`) certifies, so `outer_al` follows it.
+            assert_eq!(session.projected_namespace(NsRef::Real(alias("outer_al"))), Ok(version));
             let edited = source.replace("  namespace sys {", "}\nnamespace acme {\n  namespace sys {");
             clang(&sources, compat, &edited, Some("no member named 'sys'"));
             let edited = edited.replace("outer_al = legacy::", "outer_al = acme::");
@@ -361,6 +360,70 @@ namespace outer_al = legacy::sys::v2;
                 "{edited}\nint main() {{ return legacy::keep() + acme::sys::inner::fresh() + outer_al::fresh() - 11; }}"
             );
             clang(&sources, compat, &program, None);
+        });
+    }
+}
+
+#[test]
+fn metadata_refuses_alias_when_no_respelling_certifies() {
+    // When no respelling certifies at the alias (for example, `acme` is a
+    // macro there), the alias dangles and its projected binding refuses.
+    let dangling = "namespace legacy {
+  constexpr int keep() { return 1; }
+  namespace sys {
+    inline namespace v2 { constexpr int fresh() { return 5; } }
+    namespace inner = v2;
+  }
+}
+#define acme 1
+namespace blocked_al = legacy::sys::v2;
+#undef acme
+";
+    let dangling_sources = Sources::new("", dangling);
+    for compat in ["19", "22"] {
+        dangling_sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let sym = |name| ast.symbols().intern(name);
+            let blocked = ast
+                .decls
+                .ids()
+                .find(|&d| {
+                    let decl = ast.decls.get(d);
+                    decl.kind() == DeclKind::NamespaceAlias
+                        && decl.name().as_ident() == Some(sym("blocked_al"))
+                })
+                .unwrap();
+            let legacy = opening(fe, "main.cpp", "legacy");
+            let boundary = u32::try_from(dangling.find("namespace sys").unwrap()).unwrap();
+            let cut = fe.sm.loc(fe.main_file.unwrap(), boundary);
+            let segments = [
+                OpeningWrapSegment {
+                    opening: legacy,
+                    start: None,
+                    end: Some(cut),
+                    side: SplitSide::Retained,
+                },
+                OpeningWrapSegment {
+                    opening: legacy,
+                    start: Some(cut),
+                    end: None,
+                    side: SplitSide::Moved,
+                },
+            ];
+            let session = RequalSession::with_split_segments(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[legacy],
+                &segments,
+                sym("acme"),
+                &[],
+            )
+            .unwrap();
+            assert_eq!(
+                session.projected_namespace(NsRef::Real(blocked)),
+                Err(RequalReason::NoEvidence)
+            );
         });
     }
 }

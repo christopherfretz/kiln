@@ -1507,7 +1507,7 @@ int use_all() { return absl::first_fn() + absl::second_fn(); }
             .unwrap_err();
             assert_eq!(err_rm.reason, R::UnsupportedForm, "c{compat}");
 
-            // Moved -> Retained refuses: segment 0 cannot rename `absl` inside the macro.
+            // Moved -> Retained needs a retained opener that survives renaming `absl`.
             let err_mr = RequalSession::with_split_segments(
                 ast,
                 fe.sm,
@@ -1524,6 +1524,7 @@ int use_all() { return absl::first_fn() + absl::second_fn(); }
             )
             .unwrap_err();
             assert_eq!(err_mr.reason, R::InsideMacroInvocation, "c{compat}");
+            assert_eq!(err_mr.boundary, Some(cut), "c{compat}");
         });
     }
 
