@@ -533,7 +533,8 @@ impl Sema<'_, '_> {
                     s.key_scope_set_root(id, &roots);
                 }
                 let outcome = if ok { KeyOutcome::Substituted } else { KeyOutcome::Unsatisfied };
-                let _ = s.key_scope_close_as(id, completed, outcome);
+                let committed = s.key_scope_close_as(id, completed, outcome);
+                s.remember_selection_satisfaction(committed, entity, levels, shown, loc);
             }
             if completed {
                 s.note_completed_written_substitution(identity);
@@ -550,6 +551,29 @@ impl Sema<'_, '_> {
             records.clear();
         }
         Satisfaction { ok, records }
+    }
+
+    /// Rechecks the reached copy of a single constraint part in the
+    /// verifier's private semantic state. Keep the constraint evaluator's
+    /// normal short-circuiting and access context.
+    pub(crate) fn sweep_selection_constraint(
+        &mut self,
+        entity: DeclId,
+        pattern: DeclId,
+        expr: ExprId,
+        levels: &MultiLevelArgs,
+        shown: ArgListId,
+        at: Loc,
+    ) -> bool {
+        self.inst.concepts.atom_cache.clear();
+        let saved = self.inst.concepts.member_constraints.insert(entity, (pattern, levels.clone()));
+        let ok = self.satisfy(entity, &[expr], levels, shown, at, None).ok;
+        if let Some(saved) = saved {
+            self.inst.concepts.member_constraints.insert(entity, saved);
+        } else {
+            self.inst.concepts.member_constraints.remove(&entity);
+        }
+        ok
     }
 
     /// A satisfaction check's spelling of its arguments `args`
@@ -822,7 +846,11 @@ impl Sema<'_, '_> {
             if let Some(atom) = mark.and_then(|mark| self.keyed_atom_since(mark, root)) {
                 self.key_scopes.atoms.insert(k.clone(), std::sync::Arc::new(atom));
             }
-            self.inst.concepts.atom_cache.insert(k, (ok, mine.clone()));
+            if self.inst.concepts.atom_cache.insert(k, (ok, mine.clone())).is_none() {
+                // A fill in a quiet window keeps no written facts for a
+                // later hit to copy (spec/ast.md §18.19).
+                self.ast.written_refs.note_quiet_fill();
+            }
         }
         recs.extend(mine);
         ok
