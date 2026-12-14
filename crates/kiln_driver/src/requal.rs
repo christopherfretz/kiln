@@ -53,12 +53,12 @@ mod signature;
 mod split;
 mod split_reopen;
 pub use in_place::{
-    InPlaceMemberDeclaratorEdit, respell_member_declarator_in_place,
+    InPlaceMemberDeclaratorEdit, MacroArgumentEdit, respell_member_declarator_in_place,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
 };
 use kiln_ast::written_ref_coverage::{LocSource, WrittenRefCoverage};
 pub use landing::{
-    Before, Landing, LandingReason, PlacementCertificate, placement_certificate,
+    Before, Landing, LandingReason, PlacementCertificate, RenamedHeader, placement_certificate,
     respell_stringized_argument_admissible,
 };
 pub use member::{
@@ -93,6 +93,7 @@ pub struct RequalSession<'a, 'c> {
     pp: &'a PpRecord,
     cf: &'c NsCounterfactual<'c>,
     opening_split: bool,
+    header_plan: Option<Box<landing::HeaderPlan>>,
     unplaced_members: Box<[UnplacedMember]>,
     split_reopen_chains: Vec<SplitReopenChain>,
     checking_ool_body: Cell<bool>,
@@ -142,6 +143,7 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             pp,
             cf,
             opening_split: false,
+            header_plan: None,
             unplaced_members: Box::default(),
             split_reopen_chains: Vec::new(),
             checking_ool_body: Cell::new(false),
@@ -341,6 +343,26 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             None,
         )
         .map_err(|refusal| split::locate_refusal(ast, sm, edited_openings, segments, refusal))
+    }
+
+    /// One file edit site per root opening whose first segment moves. Two
+    /// openings can share a site when a macro supplies their names.
+    #[must_use]
+    pub fn renamed_headers(&self) -> &[RenamedHeader] {
+        self.header_plan.as_ref().map_or(&[], |plan| &plan.edits)
+    }
+
+    /// Certifies a macro-written root rename at a file token in this split
+    /// session. The result counts delivered copies that name renamed
+    /// openings. Zero indicates a valid replacement-list token with no
+    /// delivered copy or other fate in this unit.
+    ///
+    /// # Errors
+    /// The session is not a split, the token is not a macro argument or
+    /// replacement-list token, or the site and all of its copies cannot
+    /// be certified.
+    pub fn header_site(&self, site: Loc) -> Result<usize, RequalReason> {
+        self.header_plan.as_ref().ok_or(RequalReason::UnsupportedForm)?.query(self, site)
     }
 
     /// Members in cut openings that could not be placed. Queries that depend
@@ -1668,7 +1690,7 @@ fn check_namespace_spelling_impl(
     let refs = &session.ast.written_refs;
     let row = refs.slice(id.index()..id.index() + 1).first().ok_or(R::NoNameToken)?;
     let original = written_name(session, id, row)?;
-    check_in_expansion(session, &original, target, proposed)?;
+    check_in_expansion(session, &original, row.enclosing, replaced, target, rooted, proposed)?;
     if matches!(session.ast.names.view(original.name), DeclNameView::Conversion(_)) {
         if !declarative {
             return Err(R::DeclarativeRow);
@@ -1727,7 +1749,16 @@ fn check_namespace_spelling_impl(
         (path.iter().chain(suffix).copied().collect(), original.name)
     };
     if whole_nns && original.in_macro {
-        landing::check_expansion_order(session, original.written, &qualifier, name)?;
+        let orig_leader = (!original.rooted).then(|| original.qualifier.first().copied()).flatten();
+        let new_leader = (!rooted).then(|| qualifier.first().copied()).flatten();
+        landing::check_expansion_order(
+            session,
+            original.written,
+            row.enclosing,
+            &qualifier,
+            &[orig_leader, new_leader],
+            name,
+        )?;
     }
     if !rooted && qualifier.is_empty() && closed_qualified_call(session.ast, id, row) {
         // Unqualified, the callee becomes a dependent name: lookup at each
@@ -2057,7 +2088,10 @@ fn is_local_or_class_scoped_ref(ast: &Ast, row: &WrittenRef) -> bool {
 fn check_in_expansion(
     session: &RequalSession<'_, '_>,
     original: &WrittenName,
+    enclosing: Option<DeclId>,
+    replaced: u8,
     target: NsRef,
+    rooted: bool,
     proposed: Option<&[Symbol]>,
 ) -> Result<(), RequalReason> {
     if !original.in_macro {
@@ -2067,8 +2101,18 @@ fn check_in_expansion(
         Some(written) => written.to_vec(),
         None => session.edited_lookup()?.path(target).ok().flatten().unwrap_or_default(),
     };
+    let suffix = original.qualifier.get(usize::from(replaced)..).unwrap_or_default();
     let components: Vec<_> = original.qualifier.iter().chain(&added).copied().collect();
-    landing::check_expansion_order(session, original.written, &components, original.name)
+    let orig_leader = (!original.rooted).then(|| original.qualifier.first().copied()).flatten();
+    let new_leader = (!rooted).then(|| added.first().or_else(|| suffix.first()).copied()).flatten();
+    landing::check_expansion_order(
+        session,
+        original.written,
+        enclosing,
+        &components,
+        &[orig_leader, new_leader],
+        original.name,
+    )
 }
 
 /// Checks that `after` matches `expected` (or satisfies

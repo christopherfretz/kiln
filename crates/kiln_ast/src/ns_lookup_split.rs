@@ -1600,21 +1600,15 @@ impl OpeningSplit {
     ) -> Result<NsRef, NsViewError> {
         let ast = lookup.view.ast;
         let sm = lookup.view.exact.as_ref().ok_or(NsViewError::Unanswerable(d))?.sm;
-        if let Some(opening) = ast.namespace_def(d) {
-            // A qualifier can also supply its semantic namespace's first
-            // declaration. In that case its source interval need not contain the site.
-            if opening.rbrace.is_some_and(|end| {
-                is_before_in_tu(sm, opening.lbrace, at) && is_before_in_tu(sm, at, end)
-            }) {
-                let Some(plan) = self.openings.get(&d) else {
-                    return Ok(NsRef::Real(ast.primary_context(d)));
-                };
-                return Ok(if plan.segments.len() == 1 {
-                    plan.segments[0].ns
-                } else {
-                    plan.segment_at(sm, at).ns
-                });
-            }
+        if opening_contains_loc(ast, sm, d, at) {
+            let Some(plan) = self.openings.get(&d) else {
+                return Ok(NsRef::Real(ast.primary_context(d)));
+            };
+            return Ok(if plan.segments.len() == 1 {
+                plan.segments[0].ns
+            } else {
+                plan.segment_at(sm, at).ns
+            });
         }
         let semantic = ast.enclosing_namespace_by_ctx(d);
         let lexical = self.decl_scope(ast, sm, d)?;
@@ -2481,8 +2475,13 @@ fn side_rank(side: SplitSide) -> u8 {
 
 fn opening_contains_loc(ast: &Ast, sm: &SourceManager, opening: DeclId, at: Loc) -> bool {
     ast.namespace_def(opening).is_some_and(|def| {
-        def.rbrace
-            .is_some_and(|end| is_before_in_tu(sm, def.lbrace, at) && is_before_in_tu(sm, at, end))
+        def.rbrace.is_some_and(|end| {
+            let after_open = is_before_in_tu(sm, def.lbrace, at)
+                || (def.lbrace.is_macro() && sm.expansion_loc(def.lbrace) == at);
+            let before_close =
+                is_before_in_tu(sm, at, end) || (end.is_macro() && sm.expansion_loc(end) == at);
+            after_open && before_close
+        })
     })
 }
 
