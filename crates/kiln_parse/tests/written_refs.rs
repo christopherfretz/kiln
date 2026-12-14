@@ -40965,3 +40965,83 @@ fn constexpr_bodies_value_flip_twins() {
         }
     }
 }
+
+fn constexpr_body_dag(depth: u32, keys: u32) -> String {
+    use std::fmt::Write as _;
+    let mut src = String::from("template<int V> struct Value {};\n");
+    for n in 0..depth {
+        let _ = writeln!(src, "constexpr int g{n}(int x) {{");
+        if n >= 2 {
+            let _ = writeln!(src, "  if (x < 0) return g{}(x) + g{}(x);", n - 1, n - 2);
+        }
+        let _ = writeln!(src, "  return x{};\n}}", " + (x & 0)".repeat(11));
+    }
+    let _ = writeln!(src, "template<int N> using Probe = Value<g{}(N)>;", depth - 1);
+    for n in 0..keys {
+        let _ = writeln!(src, "using R{n} = Probe<{n}>;");
+    }
+    src
+}
+
+/// A shared DAG's bodies are scanned once per generation. Their costs still
+/// count against each evaluation's budget, with the common children counted
+/// once. Parsing the same bodies with no evaluating key scans no closure.
+#[test]
+fn constexpr_bodies_memoizes_ast_work_and_preserves_budget() {
+    for compat in [19, 22] {
+        let measure = |depth, keys, expected| {
+            kiln_sema::reset_body_closure_work();
+            let (accounts, dump) =
+                key_accounts("constexpr_body_dag.cpp", &constexpr_body_dag(depth, keys), compat);
+            let probes: Vec<_> =
+                accounts.iter().filter(|(label, _)| label.starts_with("alias:Probe<")).collect();
+            assert_eq!(probes.len(), keys as usize, "depth {depth} compat {compat}:\n{dump}");
+            for (label, account) in probes {
+                assert_eq!(*account, Some(expected), "{label} depth {depth} compat {compat}");
+            }
+            kiln_sema::body_closure_work()
+        };
+        assert_eq!(measure(44, 0, 0), 0);
+        let once = measure(44, 1, 0);
+        assert!((3500..=4096).contains(&once), "compat {compat}: {once} actual visits");
+        assert_eq!(measure(44, 1000, 0), once, "compat {compat}");
+        assert_eq!(measure(50, 1000, 1), 4096, "compat {compat}");
+
+        let more_budget = constexpr_body_dag(50, 1)
+            + "template<int N> using Short = Value<g43(N)>;\nusing S = Short<0>;\n";
+        let (accounts, dump) = key_accounts("constexpr_body_dag_shorter.cpp", &more_budget, compat);
+        assert!(
+            accounts.iter().any(|(label, &account)| {
+                label.starts_with("alias:Short<") && account == Some(0)
+            }),
+            "compat {compat}:\n{dump}"
+        );
+    }
+}
+
+/// A replayed caller still observes a forward-declared callee's eventual
+/// body miss. The runtime path in both evaluations returns its parameter.
+#[test]
+fn constexpr_bodies_memo_observes_later_definition_miss() {
+    let src = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <class T> struct Read { static constexpr bool value = noexcept(W<T>()); };
+template <int N> struct Value {};
+constexpr int later();
+constexpr int entry(int x) { return x < 0 ? later() : x; }
+template <int N> using Before = Value<entry(N)>;
+using First = Before<1>;
+constexpr int later() { return Read<long>::value ? 2 : 3; }
+template <int N> using After = Value<entry(N)>;
+using Second = After<1>;
+static_assert(__is_same(First, Second));
+";
+    for compat in [19, 22] {
+        let (accounts, dump) = key_accounts("constexpr_body_memo_later.cpp", src, compat);
+        let account = |name| {
+            accounts.iter().find_map(|(label, &account)| label.starts_with(name).then_some(account))
+        };
+        assert_eq!(account("alias:Before<"), Some(Some(0)), "compat {compat}:\n{dump}");
+        assert_eq!(account("alias:After<"), Some(Some(1)), "compat {compat}:\n{dump}");
+    }
+}

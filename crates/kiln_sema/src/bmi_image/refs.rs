@@ -4050,7 +4050,7 @@ impl Sema<'_, '_> {
         }
         for &w in &t.body_miss {
             if let Some(d) = dec(w) {
-                let _ = self.templ.body_miss.insert(self.ast.first(d));
+                self.insert_body_miss(self.ast.first(d));
             }
         }
         // The class was built again with its members: mark the one

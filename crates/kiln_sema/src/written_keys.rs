@@ -278,6 +278,43 @@ const OPERAND_WALK_CAP: u32 = 16;
 /// the bodies it reaches, each body once. Past it the evaluation charges.
 const BODY_CLOSURE_BUDGET: usize = 4096;
 
+/// The holder-independent part of one body walk (WP-5083).
+/// Each node count is local to this body. The callers' shared walk
+/// set still determines how many distinct bodies count toward its budget.
+#[derive(Debug)]
+struct BodyClosureMemo {
+    body: kiln_ast::StmtId,
+    nodes: usize,
+    /// Absent when the walk reached its budget within the body. Then
+    /// `nodes` is a lower bound, usable only to prove exhaustion again.
+    callees: Option<Box<[DeclId]>>,
+}
+
+#[cfg(any(test, feature = "inst-work-counter"))]
+thread_local! {
+    static BODY_CLOSURE_WORK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Resets the current thread's count of actual constexpr closure AST visits.
+#[cfg(any(test, feature = "inst-work-counter"))]
+#[doc(hidden)]
+pub fn reset_body_closure_work() {
+    BODY_CLOSURE_WORK.with(|c| c.set(0));
+}
+
+/// Counts statement and expression visits, excluding memoized node costs.
+#[cfg(any(test, feature = "inst-work-counter"))]
+#[doc(hidden)]
+pub fn body_closure_work() -> u64 {
+    BODY_CLOSURE_WORK.with(std::cell::Cell::get)
+}
+
+#[inline]
+fn bump_body_closure_work() {
+    #[cfg(any(test, feature = "inst-work-counter"))]
+    BODY_CLOSURE_WORK.with(|c| c.set(c.get().wrapping_add(1)));
+}
+
 /// A memoized M2 operand walk of a class (spec/ast.md §18.14.11, WP-5033
 /// r3 F5), keyed by first declaration in `KeyScopes::operand_walks`. Both
 /// are pure functions of the class's (fixed) subobject structure and of
@@ -1383,16 +1420,22 @@ pub(crate) struct KeyScopes {
     /// is open, so never carried. Transient.
     trait_init_memo: FxHashMap<TraitInitKey, TraitInitMemo>,
     trait_init_memo_gen: u32,
+    /// Completed constexpr body walks for the current miss generation.
+    /// Survives holder exits, but never crosses a snapshot or module image.
+    body_closure_memo: FxHashMap<DeclId, BodyClosureMemo>,
+    body_closure_memo_gen: u32,
     /// Counts the reads whose answer depends on the reader's context (an
     /// open extent, a class being defined or completed, the holder's own
     /// arguments; WP-5059 r3): an evaluation that made one is memoized for
     /// its own holder in its own outermost evaluation only. Transient.
     trait_init_ctx: u32,
-    /// Bumped whenever `TemplState::extent_miss` or `exc_spec_miss`
-    /// changes, or an open extent records its first miss: the generation
-    /// [`TraitInitMemo`] entries are valid for. Every mutation of the miss
+    /// Bumped whenever `TemplState::extent_miss`, `exc_spec_miss`, or
+    /// `body_miss` changes, or an open extent records its first miss: the
+    /// generation [`TraitInitMemo`] and [`BodyClosureMemo`] entries are
+    /// valid for. Every mutation of the miss
     /// sets goes through [`Sema::insert_extent_miss`],
-    /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`] or
+    /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`],
+    /// [`Sema::insert_body_miss`] or
     /// [`Sema::miss_sets_replaced`] (module image restore included); an
     /// extent's `missed` is set only in [`Sema::note_extent_miss`].
     /// Transient.
@@ -5502,6 +5545,14 @@ impl Sema<'_, '_> {
         new
     }
 
+    /// Publishes a body miss (including an imported one) and invalidates
+    /// body walks recorded in the previous generation.
+    pub(crate) fn insert_body_miss(&mut self, target: DeclId) {
+        if self.templ.body_miss.insert(target) {
+            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        }
+    }
+
     /// Advances the miss-set generation (WP-5059 r2) after `TemplState` was
     /// replaced as a whole (a PCH snapshot restore, which also requires the
     /// transient memo to be empty).
@@ -6722,7 +6773,7 @@ impl Sema<'_, '_> {
         if let Some(Some(me)) = self.key_scopes.body_extents.pop()
             && self.end_member_extent_as(me, None)
         {
-            let _ = self.templ.body_miss.insert(self.ast.first(f));
+            self.insert_body_miss(self.ast.first(f));
         }
     }
 
@@ -8111,6 +8162,14 @@ impl Sema<'_, '_> {
     /// [`Self::note_key_constexpr_eval_walk`] with the body extents of
     /// `constexpr` functions out of the way ([`Self::with_body_extents_hidden`]).
     pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
+        // Speculative folds inside only body extents have no reader once those
+        // extents are hidden. Avoid removing and restoring them for that case.
+        if self.key_scopes.scopes.is_empty()
+            && self.key_scopes.deduced_default_attempts.is_empty()
+            && self.key_scopes.extents.iter().all(|extent| extent.body)
+        {
+            return;
+        }
         self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
     }
 
@@ -8408,6 +8467,11 @@ impl Sema<'_, '_> {
         seed_exprs: Vec<ExprId>,
         holder: ExtentHolder,
     ) -> Option<ExtentChargeEvent> {
+        if self.key_scopes.body_closure_memo_gen != self.key_scopes.miss_gen {
+            self.key_scopes.body_closure_memo.clear();
+            self.key_scopes.body_closure_memo_gen = self.key_scopes.miss_gen;
+        }
+        let generation = self.key_scopes.miss_gen;
         let mut seen: FxHashSet<DeclId> = FxHashSet::default();
         let mut work: Vec<DeclId> = Vec::new();
         let mut nodes = 0usize;
@@ -8428,18 +8492,47 @@ impl Sema<'_, '_> {
         }
         let mut exprs: Vec<ExprId> = seed_exprs;
         let mut stmts: Vec<kiln_ast::StmtId> = Vec::new();
+        let mut memo = None;
+        let mut memo_callees = Vec::new();
         // The seed expressions are walked first, as a body without a
         // function.
-        loop {
+        'walk: loop {
             while let Some(e) = exprs.pop() {
                 nodes += 1;
                 if nodes > BODY_CLOSURE_BUDGET {
-                    return Some(ExtentChargeEvent::NodeKind);
+                    break 'walk;
                 }
+                bump_body_closure_work();
                 let ex = &self.ast.exprs;
+                let kind = ex.get(e).kind();
+                // Only structural expressions, parameter reads, and direct
+                // references to non-dependent functions can avoid replay.
+                // Everything else follows the holder-sensitive walk below.
+                if memo.is_some()
+                    && !matches!(
+                        kind,
+                        ExprKind::IntegerLiteral
+                            | ExprKind::FloatingLiteral
+                            | ExprKind::CharacterLiteral
+                            | ExprKind::StringLiteral
+                            | ExprKind::CXXBoolLiteralExpr
+                            | ExprKind::CXXNullPtrLiteralExpr
+                            | ExprKind::DeclRefExpr
+                            | ExprKind::CallExpr
+                            | ExprKind::UnaryOperator
+                            | ExprKind::BinaryOperator
+                            | ExprKind::CompoundAssignOperator
+                            | ExprKind::ConditionalOperator
+                            | ExprKind::ParenExpr
+                            | ExprKind::ImplicitCastExpr
+                            | ExprKind::ConstantExpr
+                    )
+                {
+                    memo = None;
+                }
                 let mut descend = true;
                 let mut named: [Option<DeclId>; 2] = [None, None];
-                match ex.get(e).kind() {
+                match kind {
                     ExprKind::RequiresExpr
                     | ExprKind::CXXNoexceptExpr
                     | ExprKind::UnaryExprOrTypeTraitExpr
@@ -8456,9 +8549,13 @@ impl Sema<'_, '_> {
                         let decl = ex.decl(e);
                         if self.kind_of(decl).is_function() {
                             named[0] = Some(decl);
-                        } else if self.var_partial_selection_charges(decl, holder) {
-                            return Some(ExtentChargeEvent::VarInit);
                         } else {
+                            if self.kind_of(decl) != DeclKind::ParmVar {
+                                memo = None;
+                            }
+                            if self.var_partial_selection_charges(decl, holder) {
+                                return Some(ExtentChargeEvent::VarInit);
+                            }
                             match self.var_template_init_account(e, None) {
                                 VarInitAccount::Complete => {}
                                 VarInitAccount::Delegate(deleg) => {
@@ -8475,7 +8572,12 @@ impl Sema<'_, '_> {
                     ExprKind::CallExpr
                     | ExprKind::CXXMemberCallExpr
                     | ExprKind::CXXOperatorCallExpr
-                    | ExprKind::UserDefinedLiteral => named[0] = self.callee_decl(e),
+                    | ExprKind::UserDefinedLiteral => {
+                        named[0] = self.callee_decl(e);
+                        if named[0].is_none() {
+                            memo = None;
+                        }
+                    }
                     ExprKind::CXXConstructExpr
                     | ExprKind::CXXTemporaryObjectExpr
                     | ExprKind::CXXInheritedCtorInitExpr => {
@@ -8544,6 +8646,13 @@ impl Sema<'_, '_> {
                     if self.body_missed(g) {
                         return Some(ExtentChargeEvent::FunctionBody);
                     }
+                    if memo.is_some() {
+                        if self.body_memo_function(g) {
+                            memo_callees.push(g);
+                        } else {
+                            memo = None;
+                        }
+                    }
                     if self.has_dependent_constexpr_definition(g) {
                         if let Some(d) = self.collect_constexpr_body_delegation(g)
                             && self.record_delegation_on_holder(holder, d)
@@ -8564,7 +8673,18 @@ impl Sema<'_, '_> {
                     self.ast.exprs.children_into(e, &self.ast.lists, &mut exprs);
                 }
             }
-            let Some(f) = work.pop() else { break };
+            if let Some((first, body, start)) = memo.take()
+                && self.key_scopes.miss_gen == generation
+            {
+                let completed = BodyClosureMemo {
+                    body,
+                    nodes: nodes - start,
+                    callees: Some(std::mem::take(&mut memo_callees).into_boxed_slice()),
+                };
+                let _ = self.key_scopes.body_closure_memo.insert(first, completed);
+            }
+            memo_callees.clear();
+            let Some(f) = work.pop() else { return None };
             if self.body_missed(f) {
                 return Some(ExtentChargeEvent::FunctionBody);
             }
@@ -8577,6 +8697,31 @@ impl Sema<'_, '_> {
                     let p = self.ast.function_pattern(f);
                     self.ast.definition(p).unwrap_or(p)
                 });
+            let body = self.ast.decls.function(def).and_then(|x| x.body);
+            if self.key_scopes.miss_gen == generation
+                && let Some(body) = body
+                && self.body_memo_function(f)
+            {
+                let first = self.ast.first(f);
+                if let Some(cached) = self.key_scopes.body_closure_memo.get(&first)
+                    && cached.body == body
+                {
+                    if nodes + cached.nodes > BODY_CLOSURE_BUDGET {
+                        return Some(ExtentChargeEvent::NodeKind);
+                    }
+                    if let Some(callees) = &cached.callees {
+                        for &g in callees {
+                            if self.body_missed(g) {
+                                return Some(ExtentChargeEvent::FunctionBody);
+                            }
+                            enqueue(self, g, &mut seen, &mut work);
+                        }
+                        nodes += cached.nodes;
+                        continue;
+                    }
+                }
+                memo = Some((first, body, nodes));
+            }
             // An implicitly destroyed subobject's destructor runs too.
             if self.kind_of(def) == DeclKind::CXXDestructor
                 && let Some(class) = self.ast.decls.get(def).ctx()
@@ -8598,18 +8743,45 @@ impl Sema<'_, '_> {
                 }
             }
             exprs.extend(self.ast.ctor_inits(def).map(|i| i.init));
-            stmts.extend(self.ast.decls.function(def).and_then(|x| x.body));
+            stmts.extend(body);
             while let Some(s) = stmts.pop() {
                 nodes += 1;
                 if nodes > BODY_CLOSURE_BUDGET {
+                    break 'walk;
+                }
+                bump_body_closure_work();
+                let mut reads_local_decl = false;
+                if !self.body_stmt_parts(
+                    s,
+                    &mut stmts,
+                    &mut exprs,
+                    &mut work,
+                    &mut seen,
+                    &mut reads_local_decl,
+                ) {
                     return Some(ExtentChargeEvent::NodeKind);
                 }
-                if !self.body_stmt_parts(s, &mut stmts, &mut exprs, &mut work, &mut seen) {
-                    return Some(ExtentChargeEvent::NodeKind);
+                if reads_local_decl {
+                    memo = None;
                 }
             }
         }
-        None
+        if let Some((first, body, start)) = memo
+            && self.key_scopes.miss_gen == generation
+        {
+            let exhausted = BodyClosureMemo { body, nodes: nodes - start, callees: None };
+            let _ = self.key_scopes.body_closure_memo.insert(first, exhausted);
+        }
+        Some(ExtentChargeEvent::NodeKind)
+    }
+
+    /// A plain function can keep a fixed local walk. Exclude patterned
+    /// definitions and the implicit callees of special member functions.
+    fn body_memo_function(&self, f: DeclId) -> bool {
+        self.kind_of(f) == DeclKind::Function
+            && !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
+            && self.ast.function_pattern(f) == f
+            && !self.written_tl_patterns.contains_key(&f)
     }
 
     /// Whether function `f`, a specialization, has an instantiated body.
@@ -8629,7 +8801,11 @@ impl Sema<'_, '_> {
     /// its sub-statements, its expressions, a local variable's initializer
     /// and the destructor of its class. `false` for a statement form the
     /// walk does not list (a coroutine, `asm`): the evaluation charges.
-    #[allow(clippy::too_many_lines, reason = "closed walk over StmtKind")]
+    #[allow(
+        clippy::too_many_lines,
+        clippy::too_many_arguments,
+        reason = "closed walk over StmtKind"
+    )]
     fn body_stmt_parts(
         &self,
         s: kiln_ast::StmtId,
@@ -8637,12 +8813,14 @@ impl Sema<'_, '_> {
         exprs: &mut Vec<ExprId>,
         work: &mut Vec<DeclId>,
         seen: &mut FxHashSet<DeclId>,
+        reads_local_decl: &mut bool,
     ) -> bool {
         use kiln_ast::stmt::StmtKind;
         let st = &self.ast.stmts;
         let lists = &self.ast.lists;
         let mut local = |d: Option<DeclId>, exprs: &mut Vec<ExprId>| {
             let Some(d) = d else { return };
+            *reads_local_decl = true;
             match self.kind_of(d) {
                 DeclKind::Var => {
                     exprs.extend(self.ast.decls.var(d).and_then(|v| v.init));
