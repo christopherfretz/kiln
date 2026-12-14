@@ -4444,8 +4444,9 @@ macro invoked at that position, WP-5173), in input order for coincident sites.
 Each directive's name is resolved after earlier additions and before its own
 edge takes effect.
 
-Ordinary lookup applies tag hiding within each declaration's projected
-namespace, including its inline namespace, under [basic.lookup.general]/4.
+For each declaration, ordinary lookup applies tag hiding within the projected
+namespace that declares it, an inline namespace being its own scope
+([basic.lookup.general]/4).
 A class or enumeration in one nominated namespace and a non-type declaration
 of the same name in another are ambiguous, even if their declarations shared
 a namespace before the split ([namespace.udir]). Keeping such an unqualified
@@ -4806,61 +4807,75 @@ written text no longer finds that namespace. The client respells its
 nomination, and the projection answers every other query as if it had: a call
 that found its target through the directive keeps that answer.
 
-The contract keeps one invariant. A lookup through such a directive certifies
-only if some respelling of that directive certifies on its row. The session
-checks this when it is built: for each such directive, it asks
-`respell_admissible` for the whole nomination, both rooted and unrooted. A
-directive for which neither certifies dangles, as before WP-5136: its text
-alone decides its nomination, so a lookup through it refuses. For example, the
-directive dangles when the new root is a macro at the directive. Marking a
-directive dangling can remove another directive's only respelling, so the
-check repeats until no directive is newly marked. The check visits only the
-directives whose original nominee the split renames
-(`split_renamed_directive_candidates`: the table's `UsingDirective` rows,
-collected once per unit, filtered by nominee) and resolves no other
-directive's nomination, so a session in which no directive nominates a renamed
-namespace costs about what it did before. A directive also dangles when
-it is written in a macro expansion, or when its nominee keeps a part on the
-`Retained` side (that part is then what its text finds). A namespace alias
-written in file text whose namespace the split renames whole designates the
-renamed namespace under the same conditions as a renamed directive: some
-respelling of its row must certify, else it dangles and resolves by its text.
-An alias of a namespace the split divides keeps resolving by its text. The
-respellings tried for a directive or an alias are the nominee's full path,
-that path after `::`, and each visible tail of `tail_path` (each proper tail
-when a full path exists, or every non-empty tail when an unnamed namespace
-encloses the nominee).
+For a written directive whose nominee keeps a `Retained` part (WP-5160,
+[namespace.udir], [basic.lookup.unqual]), the session looks up the written
+nomination after all earlier written and added directives. When it finds
+exactly one part of the original namespace, that part is the nominee.
+Otherwise the session reads the directive as nominating the retained part
+if the rooted path finds that part at the directive. For example, an added
+`using namespace ::acme;` can make a later `using namespace sys;`
+ambiguous when `sys` has openings on both sides of a split. The directive
+can then keep nominating the retained part with `using namespace ::legacy::sys;`.
+The client supplies any additional directive for the moved part through
+`AddedUsingDirective`. Each later name has its own lookup check.
 
-`NamespaceLookupAt::split_directive_nominee` returns the namespace a written
-directive or namespace alias designates in the projection.
-`split_directive_renamed` returns the renamed namespace only when the
-declaration's text no longer finds it. `split_renamed_directive_candidates`
-lists the written directives and namespace aliases, with their rows, whose
-original target the split renames whole: the only ones
-`split_directive_renamed` can answer for. `split_directive_respelling` returns
-the namespace a proposed nomination would find in its place.
+A namespace alias written in file text whose target the split renames whole
+can designate the renamed namespace by a certified respelling. An alias of
+a namespace the split divides resolves by its text. Macro-written declarations
+and the bounded projection used to recover a directive at an earlier site
+(WP-5219) also resolve by their text.
+
+A lookup through a directive or alias read by a respelling certifies only
+when some whole-nomination respelling certifies on its row. The session tries
+the nominee's full path, rooted and unrooted. For a wholly moved target it
+also tries visible relative tails, skipping the full path when available.
+An entry whose respelling fails dangles and resolves by its text. Marking
+one entry as dangling can invalidate another's respelling, so the check
+repeats until no new entry dangles. The candidate index lists directives
+whose nominee moves whole or keeps a retained part in the split tree, along
+with aliases whose target moves whole.
+
+`RequalSession::respelled_directives` lists the `UsingDirective` rows
+that the session reads by a respelling, in table order. Certification
+requires the caller to rewrite each listed directive with a spelling
+certified on its row.
+
+`NamespaceLookupAt::split_directive_nominee` returns the projected target
+of a written directive or alias. `split_directive_owner` returns the target's
+immediate parent. `split_directive_renamed` returns the target when the
+session reads the declaration by a respelling. `split_directive_respelling`
+returns the namespace a proposed nomination would find in its place.
 `with_dangling_directives` marks directives and aliases as dangling on a
 freshly built projection.
 
-`respell_admissible` (and `respell_admissible_written`) on the `UsingDirective`
-or `NamespaceAlias` row of a declaration whose target the split moves whole
-checks a proposed spelling:
+`respell_admissible` and `respell_admissible_written` check the
+`UsingDirective` or `NamespaceAlias` row when the declaration designates a
+moved part or the session reads it by a respelling:
 
 - A `replaced` value up to the number of named qualifier components replaces
   those components with `target`'s path (or the caller's proposed components)
   and keeps the terminal name.
 - One more than that number replaces the whole nomination, terminal name
   included, with `target`'s path (or the caller's proposed components);
-  `target` is then the renamed namespace itself. `respell_admissible_projected`
-  and `projected_respell_target` pick the renamed namespace for this form.
+  `target` is then the projected nominee itself. `projected_respell_target`
+  and `respell_admissible_projected` pick that nominee for this form.
+
+`projected_respell_target` uses the nominee's parent for qualifier
+replacement when the directive keeps the direct name of a namespace the split
+moves or divides. For `using namespace sys;` read as nominating the retained
+`legacy::sys`, the rooted answer supplies `::legacy::` with a replacement count
+of zero. A qualifier replacement that keeps the name of a namespace alias uses
+the alias's projected owner. For a file-scope `namespace S = legacy::sys;`,
+`using namespace S;` can therefore certify `S` and `::S`. The separate
+`projected_ref_owner` query continues to refuse a divided namespace.
 
 The whole-nomination form is how a nominee whose own name changes is
 respelled. If every opening of the old root `llvm` moves to `acme`,
 `using namespace llvm;` certifies `using namespace acme;` with `replaced` 1.
-The spelling is certified only when it nominates the renamed namespace at the
-directive's position. A spelling that nominates a different namespace refuses
-with `QualifierUnstable`, and so does one that nominates no namespace, or the
-spelling as written when it no longer finds the nominee. For example, after
+The spelling is certified only when it nominates the projected namespace at
+the directive's position. A spelling that finds the other part of a divided
+nominee, another namespace, or no namespace gives `QualifierUnstable`.
+For example, after
 `llvm::detail` moves to `acme::detail`:
 
 - From `llvm`, `acme::detail` refuses when `llvm::acme::detail` exists, and
@@ -4872,10 +4887,9 @@ New components are checked for macro state (`QualifierIsMacro`), and an added
 or removed `::` is checked at its token boundary. A directive that dangles, or
 whose nominee the split does not move, keeps its earlier check.
 
-Other queries see the renamed nominee as well. A qualifier that finds the
-moved namespace through the directive no longer names a namespace that stays,
-so a target that stayed refuses with `QualifierUnstable` instead of
-`NoEvidence`. The in-place declarator queries (`respell_out_of_line_in_place`
+Other queries use the same projected nominations. Each spelling must
+preserve the lookup of its own row. The in-place declarator queries
+(`respell_out_of_line_in_place`
 and the other two) still refuse a retained directive that would dangle. The
 edit they certify does not respell that directive.
 
@@ -4923,6 +4937,15 @@ in other namespaces (or non-`extern` block-scope local variables) do not
 refuse the session and are decided per row.
 
 The name of a root opening is the one identifier token of its own component.
+Rule H also certifies a macro-delivered name of a nested root (WP-5253).
+Each delivery must name a `Moved` root opening and pass the rescan check
+above ([cpp.rescan]). For that delivery, any macro-delivered `namespace`,
+`inline`, name, or opening brace of an enclosing lexical opening must come
+from the same outermost invocation as the root name. This includes earlier
+components of a nested-namespace-definition. File-written enclosing tokens
+are permitted. An independently expanded enclosing opening refuses with
+`InsideMacroInvocation` and identifies its declaration.
+
 A close/reopen at a boundary closes and reopens the brace groups from the
 group of the root opening down to the innermost opening that contains the
 boundary. A component above the root that shares the root opening's brace
@@ -5010,6 +5033,48 @@ retained qualifier independently at the same token boundary. A missing
 or ambiguous component ends replay of that spelling. Evidence that cannot
 establish the site or binding refuses. Clients use the declarator form
 queries to check the other requirements of a complete declarator edit.
+
+###### Unresolved-opening independence for guarded directive pairs (WP-5254)
+
+`RequalSession::split_directive_pair_independence(unresolved_openings,
+watched_heads)` (backed by `NamespaceLookupAt::split_directive_pair_independence`)
+checks whether a supplied set of unresolved lexical namespace openings in a
+reader translation unit cannot change any of:
+
+1. the old and new directive nominations of a `with_split_directive_pair`
+   session (the rooted retained directive, every ordinary added directive, the
+   optional guarded stub and import, and the prospective moved nominee chain);
+2. the binding of any watched retained written head in `watched_heads` (as
+   replayed by `retained_namespace_lookup`);
+3. moved-nominee emptiness of the retained directive's nominee anywhere in that
+   translation unit, including later openings after the directive pair and
+   watched heads.
+
+The proof follows inline namespaces (`[namespace.def.inline]`, including inline
+reopen consistency and `abi_tag` preservation), unnamed namespaces
+(`[namespace.unnamed]`), namespace aliases (`[namespace.alias]`, both aliases
+declared in an unresolved opening and unresolved openings reopening an alias
+target), transitive using-directives (`[namespace.udir]`), block-scope `extern`
+declarations (`[basic.link]/6`), out-of-line semantic lookup-scope chains and
+enclosing entity redeclarations (`[basic.lookup.unqual]`, `[namespace.memdef]/2`,
+`[class.mfct]/1`), and whole-unit alias/directive nominations of the prospective
+moved nominee. Required namespace starts are checked against resolved openings
+outside `unresolved_openings` so an opening that is the sole provider of a
+nominated, matched, or enclosing semantic namespace before a lookup site is not
+treated as independent.
+
+It returns `SplitOpeningIndependence`:
+
+- `Independent` when every supplied opening has complete evidence and none can
+  affect the directive nominations, watched heads, or moved-nominee emptiness;
+- `Affected(openings)` listing each affecting supplied opening in deterministic
+  input order (deduplicated);
+- `Unknown` (fail closed) whenever the session was not built with
+  `with_split_directive_pair`, the translation unit uses a PCH snapshot prefix
+  or imported modules, any supplied opening or nested opening inside it is
+  macro-written, invalid, unclosed, or enclosed in `extern "C"` or `export`, or
+  required lookup, alias, directive, or emptiness evidence is missing or
+  ambiguous.
 
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 
@@ -5125,7 +5190,8 @@ WP-5202 — as well as the declared `Using`/`UsingEnum` on a `UsingDecl` row) an
 delegates to `projected_owner`. `respell_admissible_projected(&session, row,
 replaced, rooted)` resolves `session.projected_ref_owner(row)` and calls
 `respell_admissible` with that projected target directly so clients never need
-to construct or guess `NsRef::New` indices.
+to construct or guess `NsRef::New` indices. The split-session exceptions for
+using-directive rows are described above.
 
 Ownership projection fails closed:
 - Non-namespace declarations (class members, local variables, parameters,
@@ -8348,7 +8414,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). `REF_DEPENDENT_CALL` (8) and `REF_CALL_HELD` (16) record mangled-type holding for dependent calls (§18.12.8, WP-5114). `REF_IN_REQUIRES` (32, `WrittenRef::in_requires_expr()`, WP-5252) marks entries written lexically inside a `requires`-expression (§18.18). Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). `REF_DEPENDENT_CALL` (8) and `REF_CALL_HELD` (16) record mangled-type holding for dependent calls (§18.12.8, WP-5114). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -12440,7 +12506,7 @@ requires-clauses and enclosing-dependent names in generic lambdas
 replayed (`found-module-image`, `found-module-replay`). The goldens of
 the earlier stages with dependent entries gain their `def=` lines.
 
-#### 18.12.8 Whether a mangled type holds a dependent call (WP-5114)
+#### 18.12.8 Mangled types and ADL reach of dependent calls (WP-5114, WP-5249)
 
 A refactoring client that respells the operands of a dependent call (to
 move a namespace, for example) needs to know whether the spelling can
@@ -12496,6 +12562,36 @@ unmangled one. So:
   equivalent ([temp.over.link]/5), so this over-reports; it is the
   fail-closed answer for a rare position.
 
+**Argument-dependent lookup reach.** With substitution keys on,
+`WrittenRef::adl_reach()` gives the reach of argument-dependent lookup
+on a dependent callee pattern entry. For an unqualified, unparenthesized
+callee, the definition's ordinary lookup must allow ADL
+([basic.lookup.argdep]). The record uses the argument expressions and
+arity as written at the definition, before conversions or defaults.
+
+- `Some(AdlReach::None)` means no associated namespaces can be searched.
+  The name is outside a call (such as `&f<T>`), the lookup or syntax
+  disallows ADL (a qualified name, a member, or `(f)(x)`), or the call has
+  no written arguments, including a call that uses only defaults.
+- `Some(AdlReach::Fixed)` means ADL can use the written arguments and
+  their associated namespaces are fixed at the definition. For example,
+  `read<T, Alignment>(memory, order)` has fixed reach when both
+  `memory` and `order` have nondependent types. The callee's template
+  arguments do not contribute associated namespaces.
+- `Some(AdlReach::Dependent)` means substitution can change the reach:
+  a written argument is type-dependent (including an initializer in a
+  nested braced list), or an argument pack expansion can change the
+  arguments or their number, including expansion to zero arguments.
+- `None` means no record is available, including with keys off.
+
+A dependent operator pattern entry that can look up nonmember candidates
+by ADL has dependent reach. An operator whose only candidate route is
+member lookup has no ADL reach. This reach is independent of
+`held_by_mangled_type()`, whose records are for call syntax.
+`FOUND_ADL` in a definition's found set continues to report whether
+the ordinary lookup admitted ADL for the unresolved name, so it can
+coexist with `AdlReach::None` for a zero-argument call.
+
 **The dump.** A held call's entry line prints `held` after `in=` (and
 after `dep-lookup=`, §18.9.1), before `routes=` and `def=`; a call that is
 not held prints nothing, so the dump of a body is unchanged.
@@ -12507,9 +12603,17 @@ with `REF_DEPENDENT_CALL` and that `REF_DEPENDENT_CALL` is on a
 `REF_DEPENDENT` entry without an entity. The parse-time state
 (`mangled_types`, `unmangled_region`) is transient: it is at rest (0,
 `false`) between top-level declarations, where a snapshot is taken. PCH
-`FORMAT_VERSION` 315, `IMAGE_VERSION` 201.
+`FORMAT_VERSION` 315, `IMAGE_VERSION` 201. WP-5249 adds the reach field
+in two further bits of `extra_flags`. A reader validates that it is on
+a dependent pattern entry without an entity and drops it when keys are
+off in the consumer. Resolving a pattern entry also drops its reach.
 
-**Tests.** `crates/kiln_ast/src/written_refs_carry.rs`
+**Tests.** `crates/kiln_driver/tests/dependent_adl_reach.rs` checks
+keys-on and keys-off text with Clang compat 19 and 22 and the same
+records carried through a native PCH snapshot and module declaration
+image.
+
+The mangled-type tests are in `crates/kiln_ast/src/written_refs_carry.rs`
 (`dependent_call_record_round_trips_and_validates`: the first record
 stands, round trip, dropped on resolve, invalid combinations rejected),
 `crates/kiln_parse/tests/written_refs.rs`
@@ -19492,30 +19596,38 @@ place of use; if that place is in an opaque list the result is dropped,
 and the site was substituted without a row.
 
 **`requires`-expressions outside constraints, `requires-expr` (WP-5252).**
-Every entry written lexically inside a `requires`-expression (its
-parameter list or any simple, type, compound, or nested requirement,
-including macro expansions and nested `requires`-expressions) carries
-`REF_IN_REQUIRES` in `WrittenRef::extra_flags` (0 extra bytes; carried in
-PCH snapshots and validated in module declaration images from
-`IMAGE_VERSION` 213). A failed lookup inside a `requires`-expression runs
-under SFINAE and settles the requirement to `false` without recording a
-specialization row (§18.9.3): it is recorded as an `(unresolved)` keyed
-row (or an open `Satisfaction` key account when a site cannot be
-attributed or evaluates `noexcept`) only when substituted under a
-`Satisfaction` key for a covering `Constraint` part of the site's own
-entity (a concept definition or a declaration's `requires`-clause or
-type-constraint). Everywhere else — function bodies (`if constexpr`,
-`return`, `constexpr` or non-`constexpr`), static data member and variable
-template initializers (`VarInit` keys withhold non-pure `requires`-expressions),
-generic and non-generic lambda bodies (including a lambda written inside a
-`Constraint`), default member initializers, default function arguments,
-`static_assert`, function signatures/`noexcept`/`explicit`/contracts,
-base-clauses, partial specialization arguments, and abbreviated/lambda
-constraints without a `Constraint` span — substitution failure inside a
-`requires`-expression leaves no specialization row, no committed key, and
-no miss. Such a dependent entry (and its owning holder in
-`holder_coverage`) therefore answers
-`Incomplete(Uncovered(requires-expr))` rather than recording SFINAE
+`SelectionCoverageIndex` derives at query time which dependent entries lie
+inside a `requires`-expression (its parameter list or any simple, type,
+compound, or nested requirement, including macro expansions, nested
+`requires`-expressions, PCH snapshots, and imported module declaration
+images), requiring zero per-entry bits on `WrittenRef` and no PCH or module
+image format bump: when the unit has no `requires`-expressions no work is
+done; otherwise the index combines the exact lexical `[requires, }]` file
+and macro-expansion ranges of each unique written `RequiresExpr` (which
+distinguishes interned types and template names even when a macro expands
+both an outside site and a `requires`-expression), a strictly syntactic AST
+walk over those written `RequiresExpr` subtrees for `ExprId`/`DeclId`
+pattern nodes, and enclosing `RequiresExprBody` and dependent qualifier
+chains. A failed lookup inside a `requires`-expression runs under SFINAE
+and settles the requirement to `false` without recording a specialization
+row (§18.9.3): it is recorded as an `(unresolved)` keyed row (or an open
+`Satisfaction` key account when a site cannot be attributed or evaluates
+`noexcept`) only when substituted under a `Satisfaction` key for a covering
+`Constraint` part of the site's own entity (a concept definition or a
+declaration's `requires`-clause or type-constraint, including class-template
+member functions and constrained hidden friends under [temp.friend]/9 whose
+`Friend` wrapper befriends the constrained function). Everywhere else —
+function bodies (`if constexpr`, `return`, `constexpr` or non-`constexpr`),
+static data member and variable template initializers (`VarInit` keys
+withhold non-pure `requires`-expressions), generic and non-generic lambda
+bodies (including a lambda written inside a `Constraint`), default member
+initializers, default function arguments, `static_assert`, function
+signatures/`noexcept`/`explicit`/contracts, base-clauses, partial
+specialization arguments, and abbreviated/lambda constraints without a
+`Constraint` span — substitution failure inside a `requires`-expression
+leaves no specialization row, no committed key, and no miss. Such a
+dependent entry (and its owning holder in `holder_coverage`) therefore
+answers `Incomplete(Uncovered(requires-expr))` rather than recording SFINAE
 failure rows into `specs()`, preserving §18.9.3's contract and failing
 closed across all silent requirement positions without any row exemption.
 

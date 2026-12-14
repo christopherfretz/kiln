@@ -1694,6 +1694,18 @@ asks exactly one of:
     `check_deduced_partial_nttp_types`, called inside `deduce_partial`'s
     `PartialMatch` key scope for non-pack, empty/non-empty pack, and
     pack-expansion NTTP parameter types, WP-4210);
+  - written type arguments of a resolved variable template-id whose
+    canonical types have lost their instantiation dependence, as in
+    `value<void_t<typename T::member>>` (`has_erased_type_arg_dependence`
+    and `var_ref_args_to_substitute` in `args.rs`, WP-5245). The canonical
+    arguments select the specialization, and the reference keeps its
+    instantiation dependence so `subst_resolved_var_template_id` rebuilds
+    the written argument list during substitution. A missing member can
+    therefore cause deduction failure in the immediate context
+    (`tests/conformance/temp.alias/variable-template-type-argument-sfinae.cpp`).
+    Function template signature mangling keeps the reference to the
+    selected variable template specialization in the surrounding expression
+    (`tests/mangle/variable_template_discarded_type_arg.cpp`);
   - `noexcept(expr)` specifiers whose operand is instantiation-dependent
     (`except.rs` `expr_needs_subst`, `noexcept_needs_subst`, `fn_type`,
     `lazy_exc_spec`, `instantiate_exception_spec`, `subst/{types,decls,
@@ -1734,8 +1746,10 @@ asks exactly one of:
   failure ([temp.deduct.general]/8). The dependence may sit only in an
   operand type: `sizeof(void_t<decltype(e)>*)`, `alignof(...)` and a
   type trait's operands (`__is_same(first_t<int, decltype(e)>, int)`)
-  count (`args.rs` `type_instantiation_dependent`). Such an argument's
-  *canonical* form is still its converted value, as clang's is:
+  count, as do the written type arguments of a resolved variable
+  template-id described above (`args.rs` `type_instantiation_dependent`).
+  Such an argument's *canonical* form is still its converted value, as
+  clang's is:
   `enable_if<sizeof(first_t<int, decltype(T::x)>) == 4>` names the
   specialization `enable_if<true>` (its `::type` is found at the
   definition), while the written argument is what a partial

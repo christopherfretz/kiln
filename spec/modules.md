@@ -6228,7 +6228,13 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 192 (WP-4987) carries
+**Versioning and the fingerprint.** Version 212 (WP-5249) carries
+the ADL reach of a dependent pattern entry in two bits of the
+`refs` entry's `extra_flags` byte. The reader validates the dependent
+lookup state and drops the reach for a consumer with keys off
+(spec/ast.md §18.12.8).
+
+Version 192 (WP-4987) carries
 `inst_caller_events` at the end of `refs`: per carried instantiation (its
 record word, `entity`, never `LEX_TU`) and reach (`0 = Definition`,
 `1 = Initializer`, `2 = Body`), strictly sorted by `(entity, reach)`, its

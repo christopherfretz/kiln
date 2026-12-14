@@ -2299,3 +2299,155 @@ fn requires_expr_uncovered_carries_through_pch_and_module_image() {
         check_requires_module_image_carry(&dir, compat, &mod_hits);
     }
 }
+
+#[test]
+fn requires_expr_hidden_friend_and_member_constraints_stay_complete() {
+    let dir = scratch("selection-coverage-requires-friend-member");
+    let source = "namespace fm {
+struct Good {};
+struct Bad {};
+constexpr int hit(Good) { return 1; }
+
+template<class T> struct HiddenFriendBadOnly {
+  friend constexpr int hf_bad(HiddenFriendBadOnly, int) requires requires { hit(T{}); } { return 1; }
+  friend constexpr int hf_bad(HiddenFriendBadOnly, long) { return 2; }
+};
+template<class T> struct HiddenFriendBoth {
+  friend constexpr int hf_both(HiddenFriendBoth, int) requires requires { hit(T{}); } { return 1; }
+  friend constexpr int hf_both(HiddenFriendBoth, long) { return 2; }
+};
+template<class T> struct HiddenFriendParam {
+  friend constexpr int hf_param(HiddenFriendParam, int) requires requires(T t) { hit(t); } { return 1; }
+  friend constexpr int hf_param(HiddenFriendParam, long) { return 2; }
+};
+template<class T> struct HiddenFriendBody {
+  friend constexpr bool hf_body(HiddenFriendBody) { return requires { hit(T{}); }; }
+};
+template<class T> struct MemberReqBadOnly {
+  constexpr int m(int) requires requires { hit(T{}); } { return 1; }
+  constexpr int m(long) { return 2; }
+};
+template<class T> struct MemberReqBoth {
+  constexpr int m(int) requires requires { hit(T{}); } { return 1; }
+  constexpr int m(long) { return 2; }
+};
+
+void run() {
+  static_assert(hf_bad(HiddenFriendBadOnly<Bad>{}, 0) == 2);
+  static_assert(hf_both(HiddenFriendBoth<Bad>{}, 0) == 2);
+  static_assert(hf_both(HiddenFriendBoth<Good>{}, 0) == 1);
+  static_assert(hf_param(HiddenFriendParam<Bad>{}, 0) == 2);
+  static_assert(hf_param(HiddenFriendParam<Good>{}, 0) == 1);
+  static_assert(!hf_body(HiddenFriendBody<Bad>{}));
+  static_assert(MemberReqBadOnly<Bad>{}.m(0) == 2);
+  static_assert(MemberReqBoth<Bad>{}.m(0) == 2);
+  static_assert(MemberReqBoth<Good>{}.m(0) == 1);
+}
+}
+";
+    std::fs::write(dir.join("friend_member.cpp"), source).unwrap();
+    let hits: Vec<String> = positions(source, "hit(").into_iter().skip(1).collect();
+    assert_eq!(hits.len(), 6);
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "friend_member.cpp"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let dump = String::from_utf8(out.stdout).unwrap();
+
+        for idx in [0, 1, 2, 4, 5] {
+            assert_single_coverage_line(&dump, &hits[idx], "complete part=Constraint[0]", true);
+        }
+        assert_single_coverage_line(&dump, &hits[3], "incomplete(uncovered(requires-expr))", false);
+    }
+}
+
+#[test]
+fn requires_expr_query_time_distinguishes_adjacent_and_macro_sites() {
+    let dir = scratch("selection-coverage-requires-query-time");
+    let source = "namespace qt {
+struct Good { using Tag = int; };
+struct Bad {};
+constexpr int hit(Good) { return 1; }
+
+template<class T> typename T::Tag same_type_fn() {
+  if constexpr (requires { typename T::Tag; }) { return 1; }
+  return 0;
+}
+#define BOTH_CALL(t) (hit(t) || requires { hit(t); })
+template<class T> bool both_call_fn(T t) { return BOTH_CALL(t); }
+#define BOTH_TY_ARG(X) (sizeof(X) > 0 && requires { X; })
+template<class T> bool both_ty_arg_fn() { return BOTH_TY_ARG(typename T::Tag); }
+template<class T> constexpr int default_arg_fn(int = hit(T{})) { return 1; }
+template<class T> constexpr bool call_default_req() {
+  return requires { default_arg_fn<T>(); };
+}
+
+void run() {
+  (void)same_type_fn<Good>();
+  (void)both_call_fn(Good{});
+  (void)both_ty_arg_fn<Good>();
+  static_assert(default_arg_fn<Good>() == 1);
+  static_assert(call_default_req<Good>());
+}
+}
+";
+    std::fs::write(dir.join("query_time.cpp"), source).unwrap();
+    let tag_pos: Vec<String> = positions(source, "T::Tag")
+        .into_iter()
+        .map(|p| {
+            let (l, c) = p.split_once(':').unwrap();
+            format!("{l}:{}", c.parse::<usize>().unwrap() + 3)
+        })
+        .collect();
+    assert_eq!(tag_pos.len(), 3);
+    let macro_hits: Vec<String> = positions(source, "hit(t)");
+    assert_eq!(macro_hits.len(), 2);
+    let def_hit_pos = positions(source, "hit(T{})")[0].clone();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out = kiln(
+            &dir,
+            &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "query_time.cpp"],
+        );
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{compat}\n{stderr}");
+        assert!(stderr.is_empty(), "{compat}: unexpected diagnostics:\n{stderr}");
+        let dump = String::from_utf8(out.stdout).unwrap();
+
+        assert_single_coverage_line(&dump, &tag_pos[0], "complete part=ReturnType[0]", true);
+        assert_single_coverage_line(
+            &dump,
+            &tag_pos[1],
+            "incomplete(uncovered(requires-expr))",
+            false,
+        );
+        assert_single_coverage_line(&dump, &macro_hits[0], "complete part=Body[0]", true);
+        assert_single_coverage_line(
+            &dump,
+            &macro_hits[1],
+            "incomplete(uncovered(requires-expr))",
+            false,
+        );
+        assert_single_coverage_line(&dump, &def_hit_pos, "complete part=FunctionDefault[0]", true);
+
+        let lines = section(&dump, &tag_pos[2]);
+        assert_eq!(lines.len(), 2, "{compat} {}\n{dump}", tag_pos[2]);
+        assert!(
+            lines[0].starts_with("complete ") && !lines[0].ends_with(" rows=0"),
+            "{compat} {} outside: {}\n{dump}",
+            tag_pos[2],
+            lines[0]
+        );
+        assert!(
+            lines[1].starts_with("incomplete(uncovered(requires-expr))"),
+            "{compat} {} inside: {}\n{dump}",
+            tag_pos[2],
+            lines[1]
+        );
+    }
+}
