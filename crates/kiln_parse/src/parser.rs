@@ -231,6 +231,9 @@ pub struct Parser<'a, 'sm> {
     /// [`Parser::parse_rhs`] (taken at its entry): its top-level commas
     /// are [`Parser::parse_paren_list_rest`]'s.
     pub(crate) comma_loc: Option<Loc>,
+    /// Nesting depth of active `parse_template_arg_list_in` calls; asserted
+    /// positive in `parse_template_argument` so every parsed list is recorded.
+    pub(crate) template_arg_list_depth: u32,
     /// False while parsing a template argument: a `>` or `>>` ends the
     /// argument instead of being an operator ([temp.names]/4, clang's
     /// `GreaterThanIsOperator`). Brackets restore it: see
@@ -608,6 +611,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             cast_paren_list: None,
             paren_callee: None,
             comma_loc: None,
+            template_arg_list_depth: 0,
             greater_is_op: true,
             greater_off_depth: 0,
             pack_hint: false,
@@ -1028,6 +1032,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             cast_paren_list: _,
             paren_callee: _,
             comma_loc: _,
+            template_arg_list_depth: _,
             greater_is_op: _,
             greater_off_depth: _,
             pack_hint: _,
@@ -3476,10 +3481,20 @@ impl<'a, 'sm> Parser<'a, 'sm> {
 
     /// [`Parser::parse_nested_name_nns`], stopping before the `::` at
     /// token index `limit` (left unconsumed) when there is one.
-    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
     pub(crate) fn parse_nested_name_upto(
         &mut self,
         limit: Option<usize>,
+    ) -> Result<Option<Qualifier>, ()> {
+        self.parse_nested_name_with_partial_args(limit, None)
+    }
+
+    /// Also captures the argument entries of a partial specialization
+    /// named in a qualified member declarator-id (§18.19).
+    #[allow(clippy::too_many_lines, reason = "one loop over the specifier's components")]
+    pub(crate) fn parse_nested_name_with_partial_args(
+        &mut self,
+        limit: Option<usize>,
+        mut partial_args: Option<&mut Option<(u32, u32)>>,
     ) -> Result<Option<Qualifier>, ()> {
         let mut start = self.loc();
         let mut qual: Option<(DeclId, NnsId)> = None;
@@ -3657,9 +3672,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
             } else {
                 None
             };
+            let args_lo = partial_args.as_ref().map(|_| self.s.written_ref_len());
             let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
                 return Err(());
             };
+            let args_span = args_lo.map(|lo| (lo, self.s.written_ref_len()));
             let tid = self.record_template_id(
                 tid_cap,
                 Some(kiln_ast::names::DeclName::ident(name)),
@@ -3711,6 +3728,11 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                 }
                 return Err(());
             };
+            if let Some(out) = partial_args.as_deref_mut()
+                && self.s.ast.partial_spec_info(q.0).is_some()
+            {
+                *out = args_span;
+            }
             let prev_link = link;
             if self.s.records_written_refs() {
                 let tmpl = match class {

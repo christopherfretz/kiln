@@ -354,7 +354,7 @@ fn check_static(
     }
     for a in statics {
         let end = u64::from(a.base) + u64::from(a.size).max(1);
-        if (a.base != UNBACKED && end > stat.top) || a.generation > GEN_MAX {
+        if (a.live && a.base != UNBACKED && end > stat.top) || a.generation > GEN_MAX {
             return Err("static allocation outside the static space");
         }
         if a.ty.0 as usize >= ntypes {

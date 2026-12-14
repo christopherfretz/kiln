@@ -486,7 +486,17 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
 /// Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup`
 /// (schema hash only; not serialized, wire format unchanged).
-pub(crate) const FORMAT_VERSION: u32 = 334;
+/// Version 335 (WP-5165) carries the quiet-window count of written
+/// references (`suspended_instantiations`), module-image entry ranges,
+/// parsed template argument-list spans (`arg_lists`), and the
+/// selection-coverage region parts, and adds `Args::dump_selection_coverage`,
+/// excluded from the identity (`spec/ast.md` §18.19).
+/// Version 336 (WP-5232) adds function-template deduction-input provenance
+/// (`subst_deduction_inputs`, `subst_deduction_input_params`,
+/// `subst_deduction_input_operands`) to `WrittenRefsSection`.
+/// Version 337 (WP-5268) describes the transient using-declaration ID
+/// on `Diag`. The ID is skipped by the snapshot encoder.
+pub(crate) const FORMAT_VERSION: u32 = 337;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -527,6 +537,8 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_deduction_inputs: d.dump_deduction_inputs,
+        dump_selection_coverage: d.dump_selection_coverage,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -1584,6 +1596,8 @@ pub(crate) struct Restore<'r> {
     pub reader: Reader<'r>,
     /// The `-include`s after the PCH.
     pub includes: &'r [String],
+    /// Files in the restored source manager before the consumer loads any.
+    prefix_files: u32,
     /// The PCH (for the notes of the restore).
     pch: &'r str,
     /// Why the restore failed (the job then replays), set by the job.
@@ -1609,13 +1623,22 @@ pub(crate) fn open(
         }
     };
     let sm: SourceManager = reader.get().map_err(|e| e.to_string())?;
+    let prefix_files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
     timer.mark("SourceManager");
     let interner: Arc<Interner> = reader.get().map_err(|e| e.to_string())?;
     timer.mark("Interner");
     Ok((
         sm,
         interner,
-        Restore { reader, includes: &s.includes, pch: &s.pch, failed: None, timer, verify },
+        Restore {
+            reader,
+            includes: &s.includes,
+            prefix_files,
+            pch: &s.pch,
+            failed: None,
+            timer,
+            verify,
+        },
     ))
 }
 
@@ -1743,9 +1766,6 @@ impl crate::pp_cmd::Job<'_> {
             return None;
         }
         restore.timer.mark("Preprocessor");
-        // The files the snapshot's prefix loaded: a written-reference
-        // table restored without entries names them (spec/ast.md §18.10.1).
-        let prefix_files = u32::try_from(sm.file_count()).unwrap_or(u32::MAX);
         let popts = parse_options();
         let mut sema = kiln_parse::new_sema(
             Arc::clone(interner),
@@ -1788,7 +1808,7 @@ impl crate::pp_cmd::Job<'_> {
             restore.failed = Some(format!("Preprocessor: {e}"));
             return None;
         }
-        sema.ast.written_refs.set_prefix_files(prefix_files);
+        sema.ast.written_refs.set_prefix_files(restore.prefix_files);
         if self.args.fn_names || crate::env::fn_names_verify(&self.args.env) {
             sema.ast.fn_names.set_unrecorded_prefix();
         }
@@ -1897,6 +1917,8 @@ pub(crate) fn single_pass_blocker(
         (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
+        (args.dump_deduction_inputs, "-fkiln-dump-deduction-inputs"),
+        (args.dump_selection_coverage, "-fkiln-dump-selection-coverage"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_odr_uses, "-fkiln-dump-odr-uses"),

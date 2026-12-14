@@ -54,6 +54,7 @@ impl Sources {
         opts.written_refs = true;
         opts.decl_extents = true;
         opts.pp_record = true;
+        opts.token_table = true;
         opts.record_lookups = true;
         let report = run_front_end("kiln++", &args, opts, |fe| check(fe)).unwrap();
         assert_eq!(report.errors, 0, "{:?}", report.first_error);
@@ -285,6 +286,8 @@ fn in_place_qualification_checks_the_new_root_at_the_opening_token() {
     }
 }
 
+#[path = "ns_requal_in_place/forwarders.rs"]
+mod forwarders;
 #[path = "ns_requal_in_place/linkage_and_friends.rs"]
 mod linkage_and_friends;
 #[path = "ns_requal_in_place/macro_openings.rs"]
@@ -349,3 +352,11 @@ mod wp5235;
 mod wp5248;
 #[path = "ns_requal_in_place/wp5254.rs"]
 mod wp5254;
+#[path = "ns_requal_in_place/wp5273.rs"]
+mod wp5273;
+#[path = "ns_requal_in_place/wp5275.rs"]
+mod wp5275;
+#[path = "ns_requal_in_place/wp5278.rs"]
+mod wp5278;
+#[path = "ns_requal_in_place/wp5282.rs"]
+mod wp5282;

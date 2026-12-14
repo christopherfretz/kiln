@@ -52,8 +52,12 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{
-    Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
-    placement_admissible, placement_admissible_in, placement_admissible_in_with_evidence,
+    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
+    ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
+    PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
+    UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
+    external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
+    placement_admissible_in, placement_admissible_in_with_evidence,
     placement_admissible_in_with_options, placement_admissible_with_evidence,
     placement_admissible_with_options,
 };
@@ -69,17 +73,21 @@ mod requal;
 #[doc(hidden)]
 pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use requal::{
-    AddedUsingDirective, Before, BoundarySide, InPlaceMemberDeclaratorEdit, Landing, LandingReason,
-    LanguageLinkage, LanguageLinkageRecord, LinkageLang, MacroArgumentEdit, MemberDeclaratorEdit,
-    MemberDeclaratorForm, OpeningWrapSegment, PlacementCertificate, ProjectedNamespace,
-    RenameRulePlan, RenameRuleRefusal, RenamedHeader, RequalReason, RequalSession,
-    RetainedNamespaceLookup, SplitDirectiveId, SplitDirectivePair, SplitGuardedImport,
-    SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness, SplitOpeningIndependence,
-    SplitRedeclaration, SplitRedeclarations, SplitReopenChain, SplitReopenComponent,
-    SplitReopenGroup, SplitSegmentRefusal, SplitSide, TemplateIdObserver, TemplateIdParseRefusal,
-    TemplateIdSite, UnchangedDeclarator, UnplacedMember, placement_certificate,
-    projected_respell_target, rename_rule_plan, requal_admissible, respell_admissible,
-    respell_admissible_projected, respell_admissible_written, respell_member_declarator_admissible,
+    AddedUsingDirective, Before, BoundarySide, ForwarderPlacement, ForwarderPreview,
+    ForwarderReason, ForwarderRefusal, ForwarderUnproved, InPlaceMemberDeclaratorEdit,
+    InstalledForwarder, Landing, LandingReason, LanguageLinkage, LanguageLinkageRecord,
+    LinkageLang, MacroArgumentEdit, MemberDeclaratorEdit, MemberDeclaratorForm,
+    NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
+    NamespaceIntroductionsError, NamespacePrimaryVisibility, OpeningWrapSegment,
+    PlacementCertificate, ProjectedNamespace, RenameRulePlan, RenameRuleRefusal, RenamedHeader,
+    RequalReason, RequalSession, RetainedNamespaceLookup, SplitDirectiveId, SplitDirectivePair,
+    SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
+    SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitReopenChain,
+    SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, SplitSide, TemplateIdObserver,
+    TemplateIdParseRefusal, TemplateIdSite, UnchangedDeclarator, UnplacedMember,
+    forwarder_admissible, namespace_introductions, placement_certificate, projected_respell_target,
+    rename_rule_plan, requal_admissible, respell_admissible, respell_admissible_projected,
+    respell_admissible_written, respell_member_declarator_admissible,
     respell_member_declarator_in_place, respell_namespace_declarator_admissible,
     respell_namespace_declarator_in_place, respell_out_of_line_in_place,
     respell_stringized_argument_admissible, template_id_parse_admissible,

@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 
 use kiln_lex::LexOptions;
 use kiln_source::fx::FxHashMap;
+use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use crate::decl::DeclKind;
@@ -108,6 +109,21 @@ pub struct PlacementIndex {
 }
 
 impl Ast {
+    /// Records the poison state after the frontend validates its textual observer.
+    pub fn record_textual_observer(&self, poisoned: impl Iterator<Item = (Symbol, Loc)>) {
+        self.textual_observer.get_or_init(|| poisoned.collect());
+    }
+
+    /// Whether the completed frontend can supply textual observer evidence.
+    pub fn has_textual_observer(&self) -> bool {
+        self.textual_observer.get().is_some()
+    }
+
+    /// Operand of the first active poison pragma for this identifier.
+    pub fn textual_observer_poisoned(&self, name: Symbol) -> Option<Loc> {
+        self.textual_observer.get()?.get(&name).copied()
+    }
+
     /// Obtains the placement index for a finished unit and its matching
     /// source manager and preprocessing record. The record's stamp
     /// distinguishes a fresh record from one installed after the query.
