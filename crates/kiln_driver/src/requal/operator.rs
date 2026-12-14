@@ -45,10 +45,11 @@ pub(super) fn check_operator_or_ud_suffix(
     replaced: u8,
     target: NsRef,
     rooted: bool,
+    proposed: Option<&[Symbol]>,
 ) -> Result<Vec<Symbol>, RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
-    if replaced != 0 || rooted || target != NsRef::Real(ast.tu) {
+    if replaced != 0 || rooted || target != NsRef::Real(ast.tu) || proposed.is_some() {
         return Err(R::NoNameToken);
     }
     let refs = &ast.written_refs;

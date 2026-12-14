@@ -4382,14 +4382,96 @@ void other();
 ";
     check_refuses("over_refusal_ifndef_mylib_api", over_mylib_api, &[], "void other();");
 
-    let over_stable_cat = "\
+    // --- Rule P static paste closure (`[cpp.concat]`) ---
+
+    let stable_cat = "\
 #define CAT(a, b) a ## b
 namespace legacy {
 int CAT(foo, bar);
 void other();
 }
 ";
-    check_refuses("over_refusal_stable_user_cat", over_stable_cat, &[], "void other();");
+    check_certifies("stable_user_cat_certifies", stable_cat, &[], "void other();", Some("legacy"));
+
+    let cat_cond_scope = "\
+#ifdef ALT
+#define BEGIN_V namespace shifted {
+#define END_V }
+#else
+#define BEGIN_V
+#define END_V
+#endif
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+CAT(BEGIN_, V)
+void other();
+END_V
+}
+";
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), cat_cond_scope, &["-UALT"]);
+        compile_with_clang(cc, dir.as_ref(), cat_cond_scope, &["-DALT"]);
+    }
+    check_refuses(
+        "user_cat_pasting_conditional_scope_macro_refuses",
+        cat_cond_scope,
+        &["-UALT".into()],
+        "void other();",
+    );
+    check_certifies(
+        "user_cat_pasting_conditional_scope_macro_before",
+        cat_cond_scope,
+        &["-UALT".into()],
+        "void keep1();",
+        Some("legacy"),
+    );
+
+    let cat_open_ver = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int CAT(foo_, VER);
+void other();
+}
+";
+    check_refuses(
+        "user_cat_with_open_arg_refuses",
+        cat_open_ver,
+        &["-DVER=v1".into()],
+        "void other();",
+    );
+
+    let cat_digraph_brace = "\
+#define PASTE(a, b) a ## b
+namespace legacy {
+void keep1();
+namespace inner PASTE(<, %) void f(); PASTE(%, >)
+void other();
+}
+";
+    check_refuses(
+        "user_cat_pasting_digraph_brace_refuses",
+        cat_digraph_brace,
+        &[],
+        "void other();",
+    );
+
+    let cat_func_like_target = "\
+#define CALL_TARGET(x) x
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int y = CAT(CALL_, TARGET)(1);
+void other();
+}
+";
+    check_refuses(
+        "user_cat_pasting_func_like_macro_refuses",
+        cat_func_like_target,
+        &[],
+        "void other();",
+    );
 
     let over_sys_test = "\
 #include <sys_test.h>
@@ -5944,5 +6026,134 @@ namespace outer {
         )
         .unwrap_or_else(|e| panic!("main_is_header_pragma_once_positive {scope:?}: {e:?}"));
         assert_eq!(p.opening, tu.ast.tu);
+    }
+}
+
+/// WP-5217: Rule E excludes a prior `Known` include site that is provably dead
+/// in every configuration (`#define G` unconditionally before a whole-file
+/// `NotTaken` `#ifndef G` / `#if !defined(G)` instance), while refusing when
+/// `#define G` or `#undef G` is conditional.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_rule_e_provably_dead_prior_instance() {
+    let dir = scratch::scratch("wp5217-rule-e-dead-prior");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let dead_g_hdr = "\
+#ifndef DEAD_G
+#define DEAD_G
+void h0();
+void h1();
+#endif
+";
+    let dead_g_ifnot_hdr = "\
+#if !defined(DEAD_G2)
+#define DEAD_G2
+void h0();
+void h1();
+#endif
+";
+    std::fs::write(dir.join("dead_g.h"), dead_g_hdr).unwrap();
+    std::fs::write(dir.join("dead_g_ifnot.h"), dead_g_ifnot_hdr).unwrap();
+
+    // Positives: unconditional `#define G` -> dead `#include` -> `#undef G` -> live `#include`.
+    let pos_ifndef = "\
+#define DEAD_G
+#include \"dead_g.h\"
+#undef DEAD_G
+#include \"dead_g.h\"
+";
+    let pos_ifnot = "\
+#define DEAD_G2
+#include \"dead_g_ifnot.h\"
+#undef DEAD_G2
+#include \"dead_g_ifnot.h\"
+";
+    for (label, main_src, hdr_name, hdr_src) in [
+        ("provably_dead_ifndef_positive", pos_ifndef, "dead_g.h", dead_g_hdr),
+        ("provably_dead_if_not_defined_positive", pos_ifnot, "dead_g_ifnot.h", dead_g_ifnot_hdr),
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), main_src, &[]);
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &[], main_src, scope, |u| {
+                    let hf = u.file(hdr_name);
+                    let p = u
+                        .check(hf, before(hdr_src, "void h1();"))
+                        .unwrap_or_else(|e| panic!("{label} {compat} {scope:?}: {e:?}"));
+                    assert_eq!(p.opening, u.ast.tu);
+                });
+            }
+        }
+    }
+
+    // Refusal 1: `#define DEAD_G` sits under an `#if` (so 1st include is live under `-DALT`).
+    let ref_cond_def = "\
+#ifndef ALT
+#define DEAD_G
+#endif
+namespace outer {
+#include \"dead_g.h\"
+}
+#ifndef ALT
+#undef DEAD_G
+#endif
+#include \"dead_g.h\"
+";
+    // Refusal 2: conditional `#undef DEAD_G` between `#define DEAD_G` and 1st include.
+    let ref_cond_undef_before = "\
+#define DEAD_G
+#ifdef ALT
+#undef DEAD_G
+#endif
+namespace outer {
+#include \"dead_g.h\"
+}
+#ifndef ALT
+#undef DEAD_G
+#endif
+#include \"dead_g.h\"
+";
+    // Refusal 3: trailing conditional `#undef DEAD_G` + 3rd include after the live 2nd instance.
+    let ref_cond_undef_after = "\
+#define DEAD_G
+#include \"dead_g.h\"
+#undef DEAD_G
+#include \"dead_g.h\"
+#ifdef ALT
+#undef DEAD_G
+#endif
+namespace outer {
+#include \"dead_g.h\"
+}
+";
+    for (label, main_src) in [
+        ("conditional_define_before_dead_include_refuses", ref_cond_def),
+        ("conditional_undef_before_dead_include_refuses", ref_cond_undef_before),
+        ("conditional_undef_after_live_include_refuses", ref_cond_undef_after),
+    ] {
+        for alt in ["-UALT", "-DALT"] {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), main_src, &[alt]);
+            }
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &["-UALT"], main_src, scope, |u| {
+                    let hf = u.file("dead_g.h");
+                    assert_eq!(
+                        u.check(hf, before(dead_g_hdr, "void h1();")),
+                        Err(R::ConditionalEntry { file: hf }),
+                        "{label} -UALT {compat} {scope:?}"
+                    );
+                });
+            }
+        }
     }
 }

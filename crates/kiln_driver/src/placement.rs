@@ -96,6 +96,20 @@ pub(crate) fn placement_admissible_with_base(
     file: FileId,
     offset: u32,
 ) -> Result<(Placement, Loc), PlacementReason> {
+    let (placement, base, at, gap_lo) = placement_admissible_lexical(ast, sm, pp, file, offset)?;
+    check_placement_config_scope_exempt(ast, sm, pp, placement.opening, gap_lo, base, at, &[])?;
+    Ok((placement, base))
+}
+
+/// Steps 1–6 of [`placement_admissible`] (everything preceding step 7
+/// configuration-scope verification), returning `(placement, base, at, gap_lo)`.
+pub(crate) fn placement_admissible_lexical(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<(Placement, Loc, Loc, Loc), PlacementReason> {
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
@@ -162,8 +176,39 @@ pub(crate) fn placement_admissible_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    config_scope::check_config_scope(ast, sm, pp, index, opening, gap.lo, base, at, true)?;
-    Ok((Placement { opening, prev, next }, base))
+    Ok((Placement { opening, prev, next }, base, at, gap.lo))
+}
+
+/// Step 7 of [`placement_admissible`], allowing callers (such as in-place split
+/// cut validation) to exempt invocation-start locations of paired macro openers
+/// proved by `validate_reopen_chain`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_placement_config_scope_exempt(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    opening: DeclId,
+    gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    exempt_locs: &[Loc],
+) -> Result<(), PlacementReason> {
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    config_scope::check_config_scope_with_exemptions(
+        ast,
+        sm,
+        pp,
+        index,
+        opening,
+        gap_lo,
+        base,
+        at,
+        true,
+        exempt_locs,
+    )
+    .map_err(|(reason, _)| reason)
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
