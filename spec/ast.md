@@ -20001,11 +20001,15 @@ tokens. Inexact or unresolved entries answer `Unknown`.
 For an ordinary or qualified function route through a namespace
 using-shadow, earlier using-declarations in that same lexical namespace
 opening can contribute independent chains even if their shadows were
-replaced in lookup (§4.2). Each must bring the same entity and have the
-same module ownership as the recorded introducer and shadow. The member
-order ends the search at the recorded introducer. Earlier shadows from
-other openings, class or block using-declarations, and ADL origins are
-reported only when captured as individual routes.
+replaced in lookup ([namespace.udecl], §4.2). The member walk includes
+language-linkage specifications and export declarations and stops at
+the recorded introducer. Each earlier declaration must bring the same
+entity and have the same module ownership as the recorded introducer
+and shadow. Recovery applies to the first shadow only. Intermediate
+links follow the individual `shadow_named` edges already recorded.
+Other namespace openings and class or block using-declarations
+contribute only their captured routes. ADL also uses only its captured
+routes ([basic.lookup.argdep]).
 
 On a `WrittenRef` to a member brought in by a class-scope using-declaration,
 a class-qualified expression or explicit member access can establish the

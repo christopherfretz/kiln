@@ -13,6 +13,8 @@ use kiln_driver::{
 use super::{at, chain, parse, scratch, selected};
 
 const SOURCE: &str = include_str!("dependent.cpp");
+const BOUNDARIES: &str = include_str!("boundaries.cpp");
+const EXPORTED: &str = include_str!("export_members.inc");
 
 fn definition(fe: &FrontEnd<'_, '_>, id: WrittenRefId, adl: bool) -> Vec<UsingDeclarationBinding> {
     let answer = using_declaration_routes(fe.ast, fe.sm, id, None);
@@ -175,17 +177,145 @@ fn both_dependent_queries_recover_replaced_namespace_shadows() {
     }
 }
 
+fn assert_paths(fe: &FrontEnd<'_, '_>, bindings: &[UsingDeclarationBinding], expected: &[&[&str]]) {
+    let mut paths: Vec<_> = bindings.iter().map(|binding| chain(fe, binding)).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, expected.iter().map(|steps| steps.to_vec()).collect::<Vec<_>>());
+}
+
+fn assert_boundary_paths(
+    fe: &FrontEnd<'_, '_>,
+    id: WrittenRefId,
+    qualified: bool,
+    definitions: &[&[&str]],
+    selected: &[&[&str]],
+) {
+    assert_paths(fe, &definition(fe, id, !qualified), definitions);
+    let (bindings, adl) = match specialization(fe, id) {
+        UsingDeclarationRoutes::Selected { binding, adl } => (vec![binding], adl),
+        UsingDeclarationRoutes::Several { bindings, adl } => (bindings, adl),
+        answer => panic!("{answer:?}"),
+    };
+    assert_eq!(adl, AdlUsingRoutes::NotUsed);
+    assert_paths(fe, &bindings, selected);
+}
+
+#[test]
+fn linkage_wrappers_preserve_namespace_using_routes() {
+    let dir = scratch("using-route-linkage-scope");
+    let path = dir.join("uses.cpp");
+    std::fs::write(&path, BOUNDARIES).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            for (phrase, scope) in
+                [("return block_pick(t)", "lsite"), ("return block_pick((t))", "msite")]
+            {
+                let id = at(fe, BOUNDARIES, phrase, "block_pick", RefRole::Expr);
+                assert_boundary_paths(
+                    fe,
+                    id,
+                    false,
+                    &[&[scope, "B"], &[scope, "C"], &[scope, "C"]],
+                    &[&[scope, "B"], &[scope, "C"]],
+                );
+            }
+        });
+    }
+}
+
+/// [namespace.udecl]: recovery applies to the first shadow and its opening.
+/// [basic.lookup.argdep]: retain the recorded ADL origin.
+#[test]
+fn replaced_routes_stop_at_named_hops_other_openings_and_adl() {
+    let dir = scratch("using-route-expansion-scope");
+    let path = dir.join("uses.cpp");
+    std::fs::write(&path, BOUNDARIES).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, |fe| {
+            for (phrase, qualified, definitions, selected) in [
+                (
+                    "return pick(t)",
+                    false,
+                    &[&["site2", "M", "C"][..], &["site2", "M", "C"]][..],
+                    &[&["site2", "M", "C"][..]][..],
+                ),
+                (
+                    "return M::pick(t)",
+                    true,
+                    &[&["M", "B"], &["M", "C"], &["M", "C"]],
+                    &[&["M", "B"], &["M", "C"]],
+                ),
+                (
+                    "return pick((t))",
+                    false,
+                    &[&["site3"], &["site3"], &["site3", "M", "C"], &["site3", "M", "C"]],
+                    &[&["site3"], &["site3", "M", "C"]],
+                ),
+                (
+                    "return pick(((t)))",
+                    false,
+                    &[&["first_hop", "P", "B"], &["first_hop", "Q", "C"], &["first_hop", "Q", "C"]],
+                    &[&["first_hop", "P", "B"], &["first_hop", "Q", "C"]],
+                ),
+                (
+                    "return pick(T(t))",
+                    false,
+                    &[&["reopened", "C"], &["reopened", "C"]],
+                    &[&["reopened", "C"]],
+                ),
+            ] {
+                let id = at(fe, BOUNDARIES, phrase, "pick", RefRole::Expr);
+                assert_boundary_paths(fe, id, qualified, definitions, selected);
+            }
+
+            let id = at(fe, BOUNDARIES, "return h(t)", "h", RefRole::Expr);
+            assert!(definition(fe, id, true).is_empty());
+            let (binding, adl) = selected(specialization(fe, id));
+            assert_eq!(binding.how, RefLookup::Adl);
+            assert_eq!(chain(fe, &binding), ["Assoc", "C2"]);
+            assert_eq!(adl, AdlUsingRoutes::Known(vec![binding]));
+        });
+    }
+}
+
+fn check_exported_routes(fe: &FrontEnd<'_, '_>, imported: bool) {
+    let refs = &fe.ast.written_refs;
+    let (id, _) = refs
+        .iter()
+        .find(|(_, row)| {
+            row.role == RefRole::Expr && fe.sm.span_text(row.range) == Some("export_pick")
+        })
+        .unwrap();
+    assert_eq!(refs.mark_of(id) == LookupMark::Imported, imported);
+    assert_boundary_paths(
+        fe,
+        id,
+        false,
+        &[&["esite", "ExportNarrow"], &["esite", "ExportWide"], &["esite", "ExportWide"]],
+        &[&["esite", "ExportNarrow"], &["esite", "ExportWide"]],
+    );
+}
+
 #[test]
 fn declaration_image_keeps_definition_routes_and_unknowns() {
     let dir = scratch("using-route-dependent-bmi");
     std::fs::write(
         dir.join("routes.cppm"),
-        format!("export module routes;\nexport {{\n{SOURCE}}}\n"),
+        format!("export module routes;\nexport {{\n{SOURCE}}}\n{EXPORTED}"),
     )
     .unwrap();
     std::fs::write(dir.join("use.cpp"), "import routes;\n").unwrap();
     let compiler = Path::new(env!("CARGO_BIN_EXE_kiln")).with_file_name("kiln++");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let mut plain = FrontEndOptions::default();
+        plain.working_directory = Some(dir.clone());
+        plain.written_refs = true;
+        plain.written_ref_marks = true;
+        let args = ["-std=c++20", compat, "-fsyntax-only", "routes.cppm"].map(str::to_owned);
+        let report =
+            run_front_end("kiln++", &args, plain, |fe| check_exported_routes(fe, false)).unwrap();
+        assert_eq!(report.errors, 0, "{:?}", report.diagnostics);
+        assert!(report.value.is_some());
         let build = Command::new(&compiler)
             .args([
                 "-std=c++20",
@@ -220,6 +350,7 @@ fn declaration_image_keeps_definition_routes_and_unknowns() {
         .map(str::to_owned);
         let report = run_front_end("kiln++", &args, options, |fe| {
             let refs = &fe.ast.written_refs;
+            check_exported_routes(fe, true);
             for qualified in [false, true] {
                 let (id, _) = refs
                     .iter()

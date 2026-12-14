@@ -26,7 +26,7 @@ pub struct UsingDeclarationBinding {
     pub entity: DeclId,
     /// The entity's parse-independent identity.
     pub entity_key: Box<[u8]>,
-    /// The raw declaration or shadow found by lookup.
+    /// The raw declaration or shadow that supplies this origin.
     pub found: DeclId,
     /// How lookup found the entity.
     pub how: RefLookup,
@@ -91,7 +91,7 @@ pub enum UsingDeclarationRoutes {
 
 /// Read using-declaration evidence for a written reference in a completed parse.
 ///
-/// Uses only the recorded lookup and shadow links. Different chains to the
+/// Reads the recorded lookup, shadow links, and lexical declaration order. Different chains to the
 /// same selected entity remain distinct. The optional namespace rule is used
 /// for both the entity and introducer keys.
 #[must_use]
@@ -208,7 +208,14 @@ impl RouteQuery<'_> {
     fn earlier_namespace_shadows(&self, raw: DeclId) -> Vec<DeclId> {
         let ast = self.ast;
         let Some(using) = ast.shadow_using(raw) else { return Vec::new() };
-        let Some(scope) = ast.decls.lexical_ctx(using) else { return Vec::new() };
+        let mut scope = using;
+        loop {
+            let Some(parent) = ast.decls.lexical_ctx(scope) else { return Vec::new() };
+            scope = parent;
+            if !matches!(ast.decls.get(scope).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+                break;
+            }
+        }
         let name = ast.decls.get(raw).name();
         let target = ast.first(ast.strip_shadow(raw));
         let kind = ast.decls.get(target).kind();
@@ -227,11 +234,20 @@ impl RouteQuery<'_> {
         // The recorded shadow witnesses visibility at the actual lookup.
         // Its lexical member list proves which using-declarations in this
         // opening preceded it, even when the lookup table dropped their shadows.
-        for member in ast.members(scope) {
+        let mut members = vec![ast.members(scope)];
+        while let Some(iter) = members.last_mut() {
+            let Some(member) = iter.next() else {
+                members.pop();
+                continue;
+            };
             if member == using {
                 return earlier;
             }
             let decl = ast.decls.get(member);
+            if matches!(decl.kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+                members.push(ast.members(member));
+                continue;
+            }
             if decl.kind() == DeclKind::Using
                 && decl.name() == name
                 && !decl.has(DeclFlags::INVALID)
