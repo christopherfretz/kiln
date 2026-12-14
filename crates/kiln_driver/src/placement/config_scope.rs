@@ -9673,30 +9673,40 @@ struct CondFrame {
     known_undef: FxHashSet<Symbol>,
 }
 
-/// The live defining writes in a flat chain consisting only of definitions.
-/// The caller checks that the chain closed at a declaration boundary and that
-/// all non-live arms have identifiable evidence.
+/// Names directly defined by every arm of a flat chain of defining writes.
+/// The caller checks for an explicit `#else`, declaration boundaries, and
+/// identifiable evidence for all non-live arms.
 fn local_a6_defining_writes(
     pp: &PpRecord,
     table: &NameTable,
     chain: CondIx,
     events: &[ScanEvent],
 ) -> Option<FxHashSet<Symbol>> {
-    let mut writes = FxHashSet::default();
-    let mut live = pp.cond(chain).outcome() == CondOutcome::Taken;
+    let mut arm_writes = FxHashSet::default();
+    let mut common_writes: Option<FxHashSet<Symbol>> = None;
     for event in events {
         match *event {
             ScanEvent::MacroOp { sym, is_define: true, .. } => {
-                if live && table.a6_local_write_eligible(sym) {
-                    writes.insert(sym);
+                if table.a6_local_write_eligible(sym) {
+                    arm_writes.insert(sym);
                 }
             }
             ScanEvent::Cond { cond_ix, .. } if pp.cond(cond_ix).opener() == Some(chain) => {
-                live = pp.cond(cond_ix).outcome() == CondOutcome::Taken;
+                if let Some(common) = &mut common_writes {
+                    common.retain(|sym| arm_writes.contains(sym));
+                    arm_writes.clear();
+                    if common.is_empty() {
+                        return None;
+                    }
+                } else {
+                    common_writes = Some(std::mem::take(&mut arm_writes));
+                }
             }
             _ => return None,
         }
     }
+    let mut writes = common_writes?;
+    writes.retain(|sym| arm_writes.contains(sym));
     (!writes.is_empty()).then_some(writes)
 }
 
@@ -10073,6 +10083,7 @@ fn analyze_instance(
                             });
                             if outer_live
                                 && !frame.is_guard
+                                && frame.has_else
                                 && frame.entry_boundary
                                 && frame.entry_live_boundary
                                 && frame.all_arms_boundary

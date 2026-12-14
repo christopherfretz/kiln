@@ -3325,12 +3325,13 @@ The position must satisfy each step in order.
      - **Local defining writes (WP-5293):** In the R2 running-text check, a
        definedness-tested object-like macro can have a neutral replacement
        pinned by a live `#define`. This requires a closed, flat conditional
-       containing only defining writes at a declaration boundary, an
-       independently neutral replacement closure, and known targets for all
-       non-live arms. The proof reaches the first possible macro expansion
-       in the same file instance. A later write to the name, include, new
-       conditional, or opaque directive between the defining write and the
-       use invalidates it. The answer lists the non-live arms and needs no
+       at a declaration boundary with an explicit `#else` and a direct
+       `#define` of the name in every arm. The arms contain only defining
+       writes and the replacement closure is independently neutral. The proof
+       requires known targets for all non-live arms and reaches the first
+       possible macro expansion in the same file instance. An intervening
+       write to the name, include, conditional, or opaque directive
+       invalidates the proof. The answer lists the non-live arms and needs no
        external-macro assumption for the written name. A later `#undef`
        affects subsequent uses. R1 and R4 still check live scope and gaps.
      - **A5 + A6 composition:** Observed arms alone leave the replacement

@@ -13455,6 +13455,8 @@ HIDDEN_VISIBILITY int verify;
         let controls = [
             // An independent open replacement identifier still requires its own proof.
             format!("#if defined(visibility)\n#endif\n{inline}"),
+            // A non-live arm without a defining write can leave an external binding in place.
+            inline.replacen("#else\n#define HIDDEN_VISIBILITY", "#else\n#define OTHER", 1),
             // The write occurred inside a declaration.
             inline.replacen("#if !defined(ALT)", "extern\n#if !defined(ALT)", 1),
             // The chain has a live scope change as well as the defining write.
