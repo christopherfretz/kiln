@@ -1617,8 +1617,10 @@ struct PendingDeductionInput {
     spec: Option<DeclId>,
     complete: bool,
     placed: bool,
+    retired: bool,
     params_start: u32,
     params_len: u32,
+    operands_start: u32,
 }
 
 /// The scope stack and its buffer pool (a field of [`Sema`], transient).
@@ -4065,15 +4067,44 @@ impl Sema<'_, '_> {
         let Some(home) = self.current_noted_home() else {
             return;
         };
+        let open_collector = self
+            .key_scopes
+            .attempt_collectors
+            .last()
+            .is_some_and(|c| !self.has_boundary_since(c.stamp));
         let complete = !prov.incomplete
             && prov.params.iter().all(|p| {
                 matches!(p.kind, DeductionParamKind::Deduced | DeductionParamKind::Explicit)
                     && (p.kind != DeductionParamKind::Deduced || !p.operands.is_empty())
             });
+        match self.selection_home() {
+            SelectionHome::Exempt(_) => return,
+            SelectionHome::Unit | SelectionHome::Entity { .. } if !open_collector => {
+                if let Some(performer) = self.current_declared_performer()
+                    && !self.refuses_held_home(self.held_conversion_place(performer), home)
+                {
+                    self.commit_deduction_direct(
+                        performer,
+                        home,
+                        template,
+                        key,
+                        spec,
+                        complete,
+                        &prov.params,
+                    );
+                }
+                return;
+            }
+            _ => {}
+        }
         let Ok(idx) = u32::try_from(self.key_scopes.pending_deductions.len()) else {
             return;
         };
         let Ok(params_start) = u32::try_from(self.key_scopes.pending_deduction_params.len()) else {
+            return;
+        };
+        let Ok(operands_start) = u32::try_from(self.key_scopes.pending_deduction_operands.len())
+        else {
             return;
         };
         let Ok(params_len) = u32::try_from(prov.params.len()) else {
@@ -4082,10 +4113,12 @@ impl Sema<'_, '_> {
         for p in prov.params {
             let Ok(ostart) = u32::try_from(self.key_scopes.pending_deduction_operands.len()) else {
                 self.key_scopes.pending_deduction_params.truncate(params_start as usize);
+                self.key_scopes.pending_deduction_operands.truncate(operands_start as usize);
                 return;
             };
             let Ok(olen) = u32::try_from(p.operands.len()) else {
                 self.key_scopes.pending_deduction_params.truncate(params_start as usize);
+                self.key_scopes.pending_deduction_operands.truncate(operands_start as usize);
                 return;
             };
             self.key_scopes.pending_deduction_operands.extend(p.operands);
@@ -4097,10 +4130,84 @@ impl Sema<'_, '_> {
             spec,
             complete,
             placed: false,
+            retired: false,
             params_start,
             params_len,
+            operands_start,
         });
-        self.route_deduction(NotedDeduction { deduction: idx, home });
+        if !self.route_deduction(NotedDeduction { deduction: idx, home }) {
+            self.retire_pending_deduction(idx);
+            self.trim_pending_deductions_tail();
+        }
+    }
+
+    /// Commits a deduction-input provenance payload directly to `performer`
+    /// without staging it in the transient pending pools.
+    #[allow(clippy::too_many_arguments, reason = "direct counterpart of PendingDeductionInput")]
+    fn commit_deduction_direct(
+        &mut self,
+        performer: Performer,
+        home: NotedHome,
+        template: DeclId,
+        key: Option<SubstKeyId>,
+        spec: Option<DeclId>,
+        complete: bool,
+        params: &[crate::templ::deduce::TrackedParam],
+    ) {
+        let Some(place) = performer.place() else { return };
+        let owner = match home {
+            NotedHome::Unit => AttemptOwner::Unit,
+            NotedHome::Entity { entity, synth_class } => {
+                AttemptOwner::Entity { entity, synth_class }
+            }
+            NotedHome::Key { .. } => return,
+        };
+        if key.is_some_and(|k| place == SelectionPlace::Subst(k))
+            || !self.ast.written_refs.is_selection_place_live(place)
+            || self
+                .ast
+                .written_refs
+                .selection_place_head_mismatch(place, performer.head())
+                .is_some()
+            || !self.ast.attempt_place_matches_owner(place, owner)
+        {
+            return;
+        }
+        let borrowed: Vec<(DeductionParamKind, &[ExprId])> =
+            params.iter().map(|p| (p.kind, p.operands.as_slice())).collect();
+        self.ast
+            .written_refs
+            .record_deduction_input(place, template, key, spec, complete, &borrowed);
+    }
+
+    /// Marks transient pending deduction `idx` retired once no collector,
+    /// scope, or expression stash still holds a handle to it.
+    #[inline]
+    fn retire_pending_deduction(&mut self, idx: u32) {
+        if let Some(p) = self.key_scopes.pending_deductions.get_mut(idx as usize) {
+            p.retired = true;
+        }
+    }
+
+    /// Pops every retired entry from the tail of the transient pending
+    /// deduction pools and shrinks over-provisioned capacities when empty.
+    fn trim_pending_deductions_tail(&mut self) {
+        while self.key_scopes.pending_deductions.last().is_some_and(|p| p.retired) {
+            let p = self.key_scopes.pending_deductions.pop().unwrap();
+            self.key_scopes.pending_deduction_params.truncate(p.params_start as usize);
+            self.key_scopes.pending_deduction_operands.truncate(p.operands_start as usize);
+        }
+        if self.key_scopes.pending_deductions.is_empty() {
+            if self.key_scopes.pending_deductions.capacity() > 4096 {
+                self.key_scopes.pending_deductions.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_params.capacity() > 4096 {
+                self.key_scopes.pending_deduction_params.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_operands.capacity() > 4096 {
+                self.key_scopes.pending_deduction_operands.shrink_to(256);
+            }
+        }
     }
 
     /// Restamps a deduction-input handle on a keyless key-scope close.
@@ -4117,15 +4224,16 @@ impl Sema<'_, '_> {
     }
 
     /// Routes a stamped deduction-input handle within the current home,
-    /// mirroring [`Self::route_trial`].
-    fn route_deduction(&mut self, d: NotedDeduction) {
+    /// mirroring [`Self::route_trial`]. Returns `true` iff `d` was stored in a
+    /// collector or scope and must stay live in `pending_deductions`.
+    fn route_deduction(&mut self, d: NotedDeduction) -> bool {
         let open_collector = self
             .key_scopes
             .attempt_collectors
             .last()
             .is_some_and(|c| !self.has_boundary_since(c.stamp));
         match self.selection_home() {
-            SelectionHome::Exempt(_) => {}
+            SelectionHome::Exempt(_) => false,
             SelectionHome::Key(scope_id) => {
                 if open_collector {
                     push_deduction(
@@ -4138,6 +4246,7 @@ impl Sema<'_, '_> {
                         d,
                     );
                 }
+                true
             }
             SelectionHome::Unit | SelectionHome::Entity { .. } => {
                 if open_collector {
@@ -4145,10 +4254,13 @@ impl Sema<'_, '_> {
                         &mut self.key_scopes.attempt_collectors.last_mut().unwrap().buf,
                         d,
                     );
+                    true
                 } else if let Some(performer) = self.current_declared_performer()
                     && !self.refuses_held_home(self.held_conversion_place(performer), d.home)
                 {
-                    self.sink_deduction(performer, d);
+                    self.sink_deduction(performer, d)
+                } else {
+                    false
                 }
             }
         }
@@ -4177,18 +4289,22 @@ impl Sema<'_, '_> {
         self.ast.written_refs.record_deduction_input(place, template, key, spec, complete, &params);
     }
 
-    /// [`Self::sink_trial`] for a deduction-input provenance handle.
-    fn sink_deduction(&mut self, performer: Performer, d: NotedDeduction) {
+    /// [`Self::sink_trial`] for a deduction-input provenance handle. Returns
+    /// `true` iff `d` was stored in a key scope and must stay live in
+    /// `pending_deductions`.
+    fn sink_deduction(&mut self, performer: Performer, d: NotedDeduction) -> bool {
         let place = performer.place();
-        let owner = match d.home {
-            NotedHome::Unit => AttemptOwner::Unit,
+        let (owner, defer_scope) = match d.home {
+            NotedHome::Unit => (AttemptOwner::Unit, None),
             NotedHome::Entity { entity, synth_class } => {
-                AttemptOwner::Entity { entity, synth_class }
+                (AttemptOwner::Entity { entity, synth_class }, None)
             }
             NotedHome::Key { scope, serial } => {
-                let Some(s) = self.key_scopes.scopes.get(scope.0 as usize) else { return };
+                let Some(s) = self.key_scopes.scopes.get(scope.0 as usize) else {
+                    return false;
+                };
                 if s.serial != serial {
-                    return;
+                    return false;
                 }
                 let (spec_mark, tl_mark) = (s.spec_mark, s.tl_mark);
                 let is_fresh_row = match place {
@@ -4201,29 +4317,31 @@ impl Sema<'_, '_> {
                     _ => false,
                 };
                 if is_fresh_row {
-                    push_deduction(
-                        &mut self.key_scopes.scopes[scope.0 as usize].sfinae_attempt_keys,
-                        d,
-                    );
-                    AttemptOwner::Key { key: None, spec_mark, tl_mark }
+                    (AttemptOwner::Key { key: None, spec_mark, tl_mark }, Some(scope.0 as usize))
                 } else {
                     push_deduction(&mut self.key_scopes.scopes[scope.0 as usize].attempt_keys, d);
-                    return;
+                    return true;
                 }
             }
         };
-        let Some(place) = place else { return };
-        if !self.ast.written_refs.is_selection_place_live(place)
-            || self
-                .ast
-                .written_refs
-                .selection_place_head_mismatch(place, performer.head())
-                .is_some()
-            || !self.ast.attempt_place_matches_owner(place, owner)
-        {
-            return;
+        let valid_place = place.filter(|&p| {
+            self.ast.written_refs.is_selection_place_live(p)
+                && self
+                    .ast
+                    .written_refs
+                    .selection_place_head_mismatch(p, performer.head())
+                    .is_none()
+                && self.ast.attempt_place_matches_owner(p, owner)
+        });
+        if let Some(p) = valid_place {
+            self.commit_pending_deduction(d.deduction, p);
+            false
+        } else if let Some(scope_idx) = defer_scope {
+            push_deduction(&mut self.key_scopes.scopes[scope_idx].sfinae_attempt_keys, d);
+            true
+        } else {
+            false
         }
-        self.commit_pending_deduction(d.deduction, place);
     }
 
     /// [`Self::finish_scope_trials`] for the deduction-input provenance
@@ -4246,19 +4364,21 @@ impl Sema<'_, '_> {
         if let Some(owner) = owner_key {
             let place = SelectionPlace::Subst(owner);
             let owner_info = AttemptOwner::Key { key: Some(owner), spec_mark, tl_mark };
-            if !self.ast.attempt_place_matches_owner(place, owner_info) {
-                return;
-            }
+            let matches = self.ast.attempt_place_matches_owner(place, owner_info);
             for &d in deductions.iter().chain(sfinae_deductions) {
-                let already = self
-                    .key_scopes
-                    .pending_deductions
-                    .get(d.deduction as usize)
-                    .is_some_and(|p| p.placed);
-                if d.home == expected_home && !already {
-                    self.commit_pending_deduction(d.deduction, place);
+                if matches {
+                    let already = self
+                        .key_scopes
+                        .pending_deductions
+                        .get(d.deduction as usize)
+                        .is_some_and(|p| p.placed);
+                    if d.home == expected_home && !already {
+                        self.commit_pending_deduction(d.deduction, place);
+                    }
                 }
+                self.retire_pending_deduction(d.deduction);
             }
+            self.trim_pending_deductions_tail();
             return;
         }
         let target_collector = open_collector.filter(|&idx| {
@@ -4274,16 +4394,20 @@ impl Sema<'_, '_> {
                 .get(d.deduction as usize)
                 .is_some_and(|p| p.placed)
             {
+                self.retire_pending_deduction(d.deduction);
                 continue;
             }
             if let Some(restamped) = self.rehome_deduction(d, closing_scope, closing_serial) {
                 if let Some(idx) = target_collector {
                     push_deduction(&mut self.key_scopes.attempt_collectors[idx].buf, restamped);
-                } else {
-                    self.route_deduction(restamped);
+                } else if !self.route_deduction(restamped) {
+                    self.retire_pending_deduction(d.deduction);
                 }
+            } else {
+                self.retire_pending_deduction(d.deduction);
             }
         }
+        self.trim_pending_deductions_tail();
     }
 
     /// Index of the innermost open collector in the current home (if any).
@@ -4544,8 +4668,15 @@ impl Sema<'_, '_> {
         for &t in &attempts.trials {
             self.sink_trial(performer, t);
         }
+        let mut retired_any = false;
         for &d in &attempts.deductions {
-            self.sink_deduction(performer, d);
+            if !self.sink_deduction(performer, d) {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
+            }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4580,10 +4711,16 @@ impl Sema<'_, '_> {
                 self.sink_trial(performer, t);
             }
         }
+        let mut retired_any = false;
         for &d in &attempts.deductions {
-            if !self.refuses_held_home(held, d.home) {
-                self.sink_deduction(performer, d);
+            let kept = !self.refuses_held_home(held, d.home) && self.sink_deduction(performer, d);
+            if !kept {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
             }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4668,6 +4805,7 @@ impl Sema<'_, '_> {
             self.propagate_selection_attempts(attempts);
             return;
         }
+        let mut kept = vec![false; attempts.deductions.len()];
         for &performer in performers {
             for &a in &attempts {
                 self.sink_attempt(performer, a);
@@ -4675,9 +4813,19 @@ impl Sema<'_, '_> {
             for &t in &attempts.trials {
                 self.sink_trial(performer, t);
             }
-            for &d in &attempts.deductions {
-                self.sink_deduction(performer, d);
+            for (i, &d) in attempts.deductions.iter().enumerate() {
+                kept[i] |= self.sink_deduction(performer, d);
             }
+        }
+        let mut retired_any = false;
+        for (&d, was_kept) in attempts.deductions.iter().zip(kept) {
+            if !was_kept {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
+            }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4692,8 +4840,15 @@ impl Sema<'_, '_> {
         for &t in &attempts.trials {
             self.route_trial(t);
         }
+        let mut retired_any = false;
         for &d in &attempts.deductions {
-            self.route_deduction(d);
+            if !self.route_deduction(d) {
+                self.retire_pending_deduction(d.deduction);
+                retired_any = true;
+            }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4703,6 +4858,12 @@ impl Sema<'_, '_> {
     pub(crate) fn mark_attempts_unplaced(&mut self, attempts: AttemptBuf) {
         for &a in &attempts {
             self.ast.written_refs.note_place_incomplete(a.key, PlaceIncomplete::Unplaced);
+        }
+        if !attempts.deductions.is_empty() {
+            for &d in &attempts.deductions {
+                self.retire_pending_deduction(d.deduction);
+            }
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
     }
@@ -4783,7 +4944,8 @@ impl Sema<'_, '_> {
     /// is open.
     pub(crate) fn clear_local_expr_places_if_idle(&mut self) {
         if (self.key_scopes.local_expr_rows.is_empty()
-            && self.key_scopes.local_expr_types.is_empty())
+            && self.key_scopes.local_expr_types.is_empty()
+            && self.key_scopes.pending_deductions.is_empty())
             || self.in_template()
             || self.func.is_some()
             || !self.fn_saved.is_empty()
@@ -4801,6 +4963,20 @@ impl Sema<'_, '_> {
         self.key_scopes.local_expr_types.clear();
         if self.key_scopes.local_expr_types.capacity() > 4096 {
             self.key_scopes.local_expr_types.shrink_to(256);
+        }
+        if self.key_scopes.scopes.is_empty() && self.key_scopes.expr_attempts.is_empty() {
+            self.key_scopes.pending_deductions.clear();
+            self.key_scopes.pending_deduction_params.clear();
+            self.key_scopes.pending_deduction_operands.clear();
+            if self.key_scopes.pending_deductions.capacity() > 4096 {
+                self.key_scopes.pending_deductions.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_params.capacity() > 4096 {
+                self.key_scopes.pending_deduction_params.shrink_to(256);
+            }
+            if self.key_scopes.pending_deduction_operands.capacity() > 4096 {
+                self.key_scopes.pending_deduction_operands.shrink_to(256);
+            }
         }
     }
 
@@ -4821,13 +4997,21 @@ impl Sema<'_, '_> {
                 (st.frames > cur_frames || st.synth > cur_synth).then_some(e)
             })
             .collect();
+        let mut retired_any = false;
         for e in stale {
             if let Some((_, loc, keys)) = self.key_scopes.expr_attempts.remove(&e) {
                 for &a in &keys {
                     self.ast.written_refs.note_dangling_handover(loc, a.key());
                 }
+                for &d in &keys.deductions {
+                    self.retire_pending_deduction(d.deduction);
+                    retired_any = true;
+                }
                 self.recycle_attempt_vec(keys);
             }
+        }
+        if retired_any {
+            self.trim_pending_deductions_tail();
         }
     }
 
@@ -10017,6 +10201,12 @@ impl Sema<'_, '_> {
             } else {
                 push_attempt(&mut rest, a);
             }
+        }
+        if !attempts.deductions.is_empty() {
+            for &d in &attempts.deductions {
+                self.retire_pending_deduction(d.deduction);
+            }
+            self.trim_pending_deductions_tail();
         }
         self.recycle_attempt_vec(attempts);
         self.propagate_selection_attempts(rest);
@@ -26070,6 +26260,92 @@ mod tests {
                 assert_eq!(results[0], want, "{kind:?}: X completed under the key");
                 assert_eq!(results[1], want, "{kind:?}: X reused");
             }
+        });
+    }
+
+    #[test]
+    fn pending_deduction_pools_trim_on_attach_and_nested_collectors() {
+        use crate::templ::deduce::{ActiveDeduceSource, DeductionProvenance, TrackedParam};
+        use kiln_ast::QualType;
+        use kiln_ast::expr::Radix;
+        use kiln_ast::written_refs::{
+            DeductionParamKind, RefLookup, RefQualifier, RefRole, SelectionPlace, WrittenRef,
+        };
+
+        with_sema(|s| {
+            let tu = s.ast.tu;
+            let e1 =
+                s.ast.builder().int_literal(QualType::INT, 1, Radix::Decimal, Loc::from_raw(5));
+            let e2 =
+                s.ast.builder().int_literal(QualType::INT, 2, Radix::Decimal, Loc::from_raw(9));
+            let push_ref = |s: &mut Sema<'_, '_>, raw: u32| {
+                let loc = Loc::from_raw(raw);
+                let id = s
+                    .ast
+                    .written_refs
+                    .push(WrittenRef {
+                        range: Span::new(loc, Loc::from_raw(raw + 1)),
+                        entity: Some(tu),
+                        found: None,
+                        enclosing: None,
+                        qualifier: RefQualifier::NONE,
+                        role: RefRole::Expr,
+                        flags: 0,
+                        extra_flags: 0,
+                        how: RefLookup::None,
+                    })
+                    .expect("on");
+                (id, crate::performer::Performer::written_expr(id, loc))
+            };
+            let (outer_ref, outer_perf) = push_ref(s, 10);
+            let (inner_ref, inner_perf) = push_ref(s, 20);
+            let mk_prov = |e| DeductionProvenance {
+                params: vec![TrackedParam { kind: DeductionParamKind::Deduced, operands: vec![e] }],
+                source: ActiveDeduceSource::Other,
+                incomplete: false,
+            };
+
+            assert!(s.push_attempt_collector());
+            s.note_deduction_input_provenance(tu, None, Some(tu), mk_prov(e1));
+            assert_eq!(s.key_scopes.pending_deductions.len(), 1);
+
+            assert!(s.push_attempt_collector());
+            s.note_deduction_input_provenance(tu, None, Some(tu), mk_prov(e2));
+            assert_eq!(s.key_scopes.pending_deductions.len(), 2);
+
+            // Finishing inner collector pops only the inner payload; outer stays live.
+            let inner_buf = s.pop_attempt_collector();
+            s.attach_selection_attempts(inner_perf, inner_buf);
+            assert_eq!(s.key_scopes.pending_deductions.len(), 1);
+            assert_eq!(s.key_scopes.pending_deduction_params.len(), 1);
+            assert_eq!(s.key_scopes.pending_deduction_operands.len(), 1);
+
+            // Finishing outer collector drains all transient pending pools back to 0.
+            let outer_buf = s.pop_attempt_collector();
+            s.attach_selection_attempts(outer_perf, outer_buf);
+            assert!(s.key_scopes.pending_deductions.is_empty());
+            assert!(s.key_scopes.pending_deduction_params.is_empty());
+            assert!(s.key_scopes.pending_deduction_operands.is_empty());
+
+            // Both places retained their distinct operands in WrittenRefs.
+            let outer_input = s.ast.subst_deduction_input(
+                s.ast.subst_deduction_inputs_at(SelectionPlace::Written(outer_ref))[0],
+            );
+            let inner_input = s.ast.subst_deduction_input(
+                s.ast.subst_deduction_inputs_at(SelectionPlace::Written(inner_ref))[0],
+            );
+            assert_eq!(
+                s.ast.subst_deduction_param_operands(
+                    &s.ast.subst_deduction_input_params(outer_input)[0]
+                ),
+                &[e1]
+            );
+            assert_eq!(
+                s.ast.subst_deduction_param_operands(
+                    &s.ast.subst_deduction_input_params(inner_input)[0]
+                ),
+                &[e2]
+            );
         });
     }
 }

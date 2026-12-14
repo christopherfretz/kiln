@@ -528,6 +528,7 @@ fn excluded(args: &Args) -> Args {
         dump_written_refs: d.dump_written_refs,
         dump_written_ref_census: d.dump_written_ref_census,
         dump_written_ref_spellings: d.dump_written_ref_spellings,
+        dump_deduction_inputs: d.dump_deduction_inputs,
         // The written-reference table is carried when the producer
         // recorded it and read when the consumer does (spec/ast.md
         // §18.10.1): either side may differ.
@@ -1898,6 +1899,7 @@ pub(crate) fn single_pass_blocker(
         (args.dump_used_but_undefined, "-fkiln-dump-used-but-undefined"),
         (args.dump_written_refs, "-fkiln-dump-written-refs"),
         (args.dump_written_ref_census, "-fkiln-dump-written-ref-census"),
+        (args.dump_deduction_inputs, "-fkiln-dump-deduction-inputs"),
         (args.dump_decl_extents, "-fkiln-dump-decl-extents"),
         (args.dump_fn_names, "-fkiln-dump-fn-names"),
         (args.dump_odr_uses, "-fkiln-dump-odr-uses"),

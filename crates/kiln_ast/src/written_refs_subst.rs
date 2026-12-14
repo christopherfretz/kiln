@@ -3509,6 +3509,130 @@ impl WrittenRefs {
         })
     }
 
+    /// Formats one operand expression `e` of a deduction-input provenance
+    /// record as `#<index>:<ExprKind>[(<detail>)]@<pos>` (WP-5232).
+    fn format_deduction_operand(
+        e: ExprId,
+        ast: &crate::Ast,
+        pos: &dyn Fn(Loc) -> String,
+        out: &mut String,
+    ) {
+        use crate::expr::ExprKind;
+
+        let kind = ast.exprs.get(e).kind();
+        let _ = write!(out, "#{}:{kind:?}", e.index());
+        match kind {
+            ExprKind::DeclRefExpr => {
+                let d = ast.exprs.decl(e);
+                if let Some(id) = ast.decls.get(d).name().as_ident() {
+                    let _ = write!(out, "({})", id.as_str(ast.symbols()));
+                }
+            }
+            ExprKind::StringLiteral => {
+                let bytes = ast.strings.bytes(ast.exprs.string_lit(e));
+                out.push_str("(\"");
+                for &b in bytes {
+                    for ch in std::ascii::escape_default(b) {
+                        out.push(ch as char);
+                    }
+                }
+                out.push_str("\")");
+            }
+            _ => {}
+        }
+        let loc = ast.exprs.get(e).loc();
+        if loc.is_valid() {
+            out.push('@');
+            out.push_str(&pos(loc));
+        }
+    }
+
+    /// Deterministic dump of all live deduction-input provenance records
+    /// (`-fkiln-dump-deduction-inputs`, spec/ast.md §18.14.12, WP-5232).
+    pub fn dump_deduction_inputs(
+        &self,
+        ast: &crate::Ast,
+        sm: &SourceManager,
+        main: Option<FileId>,
+    ) -> String {
+        if self.subst.deduction_inputs.is_empty() {
+            return String::new();
+        }
+        let subst_names = crate::diag_names::SubstKeyNames::new(ast, main);
+        let canon = dump_names(ast, sm).canonical_args().with_subst_names(Some(&subst_names));
+        let pos = |loc| {
+            let (file, position) = dump_position(sm, main, loc);
+            file + &position
+        };
+        let headers = self.subst_headers(ast, &canon, &pos);
+        let keys = (&canon, headers.as_slice());
+        let mut lines: Vec<String> = self
+            .subst_deduction_inputs()
+            .map(|(_, d)| {
+                let mut l = String::from("deduction-input  place=");
+                l.push_str(&self.format_selection_place(d.place, ast, sm, keys, &pos));
+                l.push_str(" template=");
+                Self::write_spec_decl(d.template, ast, &canon, &pos, &mut l);
+                if let Some(k) = d.key {
+                    l.push_str(" key=");
+                    l.push_str(&headers[k.index()]);
+                }
+                if let Some(s) = d.spec {
+                    l.push_str(" spec=");
+                    Self::write_spec_decl(s, ast, &canon, &pos, &mut l);
+                }
+                let _ = write!(l, " complete={} params=[", u8::from(d.complete));
+                for (param_idx, p) in self.subst_deduction_input_params(d).iter().enumerate() {
+                    if param_idx > 0 {
+                        l.push_str(", ");
+                    }
+                    let label = match p.kind {
+                        DeductionParamKind::Deduced => Some("deduced"),
+                        DeductionParamKind::Pack => Some("pack"),
+                        DeductionParamKind::Explicit => {
+                            l.push_str("explicit");
+                            None
+                        }
+                        DeductionParamKind::Default => {
+                            l.push_str("default");
+                            None
+                        }
+                        DeductionParamKind::Other => {
+                            l.push_str("other");
+                            None
+                        }
+                        DeductionParamKind::Undeduced => {
+                            l.push_str("undeduced");
+                            None
+                        }
+                    };
+                    if let Some(tag) = label {
+                        l.push_str(tag);
+                        l.push('(');
+                        for (op_idx, &e) in
+                            self.subst_deduction_param_operands(p).iter().enumerate()
+                        {
+                            if op_idx > 0 {
+                                l.push(',');
+                            }
+                            Self::format_deduction_operand(e, ast, &pos, &mut l);
+                        }
+                        l.push(')');
+                    }
+                }
+                l.push_str("]\n");
+                l
+            })
+            .collect();
+        lines.sort();
+        lines.dedup();
+        let mut out = String::new();
+        for l in lines {
+            out.push_str(&l);
+        }
+        out
+    }
+
     /// Machine-readable completeness census dump (`-fkiln-dump-written-ref-census`,
     /// WP-4245 §7.2): one line per committed key summarizing kind, completeness,
     /// counts, and unaccounted items by role and reason. Ordinary

@@ -46514,3 +46514,131 @@ void run(int a, int b) {
         });
     }
 }
+
+fn assert_wp5232_explicit_object_calls(ast: &kiln_ast::Ast, compat: u32) {
+    use kiln_ast::expr::ExprKind;
+    use kiln_ast::written_refs::{DeductionParamKind, SelectionPlace, SubstKind, SubstOutcome};
+
+    // Collect the three `f` member-call written refs in source order: `s.f()`, `p->f()`, `(s).f()`.
+    let mut f_refs: Vec<_> = ast
+        .written_refs
+        .iter()
+        .filter(|(_, r)| {
+            r.role == RefRole::Member && r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == "f")
+        })
+        .map(|(id, r)| (r.range.lo, id))
+        .collect();
+    f_refs.sort_by_key(|&(lo, _)| lo);
+    assert_eq!(f_refs.len(), 3, "compat={compat}: expected 3 member calls to f");
+
+    let self_operand = |wid| {
+        let ids = ast.subst_deduction_inputs_at(SelectionPlace::Written(wid));
+        assert_eq!(ids.len(), 1, "compat={compat}: expected 1 deduction at {wid:?}");
+        let inp = ast.subst_deduction_input(ids[0]);
+        assert!(inp.complete, "compat={compat}: explicit-object call must be complete");
+        let params = ast.subst_deduction_input_params(inp);
+        assert_eq!(params.len(), 1);
+        assert_eq!(params[0].kind, DeductionParamKind::Deduced);
+        let ops = ast.subst_deduction_param_operands(&params[0]);
+        assert_eq!(ops.len(), 1);
+        ops[0]
+    };
+
+    // 1. `s.f()`: object operand is `s`.
+    let e_dot = self_operand(f_refs[0].1);
+    assert_eq!(ast.exprs.get(e_dot).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(e_dot)), "s");
+
+    // 2. `p->f()`: object operand is the pointer base expression (`LValueToRValue` of `p`).
+    let e_arrow = self_operand(f_refs[1].1);
+    assert_eq!(ast.exprs.get(e_arrow).kind(), ExprKind::ImplicitCastExpr);
+    assert_eq!(ast.exprs.cast_kind(e_arrow), kiln_ast::expr::CastKind::LValueToRValue);
+    let e_ptr = ast.exprs.operand(e_arrow);
+    assert_eq!(ast.exprs.get(e_ptr).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(e_ptr)), "p");
+
+    // 3. `(s).f()`: object operand is the parenthesized expression `(s)`.
+    let e_paren = self_operand(f_refs[2].1);
+    assert_eq!(ast.exprs.get(e_paren).kind(), ExprKind::ParenExpr);
+    let e_inner = ast.exprs.operand(e_paren);
+    assert_eq!(ast.exprs.get(e_inner).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(e_inner)), "s");
+
+    // 4. `s.g(2)`: `Self <- s` and `U <- 2`, complete == true.
+    let (g_wid, _) = ast
+        .written_refs
+        .iter()
+        .find(|(_, r)| {
+            r.role == RefRole::Member && r.entity.is_some_and(|e| wp5232_ident_name(ast, e) == "g")
+        })
+        .expect("member call to g");
+    let g_in =
+        ast.subst_deduction_input(ast.subst_deduction_inputs_at(SelectionPlace::Written(g_wid))[0]);
+    assert!(g_in.complete, "compat={compat}: s.g(2) must be complete");
+    let g_params = ast.subst_deduction_input_params(g_in);
+    assert_eq!(g_params.len(), 2);
+    assert_eq!(g_params[0].kind, DeductionParamKind::Deduced);
+    let g_self = ast.subst_deduction_param_operands(&g_params[0])[0];
+    assert_eq!(ast.exprs.get(g_self).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(g_self)), "s");
+    assert_eq!(g_params[1].kind, DeductionParamKind::Deduced);
+    let g_arg = ast.subst_deduction_param_operands(&g_params[1])[0];
+    assert_eq!(ast.exprs.get(g_arg).kind(), ExprKind::IntegerLiteral);
+
+    // 5. SFINAE-failed explicit-object call `s.sf(1)`: `Self <- s`, complete == true.
+    let (sf_kid, _) = ast
+        .written_refs
+        .subst_keys()
+        .find(|(_, k)| {
+            k.kind == SubstKind::Deduction
+                && k.outcome == SubstOutcome::Failed
+                && wp5232_ident_name(ast, k.template) == "sf"
+        })
+        .expect("failed sf deduction key");
+    let sf_places = ast.subst_attempt_places(sf_kid);
+    assert_eq!(sf_places.len(), 1);
+    let sf_in = ast.subst_deduction_input_at_key(sf_places[0], sf_kid).unwrap();
+    assert!(sf_in.complete, "compat={compat}: failed explicit-object SFINAE must be complete");
+    assert_eq!(sf_in.spec, None);
+    assert_eq!(sf_in.key, Some(sf_kid));
+    let sf_params = ast.subst_deduction_input_params(sf_in);
+    assert_eq!(sf_params.len(), 1);
+    assert_eq!(sf_params[0].kind, DeductionParamKind::Deduced);
+    let sf_self = ast.subst_deduction_param_operands(&sf_params[0])[0];
+    assert_eq!(ast.exprs.get(sf_self).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(wp5232_ident_name(ast, ast.exprs.decl(sf_self)), "s");
+}
+
+/// WP-5232: explicit object parameter member calls (`[temp.deduct.call]`,
+/// `[dcl.fct]`) attribute `Self` to the member access base expression (`s.f()`,
+/// pointer operand `p` for `p->f()`, `(s)` for `(s).f()`, `s.g(2)`, and a
+/// SFINAE-failed explicit-object call) at compat 19 & 22.
+#[test]
+fn wp5232_deduction_input_provenance_explicit_object_member_calls() {
+    let src = "\
+struct Base {
+    void sf(int) const {}
+};
+struct S : Base {
+    template<class Self> void f(this Self &&) {}
+    template<class Self, class U> void g(this Self &&, U) {}
+    template<class Self> auto sf(this Self &&, int) -> typename Self::nope;
+    using Base::sf;
+};
+void run(S &s, S *p) {
+    s.f();
+    p->f();
+    (s).f();
+    s.g(2);
+    s.sf(1);
+}
+";
+
+    for compat in [19u32, 22u32] {
+        let mut opts = wp5232_opts(compat, true);
+        opts.std = kiln_lex::Std::Cxx23;
+        with_ast_options(src, &opts, 0, |ast, _sm| {
+            assert_wp5232_explicit_object_calls(ast, compat);
+        });
+    }
+}

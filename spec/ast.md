@@ -18075,10 +18075,15 @@ special-member, type-trait, and partial-specialization match attempts:
     in declaration order) with `kind: DeductionParamKind`:
     - `Deduced` (tag `0`): deduced cleanly from one or more call-operand
       expressions (`[temp.deduct.call]`, including operator operands and
-      explicit-object arguments); its operand `ExprId` slice is always
-      non-empty, deduplicated, and in argument order. A parameter deduced from
-      multiple operands (e.g. `template<class T> void f(T, T); f(a, b);`) lists
-      every contributing operand expression.
+      explicit-object arguments under `[dcl.fct]`); its operand `ExprId` slice
+      is always non-empty, deduplicated, and in argument order. A parameter
+      deduced from multiple operands (e.g. `template<class T> void f(T, T);
+      f(a, b);`) lists every contributing operand expression. For an
+      explicit-object member call, the object operand is the member access base
+      expression: the object expression for `s.f()` and `(s).f()`, the pointer
+      operand expression for `p->f()` (or the `operator->` result expression),
+      and the implicit `CXXThisExpr` for an implicit member call inside a
+      member function.
     - `Explicit` (tag `1`): fixed by an explicit template argument (no operand).
     - `Default` (tag `2`): obtained from a default template argument.
     - `Pack` (tag `3`): a template parameter pack (explicit, deduced across
@@ -18114,7 +18119,10 @@ special-member, type-trait, and partial-specialization match attempts:
     334`: `subst_deduction_inputs`, `subst_deduction_input_params`,
     `subst_deduction_input_operands`) and native module declaration images
     (`IMAGE_VERSION = 214`: `deduction_inputs` in `refs`, failing closed when
-    an operand expression lives in an uncarried body).
+    an operand expression lives in an uncarried body). `-fkiln-dump-deduction-inputs`
+    prints one deterministic line per live `DeductionInput` record (with place,
+    template, optional key/spec, completeness bit, and per-parameter operand
+    `ExprId`s) without altering `-fkiln-dump-written-refs` output.
 
 #### 18.14.13 Spellings (WP-5118)
 

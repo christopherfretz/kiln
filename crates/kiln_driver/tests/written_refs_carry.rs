@@ -19694,11 +19694,12 @@ fn wp5211_body_nested_lambda_noexcept_carry_through_pch_and_bmi() {
 }
 
 /// WP-5232 (spec/ast.md §18.14.12): deduction-input provenance round-trips
-/// deterministically through PCH snapshots (`FORMAT_VERSION` 333) and C++20
+/// deterministically through PCH snapshots (`FORMAT_VERSION` 334) and C++20
 /// module declaration images (`IMAGE_VERSION` 214) at compat 19 & 22 under
 /// `KILN_VERIFY_WRITTEN_REFS=1`:
-/// - PCH preserves every operand `ExprId`, `complete` flag, and negative case
-///   identically to a direct parse.
+/// - PCH preserves every operand `ExprId`, `TokenLess` place, `complete` flag,
+///   and negative case byte-identically across direct parse and two snapshot
+///   restores.
 /// - BMI preserves full operand `ExprId`s and `complete == true` for carried
 ///   inline bodies, and fails closed (`complete == false`, `Other`, no
 ///   dangling `ExprId`s) for uncarried non-inline bodies.
@@ -19745,6 +19746,20 @@ fn assert_wp5232_pch_provenance(ast: &kiln_ast::Ast) {
     assert_eq!(p_ops.len(), 2);
     assert_eq!(ident_name(ast.exprs.decl(p_ops[0])), "a");
     assert_eq!(ident_name(ast.exprs.decl(p_ops[1])), "b");
+
+    // Check TokenLess converting-constructor deduction (`take_conv(a)`).
+    let tl_in = ast
+        .subst_deduction_inputs()
+        .map(|(_, d)| d)
+        .find(|d| matches!(d.place, SelectionPlace::TokenLess(_)))
+        .expect("TokenLess converting-ctor deduction input");
+    assert!(tl_in.complete);
+    let tl_params = ast.subst_deduction_input_params(tl_in);
+    assert_eq!(tl_params.len(), 1);
+    assert_eq!(tl_params[0].kind, DeductionParamKind::Deduced);
+    let conv_operand = ast.subst_deduction_param_operands(&tl_params[0])[0];
+    assert_eq!(ast.exprs.get(conv_operand).kind(), ExprKind::DeclRefExpr);
+    assert_eq!(ident_name(ast.exprs.decl(conv_operand)), "a");
 
     // Check negatives: `with_default` and `pack_fn`.
     let (dw, _) = ast
@@ -19826,7 +19841,7 @@ fn assert_wp5232_bmi_provenance(ast: &kiln_ast::Ast, compat: &str) {
     assert_eq!(ident_name(ast.exprs.decl(p_ops[1])), "b");
 }
 
-fn run_wp5232_cli(dir: &Path, compat: &str, args: &[&str]) -> String {
+fn run_wp5232_cli(dir: &Path, compat: &str, args: &[&str]) -> (String, String) {
     let o = Command::new(kilnpp())
         .args(args)
         .current_dir(dir)
@@ -19834,10 +19849,56 @@ fn run_wp5232_cli(dir: &Path, compat: &str, args: &[&str]) -> String {
         .stdin(Stdio::null())
         .output()
         .unwrap();
+    let stdout = String::from_utf8_lossy(&o.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&o.stderr).into_owned();
     assert_eq!(o.status.code().unwrap_or(-1), 0, "{compat} {args:?}:\n{stderr}");
     assert!(!stderr.contains("internal check failed"), "{compat} {args:?}:\n{stderr}");
-    stderr
+    (stdout, stderr)
+}
+
+fn assert_wp5232_pch_dump(compat: &str, dump: &str) {
+    assert!(!dump.is_empty(), "{compat}: deduction-inputs dump must be non-empty");
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("place=written:operator@")
+                && l.contains("template=operator<<@")
+                && l.contains("complete=1")
+                && l.contains("DeclRefExpr(s)@")
+                && l.contains("StringLiteral(\"legacy::run() failed\")@")
+        }),
+        "{compat}: missing operator<< provenance line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("template=pair_fn@")
+                && l.contains("complete=1")
+                && l.contains("DeclRefExpr(a)@")
+                && l.contains("DeclRefExpr(b)@")
+        }),
+        "{compat}: missing pair_fn two-operand line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("place=tokenless:converting-ctor@")
+                && l.contains("complete=1")
+                && l.contains("DeclRefExpr(a)@")
+        }),
+        "{compat}: missing TokenLess converting-ctor line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("template=with_default@")
+                && l.contains("complete=0")
+                && l.contains("default]")
+        }),
+        "{compat}: missing with_default negative line:\n{dump}"
+    );
+    assert!(
+        dump.lines().any(|l| {
+            l.contains("template=pack_fn@") && l.contains("complete=0") && l.contains("pack(")
+        }),
+        "{compat}: missing pack_fn negative line:\n{dump}"
+    );
 }
 
 #[test]
@@ -19848,12 +19909,15 @@ struct Base { Base &operator<<(const char *); };
 struct Stream : Base {};
 template<class T, class U> auto operator<<(T &&, const U &) -> typename T::must_exist;
 template<class T> void pair_fn(T, T) {}
+struct ConvTarget { template<class T> ConvTarget(T) {} };
+void take_conv(ConvTarget);
 template<class T, class U = int> void with_default(T) {}
 template<class... Args> void pack_fn(Args...) {}
 #define ASSERT_NO_ERROR(x) do { if (x) { Stream s; s << #x \" failed\"; } } while(false)
 inline void check_hdr(int a, int b) {
     ASSERT_NO_ERROR(legacy::run());
     pair_fn(a, b);
+    take_conv(a);
     with_default(a);
     pack_fn(a, b);
 }
@@ -19864,7 +19928,7 @@ inline void check_hdr(int a, int b) {
         let dir = scratch(&format!("wp5232-pch{}", &compat[15..]));
         std::fs::write(dir.join("hdr.h"), hdr).unwrap();
         std::fs::write(dir.join("direct.cpp"), format!("#include \"hdr.h\"\n{pch_use}")).unwrap();
-        std::fs::write(dir.join("pch_use.cpp"), pch_use).unwrap();
+        std::fs::write(dir.join("pch_use.cpp"), format!("// prefix\n{pch_use}")).unwrap();
 
         let direct_args = [
             "-std=c++20".to_owned(),
@@ -19874,10 +19938,20 @@ inline void check_hdr(int a, int b) {
             "-fkiln-written-ref-keys".to_owned(),
             dir.join("direct.cpp").to_string_lossy().into_owned(),
         ];
-        run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
+        let direct_rep = run_front_end("kiln++", &direct_args, FrontEndOptions::default(), |fe| {
             assert_wp5232_pch_provenance(fe.ast);
+            true
         })
         .unwrap();
+        assert_eq!(direct_rep.errors, 0, "{compat}: direct run_front_end had errors");
+        assert_eq!(direct_rep.value, Some(true), "{compat}: direct closure did not execute");
+
+        let (direct_dump, _) = run_wp5232_cli(
+            &dir,
+            compat,
+            &["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-deduction-inputs", "direct.cpp"],
+        );
+        assert_wp5232_pch_dump(compat, &direct_dump);
 
         let _ = run_wp5232_cli(
             &dir,
@@ -19894,20 +19968,28 @@ inline void check_hdr(int a, int b) {
                 "hdr.pch",
             ],
         );
-        let pch_args = [
-            "-std=c++20".to_owned(),
-            compat.to_owned(),
-            "-fsyntax-only".to_owned(),
-            "-fkiln-written-refs".to_owned(),
-            "-fkiln-written-ref-keys".to_owned(),
-            "-include-pch".to_owned(),
-            dir.join("hdr.pch").to_string_lossy().into_owned(),
-            dir.join("pch_use.cpp").to_string_lossy().into_owned(),
+        let pch_cli = [
+            "-std=c++20",
+            compat,
+            "-fsyntax-only",
+            "-v",
+            "-fkiln-dump-deduction-inputs",
+            "-include-pch",
+            "hdr.pch",
+            "pch_use.cpp",
         ];
-        run_front_end("kiln++", &pch_args, FrontEndOptions::default(), |fe| {
-            assert_wp5232_pch_provenance(fe.ast);
-        })
-        .unwrap();
+        let (pch_dump_1, pch_err_1) = run_wp5232_cli(&dir, compat, &pch_cli);
+        assert!(
+            pch_err_1.contains("snapshot matches; restoring it"),
+            "{compat}: PCH run 1 did not restore snapshot:\n{pch_err_1}"
+        );
+        let (pch_dump_2, pch_err_2) = run_wp5232_cli(&dir, compat, &pch_cli);
+        assert!(
+            pch_err_2.contains("snapshot matches; restoring it"),
+            "{compat}: PCH run 2 did not restore snapshot:\n{pch_err_2}"
+        );
+        assert_eq!(pch_dump_1, direct_dump, "{compat}: PCH run 1 differed from direct compile");
+        assert_eq!(pch_dump_2, direct_dump, "{compat}: PCH run 2 differed from direct compile");
     }
 }
 
@@ -19940,7 +20022,7 @@ export void noninline_check() {
         std::fs::write(dir.join("m_wp5232.cppm"), mod_src).unwrap();
         std::fs::write(dir.join("mod_use.cpp"), mod_use).unwrap();
 
-        let pre_err = run_wp5232_cli(
+        let (_, pre_err) = run_wp5232_cli(
             &dir,
             compat,
             &[
@@ -19960,15 +20042,14 @@ export void noninline_check() {
             pre_err.contains("with a declaration image of"),
             "{compat} expected declaration image:\n{pre_err}"
         );
-        let imp_err = run_wp5232_cli(
+        let (bmi_dump, imp_err) = run_wp5232_cli(
             &dir,
             compat,
             &[
                 "-std=c++20",
                 compat,
                 "-fsyntax-only",
-                "-fkiln-written-refs",
-                "-fkiln-written-ref-keys",
+                "-fkiln-dump-deduction-inputs",
                 "-fkiln-bmi-image",
                 "-v",
                 "-fmodule-file=m_wp5232=m_wp5232.pcm",
@@ -19978,6 +20059,11 @@ export void noninline_check() {
         assert!(
             imp_err.contains("imported 'm_wp5232' from its declaration image"),
             "{compat} expected declaration image import:\n{imp_err}"
+        );
+        assert!(
+            bmi_dump.contains("StringLiteral(\"legacy::run() failed\")@")
+                && bmi_dump.contains("complete=0 params=[other, other]"),
+            "{compat} expected carried and fail-closed lines in BMI dump:\n{bmi_dump}"
         );
         let bmi_args = [
             "-std=c++20".to_owned(),
@@ -19989,9 +20075,12 @@ export void noninline_check() {
             format!("-fmodule-file=m_wp5232={}", dir.join("m_wp5232.pcm").display()),
             dir.join("mod_use.cpp").to_string_lossy().into_owned(),
         ];
-        run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
+        let bmi_rep = run_front_end("kiln++", &bmi_args, FrontEndOptions::default(), |fe| {
             assert_wp5232_bmi_provenance(fe.ast, compat);
+            true
         })
         .unwrap();
+        assert_eq!(bmi_rep.errors, 0, "{compat}: BMI run_front_end had errors");
+        assert_eq!(bmi_rep.value, Some(true), "{compat}: BMI closure did not execute");
     }
 }

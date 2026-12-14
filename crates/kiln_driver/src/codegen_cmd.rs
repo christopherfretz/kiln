@@ -625,6 +625,9 @@ impl CodegenJob<'_> {
                 );
             }
         }
+        if a.dump_deduction_inputs {
+            out.dumps.push_str(&tu.ast.written_refs.dump_deduction_inputs(&tu.ast, sm, main_id));
+        }
         if a.dump_decl_extents {
             out.dumps.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));
         }
