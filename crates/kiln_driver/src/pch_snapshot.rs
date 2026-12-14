@@ -486,7 +486,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// `PpRecord` in both `Full` and `Structure` scopes (validated on restore).
 /// Version 334 (WP-5271) adds `#[snap(skip)]` `PpRecord::skipped_lookup`
 /// (schema hash only; not serialized, wire format unchanged).
-pub(crate) const FORMAT_VERSION: u32 = 334;
+/// Version 335 (WP-5268) describes the transient using-declaration ID
+/// on `Diag`. The ID is skipped by the snapshot encoder.
+pub(crate) const FORMAT_VERSION: u32 = 335;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

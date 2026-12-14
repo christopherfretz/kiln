@@ -19710,9 +19710,13 @@ performs lookup or instantiates a declaration.
 - `Definition` reports each definition-time candidate's evidence and
   the kinds of lookup still open at instantiation. This includes
   ordinary definition-time candidates for dependent operators
-  (§18.13.6). A candidate with unavailable evidence has an explicit
-  error of its own. An open lookup can report no definition-time
-  candidates. An empty closed set does not give a binding.
+  (§18.13.6). If a namespace lookup stored multiple routes to one
+  candidate, the query reports that candidate once for each raw origin,
+  including distinct using-shadows. The query uses the routes captured at
+  the definition, so a using-declaration added later cannot supply an
+  origin. A candidate with unavailable evidence has an explicit error
+  of its own. An open lookup can report no definition-time candidates.
+  An empty closed set does not give a binding.
 - `Unknown` means there is no usable binding, the origin is missing
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
   known binding means that particular route used no using-declaration.
@@ -19745,10 +19749,18 @@ give `Unknown(MissingOrigin)` for that using-declaration (WP-5227).
 When ADL also finds the selected entity, `Selected` and `Several` give
 the ADL routes separately, in the same chain order. For example, a
 recorded ordinary shadow and an independent direct ADL binding yield a
-nonempty ordinary chain and an empty chain on the ADL binding. Incomplete
-ADL route evidence is `Unknown` in that field. A known selected chain describes the recorded
-binding, so it does not assert that the source would fail lookup
-without that using-declaration.
+nonempty ordinary chain and an empty chain on the ADL binding. A
+definition-time call can be open to ADL while a particular specialization
+has no ADL route to the winner, such as a call with only integer arguments.
+Incomplete ADL route evidence is `Unknown` in that field. A known selected
+chain describes the recorded binding, so it does not assert that the source
+would fail lookup without that using-declaration.
+
+The tests in `using_declaration_routes/dependent.rs` cover ordinary and
+qualified dependent calls, overloads introduced by several declarations,
+and operators that also have a direct ADL route. A candidate note from
+call overload resolution includes the introducing declaration's ID when
+lookup found a shadow (spec/diag.md §10.1).
 
 The queries use the lookup and shadow IDs carried in native PCH and
 declaration images. Native snapshots require the qualified route origins
