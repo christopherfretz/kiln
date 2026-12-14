@@ -40967,13 +40967,15 @@ static_assert(k64::value == {yes});
 /// names a missed alias (`XB16I`..`XB16K`), through its call operator's
 /// pattern bit (WP-5089); and the readers of a concept whose definition's
 /// constraint reads a missed part in a lambda's body (`XB12`, `XB16H`),
-/// through the concept's bit (WP-5125). A variable whose initializer read
-/// a missed class charges through its own bit (WP-5058) where it is read
-/// before its definition (`XA11`, `XA11S`) or by a template-head default
-/// argument (`XB4`). An explicit or partial specialization declared by a
-/// missed argument sets its primary template's head bit (WP-5106), read by
-/// `XA12`, `XA12V` and `XA13`, and so does a class template's default
-/// template argument, read by `XB4B` and `XB10`.
+/// through the concept's bit (WP-5125). An initializer publishes its miss
+/// under the variable's first declaration (WP-5058). This charges readers
+/// that bound that declaration before the definition (`XA11`, `XA11S`) or
+/// that read it from a template-head default (`XB4`). A missed explicit
+/// specialization head sets the primary
+/// template's bit, read by `XA12` and `XA12V`. A missed class partial
+/// specialization head sets its own bit, read when `XA13` chooses a pattern
+/// (WP-5106). A missed class template default argument sets its template's
+/// bit, read by `XB4B` and `XB10`.
 const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XB4B<int>",
     "alias:XB10<int>",
@@ -41043,20 +41045,31 @@ const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XS11<int>",
     "alias:XS12<int>",
 ];
-/// Its keys complete under both values: the clean twin, a trait the
-/// initialization read scope of the variable that holds it accounts
-/// (`XO3`, WP-5058: proved, not default-denied), and the readers of the
-/// open paths (the rule's "not held" clauses and the paths outside it,
-/// WP-5111), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 4] =
-    ["alias:Ret<UC1>", "alias:XO3<int>", "alias:XB9<int>", "alias:XB13<int>"];
+/// The clean twins, type-identity and earlier-instantiation controls,
+/// accounted trait `XO3` (WP-5058), and open readers `XB9` and `XB13`
+/// stay complete in both worlds.
+const WP5062_COVERAGE_COMPLETE: [&str; 15] = [
+    "alias:Ret<UC1>",
+    "alias:XO3<int>",
+    "alias:XB9<int>",
+    "alias:XB13<int>",
+    "alias:XA10<CE9>",
+    "alias:XA10Identity<D6>",
+    "alias:XA10Identity<E9>",
+    "alias:XA11Clean<int>",
+    "alias:XA11SClean<int>",
+    "alias:XA12Clean<Meta>",
+    "alias:XA12Early<Unrelated>",
+    "alias:XA12VClean<Meta>",
+    "alias:XA12VEarly<Unrelated>",
+    "alias:XA13Clean<int>",
+    "alias:XA13Early<int>",
+];
 
-/// WP-5062: the read-coverage rows flip with `W`'s `noexcept` at compat 19
-/// and 22: the charged rows stay charged and the open rows stay complete.
-/// An explicit or partial specialization declared by a missed argument sets
-/// its primary template's head bit (WP-5106), so its readers (`XA12<Meta>`,
-/// `XA12V<Meta>`, `XA13<int>`) charge whichever specialization the argument
-/// selects.
+/// WP-5062 and WP-5111: the read-coverage rows flip with `W`'s `noexcept`
+/// at compat 19 and 22. The charged rows stay charged, including when the
+/// missed specialization head matches a different argument, and the clean
+/// controls stay complete.
 #[test]
 fn wp5062_namespace_read_coverage_value_flip_twins() {
     use std::fmt::Write as _;

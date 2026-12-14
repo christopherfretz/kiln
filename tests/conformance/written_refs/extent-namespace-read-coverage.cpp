@@ -72,15 +72,15 @@ using GTC = Box<TrBC<long>::type>;
 struct UC1 { GTC::type f() const; };
 using cA1 = Ret<UC1>;
 
-// Open paths outside the rule's two clauses (follow-ups): an enumeration
-// passed as a template argument (`E9`'s enum-base reads the unproved
-// `noexcept`, so its extent, WP-5078, charges `XA10<E9>`). An explicit
-// specialization declared by a missed argument sets its primary template's
-// head bit, and a partial specialization's own bit is read by every
-// instantiation of its primary (WP-5106), so `XA12`, `XA12V` and `XA13`
-// charge whichever specialization the argument selects. A variable named before
-// its definition charges through the bit its initialization's read scope
-// sets (WP-5058).
+// These formerly open paths now charge in both noexcept worlds (WP-5111).
+// The layout read in `XA10<E9>` sees the miss from E9's enum-base (WP-5078).
+// The readers in `XA11` and `XA11S` bind the first declaration and see the
+// miss that the initializer later publishes there (WP-5058). The missed
+// explicit specialization heads charge through the primary template's bit.
+// Choosing a class pattern reads the partial specialization's bit, even
+// when it does not match (rule H, WP-5106). The clean and order controls
+// below keep their certificates. The `gA` names identify the original
+// gap rows.
 enum E9 : Pick<noexcept(W<long>()), char, int>::type {};
 template <class U> using XA10 = IC<unsigned long, sizeof(U)>;
 using gA10 = XA10<E9>;
@@ -331,3 +331,47 @@ using kB16j = XB16J<int>;
 template <class L = decltype([]() -> bool { return __is_same(GT::type, Meta); })> struct D16K { using type = L; };
 template <class T> using XB16K = IC<bool, D16K<>::type{}() && sizeof(T)>;
 using kB16k = XB16K<int>;
+
+// Clean type facts and redeclared values stay complete. Merely substituting a
+// missed enum or class as an identity does not read its layout.
+enum CE9 : Pick<__is_same(long, int), char, int>::type {};
+using cA10 = XA10<CE9>;
+template <class U> using XA10Identity = IC<bool, __is_same(U, U)>;
+using cA10Identity = XA10Identity<E9>;
+using cA10ClassIdentity = XA10Identity<D6>;
+extern const bool ceb;
+template <class T> using XA11Clean = IC<bool, ceb && sizeof(T)>;
+constexpr bool ceb = __is_same(long, int);
+using cA11 = XA11Clean<int>;
+struct CSE { static const bool eb; };
+template <class T> using XA11SClean = IC<bool, CSE::eb && sizeof(T)>;
+const bool CSE::eb = __is_same(long, int);
+using cA11s = XA11SClean<int>;
+template <class T> struct CX30 { using type = Other; };
+template <> struct CX30<TrBC<long>::type> { using type = Meta; };
+template <class U> using XA12Clean = typename CX30<U>::type;
+using cA12 = XA12Clean<Meta>;
+template <class T> constexpr int cv12 = 2;
+template <> constexpr int cv12<TrBC<long>::type> = 1;
+template <class U> using XA12VClean = IC<int, cv12<U>>;
+using cA12v = XA12VClean<Meta>;
+template <class T, class = Meta> struct CP13 { using type = Other; };
+template <class T> struct CP13<T, TrBC<long>::type> { using type = Meta; };
+template <class U> using XA13Clean = typename CP13<U>::type;
+using cA13 = XA13Clean<int>;
+
+// These instantiations precede missed specialization declarations. Their
+// distinct argument keeps both orderings well-formed.
+struct Unrelated {};
+template <class T> struct EarlyClass { using type = Other; };
+template <class U> using XA12Early = typename EarlyClass<U>::type;
+using cA12Early = XA12Early<Unrelated>;
+template <> struct EarlyClass<TrB<long>::type> { using type = Meta; };
+template <class T> constexpr int early_value = 2;
+template <class U> using XA12VEarly = IC<int, early_value<U>>;
+using cA12vEarly = XA12VEarly<Unrelated>;
+template <> constexpr int early_value<TrB<long>::type> = 1;
+template <class T, class U> struct EarlyPartial { using type = Other; };
+template <class U> using XA13Early = typename EarlyPartial<U, Unrelated>::type;
+using cA13Early = XA13Early<int>;
+template <class T> struct EarlyPartial<T, TrB<long>::type> { using type = Meta; };
