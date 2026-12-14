@@ -7,9 +7,9 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::written_refs::RefRole;
 use kiln_driver::{
-    AddedUsingDirective, BoundarySide, OpeningWrapSegment, RenameRuleRefusal, RequalSession,
-    SplitSegmentRefusal, SplitSide, projected_respell_target, rename_rule_plan, respell_admissible,
-    respell_admissible_projected, respell_admissible_written,
+    AddedUsingDirective, BoundarySide, LandingReason, OpeningWrapSegment, RenameRuleRefusal,
+    RequalSession, SplitSegmentRefusal, SplitSide, projected_respell_target, rename_rule_plan,
+    respell_admissible, respell_admissible_projected, respell_admissible_written,
 };
 use kiln_pp::PpRecordScope;
 use kiln_source::Loc;
@@ -650,10 +650,170 @@ fn a_root_opening_through_an_omitted_inline_parent_is_refused() {
 }
 
 #[test]
-fn a_root_header_from_a_macro_is_refused() {
+fn a_nested_root_header_from_a_macro_is_certified() {
     let src = "#define OPEN namespace legacy {\n\
-         namespace outer { OPEN int f16(); } int u() { return legacy::f16(); } }\n";
-    refused(src, |fe| renamed(fe, &["outer", "legacy"], "acme"), R::InsideMacroInvocation);
+         namespace outer { OPEN int f16() { return 16; } }\n\
+         int u() { return legacy::f16(); } }\n\
+         int main() { return outer::u() - 16; }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        let mut edited = src.to_owned();
+        sources.check(compat, |fe| {
+            let session = renamed(fe, &["outer", "legacy"], "acme").unwrap();
+            let [header] = session.renamed_headers() else { panic!("one renamed opening") };
+            let site = at(fe, src, "legacy", 0);
+            assert_eq!(header.site, site);
+            assert_eq!(session.header_site(site), Ok(1));
+            let row = row_at(fe, src, "legacy::f16()", Expr);
+            assert_eq!(ask(fe, &session, row, 1, "acme"), "ok acme");
+            let (_, offset) = fe.sm.offset_of(header.site).unwrap();
+            edited.replace_range(offset as usize..offset as usize + "legacy".len(), "acme");
+            edited = edited.replace("legacy::f16()", "acme::f16()");
+        });
+        clang(&sources, compat, &edited, None);
+    }
+}
+
+#[test]
+fn enclosing_openings_can_share_the_root_invocation() {
+    let cases = [
+        (
+            "#define OPEN namespace outer { namespace legacy {\n\
+          OPEN int a = 1; } }\nOPEN int b = 2; } }\n",
+            "outer::acme::a + outer::acme::b",
+            2,
+        ),
+        (
+            "#define INNER(n) namespace outer::n {\n#define OPEN(n) INNER(n)\n\
+          OPEN(legacy) int a = 3; }\n",
+            "outer::acme::a",
+            1,
+        ),
+    ];
+    for compat in ["19", "22"] {
+        for (src, value, copies) in cases {
+            let sources = Sources::new("", src);
+            sources.check(compat, |fe| {
+                let session = renamed(fe, &["outer", "legacy"], "acme").unwrap();
+                let site = at(fe, src, "legacy", 0);
+                assert_eq!(session.renamed_headers().len(), copies);
+                assert!(session.renamed_headers().iter().all(|header| header.site == site));
+                assert_eq!(session.header_site(site), Ok(copies));
+            });
+            let edited = src.replacen("legacy", "acme", 1);
+            clang(&sources, compat, &format!("{edited}int main() {{ return {value} - 3; }}"), None);
+        }
+    }
+}
+
+#[test]
+fn a_nested_macro_root_refuses_an_independent_enclosing_expansion() {
+    // The immediate parent and root share NESTED, but the outer opening
+    // comes from a different invocation.
+    let src = "#define OUTER namespace outer {\n\
+         #define NESTED namespace middle::legacy {\n\
+         OUTER NESTED int a; } }\n";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let refusal = renamed(fe, &["outer", "middle", "legacy"], "acme").unwrap_err();
+            assert_eq!(refusal.reason, R::InsideMacroInvocation);
+            assert_eq!(refusal.boundary, Some(at(fe, src, "NESTED int", 0)));
+            assert_eq!(refusal.decl, Some(namespace(fe, &["outer"])));
+        });
+    }
+}
+
+fn check_independent_enclosing_token(src: &str, enclosure: &[&str]) {
+    let mut root = enclosure.to_vec();
+    root.push("legacy");
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let refusal = renamed(fe, &root, "acme").unwrap_err();
+            assert_eq!(refusal.reason, R::InsideMacroInvocation, "compat {compat}");
+            assert_eq!(refusal.boundary, Some(at(fe, src, "OPEN int", 0)), "compat {compat}");
+            assert_eq!(refusal.decl, Some(namespace(fe, enclosure)), "compat {compat}");
+        });
+    }
+}
+
+#[test]
+fn a_nested_macro_root_refuses_an_independent_enclosing_inline_keyword() {
+    check_independent_enclosing_token(
+        "#define INL inline\n#define OPEN namespace legacy {\n\
+         namespace outer { INL namespace v { OPEN int a; } } }\n",
+        &["outer", "v"],
+    );
+}
+
+#[test]
+fn a_nested_macro_root_refuses_an_independent_enclosing_namespace_keyword() {
+    check_independent_enclosing_token(
+        "#define NS namespace\n#define OPEN namespace legacy {\n\
+         NS outer { OPEN int a; } }\n",
+        &["outer"],
+    );
+}
+
+#[test]
+fn a_nested_macro_root_refuses_an_independent_enclosing_opening_brace() {
+    check_independent_enclosing_token(
+        "#define LB {\n#define OPEN namespace legacy {\n\
+         namespace outer LB OPEN int a; } }\n",
+        &["outer"],
+    );
+}
+
+#[test]
+fn a_nested_macro_root_accepts_an_inline_enclosure_from_its_invocation() {
+    let src = "#define OPEN inline namespace v { namespace legacy {\n\
+         namespace outer { OPEN int a = 3; } } }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let session = renamed(fe, &["outer", "v", "legacy"], "acme").unwrap();
+            let [header] = session.renamed_headers() else { panic!("one renamed opening") };
+            let site = at(fe, src, "legacy", 0);
+            assert_eq!(header.site, site);
+            assert_eq!(session.header_site(site), Ok(1));
+        });
+        let edited = src.replacen("legacy", "acme", 1);
+        clang(
+            &sources,
+            compat,
+            &format!("{edited}int main() {{ return outer::acme::a - 3; }}"),
+            None,
+        );
+    }
+}
+
+#[test]
+fn a_nested_macro_root_refuses_a_delivery_to_another_namespace() {
+    let src = "#define OPEN namespace legacy {\n\
+         namespace outer { OPEN int a; } }\n\
+         namespace other { OPEN int b; } }\n";
+    for compat in ["19", "22"] {
+        Sources::new("", src).check(compat, |fe| {
+            let refusal = renamed(fe, &["outer", "legacy"], "acme").unwrap_err();
+            assert_eq!(refusal.reason, R::Landing(LandingReason::LandingDiffers));
+            assert_eq!(refusal.boundary, Some(at(fe, src, "OPEN int b", 0)));
+            assert_eq!(refusal.decl, Some(namespace(fe, &["other", "legacy"])));
+        });
+    }
+}
+
+#[test]
+fn a_nested_macro_root_requires_the_new_name_to_survive_rescan() {
+    let src = "#define OPEN namespace outer::legacy {\n\
+         #define acme 1\nOPEN int a; }\n";
+    for compat in ["19", "22"] {
+        let sources = Sources::new("", src);
+        sources.check(compat, |fe| {
+            let refusal = renamed(fe, &["outer", "legacy"], "acme").unwrap_err();
+            assert_eq!(refusal.reason, R::QualifierIsMacro(fe.interner.intern("acme")));
+            assert_eq!(refusal.boundary, Some(at(fe, src, "OPEN int", 0)));
+        });
+        clang(&sources, compat, &src.replacen("legacy", "acme", 1), Some("expected '{'"));
+    }
 }
 
 const NAMES_OF_THE_ROOT: &str = "namespace outer { namespace legacy { int f16() { return 16; } }\n\

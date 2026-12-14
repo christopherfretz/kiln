@@ -3522,7 +3522,13 @@ the definition, and the complete set found by the proposed spelling
 must match the original set (`[namespace.memdef]/2-3`). A redeclaration
 of a carried candidate left in an unselected opening, a missing earlier
 overload or a destination root already present in the unit gives
-`QualifierUnstable`. The query refuses inline lookup contributions
+`QualifierUnstable`. Destination-root freshness checks translation-unit
+scope including its inline namespace set, hidden friend declarations
+(`[namespace.memdef]/3`, including dependent friend class templates
+`[temp.friend]/1`), and block-scope `extern` variable and function
+declarations whose target scope is the translation unit or one of its
+inline namespaces (`[basic.link]/6`, `[dcl.meaning.general]/3.5`,
+`[namespace.def.general]/2`). The query refuses inline lookup contributions
 and using-declarations whose contributed set it cannot prove. The
 original lookup can reach the definition's namespace through a
 using-directive. When the outermost namespace being renamed also has
@@ -3679,7 +3685,13 @@ cannot prove gives `TrailingReturnLookup`.
 
 The ordinary namespace query needs editable file text for the selected
 opening names and the written declarator-id. The member query also checks
-the boundaries and return-type text of its additional edits. Directives
+the boundaries and return-type text of its additional edits. For a selected
+macro-delivered root opening, `respell_member_declarator_in_place` applies the
+Rule H header certificate (`[cpp.replace]`, `[cpp.subst]`, `[cpp.rescan]`,
+`[namespace.def]`), certifies macro-argument qualifier respellings through
+placement certificates and verifies macro-body references as written, returning
+the header sites (`renamed_headers`) and argument edits
+(`macro_argument_edits`) alongside the declarator edit. Directives
 and macro expansions in an opening's body, including an unrelated
 reopening, do not invoke the cut-and-paste rules. The queries use the
 unit's declaration identities and types to certify the definition's
@@ -3854,7 +3866,12 @@ declaration written before the name in the same expansion that is named
 like a written or added component or the name itself, a
 using-directive or `using enum` there, or a namespace opened there and
 still open at the name (lexical openings are found by file position,
-at the invocation) gives `Landing(EarlierInExpansion)`. Declarations after the name are invisible
+at the invocation) gives `Landing(EarlierInExpansion)`. In a split session
+with a certified header plan, an enclosing non-inline named namespace opening
+of a renamed root delivered in the same expansion is exempt when it is the
+renamed root itself or when its name does not collide with the row's name or
+any unrooted qualifier leader (`[namespace.def]`, `[basic.lookup.unqual]`).
+Declarations after the name are invisible
 to the name, as lookup has them. Every landing must return the same path
 (`Landing(LandingDiffers)`). The row is admitted only if every landing is
 certified; the first refused landing, in landing order, is the answer.
@@ -4691,7 +4708,37 @@ certified under strict soundness rules (WP-5178):
 Whole-opening renames (`start: None, end: None`
 with no cuts) keep their original header and still accept attributed openings,
 nested inline openings, and openings nested inside braced `extern "C++" { }`
-blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused). A `SplitSegmentRefusal` identifies the opening whose edit failed and the
+blocks (`[dcl.link]/4`, WP-4708; `extern "C"` and `export` remain refused).
+
+A root opening whose first segment is `Moved` needs a header rename
+(WP-5176). For a macro-delivered name, the edit replaces the one written
+identifier in its replacement list or argument. The file instance must be
+live, unique, and outside precompiled text. The token's exact bytes must spell
+the old root. Replacement lists are subject to the placement certificate's
+parameter and redefinition checks ([cpp.subst], [cpp.replace.general]/2).
+Every recorded fate must be `Delivered`, and every delivered copy must name a
+root opening whose first segment is `Moved`. A retained opening or a delivery
+outside a namespace header refuses with `Landing(LandingDiffers)`. The
+destination name must be free of macros at rescan ([cpp.rescan]). A failed
+certificate identifies the requesting opening and the file location of the
+failed fate when available. For a retained header copy it also identifies
+that opening in `decl`.
+
+When a cut would reuse a root opener macro whose header token is part of a
+rename, a plain chain uses the ordinary explicit reopen spelling. A chain
+that needs to preserve the opener macro refuses with `InsideMacroInvocation`.
+
+`RequalSession::renamed_headers` lists one `RenamedHeader` per renamed root
+opening, with the file location of the identifier to replace. Openings
+sharing one site need one edit. `RequalSession::header_site` checks a
+replacement-list or argument token in any split session, including an
+all-`Retained` plan. It gives the number of certified copies and permits
+zero for a valid replacement-list token that has no fate in the unit.
+Every unit that reads a shared site must certify it. A unit that reads the
+file and has no constructible split session has no certificate. The first
+segment may be empty and `Retained` if the original header is to stay.
+
+A `SplitSegmentRefusal` identifies the opening whose edit failed and the
 segment, boundary and declaration when available, with its `RequalReason`.
 The position is a file location. For a token delivered by a macro it is the
 start of the outermost invocation. Omitting every segment of the named root
@@ -4715,7 +4762,11 @@ earliest unnamed opening or segment start, and inline namespaces remain inline
 on every projected side (refusing any split, cut or whole-opening, when a
 projected side's earliest start is an unedited non-inline opening rather than a
 written `inline` opening or a synthesized cut reopen; `[namespace.def]/5`,
-WP-5235).
+WP-5235). For a lookup site at the expansion location of a macro-delivered
+opening or closing brace (`[namespace.def]`, `[cpp.rescan]`), opening
+containment treats that expansion location as inside the opening so its
+projected scope resolves to the opening's own projected `NsRef` rather than
+falling through to an ambiguous split parent.
 
 An opening can extend a namespace through omitted inline parents
 (`[namespace.def.general]/3`, WP-5219). The lexical opening supplies the
@@ -4886,6 +4937,15 @@ in other namespaces (or non-`extern` block-scope local variables) do not
 refuse the session and are decided per row.
 
 The name of a root opening is the one identifier token of its own component.
+Rule H also certifies a macro-delivered name of a nested root (WP-5253).
+Each delivery must name a `Moved` root opening and pass the rescan check
+above ([cpp.rescan]). For that delivery, any macro-delivered `namespace`,
+`inline`, name, or opening brace of an enclosing lexical opening must come
+from the same outermost invocation as the root name. This includes earlier
+components of a nested-namespace-definition. File-written enclosing tokens
+are permitted. An independently expanded enclosing opening refuses with
+`InsideMacroInvocation` and identifies its declaration.
+
 A close/reopen at a boundary closes and reopens the brace groups from the
 group of the root opening down to the innermost opening that contains the
 boundary. A component above the root that shares the root opening's brace
@@ -5110,10 +5170,24 @@ Ownership projection fails closed:
   non-callee, `UsingDecl`, or dependent written references whose overload
   candidate set spans multiple projected namespaces — refuse with
   `QualifierUnstable` (`NsViewError::SplitRedeclaration`).
-- `UsingShadow` and `UsingEnum` follow their underlying target entity, and
-  `Using` checks every introduced shadow's target (never returning the
-  using-declaration's own namespace when the underlying entity moved elsewhere,
-  and refusing with `QualifierUnstable` if its shadows diverge).
+- In `projected_owner`, `UsingShadow` and `UsingEnum` follow their underlying
+  target entity, and `Using` checks every introduced shadow's target (never
+  returning the using-declaration's own namespace when the underlying entity
+  moved elsewhere, and refusing with `QualifierUnstable` if its shadows
+  diverge). In `projected_ref_owner` (and therefore
+  `respell_admissible_projected`, including `RefRole::Nns` prefix rows
+  delegating to their member step), when a `RouteKind::Qualified` or
+  `RouteKind::Ordinary` route (or a `closed_qualified_call` element) finds a
+  namespace-scope `UsingShadow` whose owning `Using` or `UsingEnum` declaration
+  moves with a renamed, re-homed, or split namespace in the session (including
+  inside an inline or nested namespace of a renamed, re-homed, or split
+  namespace), ownership follows that `using`-declaration's projected semantic
+  namespace (`[namespace.udecl]`, `[basic.lookup.qual]`,
+  `[namespace.def]/inline`, WP-5242), while still failing closed if the
+  underlying target entity itself is split or unanswerable, if the
+  `using`-declaration's owning namespace does not move, or if the shadow is
+  class-scope (including inherited constructors `ConstructorUsingShadow`) or
+  block-scope.
 - Members of an inline namespace return their direct enclosing inline namespace
   (`Real` or `New`), matching the target expected by `respell_admissible` and
   direct template ownership rules.

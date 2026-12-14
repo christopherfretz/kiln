@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::decl::{DeclFlags, DeclKind, NamespaceData};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, NamespaceData};
 use kiln_ast::decl_order::tu_cmp;
 use kiln_ast::exact_map::is_before_in_tu;
 use kiln_ast::lookup::LookupFlags;
@@ -26,6 +26,7 @@ use kiln_source::{Loc, SourceManager, Span};
 use crate::placement::{PlacementReason, placement_admissible};
 
 use super::in_place::{outer_opening, skip_cxx_linkage};
+use super::landing::{HeaderPlan, RenamedHeader};
 use super::member::check_macro;
 pub use super::split_reopen::{SplitReopenChain, SplitReopenComponent, SplitReopenGroup};
 use super::split_reopen::{opening_body_bounds, validate_reopen_chain};
@@ -552,7 +553,7 @@ pub(super) fn build_split_session<'a, 'c>(
 ) -> Result<RequalSession<'a, 'c>, SplitSegmentRefusal> {
     use RequalReason as R;
 
-    let session = RequalSession {
+    let mut session = RequalSession {
         opening_split: true,
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
     };
@@ -566,16 +567,15 @@ pub(super) fn build_split_session<'a, 'c>(
         collect_and_propagate_segments(ast, sm, pp, opts, root, segments)?;
     validate_new_root(ast, opts, old_root_primary, new_root)?;
 
-    // Validate every root opening whose initial segment moves (`namespace old_root` -> `new_root`).
-    for &op in &order {
-        let def = ast.namespace_def(op).expect("validated opening");
-        if ast.primary_context(def.decl) == old_root_primary {
-            let seg0 = by_opening[&op][0];
-            if seg0.side == SplitSide::Moved {
-                validate_renamed_root_header(&session, def, old_root, new_root, seg0.input_idx)?;
-            }
-        }
-    }
+    let headers = certify_header_renames(
+        &session,
+        old_root_primary,
+        old_root,
+        new_root,
+        &order,
+        &by_opening,
+    )?;
+    session.header_plan = Some(Box::new(headers));
 
     // Validate every explicit cut boundary on every explicitly segmented opening,
     // retaining one certified close/reopen plan per distinct boundary.
@@ -641,6 +641,7 @@ pub(super) fn build_split_session<'a, 'c>(
     finalize_reopen_chains(ast, sm, &lookup, &mut reopen_chains);
     let session = RequalSession {
         opening_split: true,
+        header_plan: session.header_plan.take(),
         split_reopen_chains: reopen_chains,
         unplaced_members: unplaced_members.into_boxed_slice(),
         ..RequalSession::new(ast, sm, pp, &NsCounterfactual::NONE)
@@ -672,6 +673,7 @@ fn resolve_dangling_directives<'a, 'c>(
         let chains = std::mem::take(&mut session.split_reopen_chains);
         session = RequalSession {
             opening_split: true,
+            header_plan: session.header_plan.take(),
             unplaced_members: std::mem::take(&mut session.unplaced_members),
             split_reopen_chains: chains,
             ..RequalSession::new(session.ast, session.sm, session.pp, &NsCounterfactual::NONE)
@@ -1286,10 +1288,12 @@ fn validate_new_root(
         return Err(SplitSegmentRefusal::new(None, None, None, None, R::UnsupportedForm));
     }
     // The new name must be fresh in the namespace that encloses the renamed
-    // one, including its inline namespace set and block-scope `extern`
-    // variable or function declarations targeting that scope
-    // ([namespace.def.general]/2, [basic.scope.scope]): `namespace new_root {`
-    // there would otherwise reopen or collide with that declaration.
+    // one, including its inline namespace set, hidden friends
+    // ([namespace.memdef]/3, [temp.friend]/1), and block-scope `extern`
+    // variable or function declarations targeting that scope ([basic.link]/6,
+    // [dcl.meaning.general]/3.5, [namespace.def.general]/2, [basic.scope.scope]):
+    // `namespace new_root {` there would otherwise reopen or collide with that
+    // declaration.
     let enclosing = super::in_place::namespace_parent(ast, old_root_primary, false)
         .ok_or_else(|| SplitSegmentRefusal::new(None, None, None, None, R::NoEvidence))?;
     if ast.lookup_local(enclosing, DeclName::ident(new_root)).iter().next().is_some()
@@ -1300,7 +1304,11 @@ fn validate_new_root(
     Ok(())
 }
 
-fn has_block_scope_extern_collision(ast: &Ast, enclosing: DeclId, new_root: Symbol) -> bool {
+pub(super) fn has_block_scope_extern_collision(
+    ast: &Ast,
+    enclosing: DeclId,
+    new_root: Symbol,
+) -> bool {
     let mut enclosing_set = HashSet::new();
     let mut work = vec![ast.primary_context(enclosing)];
     while let Some(ns) = work.pop() {
@@ -1314,10 +1322,21 @@ fn has_block_scope_extern_collision(ast: &Ast, enclosing: DeclId, new_root: Symb
     let target_name = DeclName::ident(new_root);
     ast.decls.ids().any(|d| {
         let decl = ast.decls.get(d);
-        decl.name() == target_name
-            && !decl.has(DeclFlags::INVALID)
-            && ast.is_block_scope_extern(d)
-            && enclosing_set.contains(&block_scope_extern_target_namespace(ast, d))
+        if decl.name() != target_name || decl.has(DeclFlags::INVALID) {
+            return false;
+        }
+        if ast.is_block_scope_extern(d) {
+            return enclosing_set.contains(&block_scope_extern_target_namespace(ast, d));
+        }
+        // A friend class template declared in a dependent class is left out of
+        // its enclosing namespace's lookup table until instantiation
+        // ([temp.friend]/1), yet introducing a namespace of the same name in
+        // that scope still collides with it.
+        decl.kind() == DeclKind::ClassTemplate
+            && decl.misc().friend() == FriendKind::Undeclared
+            && decl.ctx().is_some_and(|c| {
+                enclosing_set.contains(&ast.primary_context(ast.redecl_context(c)))
+            })
     })
 }
 
@@ -1401,52 +1420,62 @@ fn validate_opening_tiling(
     Ok(())
 }
 
+fn certify_header_renames(
+    session: &RequalSession<'_, '_>,
+    old_root_primary: DeclId,
+    old_root: Symbol,
+    new_root: Symbol,
+    order: &[DeclId],
+    by_opening: &OpeningMap,
+) -> Result<HeaderPlan, SplitSegmentRefusal> {
+    let ast = session.ast;
+    let renamed: Vec<_> = order
+        .iter()
+        .filter_map(|&op| {
+            let def = ast.namespace_def(op).expect("validated opening");
+            let first = by_opening[&op][0];
+            (ast.primary_context(def.decl) == old_root_primary && first.side == SplitSide::Moved)
+                .then_some((def, first.input_idx))
+        })
+        .collect();
+    let mut headers = HeaderPlan::new(old_root, new_root, renamed.iter().map(|(def, _)| def.decl));
+    for (def, idx) in renamed {
+        let site = validate_renamed_root_header(session, def, old_root, new_root, &headers, idx)?;
+        headers.edits.push(RenamedHeader { opening: def.decl, site });
+    }
+    Ok(headers)
+}
+
 fn validate_renamed_root_header(
     session: &RequalSession<'_, '_>,
     root: kiln_ast::decl_extents::NamespaceDef,
     old_root: Symbol,
     new_root: Symbol,
+    headers: &HeaderPlan,
     seg_idx: Option<usize>,
-) -> Result<(), SplitSegmentRefusal> {
+) -> Result<Loc, SplitSegmentRefusal> {
     use RequalReason as R;
-    let Some(name) = root.name else {
-        return Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            None,
-            None,
-            R::UnsupportedForm,
-        ));
-    };
-    let raw = lex_written_name(session, name, name.hi).map_err(|reason| {
-        SplitSegmentRefusal::new(seg_idx, Some(root.decl), Some(name.lo), None, reason)
-    })?;
+    let refuse =
+        |at, decl, reason| SplitSegmentRefusal::new(seg_idx, Some(root.decl), at, decl, reason);
+    let name = root.name.ok_or_else(|| refuse(None, None, R::UnsupportedForm))?;
+    if name.lo.is_macro() || name.hi.is_macro() {
+        return headers.certify_name(session, name).map_err(|failure| {
+            let boundary = failure.at.or_else(|| Some(session.sm.expansion_loc(name.lo)));
+            refuse(boundary, failure.opening, failure.reason)
+        });
+    }
+    let raw = lex_written_name(session, name, name.hi)
+        .map_err(|reason| refuse(Some(name.lo), None, reason))?;
     if !matches!(raw.as_slice(), [token] if token.kind == TokKind::Identifier(old_root) && token.span == name)
     {
-        return Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            Some(name.lo),
-            None,
-            R::UnsupportedForm,
-        ));
+        return Err(refuse(Some(name.lo), None, R::UnsupportedForm));
     }
     match session.ast.macro_state_at(new_root, name.lo) {
-        Some(MacroState::Defined(_)) => Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            Some(name.lo),
-            None,
-            R::QualifierIsMacro(new_root),
-        )),
-        Some(MacroState::Undefined) => Ok(()),
-        None => Err(SplitSegmentRefusal::new(
-            seg_idx,
-            Some(root.decl),
-            Some(name.lo),
-            None,
-            R::NoEvidence,
-        )),
+        Some(MacroState::Defined(_)) => {
+            Err(refuse(Some(name.lo), None, R::QualifierIsMacro(new_root)))
+        }
+        Some(MacroState::Undefined) => Ok(name.lo),
+        None => Err(refuse(Some(name.lo), None, R::NoEvidence)),
     }
 }
 
