@@ -286,6 +286,7 @@ int main() { return legacy::aliases::get() + legacy::sys::kept() - 5; }
         "alias names the moved part",
         source,
         &[0],
+        &[],
         &[("S;", ["Ok()", "Ok(acme::aliases)", "Ok(acme::aliases)", "Ok(acme::sys)"])],
     );
 
