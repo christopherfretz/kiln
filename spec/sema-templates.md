@@ -1942,6 +1942,13 @@ expression that refers to a local of the enclosing pattern even if its
 profile was nondependent. The rebuilt expression names the local of the
 current specialization before checking converts the argument.
 
+A class-key reference, including an elaborated type specifier or a class
+friend declaration, uses the same dependent type path. A class-scope
+explicit specialization of a member class or variable template keeps the
+dependent arguments in its pattern declaration. Instantiation of the
+enclosing class substitutes those arguments before it forms the concrete
+specialization.
+
 Function template-ids must determine this dependence before deduction.
 A cheap dependence filter limits trial conversions to nondependent
 explicit arguments that could name a templated entity. Formation tests
@@ -1952,11 +1959,20 @@ diagnostics trapped. An address-binding conversion for any candidate
 makes the argument dependent. In the ADL case the call keeps the
 ordinary lookup set for instantiation and repeats ADL there.
 
+A class-scope explicit specialization of a member function template and a
+function friend also trial-convert their written arguments. A conversion
+that binds a pattern entity defers declaration matching. The enclosing
+class instantiation matches the substituted function type and arguments
+against its candidates. An explicit-instantiation directive requires a
+concrete specialization and diagnoses this dependence before formation.
+
 A dependent expression profile shares spelling with a nondependent
 profile only in its structural words. A discriminator separates the
 profiles, including expressions that inherit the dependence through
 alias substitution. Dependent arguments and their profiles use the
-ordinary PCH and module representation.
+ordinary PCH and module representation. If a module contains a deferred
+member function specialization with explicit arguments, the importer uses
+token replay to rebuild those arguments from their spelling.
 
 A concrete specialization has values as its non-type arguments, and
 those values cannot designate an entity of a template pattern. A
