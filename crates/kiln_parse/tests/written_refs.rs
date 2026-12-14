@@ -40970,11 +40970,20 @@ constexpr bool by_value(bool v) { return v; }
 struct Box { bool value; };
 constexpr Box object{noexcept(W<long>())};
 constexpr bool copy_value(Box box) { return box.value; }
+struct Constructed {
+  bool value;
+  constexpr Constructed();
+};
+constexpr Constructed::Constructed() : value(noexcept(W<long>())) {}
+constexpr Constructed built{};
+template <class, class U> struct TypeTag { using Type = U; };
 
 template <class T> using Read = IC<bool, sizeof(T) ? value : false>;
 template <class T> using Indirect = IC<bool, read_ptr(sizeof(T) ? ptr : nullptr)>;
 template <class T> using ByValue = IC<bool, by_value(sizeof(T) ? value : false)>;
 template <class T> using Copy = IC<bool, copy_value((static_cast<void>(sizeof(T)), object))>;
+template <class T> using MemberValue = IC<bool, sizeof(T) ? built.value : false>;
+template <class T> using ObjectType = typename TypeTag<T, decltype((built))>::Type;
 template <class T> using Type = decltype((T{}, value));
 template <class T> using UnaryType = decltype((T{}, +value));
 template <class T> using Address = IC<const bool *, sizeof(T) ? &value : nullptr>;
@@ -40990,6 +40999,8 @@ static_assert(Read<int>::value == __is_same(WORLD, long));
 static_assert(Indirect<int>::value == Read<int>::value);
 static_assert(ByValue<int>::value == Read<int>::value);
 static_assert(Copy<int>::value == Read<int>::value);
+static_assert(MemberValue<int>::value == Read<int>::value);
+static_assert(__is_same(ObjectType<int>, const Constructed &));
 static_assert(__is_same(Type<int>, const bool &));
 static_assert(__is_same(UnaryType<int>, int));
 static_assert(Address<int>::value == &value && AddressThroughPointer<int>::value == &value);
@@ -40998,9 +41009,26 @@ static_assert(Size<int>::value == sizeof(bool) && Exception<int>::value);
 static_assert(Bound<int>::value == (__is_same(WORLD, long) ? 2 : 1));
 static_assert(__is_same(AutoType<int>, const bool &) && __is_same(AutoRef<int>, const bool &));
 ";
-    let charged =
-        ["Read", "Indirect", "ByValue", "Copy", "AutoType", "AutoRef", "ReferenceAddress", "Bound"];
-    let complete = ["Type", "UnaryType", "Address", "AddressThroughPointer", "Size", "Exception"];
+    let charged = [
+        "Read",
+        "Indirect",
+        "ByValue",
+        "Copy",
+        "MemberValue",
+        "AutoType",
+        "AutoRef",
+        "ReferenceAddress",
+        "Bound",
+    ];
+    let complete = [
+        "Type",
+        "UnaryType",
+        "Address",
+        "AddressThroughPointer",
+        "Size",
+        "Exception",
+        "ObjectType",
+    ];
     for compat in [19, 22] {
         for world in ["int", "long"] {
             let (accounts, dump) =

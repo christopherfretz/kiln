@@ -373,10 +373,12 @@ pub(crate) struct TraitReads {
 
 /// An open read scope of a variable's initialization (spec/ast.md
 /// §18.14.11, WP-5058): where its reads start in `KeyScopes::class_reads`.
-/// Its drain is the variable's bit in `extent_miss`.
+/// Its drain is the variable's declaration or initializer value bit.
 #[derive(Debug)]
 pub struct VarInitReads {
     mark: usize,
+    /// A written namespace initializer whose value has its own bit.
+    value_part: bool,
 }
 
 /// An open tag-head read ([`Sema::begin_tag_head_reads`]): the head's
@@ -7560,7 +7562,7 @@ impl Sema<'_, '_> {
         let depth = self.key_scopes.class_read_depth.get();
         self.key_scopes.class_read_depth.set(depth + 1);
         self.key_scopes.var_read_scopes.push(std::cell::Cell::new(false));
-        Some(VarInitReads { mark })
+        Some(VarInitReads { mark, value_part: false })
     }
 
     /// Opens the read scope of the initialization of variable `v`, as
@@ -7577,25 +7579,35 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        self.begin_var_init_reads()
+        let mut r = self.begin_var_init_reads()?;
+        r.value_part = self.ns_decl_innermost().is_some()
+            && matches!(self.namespace_initializer(v), NamespaceInitializer::Value);
+        Some(r)
     }
 
     /// Closes a variable initialization read scope (WP-5058): when the
     /// subobject walk of a class it read misses, `var` enters
-    /// `extent_miss` (its value is not proved by the expression alone,
+    /// `extent_miss` or its separate namespace initializer value set
+    /// (its value is not proved by the expression alone,
     /// [`Self::dependent_object_init_unproved`]) and a key holding the
     /// initialization (its `VarInit` key) is charged; an extent is not:
     /// every read of the value consults the bit. The reads stay noted
     /// for an enclosing scope.
     pub fn end_var_init_reads(&mut self, r: Option<VarInitReads>, var: DeclId) {
+        let value_part = r.as_ref().is_some_and(|r| r.value_part);
         let missed = self.finish_read_scope(r, |s| {
             let init = s.ast.redecls_of(var).find_map(|d| s.ast.decls.var(d)?.init);
             let dependent = s.var_pattern_type_dependent(var);
-            (dependent || !s.no_extent_bits())
+            (dependent || !s.no_extent_bits() || !s.no_value_init_bits())
                 && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
         });
         if missed {
-            let _ = self.insert_var_init_miss(self.ast.first(var));
+            let first = self.ast.first(var);
+            if value_part {
+                self.insert_initializer_value_miss(first);
+            } else {
+                let _ = self.insert_var_init_miss(first);
+            }
             if !matches!(self.extent_holder(), ExtentHolder::Key(_))
                 && let Some(id) = self.innermost_var_init_key()
             {
@@ -7930,6 +7942,25 @@ impl Sema<'_, '_> {
                 }
             }
             match ex.get(e).kind() {
+                ExprKind::ImplicitCastExpr
+                    if matches!(
+                        ex.cast_kind(e),
+                        CastKind::LValueToRValue
+                            | CastKind::LValueToRValueBitCast
+                            | CastKind::NullToPointer
+                    ) =>
+                {
+                    let operand = self.ignore_paren_full_imp_casts(ex.operand(e));
+                    if ex.get(operand).value_category().is_glvalue()
+                        && ex.get(operand).kind() == ExprKind::DeclRefExpr
+                    {
+                        let d = ast.first(ex.decl(operand));
+                        if self.templ.value_init_miss.contains(&d) {
+                            return true;
+                        }
+                        self.late_read(LateNode::InitializerValue(d));
+                    }
+                }
                 ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                     let d = ex.decl(e);
                     let k = self.kind_of(d);
@@ -19793,12 +19824,16 @@ impl Sema<'_, '_> {
         {
             NamespaceInitializer::Declaration
         } else if self.ast.types.effective_quals(ty).is_const() || var.spec.is_constexpr() {
-            // Variable template patterns retain their existing extent:
-            // their specializations read it through the template wrapper.
-            if self.ast.described_template(v).is_some() {
-                NamespaceInitializer::Declaration
-            } else {
+            // Template variables and static members keep their existing
+            // accounting through the template wrapper or class extent.
+            if self.ast.templ_link(v).get().is_none()
+                && self.ast.semantic_parent(v).is_some_and(|c| {
+                    matches!(self.kind_of(c), DeclKind::TranslationUnit | DeclKind::Namespace)
+                })
+            {
                 NamespaceInitializer::Value
+            } else {
+                NamespaceInitializer::Declaration
             }
         } else {
             // No constant expression reads a namespace object's mutable
