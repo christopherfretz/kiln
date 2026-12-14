@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind};
+use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::RawId;
 use kiln_ast::{Ast, DeclId, ExprId};
@@ -64,10 +64,27 @@ fn is_implicit_wrapper(k: ExprKind) -> bool {
     )
 }
 
+fn param_index_in(ast: &Ast, fn_decl: DeclId, parm: DeclId) -> Option<usize> {
+    let f = ast.decls.function(fn_decl)?;
+    ast.lists.iter::<DeclId>(f.params).position(|p| p == parm)
+}
+
 fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
     let nr = ast.decls.get(d_r);
     let np = ast.decls.get(d_p);
     if nr.kind() == np.kind() && nr.name() == np.name() && nr.loc() == np.loc() {
+        return true;
+    }
+    if nr.kind() == DeclKind::ParmVar
+        && np.kind() == DeclKind::ParmVar
+        && let (Some(fn_r), Some(fn_p)) = (nr.ctx(), np.ctx())
+        && ast.decls.get(fn_r).kind().is_function()
+        && ast.decls.get(fn_p).kind().is_function()
+        && let (Some(ir), Some(ip)) =
+            (param_index_in(ast, fn_r, d_r), param_index_in(ast, fn_p, d_p))
+        && ir == ip
+        && same_or_instantiated_from(ast, fn_r, fn_p)
+    {
         return true;
     }
     let target = ast.first(d_p);
@@ -89,6 +106,26 @@ fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
             continue;
         }
         if let Some((_, info)) = ast.spec_info(cf) {
+            let mut tmpl_cur = info.template;
+            for _ in 0..16 {
+                let tmpl_f = ast.first(tmpl_cur);
+                if tmpl_f == target || target_pat == Some(tmpl_f) {
+                    return true;
+                }
+                if let Some(ti) = ast.template_info(tmpl_f)
+                    && ti.pattern.is_some_and(|p| ast.first(p) == target)
+                {
+                    return true;
+                }
+                if let Some(next_t) = ast.instantiated_from(tmpl_cur).or_else(|| {
+                    (tmpl_f != tmpl_cur).then(|| ast.instantiated_from(tmpl_f)).flatten()
+                }) && next_t != tmpl_cur
+                {
+                    tmpl_cur = next_t;
+                    continue;
+                }
+                break;
+            }
             let tf = ast.first(info.from);
             if tf == target || target_pat == Some(tf) {
                 return true;
@@ -108,31 +145,23 @@ fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
     false
 }
 
-fn is_friend_function_template(ast: &Ast, tmpl: DeclId) -> bool {
-    let mut cur = tmpl;
-    for _ in 0..16 {
-        let next = ast
-            .redecls_of(cur)
-            .find_map(|y| {
-                let t = ast.instantiated_from(y)?;
-                let pat = ast.template_info(t)?.pattern?;
-                let has_body = ast.decls.function(pat).is_some_and(|f| f.body.is_some());
-                has_body.then_some(t)
-            })
-            .or_else(|| ast.instantiated_from(cur).filter(|&t| ast.template_info(t).is_some()));
-        match next {
-            Some(t) if t != cur => cur = t,
-            _ => break,
-        }
+fn is_friend_owned_spec(
+    ast: &Ast,
+    spec_decl: DeclId,
+    tmpl: DeclId,
+    pat_friend_fn_decls: &BTreeSet<DeclId>,
+) -> bool {
+    if ast.decls.function(spec_decl).is_some_and(|f| f.body.is_some()) {
+        let pdef = ast.instantiated_from(spec_decl).map(|p| ast.definition(p).unwrap_or(p));
+        return pdef.is_some_and(|p| pat_friend_fn_decls.contains(&p));
     }
-    let Some(pat) = ast.template_info(cur).and_then(|ti| ti.pattern) else {
+    let Some(pat) = ast.template_info(tmpl).and_then(|ti| ti.pattern) else {
         return false;
     };
     if let Some(def) = ast.definition(pat) {
-        return ast.decls.get(def).misc().friend() != FriendKind::None;
+        return pat_friend_fn_decls.contains(&def);
     }
-    ast.decls.get(pat).misc().friend() != FriendKind::None
-        && !ast.redecls_of(pat).any(|r| ast.decls.get(r).misc().friend() == FriendKind::None)
+    ast.redecls_of(pat).all(|r| ast.decls.get(r).misc().friend() != FriendKind::None)
 }
 
 #[allow(clippy::too_many_lines)]
@@ -147,25 +176,38 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
         );
     }
     let mut pat_friends = Vec::new();
+    let mut pat_friend_fn_decls = BTreeSet::new();
     let mut inst_friends = Vec::new();
+    let mut fn_specs = Vec::new();
     for d in ast.decls.ids() {
         let n = ast.decls.get(d);
         if n.kind() == DeclKind::Friend {
             let Some(c) = n.ctx() else { continue };
-            if ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX) {
+            let is_pat = ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
+                || (ast.spec_info(c).is_none() && ast.instantiated_from(c).is_none());
+            if is_pat {
                 pat_friends.push(d);
-            } else if ast.spec_info(c).is_some() || ast.instantiated_from(c).is_some() {
-                inst_friends.push(d);
+                if let FriendTarget::Decl(t) = ast.decls.friend_target(d) {
+                    if ast.decls.get(t).kind().is_function() {
+                        pat_friend_fn_decls.insert(t);
+                    } else if let Some(p) = ast.template_info(t).and_then(|ti| ti.pattern) {
+                        pat_friend_fn_decls.insert(p);
+                    }
+                }
             } else {
-                pat_friends.push(d);
+                inst_friends.push(d);
             }
             continue;
         }
         if n.kind() == DeclKind::Function
             && let Some((_, info)) = ast.spec_info(d)
-            && is_friend_function_template(ast, info.template)
         {
-            inst_friends.push(d);
+            fn_specs.push((d, info.template));
+        }
+    }
+    for (spec_d, tmpl) in fn_specs {
+        if is_friend_owned_spec(ast, spec_d, tmpl, &pat_friend_fn_decls) {
+            inst_friends.push(spec_d);
         }
     }
 

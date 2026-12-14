@@ -191,13 +191,32 @@ fn direct_children(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
     }
 }
 
+fn param_index_in(ast: &Ast, fn_decl: DeclId, parm: DeclId) -> Option<usize> {
+    let f = ast.decls.function(fn_decl)?;
+    ast.lists.iter::<DeclId>(f.params).position(|p| p == parm)
+}
+
 /// True if `d_r` names the same entity as `d_p`, is an instantiation or
-/// specialization of `d_p`, or is the instantiated parameter/local counterpart
-/// of `d_p` (same kind, name, and declaration location; WP-5216).
+/// specialization of `d_p`, is a `ParmVar` at the same parameter index of a
+/// redeclaration or instantiation of the same function/template, or is the
+/// instantiated local/member counterpart of `d_p` (same kind, name, and
+/// declaration location; WP-5216).
 fn decl_compatible(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
     let nr = ast.decls.get(d_r);
     let np = ast.decls.get(d_p);
     if nr.kind() == np.kind() && nr.name() == np.name() && nr.loc() == np.loc() {
+        return true;
+    }
+    if nr.kind() == DeclKind::ParmVar
+        && np.kind() == DeclKind::ParmVar
+        && let (Some(fn_r), Some(fn_p)) = (nr.ctx(), np.ctx())
+        && ast.decls.get(fn_r).kind().is_function()
+        && ast.decls.get(fn_p).kind().is_function()
+        && let (Some(ir), Some(ip)) =
+            (param_index_in(ast, fn_r, d_r), param_index_in(ast, fn_p, d_p))
+        && ir == ip
+        && decl_compatible(ast, fn_r, fn_p)
+    {
         return true;
     }
     let target = ast.first(d_p);
@@ -219,14 +238,25 @@ fn decl_compatible(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
             continue;
         }
         if let Some((_, info)) = ast.spec_info(cf) {
-            let tmpl_f = ast.first(info.template);
-            if tmpl_f == target || target_pat == Some(tmpl_f) {
-                return true;
-            }
-            if let Some(ti) = ast.template_info(tmpl_f)
-                && ti.pattern.is_some_and(|p| ast.first(p) == target)
-            {
-                return true;
+            let mut tmpl_cur = info.template;
+            for _ in 0..16 {
+                let tmpl_f = ast.first(tmpl_cur);
+                if tmpl_f == target || target_pat == Some(tmpl_f) {
+                    return true;
+                }
+                if let Some(ti) = ast.template_info(tmpl_f)
+                    && ti.pattern.is_some_and(|p| ast.first(p) == target)
+                {
+                    return true;
+                }
+                if let Some(next_t) = ast.instantiated_from(tmpl_cur).or_else(|| {
+                    (tmpl_f != tmpl_cur).then(|| ast.instantiated_from(tmpl_f)).flatten()
+                }) && next_t != tmpl_cur
+                {
+                    tmpl_cur = next_t;
+                    continue;
+                }
+                break;
             }
             let tf = ast.first(info.from);
             if tf == target || target_pat == Some(tf) {
@@ -515,19 +545,51 @@ impl Sema<'_, '_> {
     /// True if specializations of function template `tmpl` are friend-owned
     /// (defined by an in-class friend function template rather than an
     /// out-of-line non-friend definition or namespace declaration).
+    ///
+    /// Checks `tmpl` itself (and each template on the instantiation chain)
+    /// BEFORE hopping to an enclosing pattern template so an out-of-line
+    /// non-friend definition of a class-template friend declaration (such as
+    /// `template <class U> int g(const H<int>&, U) { ... }`) is seen first.
     pub(crate) fn is_friend_function_template(&self, tmpl: DeclId) -> bool {
-        let eff = self.written_friend_template(tmpl);
-        let Some(pat) = self.ast.template_info(eff).and_then(|ti| ti.pattern) else {
-            return false;
-        };
-        if let Some(def) = self.ast.definition(pat) {
-            return self.ast.decls.get(def).misc().friend() != FriendKind::None;
-        }
-        self.ast.decls.get(pat).misc().friend() != FriendKind::None
-            && !self
+        let mut cur = tmpl;
+        let mut saw_non_friend_redecl = false;
+        for _ in 0..16 {
+            if let Some(pat) = self.ast.template_info(cur).and_then(|ti| ti.pattern) {
+                if let Some(def) = self.ast.definition(pat) {
+                    return self.ast.decls.get(def).misc().friend() != FriendKind::None;
+                }
+                if self
+                    .ast
+                    .redecls_of(pat)
+                    .any(|r| self.ast.decls.get(r).misc().friend() == FriendKind::None)
+                {
+                    saw_non_friend_redecl = true;
+                }
+            }
+            let next = self.inst_template(cur);
+            if next != cur {
+                cur = next;
+                continue;
+            }
+            if let Some(prev) = self
                 .ast
-                .redecls_of(pat)
-                .any(|r| self.ast.decls.get(r).misc().friend() == FriendKind::None)
+                .templates
+                .instantiated_from_map(cur)
+                .filter(|&t| kiln_ast::templates::is_template_kind(self.kind_of(t)))
+                && prev != cur
+            {
+                cur = prev;
+                continue;
+            }
+            break;
+        }
+        if saw_non_friend_redecl {
+            return false;
+        }
+        self.ast
+            .template_info(cur)
+            .and_then(|ti| ti.pattern)
+            .is_some_and(|pat| self.ast.decls.get(pat).misc().friend() != FriendKind::None)
     }
 
     /// Determines whether pushing an instantiation frame `(kind, entity,

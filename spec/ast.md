@@ -20077,7 +20077,7 @@ declaration without consulting location spans:
      written head.
   4. *Non-template friends (including in-class hidden friend definitions
      whose bodies are instantiated), friend function template
-     specializations (including friend function templates declared inside
+     specializations (including friend function templates defined inside
      non-template classes), special-member friends, `[temp.friend]/5` member
      friends, friend types, friend default arguments, and deferred
      `noexcept(expr)`*: expressions built during friend instantiation are
@@ -20085,26 +20085,39 @@ declaration without consulting location spans:
      `copy_origin(e) == Some(orig)` pointing to the pattern friend's root
      original or the synthesized-copy state (`is_friend_copy(e) == true`,
      `copy_origin(e) == None`) when no enclosing pattern expression exists.
+     Function template specializations whose defining template has a
+     non-friend (namespace-scope) definition (or, when declaration-only, a
+     non-friend namespace redeclaration) are not friend roots and carry no
+     `is_friend_copy` entries (`!is_friend_copy(e)`, `copy_origin(e) == None`).
   5. *By-construction resolution and invariants*: `Sema::settle_friend_copies`
      runs once after `end_of_tu_instantiations` (and at `end_prefix` before
      PCH snapshots) and resolves every expression reached from a registered
      friend root above its pre-build watermark by a total five-step order:
      (a) exact `(new_expr, pattern_expr)` pair captured at `Substituter::expr`
-     exit (filtered to the root's pattern); (b) written counterpart in the
-     pattern at the same valid source `Loc` (entity-compatible for
-     `DeclRefExpr`/`MemberExpr`, preferring same `ExprKind`, breaking macro
-     ties by parent child slot and walk-order multiplicity); (c) implicit
-     wrappers (`ImplicitCastExpr`, `ConstantExpr`,
+     exit (filtered to the root's pattern and passing entity/name
+     compatibility); (b) written counterpart in the pattern at the same valid
+     source `Loc` passing entity/name compatibility whenever either side is a
+     resolved or dependent name expression (`DeclRefExpr`, `MemberExpr`,
+     `UnresolvedLookupExpr`, `UnresolvedMemberExpr`,
+     `DependentScopeDeclRefExpr`, `CXXDependentScopeMemberExpr`, comparing
+     `QualType::OVERLOAD` sets by name and treating `ParmVar`s at the same
+     parameter index across redeclarations or instantiations of the same
+     function or template as compatible), preferring same `ExprKind` and
+     breaking macro ties by parent child slot and walk-order multiplicity;
+     (c) implicit wrappers (`ImplicitCastExpr`, `ConstantExpr`,
      `MaterializeTemporaryExpr`, `CXXBindTemporaryExpr`, `ExprWithCleanups`)
      inheriting their operand's origin; (d) positional child of the enclosing
-     parent's origin when kinds and arity agree, else the parent's origin;
-     (e) otherwise the synthesized-copy state (`is_friend_copy == true`,
-     `copy_origin == None`). Three invariants hold over the settled AST:
-     zero unaccounted expressions reached from instantiated friends or friend
-     function template specializations, zero orphaned friend-copy entries on
-     unreachable expressions (only reached nodes are ever written), and zero
-     imprecise origins where an entity-compatible same-kind pattern node
-     exists at the same valid source location.
+     parent's origin when kinds, arity, and entity/name compatibility agree,
+     else walking up past incompatible enclosing ancestors to the nearest
+     compatible ancestor's origin (falling through to step (e) if no ancestor
+     is compatible); (e) otherwise the synthesized-copy state
+     (`is_friend_copy == true`, `copy_origin == None`). Three invariants hold
+     over the settled AST: zero unaccounted expressions reached from
+     instantiated friends or friend-defined function template specializations,
+     zero orphaned or non-friend `is_friend_copy` entries anywhere in the AST
+     (only reached nodes of friend roots are ever written), and zero imprecise
+     origins where an entity-compatible same-kind pattern node exists at the
+     same valid source location.
 
 Sema matches friends from the row (spec/sema-class.md §2.4): a
 specialization's name, arguments, found templates and location; a
