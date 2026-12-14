@@ -6231,6 +6231,11 @@ refused top-level declaration in source order, "refused: <example>:
 **Versioning and the fingerprint.** Version 219 (WP-5084) carries lambda
 body evidence in `body_miss` (spec/ast.md §18.14.11). A reader and writer
 must agree on how an executed function-pointer call reads that evidence.
+If a declaration image header names a different version, the preprocessor
+replays the source capsule before the parser receives the image.
+Version 216 (WP-5111) requires written-reference evidence for reads of enum
+size, alignment, underlying and promoted types in the existing extent and
+key records (spec/ast.md §18.14.11).
 Version 215 (WP-5232) carries
 function-template deduction-input provenance (`deduction_inputs`) after
 `place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
