@@ -865,9 +865,8 @@ fn namespace_scope_alias_and_directive_defeat_emptiness() {
     }
 }
 
-/// `[namespace.alias]`, `[namespace.udir]`, `[namespace.def]`: an unproved
-/// namespace-scope nomination (undeclared or ambiguous after the split) or an
-/// unproved member placement in a segmented opening refuses emptiness.
+/// `[namespace.alias]`, `[namespace.def]`: an unproved namespace-scope
+/// alias nomination or an unproved member placement refuses emptiness.
 #[test]
 fn unproved_namespace_scope_nomination_and_placement_refuse_emptiness() {
     let base = SOURCE_START.replace("namespace legacy { struct Moved {}; }", OWN_YAML);
@@ -876,13 +875,6 @@ fn unproved_namespace_scope_nomination_and_placement_refuse_emptiness() {
         base.replace(
             OWN_YAML,
             &format!("namespace legacy {{ struct Second {{}}; namespace Y = yaml; }}\n{OWN_YAML}"),
-        )
-    );
-    let ambiguous_udir = format!(
-        "{}{MAIN}",
-        base.replace(
-            "using namespace yaml;",
-            "using namespace yaml;\nusing namespace /*ambig*/ yaml;",
         )
     );
     let straddle_src = format!(
@@ -908,20 +900,6 @@ fn unproved_namespace_scope_nomination_and_placement_refuse_emptiness() {
                 session.split_nominee_emptiness(yaml),
                 Err(RequalReason::NoEvidence),
                 "c{compat}, undeclared moved alias"
-            );
-        });
-
-        Sources::new(HEADER, &ambiguous_udir).check(compat, |fe| {
-            let names = SplitNames::at(fe, &ambiguous_udir);
-            let NsRef::Real(yaml) = names.yaml else { unreachable!() };
-            let root = opening(fe, "main.cpp", "legacy");
-            let nested = opening(fe, "main.cpp", "yaml");
-            let segments = own_yaml_segments(fe, &ambiguous_udir, root, nested);
-            let session = pair_session(fe, &ambiguous_udir, &names, (&[root], &segments), None);
-            assert_eq!(
-                session.split_nominee_emptiness(yaml),
-                Err(RequalReason::NoEvidence),
-                "c{compat}, ambiguous using-directive"
             );
         });
 
@@ -964,6 +942,69 @@ fn unproved_namespace_scope_nomination_and_placement_refuse_emptiness() {
                 "c{compat}, straddling member: {err:?}"
             );
         });
+    }
+}
+
+/// `[namespace.udir]`, `[cpp.replace.general]`: a certified retained
+/// respelling resolves an ambiguous nomination for the emptiness query.
+/// A macro-delivered nomination remains ambiguous and refuses the query.
+#[test]
+fn ambiguous_directive_emptiness_depends_on_a_certified_respelling() {
+    use kiln_driver::respell_admissible;
+
+    let base = SOURCE_START.replace("namespace legacy { struct Moved {}; }", OWN_YAML);
+    let source = format!(
+        "{}{MAIN}",
+        base.replace(
+            "using namespace yaml;",
+            "using namespace yaml;\nusing namespace /*ambig*/ yaml;"
+        )
+    );
+    let macro_source = source.replace(
+        "using namespace /*ambig*/ yaml;",
+        "#define NOMINEE yaml\nusing namespace NOMINEE;",
+    );
+    for compat in ["19", "22"] {
+        for (source, macro_written) in [(&source, false), (&macro_source, true)] {
+            Sources::new(HEADER, source).check(compat, |fe| {
+                let names = SplitNames::at(fe, source);
+                let NsRef::Real(yaml) = names.yaml else { unreachable!() };
+                let root = opening(fe, "main.cpp", "legacy");
+                let nested = opening(fe, "main.cpp", "yaml");
+                let segments = own_yaml_segments(fe, source, root, nested);
+                let session = pair_session(fe, source, &names, (&[root], &segments), None);
+                if macro_written {
+                    assert!(session.respelled_directives().is_empty(), "c{compat}");
+                    assert_eq!(
+                        session.split_nominee_emptiness(yaml),
+                        Err(RequalReason::NoEvidence)
+                    );
+                } else {
+                    let row = name_row(
+                        fe,
+                        source,
+                        "using namespace /*ambig*/ yaml;",
+                        "yaml",
+                        RefRole::UsingDirective,
+                    );
+                    assert_eq!(session.respelled_directives(), [row], "c{compat}");
+                    assert_eq!(
+                        respell_admissible(&session, row, 0, names.tu, false),
+                        Err(RequalReason::QualifierUnstable),
+                        "c{compat}"
+                    );
+                    let retained = ["legacy", "yaml"].map(|name| fe.ast.symbols().intern(name));
+                    assert_eq!(
+                        respell_admissible(&session, row, 1, names.yaml, true),
+                        Ok(retained.to_vec())
+                    );
+                    assert_eq!(
+                        session.split_nominee_emptiness(yaml),
+                        Ok(SplitNomineeEmptiness::Empty)
+                    );
+                }
+            });
+        }
     }
 }
 
