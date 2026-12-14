@@ -617,6 +617,15 @@ fn non_macro_directive_ordering_baseline() {
             let before_at = Loc::from_raw(ud_at.to_raw() - 1);
             let after_at = loc_of(fe, &source, tail);
             let keep_ref = expr_at(fe, rloc_of(fe, &source, "keep; }"));
+            let directive = find_using_directive_at_expansion(fe, ud_at);
+            let row = ast
+                .written_refs
+                .iter()
+                .find_map(|(id, row)| {
+                    (row.role == RefRole::UsingDirective && row.enclosing == Some(directive))
+                        .then_some(id)
+                })
+                .unwrap();
 
             for (tag, pos) in [("before", before_at), ("at", ud_at)] {
                 let s = RequalSession::with_retained_openings(
@@ -629,10 +638,15 @@ fn non_macro_directive_ordering_baseline() {
                 )
                 .unwrap();
                 assert_eq!(
-                    respell_admissible(&s, keep_ref, 0, tu, false),
-                    Err(RequalReason::NoEvidence),
+                    s.respelled_directives(),
+                    [row],
                     "c{compat} {tag}: non-macro directive must see added directive at/before it"
                 );
+                assert_eq!(
+                    respell_admissible(&s, row, 0, tu, false),
+                    Err(RequalReason::QualifierUnstable)
+                );
+                assert_eq!(respell_admissible(&s, keep_ref, 0, tu, false), Ok(vec![]));
             }
             let s_after = RequalSession::with_retained_openings(
                 ast,
@@ -643,6 +657,7 @@ fn non_macro_directive_ordering_baseline() {
                 &[rooted_added(after_at, &acme_path)],
             )
             .unwrap();
+            assert!(s_after.respelled_directives().is_empty());
             assert_eq!(
                 respell_admissible(&s_after, keep_ref, 0, tu, false),
                 Ok(vec![]),
@@ -650,24 +665,17 @@ fn non_macro_directive_ordering_baseline() {
             );
         });
         let base = source.replacen(moved_opening, &moved_opening.replacen("legacy", "acme", 1), 1);
-        clang(
-            &test,
-            compat,
-            &format!(
-                "{}\nint main() {{ return read_keep() != 19; }}\n",
-                base.replacen(ud_line, &format!("using namespace ::acme;\n{ud_line}"), 1)
-            ),
-            Some("ambiguous"),
-        );
-        clang(
-            &test,
-            compat,
-            &format!(
-                "{}\nint main() {{ return read_keep() != 19; }}\n",
-                base.replacen(tail, &format!("using namespace ::acme;\n{tail}"), 1)
-            ),
-            None,
-        );
+        let before = format!("using namespace ::acme;\n{ud_line}");
+        let respelled = "using namespace ::acme;\nusing namespace ::legacy::inner;";
+        let after = format!("using namespace ::acme;\n{tail}");
+        for (program, diagnostic) in [
+            (base.replacen(ud_line, &before, 1), Some("ambiguous")),
+            (base.replacen(ud_line, respelled, 1), None),
+            (base.replacen(tail, &after, 1), None),
+        ] {
+            let program = format!("{program}\nint main() {{ return read_keep() != 19; }}\n");
+            clang(&test, compat, &program, diagnostic);
+        }
     }
 }
 

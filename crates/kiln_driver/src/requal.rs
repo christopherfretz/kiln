@@ -487,6 +487,30 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .ok_or(RequalReason::NotNamespaceMember)
     }
 
+    /// The `UsingDirective` rows of the written using-directives this session
+    /// reads by a respelling (WP-5136, WP-5160): the directive's text no
+    /// longer nominates a part of its nominee, and the session answers every
+    /// other query as if the client had respelled it. The client must respell
+    /// each of them with a spelling certified on its row; a plan that leaves
+    /// one as written is not certified. Empty for a session that is not a
+    /// split session.
+    #[must_use]
+    pub fn respelled_directives(&self) -> Vec<WrittenRefId> {
+        if !self.opening_split {
+            return Vec::new();
+        }
+        let Ok(lookup) = self.edited_lookup() else { return Vec::new() };
+        lookup
+            .split_renamed_directive_candidates()
+            .into_iter()
+            .filter(|&(row, directive)| {
+                self.ast.written_refs.get(row).role == RefRole::UsingDirective
+                    && matches!(lookup.split_directive_renamed(directive), Ok(Some(_)))
+            })
+            .map(|(row, _)| row)
+            .collect()
+    }
+
     /// Returns the canonical identity, immediate parent, name and flags of a namespace
     /// in this session's checked projection. The returned namespace and parent IDs
     /// can be used in further queries on this session.
@@ -507,7 +531,11 @@ impl<'a, 'c> RequalSession<'a, 'c> {
     /// route(s) determine ownership; in opening-split sessions or when
     /// qualifying a selected-route reference, namespace `RefRole::Nns` prefix
     /// rows qualifying a non-directive, non-alias member delegate to their
-    /// member step (WP-5202).
+    /// member step (WP-5202). When a lookup route finds a namespace-scope
+    /// `UsingShadow` whose owning `Using` or `UsingEnum` declaration moves with
+    /// a renamed, re-homed, or split namespace, ownership follows that
+    /// `using`-declaration's projected semantic namespace (`[namespace.udecl]`,
+    /// WP-5242).
     ///
     /// # Errors
     /// Returns a closed [`RequalReason`] if `row` cannot be resolved to a unique
@@ -524,7 +552,10 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             // to one namespace.
             let mut owner = None;
             for element in refs.found_at_definition(row).map_or(&[][..], |set| set.decls) {
-                let element_owner = self.projected_owner(element.found)?;
+                let element_owner = match self.moved_using_shadow_owner(element.found)? {
+                    Some(shadow_owner) => shadow_owner,
+                    None => self.projected_owner(element.found)?,
+                };
                 if owner.is_some_and(|prev| prev != element_owner) {
                     return Err(R::QualifierUnstable);
                 }
@@ -552,32 +583,16 @@ impl<'a, 'c> RequalSession<'a, 'c> {
         {
             return self.projected_ref_owner(member_step);
         }
-        let mut owner = match entry.entity {
-            Some(entity) => Some(self.projected_owner(entity)?),
-            None => None,
-        };
-        let fn_target = self
-            .opening_split
-            .then(|| refs.declared(row))
-            .flatten()
-            .and_then(|declared| declarative_function_target(self.ast, entry, declared));
-        if refs.route_state(row) == RouteState::Complete {
-            let selected_only = is_qualified_selected_route_ref(self, row, entry);
-            for route in refs.routes(row) {
-                if selected_only && !refs.route_selected(row, route) {
-                    continue;
-                }
-                if let Some(target) = fn_target {
-                    let found = canonical_function_target(self.ast, route.found);
-                    if found != target && is_namespace_function(self.ast, found) {
-                        continue;
-                    }
-                }
-                let route_owner = self.projected_owner(route.found)?;
-                if owner.is_some_and(|prev| prev != route_owner) {
+        let (mut owner, entity_via_moved_shadow) = self.projected_routes_owner(row, entry)?;
+        if let Some(entity) = entry.entity {
+            if entity_via_moved_shadow {
+                self.check_moved_shadow_target(entity)?;
+            } else {
+                let entity_owner = self.projected_owner(entity)?;
+                if owner.is_some_and(|prev| prev != entity_owner) {
                     return Err(R::QualifierUnstable);
                 }
-                owner = Some(route_owner);
+                owner = Some(entity_owner);
             }
         }
         if entry.role == RefRole::UsingDecl
@@ -588,17 +603,136 @@ impl<'a, 'c> RequalSession<'a, 'c> {
                 _ => false,
             }
         {
-            let decl_owner = self.projected_owner(using_decl)?;
-            if owner.is_some_and(|prev| prev != decl_owner) {
-                return Err(R::QualifierUnstable);
+            if entity_via_moved_shadow {
+                self.check_moved_shadow_target(using_decl)?;
+            } else {
+                let decl_owner = self.projected_owner(using_decl)?;
+                if owner.is_some_and(|prev| prev != decl_owner) {
+                    return Err(R::QualifierUnstable);
+                }
+                owner = Some(decl_owner);
             }
-            owner = Some(decl_owner);
         }
         owner.ok_or(match entry.role {
             RefRole::Elaborated => R::FriendDeclares,
             RefRole::SpecTarget | RefRole::Redecl => R::DeclaratorId,
             _ => R::NotNamespaceMember,
         })
+    }
+
+    fn projected_routes_owner(
+        &self,
+        row: WrittenRefId,
+        entry: &WrittenRef,
+    ) -> Result<(Option<NsRef>, bool), RequalReason> {
+        use RequalReason as R;
+        let refs = &self.ast.written_refs;
+        if refs.route_state(row) != RouteState::Complete {
+            return Ok((None, false));
+        }
+        let fn_target = self
+            .opening_split
+            .then(|| refs.declared(row))
+            .flatten()
+            .and_then(|declared| declarative_function_target(self.ast, entry, declared));
+        let selected_only = is_qualified_selected_route_ref(self, row, entry);
+        let entity_target = entry.entity.map(|e| canonical_shadow_target(self.ast, e));
+        let mut owner: Option<NsRef> = None;
+        let mut entity_via_moved_shadow = false;
+        for route in refs.routes(row) {
+            if selected_only && !refs.route_selected(row, route) {
+                continue;
+            }
+            if let Some(target) = fn_target {
+                let found = canonical_function_target(self.ast, route.found);
+                if found != target && is_namespace_function(self.ast, found) {
+                    continue;
+                }
+            }
+            let route_owner =
+                if matches!(route.kind, RouteKind::Qualified { .. } | RouteKind::Ordinary { .. })
+                    && let Some(shadow_owner) = self.moved_using_shadow_owner(route.found)?
+                {
+                    if entity_target
+                        .is_some_and(|e| e == canonical_shadow_target(self.ast, route.found))
+                    {
+                        entity_via_moved_shadow = true;
+                    }
+                    shadow_owner
+                } else {
+                    self.projected_owner(route.found)?
+                };
+            if owner.is_some_and(|prev| prev != route_owner) {
+                return Err(R::QualifierUnstable);
+            }
+            owner = Some(route_owner);
+        }
+        Ok((owner, entity_via_moved_shadow))
+    }
+
+    /// When `found` is a namespace-scope `UsingShadow` whose owning `Using` or
+    /// `UsingEnum` declaration moves with a renamed, re-homed, or split
+    /// namespace in this session, returns that `using`-declaration's projected
+    /// semantic namespace (`NsRef`), after checking that the underlying target
+    /// entity itself does not fail closed (allowing scoped `EnumConstant`
+    /// targets of `using` / `using enum`). Returns `Ok(None)` when `found` is
+    /// not a namespace-scope `UsingShadow` or its owning namespace does not
+    /// move (`[namespace.udecl]`, `[basic.lookup.qual]`).
+    fn moved_using_shadow_owner(&self, found: DeclId) -> Result<Option<NsRef>, RequalReason> {
+        let ast = self.ast;
+        if ast.decls.get(found).kind() != DeclKind::UsingShadow {
+            return Ok(None);
+        }
+        let Some(using_decl) = ast.shadow_using(found) else {
+            return Ok(None);
+        };
+        if !matches!(ast.decls.get(using_decl).kind(), DeclKind::Using | DeclKind::UsingEnum) {
+            return Ok(None);
+        }
+        let Some(ns) = in_place::namespace_parent(ast, using_decl, false) else {
+            return Ok(None);
+        };
+        if ast.decls.get(ns).kind() != DeclKind::Namespace {
+            return Ok(None);
+        }
+        let edited = self.edited_lookup()?;
+        let moved_owner = if self.opening_split {
+            if !edited.in_renamed_opening(using_decl).map_err(lookup_refusal)? {
+                return Ok(None);
+            }
+            let at = self.sm.expansion_loc(
+                ast.decl_extent(using_decl)
+                    .map_or_else(|| ast.decls.get(using_decl).loc(), |e| e.full.lo),
+            );
+            let moved_ns = edited.edit_namespace(at, using_decl).map_err(lookup_refusal)?;
+            matches!(moved_ns, NsRef::New(_)).then_some(moved_ns)
+        } else if self.cf.rename_ns.is_empty() && self.cf.rehome_ns.is_empty() {
+            None
+        } else {
+            let original = self.original_lookup()?;
+            let orig_path = original.path(NsRef::Real(ns)).map_err(lookup_refusal)?;
+            let edited_ns = edited.namespace(NsRef::Real(ns)).map_err(lookup_refusal)?;
+            let edited_path = edited.path(edited_ns).map_err(lookup_refusal)?;
+            (edited_ns != NsRef::Real(ns) || edited_path != orig_path).then_some(edited_ns)
+        };
+        let Some(shadow_owner) = moved_owner else {
+            return Ok(None);
+        };
+        self.check_moved_shadow_target(found)?;
+        Ok(Some(shadow_owner))
+    }
+
+    fn check_moved_shadow_target(&self, decl: DeclId) -> Result<(), RequalReason> {
+        match self.projected_owner(decl) {
+            Ok(_) => Ok(()),
+            Err(RequalReason::NotNamespaceMember)
+                if self.ast.decls.get(self.ast.strip_shadow(decl)).kind()
+                    == DeclKind::EnumConstant =>
+            {
+                Ok(())
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// Returns the split redeclarations on the opposite side of `decl` when
@@ -1093,8 +1227,13 @@ pub fn respell_admissible(
 /// without requiring the caller to construct or pass an `NsRef`.
 ///
 /// Equivalent to resolving [`projected_respell_target`] and calling
-/// [`respell_admissible`] with the resulting target namespace. For
-/// `RefRole::Operator` and `RefRole::UdSuffix` rows (which cannot accept a
+/// [`respell_admissible`] with the resulting target namespace. In a split,
+/// a qualifier replacement that keeps the direct name of a split nominee
+/// uses the nominee's parent. A qualifier that keeps a namespace alias
+/// uses the alias's projected owner. Replacing the whole nomination uses
+/// the nominee when the directive is read by a respelling or nominates a
+/// moved part.
+/// For `RefRole::Operator` and `RefRole::UdSuffix` rows (which cannot accept a
 /// qualifier in place), `replaced == 0 && !rooted` checks the spelling as
 /// written (`Ok(vec![])` when post-edit lookup preserves the selected function,
 /// else a closed refusal reason), while `replaced != 0 || rooted` refuses with
@@ -1170,7 +1309,7 @@ pub fn projected_respell_target(
         }
         return Ok(NsRef::Real(session.ast.tu));
     }
-    match whole_target(session, row, replaced)? {
+    match projected_spelling_target(session, row, replaced)? {
         Some(nominee) => Ok(nominee),
         None => session.projected_ref_owner(row),
     }
@@ -1214,16 +1353,16 @@ pub(super) fn spelling_path(
     lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)
 }
 
-fn whole_target(
+fn projected_spelling_target(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<Option<NsRef>, RequalReason> {
     use RequalReason as R;
     if session.opening_split
-        && let Some(nominee) = split::whole_nomination_target(session, row, replaced)?
+        && let Some(target) = split::directive_target(session, row, replaced)?
     {
-        return Ok(Some(nominee));
+        return Ok(Some(target));
     }
     let ast = session.ast;
     let refs = &ast.written_refs;
@@ -2290,6 +2429,20 @@ fn canonical_function_target(ast: &Ast, decl: DeclId) -> DeclId {
     let decl = ast.first(decl);
     let decl = ast.described_template(decl).unwrap_or(decl);
     let decl = ast.spec_info(decl).map_or(decl, |(_, info)| info.template);
+    ast.first(decl)
+}
+
+fn canonical_shadow_target(ast: &Ast, decl: DeclId) -> DeclId {
+    let decl = ast.strip_shadow(decl);
+    let decl = ast.indirect_field_leaf(decl).unwrap_or(decl);
+    let decl = ast.described_template(decl).unwrap_or(decl);
+    let decl = ast.first(decl);
+    let decl = ast.described_template(decl).unwrap_or(decl);
+    let decl = ast
+        .spec_info(decl)
+        .map(|(_, info)| info.template)
+        .or_else(|| ast.partial_spec_info(decl).map(|(_, info)| info.template))
+        .unwrap_or(decl);
     ast.first(decl)
 }
 

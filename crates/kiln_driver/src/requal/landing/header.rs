@@ -3,6 +3,8 @@
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
+use crate::requal::in_place::skip_cxx_linkage;
+
 use super::{
     DeclId, ExpIx, Fate, LandingReason as L, Loc, MacroState, Place, RequalReason as R,
     RequalSession, Span, StackKind, Symbol, TokKind, Written, check_definition, check_record,
@@ -140,10 +142,12 @@ impl HeaderPlan {
             })?;
             let at = Some(sm.expansion_loc(delivered));
             let opening = self.opening_at(session, delivered);
-            if !opening.is_some_and(|op| self.renames(op)) {
+            let Some(renamed) = opening.filter(|&op| self.renames(op)) else {
                 return Err(HeaderRefusal { at, opening, reason: R::Landing(L::LandingDiffers) });
-            }
-            self.check_rescan(session, delivered).map_err(|reason| HeaderRefusal {
+            };
+            let invocation = sm.expansion_span(delivered);
+            check_enclosing_openings(session, renamed, invocation)?;
+            self.check_rescan(session, invocation).map_err(|reason| HeaderRefusal {
                 at,
                 opening: None,
                 reason,
@@ -178,8 +182,7 @@ impl HeaderPlan {
             .flatten()
     }
 
-    fn check_rescan(&self, session: &RequalSession<'_, '_>, delivered: Loc) -> Result<(), R> {
-        let span = session.sm.expansion_span(delivered);
+    fn check_rescan(&self, session: &RequalSession<'_, '_>, span: Span) -> Result<(), R> {
         match session.ast.macro_state_at(self.new_root, span.lo) {
             Some(MacroState::Undefined) => {}
             Some(MacroState::Defined(_)) => return Err(R::QualifierIsMacro(self.new_root)),
@@ -212,6 +215,38 @@ impl HeaderPlan {
             return Err(R::QualifierIsMacro(self.new_root));
         }
         Ok(())
+    }
+}
+
+/// File-written enclosing openings already identify the lexical context.
+/// Macro-delivered opening tokens must identify it within the same outermost
+/// invocation as the renamed token, including enclosing compact components.
+fn check_enclosing_openings(
+    session: &RequalSession<'_, '_>,
+    opening: DeclId,
+    invocation: Span,
+) -> Result<(), HeaderRefusal> {
+    let (ast, sm) = (session.ast, session.sm);
+    let mut def = ast.namespace_def(opening).ok_or(R::NoEvidence)?;
+    loop {
+        let parent = skip_cxx_linkage(ast, def.parent);
+        if parent == ast.tu {
+            return Ok(());
+        }
+        def = ast.namespace_def(parent).ok_or(R::NoEvidence)?;
+        let tokens =
+            [Some(def.namespace_kw), def.inline_kw, def.name.map(|s| s.lo), Some(def.lbrace)];
+        if tokens
+            .into_iter()
+            .flatten()
+            .any(|loc| loc.is_macro() && sm.expansion_span(loc) != invocation)
+        {
+            return Err(HeaderRefusal {
+                at: Some(invocation.lo),
+                opening: Some(parent),
+                reason: R::InsideMacroInvocation,
+            });
+        }
     }
 }
 
