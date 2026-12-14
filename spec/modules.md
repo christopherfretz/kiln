@@ -6228,7 +6228,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 215 (WP-5232) carries
+**Versioning and the fingerprint.** Version 219 (WP-5084) carries lambda
+body evidence in `body_miss` (spec/ast.md §18.14.11). A reader and writer
+must agree on how an executed function-pointer call reads that evidence.
+Version 215 (WP-5232) carries
 function-template deduction-input provenance (`deduction_inputs`) after
 `place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
 carried selection place, its place, template declaration word, optional key

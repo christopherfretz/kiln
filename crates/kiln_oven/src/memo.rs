@@ -21,7 +21,7 @@ pub(crate) struct MemoKey {
     pub args: [u128; MAX_ARGS],
 }
 
-/// Bit in [`MemoVal::fold_flags`] recording that the entry was produced during
+/// Bit in [`MemoVal::proof_flags`] recording that the entry was produced during
 /// a checked evaluation (`RunState::checking == true`) and its low 4 bits hold
 /// the exact [`crate::FoldFlags`] relied on by the call (WP-3772).
 pub(crate) const MEMO_VERIFIED: u8 = 0x80;
@@ -45,13 +45,13 @@ pub(crate) struct MemoVal {
     pub depth: u32,
     /// Low 4 bits: [`crate::FoldFlags`] relied on by the call; bit 6:
     /// [`MEMO_NO_INDIRECT`]; bit 7: [`MEMO_VERIFIED`].
-    pub fold_flags: u8,
+    pub proof_flags: u8,
 }
 
 impl MemoVal {
     #[inline]
     pub fn flags(self) -> crate::FoldFlags {
-        crate::FoldFlags::from_bits(self.fold_flags)
+        crate::FoldFlags::from_bits(self.proof_flags)
     }
 }
 
@@ -210,7 +210,7 @@ impl Memo {
             return None;
         };
         let val = self.entries[i as usize].val;
-        if val.fold_flags & required != required {
+        if val.proof_flags & required != required {
             self.misses += 1;
             return None;
         }
@@ -276,11 +276,11 @@ mod tests {
     #[test]
     fn an_observed_call_requires_its_own_memo_proof() {
         let mut m = Memo::new(1);
-        m.insert(k(1), MemoVal { result: 1, fold_flags: MEMO_VERIFIED, ..MemoVal::default() });
+        m.insert(k(1), MemoVal { result: 1, proof_flags: MEMO_VERIFIED, ..MemoVal::default() });
         assert!(m.get_checked(&k(1), MEMO_VERIFIED).is_some());
         assert!(m.get_checked(&k(1), MEMO_NO_INDIRECT).is_none());
         let both = MEMO_VERIFIED | MEMO_NO_INDIRECT;
-        m.insert(k(1), MemoVal { result: 1, fold_flags: both, ..MemoVal::default() });
+        m.insert(k(1), MemoVal { result: 1, proof_flags: both, ..MemoVal::default() });
         assert!(m.get_checked(&k(1), both).is_some());
     }
 }

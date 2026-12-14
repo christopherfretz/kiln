@@ -3238,7 +3238,7 @@ impl Oven {
 
     fn finish_memo(&mut self, result: u128) {
         let Some(p) = self.run.pending.pop() else { return };
-        let mut fold_flags = if self.run.checking {
+        let mut proof_flags = if self.run.checking {
             let own = self.current_rejected();
             let outer = crate::FoldFlags::from_bits(self.run.pending_rej.pop().unwrap_or(0));
             self.run.rejected = outer | own;
@@ -3248,7 +3248,7 @@ impl Oven {
             0
         };
         if self.observe_indirect_calls {
-            fold_flags |= crate::memo::MEMO_NO_INDIRECT;
+            proof_flags |= crate::memo::MEMO_NO_INDIRECT;
         }
         let c = self.run.counters;
         let val = MemoVal {
@@ -3259,7 +3259,7 @@ impl Oven {
             peak: self.mem.peak.saturating_sub(p.live0),
             arena: self.mem.arena_peak.saturating_sub(p.arena0),
             depth: self.run.maxd.saturating_sub(p.d0) + 1,
-            fold_flags,
+            proof_flags,
         };
         // A call that allocated or freed heap memory is not pure (a cached
         // result would skip the allocation's accounting, or return a
