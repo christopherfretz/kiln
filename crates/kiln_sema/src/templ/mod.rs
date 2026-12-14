@@ -3265,10 +3265,11 @@ impl Sema<'_, '_> {
     }
 
     /// Records the signature spans of templated function `f` that is not a
-    /// template (a member of a class template): `ReturnType`, `ParamType`,
-    /// `Noexcept`, `Explicit` and its parameters' `DefaultArg`, as
-    /// [`Self::note_function_template_region`] records a function
-    /// template's, on `f` itself (spec/ast.md §18.18; keys on only).
+    /// template (a member of a class template, a block-scope function
+    /// declaration, or a non-template friend function in a dependent context):
+    /// `ReturnType`, `ParamType`, `Noexcept`, `Explicit` and its parameters'
+    /// `DefaultArg`, as [`Self::note_function_template_region`] records a
+    /// function template's, on `f` itself (spec/ast.md §18.19; keys on only).
     pub(crate) fn note_templated_function_region(
         &mut self,
         f: DeclId,
@@ -3282,7 +3283,6 @@ impl Sema<'_, '_> {
             || !self.ast.decls.get(f).has(DeclFlags::DEPENDENT_CTX)
             || self.ast.decls.function(f).is_none()
             || self.ast.described_template(f).is_some()
-            || self.ast.decls.get(f).misc().friend() != kiln_ast::decl::FriendKind::None
             || d.lambda
             || d.param_type_refs_overflow
         {

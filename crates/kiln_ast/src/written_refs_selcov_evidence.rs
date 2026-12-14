@@ -495,12 +495,16 @@ fn required_insts_for_untrusted<'a>(
             }
             &[]
         }
-        OwnerKind::BlockFn | OwnerKind::Lambda => {
-            let start = if owner_kind == OwnerKind::Lambda {
-                ast.decls.get(pat).ctx().unwrap_or(pat)
-            } else {
-                pat
-            };
+        OwnerKind::BlockFn => enclosing_instantiable_insts(ast, ev, pat),
+        OwnerKind::Lambda => {
+            if ast.described_template(pat).is_some() {
+                let key = entity_of(ast, t);
+                if fn_has_definition_in_unit(ast, pat) {
+                    return ev.fn_defs.get(&key).map_or(&[], Vec::as_slice);
+                }
+                return ev.fn_specs.get(&key).map_or(&[], Vec::as_slice);
+            }
+            let start = ast.decls.get(pat).ctx().unwrap_or(pat);
             enclosing_instantiable_insts(ast, ev, start)
         }
         OwnerKind::Fn { defined: false } => {
@@ -510,7 +514,9 @@ fn required_insts_for_untrusted<'a>(
         | OwnerKind::HiddenFriendDef
         | OwnerKind::LocalClassMember => {
             if let Some(cls) = enclosing_pattern_class(ast, pat)
-                && ast.decls.get(pat).ctx() == Some(cls)
+                && (ast.decls.get(pat).ctx() == Some(cls)
+                    || (owner_kind == OwnerKind::HiddenFriendDef
+                        && ast.decls.lexical_ctx(pat) == Some(cls)))
                 && ast.described_template(pat).is_none()
             {
                 return ev.class_insts.get(&entity_of(ast, cls)).map_or(&[], Vec::as_slice);
@@ -559,7 +565,7 @@ fn enclosing_instantiable_insts<'a>(
                 .ctx()
                 .and_then(|c| ast.decls.record(c))
                 .is_some_and(|r| r.defn.contains(DefinitionBits::LAMBDA));
-            if !is_lambda {
+            if !is_lambda || ast.described_template(next).is_some() {
                 let key = entity_of(ast, next);
                 if fn_has_definition_in_unit(ast, next) {
                     return ev.fn_defs.get(&key).map_or(&[], Vec::as_slice);
