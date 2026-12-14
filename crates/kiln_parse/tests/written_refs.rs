@@ -43903,8 +43903,10 @@ fn type_facts_follow_declarations() {
                 let context =
                     || format!("sizeof({narrow}), compat {compat}, charged={charged}:\n{dump}");
                 assert_eq!(late, 0, "{}", context());
-                assert_eq!(keys.get("alias:Clean<int>"), Some(&(false, true)), "{}", context());
-                assert_eq!(keys.get("alias:Wrapped<int>"), Some(&(false, true)), "{}", context());
+                for clean in ["Clean", "Wrapped", "ColdBody", "WarmBody"] {
+                    let label = format!("alias:{clean}<int>");
+                    assert_eq!(keys.get(&label), Some(&(false, true)), "{label}: {}", context());
+                }
                 assert_eq!(
                     keys.get("alias:LaterSize<Later>"),
                     Some(&(charged, !charged)),

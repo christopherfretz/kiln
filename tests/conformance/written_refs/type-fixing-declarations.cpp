@@ -87,3 +87,12 @@ template<class T> constexpr int count(T x) {
 constexpr int wrapped() { return count<int>(3); }
 template<class T> using Wrapped = Result<wrapped() + 0 * sizeof(T)>;
 static_assert(Wrapped<int>::value == 3);
+
+template<int N> struct Extent {
+  constexpr int size() const { return N; }
+};
+template<class T> using ColdBody = Result<Extent<3>{}.size() + 0 * sizeof(T)>;
+static_assert(ColdBody<int>::value == 3);
+static_assert(Extent<4>{}.size() == 4);
+template<class T> using WarmBody = Result<Extent<4>{}.size() + 0 * sizeof(T)>;
+static_assert(WarmBody<int>::value == 4);

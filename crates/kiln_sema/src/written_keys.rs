@@ -7229,7 +7229,10 @@ impl Sema<'_, '_> {
             || self.key_scopes.pattern_member_extents.last().is_some_and(|entry| {
                 entry.as_ref().is_some_and(|e| e.depth as usize == self.key_scopes.extents.len())
             });
-        self.begin_var_init_reads(templated, !covered)
+        if covered {
+            return None;
+        }
+        self.begin_var_init_reads(templated, true)
     }
 
     /// A declaration's shared specifiers and declarators fix the type of
@@ -9785,11 +9788,54 @@ impl Sema<'_, '_> {
         // Keep a miss known at the call, but leave a missing callee
         // key to that walk, which can prove the concrete body.
         if self.has_dependent_constexpr_definition(function)
-            && (!self.key_scopes.extents.last().is_some_and(|extent| extent.body)
+            && ((!self.key_scopes.extents.last().is_some_and(|extent| extent.body)
+                && !self.body_returns_integral_class_argument(function))
                 || self.body_missed(function))
         {
             self.reach_part(OnDemandPart::Body, function);
         }
+    }
+
+    /// A primary class template's member can return an integral template
+    /// argument without reading another declaration or doing dependent
+    /// lookup. This proof also works before the specialization has a body
+    /// key, for example when an alias template first binds `array::size`.
+    fn body_returns_integral_class_argument(&self, function: DeclId) -> bool {
+        let ast = &self.ast;
+        let Some(parent) = ast.decls.get(function).ctx() else { return false };
+        let Some((_, info)) = ast.spec_info(parent) else { return false };
+        if info.kind == SpecKind::ExplicitSpecialization
+            || info.from_args.is_some()
+            || ast.spec_info(function).is_some()
+        {
+            return false;
+        }
+        let Some((pattern, args)) = self.constexpr_body_key_identity(function) else {
+            return false;
+        };
+        let definition = ast.definition(pattern).unwrap_or(pattern);
+        let Some(ret) = ast
+            .decls
+            .function(definition)
+            .and_then(|f| f.body)
+            .and_then(|body| self.single_return_operand(body))
+        else {
+            return false;
+        };
+        if !ast.types.is_integral(ast.exprs.get(ret).ty()) {
+            return false;
+        }
+        let ret = self.strip_pure_value_wrappers(ret, false);
+        if ast.exprs.get(ret).kind() != ExprKind::DeclRefExpr {
+            return false;
+        }
+        let parameter = ast.exprs.decl(ret);
+        let Some(template) = ast.template_info(info.template) else { return false };
+        let params = ast.templates.param_list(template.params).params;
+        ast.lists.iter::<DeclId>(params).zip(ast.types.args(args)).any(|(p, arg)| {
+            p == parameter
+                && matches!(arg.view(), ArgView::Value { ty, .. } if ast.types.is_integral(ty))
+        })
     }
 
     /// X2 / H5 for a variable template specialization whose initializer is
@@ -20174,7 +20220,10 @@ impl Sema<'_, '_> {
             missed = self.class_selection_missed(self.ast.semantic_parent(d), true);
         }
         if missed {
-            if reads_type {
+            // The namespace extent already owns this read. In particular,
+            // it keeps the body of a lambda with a written return type
+            // separate from the variable that holds the closure.
+            if reads_type && self.ns_decl_innermost().is_none() {
                 self.charge_var_init_reads();
             }
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
