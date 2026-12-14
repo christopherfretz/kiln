@@ -4,7 +4,7 @@
 //@ std: c++26
 //@ args: -fcontract-evaluation-semantic=enforce
 //@ skip(clang): clang 22 does not implement P2900 contracts
-//@ diag: 12:56 error "use of undeclared identifier 'nope'"
+//@ diag: 12:55 error "use of undeclared identifier 'nope'"
 
 struct X { int value; };
 template<class T> struct Owner {
