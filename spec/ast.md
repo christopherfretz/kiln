@@ -3322,9 +3322,20 @@ The position must satisfy each step in order.
        verification, or `RequalSession` split-cut `macro_state_stable` checks):
        a move or split crossing `#define`/`#undef` that flips which conditional
        arm is live in this command still refuses with A6 on.
-     - **A5 + A6 composition:** Knowing which conditional arms are live does not
-       pin the replacement list of an *open* external (`-D` / definedness-tested)
-       macro, so A6 alone NEVER waives `entry.is_open()` hazards (only A5 can).
+     - **Local defining writes (WP-5293):** In the R2 running-text check, a
+       definedness-tested object-like macro can have a neutral replacement
+       pinned by a live `#define`. This requires a closed, flat conditional
+       containing only defining writes at a declaration boundary, an
+       independently neutral replacement closure, and known targets for all
+       non-live arms. The proof reaches the first possible macro expansion
+       in the same file instance. A later write to the name, include, new
+       conditional, or opaque directive between the defining write and the
+       use invalidates it. The answer lists the non-live arms and needs no
+       external-macro assumption for the written name. A later `#undef`
+       affects subsequent uses. R1 and R4 still check live scope and gaps.
+     - **A5 + A6 composition:** Observed arms alone leave the replacement
+       list of an *open* external (`-D` / definedness-tested) macro unconstrained
+       whenever no local write pins it.
        When both A5 (`Allowlist` / `DiscoverAll`) and A6 are enabled, hazards
        requiring both (including an A5 open macro in a unit that also has an
        uncertified skipped `#include` in a non-live arm) compose cleanly and
