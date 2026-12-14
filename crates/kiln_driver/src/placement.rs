@@ -180,8 +180,8 @@ pub(crate) fn placement_admissible_lexical(
 }
 
 /// Step 7 of [`placement_admissible`], allowing callers (such as in-place split
-/// cut validation) to exempt invocation-start locations of paired macro openers
-/// proved by `validate_reopen_chain`.
+/// cut validation) to pass `(opener_loc, opener_name, closer_name)` tuples for
+/// paired macro openers proved by `validate_reopen_chain`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_placement_config_scope_exempt(
     ast: &Ast,
@@ -191,7 +191,7 @@ pub(crate) fn check_placement_config_scope_exempt(
     gap_lo: Loc,
     base: Loc,
     at: Loc,
-    exempt_locs: &[Loc],
+    exempt_pairs: &[(Loc, &str, &str)],
 ) -> Result<(), PlacementReason> {
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
@@ -206,7 +206,7 @@ pub(crate) fn check_placement_config_scope_exempt(
         base,
         at,
         true,
-        exempt_locs,
+        exempt_pairs,
     )
     .map_err(|(reason, _)| reason)
 }

@@ -6157,3 +6157,545 @@ namespace outer {
         }
     }
 }
+
+/// WP-5217: Rule P static paste closure hardening tests covering `push_macro` /
+/// `pop_macro`, conditional `#define`/`#undef`, scope-keyword formation, Fixed
+/// macro rescan (`cc`), `-include` prefix files, and empty / variadic `##`
+/// operands.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_rule_p_static_paste_hardening_attacks() {
+    let dir = scratch::scratch("wp5217-rule-p-hardening");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let pref_cat_path = dir.join("prefix_cat.h");
+    std::fs::write(&pref_cat_path, "#define CAT(a, b) a ## b\n").unwrap();
+    let pref_target_path = dir.join("prefix_target.h");
+    std::fs::write(&pref_target_path, "#define PREF_TARGET 7\n").unwrap();
+    let inc_pref_cat = format!("-include{}", pref_cat_path.display());
+    let inc_pref_target = format!("-include{}", pref_target_path.display());
+
+    // Helper: every refusal case compiles with clang 19/22 and refuses at `void other();`
+    // while certifying at `void keep1();` (when `keep1` is present before the paste).
+    let check_refusal = |label: &str, src: &str, flags: &[String], alt_flags: Option<&[String]>| {
+        let flag_refs: Vec<&str> = flags.iter().map(String::as_str).collect();
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &flag_refs);
+            if let Some(af) = alt_flags {
+                let af_refs: Vec<&str> = af.iter().map(String::as_str).collect();
+                compile_with_clang(cc, dir.as_ref(), src, &af_refs);
+            }
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &flag_refs, src, scope, |u| {
+                    assert!(
+                        u.at(before(src, "void other();")).is_err(),
+                        "{label} must refuse at `void other();` ({compat} {scope:?})"
+                    );
+                });
+            }
+        }
+    };
+
+    // 1. `#pragma push_macro` / `pop_macro` and `_Pragma` (live or skipped).
+    let pragma_cat = "\
+#define CAT(a, b) a ## b
+#ifdef ALT
+#pragma push_macro(\"CAT\")
+#undef CAT
+#define CAT(a, b) x; } namespace shifted { int y
+#endif
+namespace legacy {
+void keep1();
+int CAT(foo, bar);
+void other();
+}
+";
+    check_refusal(
+        "paste_push_macro_on_macro",
+        pragma_cat,
+        &["-UALT".into()],
+        Some(&["-DALT".into()]),
+    );
+
+    let pragma_result = "\
+#define CAT(a, b) a ## b
+#ifdef ALT
+#pragma push_macro(\"foobar\")
+#pragma pop_macro(\"foobar\")
+#endif
+namespace legacy {
+void keep1();
+int CAT(foo, bar);
+void other();
+}
+";
+    check_refusal(
+        "paste_push_macro_on_result",
+        pragma_result,
+        &["-UALT".into()],
+        Some(&["-DALT".into()]),
+    );
+
+    let u_pragma_cat = "\
+#define CAT(a, b) a ## b
+#ifdef ALT
+_Pragma(\"pop_macro(\\\"CAT\\\")\")
+#endif
+namespace legacy {
+void keep1();
+int CAT(foo, bar);
+void other();
+}
+";
+    check_refusal(
+        "paste_u_pragma_pop_macro_skipped",
+        u_pragma_cat,
+        &["-UALT".into()],
+        Some(&["-DALT".into()]),
+    );
+
+    // 2. Conditional `#define`/`#undef` of pasted result or input macro, scope
+    //    keywords formed by `##`, and Fixed comma-capable macro rescan.
+    let cond_def_before = "\
+#ifdef ALT
+#define foobar x; } namespace shifted { int y
+#endif
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int CAT(foo, bar);
+void other();
+}
+";
+    check_refusal(
+        "paste_result_cond_defined_before",
+        cond_def_before,
+        &["-UALT".into()],
+        Some(&["-DALT".into()]),
+    );
+
+    let cond_def_after = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int CAT(foo, bar);
+void other();
+}
+#ifdef ALT
+#define foobar x; } namespace shifted { int y
+#endif
+";
+    check_refusal(
+        "paste_result_cond_defined_after",
+        cond_def_after,
+        &["-UALT".into()],
+        Some(&["-DALT".into()]),
+    );
+
+    let cond_undef_cat = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int CAT(foo, bar);
+void other();
+}
+#ifdef ALT
+#undef CAT
+#endif
+";
+    check_refusal(
+        "paste_input_macro_cond_undef_skipped",
+        cond_undef_cat,
+        &["-UALT".into()],
+        Some(&["-DALT".into()]),
+    );
+
+    let paste_kw_namespace = "\
+#define PASTE(a, b) a ## b
+namespace legacy {
+void keep1();
+PASTE(name, space) inner { void f(); }
+void other();
+}
+";
+    check_refusal("paste_forms_namespace_keyword", paste_kw_namespace, &[], None);
+
+    let paste_kw_extern = "\
+#define PASTE(a, b) a ## b
+namespace legacy {
+void keep1();
+PASTE(ex, tern) \"C\" { void f(); }
+void other();
+}
+";
+    check_refusal("paste_forms_extern_keyword", paste_kw_extern, &[], None);
+
+    let paste_fixed_cc_macro = "\
+#define FOO_BAR a, b
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int CAT(FOO_, BAR);
+void other();
+}
+";
+    check_refusal("paste_forms_fixed_comma_macro", paste_fixed_cc_macro, &[], None);
+
+    // 3. `-include` prefix file defines the paste macro or the pasted target.
+    let prefix_cat_main = "\
+namespace legacy {
+void keep1();
+int CAT(foo, bar);
+void other();
+}
+";
+    check_refusal("paste_macro_in_prefix_file", prefix_cat_main, &[inc_pref_cat], None);
+
+    let prefix_target_main = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int x = CAT(PREF_, TARGET);
+void other();
+}
+";
+    check_refusal("paste_result_in_prefix_file", prefix_target_main, &[inc_pref_target], None);
+
+    // 4. Empty `##` operands (left, right, both, middle of 3-chain) and variadic
+    //    `, ## __VA_ARGS__`, plus non-empty 3-chain certifying control.
+    let empty_left = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int CAT(, foo);
+void other();
+}
+";
+    check_refusal("paste_empty_left_operand", empty_left, &[], None);
+
+    let empty_right = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int CAT(foo, );
+void other();
+}
+";
+    check_refusal("paste_empty_right_operand", empty_right, &[], None);
+
+    let empty_both = "\
+#define CAT(a, b) a ## b
+namespace legacy {
+void keep1();
+int x = 1 CAT(, );
+void other();
+}
+";
+    check_refusal("paste_empty_both_operands", empty_both, &[], None);
+
+    let empty_middle_chain = "\
+#define CAT3(a, b, c) a ## b ## c
+namespace legacy {
+void keep1();
+int CAT3(foo, , bar);
+void other();
+}
+";
+    check_refusal("paste_empty_middle_3chain", empty_middle_chain, &[], None);
+
+    let variadic_comma_paste = "\
+#define CALL_VA(f, ...) f(1, ## __VA_ARGS__)
+namespace legacy {
+void sink(int);
+void keep1();
+void g() { CALL_VA(sink); }
+void other();
+}
+";
+    check_refusal("paste_variadic_comma_va_args", variadic_comma_paste, &[], None);
+
+    let nonempty_3chain = "\
+#define CAT3(a, b, c) a ## b ## c
+namespace legacy {
+void keep1();
+int CAT3(foo, _, bar);
+void other();
+}
+";
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), nonempty_3chain, &[]);
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(dir.as_ref(), compat, &[], nonempty_3chain, scope, |u| {
+                let p = u
+                    .at(before(nonempty_3chain, "void other();"))
+                    .unwrap_or_else(|e| panic!("nonempty_3chain {compat} {scope:?}: {e:?}"));
+                assert_eq!(u.name(Some(p.opening)), Some("legacy"));
+            });
+        }
+    }
+}
+
+/// WP-5217: Rule E provably-dead prior-site hardening tests covering
+/// `push_macro`/`pop_macro`, `-include` prefix files, intervening user/skipped/
+/// system headers, compound `#if !defined(G) || defined(ALT)`, `#else` arms,
+/// and leading tokens before `#ifndef G`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn config_scope_rule_e_provably_dead_hardening_attacks() {
+    type DeadAttackCase<'a> = (&'a str, &'a str, &'a str, &'a str, Vec<String>, bool);
+    let dir = scratch::scratch("wp5217-rule-e-dead-hardening");
+    let sys_dir = dir.join("sys");
+    std::fs::create_dir_all(&sys_dir).unwrap();
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    let dead_g_hdr = "\
+#ifndef DEAD_G
+#define DEAD_G
+void h0();
+void h1();
+#endif
+";
+    let compound_hdr = "\
+#if !defined(DEAD_G) || defined(ALT)
+#define DEAD_G
+void h0();
+void h1();
+#endif
+";
+    let with_else_hdr = "\
+#ifndef DEAD_G
+#define DEAD_G
+void h0();
+void h1();
+#else
+void alt_only();
+#endif
+";
+    let with_lead_hdr = "\
+void lead_decl();
+#ifndef DEAD_G
+#define DEAD_G
+void h0();
+void h1();
+#endif
+";
+    std::fs::write(dir.join("dead_g.h"), dead_g_hdr).unwrap();
+    std::fs::write(dir.join("compound_g.h"), compound_hdr).unwrap();
+    std::fs::write(dir.join("else_g.h"), with_else_hdr).unwrap();
+    std::fs::write(dir.join("lead_g.h"), with_lead_hdr).unwrap();
+    std::fs::write(dir.join("helper_undef.h"), "#ifdef ALT\n#undef DEAD_G\n#endif\n").unwrap();
+    std::fs::write(dir.join("maybe_undef.h"), "#undef DEAD_G\n").unwrap();
+    std::fs::write(sys_dir.join("sys_undef.h"), "#ifdef ALT\n#undef DEAD_G\n#endif\n").unwrap();
+    let pref_def_path = dir.join("pref_def_g.h");
+    std::fs::write(&pref_def_path, "#define DEAD_G\n").unwrap();
+    let pref_inc_path = dir.join("pref_inc_g.h");
+    std::fs::write(&pref_inc_path, "#define DEAD_G\n#include \"dead_g.h\"\n").unwrap();
+
+    let isys = format!("-isystem{}", sys_dir.display());
+    let inc_pref_def = format!("-include{}", pref_def_path.display());
+    let inc_pref_inc = format!("-include{}", pref_inc_path.display());
+
+    // 1. `#pragma pop_macro("DEAD_G")` and `_Pragma` in skipped arms.
+    let pragma_pop = "\
+#pragma push_macro(\"DEAD_G\")
+#define DEAD_G
+#ifdef ALT
+#pragma pop_macro(\"DEAD_G\")
+#endif
+namespace outer {
+#include \"dead_g.h\"
+}
+#ifndef ALT
+#undef DEAD_G
+#endif
+#include \"dead_g.h\"
+";
+    let u_pragma_pop = "\
+#pragma push_macro(\"DEAD_G\")
+#define DEAD_G
+#ifdef ALT
+_Pragma(\"pop_macro(\\\"DEAD_G\\\")\")
+#endif
+namespace outer {
+#include \"dead_g.h\"
+}
+#ifndef ALT
+#undef DEAD_G
+#endif
+#include \"dead_g.h\"
+";
+
+    // 2. Intervening user header, skipped `#include`, and system header.
+    let via_user_helper = "\
+#define DEAD_G
+#include \"helper_undef.h\"
+namespace outer {
+#include \"dead_g.h\"
+}
+#ifndef ALT
+#undef DEAD_G
+#endif
+#include \"dead_g.h\"
+";
+    let via_skipped_inc = "\
+#define DEAD_G
+#ifdef ALT
+#include \"maybe_undef.h\"
+#endif
+namespace outer {
+#include \"dead_g.h\"
+}
+#ifndef ALT
+#undef DEAD_G
+#endif
+#include \"dead_g.h\"
+";
+    let via_sys_hdr = "\
+#define DEAD_G
+#include <sys_undef.h>
+namespace outer {
+#include \"dead_g.h\"
+}
+#ifndef ALT
+#undef DEAD_G
+#endif
+#include \"dead_g.h\"
+";
+
+    // 3. Compound `#if !defined(DEAD_G) || defined(ALT)` (live under `-DALT`).
+    let compound_main = "\
+#define DEAD_G
+namespace outer {
+#include \"compound_g.h\"
+}
+#undef DEAD_G
+#include \"compound_g.h\"
+";
+
+    // 4. `#else` arm in dead header and leading token before `#ifndef DEAD_G`.
+    let else_main = "\
+#define DEAD_G
+#include \"else_g.h\"
+#undef DEAD_G
+#include \"else_g.h\"
+";
+    let lead_main = "\
+#define DEAD_G
+#include \"lead_g.h\"
+#undef DEAD_G
+#include \"lead_g.h\"
+";
+
+    // 5. `-include` prefix file supplying `#define DEAD_G` or the dead `#include`.
+    let pref_def_main = "\
+#include \"dead_g.h\"
+#undef DEAD_G
+#include \"dead_g.h\"
+";
+    let pref_inc_main = "\
+#undef DEAD_G
+#include \"dead_g.h\"
+";
+
+    let cases: &[DeadAttackCase<'_>] = &[
+        ("dead_pragma_pop_macro", pragma_pop, "dead_g.h", dead_g_hdr, vec!["-UALT".into()], true),
+        (
+            "dead_u_pragma_pop_macro",
+            u_pragma_pop,
+            "dead_g.h",
+            dead_g_hdr,
+            vec!["-UALT".into()],
+            true,
+        ),
+        (
+            "dead_intervening_user_helper",
+            via_user_helper,
+            "dead_g.h",
+            dead_g_hdr,
+            vec!["-UALT".into()],
+            true,
+        ),
+        (
+            "dead_intervening_skipped_inc",
+            via_skipped_inc,
+            "dead_g.h",
+            dead_g_hdr,
+            vec!["-UALT".into()],
+            true,
+        ),
+        (
+            "dead_intervening_sys_hdr",
+            via_sys_hdr,
+            "dead_g.h",
+            dead_g_hdr,
+            vec![isys.clone(), "-UALT".into()],
+            true,
+        ),
+        (
+            "dead_compound_or_alt_guard",
+            compound_main,
+            "compound_g.h",
+            compound_hdr,
+            vec!["-UALT".into()],
+            true,
+        ),
+        ("dead_header_with_else", else_main, "else_g.h", with_else_hdr, vec![], false),
+        ("dead_header_with_leading_decl", lead_main, "lead_g.h", with_lead_hdr, vec![], false),
+        ("dead_define_in_prefix", pref_def_main, "dead_g.h", dead_g_hdr, vec![inc_pref_def], false),
+        (
+            "dead_include_in_prefix",
+            pref_inc_main,
+            "dead_g.h",
+            dead_g_hdr,
+            vec![inc_pref_inc],
+            false,
+        ),
+    ];
+
+    for (label, main_src, hdr_name, hdr_src, flags, has_alt) in cases {
+        let flag_refs: Vec<&str> = flags.iter().map(String::as_str).collect();
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), main_src, &flag_refs);
+            if *has_alt {
+                let dalt: Vec<&str> =
+                    flag_refs.iter().map(|&f| if f == "-UALT" { "-DALT" } else { f }).collect();
+                compile_with_clang(cc, dir.as_ref(), main_src, &dalt);
+            }
+        }
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(dir.as_ref(), compat, &flag_refs, main_src, scope, |u| {
+                    let hf = u.file(hdr_name);
+                    let res = u.check(hf, before(hdr_src, "void h1();"));
+                    if *hdr_name == "dead_g.h" {
+                        assert_eq!(
+                            res,
+                            Err(R::ConditionalEntry { file: hf }),
+                            "{label} {compat} {scope:?}"
+                        );
+                    } else {
+                        assert!(
+                            matches!(
+                                res,
+                                Err(R::ConditionalEntry { file } ) if file == hf
+                            ) || res == Err(R::OutsideIncludeGuard),
+                            "{label} {compat} {scope:?}: got {res:?}"
+                        );
+                    }
+                });
+            }
+        }
+    }
+}

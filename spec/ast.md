@@ -3177,12 +3177,15 @@ The position must satisfy each step in order.
    single group when function-like, no group when object-like) is *Identical*
    (`!Hot(m)` and `!Unstable(m)`) if statically evaluating every `##` chain in
    `q`'s body with raw body and argument tokens (unexpanded per `[cpp.concat]`,
-   each `##` operand a non-empty identifier/pp-number or an empty parameter)
-   lexes with the unit's lexer to a single valid identifier or `pp-number` token
-   that is neither open, hot, unstable, `paste*`, function-like, nor a special
-   preprocessing operator/builtin (`_Pragma`, `__VA_OPT__`, `defined`,
-   `__FILE__`, ...). By A3' such a pasted token cannot expand differently in
-   any `C'`.
+   each `##` operand a single non-empty identifier or `pp-number`—empty
+   placemarker operands fail closed) lexes with the unit's lexer to a single
+   valid identifier or `pp-number` token that is neither a scope-relevant
+   keyword (`namespace`, `extern`, `inline`, `using`, `export`, `module`,
+   `import`), a special preprocessing operator/builtin (`_Pragma`,
+   `__VA_OPT__`, `defined`, `__FILE__`, ...), nor present anywhere in the
+   unit's macro table (no read `#define`, `#undef`, platform def, `-D`/`-U`,
+   conditional test, or `push_macro`/`pop_macro`). By A3' such a pasted token
+   cannot expand as a macro or alter enclosing scope in any `C'`.
 
    - `hot(n)` holds if `open(n)`, or a read definition of `n` breaks B, or
      `n` is not platform (per name) and a read definition has `##` or an
@@ -3289,9 +3292,9 @@ The position must satisfy each step in order.
        or directives outside); and (3) `p` has an unconditional `#define G`
        (outside every conditional except `p`'s sound guard) before `s`, with
        no intervening `#undef G`, no conditional `#define`/`#undef` of `G` in
-       `p` or any entered child between that `#define G` and `s`, no
-       guard-/once-skipped `#include` between them, and no
-       `push_macro`/`pop_macro` affecting `G`. In every `C'` such a site `s`
+       `p` or any entered user child between that `#define G` and `s`, no
+       entered TU-scope system header or guard-/once-skipped `#include`
+       between them, and no `push_macro`/`pop_macro` affecting `G`. In every `C'` such a site `s`
        always finds `G` defined, skips `f` completely, and emits no tokens or
        directives. If `K(f)` is empty, `f` passes and `h` stays. Otherwise `f`
        passes only if all three hold, and `h` becomes `σ`:

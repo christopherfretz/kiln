@@ -1824,3 +1824,72 @@ int c();
         });
     }
 }
+
+/// Paired opener/closer macro exemption at a split cut boundary only applies
+/// when every read definition (live and skipped) of both macros is pure
+/// `[inline] namespace ... {` / `}+` (or empty) and untainted by `push_macro` /
+/// `pop_macro`, `#undef`, prefix files, or `-D`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn split_cut_paired_macro_exemption_refuses_impure_or_tainted_arms() {
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            "skipped-arm-closes-enclosing-namespace",
+            "#ifdef USE_INLINE\n#define VER_BEGIN inline namespace v1 {\n#define VER_END }\n#else\n#define VER_BEGIN } namespace evil {\n#define VER_END } namespace legacy {\n#endif\nnamespace legacy {\nVER_BEGIN\nint move_me() { return 5; }\nint keep_me() { return 6; }\nVER_END\n}\n",
+            &["-std=c++20", "-DUSE_INLINE"],
+        ),
+        (
+            "skipped-arm-extern-c-block",
+            "#ifdef USE_INLINE\n#define VER_BEGIN inline namespace v1 {\n#define VER_END }\n#else\n#define VER_BEGIN extern \"C\" {\n#define VER_END }\n#endif\nnamespace legacy {\nVER_BEGIN\nint move_me() { return 5; }\nint keep_me() { return 6; }\nVER_END\n}\n",
+            &["-std=c++20", "-DUSE_INLINE"],
+        ),
+        (
+            "skipped-arm-duplicate-definition",
+            "#ifdef USE_INLINE\n#define VER_BEGIN inline namespace v1 {\n#define VER_END }\n#else\n#define VER_BEGIN inline namespace v1 { int dup_def = 0;\n#define VER_END }\n#endif\nnamespace legacy {\nVER_BEGIN\nint move_me() { return 5; }\nint keep_me() { return 6; }\nVER_END\n}\n",
+            &["-std=c++20", "-DUSE_INLINE"],
+        ),
+        (
+            "skipped-arm-impure-closer",
+            "#ifdef USE_INLINE\n#define VER_BEGIN inline namespace v1 {\n#define VER_END }\n#else\n#define VER_BEGIN namespace evil {\n#define VER_END } int after_close = 0;\n#endif\nnamespace legacy {\nVER_BEGIN\nint move_me() { return 5; }\nint keep_me() { return 6; }\nVER_END\n}\n",
+            &["-std=c++20", "-DUSE_INLINE"],
+        ),
+        (
+            "skipped-arm-push-macro-on-opener",
+            "#ifdef USE_INLINE\n#define VER_BEGIN inline namespace v1 {\n#define VER_END }\n#else\n#pragma push_macro(\"VER_BEGIN\")\n#define VER_BEGIN\n#define VER_END\n#endif\nnamespace legacy {\nVER_BEGIN\nint move_me() { return 5; }\nint keep_me() { return 6; }\nVER_END\n}\n",
+            &["-std=c++20", "-DUSE_INLINE"],
+        ),
+        (
+            "cmdline-defined-opener-open",
+            "#define VER_END }\nnamespace legacy {\nVER_BEGIN\nint move_me() { return 5; }\nint keep_me() { return 6; }\nVER_END\n}\n",
+            &["-std=c++20", "-DVER_BEGIN=inline namespace v1 {"],
+        ),
+    ];
+
+    for &(label, src, flags) in cases {
+        let sources = Sources::new("", src);
+        for compat in ["19", "22"] {
+            check_with_scope(&sources, compat, flags, PpRecordScope::Full, |fe| {
+                let ast = fe.ast;
+                let root = find_opening_by_name(fe, "legacy", 0);
+                let v1 = find_opening_by_name(fe, "v1", 0);
+                let cut = find_loc(fe, src, "int keep_me()");
+                let err = RequalSession::with_split_segments(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &[root, v1],
+                    &[
+                        seg(root, None, Some(cut), SplitSide::Moved),
+                        seg(root, Some(cut), None, SplitSide::Retained),
+                        seg(v1, None, Some(cut), SplitSide::Moved),
+                        seg(v1, Some(cut), None, SplitSide::Retained),
+                    ],
+                    ast.symbols().intern("acme"),
+                    &[],
+                )
+                .unwrap_err();
+                assert_eq!(err.reason, R::UnsupportedForm, "{label} c{compat}: {err:?}");
+            });
+        }
+    }
+}

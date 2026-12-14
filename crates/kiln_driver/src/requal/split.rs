@@ -1522,12 +1522,18 @@ fn validate_cut_boundary(
     )?;
     // Enclosing nested namespace openings proved by `validate_reopen_chain` to
     // close and reopen via a pure paired opener/closer macro are re-emitted as
-    // written (preserving conditional macro configurations across splits).
-    let exempt_openers: Vec<Loc> = chain
+    // written (preserving conditional macro configurations across splits),
+    // provided every read definition (live and skipped) of both macros is pure
+    // opener/rbrace or empty and untainted by open/prefix/undef/push-pop.
+    let exempt_pairs: Vec<(Loc, &str, &str)> = chain
         .groups
         .iter()
-        .filter(|g| g.opener_macro.is_some() && g.closer_macro.is_some())
-        .filter_map(|g| g.opener_macro_span.map(|s| s.lo))
+        .filter_map(|g| {
+            let opener = g.opener_macro.as_deref()?;
+            let closer = g.closer_macro.as_deref()?;
+            let loc = g.opener_macro_span?.lo;
+            Some((loc, opener, closer))
+        })
         .collect();
     check_placement_config_scope_exempt(
         ast,
@@ -1537,7 +1543,7 @@ fn validate_cut_boundary(
         gap_lo,
         live_base,
         live_at,
-        &exempt_openers,
+        &exempt_pairs,
     )
     .map_err(map_placement_err)?;
     Ok(chain)

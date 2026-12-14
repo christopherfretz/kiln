@@ -253,6 +253,15 @@ struct NameEntry {
     /// `#define` with `##`, otherwise Fixed (ignoring `has_paste`), Rule-B-clean,
     /// and all body identifiers Fixed, non-hot, non-paste, and non-open.
     static_paste_eligible: bool,
+    /// Any read user `#define` of this name occurred in a prefix / PCH file.
+    defined_in_prefix: bool,
+    /// Any `#undef` of this name occurred in user text (live or skipped).
+    has_undef: bool,
+    /// Any read user `#define` of this name was neither empty nor a pure
+    /// object-like namespace-opener sequence `[inline] namespace ... {`.
+    non_pure_ns_opener_def: bool,
+    /// Any read user `#define` of this name was neither empty nor pure `}+`.
+    non_pure_rbrace_def: bool,
 }
 
 impl NameEntry {
@@ -333,6 +342,15 @@ impl NameTable {
         self.pragma_pushed_or_popped.insert(sym);
     }
 
+    fn mark_user_undef(&mut self, sym: Symbol, witness: Option<CondWitness>) {
+        let e = self.entries.entry(sym).or_default();
+        e.has_undef = true;
+        e.unstable_evidence = true;
+        if e.unstable_witness.is_none() {
+            e.unstable_witness = witness;
+        }
+    }
+
     fn mark_cmdline_undef(&mut self, sym: Symbol) {
         let e = self.entries.entry(sym).or_default();
         e.cmdline = true;
@@ -355,12 +373,15 @@ impl NameTable {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record_user_define(
         &mut self,
+        interner: &Interner,
         name: Symbol,
         canon: CanonDef,
         parsed: ParsedBody,
         cmdline: bool,
+        in_prefix: bool,
         unstable_def: bool,
         witness: Option<CondWitness>,
     ) {
@@ -373,6 +394,8 @@ impl NameTable {
         for &r in &parsed.body_refs {
             self.used_in_body_or_running.insert(r);
         }
+        let is_pure_opener = is_pure_ns_opener_or_empty(interner, &canon);
+        let is_pure_rbrace = is_pure_rbraces_or_empty(&canon);
         let e = self.entries.entry(name).or_default();
         if e.user_def {
             if e.first_canon.as_ref().is_some_and(|first| *first != canon) {
@@ -386,6 +409,9 @@ impl NameTable {
             e.first_canon = Some(canon);
         }
         e.cmdline |= cmdline;
+        e.defined_in_prefix |= in_prefix;
+        e.non_pure_ns_opener_def |= !is_pure_opener;
+        e.non_pure_rbrace_def |= !is_pure_rbrace;
         e.any_func_like |= parsed.func_like;
         e.breaks_b1 |= parsed.breaks_b1;
         e.breaks_b2 |= parsed.breaks_b2;
@@ -981,6 +1007,9 @@ struct InstanceScan {
     mentions: Vec<MentionRecord>,
     /// Entered non-TU-system child inclusions in source order (for H4).
     entered_children: Vec<EnteredChild>,
+    /// Hash locations of entered TU-scope system headers in source order
+    /// (for Rule E provably-dead intervening-header fail-closed checks).
+    entered_sys_children: Vec<Loc>,
     /// Guard- or once-skipped `#include` directives in source order (for H4).
     skipped_guard_children: Vec<(Loc, Option<FileId>)>,
     /// Whether this instance's effective last running-text token is a
@@ -1122,8 +1151,13 @@ pub(crate) struct ConfigScopeIndex {
     all_unstable: bool,
     /// Macro names targeted by `push_macro`/`pop_macro`.
     pragma_pushed_or_popped: FxHashSet<Symbol>,
-    /// Macro names with a platform definition (TU-scope system header or `<built-in>`).
-    platform_macros: FxHashSet<Symbol>,
+    /// User macro names whose every read definition (live or skipped) is either
+    /// empty or a pure `[inline] namespace ... {` opener with no macro/open/
+    /// prefix/undef/push-pop taint (for split-cut paired opener exemption).
+    pure_split_openers: FxHashSet<String>,
+    /// User macro names whose every read definition (live or skipped) is either
+    /// empty or pure `}+` closing braces with no open/prefix/undef/push-pop taint.
+    pure_split_closers: FxHashSet<String>,
 }
 
 impl ConfigScopeIndex {
@@ -1143,7 +1177,8 @@ impl ConfigScopeIndex {
                 file_ends_at_boundary: FxHashMap::default(),
                 all_unstable: true,
                 pragma_pushed_or_popped: FxHashSet::default(),
-                platform_macros: FxHashSet::default(),
+                pure_split_openers: FxHashSet::default(),
+                pure_split_closers: FxHashSet::default(),
             };
         };
 
@@ -1499,6 +1534,7 @@ impl ConfigScopeIndex {
                     closed_chains: Vec::new(),
                     mentions: Vec::new(),
                     entered_children: Vec::new(),
+                    entered_sys_children: Vec::new(),
                     skipped_guard_children: Vec::new(),
                     ends_at_boundary: valid,
                     top_brace_depth: 0,
@@ -1562,8 +1598,30 @@ impl ConfigScopeIndex {
             &mut instances,
         );
 
-        let platform_macros: FxHashSet<Symbol> =
-            table.entries.iter().filter_map(|(&sym, e)| e.platform_def.then_some(sym)).collect();
+        let mut pure_split_openers: FxHashSet<String> = FxHashSet::default();
+        let mut pure_split_closers: FxHashSet<String> = FxHashSet::default();
+        if !table.all_unstable {
+            for (&sym, e) in &table.entries {
+                let clean_base = e.user_def
+                    && !e.is_open()
+                    && !e.platform_def
+                    && !e.defined_in_prefix
+                    && !e.has_undef
+                    && !e.has_paste
+                    && !table.pragma_pushed_or_popped.contains(&sym);
+                if !clean_base {
+                    continue;
+                }
+                if !e.non_pure_ns_opener_def
+                    && e.body_refs.iter().all(|r| !table.entries.contains_key(r))
+                {
+                    pure_split_openers.insert(interner.as_str(sym).to_owned());
+                }
+                if !e.non_pure_rbrace_def {
+                    pure_split_closers.insert(interner.as_str(sym).to_owned());
+                }
+            }
+        }
 
         Self {
             has_bmi_image,
@@ -1578,14 +1636,19 @@ impl ConfigScopeIndex {
             file_ends_at_boundary,
             all_unstable: table.all_unstable,
             pragma_pushed_or_popped: table.pragma_pushed_or_popped,
-            platform_macros,
+            pure_split_openers,
+            pure_split_closers,
         }
     }
 }
 
-/// Entry point called from `placement` after `check_gap`. `exempt_locs` holds
-/// invocation-start locations of paired macro openers proved by
-/// `validate_reopen_chain` (empty for public `placement_admissible`).
+/// Entry point called from `placement` after `check_gap`. `exempt_pairs` holds
+/// `(opener_loc, opener_name, closer_name)` tuples for paired macro openers
+/// proved by `validate_reopen_chain` (empty for public `placement_admissible`).
+/// An opener is exempted only if every read definition (live and skipped) of
+/// `opener_name` is empty or a pure `[inline] namespace ... {` opener and every
+/// read definition of `closer_name` is empty or pure `}+`, with neither open,
+/// platform, prefix-defined, `#undef`'d, or `push_macro`/`pop_macro`-tainted.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_config_scope_with_exemptions(
     ast: &Ast,
@@ -1597,7 +1660,7 @@ pub(crate) fn check_config_scope_with_exemptions(
     base: Loc,
     at: Loc,
     check_includers: bool,
-    exempt_locs: &[Loc],
+    exempt_pairs: &[(Loc, &str, &str)],
 ) -> Result<(), (PlacementReason, HazardCause)> {
     let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
     if cs.has_bmi_image {
@@ -1609,15 +1672,22 @@ pub(crate) fn check_config_scope_with_exemptions(
     if cs.system_includes_user.contains(&base) {
         return Err((PlacementReason::SystemIncludesUserText, HazardCause::SystemIncludesUserText));
     }
+    let exempt_locs: Vec<Loc> = exempt_pairs
+        .iter()
+        .filter(|&&(_, opener, closer)| {
+            cs.pure_split_openers.contains(opener) && cs.pure_split_closers.contains(closer)
+        })
+        .map(|&(loc, _, _)| loc)
+        .collect();
 
     // R1 + R2 + R3 for `[base, at)` in the queried instance.
-    check_instance_before_exempt(cs, base, at, exempt_locs)?;
+    check_instance_before_exempt(cs, base, at, &exempt_locs)?;
 
     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
-    check_gap_r4(pp, cs, base, at_gap_lo, at, exempt_locs)?;
+    check_gap_r4(pp, cs, base, at_gap_lo, at, &exempt_locs)?;
 
     // R4 for every enclosing namespace opening `O` of `at`.
-    check_enclosing_openings_r4(ast, sm, pp, index, cs, opening, exempt_locs)?;
+    check_enclosing_openings_r4(ast, sm, pp, index, cs, opening, &exempt_locs)?;
 
     if !check_includers {
         return Ok(());
@@ -1918,15 +1988,19 @@ fn build_includer_path(sm: &SourceManager, index: &PlacementIndex, base: Loc) ->
 }
 
 /// Returns true iff `instance` (and all its entered children) cannot `#undef`
-/// or alter macro `g`.
+/// or alter macro `g`. Fails closed on TU-scope system headers because their
+/// `#undef` directives are not scanned into the name table.
 fn instance_leaves_macro_alone(cs: &ConfigScopeIndex, base: Loc, g: Symbol) -> bool {
     if cs.tu_system_instances.contains(&base) {
-        return !cs.platform_macros.contains(&g);
+        return false;
     }
     let Some(scan) = cs.instances.get(&base) else {
         return false;
     };
-    if scan.row_mismatch || !scan.skipped_guard_children.is_empty() {
+    if scan.row_mismatch
+        || !scan.skipped_guard_children.is_empty()
+        || !scan.entered_sys_children.is_empty()
+    {
         return false;
     }
     if scan.macro_ops.iter().any(|op| op.sym == g) {
@@ -2024,7 +2098,9 @@ fn is_site_provably_dead(
         return false;
     }
     let def_hash = last_op.hash;
-    if p_scan.skipped_guard_children.iter().any(|&(h, _)| def_hash < h && h < site.hash) {
+    if p_scan.skipped_guard_children.iter().any(|&(h, _)| def_hash < h && h < site.hash)
+        || p_scan.entered_sys_children.iter().any(|&h| def_hash < h && h < site.hash)
+    {
         return false;
     }
     for child in &p_scan.entered_children {
@@ -2493,7 +2569,7 @@ fn lex_builtin_buffer(
                     "define" => {
                         if in_cmdline {
                             let _ = parse_user_define_into_table(
-                                sm, interner, &mut lexer, opts, table, true, true, None,
+                                sm, interner, &mut lexer, opts, table, true, false, true, None,
                             );
                         } else {
                             parse_platform_define_into_table(interner, &mut lexer, table);
@@ -2747,6 +2823,7 @@ fn lex_user_instance(
                                     opts,
                                     table,
                                     false,
+                                    in_prefix,
                                     in_prefix || ng.is_some(),
                                     ng,
                                 );
@@ -2779,7 +2856,7 @@ fn lex_user_instance(
                                     current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let target = lexer.next();
                                 if let TokKind::Identifier(sym) = target.kind {
-                                    table.mark_unstable(sym, ng);
+                                    table.mark_user_undef(sym, ng);
                                     let (guard_only_cond, in_other_cond) =
                                         classify_macro_op_cond(&cond_stack, top_guard_candidate);
                                     macro_ops.push(RawMacroOp {
@@ -3644,6 +3721,7 @@ fn parse_user_define_into_table(
     opts: LexOptions,
     table: &mut NameTable,
     cmdline: bool,
+    in_prefix: bool,
     unstable_def: bool,
     witness: Option<CondWitness>,
 ) -> Option<Symbol> {
@@ -3719,7 +3797,16 @@ fn parse_user_define_into_table(
         params: pparams.params,
         tokens,
     };
-    table.record_user_define(name, canon, parsed, cmdline, unstable_def, witness);
+    table.record_user_define(
+        interner,
+        name,
+        canon,
+        parsed,
+        cmdline,
+        in_prefix,
+        unstable_def,
+        witness,
+    );
     Some(name)
 }
 
@@ -4144,6 +4231,7 @@ fn analyze_instance(
             closed_chains: Vec::new(),
             mentions: Vec::new(),
             entered_children: Vec::new(),
+            entered_sys_children: Vec::new(),
             skipped_guard_children: Vec::new(),
             ends_at_boundary: false,
             top_brace_depth: 0,
@@ -4174,6 +4262,7 @@ fn analyze_instance(
     let mut closed_chains: Vec<ClosedChain> = Vec::new();
     let mut mentions: Vec<MentionRecord> = Vec::new();
     let mut entered_children: Vec<EnteredChild> = Vec::new();
+    let mut entered_sys_children: Vec<Loc> = Vec::new();
     let mut skipped_guard_children: Vec<(Loc, Option<FileId>)> = Vec::new();
 
     let mut cond_stack: Vec<CondFrame> = Vec::new();
@@ -4311,6 +4400,7 @@ fn analyze_instance(
                 match pp.incs()[inc_idx].outcome {
                     IncOutcome::Entered { base: child_base } => {
                         if tu_system_instances.contains(&child_base) {
+                            entered_sys_children.push(hash);
                             if system_includes_user.contains(&child_base) {
                                 hazards.push(Hazard {
                                     at: hash,
@@ -4656,6 +4746,7 @@ fn analyze_instance(
         closed_chains,
         mentions,
         entered_children,
+        entered_sys_children,
         skipped_guard_children,
         ends_at_boundary: at_boundary,
         top_brace_depth,
@@ -4805,8 +4896,9 @@ fn append_paste_operand(
     match tok {
         CanonTok::Ident(sym) => {
             if let Some(pidx) = canon.params.iter().position(|&p| p == *sym) {
+                // Fail closed on empty `##` operands and multi-token/non-ident/non-pp-number
+                // operands (no placemarker pasting).
                 match args[pidx] {
-                    [] => true,
                     [ScanEvent::Ident { sym: asym, .. }] => {
                         buf.push_str(interner.as_str(*asym));
                         true
@@ -4836,6 +4928,72 @@ fn append_paste_operand(
     }
 }
 
+/// Scope-relevant C++ keywords that must never be certified when formed by `##`.
+fn is_scope_keyword(s: &str) -> bool {
+    matches!(s, "namespace" | "extern" | "inline" | "using" | "export" | "module" | "import")
+}
+
+/// Returns true iff `canon` is an object-like empty definition or one or more
+/// pure `[inline] namespace [ident (:: [inline] ident)*] {` openers (no
+/// declarations, attributes, closing braces, `extern`, or `##`).
+fn is_pure_ns_opener_or_empty(interner: &Interner, canon: &CanonDef) -> bool {
+    if canon.func_like || canon.variadic {
+        return false;
+    }
+    let toks = &canon.tokens;
+    if toks.is_empty() {
+        return true;
+    }
+    let mut i = 0;
+    while i < toks.len() {
+        if let Some(CanonTok::Ident(s)) = toks.get(i)
+            && interner.as_str(*s) == "inline"
+        {
+            i += 1;
+        }
+        let Some(CanonTok::Ident(ns)) = toks.get(i) else {
+            return false;
+        };
+        if interner.as_str(*ns) != "namespace" {
+            return false;
+        }
+        i += 1;
+        if let Some(CanonTok::Ident(name)) = toks.get(i) {
+            if is_scope_keyword(interner.as_str(*name)) {
+                return false;
+            }
+            i += 1;
+            while matches!(toks.get(i), Some(CanonTok::Punct(Punct::ColonColon))) {
+                i += 1;
+                if let Some(CanonTok::Ident(s)) = toks.get(i)
+                    && interner.as_str(*s) == "inline"
+                {
+                    i += 1;
+                }
+                let Some(CanonTok::Ident(seg)) = toks.get(i) else {
+                    return false;
+                };
+                if is_scope_keyword(interner.as_str(*seg)) {
+                    return false;
+                }
+                i += 1;
+            }
+        }
+        if !matches!(toks.get(i), Some(CanonTok::Punct(Punct::LBrace))) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Returns true iff `canon` is an object-like empty definition or pure `}+`.
+fn is_pure_rbraces_or_empty(canon: &CanonDef) -> bool {
+    !canon.func_like
+        && !canon.variadic
+        && canon.tokens.iter().all(|t| matches!(t, CanonTok::Punct(Punct::RBrace)))
+}
+
 fn pasted_result_is_closed(
     interner: &Interner,
     opts: LexOptions,
@@ -4863,16 +5021,19 @@ fn pasted_result_is_closed(
     match t1.kind {
         TokKind::PpNumber => true,
         TokKind::Identifier(psym) => {
+            let p_str = interner.as_str(psym);
             if psym == pragma_op_sym
                 || psym == va_opt_sym
                 || psym == defined_sym
-                || is_fixed_builtin_macro(interner.as_str(psym))
+                || is_scope_keyword(p_str)
+                || is_fixed_builtin_macro(p_str)
             {
                 return false;
             }
-            table.entries.get(&psym).is_none_or(|pe| {
-                !pe.hot && !pe.unstable && !pe.paste_star && !pe.any_func_like && !pe.is_open()
-            })
+            // Reject ANY identifier known to the unit's macro table (live or
+            // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
+            // or targeted by `push_macro`/`pop_macro`).
+            !table.entries.contains_key(&psym)
         }
         _ => false,
     }
@@ -5485,6 +5646,7 @@ mod tests {
                 closed_chains: Vec::new(),
                 mentions: Vec::new(),
                 entered_children: Vec::new(),
+                entered_sys_children: Vec::new(),
                 skipped_guard_children: Vec::new(),
                 ends_at_boundary: false,
                 top_brace_depth: 0,
@@ -5509,7 +5671,8 @@ mod tests {
             file_ends_at_boundary: FxHashMap::default(),
             all_unstable: false,
             pragma_pushed_or_popped: FxHashSet::default(),
-            platform_macros: FxHashSet::default(),
+            pure_split_openers: FxHashSet::default(),
+            pure_split_closers: FxHashSet::default(),
         };
         assert_eq!(
             check_instance_before(&cs, base, base),
