@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+#[path = "using_declaration_routes/wp5227.rs"]
+mod wp5227;
 
 use std::path::Path;
 

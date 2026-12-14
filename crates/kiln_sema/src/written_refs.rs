@@ -1253,6 +1253,11 @@ impl Sema<'_, '_> {
         let Some(id) = self.push_written_ref(range, entity, found, RefRole::Nns, q, flags) else {
             return q;
         };
+        if let Nns::Type { prefix: Some(prefix), .. } = component
+            && let Some(class) = self.written_nns_class(prefix)
+        {
+            self.note_class_type_routes(id, class);
+        }
         let link = RefQualifier::entry(id);
         let dependent_type = match component {
             Nns::Type { ty, .. } => self.ast.types.is_dependent(ty),
@@ -1339,6 +1344,9 @@ impl Sema<'_, '_> {
             None => (None, None, REF_UNRESOLVED),
         };
         let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        if let Some((_, Some(class))) = lookup {
+            self.note_class_type_routes(id, class);
+        }
         if flags == REF_UNRESOLVED
             && let Some((name, Some(_))) = lookup
         {
@@ -1533,6 +1541,9 @@ impl Sema<'_, '_> {
             None => (None, REF_DEPENDENT),
         };
         let id = self.push_written_ref(range, entity, found, role, q, flags)?;
+        if let Some(class) = lookup.1 {
+            self.note_class_type_routes(id, class);
+        }
         // A dependent `nns::template name` is resolved by the
         // instantiation, found again by where its name is written (stage
         // 4, spec/ast.md §18.9.4).
@@ -3320,7 +3331,7 @@ impl Sema<'_, '_> {
         {
             let rs = if let Some(entity) = r.entity {
                 if self.is_member_or_builtin_fn(entity) {
-                    self.implicit_member_entry_routes(entity, r.found, name)
+                    self.written_implicit_member_routes(&r, entity, name)
                 } else if matches!(r.how, RefLookup::Adl | RefLookup::Both) {
                     let (routes, ord_ok) = if r.how == RefLookup::Both {
                         (
@@ -3453,7 +3464,7 @@ impl Sema<'_, '_> {
             {
                 let name = self.ast.decls.get(self.winner_lookup_key(entity)).name();
                 if name != DeclName::EMPTY {
-                    let rs = self.implicit_member_entry_routes(entity, r.found, name);
+                    let rs = self.written_implicit_member_routes(&r, entity, name);
                     self.ast.written_refs.set_routes(id, rs);
                 }
             }
@@ -3890,7 +3901,7 @@ impl Sema<'_, '_> {
             self.set_written_udir(id, udir);
         }
         let rs = if self.is_member_or_builtin_fn(entity) {
-            self.implicit_member_entry_routes(entity, r.found, name)
+            self.written_implicit_member_routes(&r, entity, name)
         } else {
             self.compute_ordinary_routes(name, entity, ord_prov.as_ref())
         };
@@ -3970,6 +3981,38 @@ impl Sema<'_, '_> {
         } else {
             self.ast.written_refs.intern_routes(&[name], &[], 0)
         }
+    }
+
+    /// Give a written member function's actual raw lookup origins when the
+    /// unqualified scope walk still identifies its naming class.
+    fn written_implicit_member_routes(
+        &mut self,
+        row: &WrittenRef,
+        entity: DeclId,
+        name: DeclName,
+    ) -> RouteSetId {
+        if row.flags & (REF_INEXACT | REF_UNRESOLVED | REF_DEPENDENT) == 0
+            && self.is_class_member_fn(entity)
+            && self.kind_of(entity) != DeclKind::CXXConstructor
+        {
+            let _quiet = kiln_ast::ast::audit_quiet();
+            let kind = crate::lookup::LookupKind::Ordinary;
+            if let Some((_, p)) = self.written_walk(row, name, kind)
+                && p.in_class
+                && let Some(class) = p.scope
+                && let Some(routes) = self.specifier_member_routes(
+                    class,
+                    row.role,
+                    Some(entity),
+                    row.found,
+                    Some(name),
+                    MemberRouteRead::Evidence,
+                )
+            {
+                return routes;
+            }
+        }
+        self.implicit_member_entry_routes(entity, row.found, name)
     }
 
     /// Route set for a pattern-row (`SpecRef` / `SubstRef`) unqualified
@@ -4903,10 +4946,16 @@ impl Sema<'_, '_> {
             .ast
             .shadow_using(target)
             .is_some_and(|using| self.kind_of(using) == DeclKind::Using);
+        let class_type_name = Self::class_type_route_role(r.role)
+            && self
+                .ast
+                .semantic_parent(target)
+                .is_some_and(|parent| kiln_ast::assoc::is_class_kind(self.kind_of(parent)));
         let qual_ns = self.written_namespace_qualifier(id, r);
-        if !may_inject && !may_udir && !has_shadow && qual_ns.is_none() {
+        if !may_inject && !may_udir && !has_shadow && !class_type_name && qual_ns.is_none() {
             return None;
         }
+        let _quiet = class_type_name.then(kiln_ast::ast::audit_quiet);
         let name = self.ast.decls.get(target).name();
         if name == DeclName::EMPTY {
             return None;
@@ -4991,6 +5040,12 @@ impl Sema<'_, '_> {
             // declaration of the same type was found by a directive.
             self.record_ordinary_nonfunction_routes(id, name, key, &found, &p);
         }
+        if injected.is_none()
+            && p.in_class
+            && let Some(class) = p.scope
+        {
+            self.note_class_type_routes(id, class);
+        }
         Some((injected, udir))
     }
 
@@ -5046,6 +5101,35 @@ impl Sema<'_, '_> {
                 crate::lookup::LookupKind::Tag
             }
             _ => crate::lookup::LookupKind::Ordinary,
+        }
+    }
+
+    fn class_type_route_role(role: RefRole) -> bool {
+        matches!(role, RefRole::Type | RefRole::Template | RefRole::Nns | RefRole::Base)
+    }
+
+    /// The type parser knows the concrete naming class, even when the
+    /// written qualifier row names its primary template.
+    fn note_class_type_routes(&mut self, id: WrittenRefId, class: DeclId) {
+        let row = *self.ast.written_refs.get(id);
+        if !Self::class_type_route_role(row.role)
+            || row.flags & (REF_UNRESOLVED | REF_DEPENDENT | REF_INEXACT) != 0
+            || row.how == RefLookup::Injected
+            || row.qualifier.link() == QualLink::Specifier
+            || row.entity.is_none()
+            || self.ast.written_refs.route_set_id(id).is_some()
+        {
+            return;
+        }
+        if let Some(routes) = self.specifier_member_routes(
+            class,
+            row.role,
+            row.entity,
+            row.found,
+            None,
+            MemberRouteRead::Evidence,
+        ) {
+            self.ast.written_refs.set_routes(id, routes);
         }
     }
 

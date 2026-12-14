@@ -19733,14 +19733,16 @@ Two distinct concrete specializations do not match. Exact macro-spelled
 tokens use their written-reference IDs and the same evidence as file
 tokens. Inexact or unresolved entries answer `Unknown`.
 
-On a `WrittenRef` to a member brought in by a class-scope using-declaration,
-a class-qualified expression or explicit member access can establish the
-origin from complete member routes. Type-valued specifiers such as
-`decltype(e)::` can also supply member routes (§18.16.4, WP-4537). A type,
-template name, or nested-name-specifier with an ordinary class qualifier
-such as `D::` has missing origin evidence. An unqualified use resolved in
-the class, including a call, also has missing origin evidence. Both cases
-give `Unknown(MissingOrigin)` for that using-declaration (WP-5227).
+A `WrittenRef` with complete member routes can identify a class-scope
+using-declaration. These routes cover class-qualified expressions, explicit
+member access, and type-valued qualifiers such as `decltype(e)::` (§18.16.4,
+WP-4537). An ordinary class qualifier supplies its actual naming class for a
+type, template name, nested-name-specifier or base-specifier. Unqualified
+type names and member functions use the class where lookup stopped
+([class.member.lookup], WP-5227). A proved direct member or base route has
+an empty using-declaration chain. A class lookup with unresolved dependent
+bases, an ambiguous result, or origin paths coalesced across base subobjects
+cannot prove a using-declaration chain.
 
 When ADL also finds the selected entity, `Selected` and `Several` give
 the ADL routes separately, in the same chain order. For example, a
