@@ -109,15 +109,18 @@ impl Sema<'_, '_> {
                 }
             }
             K::MakeSigned | K::MakeUnsigned => {
+                if let Some(e) = self.ast.types.as_enum(t) {
+                    self.note_enum_underlying_read(e);
+                }
                 return self.change_signedness(t, kind == K::MakeSigned, loc);
             }
             K::UnderlyingType => {
-                if self.ast.types.as_enum(t).is_none() {
+                let Some(e) = self.ast.types.as_enum(t) else {
                     if !self.transform_quiet(TraitFailure::BadOperand(t)) {
                         self.error(DiagId::sema_only_enums_have_underlying, loc);
                     }
                     return None;
-                }
+                };
                 // [meta.trans.other]: an enumeration without a fixed
                 // underlying type is incomplete until its closing brace
                 // ([dcl.enum]/6), and its underlying type is not yet
@@ -129,22 +132,14 @@ impl Sema<'_, '_> {
                 if !self.require_complete(t, loc) {
                     let ty = self.ty_arg(t);
                     let d = self.diag(DiagId::sema_underlying_type_of_incomplete_enum, loc).arg(ty);
-                    let d = match self.ast.types.as_enum(t) {
-                        Some(e) => {
-                            let at = self.ast.latest(e);
-                            let note = self
-                                .diag(
-                                    DiagId::note_forward_declaration,
-                                    self.ast.decls.get(at).loc(),
-                                )
-                                .arg(format!("'{}'", self.qualified_decl_name(e)));
-                            d.with_note(note)
-                        }
-                        None => d,
-                    };
-                    self.emit(d);
+                    let at = self.ast.latest(e);
+                    let note = self
+                        .diag(DiagId::note_forward_declaration, self.ast.decls.get(at).loc())
+                        .arg(format!("'{}'", self.qualified_decl_name(e)));
+                    self.emit(d.with_note(note));
                     return None;
                 }
+                self.note_enum_underlying_read(e);
                 crate::conv::rank::enum_data(self, t).and_then(|d| d.int_type)?
             }
         })

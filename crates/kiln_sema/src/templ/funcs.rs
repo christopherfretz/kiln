@@ -225,6 +225,7 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
+        self.note_spec_enum_args(spec);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };

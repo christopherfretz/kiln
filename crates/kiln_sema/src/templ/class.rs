@@ -2090,6 +2090,7 @@ impl Sema<'_, '_> {
         if kind != Some(SpecKind::ExplicitSpecialization) {
             self.note_partial_head_bits(spec);
         }
+        self.note_spec_enum_args(spec);
         let Ok(matched) = selected else {
             self.link_completion(spec, None);
             return false;

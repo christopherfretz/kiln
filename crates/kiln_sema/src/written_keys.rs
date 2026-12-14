@@ -2664,6 +2664,9 @@ impl Sema<'_, '_> {
         if mode == KeyMode::Record && kind != SubstKind::BaseClause {
             self.link_pattern_bit(template, region_decl);
         }
+        if mode == KeyMode::Record {
+            self.charge_key_for_enum_args(KeyScopeId(id), args, payload);
+        }
         Some(KeyScopeId(id))
     }
 
@@ -5748,6 +5751,9 @@ impl Sema<'_, '_> {
             let _ = self.close_attempt_key(inner, CloseKind::Aborted);
         }
         self.drain_base_choice_reads();
+        if let DeductionClose::Failed { args, .. } | DeductionClose::Rejected { args, .. } = close {
+            self.charge_key_for_enum_args(id, args, None);
+        }
         let mut s = self.key_scopes.scopes.pop()?;
         debug_assert_eq!(s.kind, SubstKind::Deduction);
         if let Some(f) = self.inst.stack.frames.get_mut(s.frame as usize)
@@ -9074,6 +9080,23 @@ impl Sema<'_, '_> {
         if !dependent {
             let missed = self.end_member_extent_as(me, None);
             let late = self.key_scopes.last_late.take();
+            if missed || late.is_some() {
+                // A member enumeration whose own declaration read a missed
+                // part (an enumerator value or enum-base) carries its bit on
+                // the enumeration itself, so a reader receiving the
+                // enumeration as a template argument sees it without
+                // charging unrelated clean enumerations of the same class.
+                for d in self.members_declared_after(c, last) {
+                    if self.kind_of(d) != DeclKind::Enum {
+                        continue;
+                    }
+                    if missed {
+                        let _ = self.insert_extent_miss(self.ast.first(d));
+                    } else if let Some(v) = late {
+                        self.late_publish_vertex(LateNode::Extent(self.ast.first(d)), v);
+                    }
+                }
+            }
             if head.unwrap_or(missed) {
                 self.note_member_head_bits(c, last);
             } else if head.is_none()
@@ -11711,8 +11734,15 @@ impl Sema<'_, '_> {
     fn var_template_init_account(&self, e: ExprId, key_args: Option<ArgListId>) -> VarInitAccount {
         let var = self.ast.exprs.decl(e);
         if let Some((_, info)) = self.ast.spec_info(var) {
-            if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
+            if !matches!(self.kind_of(var), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
                 return VarInitAccount::Complete;
+            }
+            if info.kind == SpecKind::ExplicitSpecialization {
+                return if self.var_init_read_missed(var) {
+                    VarInitAccount::Charge
+                } else {
+                    VarInitAccount::Complete
+                };
             }
             let pattern = self.var_pattern_def(var).unwrap_or(info.from);
             let source = self.written_var_initializer(pattern);
@@ -19806,21 +19836,23 @@ impl Sema<'_, '_> {
             } else if !missed && !waits.is_empty() && self.is_ns_decl_target(v) {
                 self.late_publish(LateNode::Extent(self.ast.first(v)), &waits);
             }
-            // A partial specialization's initializer is read only by the
-            // specializations instantiated from it (its own bit), not by
-            // the primary's other specializations.
+            // A variable's initializer (a partial or explicit specialization,
+            // or an out-of-line member) belongs only to that entity (already
+            // recorded above), not to its template's specialization-head bits
+            // or an enclosing class template's selection bit.
+            let var_init_split = self.ast.decls.var(v).is_some();
             let head_part_missed = match at_init {
-                Some((before, _)) if self.ast.partial_spec_info(v).is_some() => before,
+                Some((before, _)) if var_init_split => before,
                 _ => missed,
             };
             if !self.key_scopes.ns_decls[i].class_body {
                 if head_part_missed {
                     let _ = self.insert_head_bits(v);
                 } else {
-                    // The head part's waits: a partial specialization's
-                    // stop at its initializer, as its miss does.
+                    // The head part's waits: a variable declarator's stop at
+                    // its initializer, as its miss does.
                     let n = match (at_init, init_late) {
-                        (Some(_), Some(n)) if self.ast.partial_spec_info(v).is_some() => n,
+                        (Some(_), Some(n)) if var_init_split => n,
                         _ => waits.len(),
                     };
                     let head_waits = waits[..n.min(waits.len())].to_vec();
@@ -20459,9 +20491,11 @@ impl Sema<'_, '_> {
                 self.named_extent_missed(e)
             });
         }
-        if !missed && let Some((_, i)) = self.ast.spec_info(d) {
-            missed = i.kind != SpecKind::ExplicitSpecialization
-                && self.named_extent_missed(self.ast.first(i.template));
+        if !missed
+            && let Some((_, i)) = self.ast.spec_info(d)
+            && i.kind != SpecKind::ExplicitSpecialization
+        {
+            missed = self.template_extent_missed(i.template);
         }
         // A structured binding reads its decomposition's declaration: the
         // binding's type and referent come from the decomposition
@@ -20483,6 +20517,20 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Whether template `tmpl`, or a member template it was instantiated from,
+    /// has a missed declaration extent (spec/ast.md §18.14.11).
+    fn template_extent_missed(&self, tmpl: DeclId) -> bool {
+        let mut t = Some(self.ast.first(tmpl));
+        for _ in 0..16 {
+            let Some(d) = t else { return false };
+            if self.named_extent_missed(d) {
+                return true;
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
+        }
+        false
+    }
+
     /// The template `tmpl`'s declaration extent missed (a non-dependent
     /// read of its pattern or head at namespace scope, spec/ast.md
     /// §18.14.11, WP-5062): the holder declaring a specialization of it
@@ -20491,36 +20539,14 @@ impl Sema<'_, '_> {
         if self.no_extent_bits() || !self.extent_events_recorded() {
             return;
         }
-        if self.named_extent_missed(self.ast.first(tmpl)) {
+        if self.template_extent_missed(tmpl) {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
     }
 
-    /// A recording key scope `id` substitutes template `template`, whose
-    /// declaration extent missed: the key reads the pattern's
-    /// definition-time reads (spec/ast.md §18.14.11, WP-5062).
-    fn charge_key_for_template_extent(&mut self, id: KeyScopeId, template: DeclId) {
-        if self.no_extent_bits() {
-            return;
-        }
-        let first = self.ast.first(template);
-        let missed = match self.key_scopes.extents.iter().find(|e| e.entity == first) {
-            Some(e) => e.missed,
-            None => self.templ.extent_miss.contains(&first),
-        };
-        if !missed {
-            // A clear bit that waits on a late charge: the key waits too
-            // (WP-5121).
-            if let Some(e) = self.late_node_edge(LateNode::Extent(first))
-                && let Some(s) = self.key_scopes.scopes.get(id.0 as usize)
-                && s.mode == KeyMode::Record
-                && !self.key_scopes.extents.iter().any(|x| x.entity == first)
-            {
-                late::push_edge(&mut self.key_scopes.scopes[id.0 as usize].late, e);
-                self.ast.written_refs.note_subst_late_work(1);
-            }
-            return;
-        }
+    /// Charges recording key scope `id` with one `ExtentSummary` miss when it
+    /// opened over a missed template extent or a missed enumeration argument.
+    fn charge_key_scope_extent_summary(&mut self, id: KeyScopeId) {
         let Some(s) = self.key_scopes.scopes.get_mut(id.0 as usize) else { return };
         if s.mode != KeyMode::Record {
             return;
@@ -20535,6 +20561,317 @@ impl Sema<'_, '_> {
             && self.key_scopes.image_builds == 0
         {
             self.ast.written_refs.note_extent_charge(ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// A recording key scope `id` substitutes template `template`, whose
+    /// declaration extent missed: the key reads the pattern's
+    /// definition-time reads (spec/ast.md §18.14.11, WP-5062). Walks
+    /// `instantiated_from` for instantiated member templates.
+    fn charge_key_for_template_extent(&mut self, id: KeyScopeId, template: DeclId) {
+        if self.no_extent_bits() {
+            return;
+        }
+        let mut waits = Vec::new();
+        let mut t = Some(self.ast.first(template));
+        for _ in 0..16 {
+            let Some(d) = t else { break };
+            let missed = match self.key_scopes.extents.iter().find(|e| e.entity == d) {
+                Some(e) => e.missed,
+                None => self.templ.extent_miss.contains(&d),
+            };
+            if missed {
+                self.charge_key_scope_extent_summary(id);
+                return;
+            }
+            if !self.key_scopes.extents.iter().any(|x| x.entity == d)
+                && let Some(e) = self.late_node_edge(LateNode::Extent(d))
+            {
+                late::push_edge(&mut waits, e);
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
+        }
+        if !waits.is_empty()
+            && self.key_scopes.scopes.get(id.0 as usize).is_some_and(|s| s.mode == KeyMode::Record)
+        {
+            let scope_late = &mut self.key_scopes.scopes[id.0 as usize].late;
+            for e in waits {
+                late::push_edge(scope_late, e);
+                self.ast.written_refs.note_subst_late_work(1);
+            }
+        }
+    }
+
+    /// Whether enumeration `e`'s underlying type or selection carries a miss
+    /// (spec/ast.md §18.14.11, WP-5097): its own declaration-extent bit (set
+    /// by a missed enum-base, head attributes, or unfixed enumerator values),
+    /// any template pattern it was instantiated from, its enumerators' bits
+    /// when its underlying type is not fixed, or its enclosing class's
+    /// selection facts (rule S). Any clear pending late bit is appended to
+    /// `waits`.
+    fn enum_arg_missed(&self, e: DeclId, waits: &mut Vec<LateEdge>) -> bool {
+        let first = self.ast.first(e);
+        if let Some(x) = self.key_scopes.extents.iter().find(|x| x.entity == first) {
+            if x.missed {
+                return true;
+            }
+        } else {
+            if self.templ.extent_miss.contains(&first) {
+                return true;
+            }
+            if let Some(edge) = self.late_node_edge(LateNode::Extent(first)) {
+                late::push_edge(waits, edge);
+            }
+        }
+        let mut cur = e;
+        for _ in 0..16 {
+            let Some(p) = self.ast.instantiated_from(cur).filter(|&p| p != cur) else { break };
+            let pf = self.ast.first(p);
+            if self.templ.extent_miss.contains(&pf) {
+                return true;
+            }
+            if let Some(edge) = self.late_node_edge(LateNode::Extent(pf)) {
+                late::push_edge(waits, edge);
+            }
+            cur = p;
+        }
+        let def = self.ast.definition(e).unwrap_or(e);
+        let fixed = self.ast.decls.enumeration(def).is_some_and(EnumData::is_fixed);
+        if !fixed {
+            let mut cur = def;
+            for _ in 0..16 {
+                for m in self.ast.decls.members(cur) {
+                    let mf = self.ast.first(m);
+                    if self.templ.extent_miss.contains(&mf) {
+                        return true;
+                    }
+                    if let Some(edge) = self.late_node_edge(LateNode::Extent(mf)) {
+                        late::push_edge(waits, edge);
+                    }
+                }
+                let Some(p) = self.ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                    break;
+                };
+                cur = self.ast.definition(p).unwrap_or(p);
+            }
+        }
+        if !self.no_selection_facts() {
+            let mut parent = self.ast.semantic_parent(e);
+            for _ in 0..16 {
+                let Some(p) = parent else { break };
+                if self.kind_of(p) == DeclKind::Enum {
+                    parent = self.ast.semantic_parent(p);
+                    continue;
+                }
+                if !matches!(
+                    self.kind_of(p),
+                    DeclKind::CXXRecord
+                        | DeclKind::ClassTemplateSpecialization
+                        | DeclKind::ClassTemplatePartialSpecialization
+                ) {
+                    break;
+                }
+                let pf = self.ast.first(p);
+                if self.templ.selection_miss.contains(&pf) {
+                    return true;
+                }
+                if let Some(edge) = self.late_node_edge(LateNode::Selection(pf)) {
+                    late::push_edge(waits, edge);
+                }
+                if let Some((_, info)) = self.ast.spec_info(p) {
+                    let mut tmpl = Some(self.ast.first(info.template));
+                    for _ in 0..16 {
+                        let Some(td) = tmpl else { break };
+                        if self.templ.selection_miss.contains(&td) {
+                            return true;
+                        }
+                        if let Some(edge) = self.late_node_edge(LateNode::Selection(td)) {
+                            late::push_edge(waits, edge);
+                        }
+                        tmpl = self
+                            .ast
+                            .instantiated_from(td)
+                            .map(|f| self.ast.first(f))
+                            .filter(|&f| f != td);
+                    }
+                }
+                parent = self.ast.semantic_parent(p);
+            }
+        }
+        false
+    }
+
+    /// Whether canonical type `ty` reaches an enumeration whose underlying
+    /// type or selection carries a miss ([`Self::enum_arg_missed`]).
+    fn type_enum_missed(
+        &self,
+        ty: QualType,
+        waits: &mut Vec<LateEdge>,
+        seen: &mut FxHashSet<DeclId>,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        match self.ast.types.canonical_view(ty) {
+            TypeView::Enum(e) => seen.insert(self.ast.first(e)) && self.enum_arg_missed(e, waits),
+            TypeView::Pointer(t)
+            | TypeView::LValueRef(t)
+            | TypeView::RValueRef(t)
+            | TypeView::IncompleteArray(t)
+            | TypeView::Complex(t)
+            | TypeView::Atomic(t)
+            | TypeView::ExtQual { base: t, .. }
+            | TypeView::DependentAddrSpace { pointee: t, .. }
+            | TypeView::PackExpansion { pattern: t, .. } => {
+                self.type_enum_missed(t, waits, seen, depth + 1)
+            }
+            TypeView::ConstantArray(a) => self.type_enum_missed(a.elem, waits, seen, depth + 1),
+            TypeView::VariableArray { elem, .. }
+            | TypeView::DependentSizedArray { elem, .. }
+            | TypeView::Vector { elem, .. }
+            | TypeView::DependentVector { elem, .. } => {
+                self.type_enum_missed(elem, waits, seen, depth + 1)
+            }
+            TypeView::MemberPointer { pointee, class } => {
+                self.type_enum_missed(pointee, waits, seen, depth + 1)
+                    || self.type_enum_missed(QualType::unqual(class), waits, seen, depth + 1)
+            }
+            TypeView::Function(p) => {
+                self.type_enum_missed(p.ret(), waits, seen, depth + 1)
+                    || self
+                        .ast
+                        .types
+                        .params(&p)
+                        .iter()
+                        .any(|&param| self.type_enum_missed(param, waits, seen, depth + 1))
+            }
+            TypeView::Record(d) => {
+                let mut cur = Some(d);
+                for _ in 0..16 {
+                    let Some(r) = cur else { break };
+                    if let Some((_, info)) = self.ast.spec_info(r)
+                        && seen.insert(self.ast.first(r))
+                        && self.arg_list_enum_missed(info.args, waits, seen, depth + 1)
+                    {
+                        return true;
+                    }
+                    cur = self.ast.semantic_parent(r).filter(|&p| {
+                        matches!(
+                            self.kind_of(p),
+                            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+                        )
+                    });
+                }
+                false
+            }
+            TypeView::TemplateSpecialization { args, .. }
+            | TypeView::DependentTemplateSpecialization { args, .. }
+            | TypeView::SubstTemplateTypeParmPack { pack: args, .. } => {
+                self.arg_list_enum_missed(args, waits, seen, depth + 1)
+            }
+            TypeView::PackIndexing { pattern, selected, .. } => {
+                self.type_enum_missed(selected.unwrap_or(pattern), waits, seen, depth + 1)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether template argument list `list` contains an enumeration whose
+    /// underlying type or selection carries a miss ([`Self::enum_arg_missed`]).
+    fn arg_list_enum_missed(
+        &self,
+        list: ArgListId,
+        waits: &mut Vec<LateEdge>,
+        seen: &mut FxHashSet<DeclId>,
+        depth: u32,
+    ) -> bool {
+        if depth > 16 || list == ArgListId::EMPTY {
+            return false;
+        }
+        for arg in self.ast.types.args(list) {
+            let missed = match arg.view() {
+                ArgView::Type(ty) | ArgView::Value { ty, .. } => {
+                    self.type_enum_missed(ty, waits, seen, depth + 1)
+                }
+                ArgView::Expr { expr, .. } => {
+                    self.type_enum_missed(self.ast.exprs.get(expr).ty(), waits, seen, depth + 1)
+                }
+                ArgView::Pack(pack) => self.arg_list_enum_missed(pack, waits, seen, depth + 1),
+                ArgView::Null
+                | ArgView::Template(_)
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Profile(_) => false,
+            };
+            if missed {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Probes enumeration template arguments of recording key scope `id`
+    /// (spec/ast.md §18.14.11, WP-5097): an enumeration passed as a template
+    /// argument can have its underlying type read by promotions, conversions,
+    /// unary transforms, or constant expressions without a naming probe.
+    fn charge_key_for_enum_args(
+        &mut self,
+        id: KeyScopeId,
+        args: ArgListId,
+        payload: Option<ArgListId>,
+    ) {
+        if self.no_extent_bits() && self.no_selection_facts() {
+            return;
+        }
+        if !self.key_scopes.scopes.get(id.0 as usize).is_some_and(|s| s.mode == KeyMode::Record) {
+            return;
+        }
+        let mut waits = Vec::new();
+        let mut seen = FxHashSet::default();
+        let missed = self.arg_list_enum_missed(args, &mut waits, &mut seen, 0)
+            || payload
+                .filter(|&p| p != args)
+                .is_some_and(|p| self.arg_list_enum_missed(p, &mut waits, &mut seen, 0));
+        if missed {
+            self.charge_key_scope_extent_summary(id);
+        } else if !waits.is_empty() {
+            let scope_late = &mut self.key_scopes.scopes[id.0 as usize].late;
+            for e in waits {
+                late::push_edge(scope_late, e);
+                self.ast.written_refs.note_subst_late_work(1);
+            }
+        }
+    }
+
+    /// Probes enumeration template arguments of specialization `spec` under
+    /// its open instantiation extent (spec/ast.md §18.14.11, WP-5097).
+    pub(crate) fn note_spec_enum_args(&mut self, spec: DeclId) {
+        if (self.no_extent_bits() && self.no_selection_facts()) || !self.extent_events_recorded() {
+            return;
+        }
+        let Some((_, info)) = self.ast.spec_info(spec) else { return };
+        let args = info.args;
+        let mut waits = Vec::new();
+        let mut seen = FxHashSet::default();
+        if self.arg_list_enum_missed(args, &mut waits, &mut seen, 0) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        } else if !waits.is_empty() {
+            self.late_inherit_list(&waits, None);
+        }
+    }
+
+    /// Probes enumeration `e` where a unary type transform reads its
+    /// underlying type (`__underlying_type`, `__make_signed`,
+    /// `__make_unsigned`; spec/ast.md §18.14.11, WP-5097).
+    pub(crate) fn note_enum_underlying_read(&mut self, e: DeclId) {
+        if (self.no_extent_bits() && self.no_selection_facts()) || !self.extent_events_recorded() {
+            return;
+        }
+        let mut waits = Vec::new();
+        if self.enum_arg_missed(e, &mut waits) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        } else if !waits.is_empty() {
+            self.late_inherit_list(&waits, None);
         }
     }
 }

@@ -16578,12 +16578,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   arguments); a class template partial specialization its own only; a variable template partial
   specialization its own and its primary template's; an explicit specialization
   of a class, function or variable template its primary template's; an explicitly specialized member
-  of an implicit instantiation the template of the enclosing specialization's; a variable template
-  partial specialization's initializer only that partial specialization's own. A primary template's
+  of an implicit instantiation the template of the enclosing specialization's; a variable
+  declarator's initializer (a partial or explicit specialization of a variable template, an
+  explicitly specialized static data member, or an out-of-line static data member of a class
+  specialization) only that entity's own, not its template's head bit or an enclosing class
+  template's selection bit (WP-5097). A primary template's
   bit covers its head and its explicit specializations (which specialization is explicit decides what
   a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
-  bits), a deduction key (the function template's), the instantiation of a variable template's
-  specialization (the variable template's), forming a specialization name of a class template
+  bits, walking `instantiated_from` for instantiated member templates), a deduction key (the function
+  template's), the instantiation and naming of a variable or function template's specialization (the
+  template's and any member template it was instantiated from, WP-5097; constant evaluation of a
+  variable template explicit specialization also consults its own bit when passed without a naming
+  probe, such as by reference as a non-type template argument), forming a specialization name of a class template
   (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
   bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
   `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
@@ -16830,11 +16836,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   conjunction whose first is false) still sets the bit.
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
-  charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
-  enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
+  charges. **Enumeration template arguments** (WP-5097): an enumeration passed as a template argument
+  (directly, through a compound type, function type, class template specialization, or as the type of
+  a non-type template argument) can have its underlying type read by `sizeof`, `alignof`,
+  `__underlying_type`, `__make_signed`, `__make_unsigned`, integral promotions, overload resolution,
+  or constant-expression signedness checks without naming the enumeration inside the pattern. Every
+  recording key scope probes the enumerations reached from its template arguments when it opens
+  (and a failing or rejected `Deduction` scope when it closes), every class, variable, or function
+  template specialization extent probes the enumerations reached from its specialization arguments,
+  and the unary transforms `__underlying_type`, `__make_signed`, and `__make_unsigned` probe their
+  enumeration operand directly; a non-dependent class's member enumeration whose own declaration
+  missed also records its bit on the enumeration itself (without charging clean sibling enumerations
+  of the same class). An enumeration counts as missed when its own declaration-extent bit is set (or
+  pending on a late wait), a pattern it was instantiated from carries one, its underlying type is not
+  fixed and an enumerator carries one, or an enclosing class specialization's selection fact (rule S)
+  is set; clean enumerations stay certified, and PCH snapshots and module images carry all bits
+  through existing `extent_miss`, `selection_miss`, and late-wait tables with no format bump. Open
+  besides, outside the rule (WP-5111; pinned by a test): a name bound before its declaration's bit
   exists. (An explicit or partial specialization declared by a missed argument sets its primary
-  template's head bit, below, WP-5106.) Planned: pattern bits for the
+  template's head bit, above, WP-5106 / WP-5097.) Planned: pattern bits for the
   remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a

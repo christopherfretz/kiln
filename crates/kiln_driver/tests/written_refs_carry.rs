@@ -20167,3 +20167,163 @@ export void noninline_check() {
         assert_eq!(bmi_rep.value, Some(true), "{compat}: BMI closure did not execute");
     }
 }
+
+/// Declarations for [`wp5097_decl_matching_reads_carry_through_pch_and_bmi`]
+/// (header or module export block): primary templates, enumerations with
+/// missed enum-base or missed unfixed enumerators, and clean twins.
+const WP5097_CARRY_SHARED: &str = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct alignas(8) Al8 { char c; };
+struct alignas(16) Al16 { char c; };
+template <class T> struct ClassSpec { using type = Other; };
+template <class T> inline constexpr int var_spec = 2;
+template <class T, class = Meta> struct ClassPartial { using type = Other; };
+template <class T, class = Meta> inline constexpr int var_partial = 2;
+template <class T> inline constexpr int var_init_only = 2;
+template <class T> struct CleanTrait { static constexpr bool value = false; };
+enum MissedBaseSize : Pick<noexcept(W<long>()), char, int>::type { mbs_zero = 0 };
+enum MissedBasePromo : Pick<noexcept(W<long>()), int, long>::type { mbp_zero = 0 };
+enum MissedUnfixed { muf_val = sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type) * 0x10000000 };
+enum CleanBase : char { cb_zero = 0 };
+";
+
+/// Specializations declared after the primary templates (outside the module
+/// export block): missed explicit and partial specialization heads, a
+/// clean-head variable explicit specialization whose initializer missed, and
+/// clean specializations of `CleanTrait`.
+const WP5097_CARRY_TAIL: &str = "\
+template <> struct ClassSpec<TrB<long>::type> { using type = Meta; };
+template <> inline constexpr int var_spec<TrB<long>::type> = 1;
+template <class T> struct ClassPartial<T, TrB<long>::type> { using type = Meta; };
+template <class T> inline constexpr int var_partial<T, TrB<long>::type> = 1;
+template <> inline constexpr int var_init_only<Meta> = noexcept(W<long>()) ? 1 : 2;
+template <> struct CleanTrait<int> { static constexpr bool value = true; };
+template <> struct CleanTrait<long> { static constexpr bool value = true; };
+template <class T> struct CleanTrait<const T> : CleanTrait<T> {};
+";
+
+/// Consumer for [`wp5097_decl_matching_reads_carry_through_pch_and_bmi`].
+const WP5097_CARRY_CONSUMER: &str = "\
+template <class U> using HClassSpec = typename ClassSpec<U>::type;
+using h_class_spec = HClassSpec<Meta>;
+template <class U> using HVarSpec = IC<int, var_spec<U>>;
+using h_var_spec = HVarSpec<Meta>;
+template <const int &R> using HVarSpecRef = IC<int, R>;
+using h_var_spec_ref = HVarSpecRef<var_spec<Meta>>;
+template <class U> using HClassPartial = typename ClassPartial<U>::type;
+using h_class_partial = HClassPartial<int>;
+template <class U> using HVarPartial = IC<int, var_partial<U>>;
+using h_var_partial = HVarPartial<int>;
+template <class U> using HVarInitOnly = IC<int, var_init_only<U>>;
+using h_var_init_hit = HVarInitOnly<Meta>;
+using h_var_init_clean = HVarInitOnly<Other>;
+template <class U> using HCleanTrait = IC<bool, CleanTrait<U>::value>;
+using h_clean_trait = HCleanTrait<const int>;
+template <class U> using HEnumSize = IC<unsigned long, sizeof(U)>;
+using h_enum_size = HEnumSize<MissedBaseSize>;
+using h_enum_unfixed = HEnumSize<MissedUnfixed>;
+using h_enum_clean_size = HEnumSize<CleanBase>;
+template <class U> using HEnumUnder = IC<bool, __is_same(__underlying_type(U), char)>;
+using h_enum_under = HEnumUnder<MissedBaseSize>;
+using h_enum_clean_under = HEnumUnder<CleanBase>;
+template <class U> using HEnumPromo = decltype(+U{});
+using h_enum_promo = HEnumPromo<MissedBasePromo>;
+static_assert(__is_same(h_class_spec, Meta) == {yes});
+static_assert((h_var_spec::value == 1) == {yes} && (h_var_spec_ref::value == 1) == {yes});
+static_assert(__is_same(h_class_partial, Meta) == {yes} && (h_var_partial::value == 1) == {yes});
+static_assert((h_var_init_hit::value == 1) == {yes} && h_var_init_clean::value == 2);
+static_assert(h_clean_trait::value);
+static_assert((h_enum_size::value == 1) == {yes} && h_enum_under::value == {yes});
+static_assert(__is_same(h_enum_promo, int) == {yes} && (h_enum_unfixed::value == 4) == {yes});
+static_assert(h_enum_clean_size::value == 1 && h_enum_clean_under::value);
+";
+
+/// WP-5097 (spec/ast.md §18.14.11): specialization-head bits (explicit and
+/// partial, class and variable templates), variable initializer precision, and
+/// enumeration declaration-extent bits carry through `-include`, PCH, BMI
+/// declaration image, and BMI replay with identical accounts in both worlds.
+#[test]
+fn wp5097_decl_matching_reads_carry_through_pch_and_bmi() {
+    let charged = [
+        "HClassSpec<Meta>",
+        "HVarSpec<Meta>",
+        "HVarSpecRef<(const int &)var_spec<Meta>>",
+        "HClassPartial<int>",
+        "HVarPartial<int>",
+        "HVarInitOnly<Meta>",
+        "HEnumSize<MissedBaseSize>",
+        "HEnumSize<MissedUnfixed>",
+        "HEnumUnder<MissedBaseSize>",
+        "HEnumPromo<MissedBasePromo>",
+    ];
+    let certified = [
+        "HVarInitOnly<Other>",
+        "HCleanTrait<const int>",
+        "HEnumSize<CleanBase>",
+        "HEnumUnder<CleanBase>",
+    ];
+    for (size, yes) in [("int", "false"), ("long", "true")] {
+        let dir = scratch(&format!("wp5097-decl-matching-carry-{size}"));
+        let shared = WP5097_CARRY_SHARED
+            .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+        let consumer = WP5097_CARRY_CONSUMER.replace("{yes}", yes);
+        let header = format!("{shared}{WP5097_CARRY_TAIL}");
+        std::fs::write(dir.join("one.cpp"), format!("{header}{consumer}")).unwrap();
+        std::fs::write(dir.join("h.h"), &header).unwrap();
+        std::fs::write(dir.join("use.cpp"), &consumer).unwrap();
+        std::fs::write(
+            dir.join("m.cppm"),
+            format!("export module m;\nexport {{\n{shared}}}\n{WP5097_CARRY_TAIL}"),
+        )
+        .unwrap();
+        std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+        let run = |args: &[&str]| {
+            let o = Command::new(kilnpp())
+                .args(args)
+                .current_dir(&dir)
+                .env("KILN_VERIFY_WRITTEN_REFS", "1")
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            let (code, stderr) =
+                (o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stderr));
+            assert_eq!(code, 0, "{args:?}:\n{stderr}");
+            assert!(!stderr.contains("internal check failed"), "{args:?}:\n{stderr}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        let std = "-std=c++20";
+        let keys = "-fkiln-written-ref-keys";
+        let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
+        let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
+        for k in charged {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert!(a.ends_with(" cert=0"), "{k} sizeof({size}): got `{a}` in {one:?}");
+        }
+        for k in certified {
+            let a = one.get(k).map(String::as_str).unwrap_or_default();
+            assert!(a.ends_with(" cert=1"), "{k} sizeof({size}): got `{a}` in {one:?}");
+        }
+        let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
+        assert_eq!(include, one, "-include sizeof({size})");
+        let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
+        let pch =
+            wp5142_accounts(&run(&[&dump[..], &["-include-pch", "h.pch", "use.cpp"]].concat()));
+        assert_eq!(pch, one, "PCH consumer sizeof({size})");
+        let image = "-fkiln-bmi-image";
+        let _ = run(&[std, keys, image, "--precompile", "m.cppm", "-o", "m.pcm"]);
+        let via_image =
+            wp5142_accounts(&run(
+                &[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat()
+            ));
+        assert_eq!(via_image, one, "module consumer (image) sizeof({size})");
+        let via_replay =
+            wp5142_accounts(&run(&[&dump[..], &["-fmodule-file=m=m.pcm", "import.cpp"]].concat()));
+        assert_eq!(via_replay, one, "module consumer (replay) sizeof({size})");
+    }
+}

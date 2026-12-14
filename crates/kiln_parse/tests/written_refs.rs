@@ -46672,3 +46672,352 @@ void run(S &s, S *p, SP sp) {
         });
     }
 }
+
+const WP5097_SPEC_HEADS_SRC: &str = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+
+// Missed explicit specialization of a class template.
+template <class T> struct ClassSpec { using type = Other; };
+template <> struct ClassSpec<TrB<long>::type> { using type = Meta; };
+template <class U> using ReadClassSpec = typename ClassSpec<U>::type;
+using r_class_spec = ReadClassSpec<Meta>;
+
+// Missed explicit specialization of a variable template (direct and ref NTTP).
+template <class T> constexpr int var_spec = 2;
+template <> constexpr int var_spec<TrB<long>::type> = 1;
+template <class U> using ReadVarSpec = IC<int, var_spec<U>>;
+using r_var_spec = ReadVarSpec<Meta>;
+template <const int &R> using ReadVarSpecRef = IC<int, R>;
+using r_var_spec_ref = ReadVarSpecRef<var_spec<Meta>>;
+
+// Missed partial specialization of a class template.
+template <class T, class = Meta> struct ClassPartial { using type = Other; };
+template <class T> struct ClassPartial<T, TrB<long>::type> { using type = Meta; };
+template <class U> using ReadClassPartial = typename ClassPartial<U>::type;
+using r_class_partial = ReadClassPartial<int>;
+
+// Missed partial specialization of a variable template.
+template <class T, class = Meta> constexpr int var_partial = 2;
+template <class T> constexpr int var_partial<T, TrB<long>::type> = 1;
+template <class U> using ReadVarPartial = IC<int, var_partial<U>>;
+using r_var_partial = ReadVarPartial<int>;
+
+// Missed explicit specialization of a function template.
+template <class T> constexpr int fn_spec() { return 2; }
+template <> constexpr int fn_spec<TrB<long>::type>() { return 1; }
+template <class U> using ReadFnSpec = IC<int, fn_spec<U>()>;
+using r_fn_spec = ReadFnSpec<Meta>;
+
+// Missed out-of-line partial specialization of a member variable template.
+template <class X> struct MemVarHost {
+  template <class A, class B = Meta> static constexpr int val = 2;
+};
+template <class X> template <class A> constexpr int MemVarHost<X>::val<A, TrB<long>::type> = 1;
+template <class U> using ReadMemVarPartial = IC<int, MemVarHost<int>::template val<U>>;
+using r_mem_var_partial = ReadMemVarPartial<char>;
+
+// Precision: clean head on a variable template explicit specialization whose
+// initializer misses charges only that specialization, not the primary.
+template <class T> constexpr int var_init_only = 2;
+template <> constexpr int var_init_only<Meta> = noexcept(W<long>()) ? 1 : 2;
+template <class U> using ReadVarInitOnly = IC<int, var_init_only<U>>;
+using r_var_init_hit = ReadVarInitOnly<Meta>;
+using r_var_init_clean = ReadVarInitOnly<Other>;
+template <const int &R> using ReadVarInitOnlyRef = IC<int, R>;
+using r_var_init_hit_ref = ReadVarInitOnlyRef<var_init_only<Meta>>;
+
+// Clean twin: a primary class template with many clean explicit and partial
+// specializations stays certified.
+template <class T> struct CleanTrait { static constexpr bool value = false; };
+template <> struct CleanTrait<bool> { static constexpr bool value = true; };
+template <> struct CleanTrait<char> { static constexpr bool value = true; };
+template <> struct CleanTrait<short> { static constexpr bool value = true; };
+template <> struct CleanTrait<int> { static constexpr bool value = true; };
+template <> struct CleanTrait<long> { static constexpr bool value = true; };
+template <class T> struct CleanTrait<const T> : CleanTrait<T> {};
+template <class T> struct CleanTrait<volatile T> : CleanTrait<T> {};
+template <class U> using ReadCleanTrait = IC<bool, CleanTrait<U>::value>;
+using c_trait_int = ReadCleanTrait<int>;
+using c_trait_const = ReadCleanTrait<const long>;
+using c_trait_double = ReadCleanTrait<double>;
+
+// Clean twins: clean variable explicit/partial specializations and clean class
+// partial specialization.
+template <class T> constexpr int clean_var = 2;
+template <> constexpr int clean_var<Meta> = 1;
+template <class T> constexpr int clean_var<T *> = 3;
+template <class U> using ReadCleanVar = IC<int, clean_var<U>>;
+using c_var_expl = ReadCleanVar<Meta>;
+using c_var_prim = ReadCleanVar<Other>;
+using c_var_part = ReadCleanVar<int *>;
+template <const int &R> using ReadCleanVarRef = IC<int, R>;
+using c_var_expl_ref = ReadCleanVarRef<clean_var<Meta>>;
+template <class T, class = Meta> struct CleanPartial { using type = Other; };
+template <class T> struct CleanPartial<T, Meta> { using type = Meta; };
+template <class U> using ReadCleanPartial = typename CleanPartial<U>::type;
+using c_class_partial = ReadCleanPartial<int>;
+";
+
+/// WP-5097 (spec/ast.md §18.14.11): explicit and partial specialization heads
+/// with a missed non-dependent argument charge every reader (class, variable,
+/// function, and member templates, including variable specializations passed
+/// by reference as non-type template arguments), while primaries with many
+/// clean specializations and variable explicit specializations whose head is
+/// clean and only initializer missed stay certified.
+#[test]
+fn wp5097_specialization_head_reads_and_precision() {
+    use std::fmt::Write as _;
+    let charged = [
+        "alias:ReadClassSpec<Meta>",
+        "alias:ReadVarSpec<Meta>",
+        "alias:ReadVarSpecRef<(const int &)var_spec<Meta>>",
+        "alias:ReadClassPartial<int>",
+        "alias:ReadVarPartial<int>",
+        "alias:ReadFnSpec<Meta>",
+        "alias:ReadMemVarPartial<char>",
+        "alias:ReadVarInitOnly<Meta>",
+        "alias:ReadVarInitOnlyRef<(const int &)var_init_only<Meta>>",
+    ];
+    let certified = [
+        "alias:ReadVarInitOnly<Other>",
+        "alias:ReadCleanTrait<int>",
+        "alias:ReadCleanTrait<const long>",
+        "alias:ReadCleanTrait<double>",
+        "alias:ReadCleanVar<Meta>",
+        "alias:ReadCleanVar<Other>",
+        "alias:ReadCleanVar<int *>",
+        "alias:ReadCleanVarRef<(const int &)clean_var<Meta>>",
+        "alias:ReadCleanPartial<int>",
+    ];
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut src = WP5097_SPEC_HEADS_SRC
+                .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                src,
+                "\
+static_assert(__is_same(r_class_spec, Meta) == {yes});
+static_assert((r_var_spec::value == 1) == {yes} && (r_var_spec_ref::value == 1) == {yes});
+static_assert(__is_same(r_class_partial, Meta) == {yes});
+static_assert((r_var_partial::value == 1) == {yes});
+static_assert((r_fn_spec::value == 1) == {yes});
+static_assert((r_mem_var_partial::value == 1) == {yes});
+static_assert((r_var_init_hit::value == 1) == {yes} && (r_var_init_hit_ref::value == 1) == {yes});
+static_assert(r_var_init_clean::value == 2);
+static_assert(c_trait_int::value && c_trait_const::value && !c_trait_double::value);
+static_assert(c_var_expl::value == 1 && c_var_prim::value == 2 && c_var_part::value == 3 && c_var_expl_ref::value == 1);
+static_assert(__is_same(c_class_partial, Meta));
+"
+            );
+            let (_, dump) = key_accounts("wp5097_spec_heads.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            for label in charged {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(false),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in certified {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+const WP5097_ENUM_ARGS_SRC: &str = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+template <class T> struct Box { using type = T; };
+template <class T> struct StripPtr { using type = T; };
+template <class T> struct StripPtr<T *> { using type = T; };
+template <class F> struct FnParamUnderlying;
+template <class R, class Arg> struct FnParamUnderlying<R(Arg)> { using type = __underlying_type(Arg); };
+template <class T> concept UnderlyingIsChar = __is_same(__underlying_type(T), char);
+Meta pick_int_long(int);
+Other pick_int_long(long);
+struct alignas(8) Al8 { char c; };
+struct alignas(16) Al16 { char c; };
+
+// Missed enum-base enumerations.
+enum MissedBaseSize : Pick<noexcept(W<long>()), char, int>::type { mbs_zero = 0 };
+enum MissedBasePromo : Pick<noexcept(W<long>()), int, long>::type { mbp_zero = 0 };
+enum MissedBaseSign : Pick<noexcept(W<long>()), int, unsigned int>::type { mbsign_zero = 0 };
+
+// Missed unfixed enumerations (namespace-scope and non-template class member).
+enum MissedUnfixed { muf_val = sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type) * 0x10000000 };
+struct UnfixedHolder {
+  enum MemberUnfixed { mu_val = sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type) * 0x10000000 };
+};
+
+// Member enumeration of a class specialization with a missed explicit
+// specialization (rule S), passed as a template argument through an alias.
+template <class T> struct EnumHost { enum class Tag : int { v = 0 }; };
+template <> struct EnumHost<TrB<long>::type> { enum class Tag : char { v = 0 }; };
+using HostMetaTag = EnumHost<Meta>::Tag;
+
+// Clean enumerations, including a clean member enumeration in a class that
+// has an unrelated missed member.
+enum CleanBase : char { cb_zero = 0 };
+enum CleanPromo : int { cp_zero = 0 };
+enum CleanUnfixed { cu_val = 1 };
+struct MixedHolder {
+  char pad[sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type)];
+  enum CleanMember : int { cm_val = 0 };
+};
+
+template <class U> using ReadEnumSize = IC<unsigned long, sizeof(U)>;
+template <class U> using ReadEnumUnderlying = IC<bool, __is_same(__underlying_type(U), char)>;
+template <class U> using ReadEnumUnderlyingSize = IC<unsigned long, sizeof(__underlying_type(U))>;
+template <class U> using ReadEnumMakeSigned = IC<bool, __is_same(__make_signed(U), signed char)>;
+template <class P> using ReadEnumPtr = __underlying_type(typename StripPtr<P>::type);
+template <class U> using ReadEnumWrapped = __underlying_type(typename U::type);
+template <class F> using ReadEnumFnType = typename FnParamUnderlying<F>::type;
+template <class U> using ReadEnumConcept = IC<bool, UnderlyingIsChar<U>>;
+template <class U> using ReadEnumPromote = decltype(+U{});
+template <class U> using ReadEnumOverload = decltype(pick_int_long(U{}));
+template <auto V> using ReadEnumNttp = decltype(+V);
+template <class U> using ReadEnumSignedness = IC<bool, (U(-1) < U(0))>;
+
+// Charged readers.
+using r_size = ReadEnumSize<MissedBaseSize>;
+using r_underlying = ReadEnumUnderlying<MissedBaseSize>;
+using r_make_signed = ReadEnumMakeSigned<MissedBaseSize>;
+using r_ptr = ReadEnumPtr<MissedBaseSize *>;
+using r_ref = ReadEnumSize<MissedBaseSize &>;
+using r_arr = ReadEnumSize<MissedBaseSize[2]>;
+using r_wrapped = ReadEnumWrapped<Box<MissedBaseSize>>;
+using r_fn_type = ReadEnumFnType<void(MissedBaseSize)>;
+using r_concept = ReadEnumConcept<MissedBaseSize>;
+using r_promote = ReadEnumPromote<MissedBasePromo>;
+using r_overload = ReadEnumOverload<MissedBasePromo>;
+using r_nttp = ReadEnumNttp<mbp_zero>;
+using r_signedness = ReadEnumSignedness<MissedBaseSign>;
+using r_unfixed_size = ReadEnumSize<MissedUnfixed>;
+using r_unfixed_under = ReadEnumUnderlyingSize<MissedUnfixed>;
+using r_member_unfixed_size = ReadEnumSize<UnfixedHolder::MemberUnfixed>;
+using r_member_unfixed_under = ReadEnumUnderlyingSize<UnfixedHolder::MemberUnfixed>;
+using r_rule_s_under = ReadEnumUnderlying<HostMetaTag>;
+using r_rule_s_size = ReadEnumSize<HostMetaTag>;
+
+// Clean twins.
+using c_size = ReadEnumSize<CleanBase>;
+using c_underlying = ReadEnumUnderlying<CleanBase>;
+using c_make_signed = ReadEnumMakeSigned<CleanBase>;
+using c_ptr = ReadEnumPtr<CleanBase *>;
+using c_wrapped = ReadEnumWrapped<Box<CleanBase>>;
+using c_concept = ReadEnumConcept<CleanBase>;
+using c_promote = ReadEnumPromote<CleanPromo>;
+using c_overload = ReadEnumOverload<CleanPromo>;
+using c_nttp = ReadEnumNttp<cp_zero>;
+using c_unfixed_size = ReadEnumSize<CleanUnfixed>;
+using c_unfixed_under = ReadEnumUnderlyingSize<CleanUnfixed>;
+using c_mixed_member_size = ReadEnumSize<MixedHolder::CleanMember>;
+using c_mixed_member_under = ReadEnumUnderlyingSize<MixedHolder::CleanMember>;
+";
+
+/// WP-5097 (spec/ast.md §18.14.11): an enumeration whose underlying type or
+/// selection carries a miss charges every key that receives it as a template
+/// argument (directly, through a compound type or class template
+/// specialization, or as the type of a non-type template argument), across
+/// `sizeof`, `__underlying_type`, `__make_signed`, integral promotion,
+/// overload resolution, signedness comparisons, and concept satisfaction;
+/// clean enumerations (including a clean member enumeration of a class with
+/// an unrelated missed member) stay certified.
+#[test]
+fn wp5097_enum_template_arguments_and_clean_twins() {
+    use std::fmt::Write as _;
+    let charged = [
+        "alias:ReadEnumSize<MissedBaseSize>",
+        "alias:ReadEnumUnderlying<MissedBaseSize>",
+        "alias:ReadEnumMakeSigned<MissedBaseSize>",
+        "alias:ReadEnumPtr<MissedBaseSize *>",
+        "alias:ReadEnumSize<MissedBaseSize &>",
+        "alias:ReadEnumSize<MissedBaseSize[2]>",
+        "alias:ReadEnumWrapped<Box<MissedBaseSize>>",
+        "alias:ReadEnumFnType<void (MissedBaseSize)>",
+        "alias:ReadEnumConcept<MissedBaseSize>",
+        "alias:ReadEnumPromote<MissedBasePromo>",
+        "alias:ReadEnumOverload<MissedBasePromo>",
+        "alias:ReadEnumNttp<mbp_zero>",
+        "alias:ReadEnumSignedness<MissedBaseSign>",
+        "alias:ReadEnumSize<MissedUnfixed>",
+        "alias:ReadEnumUnderlyingSize<MissedUnfixed>",
+        "alias:ReadEnumSize<UnfixedHolder::MemberUnfixed>",
+        "alias:ReadEnumUnderlyingSize<UnfixedHolder::MemberUnfixed>",
+        "alias:ReadEnumUnderlying<EnumHost<Meta>::Tag>",
+        "alias:ReadEnumSize<EnumHost<Meta>::Tag>",
+    ];
+    let certified = [
+        "alias:ReadEnumSize<CleanBase>",
+        "alias:ReadEnumUnderlying<CleanBase>",
+        "alias:ReadEnumMakeSigned<CleanBase>",
+        "alias:ReadEnumPtr<CleanBase *>",
+        "alias:ReadEnumWrapped<Box<CleanBase>>",
+        "alias:ReadEnumConcept<CleanBase>",
+        "alias:ReadEnumPromote<CleanPromo>",
+        "alias:ReadEnumOverload<CleanPromo>",
+        "alias:ReadEnumNttp<cp_zero>",
+        "alias:ReadEnumSize<CleanUnfixed>",
+        "alias:ReadEnumUnderlyingSize<CleanUnfixed>",
+        "alias:ReadEnumSize<MixedHolder::CleanMember>",
+        "alias:ReadEnumUnderlyingSize<MixedHolder::CleanMember>",
+    ];
+    for compat in [19, 22] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let mut src = WP5097_ENUM_ARGS_SRC
+                .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
+            let _ = write!(
+                src,
+                "\
+static_assert((r_size::value == 1) == {yes} && r_underlying::value == {yes});
+static_assert(r_make_signed::value == {yes} && __is_same(r_ptr, char) == {yes});
+static_assert((r_ref::value == 1) == {yes} && (r_arr::value == 2) == {yes});
+static_assert(__is_same(r_wrapped, char) == {yes} && __is_same(r_fn_type, char) == {yes});
+static_assert(r_concept::value == {yes} && __is_same(r_promote, int) == {yes});
+static_assert(__is_same(r_overload, Meta) == {yes} && __is_same(r_nttp, int) == {yes});
+static_assert(r_signedness::value == {yes});
+static_assert((r_unfixed_size::value == 4) == {yes} && (r_unfixed_under::value == 4) == {yes});
+static_assert((r_member_unfixed_size::value == 4) == {yes} && (r_member_unfixed_under::value == 4) == {yes});
+static_assert(r_rule_s_under::value == {yes} && (r_rule_s_size::value == 1) == {yes});
+static_assert(c_size::value == 1 && c_underlying::value && c_make_signed::value);
+static_assert(__is_same(c_ptr, char) && __is_same(c_wrapped, char) && c_concept::value);
+static_assert(__is_same(c_promote, int) && __is_same(c_overload, Meta) && __is_same(c_nttp, int));
+static_assert(c_unfixed_size::value == sizeof(int) && c_unfixed_under::value == sizeof(int));
+static_assert(c_mixed_member_size::value == sizeof(int) && c_mixed_member_under::value == sizeof(int));
+"
+            );
+            let (_, dump) = key_accounts("wp5097_enum_args.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            for label in charged {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(false),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in certified {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}

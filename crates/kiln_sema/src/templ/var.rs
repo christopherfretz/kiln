@@ -280,6 +280,7 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
+        self.note_spec_enum_args(spec);
         if !partial_attempts.is_empty() {
             for &a in &partial_attempts {
                 self.record_spec_partial_attempt(spec, a.key());
