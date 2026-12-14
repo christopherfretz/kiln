@@ -27,11 +27,11 @@
 //! generation is never reached: it marks a pointer that points at
 //! nothing ([`NOWHERE`]).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 
 use kiln_ast::{ConstValueId, DeclId, ExprId, QualType, StringLitId};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use crate::ty::{OTy, TyKind, Types};
 
@@ -928,6 +928,9 @@ pub(crate) struct Memory {
     /// or [`flags::REJECTED_MASK`]) and C-static pointer extensions during
     /// the running evaluation (WP-3772).
     pub rejected_hit: Cell<u8>,
+    /// The active reader's executed global value accesses, for Sema's
+    /// written-reference evidence. An address computation is not a load.
+    pub value_reads: RefCell<Option<FxHashSet<DeclId>>>,
     /// The base subobjects a constructor did not construct
     /// ([`Memory::set_unconstructed`]) in this evaluation, by pointer:
     /// their bytes are outside their lifetime while their derived object
@@ -994,6 +997,7 @@ impl Memory {
             lax: false,
             check_mask: flags::EXTERNAL,
             rejected_hit: Cell::new(0),
+            value_reads: RefCell::new(None),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         }
@@ -1013,6 +1017,18 @@ impl Memory {
         let bits = flags.bits();
         if bits != 0 {
             self.rejected_hit.set(self.rejected_hit.get() | bits);
+        }
+    }
+
+    pub(crate) fn tracks_value_reads(&self) -> bool {
+        self.value_reads.borrow().is_some()
+    }
+
+    pub(crate) fn note_value_read(&self, origin: Origin) {
+        if let Origin::Global(d) | Origin::External(d) = origin
+            && let Some(reads) = self.value_reads.borrow_mut().as_mut()
+        {
+            reads.insert(d);
         }
     }
 

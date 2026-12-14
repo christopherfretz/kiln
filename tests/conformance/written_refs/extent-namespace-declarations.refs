@@ -594,11 +594,10 @@
 347:64-347:65  type  'T' -> T@347:17 in=NH@347:26
 347:31-347:33  template  'IC' -> IC@27:32 in=NH@347:26
 348:13-348:15  template  'NH' -> NH@347:26 in=k64@348:7
-keys  key=alias:AD@224:26<int> rows=1 unaccounted=1 cert=0
+keys  key=alias:AD@224:26<int> rows=1 unaccounted=0 cert=1
 keys  key=alias:AD@224:26<int> place=written:template@225:12
 keys  key=alias:AD@224:26<int> made=spec:224:44-224:45 operator ',' -> (builtin) spec=AD@224:26 how=builtin routes=none
 keys  key=alias:AD@224:26<int> root[0]=decltype((int{} , &vb))
-keys  key=alias:AD@224:26<int> unaccounted-misses=1
 keys  key=alias:AdlG@44:26<Tg> rows=1 unaccounted=1 cert=0
 keys  key=alias:AdlG@44:26<Tg> place=written:template@45:12
 keys  key=alias:AdlG@44:26<Tg> made=spec:44:42-44:47 expr 'adl_g' -> adl_g@43:17 spec=AdlG@44:26 how=both adl-ns=:: adl-cls=Tg@42:8 adl-bring=::<-Tg@42:8 routes=ord(::->adl_g@43:17),adl-ns(::->adl_g@43:17)
@@ -814,12 +813,11 @@ keys  key=alias:Ret@36:26<DSW> place=written:template@81:12
 keys  key=alias:Ret@36:26<DSW> made=spec:36:51-36:52 member 'f' -> DSW::f@80:11 spec=Ret@36:26
 keys  key=alias:Ret@36:26<DSW> made=tokenless:36:47  builtin-conversion -> (builtin) in=Ret@36:26 spec=Ret@36:26 how=builtin
 keys  key=alias:Ret@36:26<DSW> root[0]=decltype(((DSW *)0)->f())
-keys  key=alias:Ret@36:26<UD> rows=1 unaccounted=1 cert=0
+keys  key=alias:Ret@36:26<UD> rows=1 unaccounted=0 cert=1
 keys  key=alias:Ret@36:26<UD> place=written:template@223:12
 keys  key=alias:Ret@36:26<UD> made=spec:36:51-36:52 member 'f' -> UD::f@222:26 spec=Ret@36:26
 keys  key=alias:Ret@36:26<UD> made=tokenless:36:47  builtin-conversion -> (builtin) in=Ret@36:26 spec=Ret@36:26 how=builtin
 keys  key=alias:Ret@36:26<UD> root[0]=decltype(((UD *)0)->f())
-keys  key=alias:Ret@36:26<UD> unaccounted-misses=1
 keys  key=alias:Ret@36:26<UG2> rows=1 unaccounted=1 cert=0
 keys  key=alias:Ret@36:26<UG2> place=written:template@105:13
 keys  key=alias:Ret@36:26<UG2> made=spec:36:51-36:52 member 'f' -> UG2::f@104:18 spec=Ret@36:26

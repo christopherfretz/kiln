@@ -14941,6 +14941,72 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
     assert_eq!(via_replay, one, "module consumer (replay)");
 }
 
+/// WP-5081: the initializer value bit follows its declaration through the
+/// PCH state and a BMI declaration image. Taking its address is independent
+/// of the bit, including as a non-type template argument.
+#[test]
+fn wp5081_namespace_initializer_value_evidence_carries() {
+    let dir = scratch("wp5081-value-carry");
+    let header = "\
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(WORLD)); };
+inline constexpr bool value = noexcept(W<long>());
+inline constexpr const bool *pointer = &value;
+constexpr bool read_ptr(const bool *p) { return *p; }
+";
+    let consumer = "\
+template <class T> using Type = decltype((T{}, value));
+template <class T> using Address = IC<const bool *, sizeof(T) ? &value : nullptr>;
+template <class T> using Value = IC<bool, sizeof(T) ? value : false>;
+template <class T> using Indirect = IC<bool, read_ptr(sizeof(T) ? pointer : nullptr)>;
+static_assert(__is_same(Type<int>, const bool &) && Address<int>::value == &value);
+static_assert(Value<int>::value == __is_same(WORLD, long));
+static_assert(Indirect<int>::value == Value<int>::value);
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for world in ["-DWORLD=int", "-DWORLD=long"] {
+            check_wp5081_value_carry(&dir, header, consumer, compat, world);
+        }
+    }
+}
+
+fn check_wp5081_value_carry(dir: &Path, header: &str, consumer: &str, compat: &str, world: &str) {
+    std::fs::write(dir.join("h.hpp"), header).unwrap();
+    std::fs::write(dir.join("use.cpp"), consumer).unwrap();
+    std::fs::write(dir.join("m.cppm"), format!("export module m;\nexport {{\n{header}}}\n"))
+        .unwrap();
+    std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
+    let base =
+        ["-std=c++20", compat, world, "-fkiln-written-ref-keys", "-fkiln-decl-extents", "-v"];
+    let run = |flags: &[&str]| {
+        let (dump, err) = run_verified_carry_cli(dir, compat, &[&base[..], flags].concat());
+        (trait_key_accounts(&dump), err)
+    };
+    let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
+    let (direct, _) = run(&[&dump[..], &["-include", "h.hpp", "use.cpp"]].concat());
+    for (name, expected) in [("Type", 0), ("Address", 0), ("Value", 1), ("Indirect", 1)] {
+        let label = format!("{name}<int>");
+        assert!(
+            direct.get(&label).is_some_and(|s| s.ends_with(&format!("unaccounted={expected}"))),
+            "{label} on {compat} {world}: {direct:?}"
+        );
+    }
+    run(&["-fkiln-pch-snapshot=write", "-x", "c++-header", "h.hpp", "-o", "h.pch"]);
+    let (pch, note) =
+        run(&[&dump[..], &["-fkiln-pch-snapshot=load", "-include-pch", "h.pch", "use.cpp"]]
+            .concat());
+    assert!(note.contains("snapshot matches; restoring it"), "{note}");
+    assert_eq!(pch, direct);
+    let image = "-fkiln-bmi-image";
+    run(&[image, "-fkiln-bmi-kind=2", "--precompile", "m.cppm", "-o", "m.pcm"]);
+    let (bmi, note) = run(&[&dump[..], &[image, "-fmodule-file=m=m.pcm", "import.cpp"]].concat());
+    assert!(note.contains("imported 'm' from its declaration image"), "{note}");
+    assert_eq!(bmi, direct);
+    let (replay, _) =
+        run(&[&dump[..], &["-fno-kiln-bmi-image", "-fmodule-file=m=m.pcm", "import.cpp"]].concat());
+    assert_eq!(replay, direct);
+}
+
 /// WP-5068 (spec/ast.md §18.14.11): the members of class templates are
 /// accounted one by one, and the bits that record it (a member alias
 /// template of an instantiation, a pattern whose definition read a missed
@@ -19924,7 +19990,7 @@ fn assert_wp5232_bmi_provenance(ast: &kiln_ast::Ast, compat: &str) {
     assert_eq!(ident_name(ast.exprs.decl(p_ops[1])), "b");
 }
 
-fn run_wp5232_cli(dir: &Path, compat: &str, args: &[&str]) -> (String, String) {
+fn run_verified_carry_cli(dir: &Path, compat: &str, args: &[&str]) -> (String, String) {
     let o = Command::new(kilnpp())
         .args(args)
         .current_dir(dir)
@@ -20029,14 +20095,14 @@ inline void check_hdr(int a, int b) {
         assert_eq!(direct_rep.errors, 0, "{compat}: direct run_front_end had errors");
         assert_eq!(direct_rep.value, Some(true), "{compat}: direct closure did not execute");
 
-        let (direct_dump, _) = run_wp5232_cli(
+        let (direct_dump, _) = run_verified_carry_cli(
             &dir,
             compat,
             &["-std=c++20", compat, "-fsyntax-only", "-fkiln-dump-deduction-inputs", "direct.cpp"],
         );
         assert_wp5232_pch_dump(compat, &direct_dump);
 
-        let _ = run_wp5232_cli(
+        let _ = run_verified_carry_cli(
             &dir,
             compat,
             &[
@@ -20061,12 +20127,12 @@ inline void check_hdr(int a, int b) {
             "hdr.pch",
             "pch_use.cpp",
         ];
-        let (pch_dump_1, pch_err_1) = run_wp5232_cli(&dir, compat, &pch_cli);
+        let (pch_dump_1, pch_err_1) = run_verified_carry_cli(&dir, compat, &pch_cli);
         assert!(
             pch_err_1.contains("snapshot matches; restoring it"),
             "{compat}: PCH run 1 did not restore snapshot:\n{pch_err_1}"
         );
-        let (pch_dump_2, pch_err_2) = run_wp5232_cli(&dir, compat, &pch_cli);
+        let (pch_dump_2, pch_err_2) = run_verified_carry_cli(&dir, compat, &pch_cli);
         assert!(
             pch_err_2.contains("snapshot matches; restoring it"),
             "{compat}: PCH run 2 did not restore snapshot:\n{pch_err_2}"
@@ -20105,7 +20171,7 @@ export void noninline_check() {
         std::fs::write(dir.join("m_wp5232.cppm"), mod_src).unwrap();
         std::fs::write(dir.join("mod_use.cpp"), mod_use).unwrap();
 
-        let (_, pre_err) = run_wp5232_cli(
+        let (_, pre_err) = run_verified_carry_cli(
             &dir,
             compat,
             &[
@@ -20125,7 +20191,7 @@ export void noninline_check() {
             pre_err.contains("with a declaration image of"),
             "{compat} expected declaration image:\n{pre_err}"
         );
-        let (bmi_dump, imp_err) = run_wp5232_cli(
+        let (bmi_dump, imp_err) = run_verified_carry_cli(
             &dir,
             compat,
             &[

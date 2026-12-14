@@ -5386,6 +5386,12 @@ also carries `pattern_heads` alongside `nodes`
 and `written` carries `Key::NnsHead` (tag `4`) for dependent NNS component
 token locations (`Templates::nns_component_locs`).
 
+WP-5081 carries namespace initializer value evidence in `refs`. The
+`value_init_miss` list follows `template_ids`, with the first declarations
+as strictly increasing declaration words. Late-node tag 4 carries a
+pending initializer value bit and its vertex. Both require `keys_on` and
+exclude the translation-unit word (spec/ast.md §18.14.11).
+
 ```
 refs := len:u32 payload?                                  after extents; len 0: the table was off
 payload := sets:n (ns:u32 cls:u32 m:u32 decl:u32*m)*

@@ -24,6 +24,7 @@
 //! | `ctx`, `life_frame`, `life_hi`, `lax` | transient, at rest | 0, false |
 //! | `heap_allocs`, `allocated`, `peak`, `arena_peak`, `refl`, `cur_frame` | transient | per evaluation, reset when one starts |
 //! | `active_memo` | transient | a lookup hint, restored as none |
+//! | `value_reads` | transient, at rest | no reader between evaluations |
 //! | `limit` | configuration | the consumer's `Budget::bytes` |
 
 use std::cell::Cell;
@@ -87,6 +88,7 @@ impl Memory {
             lax,
             check_mask: _,
             rejected_hit: _,
+            value_reads,
             unconstructed,
             trial,
         } = self;
@@ -111,6 +113,9 @@ impl Memory {
         }
         if !trial.cps.is_empty() || !trial.log.is_empty() {
             return busy("trial: a checkpoint is open");
+        }
+        if value_reads.borrow().is_some() {
+            return busy("value_reads: a reader is still open");
         }
         if indet.keys().any(|&k| k >> 62 != Sp::Static as u64) {
             return busy("indet: frame or heap bytes hold indeterminate bits");
@@ -161,6 +166,7 @@ impl Memory {
             lax: _,
             check_mask: _,
             rejected_hit: _,
+            value_reads: _,
             unconstructed: _,
             trial: _,
         } = self;
@@ -268,6 +274,7 @@ impl Memory {
             lax: false,
             check_mask: super::flags::EXTERNAL,
             rejected_hit: Cell::new(0),
+            value_reads: fresh.value_reads,
             unconstructed: Vec::new(),
             trial: Trial::default(),
         })

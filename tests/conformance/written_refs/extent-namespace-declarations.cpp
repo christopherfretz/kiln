@@ -216,9 +216,9 @@ auto [tbc] = TB<TrBC<long>::type>{};
 struct UTC { decltype(tbc) f() const; };
 using c30 = Ret<UTC>;
 
-// Conservative charges (`o` rows, charged while the value does not flip):
-// a use of a `constexpr` variable whose initializer missed charges even
-// when it reads only the variable's type or address.
+// Type and address queries of a `constexpr` variable of written type are
+// independent of its initializer. The value query above (VB) still reads
+// and charges that part.
 struct UD { decltype(vb) f() const; };
 using o1 = Ret<UD>;
 template <class T> using AD = decltype((T{}, &vb));

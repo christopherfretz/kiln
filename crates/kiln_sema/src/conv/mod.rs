@@ -252,6 +252,12 @@ pub(crate) fn raw_cast(
     vk: ValueCategory,
     path: Option<kiln_ast::ListId>,
 ) -> ExprId {
+    if matches!(
+        ck,
+        CastKind::LValueToRValue | CastKind::LValueToRValueBitCast | CastKind::NullToPointer
+    ) {
+        s.note_object_value_read(e);
+    }
     let loc = s.ast.exprs.get(e).loc();
     let id = s.ast.builder().cast(
         ExprKind::ImplicitCastExpr,

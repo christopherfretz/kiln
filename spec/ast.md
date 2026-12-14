@@ -16012,7 +16012,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   subobject initializations need dependent lookup (WP-4647).
   The walk does not enter the operand of an unevaluated operand form,
   so such a form charges by default-deny (WP-5018): a `noexcept`
-  expression, a `sizeof` / `alignof` / `__alignof` / `__datasizeof`
+  expression other than a simple variable operand, a `sizeof` / `alignof` / `__alignof` / `__datasizeof`
   whose substituted type operand, or expression operand's type, has no
   fixed layout (the fixed-layout rule above: a reference operand is
   read through to the referenced type, `_Atomic(T)` as `T`), any other
@@ -16023,9 +16023,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   specifications, overload resolution and special member selection in
   other instantiations, class layout, base classes. A miss is charged
   whether or not the value differs between two arguments, because the
-  forms that decide it are not recorded. Only `sizeof` / `alignof` of a
-  fixed-layout type and the pure type traits have a written proof and
-  stay complete: the operand was formed in the key's own region, as a
+  forms that decide it are not recorded. A `noexcept` of a simple variable
+  name is known non-throwing without reading the variable's value (WP-5081).
+  `sizeof` / `alignof` of a fixed-layout type and the pure type traits also
+  have a written proof and stay complete: the operand was formed in the key's own region, as a
   `decltype` operand would be (an expression operand such as
   `sizeof(E::last)` included), and only its type's layout is read. In a Satisfaction key, a requires-expression is
   the key's own constraint and its requirements are accounted for by
@@ -16306,7 +16307,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   through their edges; a bit has
   none, so an extent that ends clear after it conserved a certified key publishes its bit as
   *pending* on that key (the entity's declaration-extent bit, a function's exception-specification or
-  body bit, a cached satisfaction's bit). A head part that ends clear while it waited (a class
+  body bit, a namespace variable's initializer value bit, or a cached satisfaction's bit). A head part that ends clear while it waited (a class
   template's default template argument, a partial or explicit specialization's template-argument
   list, WP-5106) leaves the head bits its miss would set pending on one vertex for its waits, and the
   readers of a head bit (a specialization name formed, a pattern chosen) read a pending one, so a name
@@ -16700,7 +16701,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   instantiation. A simple-declaration's decl-specifiers are read by each declarator, and a declarator's
   own part (its declarator and initializer) charges that declarator alone; a miss in the initializer
   alone is dropped for a variable whose type is written, complete, not `const` and not a reference, and
-  which is not `constexpr`, since no constant expression reads its value. A base-choice read queued in
+  which is not `constexpr`, since no constant expression reads its value. For an ordinary `const` or
+  `constexpr` variable of complete written type, an initializer-only miss and its late waits belong
+  to the initializer's value part (WP-5081). Variable-template patterns and specializations retain
+  declaration accounting. A potentially evaluated lvalue-to-rvalue conversion, an
+  implicit copy or move that reads the object, or a constant evaluation that loads its stored value
+  reads that part. A constant evaluation follows the object through pointers and subobjects. Merely
+  naming it for its type or address leaves that part unread, including `decltype(v)`, `decltype((v))`,
+  and `&v` as a non-type template argument. An initializer that determines a deduced type, an omitted
+  bound, or a reference's designator still contributes to the declaration extent. PCH snapshots and
+  module images carry the value bits and their pending waits by first declaration. A base-choice read queued in
   the declaration (rule L, a member found through a specialization whose base choice missed) is
   applied to the extent at the end of the decl-specifiers, before an initializer and at the end of
   each declarator, so it charges the part that made it. A use charges where it names
@@ -16734,9 +16744,7 @@ Over-reporting is acceptable; under-reporting is a defect.
   below holds its body); a closure whose body under a written return type
   missed charges every use naming its call operator, static invoker or conversion function, even an
   unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
-  invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
-  initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
-  address (`&v`), which do not depend on the initializer.
+  invocability trait), which do not depend on the body.
   Coverage is a rule, not a list. A namespace-scope declaration's extent holds every non-dependent
   read made between the start and the end of that declaration, including a closure's head and a body
   whose reads the declaration's type or value depends on. A reader is charged where it names the
