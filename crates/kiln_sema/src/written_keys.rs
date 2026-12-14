@@ -8684,7 +8684,7 @@ impl Sema<'_, '_> {
                 let _ = self.key_scopes.body_closure_memo.insert(first, completed);
             }
             memo_callees.clear();
-            let Some(f) = work.pop() else { return None };
+            let f = work.pop()?;
             if self.body_missed(f) {
                 return Some(ExtentChargeEvent::FunctionBody);
             }
