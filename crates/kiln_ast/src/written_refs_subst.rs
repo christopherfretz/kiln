@@ -3570,6 +3570,21 @@ mod tests {
         t
     }
 
+    #[test]
+    fn suspended_fill_counts_only_with_keys() {
+        for keys in [false, true] {
+            let mut refs = table(keys);
+            let outer = refs.enter_quiet();
+            let inner = refs.enter_quiet();
+            refs.note_quiet_fill();
+            refs.leave_quiet(inner);
+            refs.note_quiet_fill();
+            refs.leave_quiet(outer);
+            refs.note_quiet_fill();
+            assert_eq!(refs.suspended_instantiations(), if keys { 2 } else { 0 });
+        }
+    }
+
     fn dep_entry(t: &mut WrittenRefs) -> WrittenRefId {
         t.push(WrittenRef {
             range: Span::new(Loc::from_raw(5), Loc::from_raw(6)),
@@ -4612,10 +4627,26 @@ mod tests {
             (10, RegionPart::BaseClause),
             (11, RegionPart::VarInit),
             (12, RegionPart::ConstexprBody),
+            (13, RegionPart::DeclType),
+            (14, RegionPart::EnumBase),
+            (15, RegionPart::Contract),
+            (16, RegionPart::Body),
+            (17, RegionPart::Members),
+            (18, RegionPart::FunctionDefault),
         ] {
             assert_eq!(RegionPart::from_u8(raw), Some(part));
         }
-        assert_eq!(RegionPart::from_u8(13), None);
+        assert_eq!(RegionPart::from_u8(19), None);
+        for part in [
+            RegionPart::DeclType,
+            RegionPart::EnumBase,
+            RegionPart::Contract,
+            RegionPart::Body,
+            RegionPart::Members,
+            RegionPart::FunctionDefault,
+        ] {
+            assert!(SubstKind::ALL.into_iter().all(|kind| !part.belongs_to(kind)));
+        }
         assert!(RegionPart::BaseClause.belongs_to(SubstKind::BaseClause));
         assert!(!RegionPart::BaseClause.belongs_to(SubstKind::Deduction));
         assert!(!RegionPart::Args.belongs_to(SubstKind::BaseClause));

@@ -450,7 +450,7 @@ impl Sema<'_, '_> {
         note_at: Option<Loc>,
         loc: Loc,
     ) {
-        if self.key_scopes.replaying_alias_root {
+        if self.key_scopes.replaying_alias_root.is_some() {
             return;
         }
         // An alias's type-id can reference an unavailable entity in a
