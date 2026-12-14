@@ -27604,12 +27604,25 @@ mod tests {
             s.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
             let _ = s.key_scope_close(repeat, true);
             s.pop_inst_frame();
-            let _ = s.key_scope_close(first, true);
-            s.pop_inst_frame();
             assert_eq!(s.ast.written_refs.extent_drop_holders(), [1, 1, 1]);
             assert_eq!(
                 s.ast.written_refs.extent_drop_decls()
                     [ExtentDropDeclKind::FunctionTemplate as usize],
+                2
+            );
+            let _ = s.key_scope_close(first, true);
+            s.pop_inst_frame();
+            // `first` closed unplaced and uncertified; the unplaced-key link rule
+            // (`note_unplaced_key`, WP-5094) charges `ChildKey` to the outer `None`
+            // holder (+1 none, +1 ns).
+            assert_eq!(s.ast.written_refs.extent_drop_holders(), [2, 1, 1]);
+            assert_eq!(
+                s.ast.written_refs.extent_drop_decls()
+                    [ExtentDropDeclKind::FunctionTemplate as usize],
+                2
+            );
+            assert_eq!(
+                s.ast.written_refs.extent_drop_decls()[ExtentDropDeclKind::Namespace as usize],
                 2
             );
 
@@ -27619,10 +27632,10 @@ mod tests {
             s.note_extent_miss(None, ExtentChargeEvent::Unevaluated);
             s.end_extent(active, None);
             // Note: end_extent propagates ExtentSummary to the outer None holder (+1 none, +1 ns).
-            assert_eq!(s.ast.written_refs.extent_drop_holders(), [2, 1, 1]);
+            assert_eq!(s.ast.written_refs.extent_drop_holders(), [3, 1, 1]);
             assert_eq!(
                 s.ast.written_refs.extent_drop_decls()[ExtentDropDeclKind::Namespace as usize],
-                2
+                3
             );
             assert_eq!(
                 s.ast.written_refs.extent_drop_holders().iter().sum::<u64>(),
