@@ -994,11 +994,11 @@ impl Preprocessor<'_, '_> {
         let res = self.resolve_include(&req).map(|(r, _)| r);
         self.callbacks.inclusion_directive(&req, res.as_ref());
         let Some(r) = res else {
-            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None);
+            self.rec_inc_outcome(ri, IncOutcome::NotFound, None, None, false);
             self.emit(Diag::new(DiagId::pp_file_not_found, ft.tok.span).arg(&req.name));
             return None;
         };
-        self.rec_inc_outcome(ri, IncOutcome::Imported, Some(r.file), r.lookup_index);
+        self.rec_inc_outcome(ri, IncOutcome::Imported, Some(r.file), r.lookup_index, r.system);
         let display = self.spelling(&ft.tok).into_owned();
         let key = format!("\"{}", self.sm.file_name(r.file));
         let ctx = self.unit_ctx();
@@ -2354,12 +2354,12 @@ impl Preprocessor<'_, '_> {
             if replay.is_some() {
                 self.rec_replayed(hu);
             } else {
-                let lookup = self
+                let (lookup, resolved_system) = self
                     .record
                     .as_deref()
                     .and_then(|r| r.incs().get(hu as usize))
-                    .and_then(|x| x.lookup);
-                self.rec_entered(hu, file, lookup);
+                    .map_or((None, false), |x| (x.lookup, x.resolved_system));
+                self.rec_entered(hu, file, lookup, resolved_system);
             }
         }
         if let Some(b) = builtin {
