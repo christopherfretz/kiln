@@ -235,7 +235,8 @@ pub use written_keys::{AttemptBuf, PartRead, ShadowFailedRepeat, TagHeadReads};
 #[cfg(feature = "inst-work-counter")]
 #[doc(hidden)]
 pub use written_keys::{
-    inst_event_work, reset_inst_event_work, reset_trait_init_work, trait_init_work,
+    body_closure_work, inst_event_work, reset_body_closure_work, reset_inst_event_work,
+    reset_trait_init_work, trait_init_work,
 };
 pub use written_refs::{MeasuredName, TemplateIdCapture, TemplateIdRecordSite};
 

@@ -16895,20 +16895,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   function). It is bounded by 4096 statement and expression nodes, a
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not
-  being in `body_miss`. Cost, with keys on only (without
-  `-fkiln-written-ref-keys` no body extent opens and no closure is
-  walked): the closure is walked again by every evaluation that reaches
-  it, linear in the evaluations and bounded by the cap; parsing a body
-  walks none (its speculative folds run no walk). On a chain of
-  `constexpr` functions each calling the previous one, the parse with no
-  key is within measurement noise of what it was without body extents
-  (125 to 4000 functions), and 50 keys each evaluating a closure just
-  under the cap (225 functions) make the parse about 1.5 times as costly,
-  about 2 ms per key in a debug build; past the cap the walk stops at
-  the cap. On real code (all the libstdc++ headers, LLVM's support
-  library) the difference is within measurement noise. A per-function memo of the
-  closure's verdict, kept until a miss is recorded, is planned follow-up
-  work. `body_miss` is fixed at the body's definition, so the account
+  being in `body_miss`. A completed walk of a plain non-dependent
+  function that reads only parameters and names plain non-dependent
+  functions can reuse its local node count and outgoing declarations
+  for the same definition in the same miss generation (WP-5083).
+  Each evaluation still checks the reachable functions and counts
+  each distinct body once toward its 4096-node budget. Reads that
+  need a holder's proof or delegation run in that holder again.
+  Published and imported body misses advance the generation, and
+  snapshot and module artifact data do not carry the memo. With
+  only body extents open, a speculative fold skips even the root
+  walk setup. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
   **Body bits are late-read on every path** (WP-5131). A body that ends
