@@ -1624,7 +1624,7 @@ struct SpecWatch {
 
 type SpecOccurrenceIndex = FxHashMap<(WrittenRefId, DeclId), Vec<SpecRefId>>;
 
-/// What [`WrittenRefs::leave_quiet`] restores (§18.18).
+/// What [`WrittenRefs::leave_quiet`] restores (§18.19).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[must_use = "a quiet window is closed with `leave_quiet`"]
 pub struct QuietWindow {
@@ -1633,28 +1633,28 @@ pub struct QuietWindow {
     counted: bool,
 }
 
-/// Recording state used by selection coverage (§18.18).
+/// Recording state used by selection coverage (§18.19).
 #[derive(Clone, Debug, Default)]
 struct SelectionCoverageState {
     /// Depth of the quiet windows that switched a recording table off for
-    /// a comparison, probe or replay (§18.18): see
+    /// a comparison, probe or replay (§18.19): see
     /// [`WrittenRefs::enter_quiet`].
     quiet_depth: u32,
     /// The instantiations and cache fills made inside a quiet window of a
-    /// recording table (§18.18 `SuspendedInstantiation`). Carried by
+    /// recording table (§18.19 `SuspendedInstantiation`). Carried by
     /// snapshots and module images and added.
     suspended_instantiations: u32,
-    /// The unit had an error (§18.18 `UnitErrors`): set when it is
+    /// The unit had an error (§18.19 `UnitErrors`): set when it is
     /// finished. Never carried: a prefix or image is made without errors.
     unit_errors: bool,
     /// Entry index runs `[lo, hi)` imported from module declaration images
-    /// (§18.18 `ModuleImagePattern`). Carried by PCH snapshots.
+    /// (§18.19 `ModuleImagePattern`). Carried by PCH snapshots.
     image_entries: Vec<(u32, u32)>,
     /// Parsed template argument lists `(head token, lo, hi)` with `lo < hi`
-    /// (§18.18 "Argument-list spans"). Carried by snapshots and module images.
+    /// (§18.19 "Argument-list spans"). Carried by snapshots and module images.
     arg_lists: Vec<(Loc, u32, u32)>,
     /// Verifier-only angle-bracket bounds `(l, r, lo, hi)` for
-    /// `KILN_VERIFY_WRITTEN_REFS` (§18.18 "Verify"). Never carried.
+    /// `KILN_VERIFY_WRITTEN_REFS` (§18.19 "Verify"). Never carried.
     arg_list_angles: Option<Vec<(Loc, Loc, u32, u32)>>,
 }
 
@@ -3384,21 +3384,21 @@ pub enum RegionPart {
     /// A dependent `constexpr`/`consteval` function's body (WP-4996).
     ConstexprBody = 12,
     /// The declared type of a templated variable, static data member or
-    /// variable template (selection coverage, §18.18; no key reads it).
+    /// variable template (selection coverage, §18.19; no key reads it).
     DeclType = 13,
     /// The written underlying type of a member enumeration of a class
-    /// template (§18.18; no key reads it).
+    /// template (§18.19; no key reads it).
     EnumBase = 14,
     /// A function contract specifier's predicate (`index` = its position
-    /// among the declaration's contract specifiers; §18.18; no key reads
+    /// among the declaration's contract specifiers; §18.19; no key reads
     /// it).
     Contract = 15,
     /// A templated function definition's body, mem-initializers included
-    /// (§18.18; no key reads it).
+    /// (§18.19; no key reads it).
     Body = 16,
-    /// The member-specification of a templated class definition (§18.18).
+    /// The member-specification of a templated class definition (§18.19).
     Members = 17,
-    /// A function parameter's written default argument (§18.18; no key reads it).
+    /// A function parameter's written default argument (§18.19; no key reads it).
     FunctionDefault = 18,
 }
 
@@ -3431,7 +3431,7 @@ impl RegionPart {
 
     /// Whether this part belongs to a substitution key of `kind`. The
     /// selection-coverage parts (`DeclType`, `EnumBase`, `Contract`, `Body`,
-    /// `Members`, `FunctionDefault`, §18.18) belong to none.
+    /// `Members`, `FunctionDefault`, §18.19) belong to none.
     pub const fn belongs_to(self, kind: SubstKind) -> bool {
         match kind {
             SubstKind::PartialMatch => {
@@ -5274,7 +5274,7 @@ impl WrittenRefs {
         !std::mem::replace(&mut self.no_nodes, !on)
     }
 
-    /// Opens a quiet window (§18.18): recording and pattern nodes are
+    /// Opens a quiet window (§18.19): recording and pattern nodes are
     /// switched off for a comparison, a probe or a replay whose own
     /// selections another row holds. Returns what
     /// [`Self::leave_quiet`] restores. Inside the window an instantiation
@@ -5304,7 +5304,7 @@ impl WrittenRefs {
     }
 
     /// True inside a quiet window of a recording table, or while the
-    /// table records without pattern nodes (§18.8, §18.18): an
+    /// table records without pattern nodes (§18.8, §18.19): an
     /// instantiation started now records no rows or no misses.
     #[inline]
     pub fn in_quiet_window(&self) -> bool {
@@ -5312,7 +5312,7 @@ impl WrittenRefs {
     }
 
     /// Counts an instantiation that defines a specialization, or a
-    /// semantic cache fill, made inside a quiet window (§18.18); nothing
+    /// semantic cache fill, made inside a quiet window (§18.19); nothing
     /// outside one.
     #[inline]
     pub fn note_quiet_fill(&mut self) {
@@ -5323,25 +5323,25 @@ impl WrittenRefs {
     }
 
     /// The instantiations and cache fills made inside quiet windows, this
-    /// unit's and its carried prefixes' and images' (§18.18).
+    /// unit's and its carried prefixes' and images' (§18.19).
     #[inline]
     pub fn suspended_instantiations(&self) -> u32 {
         self.selection.suspended_instantiations
     }
 
-    /// Marks the finished unit as having had an error (§18.18).
+    /// Marks the finished unit as having had an error (§18.19).
     pub fn note_unit_errors(&mut self) {
         self.selection.unit_errors = true;
     }
 
-    /// Whether the finished unit had an error (§18.18 `UnitErrors`).
+    /// Whether the finished unit had an error (§18.19 `UnitErrors`).
     #[inline]
     pub fn unit_errors(&self) -> bool {
         self.selection.unit_errors
     }
 
     /// Adds a carried count of quiet instantiations (a module image's;
-    /// §18.18). Nothing when the table does not record.
+    /// §18.19). Nothing when the table does not record.
     pub fn add_suspended_instantiations(&mut self, n: u32) {
         if self.on || self.selection.quiet_depth != 0 {
             self.selection.suspended_instantiations =
@@ -5350,7 +5350,7 @@ impl WrittenRefs {
     }
 
     /// Marks the entry run `[lo, hi)` as imported from a module declaration
-    /// image (§18.18 `ModuleImagePattern`).
+    /// image (§18.19 `ModuleImagePattern`).
     pub fn note_image_entries(&mut self, lo: u32, hi: u32) {
         if lo >= hi {
             return;
@@ -5370,13 +5370,13 @@ impl WrittenRefs {
     }
 
     /// Enables or disables verifier-only recording of template argument list
-    /// angle-bracket locations (`KILN_VERIFY_WRITTEN_REFS`, §18.18).
+    /// angle-bracket locations (`KILN_VERIFY_WRITTEN_REFS`, §18.19).
     pub fn enable_arg_list_verify(&mut self, verify: bool) {
         self.selection.arg_list_angles = verify.then(Vec::new);
     }
 
     /// Records a non-empty parsed template argument list `(head, lo, hi)`
-    /// (§18.18 "Argument-list spans"). `l` and `r` are the `<` and `>` token
+    /// (§18.19 "Argument-list spans"). `l` and `r` are the `<` and `>` token
     /// locations, kept only when verification is enabled.
     pub fn note_arg_list(&mut self, head: Loc, lo: u32, hi: u32, l: Loc, r: Loc) {
         if self.on && lo < hi {
@@ -5390,7 +5390,7 @@ impl WrittenRefs {
         }
     }
 
-    /// The recorded non-empty template argument lists `(head, lo, hi)` (§18.18).
+    /// The recorded non-empty template argument lists `(head, lo, hi)` (§18.19).
     pub fn arg_lists(&self) -> &[(Loc, u32, u32)] {
         &self.selection.arg_lists
     }

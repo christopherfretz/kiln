@@ -344,10 +344,10 @@ pub(super) struct RefsRec {
     /// The keys left out and their rows.
     keys_left_out: [u32; 2],
     /// The unit's instantiations and cache fills in quiet windows
-    /// (spec/ast.md §18.18), which the importer adds to its own.
+    /// (spec/ast.md §18.19), which the importer adds to its own.
     suspended: u32,
     /// Parsed template argument list spans `[head_loc, lo, hi]` (spec/ast.md
-    /// §18.18 "Argument-list spans").
+    /// §18.19 "Argument-list spans").
     arg_lists: Vec<[u32; 3]>,
     /// Carried parse-time region spans per written declaration (WP-4245).
     key_regions: Vec<RegionRec>,
@@ -5392,7 +5392,7 @@ impl Sema<'_, '_> {
             return Vec::new();
         }
         // A quiet instantiation of the unit leaves rows out of the image
-        // too (spec/ast.md §18.18).
+        // too (spec/ast.md §18.19).
         self.ast.written_refs.add_suspended_instantiations(t.suspended);
         // Restore regions with contiguity validation (WP-4245 §5.6): if the
         // importer's merge did not preserve a contiguous entry run, drop the

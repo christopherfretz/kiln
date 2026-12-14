@@ -20216,11 +20216,14 @@ part (with no part: by its site owner) into one evidence class:
 1. *Keyed.* The part belongs to a substitution kind (§18.14.11) of its
    owner. Evidence is the closed key account (clauses A and B).
 2. *Eager.* The part is `Members`, or the entry has no part and its site
-   owner is a class. Evidence: for every complete implicit instantiation S
-   of the owning class pattern in the unit (a class that is not itself a
-   pattern and whose `instantiated_from` chain reaches the pattern), the
-   entry (or a twin in its closed group) has a row whose specialization is
-   S or a member of S. A missing S answers
+   owner is a class. Evidence: for every complete concrete instantiation S
+   of the owning class pattern in the unit (implicit instantiation,
+   explicit instantiation declaration, explicit instantiation definition,
+   or instantiated class-scope explicit specialization: a class that is not
+   itself a pattern or user-written explicit specialization and whose
+   instantiation chain reaches the pattern), the entry (or a twin in its
+   closed group) has a row whose specialization is S or a member of S. A
+   missing S—or any unclassifiable specialization state—answers
    `Incomplete(Uncovered(UnsubstitutedPart))`, or `FriendTemplateDecl`
    inside a friend declaration. No such S is evidence that nothing was
    selected.
@@ -20233,8 +20236,11 @@ part (with no part: by its site owner) into one evidence class:
    a friend declaration; the function (or class/variable) holding a
    block-scope declaration or a lambda; the function itself when it has no
    definition in the unit. A row is required for every complete
-   instantiation (class) or instantiated definition (function) of E; for a
-   declared-only function, for every specialization of it.
+   instantiation (class) or instantiated definition (function) of E across
+   all instantiation kinds (implicit, explicit instantiation declaration,
+   explicit instantiation definition); for a declared-only function, for
+   every specialization of it. Any unclassifiable specialization state
+   fails closed as in 2.
 
 Owners: F = function (template) at namespace or class scope, or member
 function, constructor, destructor or conversion function (template) of a
@@ -20295,14 +20301,17 @@ known), then `coverage-census  <class>  <count>` lines.
 **Verify.** Under `KILN_VERIFY_WRITTEN_REFS=1`, a dependent entry located
 between the `<` and `>` of a recorded argument list written in the same
 file must have its id in [*lo*, *hi*); with keys on, the end of the unit
-adds three further checks, each fault a `drv_verify_written_refs`:
+adds four further checks, each fault a `drv_verify_written_refs`:
 
 1. *Partition.* No two spans of one declaration overlap without nesting,
    and every covered `DEPENDENT` entry whose owner has more than one
    written declaration lies in an innermost span covering its owner (or a
    shared decl-specifier-seq span covering its owner, which fails closed as
    `UnclassifiedPosition`).
-2. *Twin sweep.* For each closed group with a recorded resolution, replay
+2. *Evidence enumeration.* Every concrete class, function, and variable
+   specialization in `ast.decls` that instantiates a pattern is present in
+   the substitution-evidence index (or its pattern is marked fail-closed).
+3. *Twin sweep.* For each closed group with a recorded resolution, replay
    its reached part and the unread twins for the same specialization or
    key arguments in a private semantic state. Local satisfaction replay
    uses the original argument levels and point of instantiation. Carried
@@ -20312,7 +20321,7 @@ adds three further checks, each fault a `drv_verify_written_refs`:
    failure on one copy refute the pairing. The verifier copy leaves the
    compiled unit's declarations, keys, and caches untouched. Replays that
    cannot recover the original context do not establish a mismatch.
-3. *Quiet windows.* `suspended_instantiations() == 0`.
+4. *Quiet windows.* `suspended_instantiations() == 0`.
 
 **Cost and carriage.** Keys off, nothing is recorded; the one new branch
 is the quiet-window test on an instantiation frame push and a cache fill.

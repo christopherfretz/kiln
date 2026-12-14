@@ -209,7 +209,7 @@ impl Sema<'_, '_> {
             }
             // Module declaration images do not carry per-occurrence source
             // locations for repeated dependent type/template pattern positions
-            // (spec/ast.md §18.9.4, §18.18 `ModuleImagePattern`).
+            // (spec/ast.md §18.9.4, §18.19 `ModuleImagePattern`).
             if matches!(node, PatternNode::Type(..) | PatternNode::Template(..))
                 && is_image_entry(wid)
             {

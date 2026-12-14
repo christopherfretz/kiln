@@ -1,4 +1,4 @@
-//! Independent substitution of paired written parts (spec/ast.md §18.18).
+//! Independent substitution of paired written parts (spec/ast.md §18.19).
 
 use kiln_ast::types::TypeFlags;
 use kiln_ast::written_refs::{

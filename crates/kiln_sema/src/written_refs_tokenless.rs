@@ -798,7 +798,7 @@ impl Sema<'_, '_> {
             let delayed_typos = self.delayed_typos.len();
             let numbering = self.lambda_mangle.begin_probe();
             self.key_scope_suspend();
-            // A quiet window (spec/ast.md §18.18): a probe of what clang's
+            // A quiet window (spec/ast.md §18.19): a probe of what clang's
             // lookup would select.
             let quiet = self.ast.written_refs.enter_quiet();
             self.lmarks.suspend(true);

@@ -848,7 +848,7 @@ impl Sema<'_, '_> {
             }
             if self.inst.concepts.atom_cache.insert(k, (ok, mine.clone())).is_none() {
                 // A fill in a quiet window keeps no written facts for a
-                // later hit to copy (spec/ast.md §18.18).
+                // later hit to copy (spec/ast.md §18.19).
                 self.ast.written_refs.note_quiet_fill();
             }
         }

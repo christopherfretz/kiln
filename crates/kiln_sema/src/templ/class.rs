@@ -997,7 +997,7 @@ impl Sema<'_, '_> {
         // [dcl.init.list]/7). One that created a lambda produces a fresh closure
         // type at each use ([expr.prim.lambda.closure]/1).
         // A quiet comparison also leaves no entry for a later recording
-        // use to hit without lookup facts (§18.18).
+        // use to hit without lookup facts (§18.19).
         if cacheable
             && !availability_checked
             && self.key_scopes.replaying_alias_root.is_none()
@@ -1067,7 +1067,7 @@ impl Sema<'_, '_> {
         let availability_checked = self.inst.stack.frames.last().map(|f| f.availability_checked);
         let numbering = self.lambda_mangle.begin_probe();
         self.key_scope_suspend();
-        // A quiet window (spec/ast.md §18.18): the replay of a substitution
+        // A quiet window (spec/ast.md §18.19): the replay of a substitution
         // recorded under its own key.
         let quiet = self.ast.written_refs.enter_quiet();
         let before_replay = self.decl_count();

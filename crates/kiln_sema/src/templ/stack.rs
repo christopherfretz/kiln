@@ -134,7 +134,7 @@ impl FrameKind {
     /// An instantiation whose result outlives it: it defines a
     /// specialization or a member of one, or forms part of its signature
     /// or definition. Begun inside a quiet window of a recording table it
-    /// is counted (spec/ast.md §18.18). Argument substitution and deduction
+    /// is counted (spec/ast.md §18.19). Argument substitution and deduction
     /// frames compute inputs. The resulting specialization, if formed,
     /// has its own frame.
     pub const fn keeps_a_specialization(self) -> bool {
@@ -667,7 +667,7 @@ impl Sema<'_, '_> {
         true
     }
 
-    /// Counts work that could be reused after recording resumes (§18.18).
+    /// Counts work that could be reused after recording resumes (§18.19).
     /// A closure allocated by a canonical-root replay is reachable only
     /// through tooling's copy of the root. Its own template and its memo
     /// entries cannot be the ones used by the ordinary substitution.

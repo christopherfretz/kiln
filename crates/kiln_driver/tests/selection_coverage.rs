@@ -2317,3 +2317,79 @@ fn substitution_evidence_keeps_sound_and_multi_inst_cases_accurate() {
         }
     }
 }
+
+#[test]
+fn explicit_instantiation_decls_stay_in_evidence_set() {
+    let dir = scratch("selection-coverage-explicit-inst-evidence");
+    let mut cases: Vec<(String, &[&str], String, &str, &str)> = Vec::new();
+    for (tag, prefix) in [("extern", "extern "), ("def", "")] {
+        cases.push((
+            format!("{tag}_friend_contract.cpp"),
+            &["-std=c++26", "-Wno-unsupported-friend"],
+            format!(
+                "struct X {{ int v; }};\n\
+                 bool chk(X); bool chk(long);\n\
+                 template<class T> struct A {{\n\
+                   friend void h(T t) pre(chk(t));\n\
+                 }};\n\
+                 void h(X t) pre(chk(t)) {{}}\n\
+                 {prefix}template struct A<X>;\n\
+                 A<X> a;\n\
+                 void u() {{ h(X{{1}}); }}\n"
+            ),
+            "4:24",
+            "incomplete(uncovered(friend-template-decl))",
+        ));
+        cases.push((
+            format!("{tag}_partial_friend_noexcept.cpp"),
+            &["-std=c++23"],
+            format!(
+                "struct X {{ static constexpr bool ok = true; }};\n\
+                 struct Y {{ static constexpr bool ok = false; }};\n\
+                 void h_one(X) noexcept(true);\n\
+                 template<class T> struct A {{ friend void h_one(T) noexcept(T::ok); }};\n\
+                 {prefix}template struct A<Y>;\n\
+                 A<X> ax; A<Y> ay;\n"
+            ),
+            "4:63",
+            "incomplete(uncovered(friend-template-decl))",
+        ));
+    }
+    cases.push((
+        "extern_declared_only_fn_contract.cpp".into(),
+        &["-std=c++26"],
+        "struct X { constexpr X() {} };\n\
+         constexpr int chk(X) { return 1; }\n\
+         template<class T> void ft(T u) pre(chk(u));\n\
+         extern template void ft<X>(X);\n\
+         void use() { ft(X{}); }\n"
+            .into(),
+        "3:36",
+        "incomplete(uncovered(unsubstituted-part))",
+    ));
+    for (file, extra, src, pos, expected) in cases {
+        std::fs::write(dir.join(&file), &src).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let mut args = vec!["-fsyntax-only", compat];
+            args.extend_from_slice(extra);
+            args.extend_from_slice(&[
+                "-fkiln-written-ref-keys",
+                "-fkiln-decl-extents",
+                "-fkiln-dump-selection-coverage",
+                &file,
+            ]);
+            let out = kiln(&dir, &args);
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "{file} {compat}: verify failed:\n{stderr}");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let rows = section(&stdout, pos);
+            assert!(!rows.is_empty(), "{file} {compat}: missing entry at {pos}:\n{stdout}");
+            for row in rows {
+                assert!(
+                    row.starts_with(expected),
+                    "{file} {compat} {pos}: expected {expected}: {row}"
+                );
+            }
+        }
+    }
+}

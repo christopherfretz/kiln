@@ -1,4 +1,4 @@
-//! Selection coverage of pattern sites (spec/ast.md §18.18, WP-5165).
+//! Selection coverage of pattern sites (spec/ast.md §18.19, WP-5165).
 //!
 //! Everything here is a query on the finished tables: nothing is recorded
 //! for it beyond the region spans of §18.14.11, so it costs nothing until a
@@ -33,7 +33,7 @@ use crate::ids::{
 use crate::types::{ArgView, ExcSpec, Nns, TemplateName, TypeView};
 
 /// A part of one written declaration: a run of main-table entries that a
-/// substitution reads as a unit (§18.18 "Parts").
+/// substitution reads as a unit (§18.19 "Parts").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PatternPart {
     /// The written declaration whose region table holds the span.
@@ -98,23 +98,23 @@ pub enum Uncovered {
     /// module declaration image (§18.9.4).
     ModuleImagePattern,
     /// A dependent entry inside an opaque template argument list
-    /// (§18.18 "Clause A, `discarded-alias-arg`").
+    /// (§18.19 "Clause A, `discarded-alias-arg`").
     DiscardedAliasArg,
     /// A dependent entry in a spliced pattern: an alias template's type-id, a
     /// template parameter's default argument, or a non-type template
-    /// parameter's declared type (§18.18 "Clause B, `spliced-pattern`").
+    /// parameter's declared type (§18.19 "Clause B, `spliced-pattern`").
     SplicedPattern,
     /// A dependent entry in a declaration attribute or alignment specifier
-    /// (`alignas`, `enable_if`, etc.) of a redeclared entity (§18.18).
+    /// (`alignas`, `enable_if`, etc.) of a redeclared entity (§18.19).
     DeclAttribute,
     /// A dependent entry whose evidence class requires a row from every
     /// concrete instantiation of its owning or enclosing pattern and at least
-    /// one instantiation left no row (§18.18 "Substitution evidence").
+    /// one instantiation left no row (§18.19 "Substitution evidence").
     UnsubstitutedPart,
 }
 
 /// Why a pattern site's selections may be missing from the rows of its
-/// group, in the order the rule tests them (§18.18 "Complete").
+/// group, in the order the rule tests them (§18.19 "Complete").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CoverageGap {
     /// Not a dependent entry.
@@ -1136,7 +1136,7 @@ fn written_dep_name(sm: &SourceManager, entry: &super::WrittenRef) -> Option<Str
     }
 }
 
-/// Leg 1 of the pairing (§18.18 "Twins"): compare the roots of the two
+/// Leg 1 of the pairing (§18.19 "Twins"): compare the roots of the two
 /// written parts with the same equivalence rules as redeclaration matching.
 fn roots_equivalent(ast: &Ast, a: PatternRoot, b: PatternRoot) -> bool {
     match (a, b) {
@@ -1557,7 +1557,7 @@ impl WrittenRefs {
         Self::writing_decls(ast, d).nth(1).is_some()
     }
 
-    /// Leg 2 of the pairing (§18.18 "Twins"): whether the entries of `a`
+    /// Leg 2 of the pairing (§18.19 "Twins"): whether the entries of `a`
     /// and `b` align by offset. `Err` names the first twin whose
     /// definition-time found set differs.
     fn parts_align(
@@ -1776,7 +1776,7 @@ impl WrittenRefs {
         evidence::gap(self, ast, &ix.evidence, &members, &group_parts, id, g.part.as_ref())
     }
 
-    /// The not-covered kind of site `id` (§18.9.1, §18.18), if it is one.
+    /// The not-covered kind of site `id` (§18.9.1, §18.19), if it is one.
     fn uncovered_kind(
         &self,
         ast: &Ast,
@@ -1824,7 +1824,7 @@ impl WrittenRefs {
 
     /// Whether every resolution made at pattern site `id` by a substitution
     /// of this unit, a carried prefix or an image is a row of a member of
-    /// its group (spec/ast.md §18.18).
+    /// its group (spec/ast.md §18.19).
     pub fn selection_coverage(
         &self,
         ast: &Ast,
@@ -1918,7 +1918,7 @@ impl WrittenRefs {
     /// The selection coverage of the token-less selections (§18.15) whose
     /// holder is a declaration or specialization of `d`'s entity: complete
     /// when every part of every declaration of the entity is in a closed
-    /// group and no gap applies to the entity (spec/ast.md §18.18).
+    /// group and no gap applies to the entity (spec/ast.md §18.19).
     pub fn holder_coverage(
         &self,
         ast: &Ast,
@@ -2080,10 +2080,25 @@ impl WrittenRefs {
         faults
     }
 
+    /// Post-TU cross-check (`KILN_VERIFY_WRITTEN_REFS=1`): verifies that every
+    /// concrete class, function, and variable specialization in `ast.decls`
+    /// that instantiates a pattern is present in the substitution-evidence
+    /// index (or marked fail-closed).
+    pub fn selection_evidence_faults(
+        &self,
+        ast: &Ast,
+        ix: &SelectionCoverageIndex,
+    ) -> Vec<(Loc, &'static str)> {
+        if self.unit_errors() || ix.unrecorded_all {
+            return Vec::new();
+        }
+        evidence::verify_enumeration(ast, &ix.evidence)
+    }
+
     /// The answers for every dependent entry, counted by class
     /// (`complete`, `complete-twins` for those with a twin, and each gap's
     /// [`CoverageGap::class`]), in name order: the self-check a corpus run
-    /// compares with a baseline (spec/ast.md §18.18).
+    /// compares with a baseline (spec/ast.md §18.19).
     pub fn coverage_census(
         &self,
         ast: &Ast,

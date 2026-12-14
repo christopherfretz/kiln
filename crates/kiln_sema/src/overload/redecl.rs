@@ -762,7 +762,7 @@ impl Sema<'_, '_> {
         } else {
             Vec::new()
         };
-        // A quiet window (spec/ast.md §18.18): a comparison of the
+        // A quiet window (spec/ast.md §18.19): a comparison of the
         // redeclaration's constraints.
         let quiet = self.ast.written_refs.enter_quiet();
         let mut m = kiln_source::fx::FxHashMap::default();

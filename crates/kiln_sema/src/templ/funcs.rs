@@ -161,7 +161,7 @@ impl Sema<'_, '_> {
             return Err(());
         }
         // The specialization memo will retain this signature. Deduction's
-        // surrounding argument frame is temporary (spec/ast.md §18.18).
+        // surrounding argument frame is temporary (spec/ast.md §18.19).
         self.note_quiet_specialization(tmpl);
         // A specialization escalates on its own (P2564): clang does not
         // carry an escalated pattern's `immediate` over.

@@ -741,7 +741,7 @@ impl Substituter<'_, '_, '_> {
         if self.sema.ast.types.options().noexcept_in_type {
             return;
         }
-        // A quiet window (spec/ast.md §18.18): a second substitution of the
+        // A quiet window (spec/ast.md §18.19): a second substitution of the
         // definition's parameter types, whose declaration's is recorded.
         let quiet = self.sema.ast.written_refs.enter_quiet();
         for &a in pp {

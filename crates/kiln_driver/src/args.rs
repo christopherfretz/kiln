@@ -895,7 +895,7 @@ pub struct Args {
     /// `-fkiln-dump-selection-coverage` (`-fsyntax-only` and codegen):
     /// record the written-reference table with substitution keys and print
     /// the selection coverage of every pattern site and its census
-    /// (spec/ast.md §18.18, WP-5165).
+    /// (spec/ast.md §18.19, WP-5165).
     pub dump_selection_coverage: bool,
     /// `-fkiln-dump-written-ref-spellings`: `-fkiln-dump-written-refs`
     /// with substitution keys, and each key's spelling lines (spec/ast.md
