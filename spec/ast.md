@@ -537,6 +537,13 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
     spec/modules.md §11.11 kind 21). The dump is unchanged, and no list
     changes order or targets.
 
+  - `Ast::using_terminal(s)` (WP-5267) returns the terminal declaration
+    and the named shadows in traversal order, starting with
+    `shadow_named(s)`. The step list excludes `s` and the terminal
+    declaration. An ordinary declaration returns itself and an empty
+    list. Traversal stops before a repeated shadow, returning the
+    input shadow's recorded target in that case.
+
   The rules the record keeps:
   - *One mark in either order.* A member declared before or after the
     using-declarator hides the shadow when the two correspond
@@ -608,6 +615,14 @@ read with `Ast::using_target`/`Ast::using_qualifier`):
   using-declarations are not in the image, spec/modules.md §11.11),
   `tests/conformance/namespace.udecl/p14-hidden-after-using-specialization-run.cpp`,
   `p14-repeated-using-through-bases-run.cpp`.
+- **A namespace's own function through a using-shadow** (WP-5267,
+  [namespace.udecl]/10). A function already declared in the destination
+  namespace contributes one entity to the result when a using-declarator
+  names it through another namespace's shadow. Kiln retains that path
+  as provenance and adds no extra overload binding. Other members of the
+  same overload set are considered individually. A distinct target
+  with a corresponding declaration in the destination still conflicts
+  ([namespace.udecl]/11).
 - **Repeated using-declarations and namespace aliases** ([namespace.udecl],
   [namespace.alias]; WP-2025 Q14). Two using-declarations of the same
   name in one scope are two `Using` declarations, never chained: each
