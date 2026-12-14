@@ -1970,6 +1970,8 @@ struct SubstTable {
     /// does not see (census counter, WP-5107).
     conserved_certified: FxHashSet<SubstIdentity>,
     late_charges: u64,
+    /// Raw reads of a missed base choice that left no evidence (WP-5104).
+    unaccounted_base_reads: u64,
     /// The late-charge graph's work: edges recorded and settlement steps
     /// (parse-local, never carried; a linear work counter, WP-5121).
     late_work: u64,

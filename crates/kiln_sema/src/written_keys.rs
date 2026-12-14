@@ -46,6 +46,8 @@ use crate::performer::{Performer, SiteKind};
 use crate::templ::concepts::AtomKey;
 use crate::templ::stack::FrameKind;
 
+#[cfg(debug_assertions)]
+mod base_read_audit;
 mod late;
 pub(crate) use late::{LateBits, LateEdge, LateNode, push_edge as push_late_edge};
 
@@ -1770,6 +1772,9 @@ pub(crate) struct KeyScopes {
     /// trait's location (WP-5055 §3.5; reported at the end of the unit).
     #[cfg(debug_assertions)]
     stray_trait_reads: Vec<(Loc, DeclId)>,
+    /// Unaccounted raw base-list reads, reported after the unit.
+    #[cfg(debug_assertions)]
+    unaccounted_base_reads: Vec<base_read_audit::Fault>,
     /// Templated entities declared by a missed namespace-scope declaration
     /// whose miss bound no bit and charged no observer (WP-5106; recorded
     /// with `KILN_VERIFY_WRITTEN_REFS=1`, reported at the end of the unit).
@@ -1850,9 +1855,9 @@ pub(crate) struct KeyScopes {
     /// Base-choice reads of class member searches not yet applied
     /// ([`Sema::note_base_choice_reads`]). Transient.
     base_choice_reads: std::cell::RefCell<Vec<BaseChoiceRead>>,
-    /// Nonzero while a lookup runs whose answer only decides a diagnostic
-    /// (the template-parameter shadow check): its base-choice and member
-    /// bit reads are not reads of the unit (rules L and M). Transient.
+    /// Nonzero while a lookup runs for diagnostics or to describe an
+    /// already resolved reference: its base-choice and member-bit reads
+    /// do not participate in substitution (rules L and M). Transient.
     reads_muted: std::cell::Cell<u32>,
     /// Memoized [`Sema::base_choice_missed`] answers of complete classes,
     /// valid for `base_choice_partials` partial specializations (purity
@@ -2385,6 +2390,10 @@ impl Sema<'_, '_> {
     /// pattern link is not stored in `Ast::instantiated_from`
     /// (`KILN_VERIFY_WRITTEN_REFS=1`, WP-4755).
     pub fn set_verify_written_refs(&mut self, verify: bool) {
+        #[cfg(debug_assertions)]
+        if verify || self.key_scopes.verified_inst_patterns.is_some() {
+            kiln_ast::trait_read_audit::reset_base_reads(&self.ast.decls);
+        }
         self.key_scopes.verified_inst_patterns = verify.then(FxHashMap::default);
         self.key_scopes.unbound_holders = verify.then(Vec::new);
     }
@@ -2611,6 +2620,8 @@ impl Sema<'_, '_> {
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
         });
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         self.charge_key_for_template_extent(KeyScopeId(id), template);
         if mode == KeyMode::Record && kind != SubstKind::BaseClause {
             self.link_pattern_bit(template, region_decl);
@@ -2709,6 +2720,8 @@ impl Sema<'_, '_> {
             miss_walk_seen: FxHashMap::default(),
             late: Vec::new(),
         });
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         self.link_pattern_bit(template, region_decl);
         Some(KeyScopeId(id))
     }
@@ -2720,6 +2733,8 @@ impl Sema<'_, '_> {
             frame.key_scope = id.0 + 1;
             self.key_scopes.scopes[id.0 as usize].frame =
                 u32::try_from(len - 1).unwrap_or(u32::MAX);
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
     }
 
@@ -2733,6 +2748,8 @@ impl Sema<'_, '_> {
             f.key_scope = 0;
         }
         scope.frame = u32::MAX;
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
     }
 
     /// Whether scope `id` has recorded any row, delegation, or miss so far.
@@ -2784,6 +2801,8 @@ impl Sema<'_, '_> {
         let frame = self.inst.stack.frames.len() - 1;
         self.inst.stack.frames[frame].key_scope = id.0 + 1;
         self.key_scopes.scopes[id.0 as usize].frame = frame as u32;
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
     }
 
     /// Whether scope `id` records (its site builds a root only then):
@@ -3012,6 +3031,8 @@ impl Sema<'_, '_> {
         {
             f.key_scope = 0;
         }
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
         if !s.shadow_failed {
@@ -3132,6 +3153,8 @@ impl Sema<'_, '_> {
             SubstDelegation { kind: s.kind, template: s.template, args: s.args, extra: s.extra };
         let late = std::mem::take(&mut s.late);
         let record = s.mode == KeyMode::Record;
+        #[cfg(debug_assertions)]
+        self.audit_closed_key(&s, owner_key);
         self.recycle_key_scope(s);
         if x4_charge {
             self.note_extent_miss(None, ExtentChargeEvent::UncommittedScope);
@@ -3671,6 +3694,8 @@ impl Sema<'_, '_> {
             return false;
         }
         self.key_scopes.const_eval_stamps.push((self.inst.stack.frames.len(), self.synth.len()));
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         true
     }
 
@@ -3680,6 +3705,8 @@ impl Sema<'_, '_> {
     pub(crate) fn pop_const_eval_stamp(&mut self, pushed: bool) {
         if pushed {
             self.key_scopes.const_eval_stamps.pop();
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
     }
 
@@ -5130,7 +5157,7 @@ impl Sema<'_, '_> {
     /// missed. A holder that is the class's own extent is not charged (D2),
     /// and neither is a class being defined (its bases are read by its own
     /// `BaseClause` key).
-    fn note_completion_base_read(&self, spec: DeclId) {
+    pub(crate) fn note_completion_base_read(&self, spec: DeclId) {
         if !matches!(
             self.kind_of(spec),
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
@@ -5183,6 +5210,7 @@ impl Sema<'_, '_> {
     /// bookkeeping for rule B, whose classes the completion request has
     /// read. Bounded like a base-path walk.
     fn base_closure_unaudited(&self, c: DeclId) -> Vec<DeclId> {
+        let _quiet = kiln_ast::ast::audit_quiet();
         let ast = &self.ast;
         let mut out = vec![ast.first(c)];
         let mut i = 0;
@@ -5260,6 +5288,8 @@ impl Sema<'_, '_> {
         {
             f.key_scope = 0;
         }
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         let scope_ref = ScopeRef { index: id.0, serial: s.serial, flags: 0 };
         let pending_left = self.ast.written_refs.drain_subst_pending_for(scope_ref);
         if !s.shadow_failed
@@ -5343,6 +5373,8 @@ impl Sema<'_, '_> {
             std::mem::take(&mut s.sfinae_attempt_keys),
         );
         self.hand_off_deduction(handed_delegations, handed_misses, key, (handed, shadow, &s.late));
+        #[cfg(debug_assertions)]
+        self.audit_closed_key(&s, key);
         self.recycle_key_scope(s);
         key
     }
@@ -6105,6 +6137,8 @@ impl Sema<'_, '_> {
             late: Vec::new(),
             late_default: Vec::new(),
         });
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         true
     }
 
@@ -6127,9 +6161,13 @@ impl Sema<'_, '_> {
             return;
         }
         self.drain_base_choice_reads();
-        if let Some(attempt) = self.key_scopes.deduced_default_attempts.pop()
-            && self.key_scope_records(KeyScopeId(attempt.caller.index))
+        let Some(attempt) = self.key_scopes.deduced_default_attempts.pop() else { return };
+        #[cfg(debug_assertions)]
         {
+            self.sync_base_read_holder();
+            self.audit_closed_attempt(&attempt, signature_missed);
+        }
+        if self.key_scope_records(KeyScopeId(attempt.caller.index)) {
             self.late_close_attempt(
                 KeyScopeId(attempt.caller.index),
                 attempt.caller.serial,
@@ -6316,6 +6354,8 @@ impl Sema<'_, '_> {
             )
         {
             self.key_scopes.no_value_extents.push(self.key_scopes.extents.len() as u32);
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
             true
         } else {
             false
@@ -6327,6 +6367,8 @@ impl Sema<'_, '_> {
     pub(crate) fn end_no_value_assert(&mut self, active: bool) {
         if active {
             let _ = self.key_scopes.no_value_extents.pop();
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
     }
 
@@ -6530,7 +6572,11 @@ impl Sema<'_, '_> {
         if m.probe {
             self.drain_base_choice_reads();
             self.resolve_extent_pending();
-            let missed = self.key_scopes.extents.pop().is_some_and(|e| e.missed);
+            let missed = self.key_scopes.extents.pop().is_some_and(|e| {
+                #[cfg(debug_assertions)]
+                self.audit_closed_extent(&e, e.missed);
+                e.missed
+            });
             self.maybe_clear_trait_holders();
             #[cfg(debug_assertions)]
             self.sync_read_audit();
@@ -6595,6 +6641,8 @@ impl Sema<'_, '_> {
         {
             ext.through = Some(id);
             self.key_scopes.scopes[id.0 as usize].sig_seen = true;
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
         active
     }
@@ -6604,6 +6652,7 @@ impl Sema<'_, '_> {
     /// that extent reads, it accounts for.
     #[cfg(debug_assertions)]
     fn sync_read_audit(&self) {
+        self.sync_base_read_holder();
         if let Some(&base) = self.key_scopes.audit_bases.last() {
             kiln_ast::trait_read_audit::set_suppressed(self.key_scopes.extents.len() as u32 > base);
         }
@@ -6614,6 +6663,8 @@ impl Sema<'_, '_> {
     pub(crate) fn set_extent_entity(&mut self, active: bool, entity: DeclId) {
         if active && let Some(ext) = self.key_scopes.extents.last_mut() {
             ext.entity = self.ast.first(entity);
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
     }
 
@@ -6663,6 +6714,11 @@ impl Sema<'_, '_> {
             self.resolve_extent_pending();
         }
         if active && let Some(e) = self.key_scopes.extents.pop() {
+            #[cfg(debug_assertions)]
+            {
+                self.sync_base_read_holder();
+                self.audit_closed_extent(&e, e.missed);
+            }
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             if e.missed {
                 let _ = self.insert_extent_miss(target);
@@ -7206,6 +7262,13 @@ impl Sema<'_, '_> {
             self.resolve_extent_pending();
             self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
             let e = self.key_scopes.extents.pop();
+            #[cfg(debug_assertions)]
+            {
+                self.sync_base_read_holder();
+                if let Some(e) = &e {
+                    self.audit_closed_extent(e, e.missed);
+                }
+            }
             if e.as_ref().is_some_and(|e| e.missed) {
                 // The head's read scope is the innermost one; the holder
                 // below (an enclosing class's extent, or the tag's own for
@@ -8167,9 +8230,13 @@ impl Sema<'_, '_> {
         for &class in through {
             if self.base_choice_candidate(class) {
                 if held {
+                    #[cfg(debug_assertions)]
+                    self.audit_queued_base_choice(class, target);
                     q.push(BaseChoiceRead { class, member: false, target, counted, owner });
                 }
                 for &(t, o) in &tee_targets {
+                    #[cfg(debug_assertions)]
+                    self.audit_queued_base_choice(class, t);
                     q.push(BaseChoiceRead {
                         class,
                         member: false,
@@ -8321,11 +8388,11 @@ impl Sema<'_, '_> {
     /// missed charges the innermost holder, whatever the state of its
     /// class (complete, being defined). Queued as the base-choice reads
     /// are.
-    /// Runs `f`, a lookup whose answer only decides whether a diagnostic
-    /// is emitted, without recording its base-choice and member-bit reads:
-    /// a world where the answer differs is diagnosed, so a clean unit's
-    /// accounts do not depend on it.
+    /// Runs a diagnostic or a written-reference bookkeeping lookup without
+    /// recording its base-choice and member-bit reads. The lookups that
+    /// supply the substitution's bindings record their own reads.
     pub(crate) fn with_reads_muted<R>(&self, f: impl FnOnce() -> R) -> R {
+        let _quiet = kiln_ast::ast::audit_quiet();
         let c = &self.key_scopes.reads_muted;
         c.set(c.get() + 1);
         let r = f();
@@ -8966,8 +9033,12 @@ impl Sema<'_, '_> {
         // drains the queue, and would otherwise find the target gone.
         self.drain_base_choice_reads();
         let hidden = self.key_scopes.extents.split_off(keep);
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         walk(self);
         self.key_scopes.extents.extend(hidden);
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
     }
 
     /// Ends the extent [`Self::act_on_start_body_extent`] opened: a miss
@@ -9166,6 +9237,11 @@ impl Sema<'_, '_> {
         self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
         let mut missed = false;
         if let Some(e) = self.key_scopes.extents.pop() {
+            #[cfg(debug_assertions)]
+            {
+                self.sync_base_read_holder();
+                self.audit_closed_extent(&e, e.missed);
+            }
             let target = record.map(|(entity, fact)| {
                 let d = entity.map_or(e.entity, |d| self.ast.first(d));
                 match fact {
@@ -14805,6 +14881,9 @@ impl Sema<'_, '_> {
         cache: &mut PurityCache,
         out: &mut Vec<SubstDelegation>,
     ) -> Result<(), ()> {
+        // The walk verifies which edges the reader owes; it does not
+        // perform the substitution that consumed the base choice.
+        let _quiet = kiln_ast::ast::audit_quiet();
         let Some(owner) = self.decl_class_owner(entity) else { return Ok(()) };
         if self.ast.first(class) == self.ast.first(owner) {
             return Ok(());
@@ -18797,6 +18876,8 @@ impl Sema<'_, '_> {
             let depth = u32::try_from(self.key_scopes.scopes.len()).unwrap_or(u32::MAX);
             let below = depth.max(self.key_scopes.silenced());
             self.key_scopes.suspend.push((below, self.inst.stack.len(), kind));
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
     }
 
@@ -18804,6 +18885,8 @@ impl Sema<'_, '_> {
     pub(crate) fn key_scope_resume(&mut self) {
         if self.records_written_refs() {
             let _ = self.key_scopes.suspend.pop();
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
     }
 
@@ -19225,6 +19308,8 @@ impl Sema<'_, '_> {
             self.drain_base_choice_reads();
             // So are the keyed parts they reached (WP-5105 §4.4).
             self.resolve_extent_pending();
+            #[cfg(debug_assertions)]
+            self.audit_extent_part(None, false);
             let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
             let late = self.key_scopes.extents.last().map_or(0, |e| e.late.len());
             let n = &mut self.key_scopes.ns_decls[i];
@@ -19250,6 +19335,8 @@ impl Sema<'_, '_> {
         let missed = self.key_scopes.extents.last().is_some_and(|e| e.missed);
         let late = self.key_scopes.extents.last().map_or(0, |e| e.late.len());
         let read = v.is_none_or(|v| self.initializer_read_by_uses(v));
+        #[cfg(debug_assertions)]
+        self.audit_extent_part(v, false);
         self.key_scopes.ns_decls[i].at_init = Some((missed, read));
         self.key_scopes.ns_decls[i].init_late = Some(late);
     }
@@ -19289,6 +19376,8 @@ impl Sema<'_, '_> {
         let bodies = std::mem::take(&mut self.key_scopes.ns_decls[i].lambda_bodies);
         let whole = v.and_then(|v| self.whole_lambda_initializer(v));
         let bodies_missed = bodies.iter().any(|&l| Some(l) != whole);
+        #[cfg(debug_assertions)]
+        self.audit_extent_part(v, bodies_missed || at_init.is_some_and(|(_, read)| !read));
         let Some(e) = self.key_scopes.extents.last_mut() else { return };
         let mut missed = std::mem::replace(&mut e.missed, head) || bodies_missed;
         // The declarator's waits (WP-5121): the extent's since it opened,
@@ -19344,7 +19433,10 @@ impl Sema<'_, '_> {
         let Some(last) = self.key_scopes.ns_decls.last_mut() else { return };
         if let Some(e) = last.suspended.take() {
             self.key_scopes.extents.push(e);
+            #[cfg(debug_assertions)]
+            self.sync_base_read_holder();
         }
+        let last = self.key_scopes.ns_decls.last().expect("checked above");
         if !last.quals.is_empty() || !last.spec_quals.is_empty() {
             let (ctx, after) = (last.ctx, last.last);
             let mut declared: Vec<DeclId> = self.ast.decls.members_after(ctx, after).collect();
@@ -19366,6 +19458,11 @@ impl Sema<'_, '_> {
         }
         let (missed, late) = if depth > 0 && depth <= self.key_scopes.extents.len() {
             let e = self.key_scopes.extents.remove(depth - 1);
+            #[cfg(debug_assertions)]
+            {
+                self.sync_base_read_holder();
+                self.audit_closed_extent(&e, e.missed || !n.lambda_bodies.is_empty());
+            }
             (e.missed, e.late)
         } else {
             (false, Vec::new())
@@ -20071,6 +20168,210 @@ mod tests {
         sema.ast.written_refs.set_on(true);
         sema.ast.written_refs.set_keys_on(true);
         f(&mut sema, &sink);
+    }
+
+    #[cfg(debug_assertions)]
+    fn base_audit_specialization(s: &mut Sema<'_, '_>, unaccounted: u16) -> DeclId {
+        use kiln_ast::DeclHead;
+        use kiln_ast::decl::{DeclKind, TagKind};
+        use kiln_ast::names::DeclName;
+        use kiln_ast::types::TemplateArg;
+        use kiln_ast::written_refs::{RootSlot, SubstAccountCommit, SubstOutcome};
+
+        let symbol = s.ast.symbols().intern(if unaccounted == 0 { "Clean" } else { "Missed" });
+        let head = DeclHead::new(s.ast.tu, DeclName::ident(symbol), Loc::INVALID);
+        let parameter = s.ast.builder().template_type_parm(head, 0, 0, false, false);
+        let params = s.ast.builder().template_param_list(
+            Loc::INVALID,
+            Loc::INVALID,
+            Loc::INVALID,
+            0,
+            &[parameter],
+            None,
+        );
+        let pattern = s.ast.builder().record(head, TagKind::Struct, None);
+        let template =
+            s.ast.builder().template_decl(DeclKind::ClassTemplate, pattern, params, None);
+        let args = s.ast.types.arg_list(&[TemplateArg::ty(kiln_ast::QualType::INT)]);
+        let class = s.ast.builder().class_spec(template, args, args, TagKind::Struct);
+        s.ast.decls.begin_definition(class);
+        s.ast.decls.complete_definition(class);
+        s.ast
+            .written_refs
+            .commit_subst_with_account(
+                SubstKind::BaseClause,
+                SubstOutcome::Substituted,
+                template,
+                args,
+                0,
+                &[],
+                &[RootSlot::ty(kiln_ast::QualType::BOOL)],
+                SubstAccountCommit { unaccounted, misses: unaccounted, ..Default::default() },
+            )
+            .expect("base-clause key");
+        class
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn base_read_audit_catches_open_holders_that_close_without_evidence() {
+        use super::{DeductionClose, ExtentChargeEvent, ExtentHolder, MemberFact};
+
+        with_diagnostics(|s, sink| {
+            let class = base_audit_specialization(s, 1);
+            let holder = dummy_fn_template(s, 1);
+            s.set_verify_written_refs(true);
+            assert!(s.base_choice_missed(class));
+            let read =
+                |s: &Sema<'_, '_>| assert_eq!(s.ast.decls.bases(class, &s.ast.lists).count(), 0);
+
+            let extent = s.begin_extent(holder);
+            read(s);
+            read(s);
+            s.end_extent(extent, None);
+            let member = s.begin_member_extent(holder, false);
+            read(s);
+            s.end_member_extent(member, None, MemberFact::Declaration);
+            assert!(s.push_inst_frame(FrameKind::ExceptionSpec, holder, holder, Loc::INVALID));
+            let lazy = s.begin_member_extent(holder, false);
+            read(s);
+            s.end_member_extent(lazy, None, MemberFact::ExceptionSpec);
+            s.pop_inst_frame();
+            s.act_on_start_namespace_decl();
+            read(s);
+            s.act_on_finish_namespace_decl();
+
+            assert!(s.push_inst_frame(
+                FrameKind::DeducedArgSubstitution,
+                holder,
+                holder,
+                Loc::INVALID
+            ));
+            let deduction = s.key_scope_open_deduction(holder).unwrap();
+            read(s);
+            let _ = s.close_deduction_key(deduction, DeductionClose::Succeeded);
+            s.pop_inst_frame();
+
+            let charged_extent = dummy_fn_template(s, 2);
+            let extent = s.begin_extent(charged_extent);
+            assert!(s.push_inst_frame(
+                FrameKind::DeducedArgSubstitution,
+                holder,
+                holder,
+                Loc::INVALID
+            ));
+            let deduction = s.key_scope_open_deduction(holder).unwrap();
+            assert!(matches!(s.extent_holder(), ExtentHolder::Extent));
+            read(s);
+            s.note_extent_miss_with(None, ExtentChargeEvent::ExtentSummary, false, None);
+            let _ = s.close_deduction_key(deduction, DeductionClose::Succeeded);
+            s.pop_inst_frame();
+            s.end_extent(extent, None);
+
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, holder, holder, Loc::INVALID));
+            let key =
+                s.key_scope_open(SubstKind::Alias, holder, ArgListId::EMPTY, 0, None).unwrap();
+            read(s);
+            let attempt = s.begin_deduced_default_attempt();
+            assert!(attempt);
+            assert!(s.push_inst_frame(
+                FrameKind::DeducedArgSubstitution,
+                holder,
+                holder,
+                Loc::INVALID
+            ));
+            read(s);
+            assert!(s.push_inst_frame(FrameKind::DefaultTemplateArg, holder, holder, Loc::INVALID));
+            read(s);
+            s.pop_inst_frame();
+            s.pop_inst_frame();
+            s.end_deduced_default_attempt(attempt, true, false);
+            let _ = s.key_scope_close(key, false);
+            s.pop_inst_frame();
+
+            s.report_unaccounted_base_reads();
+            let messages = sink.take();
+            assert_eq!(messages.len(), 9, "{messages:?}");
+            for holder in ["a key", "an extent", "a deduced signature", "a deduced default"] {
+                assert!(messages.iter().any(|d| d.message.contains(holder)), "{messages:?}");
+            }
+            assert!(
+                messages.iter().all(|d| d.id == Some(kiln_diag::DiagId::drv_verify_written_refs))
+            );
+            assert!(
+                s.ast
+                    .written_refs
+                    .dump_census(&s.ast)
+                    .contains("census-unaccounted-base-reads 9\n")
+            );
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    fn base_read_audit_accepts_accounts_and_exemptions() {
+        use super::ExtentChargeEvent;
+
+        with_diagnostics(|s, sink| {
+            let missed = base_audit_specialization(s, 1);
+            let clean = base_audit_specialization(s, 0);
+            let holder = dummy_fn_template(s, 1);
+            s.set_verify_written_refs(true);
+            assert!(!s.base_choice_missed(clean));
+            let read = |s: &Sema<'_, '_>, class| {
+                assert_eq!(s.ast.decls.bases(class, &s.ast.lists).count(), 0);
+            };
+            read(s, missed);
+            let extent = s.begin_extent(holder);
+            read(s, clean);
+            {
+                let _quiet = kiln_ast::ast::audit_quiet();
+                read(s, missed);
+            }
+            assert!(s.push_inst_frame(FrameKind::ExceptionSpec, holder, holder, Loc::INVALID));
+            read(s, missed);
+            s.pop_inst_frame();
+            s.end_extent(extent, None);
+
+            let own = s.begin_extent(missed);
+            read(s, missed);
+            s.end_extent(own, None);
+
+            let class_extent = s.begin_extent(clean);
+            let assertion = s.begin_no_value_assert();
+            assert!(assertion);
+            read(s, missed);
+            s.end_no_value_assert(assertion);
+            s.end_extent(class_extent, None);
+
+            let extent = s.begin_extent(holder);
+            read(s, missed);
+            s.note_base_choice_reads(&[missed]);
+            s.end_extent(extent, None);
+
+            let extent = s.begin_extent(holder);
+            read(s, missed);
+            s.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            s.end_extent(extent, None);
+
+            assert!(s.push_inst_frame(FrameKind::AliasTemplate, holder, holder, Loc::INVALID));
+            let key =
+                s.key_scope_open(SubstKind::Alias, holder, ArgListId::EMPTY, 0, None).unwrap();
+            let (template, args) = s.base_clause_key_identity(missed).unwrap();
+            read(s, missed);
+            s.key_scope_delegate_to(key, SubstKind::BaseClause, template, args, 0);
+            let _ = s.key_scope_close(key, true);
+            s.pop_inst_frame();
+
+            s.report_unaccounted_base_reads();
+            assert!(sink.take().is_empty());
+            assert!(
+                s.ast
+                    .written_refs
+                    .dump_census(&s.ast)
+                    .contains("census-unaccounted-base-reads 0\n")
+            );
+        });
     }
 
     /// WP-5058 r3: in a variable's initialization only the pure list reads

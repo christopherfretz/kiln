@@ -476,7 +476,14 @@ impl Sema<'_, '_> {
         if depth > 1024 {
             return;
         }
-        for b in graph::direct_bases(&self.ast, class) {
+        // This walk builds override metadata or diagnoses an invalid
+        // override. Readers of the completed virtual properties account
+        // for the base closure through B.
+        let direct_bases = {
+            let _quiet = kiln_ast::ast::base_read_audit_quiet();
+            graph::direct_bases(&self.ast, class)
+        };
+        for b in direct_bases {
             if b.is_virtual && !seen_v.insert(b.class) {
                 continue;
             }
@@ -1031,7 +1038,9 @@ impl Sema<'_, '_> {
         let rty = self.tag_type(r);
         for b in bases {
             let Some(bd) = self.ast.types.as_record(b.ty) else { continue };
-            if let BaseSearch::Ambiguous(paths) = bases::find_base(self, r, bd) {
+            if let BaseSearch::Ambiguous(paths) =
+                self.with_reads_muted(|| bases::find_base(self, r, bd))
+            {
                 let shown = bases::ambiguous_paths_string(self, rty, &paths);
                 let msg = self
                     .diag(DiagId::sema_inaccessible_base, b.loc)

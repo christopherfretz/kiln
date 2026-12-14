@@ -676,6 +676,7 @@ impl Sema<'_, '_> {
     pub(crate) fn indexed_bases(&self, class: DeclId) -> Vec<(u32, BaseSpec)> {
         let def = self.class_def(class);
         let Some(rec) = self.ast.decls.record(def) else { return Vec::new() };
+        self.note_base_choice_reads(&[def]);
         let idx: Vec<u32> = self.ast.lists.get(rec.bases).to_vec();
         let specs: Vec<BaseSpec> = self.ast.decls.bases(def, &self.ast.lists).copied().collect();
         idx.into_iter().zip(specs).collect()

@@ -41,6 +41,7 @@ pub(crate) fn record_of(ast: &Ast, q: QualType) -> Option<DeclId> {
 }
 
 /// The direct bases of class `c` (any declaration; none until defined).
+#[cfg_attr(debug_assertions, track_caller)]
 pub(crate) fn direct_bases(ast: &Ast, c: DeclId) -> Vec<DirectBase> {
     let Some(def) = ast.definition(c) else { return Vec::new() };
     ast.decls

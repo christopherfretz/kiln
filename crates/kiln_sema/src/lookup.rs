@@ -1698,6 +1698,7 @@ impl Sema<'_, '_> {
     /// subobject on the way to the classes the name is found in
     /// (spec/sema.md, "Class member lookup cost"; WP-3404).
     pub fn class_member_search_visits(&self, c: DeclId, name: DeclName, kind: LookupKind) -> usize {
+        let _quiet = kiln_ast::ast::audit_quiet();
         self.ast
             .lookup_in_class_core(
                 c,

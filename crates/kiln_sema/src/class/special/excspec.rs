@@ -302,6 +302,7 @@ impl Sema<'_, '_> {
             self.exc_spec_needs_unparsed_inits(f, class);
         }
         let const_arg = matches!(k, K::CopyCtor | K::CopyAssign) && self.copy_param_is_const_ref(f);
+        self.note_completion_base_read(self.ast.first(class));
         let bases: Vec<BaseSpec> = self.ast.decls.bases(class, &self.ast.lists).copied().collect();
         let mut subs: Vec<BaseSpec> = bases.iter().filter(|b| !b.is_virtual).copied().collect();
         if !k.is_ctor() || !self.defn_bits(class).contains(DefinitionBits::ABSTRACT) {

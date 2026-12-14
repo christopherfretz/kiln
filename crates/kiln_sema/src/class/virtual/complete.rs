@@ -25,6 +25,9 @@ impl Sema<'_, '_> {
     /// `}` before it is marked complete: `POLYMORPHIC`,
     /// `HAS_VIRTUAL_BASES` and `ABSTRACT`.
     pub(crate) fn virtual_class_bits(&self, r: DeclId, mut bits: DefinitionBits) -> DefinitionBits {
+        // These bits belong to the class's completion. A consumer reads
+        // the same base closure through B.
+        let _quiet = kiln_ast::ast::base_read_audit_quiet();
         let mut own_virtual = false;
         let mut own_pure = false;
         for m in self.ast.members(r) {
@@ -129,6 +132,9 @@ impl Sema<'_, '_> {
     /// ([class.virtual]/2: a virtual function has a unique final
     /// overrider in a complete class).
     fn check_unique_final_overriders(&mut self, r: DeclId) {
+        // At class close this checks validity and populates the class's
+        // cache. A later semantic reader consumes its base closure.
+        let _quiet = kiln_ast::ast::base_read_audit_quiet();
         let subs = graph::subobject_graph(&self.ast, r);
         let all = graph::all_final_overriders(&self.ast, &subs);
         let mut by_method: FxHashMap<DeclId, Vec<(u16, DeclId)>> = FxHashMap::default();

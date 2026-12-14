@@ -177,6 +177,8 @@ impl Sema<'_, '_> {
                 for (q, _, resumed, _) in &mut saved {
                     q.clear();
                     if *resumed && let Some(f) = self.inst.stack.pop() {
+                        #[cfg(debug_assertions)]
+                        self.sync_base_read_holder();
                         self.complete_inst_frame(f.entity, f.kind);
                     }
                 }
@@ -199,6 +201,8 @@ impl Sema<'_, '_> {
                     f.child_ns = 0;
                     f.trace = None;
                     self.inst.stack.push(f);
+                    #[cfg(debug_assertions)]
+                    self.sync_base_read_holder();
                     true
                 });
                 saved.push((outer, outer_vt, resumed, var_def));
@@ -213,6 +217,8 @@ impl Sema<'_, '_> {
             // Leave the scope: its queue and vtable uses are exhausted.
             let Some((outer, outer_vt, resumed, var_def)) = saved.pop() else { return };
             if resumed && let Some(f) = self.inst.stack.pop() {
+                #[cfg(debug_assertions)]
+                self.sync_base_read_holder();
                 self.complete_inst_frame(f.entity, f.kind);
             }
             if let Some(d) = var_def {

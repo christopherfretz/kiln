@@ -82,6 +82,7 @@ fn walk(
         return;
     }
     let Some(rec) = s.ast.decls.record(def) else { return };
+    s.note_base_choice_reads(&[def]);
     let found = out.len();
     let idx = s.ast.lists.get(rec.bases);
     let specs: Vec<_> = s.ast.decls.bases(def, &s.ast.lists).copied().collect();

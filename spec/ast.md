@@ -16127,9 +16127,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   specifications, aggregate initialization with a base element, and derived-to-base and dynamic casts
   and virtual calls in a constant evaluation are not proved part by part, so they charge over a clean
   choice too. Known limits: a child key's account that grows after an extent resolved it as certified
-  is not seen again; a base reader with no completion request is not charged (the read audit that would find it is later
-  work); a
-  child key relied on while it is still open (a cycle) is charged, conservatively. The account never depends on which implicit members unrelated code declared before: a
+  is not seen again. **Rule A (WP-5104).** In debug builds under `KILN_VERIFY_WRITTEN_REFS=1`,
+  a raw read of a class's base list belongs to the innermost recording holder and the deduction
+  scopes that receive copies of its charges. When each holder
+  closes, each class with a missed base choice must have a base-choice read recorded by the holder
+  (rules B and L), an edge to its `BaseClause` key, or a charge on the holder. The class's own extent
+  and bookkeeping that cannot change the result are exempt. If the read computes a completion fact
+  over the base closure, the fact's consumer accounts for that closure through rule B. A read with no
+  such evidence is a verifier error and counts in `census-unaccounted-base-reads`, with a ceiling of
+  zero. A child key relied on while it is still open (a cycle) is charged conservatively. The account
+  never depends on which implicit members unrelated code declared before: a
   class-property trait reads a lazily declared member only where it declares it when absent (the trivial
   default constructor `__is_trivial` reads), and probes it there when present; a lazily formed fact it
   would read without forming (`__builtin_is_implicit_lifetime` reading a trivial implicit default

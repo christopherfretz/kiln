@@ -891,9 +891,10 @@ fn keys_sweep_ratchet(
     let summary = if parts.is_empty() { "none".to_owned() } else { parts.join("  ") };
     let _ = writeln!(
         text,
-        "written-ref-keys-sweep census (files={}): place-incomplete: {summary}  written-rows-under-declared-performer={}",
-        rep.files, rep.written_rows_under_declared_performer
+        "written-ref-keys-sweep census (files={}): place-incomplete: {summary}  written-rows-under-declared-performer={}  unaccounted-base-reads={}",
+        rep.files, rep.written_rows_under_declared_performer, rep.unaccounted_base_reads
     );
+    errs.extend(rep.unaccounted_base_read_error("written-ref-keys-sweep"));
     if !rep.subst_place_incomplete.is_empty() {
         let parts: Vec<String> =
             rep.subst_place_incomplete.iter().map(|(r, n)| format!("{r} {n}")).collect();

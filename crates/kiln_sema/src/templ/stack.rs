@@ -637,6 +637,8 @@ impl Sema<'_, '_> {
             self.push_explicit_reader(entity);
         }
         self.dm_frame_pushed(kind, entity);
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         true
     }
 
@@ -646,6 +648,8 @@ impl Sema<'_, '_> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("pop_inst_frame");
         let Some(f) = self.inst.stack.pop() else { return };
+        #[cfg(debug_assertions)]
+        self.sync_base_read_holder();
         self.dm_frame_popped();
         if let Some(part) = Self::on_demand_part_for_frame(f.kind) {
             // Not a read of the body being parsed: the evaluation that

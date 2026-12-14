@@ -692,6 +692,7 @@ impl WrittenRefs {
             extent_charges: [0; ExtentChargeEvent::ALL.len()],
             conserved_certified: FxHashSet::default(),
             late_charges: 0,
+            unaccounted_base_reads: 0,
             late_work: 0,
             attempt_keys,
             attempt_limit_hits: 0,

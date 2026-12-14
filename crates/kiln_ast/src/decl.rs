@@ -3528,11 +3528,14 @@ impl DeclArena {
     }
 
     /// The base-specifiers of class `r`.
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn bases<'a>(
         &'a self,
         r: DeclId,
         lists: &'a crate::lists::IdLists,
     ) -> impl Iterator<Item = &'a BaseSpec> + 'a {
+        #[cfg(debug_assertions)]
+        crate::trait_read_audit::note_base_list(self, r);
         let list = self.record(r).map_or(ListId::EMPTY, |d| d.bases);
         lists.get(list).iter().map(|&i| &self.base_specs[i as usize])
     }

@@ -809,7 +809,7 @@ impl Sema<'_, '_> {
             let Some(c) = cur else { break };
             if self.kind_of(c) == DeclKind::CXXRecord
                 && self.ast.decls.get(c).has(DeclFlags::DEPENDENT_CTX)
-                && crate::conv::bases::is_derived_from(self, c, base_cls)
+                && self.written_ref_is_derived_from(c, base_cls)
             {
                 return true;
             }
@@ -1854,7 +1854,10 @@ impl Sema<'_, '_> {
             self.verify_written_made_by();
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
-            self.report_stray_trait_reads();
+            {
+                self.report_stray_trait_reads();
+                self.report_unaccounted_base_reads();
+            }
             self.report_unbound_holders();
             let open = self.open_extent_count();
             if open != 0 {
@@ -3852,7 +3855,7 @@ impl Sema<'_, '_> {
                 if not_unresolved_using
                     && parent.is_some_and(|p| {
                         self.ast.first(p) == self.ast.first(def)
-                            || crate::conv::bases::is_derived_from(self, def, p)
+                            || self.written_ref_is_derived_from(def, p)
                     })
                 {
                     return true;
@@ -4781,12 +4784,14 @@ impl Sema<'_, '_> {
     fn is_strict_base_of_scope(&self, scope: Option<DeclId>, d: DeclId) -> bool {
         scope.is_some_and(|s| {
             self.ast.first(s) != self.ast.first(d)
-                && crate::conv::bases::is_derived_from(
-                    self,
-                    self.ast.primary_context(s),
-                    self.ast.first(d),
-                )
+                && self.written_ref_is_derived_from(self.ast.primary_context(s), self.ast.first(d))
         })
+    }
+
+    /// Classifies an already resolved reference for its provenance and
+    /// routes. The lookup that resolved it accounts for its own reads.
+    fn written_ref_is_derived_from(&self, derived: DeclId, base: DeclId) -> bool {
+        self.with_reads_muted(|| crate::conv::bases::is_derived_from(self, derived, base))
     }
 
     /// Whether the name of entry `r` was found as an injected-class-name

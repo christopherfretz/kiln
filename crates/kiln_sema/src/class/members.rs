@@ -1166,6 +1166,9 @@ impl Sema<'_, '_> {
         let not_sl =
             |bits: &mut DefinitionBits| *bits = bits.without(DefinitionBits::STANDARD_LAYOUT);
         // Bases ([class.prop]/3, [dcl.init.aggr]/1.4).
+        // These walks set completion bits. Their consumers account for
+        // the same base closure through rule B.
+        let base_bits = kiln_ast::ast::base_read_audit_quiet();
         let bases: Vec<BaseSpec> = self.ast.decls.bases(r, &self.ast.lists).copied().collect();
         let mut bases_with_fields = false;
         // Before C++17 (P0017R1) an aggregate has no base classes at all
@@ -1211,6 +1214,7 @@ impl Sema<'_, '_> {
                 self.ast.decls.record(b).is_some_and(|x| x.defn.contains(DefinitionBits::EMPTY))
             })
             .collect();
+        drop(base_bits);
         // Fields.
         let union = self.ast.decls.record(r).is_some_and(|x| x.tag == TagKind::Union);
         let mut accesses = [false; 3];

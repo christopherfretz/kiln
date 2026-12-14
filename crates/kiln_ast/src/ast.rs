@@ -3191,10 +3191,9 @@ impl Ast {
     }
 }
 
-/// While alive, the debug-only trait read-set audit (spec/ast.md
-/// §18.14.11, WP-5055) does not log the classes whose definitions are
-/// looked up: for bookkeeping that reads no class contents the trait's
-/// answer depends on. Zero-sized; a no-op in release builds.
+/// While alive, the debug-only read audits (spec/ast.md §18.14.11) ignore
+/// bookkeeping that reads no class contents the answer depends on.
+/// Zero-sized; a no-op in release builds.
 #[must_use]
 #[derive(Debug)]
 pub struct AuditQuiet(());
@@ -3212,5 +3211,27 @@ impl Drop for AuditQuiet {
     fn drop(&mut self) {
         #[cfg(debug_assertions)]
         crate::trait_read_audit::quiet(false);
+    }
+}
+
+/// Omits base-list reads that compute a class's own completion facts.
+/// Their consumers account for the base closure through Rule B.
+#[must_use]
+#[derive(Debug)]
+pub struct BaseReadAuditQuiet(());
+
+/// Opens a [`BaseReadAuditQuiet`] section, closed when the guard drops.
+#[inline]
+pub fn base_read_audit_quiet() -> BaseReadAuditQuiet {
+    #[cfg(debug_assertions)]
+    crate::trait_read_audit::base_quiet(true);
+    BaseReadAuditQuiet(())
+}
+
+impl Drop for BaseReadAuditQuiet {
+    #[inline]
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        crate::trait_read_audit::base_quiet(false);
     }
 }

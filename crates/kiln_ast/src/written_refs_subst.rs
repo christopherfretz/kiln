@@ -684,6 +684,11 @@ impl WrittenRefs {
         self.subst.late_charges
     }
 
+    /// Records one Rule A verifier finding (parse-local).
+    pub fn note_unaccounted_base_read(&mut self) {
+        self.subst.unaccounted_base_reads = self.subst.unaccounted_base_reads.saturating_add(1);
+    }
+
     /// Counts `n` units of late-charge graph work: edges recorded, and
     /// steps of the end-of-unit settlement (WP-5121). Parse-local and not
     /// in the census: a test's linear work bound.
@@ -3340,6 +3345,8 @@ impl WrittenRefs {
             ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
         );
         let _ = writeln!(out, "census-late-charges {}", self.subst_late_charges());
+        let _ =
+            writeln!(out, "census-unaccounted-base-reads {}", self.subst.unaccounted_base_reads);
         out
     }
 

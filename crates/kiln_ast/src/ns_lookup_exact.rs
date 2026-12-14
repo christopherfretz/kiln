@@ -2963,6 +2963,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             // its bases. Member lookup is keyed by class `DeclId`, independent
             // of which namespace any base moves to in a split or rename.
             let vis = &exact.module_visibility;
+            let _quiet = crate::ast::audit_quiet();
             let res = ast.lookup_in_class_core(
                 def,
                 name,

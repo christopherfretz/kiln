@@ -1481,7 +1481,10 @@ impl Ast {
         }
         let Some(rec) = self.decls.record(def) else { return Vec::new() };
         let idx: Vec<u32> = self.lists.get(rec.bases).to_vec();
-        if !idx.is_empty() {
+        // Substituting an impure base pack can produce an empty list.
+        // Failing to find a name through that list still reads its choice.
+        if !idx.is_empty() || self.instantiated_from(def).is_some() || self.spec_info(def).is_some()
+        {
             st.through.push(def);
         }
         let specs: Vec<BaseSpec> = self.decls.bases(def, &self.lists).copied().collect();

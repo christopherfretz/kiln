@@ -148,6 +148,8 @@ pub(crate) struct CensusReport {
     /// (spec/ast.md §18.14.11, WP-5107): a late charge the extent's bit
     /// does not see. Expected 0; printed only when not.
     pub late_charges: u64,
+    /// Raw base-list reads that left no evidence under the verifier.
+    pub unaccounted_base_reads: u64,
     /// Where the `Subst` chains of nested keys end: `construct`, `reason`,
     /// `cycle`, `dead` (spec/ast.md §18.14.12, WP-5087).
     pub nested_place: [u64; 4],
@@ -926,6 +928,10 @@ impl CensusReport {
                 self.late_charges += count.parse::<u64>().unwrap_or(0);
                 continue;
             }
+            if let Some(count) = line.strip_prefix("census-unaccounted-base-reads ") {
+                self.unaccounted_base_reads += count.parse::<u64>().unwrap_or(0);
+                continue;
+            }
             if let Some(rest) = line.strip_prefix("census-nested-place ") {
                 add_fields(rest, &NESTED_PLACE_FIELDS, &mut self.nested_place);
                 continue;
@@ -1109,6 +1115,9 @@ impl CensusReport {
         }
         if self.late_charges != 0 {
             let _ = writeln!(out, "late-charges={}", self.late_charges);
+        }
+        if self.unaccounted_base_reads != 0 {
+            let _ = writeln!(out, "unaccounted-base-reads={}", self.unaccounted_base_reads);
         }
         if self.nested_place.iter().any(|&n| n != 0) {
             let _ = writeln!(
@@ -1407,6 +1416,10 @@ impl CensusReport {
             } else if let Some(v) = line.strip_prefix("late-charges=") {
                 rep.late_charges =
                     v.parse().map_err(|e| format!("bad late-charges count `{v}`: {e}"))?;
+            } else if let Some(v) = line.strip_prefix("unaccounted-base-reads=") {
+                rep.unaccounted_base_reads = v
+                    .parse()
+                    .map_err(|e| format!("bad unaccounted-base-reads count `{v}`: {e}"))?;
             } else if let Some(rest) = line.strip_prefix("nested-place:") {
                 parse_fields(rest, &NESTED_PLACE_FIELDS, &mut rep.nested_place)?;
             } else if let Some(rest) = line.strip_prefix("operand-rows:") {
@@ -1505,6 +1518,13 @@ impl CensusReport {
         Ok(rep)
     }
 
+    /// A verifier failure may never be added to a baseline.
+    pub(crate) fn unaccounted_base_read_error(&self, name: &str) -> Option<String> {
+        (self.unaccounted_base_reads != 0).then(|| {
+            format!("{name}: unaccounted-base-reads is {}, expected 0", self.unaccounted_base_reads)
+        })
+    }
+
     /// Checks that no unaccounted count, spec-miss count (WP-4630), or
     /// shadow-repeat mismatch count rose relative to `baseline`.
     pub(crate) fn check_regressions(&self, baseline: &Self, name: &str) -> Vec<String> {
@@ -1541,6 +1561,7 @@ impl CensusReport {
                 baseline.shadow_repeat_mismatches, self.shadow_repeat_mismatches
             ));
         }
+        errs.extend(self.unaccounted_base_read_error(name));
         // Fail-closed counts may only fall (§18.14.12, WP-5087), and so may
         // late charges (§18.14.11, WP-5107): a rise needs `--update` and a
         // reason.
@@ -1874,6 +1895,10 @@ fn census_main(args: impl Iterator<Item = String>) -> ExitCode {
     for (name, rep) in &named_reports {
         let text = rep.format_text();
         println!("=== {name} ===\n{text}");
+        if let Some(err) = rep.unaccounted_base_read_error(name) {
+            regressions.push(err);
+            continue;
+        }
         let path = baseline_dir.join(format!("{name}.txt"));
         if opts.update {
             if let Err(e) =
@@ -3549,6 +3574,23 @@ census-spec-miss count=2 frame=keyless-frame template=llvm::Bar
         let parsed = CensusReport::parse_text(&formatted).expect("parse");
         assert_eq!(parsed.extent_charges, rep.extent_charges);
         assert_eq!(parsed.format_text(), formatted);
+    }
+
+    #[test]
+    fn unaccounted_base_reads_have_a_zero_ceiling() {
+        let mut report = CensusReport { files: 2, ..Default::default() };
+        report.ingest("census-unaccounted-base-reads 0\n");
+        assert!(!report.format_text().contains("unaccounted-base-reads"));
+        report.ingest("census-unaccounted-base-reads 2\ncensus-unaccounted-base-reads 1\n");
+        let text = report.format_text();
+        assert!(text.contains("unaccounted-base-reads=3\n"));
+        let parsed = CensusReport::parse_text(&text).unwrap();
+        assert_eq!(parsed.unaccounted_base_reads, 3);
+        assert_eq!(parsed.format_text(), text);
+        assert_eq!(
+            parsed.check_regressions(&report, "test"),
+            ["test: unaccounted-base-reads is 3, expected 0"]
+        );
     }
 
     #[test]
