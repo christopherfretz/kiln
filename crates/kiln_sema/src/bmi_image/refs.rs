@@ -35,10 +35,10 @@ use crate::written_keys::{LateEdge, LateNode};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
-    AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
+    AdlReach, AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
     FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
-    PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
-    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    PlaceIncomplete, QualLink, QualPath, QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD,
+    REF_DEPENDENT, REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
     REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
     RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
@@ -3557,7 +3557,9 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (adl == NONE || adl < ns)
             && (routes == NONE || routes < nrs)
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
-            && RefRole::from_u8(e.role).is_some()
+            && RefRole::from_u8(e.role).is_some_and(|role| {
+                AdlReach::valid_entry(role, e.flags, e.extra_flags, entity != NONE)
+            })
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
             && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
                 || e.role == RefRole::Nns as u8 && entity != NONE)
@@ -4330,6 +4332,7 @@ impl Sema<'_, '_> {
         let qual_paths = self.image_qual_paths(t, &dec);
         let route_ids = self.image_route_sets(t, &dec, &chains, &qual_paths);
         let mut pushed: Vec<WrittenRefId> = Vec::with_capacity(t.entries.len());
+        let keys = self.ast.written_refs.subst_keys_on();
         for e in &t.entries {
             let [lo, hi, entity, found, enclosing, qual, udir, adl, routes] = e.words;
             let qualifier = match qual {
@@ -4346,7 +4349,7 @@ impl Sema<'_, '_> {
                 qualifier,
                 role: RefRole::from_u8(e.role).unwrap_or(RefRole::Expr),
                 flags: e.flags,
-                extra_flags: e.extra_flags,
+                extra_flags: if keys { e.extra_flags } else { e.extra_flags & !REF_ADL_REACH_MASK },
                 how: RefLookup::from_u8(e.how).unwrap_or_default(),
             };
             // An imported entry's mark is `Imported` (spec/ast.md §18.17.5).

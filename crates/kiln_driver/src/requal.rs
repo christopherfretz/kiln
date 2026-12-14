@@ -467,6 +467,30 @@ impl<'a, 'c> RequalSession<'a, 'c> {
             .ok_or(RequalReason::NotNamespaceMember)
     }
 
+    /// The `UsingDirective` rows of the written using-directives this session
+    /// reads by a respelling (WP-5136, WP-5160): the directive's text no
+    /// longer nominates a part of its nominee, and the session answers every
+    /// other query as if the client had respelled it. The client must respell
+    /// each of them with a spelling certified on its row; a plan that leaves
+    /// one as written is not certified. Empty for a session that is not a
+    /// split session.
+    #[must_use]
+    pub fn respelled_directives(&self) -> Vec<WrittenRefId> {
+        if !self.opening_split {
+            return Vec::new();
+        }
+        let Ok(lookup) = self.edited_lookup() else { return Vec::new() };
+        lookup
+            .split_renamed_directive_candidates()
+            .into_iter()
+            .filter(|&(row, directive)| {
+                self.ast.written_refs.get(row).role == RefRole::UsingDirective
+                    && matches!(lookup.split_directive_renamed(directive), Ok(Some(_)))
+            })
+            .map(|(row, _)| row)
+            .collect()
+    }
+
     /// Returns the canonical identity, immediate parent, name and flags of a namespace
     /// in this session's checked projection. The returned namespace and parent IDs
     /// can be used in further queries on this session.
@@ -1183,8 +1207,13 @@ pub fn respell_admissible(
 /// without requiring the caller to construct or pass an `NsRef`.
 ///
 /// Equivalent to resolving [`projected_respell_target`] and calling
-/// [`respell_admissible`] with the resulting target namespace. For
-/// `RefRole::Operator` and `RefRole::UdSuffix` rows (which cannot accept a
+/// [`respell_admissible`] with the resulting target namespace. In a split,
+/// a qualifier replacement that keeps the direct name of a split nominee
+/// uses the nominee's parent. A qualifier that keeps a namespace alias
+/// uses the alias's projected owner. Replacing the whole nomination uses
+/// the nominee when the directive is read by a respelling or nominates a
+/// moved part.
+/// For `RefRole::Operator` and `RefRole::UdSuffix` rows (which cannot accept a
 /// qualifier in place), `replaced == 0 && !rooted` checks the spelling as
 /// written (`Ok(vec![])` when post-edit lookup preserves the selected function,
 /// else a closed refusal reason), while `replaced != 0 || rooted` refuses with
@@ -1260,7 +1289,7 @@ pub fn projected_respell_target(
         }
         return Ok(NsRef::Real(session.ast.tu));
     }
-    match whole_target(session, row, replaced)? {
+    match projected_spelling_target(session, row, replaced)? {
         Some(nominee) => Ok(nominee),
         None => session.projected_ref_owner(row),
     }
@@ -1304,16 +1333,16 @@ pub(super) fn spelling_path(
     lookup.path(target).map_err(|_| R::NoEvidence)?.ok_or(R::UnsupportedForm)
 }
 
-fn whole_target(
+fn projected_spelling_target(
     session: &RequalSession<'_, '_>,
     row: WrittenRefId,
     replaced: u8,
 ) -> Result<Option<NsRef>, RequalReason> {
     use RequalReason as R;
     if session.opening_split
-        && let Some(nominee) = split::whole_nomination_target(session, row, replaced)?
+        && let Some(target) = split::directive_target(session, row, replaced)?
     {
-        return Ok(Some(nominee));
+        return Ok(Some(target));
     }
     let ast = session.ast;
     let refs = &ast.written_refs;
