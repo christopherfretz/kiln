@@ -909,8 +909,7 @@ impl Sema<'_, '_> {
         // member again by its name ([temp.names]/3); everywhere, clients
         // read the template-id (clang's `MemberExpr` template arguments).
         if self.ast.exprs.get(r).kind() == ExprKind::MemberExpr {
-            let targs = self.resolved_written_arg_list(&written);
-            let _ = self.ast.exprs.set_member_template_args(r, targs);
+            self.keep_member_template_args(r, targs);
         } else {
             self.discard_resolved_nttp_exprs(&written);
         }

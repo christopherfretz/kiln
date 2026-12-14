@@ -54,7 +54,7 @@ use super::{
     DeductionExtra, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId, FoundSetRec,
     InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId, OuterBoundEntry,
     PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
-    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
     REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
     RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
     RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace, SmallIds, SpecMiss, SpecRef,
@@ -873,6 +873,9 @@ impl WrittenRefs {
         for (i, r) in entries.iter().enumerate() {
             if r.extra_flags & !REF_EXTRA_MASK != 0 {
                 return Err("a written-reference entry with unknown extra flags");
+            }
+            if r.extra_flags & REF_FOLDED_OPERAND != 0 && r.flags & REF_DEPENDENT == 0 {
+                return Err("a folded-operand written-reference entry that is not dependent");
             }
             if r.is_pack_index_qualifier() && (r.role != RefRole::Nns || r.entity.is_none()) {
                 return Err("a pack-index qualifier flag without a named pack component");

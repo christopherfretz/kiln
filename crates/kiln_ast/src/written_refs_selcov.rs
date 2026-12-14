@@ -1,9 +1,7 @@
 //! Selection coverage of pattern sites (spec/ast.md §18.18, WP-5165).
 //!
-//! Everything here is a query on the finished tables: nothing is recorded
-//! for it beyond the region spans of §18.14.11, so it costs nothing until a
-//! client builds the index. A pattern site is a `DEPENDENT` main-table
-//! entry; its *group* is the site and its *twins*, the entries at the same
+//! Everything here is a query on the finished tables. A pattern site is a
+//! `DEPENDENT` main-table entry; its *group* is the site and its *twins*, the entries at the same
 //! offset in the equivalent parts of the other declarations of its entity.
 //! [`WrittenRefs::selection_coverage`] says whether the rows of the group
 //! account for every resolution a substitution made at the name.
@@ -17,8 +15,8 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, Loc, SourceManager};
 
 use super::{
-    PatternNode, QualLink, REF_DEPENDENT, RefRole, RegionPart, RegionSpan, SubstKeyId, SubstKind,
-    Unrecorded, WrittenRefId, WrittenRefs, dump_position,
+    PatternNode, QualLink, REF_DEPENDENT, REF_FOLDED_OPERAND, RefRole, RegionPart, RegionSpan,
+    SubstKeyId, SubstKind, Unrecorded, WrittenRefId, WrittenRefs, dump_position,
 };
 use crate::Ast;
 use crate::decl::{DeclFlags, DeclKind, FriendKind};
@@ -97,6 +95,9 @@ pub enum Uncovered {
     /// template parameter's default argument, or a non-type template
     /// parameter's declared type (§18.18 "Clause B, `spliced-pattern`").
     SplicedPattern,
+    /// A dependent entry inside a folded operand omitted from substitution
+    /// (§18.18 "Clause C, `folded-operand`").
+    FoldedOperand,
 }
 
 /// Why a pattern site's selections may be missing from the rows of its
@@ -177,6 +178,9 @@ impl CoverageGap {
             }
             CoverageGap::Uncovered { kind: Uncovered::SplicedPattern } => {
                 "uncovered(spliced-pattern)"
+            }
+            CoverageGap::Uncovered { kind: Uncovered::FoldedOperand } => {
+                "uncovered(folded-operand)"
             }
             CoverageGap::Miss { .. } => "miss",
             CoverageGap::KeyAccount { .. } => "key-account",
@@ -823,6 +827,8 @@ impl WrittenRefs {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::DiscardedAliasArg);
             } else if index.spliced_pattern[id.index()] {
                 index.uncovered_holders.entry(entity).or_insert(Uncovered::SplicedPattern);
+            } else if entry.extra_flags & REF_FOLDED_OPERAND != 0 {
+                index.uncovered_holders.entry(entity).or_insert(Uncovered::FoldedOperand);
             }
             if Self::redeclared(ast, owner)
                 && self
@@ -994,7 +1000,7 @@ impl WrittenRefs {
             let (ea, eb) = (&self.entries[ia], &self.entries[ib]);
             if ea.role != eb.role
                 || ea.flags != eb.flags
-                || ea.extra_flags != eb.extra_flags
+                || (ea.extra_flags ^ eb.extra_flags) & !REF_FOLDED_OPERAND != 0
                 || ea.how != eb.how
             {
                 return Ok(false);
@@ -1200,6 +1206,9 @@ impl WrittenRefs {
             }
             if ix.spliced_pattern.get(id.index()).copied().unwrap_or(false) {
                 return Some(Uncovered::SplicedPattern);
+            }
+            if self.get(id).extra_flags & REF_FOLDED_OPERAND != 0 {
+                return Some(Uncovered::FoldedOperand);
             }
         }
         None

@@ -761,6 +761,10 @@ const NTTP_TYPE_KEYS_POLICY: &str = "1";
 const QUALIFIED_ROUTE_ORIGINS: &str = "written-reference qualified route origins";
 const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
 
+/// The producer marked dependent names in skipped template operands (WP-5244).
+const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
+const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -805,6 +809,7 @@ fn identity_and_list(
         add(DESTRUCTOR_WRITTEN_TYPES, DESTRUCTOR_WRITTEN_TYPES_POLICY.to_owned());
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
+        add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1199,6 +1204,11 @@ fn cxx_policy_difference(
                 QUALIFIED_ROUTE_ORIGINS,
                 QUALIFIED_ROUTE_ORIGINS_POLICY,
                 "written-reference qualified route origins differ",
+            ),
+            (
+                FOLDED_OPERAND_COVERAGE,
+                FOLDED_OPERAND_COVERAGE_POLICY,
+                "written-reference folded operand coverage differs",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -2516,6 +2526,18 @@ mod tests {
         assert_eq!(
             cxx_policy_difference(&current, std),
             Some("written-reference qualified route origins differ"),
+        );
+    }
+
+    #[test]
+    fn folded_operand_policy_refuses_old_evidence() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != FOLDED_OPERAND_COVERAGE);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference folded operand coverage differs"),
         );
     }
 

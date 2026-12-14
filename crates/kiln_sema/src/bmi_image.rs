@@ -272,7 +272,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// `keys_left_out`, and the selection-coverage region parts (`DeclType`,
 /// `EnumBase`, `Contract`, `Body`, `Members`, `FunctionDefault`) in its
 /// regions.
-pub(crate) const IMAGE_VERSION: u32 = 212;
+/// Version 213 (WP-5244) adds the folded-operand bit to the extra flags
+/// of written-reference entries.
+pub(crate) const IMAGE_VERSION: u32 = 213;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

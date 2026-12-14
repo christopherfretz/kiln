@@ -38,7 +38,7 @@ use kiln_ast::written_refs::{
     AdlSet, AdlSetId, DeduceRegion, DeduceRegions, DeductionExtra, FailReason, FoundDecl,
     FoundSetId, KnownDivergence, KnownDivergenceKind, OperSearch, OuterBoundEntry, PatternNode,
     PlaceIncomplete, QualLink, QualPath, QualStep, REF_CALL_HELD, REF_DEPENDENT,
-    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP,
+    REF_DEPENDENT_CALL, REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
     REF_PACK_INDEX_QUALIFIER, REF_REVERSED, REF_REWRITTEN, REF_WOULD_BE_DEPENDENT,
     ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RefQualifier, RefRole, RefUdirPath, RegionPart,
     RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, SEARCH_ADL, SEARCH_CONVERSIONS,
@@ -3559,6 +3559,7 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
             && (qual == NONE || qual == Q_GLOBAL || qual == Q_SPEC || (qual as usize) < i)
             && RefRole::from_u8(e.role).is_some()
             && (e.extra_flags & !REF_EXTRA_MASK == 0)
+            && (e.extra_flags & REF_FOLDED_OPERAND == 0 || e.flags & REF_DEPENDENT != 0)
             && (e.extra_flags & REF_PACK_INDEX_QUALIFIER == 0
                 || e.role == RefRole::Nns as u8 && entity != NONE)
             && (e.extra_flags & REF_DEPENDENT_TYPE_MEMBER == 0

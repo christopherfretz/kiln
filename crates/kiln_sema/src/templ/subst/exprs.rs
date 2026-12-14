@@ -6,8 +6,8 @@
 
 use kiln_ast::decl::DeclKind;
 use kiln_ast::expr::{
-    BinaryOp, CastKind, ExprDeps, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl,
-    TypeidOperand, ValueCategory,
+    BinaryOp, CastKind, ExprFlags, ExprKind, ExprNode, GenericAssoc, GenericControl, TypeidOperand,
+    ValueCategory,
 };
 use kiln_ast::ids::{ArgListId, NnsId, RawId};
 use kiln_ast::names::{DeclName, DeclNameView};
@@ -37,12 +37,11 @@ enum ExpandedMemberFound {
 impl Substituter<'_, '_, '_> {
     /// Whether `e` must be rebuilt (§5.4). An expression with no type,
     /// value or instantiation dependence, no unexpanded pack, and no
-    /// reference to a template-local declaration ([`ExprDeps::LOCAL`]) is
+    /// reference to a template-local declaration ([`kiln_ast::expr::ExprDeps::LOCAL`]) is
     /// shared with the pattern by id; this is the substituter's base case,
     /// so leaves need no rebuild arm (§3.3, §14 Q3).
     pub(crate) fn needs_rebuild(&self, e: ExprId) -> bool {
-        let deps = self.sema.ast.exprs.get(e).deps();
-        deps.intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK | ExprDeps::LOCAL)
+        self.sema.expr_needs_template_rebuild(e)
     }
 
     /// Whether `e` (possibly parenthesized and under `&`) is a non-dependent

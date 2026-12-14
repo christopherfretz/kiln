@@ -20,7 +20,7 @@ use kiln_source::fx::FxHashMap;
 use super::{RegionSpan, SelectionCoverageIndex, WrittenRefs};
 use crate::Ast;
 use crate::decl::DeclKind;
-use crate::written_refs::{REF_DEPENDENT, REF_UNRESOLVED, WrittenRef};
+use crate::written_refs::{REF_DEPENDENT, REF_FOLDED_OPERAND, REF_UNRESOLVED, WrittenRef};
 
 /// Whether a resolved, non-dependent entry at the head of a template argument
 /// list names a clear template kind (class template or its injected-class-name,
@@ -125,7 +125,9 @@ pub(super) fn opaque_lists_match(
                 for k in 0..(ha - la) {
                     let (ia, ib) = ((la + k) as usize, (lb + k) as usize);
                     let (ea, eb) = (&entries[ia], &entries[ib]);
-                    if ea.flags != eb.flags || ea.extra_flags != eb.extra_flags {
+                    if ea.flags != eb.flags
+                        || (ea.extra_flags ^ eb.extra_flags) & !REF_FOLDED_OPERAND != 0
+                    {
                         return false;
                     }
                     let (na, nb) = (
