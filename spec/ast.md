@@ -19735,7 +19735,9 @@ keys read, keys on records (on the declaration itself, never read by a key:
   a templated function, on the function template it describes;
 - `Body`, the body of a templated function definition, mem-initializers
   included (the `ConstexprBody` of the same body is the inner part);
-- `Members`, the member-specification of a templated class definition;
+- `Members`, the member-specification of a templated class definition
+  (recorded only when written-ref keys are enabled; non-template class
+  definitions receive no `Members` part);
 - `Args` on an out-of-line member declarator that repeats its class
   partial's template argument list. This span belongs to the member and
   does not participate in the partial's key account.
@@ -19832,7 +19834,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `SuspendedInstantiation` | `suspended_instantiations() != 0` |
 | `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
-| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.18 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity) |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.18 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a friend declaration of a function template in a class template, not a definition, or a [temp.friend]/5 member-of-class-template friend declaration in either a non-template class or a class template), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
 | `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
