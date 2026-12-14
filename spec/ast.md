@@ -5034,6 +5034,48 @@ or ambiguous component ends replay of that spelling. Evidence that cannot
 establish the site or binding refuses. Clients use the declarator form
 queries to check the other requirements of a complete declarator edit.
 
+###### Unresolved-opening independence for guarded directive pairs (WP-5254)
+
+`RequalSession::split_directive_pair_independence(unresolved_openings,
+watched_heads)` (backed by `NamespaceLookupAt::split_directive_pair_independence`)
+checks whether a supplied set of unresolved lexical namespace openings in a
+reader translation unit cannot change any of:
+
+1. the old and new directive nominations of a `with_split_directive_pair`
+   session (the rooted retained directive, every ordinary added directive, the
+   optional guarded stub and import, and the prospective moved nominee chain);
+2. the binding of any watched retained written head in `watched_heads` (as
+   replayed by `retained_namespace_lookup`);
+3. moved-nominee emptiness of the retained directive's nominee anywhere in that
+   translation unit, including later openings after the directive pair and
+   watched heads.
+
+The proof follows inline namespaces (`[namespace.def.inline]`, including inline
+reopen consistency and `abi_tag` preservation), unnamed namespaces
+(`[namespace.unnamed]`), namespace aliases (`[namespace.alias]`, both aliases
+declared in an unresolved opening and unresolved openings reopening an alias
+target), transitive using-directives (`[namespace.udir]`), block-scope `extern`
+declarations (`[basic.link]/6`), out-of-line semantic lookup-scope chains and
+enclosing entity redeclarations (`[basic.lookup.unqual]`, `[namespace.memdef]/2`,
+`[class.mfct]/1`), and whole-unit alias/directive nominations of the prospective
+moved nominee. Required namespace starts are checked against resolved openings
+outside `unresolved_openings` so an opening that is the sole provider of a
+nominated, matched, or enclosing semantic namespace before a lookup site is not
+treated as independent.
+
+It returns `SplitOpeningIndependence`:
+
+- `Independent` when every supplied opening has complete evidence and none can
+  affect the directive nominations, watched heads, or moved-nominee emptiness;
+- `Affected(openings)` listing each affecting supplied opening in deterministic
+  input order (deduplicated);
+- `Unknown` (fail closed) whenever the session was not built with
+  `with_split_directive_pair`, the translation unit uses a PCH snapshot prefix
+  or imported modules, any supplied opening or nested opening inside it is
+  macro-written, invalid, unclosed, or enclosed in `extern "C"` or `export`, or
+  required lookup, alias, directive, or emptiness evidence is missing or
+  ambiguous.
+
 ###### Class-scope base lookup in `NamespaceLookupAt` (WP-5191)
 
 When `NamespaceLookupAt` checks local and enclosing class scopes before an
