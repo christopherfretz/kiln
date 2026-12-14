@@ -2036,6 +2036,8 @@ impl Sema<'_, '_> {
                     // after its canonical type has selected the specialization.
                     if self.has_erased_type_arg_dependence(list) {
                         self.ast.exprs.mark_instantiation_dependent(e);
+                    } else if self.ast.exprs.get(e).kind() == ExprKind::DeclRefExpr {
+                        self.note_folded_template_args(list, l);
                     }
                     return Ok(TemplateIdRef::Value(e));
                 }

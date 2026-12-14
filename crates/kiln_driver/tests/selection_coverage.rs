@@ -1138,6 +1138,8 @@ fn folded_template_operands_refuse_while_replayed_operands_are_complete() {
     let source = "namespace std { class type_info { long storage[2]; }; }\n\
                   template<bool> struct Sel {};\n\
                   template<class> constexpr bool T1 = false;\n\
+                  template<unsigned long> constexpr bool N1 = false;\n\
+                  template<class, unsigned long> constexpr bool Pair = false;\n\
                   template<unsigned long> int answer();\n\
                   struct X { using folded = int; using selected = int; };\n\
                   struct H {\n\
@@ -1149,12 +1151,14 @@ fn folded_template_operands_refuse_while_replayed_operands_are_complete() {
                       }\n\
                   };\n\
                   template<class T, class... Pack> void f() {\n\
-                      static_assert(!T1<Sel<sizeof(sizeof(typename T::folded)) == 0>>);\n\
-                      static_assert(!T1<int[sizeof(sizeof(typename T::folded))]>);\n\
-                      static_assert(!T1<Sel<__alignof__(sizeof(typename T::folded)) == 0>>);\n\
-                      static_assert(!T1<Sel<noexcept(sizeof(sizeof(typename T::folded)))>>);\n\
-                      static_assert(!T1<Sel<sizeof(typeid(sizeof(typename T::folded))) == 0>>);\n\
-                      static_assert(!T1<Sel<sizeof(true ? 1u : sizeof(typename T::folded)) == 0>>);\n\
+                      static_assert(!T1<Sel<sizeof(sizeof(typename T::selected)) == 0>>);\n\
+                      static_assert(!T1<int[sizeof(sizeof(typename T::selected))]>);\n\
+                      static_assert(!T1<Sel<__alignof__(sizeof(typename T::selected)) == 0>>);\n\
+                      static_assert(!T1<Sel<noexcept(sizeof(sizeof(typename T::selected)))>>);\n\
+                      static_assert(!T1<Sel<sizeof(typeid(sizeof(typename T::selected))) == 0>>);\n\
+                      static_assert(!T1<Sel<sizeof(true ? 1u : sizeof(typename T::selected)) == 0>>);\n\
+                      (void)Pair<int[sizeof(sizeof(typename T::selected))], sizeof(sizeof(typename T::selected))>;\n\
+                      (void)N1<sizeof(sizeof(typename T::folded))>;\n\
                       (void)answer<sizeof(sizeof(typename T::folded))>();\n\
                       int (H::*p)() = &H::member<sizeof(sizeof(typename T::folded))>; (void)p;\n\
                       static_assert(sizeof(sizeof(typename T::selected)) > 0);\n\
@@ -1178,8 +1182,8 @@ fn folded_template_operands_refuse_while_replayed_operands_are_complete() {
     };
     let folded = sites("::folded");
     let replayed = sites("::selected");
-    assert_eq!(folded.len(), 10);
-    assert_eq!(replayed.len(), 7);
+    assert_eq!(folded.len(), 5);
+    assert_eq!(replayed.len(), 15);
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let out =
             kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "folded.cpp"]);
@@ -1206,10 +1210,10 @@ fn folded_template_operands_refuse_while_replayed_operands_are_complete() {
 fn folded_operand_coverage_survives_pch_restore() {
     // [cpp.include], [temp.inst].
     let dir = scratch("selection-coverage-folded-pch");
-    let hdr = "template<class> constexpr bool T1 = false;\n\
+    let hdr = "template<unsigned long> constexpr bool N1 = false;\n\
                struct X { using a = int; };\n\
                template<class T> void f() {\n\
-                   (void)T1<int[sizeof(sizeof(typename T::a))]>;\n\
+                   (void)N1<sizeof(sizeof(typename T::a))>;\n\
                }\n";
     std::fs::write(dir.join("folded.hpp"), hdr).unwrap();
     std::fs::write(dir.join("use.cpp"), "void run() { f<X>(); }\n").unwrap();
