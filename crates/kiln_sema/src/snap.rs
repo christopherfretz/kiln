@@ -138,7 +138,7 @@ impl FinishedSema<'_, '_> {
         oven: &kiln_oven::Oven,
         w: &mut Writer,
     ) -> Result<(), String> {
-        self.0.put_snapshot(ast, oven, w)
+        self.0.put_snapshot(ast, oven, w, false)
     }
 }
 
@@ -598,13 +598,23 @@ macro_rules! root_impl {
                 let Some(oven) = &self.oven else {
                     return Err("Sema.oven: an evaluation is running".to_owned());
                 };
-                self.put_snapshot(&self.ast, oven, w)
+                self.put_snapshot(&self.ast, oven, w, false)
             }
 
-            fn put_snapshot(&self, ast: &Ast, oven: &kiln_oven::Oven, w: &mut Writer) -> Result<(), String> {
+            fn put_snapshot(
+                &self,
+                ast: &Ast,
+                oven: &kiln_oven::Oven,
+                w: &mut Writer,
+                for_verifier: bool,
+            ) -> Result<(), String> {
                 let Sema { $($s,)* $($c: _,)* $($t: _,)* $($x: _,)* $($b: _,)* $($f: _,)* $($o: _,)* } = self;
                 put_ast(ast, w);
-                put_oven(oven, w)?;
+                if for_verifier {
+                    oven.snap_put_for_verifier(w)?;
+                } else {
+                    put_oven(oven, w)?;
+                }
                 $( w.put($s); )*
                 Ok(())
             }
@@ -684,7 +694,7 @@ macro_rules! root_impl {
                 let oven = self.oven.as_ref().ok_or("an evaluation is running")?;
                 let mut w = Writer::new();
                 w.put(&self.ast.symbols_arc());
-                self.put_snapshot(&self.ast, oven, &mut w)?;
+                self.put_snapshot(&self.ast, oven, &mut w, true)?;
                 let buf = w.into_bytes();
                 let mut r = Reader::new(&buf);
                 let symbols = r.get().map_err(|e| e.to_string())?;
@@ -704,7 +714,10 @@ macro_rules! root_impl {
                 copy.snap_restore(&mut r).map_err(|e| e.to_string())?;
                 $( copy.$c = self.$c.clone(); )*
                 copy.inst.limits = self.inst.limits;
-                Ok(run(&mut copy))
+                // The verifier copy restores `decl_extents` as recorded on the
+                // live unit; run its end-of-unit replay inside a TU diagnostic
+                // frame so exact-path answer recording has an active frame.
+                Ok(copy.with_tu_diagnostic_frame(run))
             }
 
             /// The encoded size of each part [`Self::snap_put`] writes, in
