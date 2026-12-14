@@ -343,6 +343,12 @@ pub(super) struct RefsRec {
     key_rows: Vec<KeyRowRec>,
     /// The keys left out and their rows.
     keys_left_out: [u32; 2],
+    /// The unit's instantiations and cache fills in quiet windows
+    /// (spec/ast.md §18.19), which the importer adds to its own.
+    suspended: u32,
+    /// Parsed template argument list spans `[head_loc, lo, hi]` (spec/ast.md
+    /// §18.19 "Argument-list spans").
+    arg_lists: Vec<[u32; 3]>,
     /// Carried parse-time region spans per written declaration (WP-4245).
     key_regions: Vec<RegionRec>,
     /// Carried explicit outer-bound records per member partial (WP-4245 D7).
@@ -1131,6 +1137,22 @@ impl Writer<'_, '_, '_> {
                 _ => return Err("a written destructor companion crossing the preamble boundary"),
             }
         }
+        for &(head, lo, hi) in t.arg_lists() {
+            let mut img_lo = NONE;
+            let mut img_hi = 0u32;
+            for &mapped in &map[lo as usize..hi as usize] {
+                if mapped != NONE {
+                    if img_lo == NONE {
+                        img_lo = mapped;
+                    }
+                    img_hi = mapped + 1;
+                }
+            }
+            if img_lo != NONE && img_lo < img_hi {
+                let h = self.ref_loc(head).unwrap_or(NONE);
+                out.arg_lists.push([h, img_lo, img_hi]);
+            }
+        }
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
         self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
@@ -1789,6 +1811,7 @@ impl Writer<'_, '_, '_> {
         let t = &s.ast.written_refs;
         let mut key_map = FxHashMap::default();
         out.keys_on = t.subst_keys_on() && t.unrecorded().is_empty();
+        out.suspended = t.suspended_instantiations();
         if !out.keys_on {
             return key_map;
         }
@@ -2999,6 +3022,13 @@ fn encode_keys(b: &mut Wr, t: &RefsRec) {
     }
     b.u32(t.keys_left_out[0]);
     b.u32(t.keys_left_out[1]);
+    b.u32(t.suspended);
+    b.len(t.arg_lists.len());
+    for &[h, lo, hi] in &t.arg_lists {
+        b.u32(h);
+        b.u32(lo);
+        b.u32(hi);
+    }
     b.len(t.key_regions.len());
     for reg in &t.key_regions {
         b.u32(reg.decl);
@@ -3504,6 +3534,10 @@ fn decode_keys(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
         t.key_rows.push(KeyRowRec { words, flags: r.u8()?, how: r.u8()? });
     }
     t.keys_left_out = [r.u32()?, r.u32()?];
+    t.suspended = r.u32()?;
+    for _ in 0..r.count(12)? {
+        t.arg_lists.push([r.u32()?, r.u32()?, r.u32()?]);
+    }
     for _ in 0..r.count(8)? {
         let decl = r.u32()?;
         let mut spans = Vec::new();
@@ -4569,6 +4603,24 @@ impl Sema<'_, '_> {
                 self.ast.written_refs.set_routes(id, *rs);
             }
         }
+        if let (Some(&first), Some(&last)) = (pushed.first(), pushed.last()) {
+            self.ast.written_refs.note_image_entries(first.index() as u32, last.index() as u32 + 1);
+        }
+        for &[h, lo, hi] in &t.arg_lists {
+            let (lo, hi) = (lo as usize, hi as usize);
+            if lo < hi && hi <= pushed.len() {
+                let base = pushed[lo].index();
+                if (lo..hi).all(|i| pushed[i].index() == base + (i - lo)) {
+                    self.ast.written_refs.note_arg_list(
+                        loc(h),
+                        base as u32,
+                        (base + (hi - lo)) as u32,
+                        Loc::INVALID,
+                        Loc::INVALID,
+                    );
+                }
+            }
+        }
         for &[entry, decl] in &t.declared {
             self.ast.written_refs.set_declared(pushed[entry as usize], cx.ids[decl as usize]);
         }
@@ -5339,6 +5391,9 @@ impl Sema<'_, '_> {
             self.ast.written_refs.note_unrecorded_keys(u);
             return Vec::new();
         }
+        // A quiet instantiation of the unit leaves rows out of the image
+        // too (spec/ast.md §18.19).
+        self.ast.written_refs.add_suspended_instantiations(t.suspended);
         // Restore regions with contiguity validation (WP-4245 §5.6): if the
         // importer's merge did not preserve a contiguous entry run, drop the
         // region so importer-side matches of that partial fail closed (`?`).
@@ -8398,5 +8453,40 @@ mod tests {
             .subst_key_of(SubstKind::DefaultArg, ptu, pargs, ptu.raw())
             .unwrap();
         assert_eq!(consumer_pre.ast.written_refs.subst_key(pcaller).unaccounted(), Some(0));
+    }
+
+    #[test]
+    fn quiet_selection_gaps_survive_bmi_import() {
+        use kiln_abi::Target;
+        use kiln_ast::{Ast, types::TypeContext};
+        use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
+        use kiln_source::{SourceManager, symbol::Interner};
+        use std::sync::Arc;
+
+        let sm = SourceManager::new();
+        let main = sm.add_virtual("quiet_gap.cppm", "\n".into()).unwrap();
+        let diag = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let sema = || {
+            let target = Target::from_triple("x86_64-unknown-linux-gnu").unwrap();
+            let mut ast =
+                Ast::new(Arc::new(Interner::new()), TypeContext::new(target.types.clone()));
+            ast.written_refs.set_on(true);
+            ast.written_refs.set_keys_on(true);
+            Sema::for_target(ast, &diag, target)
+        };
+
+        let mut producer = sema();
+        producer.ast.written_refs.add_suspended_instantiations(2);
+        let mut writer = Writer::new(&producer, main, false).unwrap();
+        writer.refs_section().unwrap();
+        (writer.img.files, writer.img.slocs) = writer.lt.into_inner().finish();
+        let bytes = encode(&writer.img);
+        assert!(decode(&bytes).is_ok());
+
+        let mut consumer = sema();
+        consumer.ast.written_refs.add_suspended_instantiations(1);
+        consumer.load_module_image("quiet_gap.pcm", &bytes, &[main], sm.loc(main, 0), false);
+        assert_eq!(diag.error_count(), 0);
+        assert_eq!(consumer.ast.written_refs.suspended_instantiations(), 3);
     }
 }
