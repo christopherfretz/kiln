@@ -23,7 +23,8 @@ use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
 #[cfg(debug_assertions)]
 use kiln_ast::ids::RawId;
-use kiln_ast::{Ast, DeclId, DeclReachWalker, ExprId};
+use kiln_ast::names::{DeclName, DeclNameKind};
+use kiln_ast::{Ast, DeclId, DeclReachWalker, ExprId, QualType};
 use kiln_source::Loc;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 
@@ -86,11 +87,17 @@ impl PatternIndex {
             FxHashMap::with_capacity_and_hasher(pat_nodes.len(), BuildHasherDefault::default());
         let mut by_loc: FxHashMap<Loc, Vec<ExprId>> = FxHashMap::default();
         for &p in pat_nodes {
-            let root = if ast.is_friend_copy(p) { ast.copy_origin(p) } else { Some(p) };
+            let is_copy = ast.is_friend_copy(p);
+            let root = if is_copy { ast.copy_origin(p) } else { Some(p) };
             roots.insert(p, root);
-            let n = ast.exprs.get(p);
-            if n.loc().is_valid() && !is_implicit_wrapper(n.kind()) {
-                by_loc.entry(n.loc()).or_default().push(p);
+            if !is_copy {
+                let n = ast.exprs.get(p);
+                if n.loc().is_valid() && !is_implicit_wrapper(n.kind()) {
+                    let list = by_loc.entry(n.loc()).or_default();
+                    if !list.contains(&p) {
+                        list.push(p);
+                    }
+                }
             }
         }
         Self { roots, by_loc }
@@ -120,8 +127,58 @@ fn is_implicit_wrapper(k: ExprKind) -> bool {
 }
 
 #[inline]
-fn is_name_expr(k: ExprKind) -> bool {
+fn is_resolved_name_expr(k: ExprKind) -> bool {
     matches!(k, ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+}
+
+fn dependent_name_of(ast: &Ast, e: ExprId) -> Option<DeclName> {
+    match ast.exprs.get(e).kind() {
+        ExprKind::UnresolvedLookupExpr => Some(ast.unresolved_name(e)),
+        ExprKind::DependentScopeDeclRefExpr => Some(ast.dependent_scope_ref_name(e)),
+        ExprKind::CXXDependentScopeMemberExpr => Some(ast.dependent_member_name(e)),
+        _ => None,
+    }
+}
+
+fn names_compatible(a: DeclName, b: DeclName) -> bool {
+    a == b
+        || (a.kind() == DeclNameKind::Conversion && b.kind() == DeclNameKind::Conversion)
+        || (a.kind() == DeclNameKind::Destructor && b.kind() == DeclNameKind::Destructor)
+}
+
+/// True when `pat` is a valid origin for `copy` with respect to entity and
+/// name compatibility: a resolved name expression (`DeclRefExpr` /
+/// `MemberExpr`) must never map onto a name expression of a different entity
+/// (or an incompatible dependent name).
+fn origin_compatible(ast: &Ast, copy: ExprId, pat: ExprId) -> bool {
+    let ck = ast.exprs.get(copy).kind();
+    let pk = ast.exprs.get(pat).kind();
+    let c_resolved = is_resolved_name_expr(ck);
+    let p_resolved = is_resolved_name_expr(pk);
+    if c_resolved && p_resolved {
+        let dc = ast.exprs.decl(copy);
+        let dp = ast.exprs.decl(pat);
+        if ast.exprs.get(pat).ty() == QualType::OVERLOAD
+            || ast.exprs.get(copy).ty() == QualType::OVERLOAD
+        {
+            return names_compatible(ast.decls.get(dc).name(), ast.decls.get(dp).name());
+        }
+        return decl_compatible(ast, dc, dp);
+    }
+    if c_resolved {
+        if let Some(pname) = dependent_name_of(ast, pat) {
+            return names_compatible(ast.decls.get(ast.exprs.decl(copy)).name(), pname);
+        }
+        return pk != ExprKind::UnresolvedMemberExpr;
+    }
+    if p_resolved && let Some(cname) = dependent_name_of(ast, copy) {
+        return names_compatible(cname, ast.decls.get(ast.exprs.decl(pat)).name());
+    }
+    if let (Some(cname), Some(pname)) = (dependent_name_of(ast, copy), dependent_name_of(ast, pat))
+    {
+        return names_compatible(cname, pname);
+    }
+    true
 }
 
 fn direct_children(ast: &Ast, e: ExprId, out: &mut Vec<ExprId>) {
@@ -162,6 +219,15 @@ fn decl_compatible(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
             continue;
         }
         if let Some((_, info)) = ast.spec_info(cf) {
+            let tmpl_f = ast.first(info.template);
+            if tmpl_f == target || target_pat == Some(tmpl_f) {
+                return true;
+            }
+            if let Some(ti) = ast.template_info(tmpl_f)
+                && ti.pattern.is_some_and(|p| ast.first(p) == target)
+            {
+                return true;
+            }
             let tf = ast.first(info.from);
             if tf == target || target_pat == Some(tf) {
                 return true;
@@ -226,6 +292,7 @@ impl RootResolver<'_> {
         // Rule 1: exact pair from `Substituter::expr` exit (filtered to `P`).
         if let Some(&pat_e) = self.pair_map.get(&n)
             && self.pat_idx.contains(pat_e)
+            && origin_compatible(self.ast, n, pat_e)
         {
             return Some(ResolvedOrigin::Pattern(pat_e));
         }
@@ -255,16 +322,30 @@ impl RootResolver<'_> {
             }
         }
 
-        // Rule 4: positional child of parent's origin (when kinds and arity
-        // agree), else the parent's origin.
-        if allow_up
-            && let Some(&(par, slot)) = self.parent_slot.get(&n)
-            && let Some(ResolvedOrigin::Pattern(par_pat)) = self.resolve(par, true)
-        {
-            if let Some(child_pat) = self.match_parent_slot(n, kind, par, par_pat, slot) {
-                return Some(ResolvedOrigin::Pattern(child_pat));
+        // Rule 4: positional child of parent's origin (when kinds, arity, and
+        // entity/name compatibility agree), else the nearest compatible
+        // enclosing ancestor's origin.
+        if allow_up {
+            let mut cur = n;
+            let mut first_step = true;
+            let mut depth = 0usize;
+            while depth < 256
+                && let Some(&(par, slot)) = self.parent_slot.get(&cur)
+            {
+                if let Some(ResolvedOrigin::Pattern(par_pat)) = self.resolve(par, true) {
+                    if first_step
+                        && let Some(child_pat) = self.match_parent_slot(n, kind, par, par_pat, slot)
+                    {
+                        return Some(ResolvedOrigin::Pattern(child_pat));
+                    }
+                    if origin_compatible(self.ast, n, par_pat) {
+                        return Some(ResolvedOrigin::Pattern(par_pat));
+                    }
+                }
+                first_step = false;
+                cur = par;
+                depth += 1;
             }
-            return Some(ResolvedOrigin::Pattern(par_pat));
         }
 
         None
@@ -278,15 +359,8 @@ impl RootResolver<'_> {
         allow_up: bool,
     ) -> Option<ExprId> {
         let loc_cands = self.pat_idx.by_loc.get(&loc)?;
-        let mut cands: Vec<ExprId> = loc_cands
-            .iter()
-            .copied()
-            .filter(|&p| {
-                let pk = self.ast.exprs.get(p).kind();
-                !(is_name_expr(kind) && is_name_expr(pk))
-                    || decl_compatible(self.ast, self.ast.exprs.decl(n), self.ast.exprs.decl(p))
-            })
-            .collect();
+        let mut cands: Vec<ExprId> =
+            loc_cands.iter().copied().filter(|&p| origin_compatible(self.ast, n, p)).collect();
         if cands.is_empty() {
             return None;
         }
@@ -343,12 +417,7 @@ impl RootResolver<'_> {
         }
         let cand = *p_kids.get(slot)?;
         let ck = self.ast.exprs.get(cand).kind();
-        if ck != kind {
-            return None;
-        }
-        if is_name_expr(kind)
-            && !decl_compatible(self.ast, self.ast.exprs.decl(n), self.ast.exprs.decl(cand))
-        {
+        if ck != kind || !origin_compatible(self.ast, n, cand) {
             return None;
         }
         Some(cand)
@@ -417,6 +486,50 @@ impl Sema<'_, '_> {
         false
     }
 
+    /// Follows a friend function template's instantiation chain (through
+    /// `inst_template` and `instantiated_from_map`) to its written pattern
+    /// template (e.g. `H<int>::ft` -> `H<T>::ft`).
+    pub(crate) fn written_friend_template(&self, tmpl: DeclId) -> DeclId {
+        let mut cur = tmpl;
+        for _ in 0..16 {
+            let next = self.inst_template(cur);
+            if next != cur {
+                cur = next;
+                continue;
+            }
+            if let Some(prev) = self
+                .ast
+                .templates
+                .instantiated_from_map(cur)
+                .filter(|&t| kiln_ast::templates::is_template_kind(self.kind_of(t)))
+                && prev != cur
+            {
+                cur = prev;
+                continue;
+            }
+            break;
+        }
+        cur
+    }
+
+    /// True if specializations of function template `tmpl` are friend-owned
+    /// (defined by an in-class friend function template rather than an
+    /// out-of-line non-friend definition or namespace declaration).
+    pub(crate) fn is_friend_function_template(&self, tmpl: DeclId) -> bool {
+        let eff = self.written_friend_template(tmpl);
+        let Some(pat) = self.ast.template_info(eff).and_then(|ti| ti.pattern) else {
+            return false;
+        };
+        if let Some(def) = self.ast.definition(pat) {
+            return self.ast.decls.get(def).misc().friend() != FriendKind::None;
+        }
+        self.ast.decls.get(pat).misc().friend() != FriendKind::None
+            && !self
+                .ast
+                .redecls_of(pat)
+                .any(|r| self.ast.decls.get(r).misc().friend() == FriendKind::None)
+    }
+
     /// Determines whether pushing an instantiation frame `(kind, entity,
     /// template)` opens a friend-copy root and/or inherits an enclosing friend
     /// copy owner (for nested lambdas and local classes inside a friend).
@@ -450,14 +563,7 @@ impl Sema<'_, '_> {
                     }
                 }
                 FrameKind::FunctionSpec => {
-                    let pat_fn = self
-                        .ast
-                        .template_info(template)
-                        .and_then(|ti| ti.pattern)
-                        .map(|p| self.ast.definition(p).unwrap_or(p));
-                    if pat_fn
-                        .is_some_and(|p| self.ast.decls.get(p).misc().friend() != FriendKind::None)
-                    {
+                    if self.is_friend_function_template(template) {
                         let wms = self.friend_copy_watermarks();
                         self.note_friend_copy_root(entity, template, wms);
                         true
@@ -498,10 +604,18 @@ impl Sema<'_, '_> {
 
         // Deduplicate roots preserving first registration order (so an outer
         // nested-template friend settles before any inner specialization) while
-        // keeping the lowest watermark per root.
+        // keeping the lowest watermark per root. Re-verify function template
+        // specializations in case an out-of-line non-friend definition was
+        // parsed after signature formation.
         let mut roots: Vec<FriendCopyRoot> = Vec::with_capacity(raw_roots.len());
         let mut root_pos: FxHashMap<DeclId, usize> = FxHashMap::default();
         for r in raw_roots {
+            if self.kind_of(r.root) == DeclKind::Function
+                && let Some((_, info)) = self.ast.spec_info(r.root)
+                && !self.is_friend_function_template(info.template)
+            {
+                continue;
+            }
             if let Some(&idx) = root_pos.get(&r.root) {
                 let slot = &mut roots[idx];
                 if r.expr_wm < slot.expr_wm {
@@ -614,7 +728,20 @@ impl Sema<'_, '_> {
             reached.retain(|&e| !self.ast.is_friend_copy(e));
             if !reached.is_empty() && !pat_walks.contains_key(&r.pattern) {
                 let pat_wm = pat_wm_by_decl.get(&r.pattern).copied();
-                pat_walks.insert(r.pattern, full_walker.walk(r.pattern, pat_wm));
+                let mut nodes = full_walker.walk(r.pattern, pat_wm);
+                // For a friend function template instantiated into a class
+                // template specialization (e.g. `H<int>::ft`), its written body
+                // lives on the enclosing class template's friend template
+                // (`H<T>::ft`). Include those written nodes so exact pairs and
+                // location lookups resolve directly into `H<T>::ft`.
+                if self.kind_of(r.pattern) == DeclKind::FunctionTemplate {
+                    let written = self.written_friend_template(r.pattern);
+                    if written != r.pattern {
+                        let w_wm = pat_wm_by_decl.get(&written).copied();
+                        nodes.extend(full_walker.walk(written, w_wm));
+                    }
+                }
+                pat_walks.insert(r.pattern, nodes);
             }
             reached_per_root.push(reached);
         }
@@ -665,7 +792,9 @@ fn resolve_root_copies(
             continue;
         }
         let origin = match resolver.resolve(n, true) {
-            Some(ResolvedOrigin::Pattern(p)) => pat_idx.root_of(p),
+            Some(ResolvedOrigin::Pattern(p)) => {
+                pat_idx.root_of(p).filter(|&root_p| origin_compatible(ast, n, root_p))
+            }
             Some(ResolvedOrigin::Synthesized) | None => None,
         };
         writes.push((n, origin));

@@ -957,8 +957,10 @@ int use_boxes() {
                 }
                 let mut copies = 0usize;
                 let mut synth = 0usize;
+                let mut inst_exprs = BTreeSet::new();
                 for &d in &inst_roots {
                     for r in ast.decl_reachable_exprs(d) {
+                        inst_exprs.insert(r.expr);
                         assert_eq!(r.copy_origin, ast.copy_origin(r.expr));
                         assert_eq!(r.is_copy, ast.is_friend_copy(r.expr));
                         if let Some(orig) = r.copy_origin {
@@ -971,6 +973,14 @@ int use_boxes() {
                         } else {
                             assert!(pat_exprs.contains(&r.expr), "unaccounted non-copy");
                         }
+                    }
+                }
+                for entry in ast.reachable_expr_entries() {
+                    if entry.is_copy {
+                        assert!(
+                            inst_exprs.contains(&entry.expr),
+                            "non-friend expression marked is_friend_copy on restored PCH AST"
+                        );
                     }
                 }
                 *observed_c.lock().unwrap() = Some((inst_roots.len(), copies, synth));

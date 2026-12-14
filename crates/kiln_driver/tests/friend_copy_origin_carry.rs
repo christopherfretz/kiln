@@ -108,6 +108,33 @@ fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
     false
 }
 
+fn is_friend_function_template(ast: &Ast, tmpl: DeclId) -> bool {
+    let mut cur = tmpl;
+    for _ in 0..16 {
+        let next = ast
+            .redecls_of(cur)
+            .find_map(|y| {
+                let t = ast.instantiated_from(y)?;
+                let pat = ast.template_info(t)?.pattern?;
+                let has_body = ast.decls.function(pat).is_some_and(|f| f.body.is_some());
+                has_body.then_some(t)
+            })
+            .or_else(|| ast.instantiated_from(cur).filter(|&t| ast.template_info(t).is_some()));
+        match next {
+            Some(t) if t != cur => cur = t,
+            _ => break,
+        }
+    }
+    let Some(pat) = ast.template_info(cur).and_then(|ti| ti.pattern) else {
+        return false;
+    };
+    if let Some(def) = ast.definition(pat) {
+        return ast.decls.get(def).misc().friend() != FriendKind::None;
+    }
+    ast.decls.get(pat).misc().friend() != FriendKind::None
+        && !ast.redecls_of(pat).any(|r| ast.decls.get(r).misc().friend() == FriendKind::None)
+}
+
 #[allow(clippy::too_many_lines)]
 fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
     let orphans = ast.unreachable_exprs();
@@ -136,11 +163,7 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
         }
         if n.kind() == DeclKind::Function
             && let Some((_, info)) = ast.spec_info(d)
-            && ast
-                .template_info(info.template)
-                .and_then(|ti| ti.pattern)
-                .map(|p| ast.definition(p).unwrap_or(p))
-                .is_some_and(|p| ast.decls.get(p).misc().friend() != FriendKind::None)
+            && is_friend_function_template(ast, info.template)
         {
             inst_friends.push(d);
         }
@@ -164,8 +187,10 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
     let mut binop_copies = 0usize;
     let mut total_copies = 0usize;
     let mut synth_copies = 0usize;
+    let mut inst_friend_exprs = BTreeSet::new();
     for &fd in &inst_friends {
         for r in ast.decl_reachable_exprs(fd) {
+            inst_friend_exprs.insert(r.expr);
             assert_eq!(r.copy_origin, ast.copy_origin(r.expr), "{label}: copy_origin mismatch");
             assert_eq!(r.is_copy, ast.is_friend_copy(r.expr), "{label}: is_copy mismatch");
             if let Some(orig) = r.copy_origin {
@@ -221,6 +246,16 @@ fn inspect_copy_origins(ast: &Ast, label: &str) -> CopySummary {
                     fd.raw()
                 );
             }
+        }
+    }
+
+    for entry in ast.reachable_expr_entries() {
+        if entry.is_copy {
+            assert!(
+                inst_friend_exprs.contains(&entry.expr),
+                "{label}: non-friend expression e{} is marked is_friend_copy",
+                entry.expr.raw()
+            );
         }
     }
 

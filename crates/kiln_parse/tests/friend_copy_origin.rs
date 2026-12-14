@@ -24,7 +24,8 @@ use std::sync::Arc;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, FriendKind, FriendTarget};
 use kiln_ast::expr::ExprKind;
-use kiln_ast::{Ast, DeclId, ExprId, RawId, ReachableExpr};
+use kiln_ast::names::{DeclName, DeclNameKind};
+use kiln_ast::{Ast, DeclId, ExprId, QualType, RawId, ReachableExpr};
 use kiln_diag::{DiagEngine, DiagOptions, Level, MemorySink};
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions, parse_tu};
@@ -79,6 +80,83 @@ fn is_implicit_wrapper(k: ExprKind) -> bool {
             | ExprKind::CXXBindTemporaryExpr
             | ExprKind::ExprWithCleanups
     )
+}
+
+fn is_resolved_name_expr(k: ExprKind) -> bool {
+    matches!(k, ExprKind::DeclRefExpr | ExprKind::MemberExpr)
+}
+
+fn dependent_name_of(ast: &Ast, e: ExprId) -> Option<DeclName> {
+    match ast.exprs.get(e).kind() {
+        ExprKind::UnresolvedLookupExpr => Some(ast.unresolved_name(e)),
+        ExprKind::DependentScopeDeclRefExpr => Some(ast.dependent_scope_ref_name(e)),
+        ExprKind::CXXDependentScopeMemberExpr => Some(ast.dependent_member_name(e)),
+        _ => None,
+    }
+}
+
+fn names_compatible(a: DeclName, b: DeclName) -> bool {
+    a == b
+        || (a.kind() == DeclNameKind::Conversion && b.kind() == DeclNameKind::Conversion)
+        || (a.kind() == DeclNameKind::Destructor && b.kind() == DeclNameKind::Destructor)
+}
+
+fn name_origin_compatible(ast: &Ast, copy: ExprId, pat: ExprId) -> bool {
+    let ck = ast.exprs.get(copy).kind();
+    let pk = ast.exprs.get(pat).kind();
+    let c_resolved = is_resolved_name_expr(ck);
+    let p_resolved = is_resolved_name_expr(pk);
+    if c_resolved && p_resolved {
+        let dc = ast.exprs.decl(copy);
+        let dp = ast.exprs.decl(pat);
+        if ast.exprs.get(pat).ty() == QualType::OVERLOAD
+            || ast.exprs.get(copy).ty() == QualType::OVERLOAD
+        {
+            return names_compatible(ast.decls.get(dc).name(), ast.decls.get(dp).name());
+        }
+        return same_or_instantiated_from(ast, dc, dp);
+    }
+    if c_resolved {
+        if let Some(pname) = dependent_name_of(ast, pat) {
+            return names_compatible(ast.decls.get(ast.exprs.decl(copy)).name(), pname);
+        }
+        return pk != ExprKind::UnresolvedMemberExpr;
+    }
+    if p_resolved && let Some(cname) = dependent_name_of(ast, copy) {
+        return names_compatible(cname, ast.decls.get(ast.exprs.decl(pat)).name());
+    }
+    if let (Some(cname), Some(pname)) = (dependent_name_of(ast, copy), dependent_name_of(ast, pat))
+    {
+        return names_compatible(cname, pname);
+    }
+    true
+}
+
+fn is_friend_function_template(ast: &Ast, tmpl: DeclId) -> bool {
+    let mut cur = tmpl;
+    for _ in 0..16 {
+        let next = ast
+            .redecls_of(cur)
+            .find_map(|y| {
+                let t = ast.instantiated_from(y)?;
+                let pat = ast.template_info(t)?.pattern?;
+                let has_body = ast.decls.function(pat).is_some_and(|f| f.body.is_some());
+                has_body.then_some(t)
+            })
+            .or_else(|| ast.instantiated_from(cur).filter(|&t| ast.template_info(t).is_some()));
+        match next {
+            Some(t) if t != cur => cur = t,
+            _ => break,
+        }
+    }
+    let Some(pat) = ast.template_info(cur).and_then(|ti| ti.pattern) else {
+        return false;
+    };
+    if let Some(def) = ast.definition(pat) {
+        return ast.decls.get(def).misc().friend() != FriendKind::None;
+    }
+    ast.decls.get(pat).misc().friend() != FriendKind::None
+        && !ast.redecls_of(pat).any(|r| ast.decls.get(r).misc().friend() == FriendKind::None)
 }
 
 /// Checks every global reach, per-friend reach, and written-ref invariant on
@@ -201,11 +279,7 @@ fn verify_friend_accounting(
         }
         if n.kind() == DeclKind::Function
             && let Some((_, info)) = ast.spec_info(d)
-            && ast
-                .template_info(info.template)
-                .and_then(|ti| ti.pattern)
-                .map(|p| ast.definition(p).unwrap_or(p))
-                .is_some_and(|p| ast.decls.get(p).misc().friend() != FriendKind::None)
+            && is_friend_function_template(ast, info.template)
         {
             inst_friends.push(d);
             continue;
@@ -240,8 +314,10 @@ fn verify_friend_accounting(
         }
     }
 
+    let mut inst_friend_exprs = BTreeSet::new();
     for &fd in &inst_friends {
         for r in ast.decl_reachable_exprs(fd) {
+            inst_friend_exprs.insert(r.expr);
             assert_eq!(
                 r.copy_origin,
                 ast.copy_origin(r.expr),
@@ -282,37 +358,23 @@ fn verify_friend_accounting(
                     r.expr.raw(),
                     orig.raw()
                 );
+                assert!(
+                    name_origin_compatible(ast, r.expr, orig),
+                    "{ctx_label}: name-expr copy e{} ({:?}) points to incompatible name expr e{} ({:?})",
+                    r.expr.raw(),
+                    ast.exprs.get(r.expr).kind(),
+                    orig.raw(),
+                    ast.exprs.get(orig).kind()
+                );
                 let n = ast.exprs.get(r.expr);
-                if n.kind() == ExprKind::DeclRefExpr
-                    && ast.exprs.get(orig).kind() == ExprKind::DeclRefExpr
-                {
-                    let d_copy = ast.exprs.decl(r.expr);
-                    let d_orig = ast.exprs.decl(orig);
-                    assert!(
-                        same_or_instantiated_from(ast, d_copy, d_orig),
-                        "{ctx_label}: DeclRefExpr copy e{} (decl d{}) points to unrelated DeclRefExpr e{} (decl d{})",
-                        r.expr.raw(),
-                        d_copy.raw(),
-                        orig.raw(),
-                        d_orig.raw()
-                    );
-                }
                 if !is_implicit_wrapper(n.kind())
                     && n.loc().is_valid()
                     && let Some(cands) = pat_by_key.get(&(n.loc().to_raw(), n.kind() as u32))
                 {
-                    let is_name = matches!(n.kind(), ExprKind::DeclRefExpr | ExprKind::MemberExpr);
                     let ok: Vec<ExprId> = cands
                         .iter()
                         .copied()
-                        .filter(|&p| {
-                            !is_name
-                                || same_or_instantiated_from(
-                                    ast,
-                                    ast.exprs.decl(r.expr),
-                                    ast.exprs.decl(p),
-                                )
-                        })
+                        .filter(|&p| name_origin_compatible(ast, r.expr, p))
                         .collect();
                     assert!(
                         ok.is_empty() || ok.contains(&orig),
@@ -333,6 +395,21 @@ fn verify_friend_accounting(
                     fd.raw()
                 );
             }
+        }
+    }
+
+    // Global ownership check: no expression outside instantiated friend-owned
+    // declarations may carry `is_friend_copy`.
+    for entry in &global {
+        if entry.is_copy {
+            assert!(
+                inst_friend_exprs.contains(&entry.expr),
+                "{ctx_label}: non-friend expression e{} ({:?} @{:?}) is marked is_friend_copy -> {:?}",
+                entry.expr.raw(),
+                ast.exprs.get(entry.expr).kind(),
+                sm.line_col(ast.exprs.get(entry.expr).loc()),
+                entry.copy_origin
+            );
         }
     }
 
@@ -1092,6 +1169,15 @@ fn same_or_instantiated_from(ast: &Ast, d_r: DeclId, d_p: DeclId) -> bool {
             continue;
         }
         if let Some((_, info)) = ast.spec_info(cf) {
+            let tmpl_f = ast.first(info.template);
+            if tmpl_f == target || target_pat == Some(tmpl_f) {
+                return true;
+            }
+            if let Some(ti) = ast.template_info(tmpl_f)
+                && ti.pattern.is_some_and(|p| ast.first(p) == target)
+            {
+                return true;
+            }
             let tf = ast.first(info.from);
             if tf == target || target_pat == Some(tf) {
                 return true;
@@ -1474,6 +1560,43 @@ fn surrogate_calls_and_lambda_in_friend_are_precise() {
                 let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
                 assert_eq!(pat_friends.len(), 2, "{label}");
                 assert_eq!(inst_friends.len(), 2, "{label}");
+
+                // Synthesized conversion `MemberExpr`s (`S::operator F` in
+                // `s(1)` and `h.v(2)`) must never map onto `DeclRefExpr s` or
+                // `MemberExpr v`; they fall back to the enclosing `CallExpr`
+                // (or synthesized `None`).
+                let mut conv_member_exprs = 0usize;
+                for &fd in &inst_friends {
+                    for r in ast.decl_reachable_exprs(fd) {
+                        if ast.exprs.get(r.expr).kind() != ExprKind::MemberExpr {
+                            continue;
+                        }
+                        let d = ast.exprs.decl(r.expr);
+                        if ast.decls.get(d).name().kind() == DeclNameKind::Conversion {
+                            conv_member_exprs += 1;
+                            assert!(r.is_copy, "{label}: conversion MemberExpr must be a copy");
+                            if let Some(orig) = r.copy_origin {
+                                let ok = ast.exprs.get(orig).kind();
+                                assert!(
+                                    !is_resolved_name_expr(ok),
+                                    "{label}: conversion MemberExpr e{} must not map onto name expr e{} ({ok:?})",
+                                    r.expr.raw(),
+                                    orig.raw()
+                                );
+                                assert_eq!(
+                                    ok,
+                                    ExprKind::CallExpr,
+                                    "{label}: conversion MemberExpr e{} expected enclosing CallExpr, got {ok:?}",
+                                    r.expr.raw()
+                                );
+                            }
+                        }
+                    }
+                }
+                assert_eq!(
+                    conv_member_exprs, 2,
+                    "{label}: expected both surrogate conversion MemberExprs checked"
+                );
             }
         }
     }
@@ -1707,6 +1830,189 @@ fn friend_redecl_template_spec_and_nontemplate_class_friend_template() {
                 assert_eq!(pat_friends.len(), 4, "{label}");
                 // 3 instantiated friend decls in H<int> + `tf<long>` + `nt_tf<long>`.
                 assert_eq!(inst_friends.len(), 5, "{label}");
+
+                // Both `tf<long>` (class-template friend function template) and
+                // `nt_tf<long>` (non-template-class friend function template)
+                // must resolve their written expressions to non-None pattern
+                // counterparts rather than falling through to synthesized.
+                let mut spec_roots = 0usize;
+                for &fd in &inst_friends {
+                    if ast.decls.get(fd).kind() != DeclKind::Function {
+                        continue;
+                    }
+                    spec_roots += 1;
+                    let reach = ast.decl_reachable_exprs(fd);
+                    let with_origin = reach.iter().filter(|r| r.copy_origin.is_some()).count();
+                    let synth =
+                        reach.iter().filter(|r| r.is_copy && r.copy_origin.is_none()).count();
+                    assert!(
+                        with_origin >= 8,
+                        "{label}: friend template spec d{} should resolve written body exprs to pattern originals, got with_origin={with_origin} synth={synth}",
+                        fd.raw()
+                    );
+                    assert_eq!(
+                        synth,
+                        0,
+                        "{label}: friend template spec d{} should have 0 synthesized exprs, got {synth}",
+                        fd.raw()
+                    );
+                }
+                assert_eq!(spec_roots, 2, "{label}: expected tf<long> and nt_tf<long>");
+            }
+        }
+    }
+}
+
+const OUT_OF_LINE_NON_FRIEND_DEF_OF_FRIEND_TEMPLATE: &str = "\
+struct L {
+  template <class F> friend int tu(const L&) noexcept;
+  int k = 1;
+};
+template <class F> int tu(const L& l) noexcept { return l.k + static_cast<int>(sizeof(F)); }
+int use() { L l; return tu<int>(l) + tu<long>(l); }
+";
+
+const DEFERRED_OUT_OF_LINE_NON_FRIEND_DEF_OF_FRIEND_TEMPLATE: &str = "\
+struct L2 {
+  template <class F> friend int tu2(const L2&) noexcept;
+  int k = 2;
+};
+int call_early(L2 l) { return tu2<int>(l); }
+template <class F> int tu2(const L2& l) noexcept { return l.k + static_cast<int>(sizeof(F)); }
+int call_late(L2 l) { return tu2<long>(l); }
+";
+
+#[test]
+fn out_of_line_non_friend_definition_of_friend_template_has_zero_friend_copies() {
+    for (tag, src) in [
+        ("defined_before_use", OUT_OF_LINE_NON_FRIEND_DEF_OF_FRIEND_TEMPLATE),
+        ("defined_after_use", DEFERRED_OUT_OF_LINE_NON_FRIEND_DEF_OF_FRIEND_TEMPLATE),
+    ] {
+        for std_ver in [Std::Cxx20, Std::Cxx26] {
+            for compat in [19, 22] {
+                for written_refs in [false, true] {
+                    let label = format!(
+                        "ool_non_friend/{tag}/std={std_ver:?}/compat={compat}/refs={written_refs}"
+                    );
+                    let (ast, sm) = parse_ast_std(src, std_ver, compat, written_refs);
+                    let (pat_friends, inst_friends) =
+                        verify_friend_accounting(&ast, &sm, &label, true);
+                    assert_eq!(pat_friends.len(), 1, "{label}");
+                    assert_eq!(
+                        inst_friends.len(),
+                        0,
+                        "{label}: non-friend specs are not friend roots"
+                    );
+                    let any_copy: Vec<ExprId> = ast
+                        .reachable_expr_entries()
+                        .into_iter()
+                        .filter(|e| e.is_copy)
+                        .map(|e| e.expr)
+                        .collect();
+                    assert!(
+                        any_copy.is_empty(),
+                        "{label}: non-friend out-of-line definition specializations must have 0 is_friend_copy nodes, got {any_copy:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+const CLASS_TEMPLATE_FRIEND_FN_TEMPLATE: &str = "\
+template <class T> struct H {
+  T v;
+  template <class U> friend int ft(const H& h, U u) { U w{u}; return h.v + w; }
+};
+H<int> hi;
+int use() { return ft(hi, 1) + ft(hi, 2L); }
+";
+
+#[test]
+fn class_template_friend_function_template_resolves_to_written_body() {
+    for std_ver in [Std::Cxx20, Std::Cxx26] {
+        for compat in [19, 22] {
+            for written_refs in [false, true] {
+                let label =
+                    format!("class_tmpl_ft/std={std_ver:?}/compat={compat}/refs={written_refs}");
+                let (ast, sm) =
+                    parse_ast_std(CLASS_TEMPLATE_FRIEND_FN_TEMPLATE, std_ver, compat, written_refs);
+                let (pat_friends, inst_friends) = verify_friend_accounting(&ast, &sm, &label, true);
+                assert_eq!(pat_friends.len(), 1, "{label}");
+                // 1 instantiated friend decl in H<int> + `ft<int>` + `ft<long>`.
+                assert_eq!(inst_friends.len(), 3, "{label}");
+
+                let pat_body_exprs: BTreeSet<ExprId> =
+                    ast.decl_reachable_exprs(pat_friends[0]).into_iter().map(|r| r.expr).collect();
+
+                let mut checked_specs = 0usize;
+                for &fd in &inst_friends {
+                    if ast.decls.get(fd).kind() != DeclKind::Function {
+                        continue;
+                    }
+                    checked_specs += 1;
+                    let reach = ast.decl_reachable_exprs(fd);
+                    let mut saw_init_list = false;
+                    let mut saw_member = false;
+                    let mut saw_binop = false;
+                    let mut with_origin = 0usize;
+                    let mut synth = 0usize;
+                    for r in &reach {
+                        if let Some(orig) = r.copy_origin {
+                            with_origin += 1;
+                            assert!(
+                                pat_body_exprs.contains(&orig),
+                                "{label}: spec d{} expr e{} origin e{} must live in H<T>::ft",
+                                fd.raw(),
+                                r.expr.raw(),
+                                orig.raw()
+                            );
+                            match ast.exprs.get(r.expr).kind() {
+                                ExprKind::InitListExpr => {
+                                    assert_eq!(
+                                        ast.exprs.get(orig).kind(),
+                                        ExprKind::InitListExpr,
+                                        "{label}: InitListExpr must match pattern InitListExpr"
+                                    );
+                                    saw_init_list = true;
+                                }
+                                ExprKind::MemberExpr => {
+                                    assert_eq!(
+                                        ast.exprs.get(orig).kind(),
+                                        ExprKind::MemberExpr,
+                                        "{label}: MemberExpr must match pattern MemberExpr"
+                                    );
+                                    saw_member = true;
+                                }
+                                ExprKind::BinaryOperator => {
+                                    assert_eq!(
+                                        ast.exprs.get(orig).kind(),
+                                        ExprKind::BinaryOperator,
+                                        "{label}: BinaryOperator must match pattern BinaryOperator"
+                                    );
+                                    saw_binop = true;
+                                }
+                                _ => {}
+                            }
+                        } else if r.is_copy {
+                            synth += 1;
+                        }
+                    }
+                    assert!(
+                        with_origin >= 8,
+                        "{label}: expected all written body expressions resolved with copy_origin, got {with_origin}"
+                    );
+                    assert_eq!(
+                        synth,
+                        0,
+                        "{label}: class-template friend function template spec d{} must not fall through to synthesized, got {synth}",
+                        fd.raw()
+                    );
+                    assert!(saw_init_list, "{label}: missing InitListExpr counterpart");
+                    assert!(saw_member, "{label}: missing MemberExpr counterpart");
+                    assert!(saw_binop, "{label}: missing BinaryOperator counterpart");
+                }
+                assert_eq!(checked_specs, 2, "{label}: expected ft<int> and ft<long>");
             }
         }
     }

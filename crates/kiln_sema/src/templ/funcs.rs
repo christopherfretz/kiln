@@ -221,8 +221,7 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
-        let is_friend_spec =
-            self.ast.decls.get(pattern).misc().friend() != kiln_ast::decl::FriendKind::None;
+        let is_friend_spec = self.is_friend_function_template(tmpl);
         let friend_wms = is_friend_spec.then(|| self.friend_copy_watermarks());
         if is_friend_spec {
             self.friend_copy.friend_decl_depths.push(self.inst.stack.frames.len());
