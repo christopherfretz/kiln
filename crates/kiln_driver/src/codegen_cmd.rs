@@ -614,6 +614,9 @@ impl CodegenJob<'_> {
             tu.ast.written_refs.set_spelling_dump(a.dump_written_ref_spellings);
             out.dumps.push_str(&tu.ast.written_refs.dump(&tu.ast, sm, main_id));
         }
+        if a.dump_selection_coverage {
+            out.dumps.push_str(&tu.ast.written_refs.dump_selection_coverage(&tu.ast, sm, main_id));
+        }
         if a.dump_written_ref_census {
             out.dumps.push_str(&tu.ast.written_refs.dump_census(&tu.ast));
             if !tu.shadow_failed_repeat_mismatches.is_empty() {
@@ -624,6 +627,9 @@ impl CodegenJob<'_> {
                     tu.shadow_failed_repeat_mismatches.len()
                 );
             }
+        }
+        if a.dump_deduction_inputs {
+            out.dumps.push_str(&tu.ast.written_refs.dump_deduction_inputs(&tu.ast, sm, main_id));
         }
         if a.dump_decl_extents {
             out.dumps.push_str(&tu.ast.decl_extents.dump(&tu.ast, sm, main_id));
