@@ -19227,9 +19227,13 @@ template instantiation frames) produces one `TemplateIdRecognition`:
 | `SpliceTemplate` | C++26 reflection splice template-id without an explicit `template` keyword (`[: r :]<>` in type position, `typename [: r :]<>`) |
 | `ErrorRecovery` | ill-formed template-id parsed only for diagnostic recovery |
 
-Capture suspends lookup-time marks (§18.17) so recording never perturbs mark
-snapshots, and `WrittenRefs::truncate` rolls back template-id records along
-with tentative parse entries.
+Capture reuses the parser's already-computed name classification (`NameClass`
+or resolved template `DeclId`) rather than running a second provenance lookup;
+visibility routes (`RouteSetId`) and injected-class-name provenance are
+inherited from the linked written reference (§18.16). Capture suspends
+lookup-time marks (§18.17) so recording never perturbs mark snapshots, and
+`WrittenRefs::truncate` rolls back template-id records along with tentative
+parse entries.
 
 #### 18.18.3 Carriage in PCH snapshots and module images
 
@@ -19253,14 +19257,36 @@ with tentative parse entries.
 whether the written template-id identified by `site` (`TemplateIdSite::Ref`
 or `TemplateIdSite::Loc`) still parses with the same template-id recognition
 under the namespace projection in `session: &RequalSession` for an observer
-compiling in `observer: TemplateIdObserver` (`kiln_lex::Std`). It returns
-`Ok(())` only when soundness is proved and fails closed with
+compiling in `observer: TemplateIdObserver` (`kiln_lex::Std`).
+
+**Parse-only contract.** `Ok(())` certifies **only that the written template-id
+still parses as a template-id** in the observer's language mode (for example,
+in C++20 and later under `[temp.names]/3` / P0846, `read<int>(Tag{})` parses as
+a template-id even when projected ordinary lookup is empty). It does **not** by
+itself certify that ordinary lookup or ADL still binds the call or selects the
+same declaration; binding and resolution must also be certified by
+`respell_admissible_projected`, `eval_projected_lookup`, and
+`selection_coverage`.
+
+It returns `Ok(())` only when parse soundness is proved and fails closed with
 `TemplateIdParseRefusal` otherwise:
 
-- **Keys/evidence/macros.** Keys off or missing/incomplete evidence refuses
-  with `NoEvidence`; non-template-id sites refuse with `NotTemplateId`;
-  `ErrorRecovery` refuses with `ErrorRecovery`; macro-expanded sites refuse
-  with `MacroSite`.
+- **Keys, missing records, and macros.** Keys off or incomplete/unrecorded
+  prefix evidence refuses with `NoEvidence`. When no template-id recognition
+  record exists for `site`, the query fails closed with `NoEvidence` if the
+  written reference's resolved entity (or `found`) is a template declaration
+  kind or if the file source immediately after the written reference's range
+  (skipping whitespace, line splices, and comments) starts with `<` other than
+  `<<`, `<=`, `<:`, or `<%`; ordinary non-template references not followed by
+  `<` refuse with `NotTemplateId`. `ErrorRecovery` refuses with
+  `ErrorRecovery`; macro-expanded sites refuse with `MacroSite`.
+- **Observer language-mode gating (`UnsupportedLanguageMode`).** Any observer
+  below `Std::Cxx11` (`Std::Cxx98`, `Std::Cxx03`, where `>>` splitting and
+  modern template rules differ) refuses with `UnsupportedLanguageMode`.
+  Template-ids requiring language features newer than the observer also refuse
+  with `UnsupportedLanguageMode`: variable templates require `Std::Cxx14` or
+  later, concepts and `TypeConstraint` contexts require `Std::Cxx20` or later,
+  and `Reflection` contexts require `Std::Cxx26` or later.
 - **`ExplicitTemplateKeyword`.** Unqualified member access (`x.template f<>`)
   and dependent qualifiers (`T::template f<>`) certify in all C++ standards.
   Non-dependent namespace qualifiers (`ns::template f<>`) require projected

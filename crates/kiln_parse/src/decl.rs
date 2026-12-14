@@ -3868,12 +3868,8 @@ impl Parser<'_, '_> {
         let qmark = self.tag_mark.take();
         let tag_template_kw = self.tag_template_kw.take();
         let tid_name = self.s.ast.decls.get(tmpl).name();
-        let tid_cap = self.s.capture_template_id_recognition(
-            tid_name,
-            qualifier,
-            tag_template_kw.map(|sp| sp.lo),
-            kiln_ast::lookup::LookupKind::Ordinary,
-        );
+        let tid_cap =
+            self.s.capture_template_id_from_decl(tmpl, qualifier, tag_template_kw.map(|sp| sp.lo));
         let mut name_end = Loc::INVALID;
         let arg_lo = self.s.written_ref_len();
         let mut arg_hi = arg_lo;
@@ -5115,12 +5111,7 @@ impl Parser<'_, '_> {
             }
             _ => return,
         };
-        let tid_cap = self.s.capture_template_id_recognition(
-            DeclName::ident(name),
-            d.qualifier,
-            None,
-            kiln_ast::lookup::LookupKind::Ordinary,
-        );
+        let tid_cap = self.s.capture_template_id_from_decl(t, d.qualifier, None);
         let arg_lo = self.s.written_ref_len();
         let Some((args, l, r)) = self.parse_template_arg_list() else {
             d.invalid = true;

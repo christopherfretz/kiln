@@ -482,19 +482,137 @@ impl WrittenRefs {
         self.template_ids.decls.get(lo..hi).unwrap_or(&[])
     }
 
+    /// Updates the route set stored directly on template-id record `id` when
+    /// its basis carries routes and does not already store one.
+    pub fn set_template_id_routes(&mut self, id: TemplateIdRecognitionId, set: RouteSetId) {
+        let Some(rec) = self.template_ids.recs.get_mut(id.index()) else {
+            return;
+        };
+        match &mut rec.basis {
+            TemplateIdRecognitionBasis::AssumedTemplate { routes, .. }
+            | TemplateIdRecognitionBasis::LookupFoundTemplate { routes, .. }
+            | TemplateIdRecognitionBasis::ClassMemberTemplate { routes, .. }
+                if routes.is_none() =>
+            {
+                *routes = Some(set);
+            }
+            _ => {}
+        }
+    }
+
+    /// Upgrades a class-template lookup/member basis to `InjectedClassName`
+    /// once its linked written reference reports `RefLookup::Injected`.
+    pub fn upgrade_template_id_injected(
+        &mut self,
+        id: TemplateIdRecognitionId,
+        class_template: DeclId,
+    ) {
+        let Some(rec) = self.template_ids.recs.get_mut(id.index()) else {
+            return;
+        };
+        if matches!(
+            rec.basis,
+            TemplateIdRecognitionBasis::LookupFoundTemplate { kind: TemplateDeclKind::Class, .. }
+                | TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    kind: TemplateDeclKind::Class,
+                    ..
+                }
+        ) {
+            rec.basis = TemplateIdRecognitionBasis::InjectedClassName { class_template };
+        }
+    }
+
+    /// Appends additional deduplicated found template first-declarations to a
+    /// `LookupFoundTemplate` or `ClassMemberTemplate` record.
+    pub fn append_template_id_found_templates(
+        &mut self,
+        id: TemplateIdRecognitionId,
+        extra: &[DeclId],
+    ) {
+        if extra.is_empty() {
+            return;
+        }
+        let Some(rec) = self.template_ids.recs.get(id.index()) else {
+            return;
+        };
+        let Some((start, len)) = rec.found_templates_range() else {
+            return;
+        };
+        let lo = start as usize;
+        let hi = lo.saturating_add(usize::from(len));
+        let existing = self.template_ids.decls.get(lo..hi).unwrap_or(&[]);
+        let mut to_add = Vec::new();
+        for &d in extra {
+            if !existing.contains(&d) && !to_add.contains(&d) {
+                to_add.push(d);
+            }
+        }
+        if to_add.is_empty() {
+            return;
+        }
+        let new_start;
+        let new_len;
+        if hi == self.template_ids.decls.len() {
+            new_start = start;
+            self.template_ids.decls.extend_from_slice(&to_add);
+            new_len = u16::try_from(usize::from(len) + to_add.len()).unwrap_or(u16::MAX);
+        } else {
+            let cur: Vec<DeclId> = existing.to_vec();
+            new_start = u32::try_from(self.template_ids.decls.len())
+                .expect("template-id decl pool exhausted");
+            self.template_ids.decls.extend_from_slice(&cur);
+            self.template_ids.decls.extend_from_slice(&to_add);
+            new_len = u16::try_from(cur.len() + to_add.len()).unwrap_or(u16::MAX);
+        }
+        if let Some(rec) = self.template_ids.recs.get_mut(id.index()) {
+            match &mut rec.basis {
+                TemplateIdRecognitionBasis::LookupFoundTemplate {
+                    templates_start,
+                    templates_len,
+                    ..
+                }
+                | TemplateIdRecognitionBasis::ClassMemberTemplate {
+                    templates_start,
+                    templates_len,
+                    ..
+                } => {
+                    *templates_start = new_start;
+                    *templates_len = new_len;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Effective interned route-set id for `rec` (§18.16): returns the route
+    /// set stored on `rec`, or falls back to the linked written reference's
+    /// route set for route-carrying bases.
+    #[inline]
+    #[must_use]
+    pub fn template_id_route_set(&self, rec: &TemplateIdRecognition) -> Option<RouteSetId> {
+        match rec.basis {
+            TemplateIdRecognitionBasis::AssumedTemplate { routes, .. }
+            | TemplateIdRecognitionBasis::LookupFoundTemplate { routes, .. }
+            | TemplateIdRecognitionBasis::ClassMemberTemplate { routes, .. } => {
+                routes.or_else(|| rec.entry.and_then(|e| self.route_set_id(e)))
+            }
+            _ => None,
+        }
+    }
+
     /// Lookup routes recorded for `rec`, using the same [`Route`] vocabulary
     /// as ordinary-lookup records (§18.16).
     #[inline]
     #[must_use]
     pub fn template_id_routes(&self, rec: &TemplateIdRecognition) -> &[Route] {
-        rec.route_set().map_or(&[], |set| self.routes_of(set))
+        self.template_id_route_set(rec).map_or(&[], |set| self.routes_of(set))
     }
 
     /// Completeness state of the lookup routes recorded for `rec`.
     #[inline]
     #[must_use]
     pub fn template_id_route_state(&self, rec: &TemplateIdRecognition) -> RouteState {
-        match rec.route_set() {
+        match self.template_id_route_set(rec) {
             None => RouteState::NotInScope,
             Some(set) => {
                 if self.route_flags_of(set) & super::ROUTES_COMPLETE != 0 {
@@ -511,7 +629,7 @@ impl WrittenRefs {
     #[inline]
     #[must_use]
     pub fn template_id_route_flags(&self, rec: &TemplateIdRecognition) -> u8 {
-        rec.route_set().map_or(0, |set| self.route_flags_of(set))
+        self.template_id_route_set(rec).map_or(0, |set| self.route_flags_of(set))
     }
 
     /// Updates `enclosing` on template-id recognition records claimed by `d`.
@@ -524,15 +642,29 @@ impl WrittenRefs {
         if self.template_ids.recs.is_empty() {
             return;
         }
-        for (i, rec) in self.template_ids.recs.iter_mut().enumerate() {
-            let in_range =
-                match rec.entry {
-                    Some(id) => entries.contains(&id.index()),
-                    None => self.template_ids.entry_marks.get(i).is_some_and(|&m| {
-                        (m as usize) >= entries.start && (m as usize) <= entries.end
-                    }),
-                };
-            if in_range && rec.enclosing.is_none_or(|e| e.index() <= decls) {
+        // Linked records whose written reference lies in `entries`: O(|entries|).
+        for idx in entries.start..entries.end {
+            let wid = WrittenRefId::from_index(idx);
+            if let Some(&tid) = self.template_ids.by_entry.get(&wid)
+                && let Some(rec) = self.template_ids.recs.get_mut(tid.index())
+                && rec.enclosing.is_none_or(|e| e.index() <= decls)
+            {
+                rec.enclosing = Some(d);
+            }
+        }
+        // Unlinked records whose parse-time entry mark lies in `entries.start..=entries.end`:
+        // `entry_marks` is monotonically non-decreasing, so binary-search in O(log N + k).
+        let marks = &self.template_ids.entry_marks;
+        let lo = marks.partition_point(|&m| (m as usize) < entries.start);
+        for (i, &mark) in marks[lo..].iter().enumerate() {
+            if (mark as usize) > entries.end {
+                break;
+            }
+            let rec_idx = lo + i;
+            if let Some(rec) = self.template_ids.recs.get_mut(rec_idx)
+                && rec.entry.is_none()
+                && rec.enclosing.is_none_or(|e| e.index() <= decls)
+            {
                 rec.enclosing = Some(d);
             }
         }
@@ -545,21 +677,23 @@ impl WrittenRefs {
         }
         let n = m.entries as usize;
         let entries_shrunk = n < old_entries_len;
-        let keep = self
-            .template_ids
-            .recs
-            .iter()
-            .enumerate()
-            .take_while(|&(i, rec)| {
-                if let Some(e) = rec.entry {
-                    e.index() < n
-                } else if entries_shrunk {
-                    self.template_ids.entry_marks.get(i).is_none_or(|&mark| (mark as usize) < n)
-                } else {
-                    true
-                }
-            })
-            .count();
+        // Scan backwards from the tail so no-op rollbacks exit in O(1).
+        let mut keep = self.template_ids.recs.len();
+        while keep > 0 {
+            let i = keep - 1;
+            let rec = &self.template_ids.recs[i];
+            let drop = if let Some(e) = rec.entry {
+                e.index() >= n
+            } else if entries_shrunk {
+                self.template_ids.entry_marks.get(i).is_some_and(|&mark| (mark as usize) >= n)
+            } else {
+                false
+            };
+            if !drop {
+                break;
+            }
+            keep -= 1;
+        }
         if keep == self.template_ids.recs.len() {
             return;
         }

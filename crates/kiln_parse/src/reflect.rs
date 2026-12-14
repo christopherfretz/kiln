@@ -83,12 +83,8 @@ impl Parser<'_, '_> {
         if self.at(Punct::Less) {
             let class = self.s.classify_name(name, qual.map(|q| q.ctx));
             if is_template_class(class) {
-                let cap = self.s.capture_template_id_recognition(
-                    kiln_ast::names::DeclName::ident(name),
-                    qual.map(|q| q.ctx),
-                    template_kw,
-                    kiln_ast::lookup::LookupKind::Ordinary,
-                );
+                let cap =
+                    self.s.capture_template_id_from_class(class, qual.map(|q| q.ctx), template_kw);
                 let (res, attempts, angles) =
                     self.parse_template_id_rest_with_angles(class, name, name_loc);
                 if let Some(angles) = angles {
@@ -171,12 +167,8 @@ impl Parser<'_, '_> {
             // identifier template-id does (/7, [over.over]/3).
             if self.at_operator_template_args(name, qual, None) {
                 let name_span = kiln_source::Span::new(nl, self.prev_end());
-                let cap = self.s.capture_template_id_recognition(
-                    name,
-                    qual.map(|q| q.ctx),
-                    template_kw,
-                    kiln_ast::lookup::LookupKind::Ordinary,
-                );
+                let cap =
+                    self.s.capture_template_id_operator(name, qual.map(|q| q.ctx), template_kw);
                 let (args, langle, rangle) = self.parse_template_arg_list()?;
                 let _ = self.record_template_id(
                     cap,

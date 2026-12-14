@@ -17,6 +17,7 @@ use kiln_driver::{
     AddedUsingDirective, OpeningWrapSegment, RequalSession, TemplateIdObserver,
     TemplateIdParseRefusal, template_id_parse_admissible,
 };
+use kiln_lex::Std;
 use kiln_source::Loc;
 
 use TemplateIdParseRefusal as R;
@@ -986,7 +987,8 @@ int run_all(assoc::Tag t, int a, int b) {
             let inner_id = ref_at(fe, src, "Inner<int>", "");
             let mf_id = ref_at(fe, src, "mf<int>() +", "");
             let box_inj_id = ref_at(fe, src, "Box<int>* next", "");
-            let cmp_a_id = ref_at(fe, src, "a < b;", "");
+            let cmp_left = ref_at(fe, src, "a < b;", "");
+            let cmp_right = ref_at(fe, src, "a < b;", "a < ");
 
             // Verify recognition bases!
             assert!(matches!(
@@ -1028,7 +1030,7 @@ int run_all(assoc::Tag t, int a, int b) {
                 fe.ast.written_refs.template_id_recognition(box_inj_id).unwrap().basis,
                 TemplateIdRecognitionBasis::InjectedClassName { .. }
             ));
-            assert!(fe.ast.written_refs.template_id_recognition(cmp_a_id).is_none());
+            assert!(fe.ast.written_refs.template_id_recognition(cmp_left).is_none());
 
             let session = cut_two_segments(
                 fe,
@@ -1094,9 +1096,15 @@ int run_all(assoc::Tag t, int a, int b) {
                 template_id_parse_admissible(&session, box_inj_id, TemplateIdObserver::CXX17),
                 Ok(())
             );
-            // Non-template comparison `a < b`: `NotTemplateId`!
+            // `a` in `a < b;` is immediately followed by `<`, so missing a
+            // recognition record fails closed as `NoEvidence`, whereas `b`
+            // (not followed by `<`) reports `NotTemplateId`.
             assert_eq!(
-                template_id_parse_admissible(&session, cmp_a_id, TemplateIdObserver::CXX20),
+                template_id_parse_admissible(&session, cmp_left, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence)
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, cmp_right, TemplateIdObserver::CXX20),
                 Err(R::NotTemplateId)
             );
 
@@ -1379,5 +1387,252 @@ int use_it() {
         })
         .unwrap();
         assert_eq!(rep_imp.errors, 0, "compat={compat} imp: {:?}", rep_imp.first_error);
+    }
+}
+
+#[test]
+fn observer_language_mode_gating_cxx03_var_template_and_concept() {
+    let dir = ScratchDir::new("observer-std");
+    let src = "\
+namespace legacy {
+template <typename T>
+struct Inner {};
+template <typename T>
+struct Outer {};
+template <typename T>
+inline constexpr int vt = sizeof(T);
+template <typename T>
+concept IsInt = sizeof(T) == sizeof(int);
+// CUT
+int use_all() {
+  Outer<Inner<int>> o;
+  (void)o;
+  int v = vt<int>;
+  bool c = IsInt<int>;
+  return v + int(c);
+}
+template <typename T>
+  requires IsInt<T>
+int constrained(T x) { return x; }
+}
+";
+    for compat in ["19", "22"] {
+        parse_with(&dir, compat, "-std=c++20", true, src, |fe| {
+            let outer_id = ref_at(fe, src, "Outer<Inner<int>> o;", "");
+            let inner_id = ref_at(fe, src, "Outer<Inner<int>> o;", "Outer<");
+            let vt_id = ref_at(fe, src, "vt<int>;", "");
+            let concept_expr_id = ref_at(fe, src, "IsInt<int>;", "");
+            let concept_req_id = ref_at(fe, src, "requires IsInt<T>", "requires ");
+
+            // Keep everything retained in `legacy` so lookup succeeds and only
+            // observer language-mode gating distinguishes the verdicts.
+            let session = cut_two_segments(
+                fe,
+                src,
+                "legacy",
+                "// CUT",
+                SplitSide::Retained,
+                SplitSide::Retained,
+                "modern",
+                &[],
+            );
+
+            // `Outer<Inner<int>>`: C++03 fails closed (split `>>` invalid),
+            // C++11+ certifies.
+            assert_eq!(
+                template_id_parse_admissible(
+                    &session,
+                    outer_id,
+                    TemplateIdObserver::new(Std::Cxx03)
+                ),
+                Err(R::UnsupportedLanguageMode),
+                "compat={compat}: C++03 must refuse Outer<Inner<int>>"
+            );
+            assert_eq!(
+                template_id_parse_admissible(
+                    &session,
+                    inner_id,
+                    TemplateIdObserver::new(Std::Cxx03)
+                ),
+                Err(R::UnsupportedLanguageMode),
+                "compat={compat}: C++03 must refuse Inner<int>"
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, outer_id, TemplateIdObserver::CXX11),
+                Ok(()),
+                "compat={compat}: C++11 must certify Outer<Inner<int>>"
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, inner_id, TemplateIdObserver::CXX11),
+                Ok(()),
+                "compat={compat}: C++11 must certify Inner<int>"
+            );
+
+            // Variable template `vt<int>`: C++03 and C++11 refuse, C++14+ certifies.
+            for std in [Std::Cxx03, Std::Cxx11] {
+                assert_eq!(
+                    template_id_parse_admissible(&session, vt_id, TemplateIdObserver::new(std)),
+                    Err(R::UnsupportedLanguageMode),
+                    "compat={compat} std={std:?}: variable template requires C++14+"
+                );
+            }
+            assert_eq!(
+                template_id_parse_admissible(&session, vt_id, TemplateIdObserver::CXX14),
+                Ok(()),
+                "compat={compat}: C++14 must certify variable template vt<int>"
+            );
+
+            // Concept template-id `IsInt<int>` and `requires IsInt<T>`:
+            // C++17 and earlier refuse, C++20+ certifies.
+            for cid in [concept_expr_id, concept_req_id] {
+                assert_eq!(
+                    template_id_parse_admissible(&session, cid, TemplateIdObserver::CXX17),
+                    Err(R::UnsupportedLanguageMode),
+                    "compat={compat}: concept template-id requires C++20+"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, cid, TemplateIdObserver::CXX20),
+                    Ok(()),
+                    "compat={compat}: C++20 must certify concept template-id"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn parse_only_contract_non_dependent_tag_call_pinned() {
+    // Pins the parse-only contract of `template_id_parse_admissible`:
+    // `Tag` stays at TU scope while `read` moves to `modern` (or `call` moves
+    // to `modern`). In C++17, `read<int>(Tag{})` fails to parse as a
+    // template-id (`RequiresCxx20AssumedTemplate`). In C++20+, `[temp.names]/3`
+    // (P0846) parses `read<int>(Tag{})` as a template-id even though projected
+    // ordinary lookup is empty and binding fails without ADL in `Tag`'s
+    // namespace; binding is certified separately by
+    // `respell_admissible_projected` / `eval_projected_lookup` /
+    // `selection_coverage`.
+    let dir = ScratchDir::new("parse-only-tag");
+    let src = "\
+struct Tag {};
+namespace legacy {
+template <typename T>
+int read(Tag) { return sizeof(T); }
+// CUT
+int call() {
+  return read<int>(Tag{});
+}
+}
+";
+    for compat in ["19", "22"] {
+        parse_with(&dir, compat, "-std=c++20", true, src, |fe| {
+            let read_id = ref_at(fe, src, "read<int>(Tag{})", "");
+            for (first_side, second_side) in
+                [(SplitSide::Moved, SplitSide::Retained), (SplitSide::Retained, SplitSide::Moved)]
+            {
+                let session = cut_two_segments(
+                    fe,
+                    src,
+                    "legacy",
+                    "// CUT",
+                    first_side,
+                    second_side,
+                    "modern",
+                    &[],
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, read_id, TemplateIdObserver::CXX17),
+                    Err(R::RequiresCxx20AssumedTemplate),
+                    "compat={compat}: C++17 must refuse read<int>(Tag{{}})"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, read_id, TemplateIdObserver::CXX20),
+                    Ok(()),
+                    "compat={compat}: C++20 parse admissibility certifies P0846 template-id parse"
+                );
+            }
+        });
+    }
+}
+
+#[test]
+fn missing_record_distinguishes_no_evidence_from_not_template_id() {
+    let dir = ScratchDir::new("missing-rec");
+    let src = "\
+namespace legacy {
+template <typename T>
+struct Box {};
+template <template <typename> class TT>
+struct Holder {};
+template <typename T>
+int deduce(T x) { return x; }
+// CUT
+int probe(int a, int b) {
+  Holder<Box> h;
+  (void)h;
+  int d = deduce(a);
+  bool lt1 = a < b;
+  bool lt2 = a /* comment */ < b;
+  bool le = a <= b;
+  int sh = a << 1;
+  return d + int(lt1) + int(lt2) + int(le) + sh;
+}
+}
+";
+    for compat in ["19", "22"] {
+        parse_with(&dir, compat, "-std=c++20", true, src, |fe| {
+            let tta_box_id = ref_at(fe, src, "Holder<Box> h;", "Holder<");
+            let deduce_id = ref_at(fe, src, "deduce(a);", "");
+            let lt_left = ref_at(fe, src, "bool lt1 = a < b;", "bool lt1 = ");
+            let lt_right = ref_at(fe, src, "bool lt1 = a < b;", "bool lt1 = a < ");
+            let lt_comment_left = ref_at(fe, src, "bool lt2 = a /* comment */ < b;", "bool lt2 = ");
+            let less_eq_left = ref_at(fe, src, "bool le = a <= b;", "bool le = ");
+            let shift_left = ref_at(fe, src, "int sh = a << 1;", "int sh = ");
+
+            let session = cut_two_segments(
+                fe,
+                src,
+                "legacy",
+                "// CUT",
+                SplitSide::Retained,
+                SplitSide::Moved,
+                "modern",
+                &[],
+            );
+
+            // Template entities without `<` fail closed as `NoEvidence`.
+            assert_eq!(
+                template_id_parse_admissible(&session, tta_box_id, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence),
+                "compat={compat}: template entity `Box` without `<` must return NoEvidence"
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, deduce_id, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence),
+                "compat={compat}: function template `deduce` without `<` must return NoEvidence"
+            );
+
+            // Non-template refs immediately followed by `<` (including after
+            // comments) fail closed as `NoEvidence`.
+            assert_eq!(
+                template_id_parse_admissible(&session, lt_left, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence),
+                "compat={compat}: `a` before `<` must fail closed as NoEvidence"
+            );
+            assert_eq!(
+                template_id_parse_admissible(&session, lt_comment_left, TemplateIdObserver::CXX20),
+                Err(R::NoEvidence),
+                "compat={compat}: `a` before `/* comment */ <` must fail closed as NoEvidence"
+            );
+
+            // Ordinary non-template refs not followed by `<` (including before
+            // `<=` and `<<`) report `NotTemplateId`.
+            for id in [lt_right, less_eq_left, shift_left] {
+                assert_eq!(
+                    template_id_parse_admissible(&session, id, TemplateIdObserver::CXX20),
+                    Err(R::NotTemplateId),
+                    "compat={compat}: ordinary non-template ref not followed by `<` must return NotTemplateId"
+                );
+            }
+        });
     }
 }

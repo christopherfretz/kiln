@@ -128,16 +128,32 @@ pub enum TemplateIdParseRefusal {
     /// Recognition relies on a dependent member, splice, or uninstantiated
     /// template member without an explicit `template` disambiguator.
     DependentRecognition,
+    /// The observer's C++ language mode is unsupported (below C++11, where
+    /// `>>` splitting and modern template rules differ) or predates a C++
+    /// language feature required by this template-id (variable templates
+    /// require C++14+, concepts and type-constraints require C++20+, and
+    /// reflection template-ids require C++26+).
+    UnsupportedLanguageMode,
 }
 
 /// Checks whether the written template-id at `site` still parses with the same
 /// template-id recognition in `observer`'s language mode after the namespace
 /// projection represented by `session` (`spec/ast.md` §18.18).
 ///
+/// # Parse-only contract
+/// `Ok(())` certifies **only that the written template-id still parses as a
+/// template-id** in the observer's language mode (for example, in C++20+ under
+/// `[temp.names]/3` / P0846, an unqualified call `read<int>(Tag{})` parses as a
+/// template-id even when projected ordinary lookup is empty). It does **not**
+/// by itself certify that ordinary lookup or ADL still binds the call or
+/// selects the same declaration; binding and resolution must also be certified
+/// by [`super::respell_admissible_projected`], [`super::eval_projected_lookup`],
+/// and [`super::selection_coverage`].
+///
 /// # Errors
 /// Returns a closed [`TemplateIdParseRefusal`] whenever the template-id would
-/// fail to parse as a template-id, would change recognition kind, or lacks
-/// complete evidence.
+/// fail to parse as a template-id, requires a newer C++ standard than
+/// `observer`, would change recognition kind, or lacks complete evidence.
 pub fn template_id_parse_admissible(
     session: &RequalSession<'_, '_>,
     site: impl Into<TemplateIdSite>,
@@ -157,6 +173,7 @@ pub fn template_id_parse_admissible(
     if !rec.name_span.lo.is_file() || !rec.langle.is_file() || !rec.rangle.is_file() {
         return Err(R::MacroSite);
     }
+    check_observer_language_mode(session, rec, observer)?;
     let lookup = session.edited_lookup().map_err(map_requal_error)?;
     lookup.check_added_conflicts().map_err(map_view_error)?;
 
@@ -168,7 +185,7 @@ pub fn template_id_parse_admissible(
             Err(R::DependentRecognition)
         }
         TemplateIdRecognitionBasis::ExplicitTemplateKeyword { keyword_loc } => {
-            check_explicit_template_keyword(session, lookup, rec, keyword_loc)
+            check_explicit_template_keyword(session, lookup, rec, keyword_loc, observer)
         }
         TemplateIdRecognitionBasis::InjectedClassName { class_template } => {
             check_injected_class_name(session, lookup, rec, class_template)
@@ -185,29 +202,198 @@ pub fn template_id_parse_admissible(
     }
 }
 
+fn check_observer_language_mode(
+    session: &RequalSession<'_, '_>,
+    rec: &TemplateIdRecognition,
+    observer: TemplateIdObserver,
+) -> Result<(), TemplateIdParseRefusal> {
+    use TemplateIdParseRefusal as R;
+    if observer.std < Std::Cxx11 {
+        return Err(R::UnsupportedLanguageMode);
+    }
+    match rec.context {
+        TemplateIdContext::TypeConstraint if observer.std < Std::Cxx20 => {
+            return Err(R::UnsupportedLanguageMode);
+        }
+        TemplateIdContext::Reflection if observer.std < Std::Cxx26 => {
+            return Err(R::UnsupportedLanguageMode);
+        }
+        _ => {}
+    }
+    let basis_kind = match rec.basis {
+        TemplateIdRecognitionBasis::LookupFoundTemplate { kind, .. }
+        | TemplateIdRecognitionBasis::ClassMemberTemplate { kind, .. }
+        | TemplateIdRecognitionBasis::QualifiedMemberOfKnownTemplate { kind, .. } => Some(kind),
+        _ => None,
+    };
+    if let Some(kind) = basis_kind
+        && observer.std < required_std_for_template_kind(kind)
+    {
+        return Err(R::UnsupportedLanguageMode);
+    }
+    if let Some(entry_id) = rec.entry {
+        let row = session.ast.written_refs.get(entry_id);
+        for d in [row.entity, row.found].into_iter().flatten() {
+            if let Some(req) = required_std_for_decl(session.ast, d)
+                && observer.std < req
+            {
+                return Err(R::UnsupportedLanguageMode);
+            }
+        }
+    }
+    Ok(())
+}
+
+const fn required_std_for_template_kind(kind: TemplateDeclKind) -> Std {
+    match kind {
+        TemplateDeclKind::Variable => Std::Cxx14,
+        TemplateDeclKind::Concept => Std::Cxx20,
+        TemplateDeclKind::Class
+        | TemplateDeclKind::TypeAlias
+        | TemplateDeclKind::Function
+        | TemplateDeclKind::TemplateTemplateParam => Std::Cxx11,
+    }
+}
+
+fn required_std_for_decl(ast: &Ast, d: DeclId) -> Option<Std> {
+    match ast.decls.get(ast.strip_shadow(d)).kind() {
+        DeclKind::VarTemplate
+        | DeclKind::VarTemplateSpecialization
+        | DeclKind::VarTemplatePartialSpecialization => Some(Std::Cxx14),
+        DeclKind::Concept => Some(Std::Cxx20),
+        _ => None,
+    }
+}
+
 fn resolve_record<'a>(
     session: &RequalSession<'a, '_>,
     site: TemplateIdSite,
 ) -> Result<&'a TemplateIdRecognition, TemplateIdParseRefusal> {
     use TemplateIdParseRefusal as R;
     let refs = &session.ast.written_refs;
-    let missing = || {
-        if refs.unrecorded().is_empty() { R::NotTemplateId } else { R::NoEvidence }
-    };
     match site {
         TemplateIdSite::Ref(id) => {
             if id.index() >= refs.len() {
                 return Err(R::NoEvidence);
             }
-            refs.template_id_recognition(id).ok_or_else(missing)
+            refs.template_id_recognition(id)
+                .ok_or_else(|| missing_record_refusal_for_ref(session, id))
         }
         TemplateIdSite::Loc(loc) => {
             if !loc.is_valid() {
                 return Err(R::NoEvidence);
             }
-            refs.template_id_recognition_at(loc).ok_or_else(missing)
+            refs.template_id_recognition_at(loc)
+                .ok_or_else(|| missing_record_refusal_for_loc(session, loc))
         }
     }
+}
+
+fn missing_record_refusal_for_ref(
+    session: &RequalSession<'_, '_>,
+    id: WrittenRefId,
+) -> TemplateIdParseRefusal {
+    use TemplateIdParseRefusal as R;
+    let refs = &session.ast.written_refs;
+    if !refs.unrecorded().is_empty() {
+        return R::NoEvidence;
+    }
+    let row = refs.get(id);
+    if row.entity.is_some_and(|d| is_template_entity_kind(session.ast, d))
+        || row.found.is_some_and(|d| is_template_entity_kind(session.ast, d))
+    {
+        return R::NoEvidence;
+    }
+    if !row.range.lo.is_file() || !row.range.hi.is_file() {
+        return R::NoEvidence;
+    }
+    if source_immediately_followed_by_langle(session, row.range) {
+        return R::NoEvidence;
+    }
+    R::NotTemplateId
+}
+
+fn missing_record_refusal_for_loc(
+    session: &RequalSession<'_, '_>,
+    loc: Loc,
+) -> TemplateIdParseRefusal {
+    use TemplateIdParseRefusal as R;
+    let refs = &session.ast.written_refs;
+    if !refs.unrecorded().is_empty() || !loc.is_file() {
+        return R::NoEvidence;
+    }
+    for (id, row) in refs.iter() {
+        if row.range.lo == loc {
+            return missing_record_refusal_for_ref(session, id);
+        }
+    }
+    R::NotTemplateId
+}
+
+fn is_template_entity_kind(ast: &Ast, d: DeclId) -> bool {
+    matches!(
+        ast.decls.get(ast.strip_shadow(d)).kind(),
+        DeclKind::ClassTemplate
+            | DeclKind::BuiltinTemplate
+            | DeclKind::TypeAliasTemplate
+            | DeclKind::FunctionTemplate
+            | DeclKind::VarTemplate
+            | DeclKind::Concept
+            | DeclKind::TemplateTemplateParm
+            | DeclKind::ClassTemplateSpecialization
+            | DeclKind::ClassTemplatePartialSpecialization
+            | DeclKind::VarTemplateSpecialization
+            | DeclKind::VarTemplatePartialSpecialization
+    )
+}
+
+/// Returns `true` when the file source immediately after `range` (skipping
+/// whitespace, comments, and line splices) starts with `<` other than `<<`,
+/// `<=`, `<:`, or `<%`. Fails closed (`true`) if `range` cannot be mapped to
+/// editable file bytes.
+fn source_immediately_followed_by_langle(session: &RequalSession<'_, '_>, range: Span) -> bool {
+    let Some((file, _lo, hi)) = session.sm.editable_file_range(range) else {
+        return true;
+    };
+    let Some(tail) = session.sm.text(file).as_bytes().get(hi as usize..) else {
+        return true;
+    };
+    let mut i = 0;
+    while i < tail.len() {
+        match tail[i] {
+            b' ' | b'\t' | b'\r' | b'\n' | 0x0B | 0x0C => i += 1,
+            b'\\' if tail.get(i + 1) == Some(&b'\n') => i += 2,
+            b'\\' if tail.get(i + 1) == Some(&b'\r') && tail.get(i + 2) == Some(&b'\n') => {
+                i += 3;
+            }
+            b'/' if tail.get(i + 1) == Some(&b'/') => {
+                i += 2;
+                while i < tail.len() && tail[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if tail.get(i + 1) == Some(&b'*') => {
+                i += 2;
+                let mut closed = false;
+                while i + 1 < tail.len() {
+                    if tail[i] == b'*' && tail[i + 1] == b'/' {
+                        i += 2;
+                        closed = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if !closed {
+                    return true;
+                }
+            }
+            b'<' => {
+                return !matches!(tail.get(i + 1), Some(b'<' | b'=' | b':' | b'%'));
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn check_dependent_member(
@@ -230,6 +416,7 @@ fn check_explicit_template_keyword(
     lookup: &NamespaceLookupAt<'_, '_>,
     rec: &TemplateIdRecognition,
     keyword_loc: Loc,
+    observer: TemplateIdObserver,
 ) -> Result<(), TemplateIdParseRefusal> {
     use TemplateIdParseRefusal as R;
     if !keyword_loc.is_valid() {
@@ -271,10 +458,17 @@ fn check_explicit_template_keyword(
                     NsLookupResult::NotFound => return Err(R::NoTemplateFound),
                     NsLookupResult::Ambiguous(_) => return Err(R::LookupAmbiguous),
                     NsLookupResult::Found(entries) => {
-                        let has_template = entries.iter().any(|e| {
-                            template_decl_kind(session.ast, session.ast.strip_shadow(e.decl))
-                                .is_some()
-                        });
+                        let mut has_template = false;
+                        for e in entries {
+                            if let Some(tk) =
+                                template_decl_kind(session.ast, session.ast.strip_shadow(e.decl))
+                            {
+                                if observer.std < required_std_for_template_kind(tk) {
+                                    return Err(R::UnsupportedLanguageMode);
+                                }
+                                has_template = true;
+                            }
+                        }
                         if !has_template {
                             return Err(R::NoTemplateFound);
                         }

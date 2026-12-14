@@ -3124,12 +3124,7 @@ impl Parser<'_, '_> {
                 }
                 _ => false,
             };
-        let tid_cap = self.s.capture_template_id_recognition(
-            DeclName::ident(n),
-            None,
-            None,
-            kiln_ast::lookup::LookupKind::Ordinary,
-        );
+        let tid_cap = self.s.capture_template_id_from_class(named, None, None);
         let (res, _, angles) = self.parse_template_id_rest_with_angles(named, n, nl);
         if let Some(angles) = angles {
             let _ = self.record_template_id(
@@ -3291,12 +3286,10 @@ impl Parser<'_, '_> {
         if d.friend && !self.s.has_pending_head() {
             // `friend bool operator==<>(const X&, const X&);` ([temp.friend]/1.3).
             let t = self.s.friend_spec_template(name, d.qualifier);
-            let tid_cap = self.s.capture_template_id_recognition(
-                name,
-                d.qualifier,
-                None,
-                kiln_ast::lookup::LookupKind::Ordinary,
-            );
+            let tid_cap = match t {
+                Some(tmpl) => self.s.capture_template_id_from_decl(tmpl, d.qualifier, None),
+                None => self.s.capture_template_id_operator(name, d.qualifier, None),
+            };
             let arg_lo = self.s.written_ref_len();
             let Some((args, l, r)) = self.parse_template_arg_list() else {
                 d.invalid = true;
@@ -3352,12 +3345,7 @@ impl Parser<'_, '_> {
             // diagnosed in sema as `template specialization requires 'template<>'`
             // for functions or `'operator ...' cannot be the name of a variable`
             // for non-functions).
-            let tid_cap = self.s.capture_template_id_recognition(
-                name,
-                d.qualifier,
-                None,
-                kiln_ast::lookup::LookupKind::Ordinary,
-            );
+            let tid_cap = self.s.capture_template_id_from_decl(t, d.qualifier, None);
             let arg_lo = self.s.written_ref_len();
             let Some((args, l, r)) = self.parse_template_arg_list() else {
                 d.invalid = true;
@@ -3516,12 +3504,10 @@ impl Parser<'_, '_> {
         if d.friend && !self.s.has_pending_head() {
             let dn = DeclName::literal_operator(suffix);
             let tmpl = self.s.friend_spec_template(dn, d.qualifier);
-            let tid_cap = self.s.capture_template_id_recognition(
-                dn,
-                d.qualifier,
-                None,
-                kiln_ast::lookup::LookupKind::Ordinary,
-            );
+            let tid_cap = match tmpl {
+                Some(t) => self.s.capture_template_id_from_decl(t, d.qualifier, None),
+                None => self.s.capture_template_id_operator(dn, d.qualifier, None),
+            };
             let arg_lo = self.s.written_ref_len();
             let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
                 d.invalid = true;
@@ -3574,12 +3560,7 @@ impl Parser<'_, '_> {
         let has_head =
             has_pending || self.s.has_explicit_spec_head() || self.s.has_explicit_inst_head();
         let dn = DeclName::literal_operator(suffix);
-        let tid_cap = self.s.capture_template_id_recognition(
-            dn,
-            d.qualifier,
-            None,
-            kiln_ast::lookup::LookupKind::Ordinary,
-        );
+        let tid_cap = self.s.capture_template_id_operator(dn, d.qualifier, None);
         let arg_lo = self.s.written_ref_len();
         let Some((args, langle, rangle)) = self.parse_template_arg_list() else {
             d.invalid = true;

@@ -3652,12 +3652,7 @@ impl<'a, 'sm> Parser<'a, 'sm> {
                         kiln_ast::written_refs::TemplateIdRecognitionBasis::DependentMember,
                     )
                 } else {
-                    self.s.capture_template_id_recognition(
-                        kiln_ast::names::DeclName::ident(name),
-                        cap_qual,
-                        kw,
-                        kiln_ast::lookup::LookupKind::Ordinary,
-                    )
+                    self.s.capture_template_id_from_class(class, cap_qual, kw)
                 }
             } else {
                 None

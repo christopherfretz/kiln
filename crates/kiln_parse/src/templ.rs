@@ -1287,12 +1287,7 @@ impl Parser<'_, '_> {
         let mut args = Vec::new();
         let mut tid = None;
         if self.at(Punct::Less) {
-            let cap = self.s.capture_template_id_recognition(
-                DeclName::ident(name),
-                qual,
-                None,
-                kiln_ast::lookup::LookupKind::Ordinary,
-            );
+            let cap = self.s.capture_template_id_from_class(NameClass::Concept(c), qual, None);
             let (parsed_args, langle, rangle) = self.parse_template_arg_list()?;
             tid = self.record_template_id(
                 cap,
@@ -2449,12 +2444,7 @@ impl Parser<'_, '_> {
             return Some(self.s.act_dependent_name_at(q.nns, name, targs, kw, name_loc));
         }
         if self.at(Punct::Less) && (template_kw || is_template_class(class)) {
-            let cap = self.s.capture_template_id_recognition(
-                DeclName::ident(name),
-                Some(q.ctx),
-                template_loc,
-                kiln_ast::lookup::LookupKind::Ordinary,
-            );
+            let cap = self.s.capture_template_id_from_class(class, Some(q.ctx), template_loc);
             if let NameClass::TypeTemplate(d) = class {
                 // Ambiguous template-name lookup across namespaces
                 // (`W::S<int>` with an `S` in `W` and in an inline
@@ -2801,12 +2791,7 @@ impl Parser<'_, '_> {
                 let name_span = self.bump().span;
                 let name_loc = name_span.lo;
                 let class = self.s.classify_name(name, None);
-                let cap = self.s.capture_template_id_recognition(
-                    DeclName::ident(name),
-                    None,
-                    None,
-                    kiln_ast::lookup::LookupKind::Ordinary,
-                );
+                let cap = self.s.capture_template_id_from_class(class, None, None);
                 if let (Some(via), NameClass::TypeTemplate(d)) = (friend_via, class) {
                     *via = self.s.friend_type_name_via(name, None, d);
                 }
