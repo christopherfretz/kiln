@@ -13385,6 +13385,59 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
 }
 
 #[test]
+fn wp5297_a5_closes_compiler_call_aliases() {
+    let dir = scratch::scratch("wp5297-a5-call-alias");
+    let src = "\
+#if defined(TERMINAL)
+#elif defined(USE_MS)
+#define TERMINAL __assume(false)
+#else
+#define TERMINAL __builtin_unreachable()
+#endif
+#define RUN(msg) TERMINAL
+inline void fail() { RUN(0); }
+#if defined(nodiscard)
+#endif
+#define ATTR [[nodiscard]]
+ATTR int result();
+namespace legacy { int move(); int stay(); }
+";
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow = PlacementOptions::with_a5_allowlist(["TERMINAL", "nodiscard"])
+        .with_a6_observed_configurations(true);
+    let attribute_only =
+        PlacementOptions::with_a5_allowlist(["nodiscard"]).with_a6_observed_configurations(true);
+    let refused = [
+        ("unrecognized_call", src.replace("__assume(false)", "unknown_call(false)")),
+        ("open_call", format!("#if defined(__builtin_unreachable)\n#endif\n{src}")),
+        ("skipped_rewrite", format!("#if 0\n#define __assume(x) x\n#endif\n{src}")),
+        ("open_forwarder", format!("#if defined(RUN)\n#endif\n{src}")),
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+            let at = before(src, "int stay();");
+            assert!(u.at(at).is_err());
+            assert!(u.at_opts(at, &PlacementOptions::with_a6()).is_err());
+            assert!(u.at_opts(at, &attribute_only).is_err());
+            let ev = u.at_opts(at, &discover).unwrap();
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Known(["TERMINAL".into(), "nodiscard".into()].into())
+            );
+            assert_eq!(u.at_opts(at, &allow).unwrap(), ev);
+        });
+        for (case, src) in &refused {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let at = before(src, "int stay();");
+                let ev = u.at_opts(at, &discover).unwrap();
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown, "{case}");
+                assert!(u.at_opts(at, &allow).is_err(), "{case}");
+            });
+        }
+    }
+}
+
+#[test]
 fn wp5293_a6_closed_defining_write_reaches_the_macro_use() {
     let dir = scratch::scratch("wp5293-a6-defining-write");
     let header = "\

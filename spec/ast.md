@@ -3205,6 +3205,16 @@ The position must satisfy each step in order.
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
 
+     For placement (WP-5297), an object-like macro whose read replacements
+     are exactly `__builtin_unreachable()` or `__assume(false)` can name its
+     own A5 dependency when the call head and argument identifiers have no
+     read or open macro definition and no macro state change. A non-open
+     function-like macro with a bare forwarding replacement to that object
+     macro can carry the same A5 dependency. All read definitions still pass
+     the ordinary head-neutrality and Rule B checks. This proof neither
+     waives an open attribute operand under A6 nor establishes per-command
+     neutrality for an uninspected skipped definition.
+
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
      `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
