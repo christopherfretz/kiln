@@ -16921,11 +16921,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   function that reads only parameters and names plain non-dependent
   functions can reuse its local node count and outgoing declarations
   for the same definition in the same miss generation (WP-5083).
-  Each evaluation still checks the reachable functions and counts
-  each distinct body once toward its 4096-node budget. Reads that
-  need a holder's proof or delegation run in that holder again.
-  Published and imported body misses advance the generation, and
-  snapshot and module artifact data do not carry the memo. With
+  The walk counts each distinct body once toward the 4096-node budget.
+  An evaluation with a single body root can reuse that root's
+  completed closure when every body in it was formed and independent
+  of the holder. Reads that need a holder's proof or delegation run in
+  that holder again. Published and imported body misses advance the
+  generation and the memo remains transient. With
   only body extents open, a speculative fold skips even the root
   walk setup. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
