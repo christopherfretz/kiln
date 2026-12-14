@@ -9521,6 +9521,15 @@ impl Sema<'_, '_> {
                 && self.key_scopes.deduced_default_attempts.is_empty())
     }
 
+    /// Returning a deduced type reads its body's recorded misses. In a
+    /// lambda rebuilt by substitution, the surrounding key already owns the
+    /// body's dependent lookups, so there is no separate body proof to seek.
+    pub(crate) fn note_deduced_return_body_read(&mut self, function: DeclId) {
+        if self.body_missed(function) {
+            self.note_extent_miss(None, ExtentChargeEvent::DeducedType);
+        }
+    }
+
     /// Reaches an on-demand part `kind` of `entity` (H4, X2, §18.14.11,
     /// WP-5026): charges the innermost open holder unless a closed static
     /// proof covers the part or a committed key of the part is delegated to.
