@@ -15397,7 +15397,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   Every static proof reusing a written part checks the owner's bit along the instantiated-from
   chain. An enumerator reads the earlier values that determine its initializer. A class or
   enumeration whose head requested an unproved alignment and a class whose array bound or
-  bit-field width missed also fail the layout proof. A missed part charges every key that
+  bit-field width missed also fail the layout proof.
+
+  **Known limits.** Completion reads still use a class's summary bit. With libstdc++,
+  `system_clock::rep` and `system_clock::period` name members of `duration<long, nano>`,
+  whose class completion misses. That bit charges the intermediate clock duration aliases.
+  The default template arguments of `time_point<utc_clock>`, `time_point<tai_clock>` and
+  `time_point<gps_clock>` therefore also charge.
+
+  A missed part charges every key that
   reaches it, whichever reached it first; a read that does not reach it (the body's declared return
   type, a default argument or member initializer that is replaced, another member) stays complete. A
   scope that closes without a key after it recorded a charge charges its parent. A scope that commits

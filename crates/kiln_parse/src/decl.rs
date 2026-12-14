@@ -17,7 +17,7 @@ use kiln_sema::declspec::SpecError;
 use kiln_sema::{
     BindingId, Chunk, DeclSpec, Declarator, DeclaratorContext, Decomposition, DefaultArg,
     Designator, InitItem, InitList, InitValue, Initializer, NameClass, NullSpec, ParamInfo, Sign,
-    SpecialName, StorageSpec, TagDefinedIn, TagSite, TagUse, TypeSpecKind, Width,
+    SpecialName, StorageSpec, TagDefinedIn, TagSite, TagUse, TypeSpecKind, VarInitReads, Width,
 };
 use kiln_sema::{ContractDeclKind, DeclSite};
 use kiln_source::symbol::Symbol;
@@ -6493,10 +6493,12 @@ impl Parser<'_, '_> {
                 _ => false,
             };
         self.s.begin_delayed_access_with_fn_depr(delay_in_fn);
-        let local_type_reads = matches!(ctx, DeclaratorContext::Block | DeclaratorContext::ForInit)
-            .then(|| self.s.begin_type_decl_reads(false))
-            .flatten();
-        let decls = self.parse_simple_declaration_delayed(ctx, allow_fn_def, level);
+        let mut local_type_reads =
+            matches!(ctx, DeclaratorContext::Block | DeclaratorContext::ForInit)
+                .then(|| self.s.begin_type_decl_reads(false))
+                .flatten();
+        let decls =
+            self.parse_simple_declaration_delayed(ctx, allow_fn_def, level, &mut local_type_reads);
         self.s.end_type_decl_reads(local_type_reads, &decls);
         self.s.end_delayed_access_to(level, None);
         decls
@@ -6616,6 +6618,7 @@ impl Parser<'_, '_> {
         ctx: DeclaratorContext,
         allow_fn_def: bool,
         level: usize,
+        local_type_reads: &mut Option<VarInitReads>,
     ) -> Vec<DeclId> {
         let tmpl_kind = self.template_decl_kind.take();
         let ds_depr_mark = self.s.delayed_deprecation_mark();
@@ -6626,6 +6629,9 @@ impl Parser<'_, '_> {
         // (spec/ast.md §18.3).
         let wmark = self.s.written_ref_mark();
         let mut ds = self.parse_decl_specifiers(ctx);
+        if !matches!(ds.storage, Some((StorageSpec::Typedef, _))) {
+            self.s.end_type_decl_reads(local_type_reads.take(), &[]);
+        }
         let file_scope = ctx == DeclaratorContext::File;
         if file_scope {
             // Every declarator reads the decl-specifiers (spec/ast.md

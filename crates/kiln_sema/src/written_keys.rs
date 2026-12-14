@@ -7081,7 +7081,9 @@ impl Sema<'_, '_> {
         {
             return None;
         }
-        self.begin_var_init_reads(false, true)
+        // Preserve the declaration holder through its initializer, so
+        // its lambda and per-declarator accounting still see it.
+        self.begin_var_init_reads(false, self.ns_decl_innermost().is_none())
     }
 
     /// Closes a variable initialization read scope (WP-5058): when the
@@ -9080,13 +9082,18 @@ impl Sema<'_, '_> {
     /// (none for a body parsed outside every extent, so no callee closure
     /// is walked while such a body is parsed).
     pub(crate) fn with_body_extents_hidden(&mut self, walk: impl FnOnce(&mut Self)) {
+        self.with_eval_extents_hidden(false, walk);
+    }
+
+    fn with_eval_extents_hidden(&mut self, hide_read_only: bool, walk: impl FnOnce(&mut Self)) {
+        let hides = |e: &Extent| e.body || (hide_read_only && !e.walk);
         let exts = &self.key_scopes.extents;
-        if !exts.last().is_some_and(|e| e.body) || self.extent_holder() != ExtentHolder::Extent {
+        if !exts.last().is_some_and(hides) || self.extent_holder() != ExtentHolder::Extent {
             walk(self);
             return;
         }
-        let keep = exts.iter().rposition(|e| !e.body).map_or(0, |i| i + 1);
-        // A read queued on a hidden body extent is applied while that
+        let keep = exts.iter().rposition(|e| !hides(e)).map_or(0, |i| i + 1);
+        // A read queued on a hidden extent is applied while that
         // extent is still in place: a holder that closes during the walk
         // drains the queue, and would otherwise find the target gone.
         self.drain_base_choice_reads();
@@ -10729,10 +10736,12 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// [`Self::note_key_constexpr_eval_walk`] with the body extents of
-    /// `constexpr` functions out of the way ([`Self::with_body_extents_hidden`]).
+    /// Runs the closed root walk in the enclosing holder. Body extents and
+    /// read-only declaration extents record individual reads. An evaluation
+    /// within them still has to be proved by an enclosing key or extent that
+    /// uses its result, including a deduction in progress.
     pub(crate) fn note_key_constexpr_eval(&mut self, root: ExprId) {
-        self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
+        self.with_eval_extents_hidden(true, |this| this.note_key_constexpr_eval_walk(root));
     }
 
     /// Closed root walk for constant evaluations (H5, spec/ast.md §18.14.11,
@@ -10760,7 +10769,6 @@ impl Sema<'_, '_> {
         let holder = self.extent_holder();
         if matches!(holder, ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None)
             || self.is_no_value_suppressed(holder)
-            || (holder == ExtentHolder::Extent && !self.holder_walks())
         {
             return;
         }
