@@ -16765,8 +16765,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   the call names it (an overloaded `operator()` on a closure object whose type came from a default
   template argument names nothing a naming probe sees). During a constant evaluation, an executed
   indirect call to the closure's invoker or static call operator reads the call operator's body
-  bit after the callee is prepared. An evaluator watching indirect calls evaluates the call path
-  in full, since a cached value carries no record of that path. PCH snapshots and module images
+  bit after the callee is prepared. During indirect-call observation a value-only cache can
+  supply the result of a call only when a previous observed evaluation executed no indirect
+  call on the path. PCH snapshots and module images
   carry `body_miss`. Not covered:
   a body read that raises no charge where it is written (an unproved form over a part an earlier read
   already formed, such as `noexcept` over an exception specification already instantiated) sets no

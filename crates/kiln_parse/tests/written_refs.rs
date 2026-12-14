@@ -40974,12 +40974,15 @@ constexpr Pointer ptr = +decltype(ns){};
 constexpr bool (*generic_ptr)(long) = decltype(generic){};
 constexpr bool call(Pointer p) { return p(); }
 struct Ctor { bool value; constexpr Ctor(Pointer p) : value(p()) {} };
+constexpr bool relay(int n) { return ptr() && n; }
+void warm_without_a_key() { static_assert(relay(1) == noexcept(Test<long>())); }
 
 template<class T> using Immediate = Bit<(+decltype(ns){})() && sizeof(T)>;
 template<class T> using Stored = Bit<ptr() && sizeof(T)>;
 template<class T> using Generic = Bit<generic_ptr(static_cast<long>(sizeof(T)))>;
 template<class T> using Passed = Bit<call(ptr) && sizeof(T)>;
 template<class T> using Constructed = Bit<Ctor(ptr).value && sizeof(T)>;
+template<class T> using MemoPath = Bit<relay(sizeof(T) > 0)>;
 template<class T> using Address = Bit<((+decltype(ns){}) != nullptr) && sizeof(T)>;
 template<class T> using Skipped = Bit<(sizeof(T) == 0) && ptr()>;
 using A = Immediate<int>;
@@ -40987,10 +40990,12 @@ using B = Stored<int>;
 using G = Generic<int>;
 using C = Passed<int>;
 using E = Constructed<int>;
+using M = MemoPath<int>;
 using N = Address<int>;
 using S = Skipped<int>;
 static_assert(A::value == noexcept(Test<long>()) && B::value == A::value && G::value == A::value);
-static_assert(C::value == A::value && E::value == A::value && N::value && !S::value);
+static_assert(C::value == A::value && E::value == A::value && M::value == A::value);
+static_assert(N::value && !S::value);
 
 template<class F> using LocalType = decltype(F{}());
 template<class F> using LocalValue = Bit<F{}()>;
@@ -41018,6 +41023,7 @@ void ordinary_block() {
                 "Generic<int>",
                 "Passed<int>",
                 "Constructed<int>",
+                "MemoPath<int>",
                 "LocalValue<(lambda)>",
                 "LocalGenericValue<(lambda)>",
             ] {

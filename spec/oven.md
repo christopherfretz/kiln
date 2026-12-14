@@ -2727,6 +2727,10 @@ take `_Float32x`/`_Float64x` operands directly. Test:
   recur on every evaluation that checks it), that started a nested
   evaluation (its side effects on sema and its separate report line must
   recur), or that allocated or freed heap memory.
+- A written-reference evaluation that observes indirect calls accepts
+  a memo entry only if a prior observation found no indirect call in
+  its execution. An executed indirect call suppresses memoization of
+  the calls that reached it (`run.no_memo`, WP-5084).
 - A hit charges everything the call cost when it ran: steps, calls,
   cumulative bytes, peak bytes above the live bytes at the call, arena
   above the arena at the call (checked against the memory limit), and

@@ -121,9 +121,11 @@ pub(crate) struct RunState {
     /// trial (`__builtin_constant_p`, `__builtin_object_size`, or contract
     /// trials) catches a `NotConstant` fault that depends on a provisional
     /// potentially-constant global, a `flags::RESOLVING` placeholder, a
-    /// mid-initialization union, or an undefined `constexpr` callee. Kept
-    /// separate from `impure` so `Oven::impure_count` (read by sema for
-    /// immediate-invocation escalation) is unaffected.
+    /// mid-initialization union, or an undefined `constexpr` callee. It is
+    /// also bumped for an observed indirect call (WP-5084), so the calls
+    /// that executed it are not memoized. Kept separate from `impure` so
+    /// `Oven::impure_count` (read by sema for immediate-invocation
+    /// escalation) is unaffected.
     pub no_memo: u64,
     /// True when at least one global marked provisional in this evaluation
     /// could later become usable in a constant expression (`const` object,
@@ -1814,14 +1816,17 @@ impl Oven {
                         p.off
                     };
                     let base = arg!(1);
-                    match self.enter(b, callee, pc, pc + 3, fb, base, spl) {
+                    let entered = self.enter(b, callee, pc, pc + 3, fb, base, spl);
+                    // Even a memo hit enters a resolved indirect call. A
+                    // future memo hit for its caller would hide that call.
+                    if entered.is_ok() && op == Op::CallInd && self.observe_indirect_calls {
+                        self.run.no_memo += 1;
+                        if let Some(f) = self.funcs[callee as usize].decl {
+                            b.observe_indirect_call(f);
+                        }
+                    }
+                    match entered {
                         Ok(Some((npc, nfb))) => {
-                            if op == Op::CallInd
-                                && self.observe_indirect_calls
-                                && let Some(f) = self.funcs[callee as usize].decl
-                            {
-                                b.observe_indirect_call(f);
-                            }
                             if op == Op::Call && self.funcs[callee as usize].inline {
                                 self.inline_call(pc, callee, base);
                             }
@@ -3101,8 +3106,7 @@ impl Oven {
             return Err(Fault::Depth);
         }
         let nb = fb + base;
-        // A memoized result can hide indirect calls made by this frame.
-        let memo = f.memo && !self.observe_indirect_calls && self.memo.enabled();
+        let memo = f.memo && self.memo.enabled();
         let (entry, nregs, light, structor) =
             (f.entry as usize, f.nregs as usize, f.light, f.structor);
         if memo {
@@ -3119,7 +3123,10 @@ impl Oven {
                 key.args[i] = self.regs[nb + p.reg as usize];
             }
             let c = self.run.counters;
-            if let Some(v) = self.memo.get_checked(&key, self.run.checking) {
+            let verified = if self.run.checking { crate::memo::MEMO_VERIFIED } else { 0 };
+            let indirect =
+                if self.observe_indirect_calls { crate::memo::MEMO_NO_INDIRECT } else { 0 };
+            if let Some(v) = self.memo.get_checked(&key, verified | indirect) {
                 let (live, arena) = (self.mem.live_bytes(), self.mem.arena());
                 if c.steps + v.steps <= self.budget.steps
                     && (self.sess.is_none() || c.steps + v.steps <= self.step_stop)
@@ -3231,7 +3238,7 @@ impl Oven {
 
     fn finish_memo(&mut self, result: u128) {
         let Some(p) = self.run.pending.pop() else { return };
-        let fold_flags = if self.run.checking {
+        let mut fold_flags = if self.run.checking {
             let own = self.current_rejected();
             let outer = crate::FoldFlags::from_bits(self.run.pending_rej.pop().unwrap_or(0));
             self.run.rejected = outer | own;
@@ -3240,6 +3247,9 @@ impl Oven {
         } else {
             0
         };
+        if self.observe_indirect_calls {
+            fold_flags |= crate::memo::MEMO_NO_INDIRECT;
+        }
         let c = self.run.counters;
         let val = MemoVal {
             result,
