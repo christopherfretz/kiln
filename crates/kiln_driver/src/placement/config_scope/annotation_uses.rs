@@ -197,7 +197,7 @@ pub(super) fn closes_declaration(index: &NeutralityIndex<'_>, def: &kiln_pp::Def
     if def.source != DefSource::File
         || !def.def.is_function_like()
         || !matches!(def.def.body().last().map(|t| t.kind), Some(P(RBrace)))
-        || index.skipped_define_names.contains(name)
+        || index.skipped_defines.contains_key(name)
         || index.push_pop_names.contains(name)
         || index.defs_by_name.get(name).is_none_or(|defs| defs.len() != 1)
     {
