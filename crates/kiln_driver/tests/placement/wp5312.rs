@@ -531,7 +531,7 @@ fn wp5312_skipped_replacement_paste() {
     let dir = scratch::scratch("wp5312-val");
     for (piece, neutral) in [("D", false), ("X", true)] {
         let body = format!(
-            "{PASTE}#if 0\n#define VAL CAT(OL,{piece})(\"m\") 1\n#else\n#define VAL 1\n#endif\nint n = VAL;"
+            "{PASTE}#if 0\n#define VAL CAT(OL,{piece})(\"m\") 1\n#else\n#define VAL 1\n#endif\nint value = VAL;"
         );
         check_extra(&dir, &body, neutral);
     }
@@ -551,7 +551,7 @@ fn wp5312_skipped_graph_precedes_site_checks() {
     for (piece, neutral) in [("D", false), ("X", true)] {
         std::fs::write(
             dir.join("use.h"),
-            format!("#define VAL CAT(OL,{piece})(\"m\") 1\nint n = VAL;\n"),
+            format!("#define VAL CAT(OL,{piece})(\"m\") 1\nint value = VAL;\n"),
         )
         .unwrap();
         for (first, second) in [("join", "use"), ("use", "join")] {
