@@ -481,6 +481,10 @@ pub enum UnknownNeutralityReason {
     NeverEnteredHeader,
     /// A builtin or opaque definition lacked a readable replacement list.
     OpaqueDefinition,
+    /// Preprocessing emitted an error diagnostic or left a conditional
+    /// (`#if`/`#ifdef`/`#ifndef`/`#elif*`/`#else`) unterminated in the main
+    /// file or an entered header (WP-5344).
+    PreprocessingError,
 }
 
 /// Per-command head-neutrality verdict for one queried external macro name
@@ -570,6 +574,10 @@ pub enum PlacementReason {
     SystemIncludesUserText,
     /// The run has no usable preprocessing record.
     NoRecord,
+    /// Preprocessing emitted an error diagnostic or left a conditional
+    /// (`#if`/`#ifdef`/`#ifndef`/`#elif*`/`#else`) unterminated in the main
+    /// file or an entered header (WP-5344).
+    PreprocessingError,
 }
 
 /// Checks a decoded byte offset in the file belonging to this finished
@@ -825,9 +833,15 @@ pub(crate) fn placement_admissible_lexical(
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
     check_record_flags(pp.gaps())?;
+    if pp.has_preprocessing_error() || pp.has_unterminated_conditional_flag() {
+        return Err(R::PreprocessingError);
+    }
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(R::NoRecord)?;
+    if index.sources.has_unterminated_cond {
+        return Err(R::PreprocessingError);
+    }
     let source = index.sources.files.get(&file);
     let mut live = None;
     let mut saw_source = false;
@@ -908,9 +922,15 @@ pub(crate) fn check_placement_config_scope_exempt(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
 ) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms), PlacementReason> {
+    if pp.has_preprocessing_error() || pp.has_unterminated_conditional_flag() {
+        return Err(PlacementReason::PreprocessingError);
+    }
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
+    if index.sources.has_unterminated_cond {
+        return Err(PlacementReason::PreprocessingError);
+    }
     config_scope::check_config_scope_with_exemptions(
         ast,
         sm,
@@ -1164,7 +1184,10 @@ impl crate::front_end::FrontEnd<'_, '_> {
 }
 
 pub(crate) fn source_instances(sm: &SourceManager, pp: &PpRecord) -> PlacementSources {
-    let mut src = PlacementSources::default();
+    let mut src = PlacementSources {
+        has_unterminated_cond: pp.has_unterminated_conditional(),
+        ..PlacementSources::default()
+    };
     if let Some(file) = pp.main_file() {
         src.files.entry(file).or_default().instances.push(sm.loc(file, 0));
     }

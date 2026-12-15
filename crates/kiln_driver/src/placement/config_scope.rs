@@ -13988,6 +13988,11 @@ pub(crate) fn external_macro_neutrality_with_options(
     if pp.scope() != PpRecordScope::Full {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
+    if pp.has_preprocessing_error() || pp.has_unterminated_conditional() {
+        return plain(ExternalMacroNeutrality::Unknown(
+            UnknownNeutralityReason::PreprocessingError,
+        ));
+    }
     let mut index = NeutralityIndex::new(ast, sm, pp);
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
@@ -14037,7 +14042,10 @@ pub(crate) fn non_neutral_external_macros(
     pp: &PpRecord,
 ) -> BTreeMap<String, NonNeutralMacroProvenance> {
     let mut out = BTreeMap::new();
-    if pp.scope() != PpRecordScope::Full {
+    if pp.scope() != PpRecordScope::Full
+        || pp.has_preprocessing_error()
+        || pp.has_unterminated_conditional()
+    {
         return out;
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);
