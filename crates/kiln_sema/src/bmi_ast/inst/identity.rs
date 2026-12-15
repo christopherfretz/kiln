@@ -124,6 +124,13 @@ fn encode_overload_signature<'a>(
     Ok(cx.out.into_boxed_slice())
 }
 
+/// A block-scope function or extern variable targets the innermost
+/// namespace ([basic.link]/6, [dcl.meaning.general]). Keep lookup in its
+/// original block while giving the entity its ABI owner.
+fn identity_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    kiln_abi::mangle::local_extern_ns(ast, d).or_else(|| ast.semantic_parent(d))
+}
+
 impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     /// Keep inherited placement, or resolve a new entity's placement when
     /// encoding a selective move. An absent selective rule carries no flag.
@@ -169,7 +176,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         if ast.formal_linkage(pattern) == Linkage::Internal && linkage != LanguageLinkage::C {
             return None;
         }
-        let parent = ast.semantic_parent(d)?;
+        let parent = identity_parent(ast, d)?;
         let parent_kind = ast.decls.get(parent).kind();
         if !(matches!(
             parent_kind,
@@ -443,6 +450,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         moved: Option<bool>,
     ) -> Option<()> {
         let ast = self.ast;
+        // An instantiated block declaration names the namespace entity
+        // with this substituted signature, independently of its pattern.
+        if ast.is_block_scope_extern(d) {
+            return self.identity_decl(d, depth, moved);
+        }
         let semantic = ast.semantic_parent(d)?;
         let kind = ast.decls.get(d).kind();
         let owner = if matches!(

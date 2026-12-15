@@ -4,14 +4,19 @@ use std::fmt;
 
 use kiln_ast::decl::{DeclKind, PayloadClass};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
+use kiln_ast::names::DeclName;
 use kiln_ast::{Ast, DeclId};
 use kiln_source::SourceManager;
-use kiln_source::fx::FxHashSet;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 
 use super::{
-    IdentityMode, MAX_DEPTH, NamespaceRename, encode, encode_overload_signature, namespace_path,
-    valid_rename,
+    IdentityMode, MAX_DEPTH, NamespaceRename, encode, encode_overload_signature, identity_parent,
+    namespace_path, valid_rename,
 };
+
+/// A block declaration can occupy an identity without introducing a
+/// binding into its target namespace. Index those names for this check only.
+type BlockExterns = FxHashMap<(DeclId, DeclName), Vec<DeclId>>;
 
 /// Why an identity could not be matched under a selective namespace move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -194,7 +199,7 @@ impl<'a> DeclIdentityMove<'a> {
 
     fn namespace_level(&self, d: DeclId) -> bool {
         let ast = self.ast;
-        ast.semantic_parent(d).is_some_and(|parent| {
+        identity_parent(ast, d).is_some_and(|parent| {
             matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
         })
     }
@@ -220,7 +225,12 @@ impl<'a> DeclIdentityMove<'a> {
             return Ok(());
         }
         let ast = self.ast;
+        let mut incoming = Vec::new();
+        let mut blocks = BlockExterns::default();
         for d in ast.decls.ids() {
+            if let Some(ns) = kiln_abi::mangle::local_extern_ns(ast, d) {
+                blocks.entry((ast.first(ns), ast.decls.get(d).name())).or_default().push(d);
+            }
             // A selected namespace must land at an unoccupied path. Its
             // descendants then cannot compete with a pre-image name there.
             // A defined friend can instead land beside its selected class.
@@ -237,12 +247,19 @@ impl<'a> DeclIdentityMove<'a> {
                     continue;
                 }
             }
-            self.check_destination(d)?;
+            incoming.push(d);
+        }
+        for d in incoming {
+            self.check_destination(d, &blocks)?;
         }
         Ok(())
     }
 
-    fn check_destination(&self, d: DeclId) -> Result<(), DeclIdentityMoveError> {
+    fn check_destination(
+        &self,
+        d: DeclId,
+        blocks: &BlockExterns,
+    ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         let kind = ast.decls.get(d).kind();
         let ns = ast.enclosing_namespace_by_ctx(d);
@@ -255,7 +272,7 @@ impl<'a> DeclIdentityMove<'a> {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming: d, existing });
             }
         } else if let Some(scope) = self.existing_namespace(d, effective)? {
-            self.check_destination_name(d, scope)?;
+            self.check_destination_name(d, scope, blocks)?;
         }
         Ok(())
     }
@@ -298,6 +315,7 @@ impl<'a> DeclIdentityMove<'a> {
         &self,
         incoming: DeclId,
         scope: DeclId,
+        blocks: &BlockExterns,
     ) -> Result<(), DeclIdentityMoveError> {
         let ast = self.ast;
         let node = ast.decls.get(incoming);
@@ -311,7 +329,9 @@ impl<'a> DeclIdentityMove<'a> {
         // Hidden friends and module-invisible declarations in the direct
         // scope can occupy an identity even when qualified lookup omits them.
         let local = ast.lookup_local(scope, node.name());
-        let candidates = candidates.into_iter().map(|entry| entry.decl).chain(local.iter());
+        let hidden = blocks.get(&(scope, node.name())).into_iter().flatten().copied();
+        let candidates =
+            candidates.into_iter().map(|entry| entry.decl).chain(local.iter()).chain(hidden);
         let mut seen = FxHashSet::default();
         let mut incoming_shape = None;
         for candidate in candidates {
@@ -324,7 +344,7 @@ impl<'a> DeclIdentityMove<'a> {
             if !overloadable(node.kind()) || !overloadable(kind) {
                 return Err(DeclIdentityMoveError::DestinationCollision { incoming, existing });
             }
-            if ast.semantic_parent(existing).map(|parent| ast.first(parent)) != Some(scope) {
+            if identity_parent(ast, existing).map(|parent| ast.first(parent)) != Some(scope) {
                 return Err(DeclIdentityMoveError::DestinationAmbiguous { incoming, scope });
             }
             let ambiguity = DeclIdentityMoveError::DestinationAmbiguous { incoming, scope };
@@ -363,7 +383,7 @@ fn placement_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {
     if let Some((_, s)) = ast.spec_info(d) {
         return Some(if ast.partial_spec_info(s.from).is_some() { s.from } else { s.template });
     }
-    let parent = ast.semantic_parent(d)?;
+    let parent = identity_parent(ast, d)?;
     if matches!(ast.decls.get(parent).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
         && let Some(owner) = defined_friend_owner(ast, d)
     {
