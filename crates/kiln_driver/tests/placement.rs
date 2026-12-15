@@ -12929,24 +12929,24 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
                 verdict("NON_NEUTRAL"),
                 ExternalMacroNeutrality::NonNeutral(p) if p.reason == NonNeutralMacroReason::ScopeKeyword
             ));
-            for options in [
-                PlacementOptions::off(),
-                PlacementOptions::off().with_a6_observed_configurations(true),
-            ] {
-                let ev = external_macro_neutrality_with_options(
-                    u.ast,
-                    u.sm,
-                    u.pp,
-                    "SKIPPED_ROOT",
-                    &options,
-                );
-                assert_eq!(
-                    ev.verdict,
-                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                );
-                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
-            }
+            let file = u.sm.file_name(u.main);
+            // The live call closes on a literal suffix. Only the skipped
+            // alternative stands between this root and head neutrality.
+            assert_wp5319_query_credit(
+                &u,
+                "SKIPPED_ROOT",
+                [
+                    wp5296_fallback_arm(&u, src, 1, "#if 0"),
+                    wp5319_skipped_define(
+                        file,
+                        src,
+                        1,
+                        0,
+                        "SKIPPED_ROOT",
+                        "#define SKIPPED_ROOT namespace unseen {",
+                    ),
+                ],
+            );
         });
     }
 }
@@ -12987,6 +12987,42 @@ fn wp5296_system_fixture(dir: &std::path::Path) -> std::path::PathBuf {
     )
     .unwrap();
     system
+}
+
+fn assert_wp5319_query_credit(u: &Unit<'_>, name: &str, expected: [WaivedArmTarget; 2]) {
+    let query = |opts: &PlacementOptions| {
+        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, name, opts)
+    };
+    let off = query(&PlacementOptions::off());
+    assert_eq!(
+        off.verdict,
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+    );
+    assert_eq!(off.assumptions, PlacementAssumptions::NONE);
+    assert_eq!(off.assumed_observed_arms, AssumedObservedArms::None);
+    let on = query(&PlacementOptions::with_a6());
+    assert_eq!(on.verdict, ExternalMacroNeutrality::HeadNeutral);
+    assert_eq!(on.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    assert_eq!(on.assumed_observed_arms, AssumedObservedArms::Known(expected.into()));
+}
+
+fn wp5319_skipped_define(
+    file: &str,
+    source: &str,
+    chain_id: u32,
+    arm_index: u32,
+    name: &str,
+    line: &str,
+) -> WaivedArmTarget {
+    WaivedArmTarget::SkippedDefinition {
+        arm_file: file.to_owned(),
+        file: file.to_owned(),
+        chain_id,
+        arm_index,
+        byte_range: wp5296_directive_range(source, line),
+        macro_name: name.to_owned(),
+        kind: kiln_driver::SkippedDefinitionKind::Define,
+    }
 }
 
 fn wp5296_directive_range(source: &str, text: &str) -> (u32, u32) {
@@ -13364,19 +13400,41 @@ fn wp5301_entered_header_integer_fallback_receipts() {
         ] {
             std::fs::write(&header, &body).unwrap();
             with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
-                let ev = external_macro_neutrality_with_options(
-                    u.ast,
-                    u.sm,
-                    u.pp,
-                    "LIMIT",
-                    &PlacementOptions::with_a6(),
-                );
-                assert_eq!(
-                    ev.verdict,
-                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                    "{compat}\n{body}\n{source}",
-                );
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                if source == main {
+                    // Numeric equivalence could not prove the alternative,
+                    // but excluding the whole arm leaves the live suffix call.
+                    let file = u.sm.file_name(u.file("fallback.h"));
+                    let line = body.lines().nth(1).unwrap();
+                    assert_wp5319_query_credit(
+                        &u,
+                        "LIMIT",
+                        [
+                            WaivedArmTarget::ConditionalArm {
+                                file: file.to_owned(),
+                                chain_id: 0,
+                                arm_index: 0,
+                                byte_range: wp5296_directive_range(&body, arm),
+                                condition_text: arm.to_owned(),
+                            },
+                            wp5319_skipped_define(file, &body, 0, 0, "LIMIT", line),
+                        ],
+                    );
+                } else {
+                    // The same arm is live in the first inclusion.
+                    for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "LIMIT", &options,
+                        );
+                        assert_eq!(
+                            ev.verdict,
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::SkippedDefine
+                            ),
+                            "{compat}\n{body}\n{source}",
+                        );
+                        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                    }
+                }
             });
         }
     }
@@ -14298,6 +14356,30 @@ fn wp5297_other_arm(src: &str, body: &str) -> String {
     )
 }
 
+fn wp5319_call_arms(u: &Unit<'_>, src: &str) -> AssumedObservedArms {
+    let file = u.sm.file_name(u.main);
+    let forward = src.contains("#if defined(USE_MS2)");
+    let terminal = src.lines().find(|line| line.starts_with("#define TERMINAL ")).unwrap();
+    let mut arms = BTreeSet::from([
+        wp5296_fallback_arm(u, src, 0, "#if defined(TERMINAL)"),
+        WaivedArmTarget::ConditionalArm {
+            file: file.to_owned(),
+            chain_id: 0,
+            arm_index: 1,
+            byte_range: wp5296_directive_range(src, "#elif defined(USE_MS)"),
+            condition_text: "#elif defined(USE_MS)".to_owned(),
+        },
+        wp5319_skipped_define(file, src, 0, 1, "TERMINAL", terminal),
+        wp5296_fallback_arm(u, src, if forward { 3 } else { 2 }, "#if CHECKS"),
+    ]);
+    if forward {
+        let line = src.lines().find(|line| line.starts_with("#define RUN(msg) ")).unwrap();
+        arms.insert(wp5296_fallback_arm(u, src, 1, "#if defined(USE_MS2)"));
+        arms.insert(wp5319_skipped_define(file, src, 1, 0, "RUN", line));
+    }
+    AssumedObservedArms::Known(arms)
+}
+
 fn assert_wp5297_other_arms(dir: &std::path::Path, compat: &str, src: &str) {
     let discover = PlacementOptions::with_a5_discover_all();
     let combined = discover.clone().with_a6_observed_configurations(true);
@@ -14307,19 +14389,23 @@ fn assert_wp5297_other_arms(dir: &std::path::Path, compat: &str, src: &str) {
         for twin in [src.replace("__assume(false)", body), wp5297_other_arm(src, body)] {
             with_front_end(dir, compat, &[], &twin, PpRecordScope::Full, |u| {
                 let at = before(&twin, "int stay();");
-                for options in [
-                    &PlacementOptions::off(),
-                    &PlacementOptions::with_a6(),
-                    &discover,
-                    &combined,
-                    &allow,
-                    &replay,
-                ] {
+                for options in
+                    [&PlacementOptions::off(), &PlacementOptions::with_a6(), &discover, &allow]
+                {
                     assert!(
                         matches!(u.at_opts(at, options), Err(R::ConditionalArmChangesScope { .. })),
                         "{compat} {options:?} {twin}"
                     );
                 }
+                // The live forwarder ends in the recognized builtin. A6
+                // excludes the alternate body, and A5 still owes both names.
+                let ev = u.at_opts(at, &combined).unwrap();
+                assert_eq!(ev.assumed_observed_arms, wp5319_call_arms(&u, &twin));
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known(["TERMINAL".into(), "nodiscard".into()].into())
+                );
+                assert_eq!(u.at_opts(at, &replay), Ok(ev));
             });
         }
     }
@@ -15649,9 +15735,24 @@ int windows_file();
                     byte_range: range(start, text),
                     condition_text: text.to_owned(),
                 };
+            let alignment = |index, line| {
+                wp5319_skipped_define(
+                    u.sm.file_name(u.file("Compiler.h")),
+                    &compiler,
+                    4,
+                    index,
+                    "LLVM_ASSUME_ALIGNED",
+                    line,
+                )
+            };
             let expected = [
                 arm(u.file("Compiler.h"), 4, 1, before(&compiler, compiler_elif), compiler_elif),
                 arm(u.file("Compiler.h"), 4, 2, alignment_else, "#else"),
+                alignment(
+                    1,
+                    "# define LLVM_ASSUME_ALIGNED(p, a) (((uintptr_t(p) % (a)) == 0) ? (p) : (LLVM_BUILTIN_UNREACHABLE, (p)))",
+                ),
+                alignment(2, "# define LLVM_ASSUME_ALIGNED(p, a) (p)"),
                 arm(u.main, 2, 0, before(source, windows_guard), windows_guard),
                 WaivedArmTarget::SkippedInclude {
                     file: u.sm.file_name(u.main).to_owned(),

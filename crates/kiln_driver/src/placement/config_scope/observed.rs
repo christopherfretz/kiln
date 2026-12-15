@@ -40,6 +40,16 @@ impl NameTable {
 }
 
 impl NameEntry {
+    // The live annotation still needs the declaration-position and operand
+    // checks of WP-5309. Dropping alternate definitions cannot prove either.
+    fn needs_annotation_proof(&self, syms: &Interner) -> bool {
+        self.is_open()
+            && !self.reduced.is_empty()
+            && self.live_first_canon.as_ref().is_some_and(|def| {
+                !def.tokens.is_empty() && super::export_annotation::recognized(syms, def)
+            })
+    }
+
     pub(super) fn definition_credit(
         &self,
         sm: &SourceManager,
@@ -136,6 +146,8 @@ impl Use<'_> {
             let actual = live.entries.get(&sym)?;
             if self.table.pragma_pushed_or_popped.contains(&sym)
                 || e.live_unstable_evidence
+                || (e.needs_annotation_proof(self.syms)
+                    && !matches!(e.a5_deps, A5Deps::Known(_, Some(_))))
                 || (e.platform_def && (!e.reduced.is_empty() || e.live_user_def))
                 || !all_defs_precede_use(
                     self.sm,
@@ -265,6 +277,7 @@ impl NameTable {
         for (&sym, e) in &self.entries {
             if e.reduced.is_empty()
                 || !e.live_user_def
+                || e.needs_annotation_proof(syms)
                 || e.live_unstable_evidence
                 || e.platform_def
                 || e.cmdline

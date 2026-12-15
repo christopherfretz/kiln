@@ -3285,8 +3285,9 @@ The position must satisfy each step in order.
        rescan as a macro name ([cpp.rescan]).
        The helper itself and calls with other argument forms retain their
        paste obligation.
-       A skipped definition of the queried macro still causes a refusal
-       unless the following A6 integer fallback proof applies. The full
+       The call proof alone cannot waive a skipped definition of the queried
+       macro. A6 tries the following integer fallback proof before asking
+       for observed-table definition credit (WP-5319). The full
        record must show one file definition and no `#undef` or macro-stack
        change for the name. The definition must be outside conditional arms
        other than a confirmed include guard controlled by a different name.
@@ -3435,7 +3436,9 @@ The position must satisfy each step in order.
      execute and the required live alternatives remain selected
      (`[cpp.cond]`). A conflicting live arm in another instance therefore
      invalidates this proof. External neutrality likewise examines a name
-     before asking for definition credit.
+     before asking for definition credit. An open live export annotation
+     still requires the declaration position and operand proof of WP-5309.
+     Excluding another definition cannot establish either property.
 
      **Live-arm, move-invariance, and A5-composition invariants:**
      - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
