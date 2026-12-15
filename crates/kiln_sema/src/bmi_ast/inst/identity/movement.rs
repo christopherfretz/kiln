@@ -179,12 +179,7 @@ impl<'a> DeclIdentityMove<'a> {
     }
 
     fn mode(&self) -> IdentityMode<'_> {
-        IdentityMode {
-            rename: None,
-            movement: Some(self),
-            unknown_placement: None,
-            positional: false,
-        }
+        IdentityMode { rename: None, movement: Some(self), unknown_placement: None }
     }
 
     fn selection(&self, d: DeclId) -> Option<DeclId> {

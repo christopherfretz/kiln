@@ -51,10 +51,7 @@
 //! used (the evaluation runs). Nothing here panics on file contents.
 
 mod inst;
-pub use inst::{
-    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_is_positional,
-    decl_identity_key,
-};
+pub use inst::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 mod value;
 
 use kiln_ast::consts::{ByteImage, ByteRange, ConstStore, FloatKind, IntBits, NullKind, Scalar};

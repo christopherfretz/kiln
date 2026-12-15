@@ -29,10 +29,7 @@ pub use definition_candidates::{
     DefinitionCandidate, DefinitionCandidates, DefinitionCandidatesError, OpenDefinitionLookup,
     definition_candidate_row, definition_candidates, definition_candidates_after_move,
 };
-pub use kiln_sema::{
-    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_is_positional,
-    decl_identity_key,
-};
+pub use kiln_sema::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 pub mod entry;
 pub mod env;
 pub mod exact_path;

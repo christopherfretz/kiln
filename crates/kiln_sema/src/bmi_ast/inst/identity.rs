@@ -48,7 +48,6 @@ pub(super) struct IdentityMode<'a> {
     movement: Option<&'a DeclIdentityMove<'a>>,
     /// The entity whose placement prevents a signature comparison.
     unknown_placement: Option<DeclId>,
-    positional: bool,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -72,22 +71,7 @@ pub fn decl_identity_key(
     if rename.is_some_and(|r| !valid_rename(r)) {
         return None;
     }
-    encode(
-        ast,
-        sm,
-        d,
-        IdentityMode { rename, movement: None, unknown_placement: None, positional: false },
-    )
-}
-
-// Disjoint from every entity tag, including ENT_PATTERN.
-const POSITIONAL_KEY: u8 = 0xff;
-
-/// Whether this declaration key uses a file and declaration ordinal for
-/// an unnamed entity, either directly or in one of its dependencies.
-/// Compare such keys only when the edit preserves relative declaration order.
-pub fn decl_identity_is_positional(key: &[u8]) -> bool {
-    key.first() == Some(&POSITIONAL_KEY)
+    encode(ast, sm, d, IdentityMode { rename, movement: None, unknown_placement: None })
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -108,9 +92,6 @@ fn encode<'a>(
     let mut cx = KeyCx::key(ast, sm, |_| None, Vec::new());
     cx.identity = Some(mode);
     cx.ent(d, 0)?;
-    if cx.identity.as_ref()?.positional {
-        cx.out.insert(0, POSITIONAL_KEY);
-    }
     cx.room(0)?;
     Some(cx.out.into_boxed_slice())
 }
@@ -713,10 +694,6 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.out.push(1);
                     self.ent(decl, depth + 1)?;
                 }
-                self.written_template_arguments(
-                    exprs.decl_ref_extra(expr).and_then(|r| r.template_args),
-                    depth + 1,
-                )?;
             }
             ExprKind::DependentScopeDeclRefExpr => {
                 let nns = ast.types.canonical_nns(NnsId::from_raw(n.a())?);
