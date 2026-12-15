@@ -8,16 +8,16 @@ mod wp5277;
 mod wp5301_includes;
 #[path = "placement/wp5309_r4.rs"]
 mod wp5309_r4;
+#[path = "placement/wp5311.rs"]
+mod wp5311;
 #[path = "placement/wp5312.rs"]
 mod wp5312;
+#[path = "placement/wp5315.rs"]
+mod wp5315;
 #[path = "placement/wp5332.rs"]
 mod wp5332;
 #[path = "placement/wp5333.rs"]
 mod wp5333;
-#[path = "placement/wp5311.rs"]
-mod wp5311;
-#[path = "placement/wp5315.rs"]
-mod wp5315;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

@@ -6,18 +6,18 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
-mod annotation_uses;
 mod a7;
+mod annotation_uses;
 pub use a7::{macro_name_status, paste_closure};
 mod compiler_call;
-mod include_operand;
 mod deprecated_annotation;
-mod export_annotation;
 mod enum_alias;
+mod export_annotation;
+mod include_operand;
 mod numeric_fallback;
 mod pieces;
-mod text_shape;
 mod skipped_definition;
+mod text_shape;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,12 +38,12 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::{
-    A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros, AssumedPasteProducts,
-    AssumedObservedArms, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
-    ExternalMacroUnknown, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
-    PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
-    PlacementHazardReport, PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite,
-    UnknownNeutralityReason, WaivedArmTarget, condition_stack,
+    A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
+    AssumedObservedArms, AssumedPasteProducts, ExternalMacroNeutrality,
+    ExternalMacroNeutralityEvidence, ExternalMacroUnknown, NonNeutralMacroProvenance,
+    NonNeutralMacroReason, Placement, PlacementAssumptions, PlacementEvidence, PlacementHazard,
+    PlacementHazardArm, PlacementHazardReport, PlacementHazardRule, PlacementOptions,
+    PlacementReason, PlacementSite, UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
 /// Step-7 certification evidence: assumption bitset paired with the complete
@@ -704,7 +704,6 @@ fn a5_policy_admits(options: &PlacementOptions, deps: &A5Deps) -> bool {
 
 mod conditional_last_member;
 
-mod derived_numeric;
 mod derived_tests;
 
 /// A witnessing conditional `(chain_opener, offending_arm)`.
@@ -1432,7 +1431,6 @@ struct NameTable {
     /// Raw test and replacement tokens kept only up to the paste* fixpoint.
     derived_tests: derived_tests::Inputs,
     /// An unreplayable test may have opened any identifier paste (WP-5311).
-    derived_test_taint: bool,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
@@ -1469,7 +1467,6 @@ impl NameTable {
             paste_sites: Vec::new(),
             a7: None,
             derived_tests: derived_tests::Inputs::default(),
-            derived_test_taint: false,
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -1916,7 +1913,7 @@ impl NameTable {
         cond_arm_map: &CondArmMap,
         opts: LexOptions,
     ) {
-        let mut syms: Vec<Symbol> = self.entries.keys().copied().collect();
+        let syms: Vec<Symbol> = self.entries.keys().copied().collect();
 
         // 1. Seed `paste_star` from `has_paste`, then close `cc*` and `paste*`
         //    over `body_refs`.
@@ -1954,13 +1951,14 @@ impl NameTable {
         // A conditional expansion can test identifiers that are not spelled
         // in the directive. Resolve those before open names feed any other
         // closure. New names have no read definitions, so paste* is settled.
+        // -1816's Reach replaces -1794's unit-wide derived-test taint; the
+        // recorded definitions remain the A7 body inputs.
         let inputs = std::mem::take(&mut self.derived_tests);
-        inputs.resolve(self, &mut syms, interner, opts);
         if let Some(mut proofs) = self.a7.take() {
             proofs.close_bodies(self, &inputs, interner, opts, sm, pp);
             self.a7 = Some(proofs);
-            self.derived_tests = inputs;
         }
+        self.derived_tests = inputs;
         // A terminal call may name a product opened by a conditional test.
         self.close_a5_call_aliases();
 
@@ -3112,10 +3110,9 @@ impl InstanceScan {
                     h.at,
                     h.witness,
                     h.cause,
-                    a5_unknown_cause.take().unwrap_or(A5Deps::Unknown(
-                        ExternalMacroUnknown::MacroAlias,
-                        None,
-                    )),
+                    a5_unknown_cause
+                        .take()
+                        .unwrap_or(A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None)),
                 )
                 .with_a5_and_a6(Some((d5, d6))),
             ));
@@ -3685,7 +3682,6 @@ impl SkippedHeaderCache {
                                     if matches!(ck, CondKind::If | CondKind::Elif) {
                                         expressions.push(cond_scan.expression);
                                     }
-                                    table.derived_tests.test(cond_scan.derived_expression, witness);
                                     for sym in cond_scan.tested {
                                         table.mark_tested_opt(sym, witness);
                                     }
@@ -6894,7 +6890,16 @@ pub(crate) fn collect_config_scope_hazards(
         true,
         Some(&mut sink),
     )
-    .unwrap_or_default();
+    .unwrap_or_else(|(reason, _)| {
+        // A refusal that has no hazard row of its own (such as an A7 paste
+        // product that the policy does not admit) still decides the verdict.
+        sink.push_blocking(simple_hazard(
+            reason,
+            PlacementHazardRule::R3LiveDirectiveOrText,
+            site_of_loc(sm, at),
+        ));
+        Step7Evidence::default()
+    });
     dedup_hazards_in_place(&mut sink.hazards);
     let verdict = if let Some(reason) = sink.first_refusal {
         Err(reason)
@@ -7393,10 +7398,6 @@ fn expandable_child(cs: &ConfigScopeIndex, child_base: Loc) -> Option<&InstanceS
     (!child.row_mismatch).then_some(child)
 }
 
-/// Classifies a single `Hazard` from `InstanceScan` into a diagnostic
-/// [`PlacementHazard`] and updates `evidence` identically to
-/// `InstanceScan::try_waive_hazard` (WP-5294).
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 /// A discovery policy can admit an unknown A5 set, but an exact combined
 /// A5+A6 receipt for the same hazard is strictly more precise. With A6 on,
 /// an unknown standalone A5 waiver defers to that pair route.
@@ -7410,6 +7411,10 @@ fn defers_unknown_a5(h: &Hazard, options: &PlacementOptions, deps: &A5Deps) -> b
         })
 }
 
+/// Classifies a single `Hazard` from `InstanceScan` into a diagnostic
+/// [`PlacementHazard`] and updates `evidence` identically to
+/// `InstanceScan::try_waive_hazard` (WP-5294).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn evaluate_instance_hazard(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -8548,6 +8553,7 @@ fn check_instance_in_span_exempt(
             }
         };
         extra.insert_assumptions(inst.assumptions_in(lo, at));
+        cs.a7.record(base, lo, at, options, &mut extra)?;
         return Ok(extra);
     };
 
@@ -9945,7 +9951,6 @@ fn lex_user_instance(
                                     deferred.guard_if_idents.push((opener, sym, (opener, cix)));
                                 }
                             } else {
-                                table.derived_tests.test(cond_scan.derived_expression, Some((opener, cix)));
                                 for sym in cond_scan.tested {
                                     table.mark_tested(sym, (opener, cix));
                                 }
@@ -11108,7 +11113,6 @@ fn build_paired_macro_tables(
 /// Output of scanning one conditional directive's condition line.
 struct CondDirectiveScan {
     expression: Vec<cond_reach::Atom>,
-    derived_expression: Vec<derived_tests::Atom>,
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
     all_idents: Vec<Symbol>,
@@ -11145,7 +11149,6 @@ fn scan_cond_directive(
     let mut norm = None;
     let mut clean_endif = false;
     let mut expression = Vec::new();
-    let mut derived_expression = Vec::new();
 
     match ck {
         CondKind::Ifdef | CondKind::Ifndef | CondKind::Elifdef | CondKind::Elifndef => {
@@ -11200,8 +11203,6 @@ fn scan_cond_directive(
 
             expression =
                 raw_toks.iter().map(|&t| cond_reach::Atom::read(sm, interner, t)).collect();
-            derived_expression =
-                raw_toks.iter().map(|&t| derived_tests::Atom::read(sm, interner, t)).collect();
 
             // Build canonical normalized condition (normalizing `defined X` ->
             // `defined ( X )` so `#ifdef X`, `#if defined(X)`, and `#if defined X`
@@ -11428,7 +11429,6 @@ fn scan_cond_directive(
     let clean = clean_endif || norm.is_some();
     CondDirectiveScan {
         expression,
-        derived_expression,
         tested,
         bare_if,
         all_idents,
@@ -11935,7 +11935,7 @@ fn tok_to_body_tok(kind: TokKind) -> BodyTok {
 
 /// Parses a `#define` line in user text (or `<command line>`) into `NameTable`.
 /// Returns `Some(name)` on a well-formed directive, `None` otherwise.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn parse_user_define_into_table(
     sm: &SourceManager,
     interner: &Interner,
@@ -15204,10 +15204,7 @@ fn pasted_result_is_closed(
             // Reject ANY identifier known to the unit's macro table (live or
             // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
             // or targeted by `push_macro`/`pop_macro`).
-            !table.derived_test_taint
-                && !table.a7.as_ref().is_some_and(|p| p.numeric_test)
-                && !table.entries.contains_key(&psym)
-                && !table.possibly_derived(p_str)
+            !table.entries.contains_key(&psym) && !table.possibly_derived(p_str)
         }
         _ => false,
     }
@@ -15425,7 +15422,7 @@ struct GroupScanResult {
 /// argument scanning), while Rule B's single bracket stack checks B1–B3 and
 /// Rule P checks `paste*` references throughout the entire group (including
 /// inside shielded groups). Never consumes a directive or conditional event.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn scan_macro_group(
     events: &[ScanEvent],
     lparen_i: usize,
@@ -16983,7 +16980,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
 
     let cond_arm_map = *map;
     for sinc in unentered {
-        deps.insert_lookup(skipped_inclusion_lookup(sm, pp, &cond_arm_map, sinc.hash));
+        deps.insert_lookup(skipped_inclusion_lookup(sm, pp, cond_arm_map, sinc.hash));
     }
 
     if deps.is_live_conflict() {
@@ -17048,6 +17045,7 @@ pub(crate) fn external_macro_neutrality(
 /// Per-command external-macro head-neutrality query accepting caller opt-in
 /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
 /// (spec/ast.md §4.3.1, WP-5282).
+#[allow(clippy::too_many_lines)]
 pub(crate) fn external_macro_neutrality_with_options(
     ast: &Ast,
     sm: &SourceManager,
@@ -17290,9 +17288,13 @@ mod tests {
         // allowlist replay select a complete combined A5+A6 route under A6 ON,
         // while A6 OFF and A5 OFF still refuse allowlist replay.
         let guarded_name = A5Deps::single("PATH_MAX");
-        let guarded_hazard =
-            Hazard::a5_waivable(Loc::from_raw(36), None, HazardCause::OpenByTest, A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None))
-                .with_a5_and_a6(Some((guarded_name.clone(), needed_arms.clone())));
+        let guarded_hazard = Hazard::a5_waivable(
+            Loc::from_raw(36),
+            None,
+            HazardCause::OpenByTest,
+            A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None),
+        )
+        .with_a5_and_a6(Some((guarded_name.clone(), needed_arms.clone())));
         let guarded_replay =
             PlacementOptions::with_a5_allowlist(["PATH_MAX"]).with_a6_observed_configurations(true);
         for policy in [&options, &guarded_replay] {
@@ -17700,8 +17702,21 @@ mod tests {
         // Mention supplying the previous sibling's final token (`m.lo < g_lo && m.hi == g_lo`)
         // must be refused even when proved.
         assert!(
-            check_gap_r4(&ast, &sm, &rec, index, &cs_ok, base, m_hi, m_hi, &[], &discover_a6, None, None)
-                .is_err(),
+            check_gap_r4(
+                &ast,
+                &sm,
+                &rec,
+                index,
+                &cs_ok,
+                base,
+                m_hi,
+                m_hi,
+                &[],
+                &discover_a6,
+                None,
+                None
+            )
+            .is_err(),
             "previous-sibling boundary mention (`m.lo < g_lo`) must refuse"
         );
 

@@ -501,9 +501,7 @@ pub(super) fn positions(
         if pp.skipped_inclusions().is_empty() {
             return None;
         }
-        super::a7::scope(ast, sm, pp, placement, false)
-            .skipped_sources
-            .as_deref()
+        super::a7::scope(ast, sm, pp, placement, false).skipped_sources.as_deref()
     });
     let closure = super::macro_record::get(placement, ast, sm, pp, scratch);
     let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps, closure) else { return false };
