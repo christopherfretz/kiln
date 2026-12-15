@@ -269,6 +269,14 @@ fn wp5334_braced_init_and_type_def_macros_refuse() {
         ("array braced init", "#define BI(n) int n[1] { 0 }\nBI(va)\n"),
         ("struct def without semi", "#define BI(n) struct n { int x; }\nBI(va)\n"),
         ("enum def without semi", "#define BI(n) enum n { a }\nBI(va)\n"),
+        ("alignas(8) braced init", "#define BI(n) int n alignas(8) {}\nBI(va)\n"),
+        ("alignas(int) braced init", "#define BI(n) int n alignas(int) {1}\nBI(va)\n"),
+        ("asm label braced init", "#define BI(n) int n asm(\"n_sym\") {}\nBI(va)\n"),
+        ("__asm__ label braced init", "#define BI(n) int n __asm__(\"n_sym2\") {}\nBI(va)\n"),
+        (
+            "__VA_OPT__ lambda init",
+            "#define BI(n, ...) auto n __VA_OPT__(= []) { return 0; }\nBI(va, x)\n",
+        ),
     ];
 
     for &(label, body) in cases {
@@ -488,6 +496,72 @@ int tail();
             assert_refuses_cond_scope_all_modes(dir.as_ref(), &flags, &src, cut, "num", &tag);
         }
     }
+
+    // Isolated `=` and `;` argument hazards (zero brackets `()[]{}`, zero
+    // macros, zero hazard keywords) on both closed-bracket (`#undef` before
+    // conditional) and Fixed (no `#undef`) paths, for both outer call arguments
+    // and nested helper call arguments.
+    let punct_only_cases: &[(&str, &str, &str)] = &[
+        (
+            "equal-only in outer arg FN(fn_eq, x = 1)",
+            "\
+#define FN(a, b) inline int a(int b) { return 0; }
+FN(fn_eq, x = 1)
+",
+            "#undef FN\n",
+        ),
+        (
+            "semi-only in outer arg FN(fn_semi, ;)",
+            "\
+#define FN(a, s) inline int a() { s return 0; }
+FN(fn_semi, ;)
+",
+            "#undef FN\n",
+        ),
+        (
+            "equal-only in nested helper arg OUTER() -> INNER(fn_eq, x = 1)",
+            "\
+#define INNER(a, b) inline int a(int b) { return 0; }
+#define OUTER() INNER(fn_eq, x = 1)
+OUTER()
+",
+            "#undef OUTER\n#undef INNER\n",
+        ),
+        (
+            "semi-only in nested helper arg OUTER() -> INNER(fn_semi, ;)",
+            "\
+#define INNER(a, s) inline int a() { s return 0; }
+#define OUTER() INNER(fn_semi, ;)
+OUTER()
+",
+            "#undef OUTER\n#undef INNER\n",
+        ),
+    ];
+    for &(label, body, undef_block) in punct_only_cases {
+        for (mode, u_before) in [("closed_bracket", undef_block), ("fixed", "")] {
+            let src = format!(
+                "\
+namespace num {{
+{body}{u_before}#ifndef ALT
+;
+#endif
+;
+int tail();
+}}
+"
+            );
+            let cut = before(&src, ";\nint tail();");
+            let tag = format!("{label} ({mode})");
+            assert_refuses_cond_scope_all_modes(
+                dir.as_ref(),
+                &["-std=c++20"],
+                &src,
+                cut,
+                "num",
+                &tag,
+            );
+        }
+    }
 }
 
 /// WP-5334: every guard on strictly nested closed-bracket helpers MUST fail
@@ -647,5 +721,162 @@ int tail();
                 );
             });
         }
+    }
+}
+
+/// WP-5334: unmatched-`}` Fixed macros (`#define CLOSE_INIT 3 }`,
+/// `#define CLOSE_BRACE }`, `#define SEMI_END ; }`), un-invoked function-like
+/// boundary macros (`num_groups == 0`, both live and inside a skipped header),
+/// and nested `EndsAtBoundary` helper calls after a non-empty head prefix
+/// (`auto n = [] INNER(,)`) MUST refuse with `ConditionalArmChangesScope` at
+/// compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5334_unmatched_rbrace_uninvoked_and_dirty_head_nested_refuse() {
+    let dir = scratch::scratch("wp5334-rbrace-uninvoked-dirty-head");
+
+    // 1. Unmatched closing `}` Fixed macros closing an aggregate initializer or
+    //    struct definition without a terminating `;`.
+    let rbrace_cases: &[(&str, &str)] = &[
+        (
+            "Fixed CLOSE_INIT 3 }",
+            "\
+namespace num {
+#define CLOSE_INIT 3 }
+int arr[] = { 1, 2,
+CLOSE_INIT
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+        (
+            "Fixed pure CLOSE_BRACE }",
+            "\
+namespace num {
+#define CLOSE_BRACE }
+int arr[] = { 1, 2,
+CLOSE_BRACE
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+        (
+            "Fixed SEMI_END ; }",
+            "\
+namespace num {
+#define SEMI_END ; }
+struct S { int x
+SEMI_END
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+    ];
+    for &(label, src) in rbrace_cases {
+        let cut = before(src, ";\nint tail();");
+        assert_refuses_cond_scope_all_modes(dir.as_ref(), &["-std=c++20"], src, cut, "num", label);
+    }
+
+    // 2. Un-invoked function-like boundary macro (`num_groups == 0`) in live
+    //    text, both closed-bracket (`#undef`) and Fixed (no `#undef`).
+    for (mode, undef_line) in [("closed_bracket", "#undef BI\n"), ("fixed", "")] {
+        let src = format!(
+            "\
+namespace num {{
+#define BI(n) inline int n() {{ return 0; }}
+int BI
+{undef_line}#ifndef ALT
+;
+#endif
+;
+int tail();
+}}
+"
+        );
+        let cut = before(&src, ";\nint tail();");
+        assert_refuses_cond_scope_all_modes(
+            dir.as_ref(),
+            &["-std=c++20"],
+            &src,
+            cut,
+            "num",
+            &format!("un-invoked function-like BI ({mode})"),
+        );
+    }
+
+    // 2b. Un-invoked Fixed function-like boundary macro inside a skipped header
+    //     (exercises `scan_skipped_file`'s `num_groups != 1` guard).
+    std::fs::write(dir.join("uninvoked_fn_macro.h"), "int BI\n").unwrap();
+    let skipped_uninvoked = "\
+namespace num {
+#define BI(n) inline int n() { return 0; }
+#ifdef SKIP_HDR
+#include \"uninvoked_fn_macro.h\"
+#endif
+int tail();
+}
+";
+    let cut_skipped = before(skipped_uninvoked, "int tail();");
+    for compat in COMPATS {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++20", "-USKIP_HDR"],
+            skipped_uninvoked,
+            PpRecordScope::Full,
+            |u| {
+                let ns = u.ns("num");
+                let res_tu = u.at(cut_skipped);
+                assert!(
+                    matches!(res_tu, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+                    "{compat} skipped-header un-invoked BI TU-wide must refuse with ConditionalArmChangesScope, got {res_tu:?}"
+                );
+                let res_sc = u.at_in(cut_skipped, ns);
+                assert!(
+                    matches!(res_sc, Err(PlacementReason::ConditionalArmChangesScope { .. })),
+                    "{compat} skipped-header un-invoked BI scoped must refuse with ConditionalArmChangesScope, got {res_sc:?}"
+                );
+            },
+        );
+    }
+
+    // 3. Nested `EndsAtBoundary` helper called after a non-empty head prefix
+    //    (`auto n = [] INNER(,)`), both closed-bracket (`#undef`) and Fixed.
+    for (mode, undef_lines) in [("closed_bracket", "#undef OUTER\n#undef INNER\n"), ("fixed", "")] {
+        let src = format!(
+            "\
+namespace num {{
+#define INNER(a, b) a b() {{ return 0; }}
+#define OUTER(n) auto n = [] INNER(,)
+OUTER(lam)
+{undef_lines}#ifndef ALT
+;
+#endif
+;
+int tail();
+}}
+"
+        );
+        let cut = before(&src, ";\nint tail();");
+        assert_refuses_cond_scope_all_modes(
+            dir.as_ref(),
+            &["-std=c++20"],
+            &src,
+            cut,
+            "num",
+            &format!("nested EndsAtBoundary after dirty head ({mode})"),
+        );
     }
 }

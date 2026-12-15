@@ -766,9 +766,15 @@ struct EnteredChild {
 /// Effect of a fixed user macro on the declaration-boundary state.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum BoundaryEffect {
-    /// Expands to nothing (preserves the preceding boundary state).
+    /// Expands to nothing (or only allowlisted diagnostic `_Pragma`s):
+    /// preserves the preceding boundary state and is transparent inside outer
+    /// macro heads.
     Transparent,
-    /// Ends in `;`, `{`, or `}` (establishes a declaration boundary).
+    /// Unmatched closing brace(s) only (e.g. Fixed object-like `#define END }`):
+    /// never creates a declaration boundary on its own, preserves caller
+    /// `at_boundary`, and taints any outer macro head.
+    PreservesBoundary,
+    /// Ends at a complete declaration boundary (`;` or complete block `}`).
     EndsAtBoundary,
     /// Any other expansion (clears the declaration-boundary state).
     #[default]
@@ -2375,6 +2381,7 @@ impl NameTable {
             prev_was_noexcept: bool,
             saw_type_spec: bool,
             after_coloncolon: bool,
+            after_paste: bool,
             fn_stage: FnHeadStage,
             is_ns_head: bool,
             ns_prefix_ok: bool,
@@ -2391,6 +2398,7 @@ impl NameTable {
                     prev_was_noexcept: false,
                     saw_type_spec: false,
                     after_coloncolon: false,
+                    after_paste: false,
                     fn_stage: FnHeadStage::Start,
                     is_ns_head: false,
                     ns_prefix_ok: true,
@@ -2413,10 +2421,12 @@ impl NameTable {
                 self.prev_was_operator = false;
                 self.prev_was_noexcept = false;
                 self.after_coloncolon = false;
+                self.after_paste = false;
             }
         }
 
         let mut saw_non_transparent = false;
+        let mut saw_unmatched_rbrace = false;
         let mut at_boundary = false;
         let mut brace_depth = 0u32;
         let mut paren_depth = 0u32;
@@ -2546,10 +2556,19 @@ impl NameTable {
                     k += 1;
                 }
                 CanonTok::Punct(Punct::RBrace) => {
-                    // Unmatched closing `}` at top level (e.g., Fixed `#define NS_CLOSE }`).
-                    saw_non_transparent = true;
-                    at_boundary = allow_unbalanced;
-                    st.reset();
+                    // An unmatched closing `}` at top level never creates a
+                    // declaration boundary on its own (for example `#define
+                    // CLOSE_INIT 3 }` closes an initializer list). Pure Fixed
+                    // object-like closing-brace macros (`#define END }`)
+                    // preserve the caller's boundary state without creating one.
+                    if allow_unbalanced && !def.func_like && !def.variadic && !saw_non_transparent {
+                        saw_unmatched_rbrace = true;
+                        st.reset();
+                    } else {
+                        saw_non_transparent = true;
+                        at_boundary = false;
+                        st.taint();
+                    }
                     k += 1;
                 }
                 CanonTok::Punct(Punct::LParen) => {
@@ -2562,16 +2581,23 @@ impl NameTable {
                         && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::RParen)))
                     {
                         st.prev_was_operator = false;
+                        st.after_paste = false;
                         k += 2;
-                    } else if st.fn_stage == FnHeadStage::SawDeclaratorName {
+                    } else if st.fn_stage == FnHeadStage::SawDeclaratorName
+                        && !st.after_coloncolon
+                        && !st.after_paste
+                        && !st.prev_was_operator
+                    {
                         st.fn_stage = FnHeadStage::InParams;
                         paren_depth = 1;
                         st.prev_was_operator = false;
                         st.prev_was_noexcept = false;
                         st.after_coloncolon = false;
+                        st.after_paste = false;
                         k += 1;
                     } else if st.fn_stage == FnHeadStage::AfterParams && st.prev_was_noexcept {
                         st.prev_was_noexcept = false;
+                        st.after_paste = false;
                         if let Some(end) = skip_balanced_canon_parens(toks, k) {
                             k = end;
                         } else {
@@ -2592,6 +2618,7 @@ impl NameTable {
                 CanonTok::Punct(Punct::LSquare) => {
                     saw_non_transparent = true;
                     at_boundary = false;
+                    st.after_paste = false;
                     if st.prev_was_operator
                         && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::RSquare)))
                     {
@@ -2609,6 +2636,7 @@ impl NameTable {
                 CanonTok::Punct(Punct::Equal) => {
                     saw_non_transparent = true;
                     at_boundary = false;
+                    st.after_paste = false;
                     if st.prev_was_operator {
                         st.prev_was_operator = false;
                         st.prev_was_noexcept = false;
@@ -2623,6 +2651,7 @@ impl NameTable {
                 CanonTok::Punct(Punct::Arrow) => {
                     saw_non_transparent = true;
                     at_boundary = false;
+                    st.after_paste = false;
                     if st.prev_was_operator {
                         st.prev_was_operator = false;
                         st.prev_was_noexcept = false;
@@ -2647,6 +2676,7 @@ impl NameTable {
                     st.extern_stage = 0;
                     st.prev_was_noexcept = false;
                     st.prev_was_operator = false;
+                    st.after_paste = false;
                     if st.is_ns_head
                         || matches!(
                             st.fn_stage,
@@ -2669,6 +2699,7 @@ impl NameTable {
                     st.is_ns_head = false;
                     st.extern_stage = 0;
                     st.prev_was_noexcept = false;
+                    st.after_paste = false;
                     if st.prev_was_operator {
                         st.prev_was_operator = false;
                     } else if st.expect_template_angles
@@ -2693,6 +2724,7 @@ impl NameTable {
                     st.extern_stage = 0;
                     st.prev_was_noexcept = false;
                     st.after_coloncolon = false;
+                    st.after_paste = false;
                     if st.prev_was_operator {
                         st.prev_was_operator = false;
                     } else if matches!(
@@ -2714,10 +2746,12 @@ impl NameTable {
                     st.is_ns_head = false;
                     st.extern_stage = 0;
                     st.prev_was_noexcept = false;
+                    st.after_paste = false;
                     if st.prev_was_operator {
                         st.prev_was_operator = false;
                     } else if st.after_coloncolon && st.fn_stage == FnHeadStage::SawDeclaratorName {
-                        st.after_coloncolon = false;
+                        // Keep `after_coloncolon = true` so the destructor name
+                        // immediately after `:: ~` remains in `SawDeclaratorName`.
                     } else {
                         st.taint();
                     }
@@ -2730,8 +2764,10 @@ impl NameTable {
                     st.is_ns_head = false;
                     st.extern_stage = 0;
                     st.prev_was_noexcept = false;
-                    if !matches!(st.fn_stage, FnHeadStage::SawSpec | FnHeadStage::SawDeclaratorName)
+                    if matches!(st.fn_stage, FnHeadStage::SawSpec | FnHeadStage::SawDeclaratorName)
                     {
+                        st.after_paste = true;
+                    } else {
                         st.taint();
                     }
                     k += 1;
@@ -2739,6 +2775,7 @@ impl NameTable {
                 CanonTok::Punct(_) => {
                     saw_non_transparent = true;
                     at_boundary = false;
+                    st.after_paste = false;
                     if st.prev_was_operator {
                         st.prev_was_operator = false;
                         st.prev_was_noexcept = false;
@@ -2798,7 +2835,8 @@ impl NameTable {
                                             st.taint();
                                         }
                                     }
-                                    BoundaryEffect::NonBoundary => {
+                                    BoundaryEffect::PreservesBoundary
+                                    | BoundaryEffect::NonBoundary => {
                                         saw_non_transparent = true;
                                         at_boundary = false;
                                         st.taint();
@@ -2827,6 +2865,7 @@ impl NameTable {
                         st.expect_template_angles = true;
                         st.ns_prefix_ok = false;
                         st.extern_stage = 0;
+                        st.after_paste = false;
                         k += 1;
                     } else if s == "namespace"
                         && st.fn_stage == FnHeadStage::Start
@@ -2837,6 +2876,7 @@ impl NameTable {
                         st.is_ns_head = true;
                         st.fn_stage = FnHeadStage::Invalid;
                         st.extern_stage = 0;
+                        st.after_paste = false;
                         k += 1;
                     } else if s == "extern"
                         && st.fn_stage == FnHeadStage::Start
@@ -2844,6 +2884,7 @@ impl NameTable {
                     {
                         st.extern_stage = 1;
                         st.ns_prefix_ok = false;
+                        st.after_paste = false;
                         k += 1;
                     } else if is_type_def_keyword(s) || is_decl_head_hazard_keyword(s) {
                         if is_paren_type_spec_keyword(s)
@@ -2864,6 +2905,7 @@ impl NameTable {
                                 st.fn_stage = FnHeadStage::SawSpec;
                             }
                             st.after_coloncolon = false;
+                            st.after_paste = false;
                             k = end;
                         } else {
                             st.taint();
@@ -2873,6 +2915,7 @@ impl NameTable {
                         st.ns_prefix_ok = false;
                         st.is_ns_head = false;
                         st.extern_stage = 0;
+                        st.after_paste = false;
                         if matches!(
                             st.fn_stage,
                             FnHeadStage::Start
@@ -2888,14 +2931,17 @@ impl NameTable {
                         k += 1;
                     } else if s == "noexcept" && st.fn_stage == FnHeadStage::AfterParams {
                         st.prev_was_noexcept = true;
+                        st.after_paste = false;
                         k += 1;
                     } else if st.fn_stage == FnHeadStage::AfterParams && is_fn_trailing_keyword(s) {
+                        st.after_paste = false;
                         k += 1;
                     } else if is_decl_spec_qualifier(s) {
                         if s != "inline" {
                             st.ns_prefix_ok = false;
                         }
                         st.extern_stage = 0;
+                        st.after_paste = false;
                         if st.is_ns_head && s == "inline" {
                             // `namespace a::inline b { ... }`
                         } else if matches!(
@@ -2914,6 +2960,7 @@ impl NameTable {
                         st.is_ns_head = false;
                         st.extern_stage = 0;
                         st.after_coloncolon = false;
+                        st.after_paste = false;
                         if st.prev_was_operator {
                             st.prev_was_operator = false;
                         } else if matches!(st.fn_stage, FnHeadStage::Start | FnHeadStage::SawSpec) {
@@ -2930,23 +2977,36 @@ impl NameTable {
                         st.extern_stage = 0;
                         if st.is_ns_head {
                             st.after_coloncolon = false;
+                            st.after_paste = false;
                         } else if st.prev_was_operator {
                             st.prev_was_operator = false;
+                            st.after_paste = false;
                         } else if st.fn_stage == FnHeadStage::Start {
                             st.saw_type_spec = true;
                             st.fn_stage = FnHeadStage::SawSpec;
                             st.after_coloncolon = false;
+                            st.after_paste = false;
                         } else if st.fn_stage == FnHeadStage::SawSpec {
-                            if st.after_coloncolon {
+                            if st.after_coloncolon || st.after_paste {
                                 st.after_coloncolon = false;
+                                st.after_paste = false;
                             } else {
                                 st.fn_stage = FnHeadStage::SawDeclaratorName;
                             }
-                        } else if matches!(
-                            st.fn_stage,
-                            FnHeadStage::SawDeclaratorName | FnHeadStage::AfterTrailingArrow
-                        ) {
+                        } else if st.fn_stage == FnHeadStage::SawDeclaratorName {
+                            if st.after_coloncolon || st.after_paste {
+                                st.after_coloncolon = false;
+                                st.after_paste = false;
+                            } else {
+                                // Only a parameter list `(` directly after the
+                                // declarator name (or `::`/`##` continuation)
+                                // may open `InParams`; trailing identifiers
+                                // (`alignas`, `asm`, `__VA_OPT__`, etc.) taint.
+                                st.taint();
+                            }
+                        } else if st.fn_stage == FnHeadStage::AfterTrailingArrow {
                             st.after_coloncolon = false;
+                            st.after_paste = false;
                         } else {
                             st.taint();
                         }
@@ -2962,23 +3022,32 @@ impl NameTable {
                     st.prev_was_noexcept = false;
                     if st.is_ns_head {
                         st.after_coloncolon = false;
+                        st.after_paste = false;
                     } else if st.prev_was_operator {
                         st.prev_was_operator = false;
+                        st.after_paste = false;
                     } else if st.fn_stage == FnHeadStage::Start {
                         st.saw_type_spec = true;
                         st.fn_stage = FnHeadStage::SawSpec;
                         st.after_coloncolon = false;
+                        st.after_paste = false;
                     } else if st.fn_stage == FnHeadStage::SawSpec {
-                        if st.after_coloncolon {
+                        if st.after_coloncolon || st.after_paste {
                             st.after_coloncolon = false;
+                            st.after_paste = false;
                         } else {
                             st.fn_stage = FnHeadStage::SawDeclaratorName;
                         }
-                    } else if matches!(
-                        st.fn_stage,
-                        FnHeadStage::SawDeclaratorName | FnHeadStage::AfterTrailingArrow
-                    ) {
+                    } else if st.fn_stage == FnHeadStage::SawDeclaratorName {
+                        if st.after_coloncolon || st.after_paste {
+                            st.after_coloncolon = false;
+                            st.after_paste = false;
+                        } else {
+                            st.taint();
+                        }
+                    } else if st.fn_stage == FnHeadStage::AfterTrailingArrow {
                         st.after_coloncolon = false;
+                        st.after_paste = false;
                     } else {
                         st.taint();
                     }
@@ -2987,6 +3056,7 @@ impl NameTable {
                 CanonTok::Other(lit) => {
                     saw_non_transparent = true;
                     at_boundary = false;
+                    st.after_paste = false;
                     if st.extern_stage == 1 && lit.starts_with('"') {
                         st.extern_stage = 2;
                         st.ns_prefix_ok = false;
@@ -3008,7 +3078,11 @@ impl NameTable {
         }
 
         if !saw_non_transparent {
-            BoundaryEffect::Transparent
+            if saw_unmatched_rbrace {
+                BoundaryEffect::PreservesBoundary
+            } else {
+                BoundaryEffect::Transparent
+            }
         } else if at_boundary
             && (allow_unbalanced || brace_depth == 0)
             && paren_depth == 0
@@ -4465,14 +4539,14 @@ impl SkippedHeaderCache {
 fn boundary_rank(b: BoundaryEffect) -> u8 {
     match b {
         BoundaryEffect::NonBoundary => 0,
-        BoundaryEffect::Transparent => 1,
+        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => 1,
         BoundaryEffect::EndsAtBoundary => 2,
     }
 }
 
 fn seq_boundary(a: BoundaryEffect, b: BoundaryEffect) -> BoundaryEffect {
     match b {
-        BoundaryEffect::Transparent => a,
+        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => a,
         BoundaryEffect::EndsAtBoundary => BoundaryEffect::EndsAtBoundary,
         BoundaryEffect::NonBoundary => BoundaryEffect::NonBoundary,
     }
@@ -5743,7 +5817,10 @@ fn eval_skipped_file_local(
                 let beff = if !is_unstable && !entry.paste_star {
                     if entry.any_func_like
                         && (!arg_boundary_clean || num_groups != 1)
-                        && entry.boundary_effect == BoundaryEffect::EndsAtBoundary
+                        && matches!(
+                            entry.boundary_effect,
+                            BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
+                        )
                     {
                         BoundaryEffect::NonBoundary
                     } else {
@@ -5771,12 +5848,13 @@ fn eval_skipped_file_local(
                 };
                 if let Some(frame) = stack.last_mut() {
                     match beff {
-                        BoundaryEffect::Transparent => {}
+                        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {}
                         BoundaryEffect::EndsAtBoundary => frame.arm_ends_boundary = true,
                         BoundaryEffect::NonBoundary => frame.arm_ends_boundary = false,
                     }
                 }
-                if beff != BoundaryEffect::Transparent {
+                if !matches!(beff, BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary)
+                {
                     boundary_ops.push(BoundaryOp::Set(beff));
                 }
 
@@ -11745,7 +11823,8 @@ fn analyze_instance(
                                 frame.arm_impossible_unresolvable = true;
                             }
                             match boundary {
-                                BoundaryEffect::Transparent => {}
+                                BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {
+                                }
                                 BoundaryEffect::EndsAtBoundary => at_boundary = true,
                                 BoundaryEffect::NonBoundary => at_boundary = false,
                             }
@@ -11797,7 +11876,8 @@ fn analyze_instance(
                                 frame.arm_a6_deps.merge(&inc_a6);
                             }
                             match boundary {
-                                BoundaryEffect::Transparent => {}
+                                BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {
+                                }
                                 BoundaryEffect::EndsAtBoundary => at_boundary = true,
                                 BoundaryEffect::NonBoundary => at_boundary = false,
                             }
@@ -12991,14 +13071,16 @@ fn analyze_instance(
                 if !is_unstable && !entry.paste_star {
                     let eff = if entry.any_func_like
                         && (!arg_boundary_clean || num_groups != 1)
-                        && entry.boundary_effect == BoundaryEffect::EndsAtBoundary
-                    {
+                        && matches!(
+                            entry.boundary_effect,
+                            BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
+                        ) {
                         BoundaryEffect::NonBoundary
                     } else {
                         entry.boundary_effect
                     };
                     match eff {
-                        BoundaryEffect::Transparent => {}
+                        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {}
                         BoundaryEffect::EndsAtBoundary => {
                             at_boundary = true;
                             if all_live {
@@ -13404,10 +13486,17 @@ fn is_decl_head_hazard_keyword(s: &str) -> bool {
             "sizeof"
                 | "alignof"
                 | "_Alignof"
+                | "alignas"
+                | "_Alignas"
+                | "asm"
+                | "__asm__"
+                | "__asm"
+                | "__VA_OPT__"
                 | "static_assert"
                 | "_Static_assert"
                 | "__attribute__"
                 | "__attribute"
+                | "__declspec"
         )
 }
 

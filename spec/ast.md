@@ -3579,11 +3579,18 @@ The position must satisfy each step in order.
      declaration, and a balanced top-level `{ ... }` ends a complete
      declaration ONLY when preceded by a namespace head
      (`[inline] namespace ...`), an `extern "..."` linkage head, or a function
-     declarator whose parameter list `(...)` follows a return-type/specifier
-     plus a declarator name (or `operator <op>`) and is followed only by valid
-     function trailing qualifiers / `noexcept` / `-> return-type`. Braced-
-     initialized variables (`decltype(0) n {}`, `int (n) {}`,
+     declarator whose parameter list `(...)` immediately follows a
+     return-type/specifier plus a declarator name (or `operator <op>`, with no
+     intervening identifier such as `alignas`, `asm`, `__asm__`, or
+     `__VA_OPT__`) and is followed only by valid function trailing qualifiers /
+     `noexcept` / `-> return-type`. An unmatched top-level `}` never establishes
+     a declaration boundary on its own (`#define CLOSE_INIT 3 }` and
+     `#define SEMI_END ; }` fail closed as `NonBoundary`; a pure Fixed
+     object-like closing-brace macro such as `#define END }` preserves caller
+     boundary state without creating one and taints any outer macro head).
+     Braced-initialized variables (`decltype(0) n {}`, `int (n) {}`,
      `const int (n) {}`, `int (*n)() {}`, `int x = {}`,
+     `int n alignas(8) {}`, `int n asm("s") {}`,
      `auto lam = []() { return 0; }`), type definitions (`struct S {}`,
      `enum E {}`), and bare blocks fail closed (`NonBoundary`), as do static-
      paste and A6 live-only fallbacks over such bodies. When `n`'s body (and
