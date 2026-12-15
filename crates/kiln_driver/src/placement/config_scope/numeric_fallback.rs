@@ -278,6 +278,10 @@ pub(super) fn prove<'a>(
         };
         targets.push(target);
     }
+    // A matching literal fallback may be in the main file or an entered
+    // header. The audited resource stdint.h alternative can also be the
+    // sole target. None of these cases bypasses the shared checks below
+    // for computed operands, their definition paths and skipped includes.
     if targets.is_empty() {
         return None;
     }

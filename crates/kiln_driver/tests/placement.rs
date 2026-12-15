@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+#[path = "placement/wp5301_includes.rs"]
+mod wp5301_includes;
 #[path = "placement/wp5277.rs"]
 mod wp5277;
 #[path = "placement/wp5332.rs"]
