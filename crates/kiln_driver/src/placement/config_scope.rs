@@ -752,6 +752,11 @@ struct MentionRecord {
     /// conditional arms / skipped includes in `deps` are waived under A6
     /// (admitted by H3 iff `options.a6_observed_configurations`, WP-5282).
     a6_deps: Option<Box<A6Deps>>,
+    /// When `Some((a5_deps, a6_deps))`, this bare unstable mention was proved
+    /// by `numeric_fallback::prove` to have a single live integer value and
+    /// identical-value skipped fallback(s), so R4 H3 admits it inside gap `G`
+    /// (`m.lo >= g_lo`) when A6 is enabled and A5 admits `a5_deps` (WP-5304).
+    numeric_fallback_waiver: Option<Box<(A5Deps, A6Deps)>>,
 }
 
 /// A directive location recorded in an instance (for R4 / H1).
@@ -5747,6 +5752,61 @@ impl ConfigScopeIndex {
                 },
             );
         }
+        // Reuse `numeric_fallback::prove` for any macro that has a skipped
+        // `#define` in this full, complete preprocessing record so R4 H3 can
+        // admit bare numeric-fallback mentions under A6 while keeping any
+        // required A5 external-macro dependency (WP-5304).
+        let mut numeric_fallback_proofs: FxHashMap<Symbol, A6Deps> = FxHashMap::default();
+        if !table.all_unstable
+            && pp.scope() == PpRecordScope::Full
+            && macro_neutrality_record_complete(pp)
+        {
+            let mut candidate_names: Vec<&str> = Vec::new();
+            let mut seen_names: FxHashSet<&str> = FxHashSet::default();
+            for row in pp.skipped_macros() {
+                if row.is_define()
+                    && !row.function_like
+                    && let Some(name) = row.name()
+                    && seen_names.insert(name)
+                {
+                    let sym = interner.intern(name);
+                    if let Some(entry) = table.entries.get(&sym)
+                        && entry.unstable
+                        && !entry.hot_a5
+                        && !entry.any_func_like
+                        && !entry.unclosable_paste
+                        && !table.pragma_pushed_or_popped.contains(&sym)
+                    {
+                        candidate_names.push(name);
+                    }
+                }
+            }
+            if !candidate_names.is_empty() {
+                let mut neutrality_index = NeutralityIndex::new(ast, sm, pp);
+                for name in candidate_names {
+                    if let Some(&interned) = neutrality_index.all_macro_names.get(name)
+                        && neutrality_index.eval_local_root(interned)
+                            == ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::SkippedDefine,
+                            )
+                        && let Some(mut deps) = numeric_fallback::prove_definitions(
+                            &neutrality_index,
+                            pp,
+                            &cond_arm_map,
+                            name,
+                        )
+                    {
+                        if any_unread_skipped_include {
+                            deps.merge(&all_non_live_skipped_includes);
+                        }
+                        if matches!(&deps, A6Deps::Known(_)) {
+                            numeric_fallback_proofs.insert(interner.intern(name), deps);
+                        }
+                    }
+                }
+            }
+        }
+
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
         let empty_ft_sites: Vec<Loc> = Vec::new();
@@ -5776,6 +5836,7 @@ impl ConfigScopeIndex {
                 &cond_arm_map,
                 &paired_macro_openers,
                 &paired_macro_closers,
+                &numeric_fallback_proofs,
                 ft_sites,
                 &instances,
                 raw,
@@ -7112,6 +7173,16 @@ fn check_gap_r4(
                 evidence.record_a6(deps);
                 continue;
             }
+            if m.lo >= g_lo
+                && options.a6_observed_configurations
+                && let Some((a5_deps, a6_deps)) = m.numeric_fallback_waiver.as_deref()
+                && a5_policy_admits(options, a5_deps)
+                && a6_deps.is_admissible()
+            {
+                evidence.record_a5(a5_deps, options);
+                evidence.record_a6(a6_deps);
+                continue;
+            }
             return Err((reason_for(m.witness), HazardCause::Other));
         }
     }
@@ -7461,11 +7532,58 @@ fn lex_system_header_into_table(
     }
 }
 
+/// Tracks whether the current conditional arm can only execute an unconditional
+/// `#error` directive (WP-5304). Strictly fail-closed: only `#error`, `#warning`,
+/// `#line`/linemarker, and null `#` directives (plus comments/whitespace skipped
+/// by the lexer) are permitted; any nested conditional, `#define`, `#undef`,
+/// `#include*`, `#pragma`, unknown directive, running-text token, or lex error
+/// disqualifies the arm.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TerminalErrorArmState {
+    CleanNoError,
+    TerminalErrorOnly,
+    Disqualified,
+}
+
+impl TerminalErrorArmState {
+    fn note_error(&mut self) {
+        if *self == Self::CleanNoError {
+            *self = Self::TerminalErrorOnly;
+        }
+    }
+
+    fn disqualify(&mut self) {
+        *self = Self::Disqualified;
+    }
+
+    const fn is_terminal(self) -> bool {
+        matches!(self, Self::TerminalErrorOnly)
+    }
+}
+
 /// Active Pass-1 conditional frame in user instances.
 struct Pass1CondFrame {
     chain: CondIx,
     cur_arm: CondIx,
     is_guard: bool,
+    opener_taken: bool,
+    has_elif: bool,
+    deferred_single_test: Option<(Symbol, CondWitness)>,
+    terminal_error: TerminalErrorArmState,
+}
+
+impl Pass1CondFrame {
+    const fn simple(chain: CondIx, cur_arm: CondIx, is_guard: bool) -> Self {
+        Self {
+            chain,
+            cur_arm,
+            is_guard,
+            opener_taken: false,
+            has_elif: false,
+            deferred_single_test: None,
+            terminal_error: TerminalErrorArmState::Disqualified,
+        }
+    }
 }
 
 fn current_non_guard_witness(
@@ -7534,8 +7652,13 @@ fn lex_user_instance(
         let tok = lexer.next();
         let before_errs = events.len();
         drain_lex_errors(&mut lexer, &mut events);
-        if events.len() != before_errs && cond_stack.is_empty() {
-            dead_guard_state = WholeFileDeadGuard::Invalid;
+        if events.len() != before_errs {
+            if cond_stack.is_empty() {
+                dead_guard_state = WholeFileDeadGuard::Invalid;
+            }
+            if let Some(top) = cond_stack.last_mut() {
+                top.terminal_error.disqualify();
+            }
         }
         if tok.kind == TokKind::Eof {
             break;
@@ -7595,6 +7718,7 @@ fn lex_user_instance(
                             }
                             let opener = pp.cond(cix).opener().unwrap_or(cix);
                             let is_guard_cand = pp.cond(opener).is_guard();
+                            let mut deferred_single_test = None;
                             if is_guard_cand && cix == opener && cond_scan.tested.len() == 1 {
                                 deferred.guard_candidates.push((opener, cond_scan.tested[0]));
                                 if cond_stack.is_empty() && top_guard_candidate.is_none() {
@@ -7603,6 +7727,15 @@ fn lex_user_instance(
                                 for sym in cond_scan.bare_if {
                                     deferred.guard_if_idents.push((opener, sym, (opener, cix)));
                                 }
+                            } else if ck.is_opener()
+                                && cix == opener
+                                && let Some(sym) = cond_scan.single_defined_pred
+                                && matches!(
+                                    pp.cond(cix).outcome(),
+                                    CondOutcome::NotTaken | CondOutcome::Taken
+                                )
+                            {
+                                deferred_single_test = Some((sym, (opener, cix)));
                             } else {
                                 for sym in cond_scan.tested {
                                     table.mark_tested(sym, (opener, cix));
@@ -7633,7 +7766,14 @@ fn lex_user_instance(
                                     });
                                 }
                             }
-                            update_pass1_cond_stack(pp, cix, ck, &mut cond_stack);
+                            update_pass1_cond_stack(
+                                pp,
+                                cix,
+                                ck,
+                                deferred_single_test,
+                                table,
+                                &mut cond_stack,
+                            );
                             cond_norms.push(cond_scan.norm);
                             events.push(ScanEvent::Cond {
                                 hash,
@@ -7642,6 +7782,9 @@ fn lex_user_instance(
                             });
                         } else {
                             row_mismatch = true;
+                            for sym in cond_scan.tested {
+                                table.mark_tested_opt(sym, None);
+                            }
                         }
                     } else {
                         if cond_stack.is_empty() {
@@ -7649,6 +7792,9 @@ fn lex_user_instance(
                         }
                         match kw {
                             "define" => {
+                                if let Some(top) = cond_stack.last_mut() {
+                                    top.terminal_error.disqualify();
+                                }
                                 let ng =
                                     current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let cand_guard = if ng.is_none() {
@@ -7716,6 +7862,9 @@ fn lex_user_instance(
                                 }
                             }
                             "undef" => {
+                                if let Some(top) = cond_stack.last_mut() {
+                                    top.terminal_error.disqualify();
+                                }
                                 let ng =
                                     current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let outer_non_live = cond_stack
@@ -7760,6 +7909,9 @@ fn lex_user_instance(
                                 }
                             }
                             "include" | "include_next" | "import" | "embed" => {
+                                if let Some(top) = cond_stack.last_mut() {
+                                    top.terminal_error.disqualify();
+                                }
                                 let ik = match kw {
                                     "include" => IncDirKind::Include,
                                     "include_next" => IncDirKind::IncludeNext,
@@ -7797,6 +7949,9 @@ fn lex_user_instance(
                                 });
                             }
                             "pragma" => {
+                                if let Some(top) = cond_stack.last_mut() {
+                                    top.terminal_error.disqualify();
+                                }
                                 let ng =
                                     current_non_guard_witness(&cond_stack, enclosing_non_guard);
                                 let (inert, is_once) = scan_pragma_directive(
@@ -7811,10 +7966,20 @@ fn lex_user_instance(
                                     events.push(ScanEvent::NonInertDir { hash });
                                 }
                             }
-                            "error" | "warning" => {
+                            "error" => {
                                 consume_to_eod(&mut lexer, dir_tok.kind);
                                 // Discard lex diagnostics produced by free-form
-                                // `#error`/`#warning` prose (e.g. apostrophes).
+                                // `#error` prose (e.g. apostrophes).
+                                let _ = lexer.take_diagnostics();
+                                if let Some(top) = cond_stack.last_mut() {
+                                    top.terminal_error.note_error();
+                                }
+                                events.push(ScanEvent::InertDir { hash });
+                            }
+                            "warning" => {
+                                consume_to_eod(&mut lexer, dir_tok.kind);
+                                // Discard lex diagnostics produced by free-form
+                                // `#warning` prose (e.g. apostrophes).
                                 let _ = lexer.take_diagnostics();
                                 events.push(ScanEvent::InertDir { hash });
                             }
@@ -7823,6 +7988,9 @@ fn lex_user_instance(
                                 events.push(ScanEvent::InertDir { hash });
                             }
                             _ => {
+                                if let Some(top) = cond_stack.last_mut() {
+                                    top.terminal_error.disqualify();
+                                }
                                 consume_to_eod(&mut lexer, dir_tok.kind);
                                 events.push(ScanEvent::NonInertDir { hash });
                             }
@@ -7833,6 +8001,9 @@ fn lex_user_instance(
                     if cond_stack.is_empty() {
                         dead_guard_state = WholeFileDeadGuard::Invalid;
                     }
+                    if let Some(top) = cond_stack.last_mut() {
+                        top.terminal_error.disqualify();
+                    }
                     consume_to_eod(&mut lexer, dir_tok.kind);
                     events.push(ScanEvent::NonInertDir { hash });
                 }
@@ -7840,14 +8011,25 @@ fn lex_user_instance(
             lexer.set_in_directive(false);
             let before_errs = events.len();
             drain_lex_errors(&mut lexer, &mut events);
-            if events.len() != before_errs && cond_stack.is_empty() {
-                dead_guard_state = WholeFileDeadGuard::Invalid;
+            if events.len() != before_errs {
+                if cond_stack.is_empty() {
+                    dead_guard_state = WholeFileDeadGuard::Invalid;
+                }
+                if let Some(top) = cond_stack.last_mut() {
+                    top.terminal_error.disqualify();
+                    if let Some((sym, w)) = top.deferred_single_test.take() {
+                        table.mark_tested(sym, w);
+                    }
+                }
             }
             continue;
         }
 
         if cond_stack.is_empty() {
             dead_guard_state = WholeFileDeadGuard::Invalid;
+        }
+        if let Some(top) = cond_stack.last_mut() {
+            top.terminal_error.disqualify();
         }
 
         // Running-text token.
@@ -7890,6 +8072,12 @@ fn lex_user_instance(
 
     if cond_cursor != expected_conds.len() {
         row_mismatch = true;
+    }
+
+    for frame in &mut cond_stack {
+        if let Some((sym, w)) = frame.deferred_single_test.take() {
+            table.mark_tested(sym, w);
+        }
     }
 
     let dead_ifndef_guard = if !row_mismatch && let WholeFileDeadGuard::Closed(g) = dead_guard_state
@@ -7950,11 +8138,11 @@ fn attach_pragma_macro_witnesses(
                     let ck = pp.cond(cond_ix).kind();
                     match ck {
                         CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
-                            stack.push(Pass1CondFrame {
-                                chain: cond_ix,
-                                cur_arm: cond_ix,
-                                is_guard: confirmed_guards.contains(&cond_ix),
-                            });
+                            stack.push(Pass1CondFrame::simple(
+                                cond_ix,
+                                cond_ix,
+                                confirmed_guards.contains(&cond_ix),
+                            ));
                         }
                         CondKind::Elif
                         | CondKind::Elifdef
@@ -8496,6 +8684,10 @@ struct CondDirectiveScan {
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
     not_defined_guard: Option<Symbol>,
+    /// Exact single-predicate definedness operand (`#ifdef X`, `#ifndef X`,
+    /// `#if defined(X)`, `#if defined X`, `#if !defined(X)`, `#if !defined X`)
+    /// on an opener directive, with no extra tokens (WP-5304).
+    single_defined_pred: Option<Symbol>,
     direct_ft_idents: Vec<Symbol>,
     wrapper_calls: Vec<(Symbol, usize, Vec<Symbol>)>,
     norm: Option<NormArmCond>,
@@ -8506,6 +8698,7 @@ struct CondDirectiveScan {
 /// - `tested`: macro names explicitly tested for definedness,
 /// - `bare_if`: other identifiers in `#if`/`#elif` expressions,
 /// - `not_defined_guard`: `Some(G)` for bare `#ifndef G` / `#if !defined(G)`,
+/// - `single_defined_pred`: `Some(X)` for an exact single-predicate definedness opener,
 /// - `direct_ft_idents`: identifiers inside direct feature-test operator operands,
 /// - `wrapper_calls`: `W(...)` calls deferred for Rule 2 feature-test wrappers,
 /// - `norm`: canonical normalized arm condition for Rule 3 paired chains.
@@ -8520,6 +8713,7 @@ fn scan_cond_directive(
     let mut tested = Vec::new();
     let mut bare_if = Vec::new();
     let mut not_defined_guard = None;
+    let mut single_defined_pred = None;
     let mut direct_ft_idents = Vec::new();
     let mut wrapper_calls = Vec::new();
     let mut norm = None;
@@ -8537,6 +8731,9 @@ fn scan_cond_directive(
                         not_defined_guard = Some(sym);
                     }
                     let defined_sym = interner.intern("defined");
+                    if matches!(ck, CondKind::Ifdef | CondKind::Ifndef) && sym != defined_sym {
+                        single_defined_pred = Some(sym);
+                    }
                     let mut tokens = Vec::with_capacity(5);
                     if matches!(ck, CondKind::Ifndef | CondKind::Elifndef) {
                         tokens.push(NormTok::Punct(Punct::Exclaim));
@@ -8628,24 +8825,45 @@ fn scan_cond_directive(
                 norm = Some(NormArmCond::Expr { tokens: norm_toks, deps, has_context_sensitive });
             }
 
-            // Detect exact `#if !defined G` or `#if !defined(G)`.
+            // Detect exact single-predicate definedness openers:
+            // `#if !defined G`, `#if !defined(G)`, `#if defined G`, `#if defined(G)`.
             if ck == CondKind::If {
                 match raw_toks.as_slice() {
                     [t0, t1, t2]
                         if t0.kind == TokKind::Punct(Punct::Exclaim)
                             && t1.kind == TokKind::Identifier(defined_sym)
-                            && let TokKind::Identifier(g) = t2.kind =>
+                            && let TokKind::Identifier(g) = t2.kind
+                            && g != defined_sym =>
                     {
                         not_defined_guard = Some(g);
+                        single_defined_pred = Some(g);
                     }
                     [t0, t1, t2, t3, t4]
                         if t0.kind == TokKind::Punct(Punct::Exclaim)
                             && t1.kind == TokKind::Identifier(defined_sym)
                             && t2.kind == TokKind::Punct(Punct::LParen)
                             && t4.kind == TokKind::Punct(Punct::RParen)
-                            && let TokKind::Identifier(g) = t3.kind =>
+                            && let TokKind::Identifier(g) = t3.kind
+                            && g != defined_sym =>
                     {
                         not_defined_guard = Some(g);
+                        single_defined_pred = Some(g);
+                    }
+                    [t0, t1]
+                        if t0.kind == TokKind::Identifier(defined_sym)
+                            && let TokKind::Identifier(g) = t1.kind
+                            && g != defined_sym =>
+                    {
+                        single_defined_pred = Some(g);
+                    }
+                    [t0, t1, t2, t3]
+                        if t0.kind == TokKind::Identifier(defined_sym)
+                            && t1.kind == TokKind::Punct(Punct::LParen)
+                            && t3.kind == TokKind::Punct(Punct::RParen)
+                            && let TokKind::Identifier(g) = t2.kind
+                            && g != defined_sym =>
+                    {
+                        single_defined_pred = Some(g);
                     }
                     _ => {}
                 }
@@ -8786,6 +9004,7 @@ fn scan_cond_directive(
         tested,
         bare_if,
         not_defined_guard,
+        single_defined_pred,
         direct_ft_idents,
         wrapper_calls,
         norm,
@@ -8797,20 +9016,79 @@ fn update_pass1_cond_stack(
     pp: &PpRecord,
     cix: CondIx,
     ck: CondKind,
+    deferred_single_test: Option<(Symbol, CondWitness)>,
+    table: &mut NameTable,
     stack: &mut Vec<Pass1CondFrame>,
 ) {
     match ck {
         CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
-            let is_guard = pp.cond(cix).is_guard();
-            stack.push(Pass1CondFrame { chain: cix, cur_arm: cix, is_guard });
+            // Any nested conditional disqualifies the enclosing arm from being
+            // an unconditional `#error`-only arm.
+            if let Some(parent) = stack.last_mut() {
+                parent.terminal_error.disqualify();
+            }
+            let row = pp.cond(cix);
+            let outcome = row.outcome();
+            stack.push(Pass1CondFrame {
+                chain: cix,
+                cur_arm: cix,
+                is_guard: row.is_guard(),
+                opener_taken: outcome == CondOutcome::Taken,
+                has_elif: false,
+                deferred_single_test,
+                terminal_error: if outcome == CondOutcome::NotTaken {
+                    TerminalErrorArmState::CleanNoError
+                } else {
+                    TerminalErrorArmState::Disqualified
+                },
+            });
         }
         CondKind::Elif | CondKind::Elifdef | CondKind::Elifndef | CondKind::Else => {
             if let Some(top) = stack.last_mut() {
+                if top.cur_arm == top.chain && !top.opener_taken {
+                    if top.terminal_error.is_terminal() {
+                        top.deferred_single_test = None;
+                    } else if let Some((sym, w)) = top.deferred_single_test.take() {
+                        table.mark_tested(sym, w);
+                    }
+                }
                 top.cur_arm = cix;
+                if ck == CondKind::Else {
+                    if top.opener_taken
+                        && !top.has_elif
+                        && pp.cond(cix).outcome() == CondOutcome::NotTaken
+                    {
+                        top.terminal_error = TerminalErrorArmState::CleanNoError;
+                    } else {
+                        top.terminal_error = TerminalErrorArmState::Disqualified;
+                        if let Some((sym, w)) = top.deferred_single_test.take() {
+                            table.mark_tested(sym, w);
+                        }
+                    }
+                } else {
+                    top.has_elif = true;
+                    top.terminal_error = TerminalErrorArmState::Disqualified;
+                    if let Some((sym, w)) = top.deferred_single_test.take() {
+                        table.mark_tested(sym, w);
+                    }
+                }
+            } else if let Some((sym, w)) = deferred_single_test {
+                table.mark_tested(sym, w);
             }
         }
         CondKind::Endif => {
-            let _ = stack.pop();
+            if let Some(frame) = stack.pop()
+                && let Some((sym, w)) = frame.deferred_single_test
+            {
+                let certified_terminal = if frame.cur_arm == frame.chain {
+                    !frame.opener_taken && frame.terminal_error.is_terminal()
+                } else {
+                    frame.opener_taken && !frame.has_elif && frame.terminal_error.is_terminal()
+                };
+                if !certified_terminal {
+                    table.mark_tested(sym, w);
+                }
+            }
         }
     }
 }
@@ -9996,6 +10274,7 @@ fn analyze_instance(
     cond_arm_map: &CondArmMap,
     paired_macro_openers: &FxHashMap<Symbol, PairedMacroSig>,
     paired_macro_closers: &FxHashMap<Symbol, PairedMacroSig>,
+    numeric_fallback_proofs: &FxHashMap<Symbol, A6Deps>,
     ft_assumption_sites: &[Loc],
     done_children: &FxHashMap<Loc, InstanceScan>,
     raw: &RawInstance,
@@ -11659,6 +11938,7 @@ fn analyze_instance(
                                     .then(|| Box::new(pair_a5_deps)),
                                 guaranteed_boundary: false,
                                 a6_deps: mention_a6,
+                                numeric_fallback_waiver: None,
                             });
                             at_boundary = boundary_ok;
                             if all_live {
@@ -11721,6 +12001,7 @@ fn analyze_instance(
                             matched_paired_closer_a5: None,
                             guaranteed_boundary: false,
                             a6_deps: opener_a6.map(Box::new),
+                            numeric_fallback_waiver: None,
                         });
                         // Opener expands either to `{` (boundary) or empty (preserves `at_boundary`).
                         i = next_i;
@@ -11818,6 +12099,23 @@ fn analyze_instance(
                 let mention_a6_opt = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
                     .then(|| Box::new(mention_a6_deps.clone()));
 
+                let numeric_fallback_waiver = if is_unstable
+                    && num_groups == 0
+                    && !arg_hot
+                    && !arg_unstable
+                    && !arg_stopped
+                    && !entry.hot_a5
+                    && !entry.any_func_like
+                    && !entry.unclosable_paste
+                    && !table.all_unstable
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && let Some(nf_a6) = numeric_fallback_proofs.get(&sym)
+                {
+                    Some(Box::new((mention_a5_deps.clone(), nf_a6.clone())))
+                } else {
+                    None
+                };
+
                 mentions.push(MentionRecord {
                     lo: span.lo,
                     hi: mention_hi,
@@ -11827,6 +12125,7 @@ fn analyze_instance(
                     matched_paired_closer_a5: None,
                     guaranteed_boundary,
                     a6_deps: mention_a6_opt,
+                    numeric_fallback_waiver,
                 });
 
                 // R1: check `Hot` mention inside any non-guard conditional arm.
@@ -13054,6 +13353,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
         }
@@ -13092,6 +13392,7 @@ fn add_unclosed_live_expansion_hazards(
                 matched_paired_closer_a5: None,
                 guaranteed_boundary: false,
                 a6_deps: None,
+                numeric_fallback_waiver: None,
             });
             dirty_bases.insert(inst_base);
         }

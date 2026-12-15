@@ -244,12 +244,15 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-pub(super) fn prove<'a>(
+/// Checks that `name` has a single unconditional/include-guarded file integer
+/// definition and that every skipped `#define` of `name` is an equal-value
+/// fallback guard (or the audited resource `<stdint.h>` freestanding arm).
+/// Returns the arms to identify; this step needs no arm index.
+fn definition_targets(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
-) -> Option<A6Deps> {
+) -> Option<Vec<(CondIx, CondIx)>> {
     let sm = index.sm;
     if macro_state_changes(pp, index.syms, name) {
         return None;
@@ -279,14 +282,15 @@ pub(super) fn prove<'a>(
         targets.push(target);
     }
     // A sole resource stdint alternative also supplies a receipt.
-    if targets.is_empty() {
-        return None;
-    }
-    let entered = collect_entered_files(pp);
-    if has_live_never_entered_header(pp, &entered) {
-        return None;
-    }
-    let arms = arms();
+    (!targets.is_empty()).then_some(targets)
+}
+
+fn arm_receipts(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    targets: Vec<(CondIx, CondIx)>,
+) -> Option<A6Deps> {
     let mut deps = A6Deps::None;
     for (chain, arm) in targets {
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
@@ -294,6 +298,36 @@ pub(super) fn prove<'a>(
         };
         deps.insert_lookup(target);
     }
+    Some(deps)
+}
+
+/// Proves the definitions of `name` and returns the exact non-live arm
+/// receipts, without the skipped-include receipts (WP-5296, WP-5304).
+pub(super) fn prove_definitions(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+) -> Option<A6Deps> {
+    let targets = definition_targets(index, pp, name)?;
+    let deps = arm_receipts(index.sm, pp, arms, targets)?;
+    matches!(&deps, A6Deps::Known(_)).then_some(deps)
+}
+
+pub(super) fn prove<'a>(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: impl FnOnce() -> &'a CondArmMap,
+    name: &str,
+) -> Option<A6Deps> {
+    let sm = index.sm;
+    let targets = definition_targets(index, pp, name)?;
+    let entered = collect_entered_files(pp);
+    if has_live_never_entered_header(pp, &entered) {
+        return None;
+    }
+    let arms = arms();
+    let mut deps = arm_receipts(sm, pp, arms, targets)?;
     deps.merge(
         &check_skipped_inclusions_for_neutrality(
             || arms,
