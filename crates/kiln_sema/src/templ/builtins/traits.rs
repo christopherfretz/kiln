@@ -21,7 +21,6 @@ use super::table::{self, Arity, Complete};
 use crate::Sema;
 use crate::class::{Selected, SpecialKind};
 use crate::conv::rank::builtin_signed;
-use crate::templ::stack::FrameKind;
 use crate::written_keys::AttemptBuf;
 
 mod cxx26;
@@ -265,6 +264,9 @@ impl Sema<'_, '_> {
         self.resume_class_reads(suspended);
         if let Some(r) = reads {
             self.end_trait_reads(r, loc);
+        }
+        if t == TypeTrait::IsLayoutCompatible && args.len() == 2 {
+            self.check_layout_compatible_enums(args[0].0, args[1].0);
         }
         let mut attempts =
             if collecting { self.pop_attempt_collector() } else { AttemptBuf::new() };
@@ -641,7 +643,7 @@ impl Sema<'_, '_> {
         };
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let r = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
@@ -714,7 +716,7 @@ impl Sema<'_, '_> {
         };
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let r = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
@@ -879,7 +881,7 @@ impl Sema<'_, '_> {
         let nothrow = t == TypeTrait::IsNothrowConvertible;
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let r = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
@@ -951,7 +953,7 @@ impl Sema<'_, '_> {
         };
         let tu = self.ast.tu;
         let saved = std::mem::replace(&mut self.ctx, tu);
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let r = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 s.enter_unevaluated();
@@ -1474,7 +1476,7 @@ impl Sema<'_, '_> {
 
     /// [meta.unary.prop] `has_unique_object_representations` (clang's
     /// `ASTContext::hasUniqueObjectRepresentations`).
-    fn has_unique_object_reps(&self, q: QualType) -> bool {
+    fn has_unique_object_reps(&mut self, q: QualType) -> bool {
         let e = self.base_element(q);
         if !self.is_trivially_copyable_type(e) {
             return false;
@@ -1485,7 +1487,7 @@ impl Sema<'_, '_> {
     /// [`Sema::has_unique_object_reps`] of a non-array type (trivially
     /// copyable, or not checked when `tc` is false: clang's
     /// `CheckIfTriviallyCopyable`).
-    fn unique_reps_tc(&self, q: QualType, tc: bool) -> bool {
+    fn unique_reps_tc(&mut self, q: QualType, tc: bool) -> bool {
         let tys = &self.ast.types;
         match tys.canonical_view(q) {
             TypeView::Builtin(b) if b.is_integral() => true,
@@ -1506,15 +1508,15 @@ impl Sema<'_, '_> {
     }
 
     /// clang's `hasUniqueObjectRepresentations(q, tc)`.
-    fn unique_reps(&self, q: QualType, tc: bool) -> bool {
+    fn unique_reps(&mut self, q: QualType, tc: bool) -> bool {
         if self.ast.types.is_array(q) {
             return self.unique_reps(self.base_element(q), tc);
         }
         (!tc || self.is_trivially_copyable_type(q)) && self.unique_reps_tc(q, tc)
     }
 
-    fn size_bits(&self, q: QualType) -> Option<u64> {
-        self.query_type_size_align_ref(q).map(|(s, _)| s.saturating_mul(8))
+    fn size_bits(&mut self, q: QualType) -> Option<u64> {
+        self.query_type_size_align(q).map(|(s, _)| s.saturating_mul(8))
     }
 
     fn fields_of(&self, r: DeclId) -> Vec<DeclId> {
@@ -1526,7 +1528,7 @@ impl Sema<'_, '_> {
     }
 
     /// clang's `unionHasUniqueObjectRepresentations`.
-    fn union_unique_reps(&self, r: DeclId, q: QualType, tc: bool) -> bool {
+    fn union_unique_reps(&mut self, r: DeclId, q: QualType, tc: bool) -> bool {
         let Some(us) = self.size_bits(q) else { return false };
         let fields = self.fields_of(r);
         !fields.is_empty()
@@ -1539,7 +1541,7 @@ impl Sema<'_, '_> {
     /// clang's `structHasUniqueObjectRepresentations`: the number of
     /// value bits of class `r` when its bases and fields are laid out
     /// contiguously, else `None`.
-    fn struct_unique_bits(&self, r: DeclId, tc: bool) -> Option<u64> {
+    fn struct_unique_bits(&mut self, r: DeclId, tc: bool) -> Option<u64> {
         let def = self.class_def(r);
         let bits = self.bits_of(def);
         if bits.contains(DefinitionBits::POLYMORPHIC)
@@ -1573,7 +1575,7 @@ impl Sema<'_, '_> {
     }
 
     /// clang's `getSubobjectSizeInBits` for a field.
-    fn field_unique_bits(&self, f: DeclId, tc: bool) -> Option<u64> {
+    fn field_unique_bits(&mut self, f: DeclId, tc: bool) -> Option<u64> {
         let ft = self.ast.decls.get(f).ty().unwrap_or(QualType::ERROR);
         let tys = &self.ast.types;
         if let Some(r) = tys.as_record(ft)
@@ -1592,7 +1594,7 @@ impl Sema<'_, '_> {
                 return Some(0);
             }
             let w = u64::from(crate::conv::eval_width(self, w)?);
-            if let TypeView::BitInt { width, .. } = tys.canonical_view(ft) {
+            if let TypeView::BitInt { width, .. } = self.ast.types.canonical_view(ft) {
                 if w > u64::from(width) {
                     return None;
                 }
