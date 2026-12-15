@@ -334,6 +334,7 @@ fn template_default_operators_are_visible_to_namespace_queries() {
                     .iter()
                     .position(|e| e.qualified_name.as_ref() == expected)
                     .unwrap_or_else(|| panic!("missing {expected} for {declaration}"));
+                assert_eq!(tu.entities[entity].linkage, Linkage::External);
                 assert!(tu.entities[entity].key.is_none());
                 assert!(
                     undetermined.contains(&Undetermined {
@@ -361,6 +362,121 @@ fn template_defaults_with_internal_operators_stay_local() {
             let tu = attributed_linkage_names(fe, None);
             assert!(fe.ast.decls.ids().any(|d| fe.ast.call_op_lambda(d).is_some()));
             assert!(!tu.entities.iter().any(|e| fe.ast.call_op_lambda(e.decl).is_some()));
+        });
+    }
+}
+
+/// [temp.param], [temp.arg.template]. G belongs to TT, which belongs to
+/// the class or alias template. Neither parameter provides an ABI group.
+#[test]
+fn template_template_defaults_have_a_call_operator_group() {
+    let alias = "template<class X> using W = X;
+        template<template<class G = decltype([](int x){ return x; })> class TT = W>
+        using Al = TT<>;";
+    let class = "template<class X> struct W { using type = X; };
+        template<template<class G = decltype([](int x){ return x; })> class TT = W>
+        struct B { using type = typename TT<>::type; };";
+    for (declarations, expression) in [
+        (format!("namespace n {{ {class} }}"), "n::B<>::type{}(1)"),
+        (format!("namespace n {{ {alias} }}"), "n::Al<>{}(1)"),
+        (alias.to_owned(), "Al<>{}(1)"),
+    ] {
+        let src = format!(
+            "{declarations}
+             inline int u() {{ return {expression}; }}
+             int use() {{ return u(); }}"
+        );
+        parse(&src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let ns_key = expression.starts_with("n::").then(|| {
+                let name = DeclName::ident(fe.ast.symbols().get("n").unwrap());
+                let ns = fe.ast.lookup_local(fe.ast.tu, name).single().unwrap();
+                decl_identity_key(fe.ast, fe.sm, ns, None).unwrap()
+            });
+            let calls = tu
+                .entities
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| fe.ast.call_op_lambda(e.decl).is_some())
+                .collect::<Vec<_>>();
+            let [(entity, op)] = calls.as_slice() else { panic!("{expression}: {calls:?}") };
+            assert_eq!(op.linkage, Linkage::External);
+            assert_eq!(op.emission, Emission::OnUse(OnUse::Inline));
+            assert_eq!(op.symbols.as_ref().unwrap_err(), &LinkageUnknown::Identity);
+            for mover in std::iter::once(key(&tu, "u")).chain(ns_key.as_deref()) {
+                compare(&tu, &[mover]);
+                let DependencyMatches::Partial { undetermined, .. } =
+                    tu.symbols_depending_on(&[mover])
+                else {
+                    panic!("omitted operator in {expression}")
+                };
+                assert_eq!(
+                    undetermined,
+                    [Undetermined {
+                        entity: *entity,
+                        symbol: None,
+                        cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity),
+                    }]
+                );
+            }
+        });
+    }
+}
+
+/// [basic.link], [expr.prim.lambda.closure]. The namespace has external
+/// linkage but H forces the call operator to be local. Unused helpers must
+/// not turn a complete answer into an indeterminate one.
+#[test]
+fn template_default_with_internal_parameter_has_no_external_rows() {
+    let src = "namespace { struct H {}; }
+               namespace n { template<class F = decltype([](H){ return 1; })> using Al = F; }
+               int use() { return n::Al<>{}(H{}); }";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let name = DeclName::ident(fe.ast.symbols().get("n").unwrap());
+        let ns = fe.ast.lookup_local(fe.ast.tu, name).single().unwrap();
+        let ns_key = decl_identity_key(fe.ast, fe.sm, ns, None).unwrap();
+        assert!(fe.ast.decls.ids().any(|d| fe.ast.call_op_lambda(d).is_some()));
+        assert!(!tu.entities.iter().any(|e| fe.ast.call_op_lambda(e.decl).is_some()));
+        compare(&tu, &[&ns_key]);
+        assert!(matches!(tu.symbols_depending_on(&[&ns_key]),
+            DependencyMatches::Complete(found) if found.is_empty()));
+    });
+}
+
+/// [expr.prim.lambda.closure]. A direct call needs only the call operator.
+/// Unary + forces the function-pointer conversion and the static invoker.
+#[test]
+fn template_default_conversion_helpers_require_a_use() {
+    for (expression, count) in [("n::Al<>{}(3)", 1), ("(+n::Al<>{})(3)", 3)] {
+        let src = format!(
+            "namespace n {{ template<class F = decltype([](int x){{return x;}})> using Al = F; }}
+             inline int u() {{ return {expression}; }}
+             int use() {{ return u(); }}"
+        );
+        parse(&src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let mover = key(&tu, "u");
+            compare(&tu, &[mover]);
+            let DependencyMatches::Partial { undetermined, .. } = tu.symbols_depending_on(&[mover])
+            else {
+                panic!("missing operator in {expression}")
+            };
+            assert_eq!(undetermined.len(), count, "{expression}");
+            let mut expected = BTreeSet::from(["n::(anonymous class)::operator()"]);
+            if count == 3 {
+                expected.extend([
+                    "n::(anonymous class)::operator int (*)(int)",
+                    "n::(anonymous class)::__invoke",
+                ]);
+            }
+            for missing in undetermined {
+                let e = &tu.entities[missing.entity];
+                assert!(expected.remove(e.qualified_name.as_ref()), "{e:?}");
+                assert_eq!(e.linkage, Linkage::External);
+                assert_eq!(missing.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
+            }
+            assert!(expected.is_empty());
         });
     }
 }
