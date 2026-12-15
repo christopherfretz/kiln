@@ -3889,10 +3889,16 @@ The position must satisfy each step in order.
      function head in one arm from standing in for an initializer in
      another. Both edges of a function body must be in the same file
      instance and the same conditional arm (or both outside any arm).
-     No raw identifier between the function's start and the opening
-     edge may be Unstable. A5 head-neutrality would still allow a
-     parameter list supplied by a macro to disappear, turning the
-     following body into an initializer.
+     For a function, use the opening brace of its parsed compound
+     statement, including in a function-try-block. The head check covers
+     the ctor-initializer up to that brace. Neither the colon nor a
+     member initializer’s braces supply a function edge. The final
+     closing edge follows the last handler if there are handlers.
+     For every kind of declaration supplying an edge, no raw identifier
+     from its start up to the opening brace may be Unstable. A5
+     head-neutrality would still allow a parameter list to disappear,
+     or a namespace name or linkage string to expand to a declaration
+     followed by the start of a braced initializer.
      Class and enum bodies supply an opening edge only. Their
      declarations, like those with braced initializers and lambda
      expressions, still need the terminating `;`.

@@ -27,6 +27,15 @@ const INPUTS: &[&str] = &[
     "#ifndef ALT\nint f() {\n#else\nauto va = [] {\n#endif\n}",
     "#ifndef ALT\n#define HEAD int f()\n#else\n#define HEAD int va\n#endif\nHEAD {}",
     "#ifndef ALT\n#define SUFFIX ()\n#else\n#define SUFFIX\n#endif\nint va SUFFIX {}",
+    // A namespace alias or linkage declaration can precede the
+    // initializer in the other definition of the very same head.
+    "namespace other {}\n#ifndef ALT\n#define NAME inner\n#else\n#define NAME A = other; int va\n#endif\nnamespace NAME {}",
+    "#ifndef ALT\n#define LANG \"C\"\n#else\n#define LANG \"C\" int va\n#endif\nextern LANG {}",
+    // The colon starts the ctor-initializer ([class.base.init]). The
+    // following member initializer's braces do not open the function.
+    "struct S { int a; S(); };\nS::S() : a{1}\n#ifdef ALT\n{} int va\n#endif\n{}",
+    "struct S { int a; S(); };\nS::S() :\n#ifdef ALT\na{1} {} int va\n#else\na{1}\n#endif\n{}",
+    "struct S { int a; S(); };\n#ifndef ALT\n#define INIT a{1}\n#else\n#define INIT a{1} {} int va\n#endif\nS::S() : INIT {}",
 ];
 
 const COMPLETE: &[&str] = &[
@@ -38,6 +47,10 @@ const COMPLETE: &[&str] = &[
     "int f() {\n#ifndef ALT\nreturn 0;\n#endif\nreturn 1;\n}",
     "template<class T> T f() { return T{}; }",
     "struct S { int x{}; };",
+    "struct S { int a; S(); }; S::S() : a{1} {}",
+    "struct S { int a; S(); }; S::S() try : a{1} {} catch (...) {}",
+    "namespace inner {}",
+    "extern \"C\" {}",
     "enum E { zero };",
     "namespace inner { int n; }",
     "extern \"C\" { int f(); }",
@@ -105,6 +118,7 @@ fn wp5350_native_paste_needs_the_conditional_semicolon() {
             let mut src = source(head);
             // Both original configurations are valid. Inserting between
             // the two semicolons breaks precisely the one lacking the first.
+            compile_with_clang(clang, &dir, &src, &["-UALT"]);
             compile_with_clang(clang, &dir, &src, &["-DALT"]);
             src.insert_str(cut_offset(&src), "namespace pasted { int x; }\n");
             compile_with_clang(clang, &dir, &src, &["-UALT"]);

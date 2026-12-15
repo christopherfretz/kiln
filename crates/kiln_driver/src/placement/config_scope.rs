@@ -11755,6 +11755,22 @@ struct DeclarationBraces {
 }
 
 impl DeclarationBraces {
+    /// The declaration extent can start its body at a ctor-initializer
+    /// colon or a function-try-block's `try`. Only the actual compound
+    /// statement supplies the opening edge ([dcl.fct.def.general]).
+    fn function_open(ast: &Ast, d: DeclId) -> Option<Loc> {
+        use kiln_ast::stmt::StmtKind;
+        let mut stmt = ast.decls.function(d)?.body?;
+        if ast.stmts.get(stmt).kind() == StmtKind::CoroutineBodyStmt {
+            stmt = ast.stmts.coroutine_body(stmt).body;
+        }
+        if ast.stmts.get(stmt).kind() == StmtKind::CXXTryStmt {
+            stmt = ast.stmts.try_block(stmt);
+        }
+        let node = ast.stmts.get(stmt);
+        (node.kind() == StmtKind::CompoundStmt).then(|| node.loc())
+    }
+
     fn collect(
         ast: &Ast,
         sm: &SourceManager,
@@ -11763,34 +11779,38 @@ impl DeclarationBraces {
         table: &NameTable,
     ) -> Self {
         use kiln_ast::decl::{DeclKind, PayloadClass};
-        // A different arm can replace a function head with a declarator
-        // or lambda and leave exactly the same braces in shared text.
-        let mut directives: Vec<_> = pp
-            .conds()
-            .iter()
-            .map(|c| c.hash)
-            .chain(pp.incs().iter().map(|inc| inc.hash))
-            .chain(pp.skipped_inclusions().iter().map(|inc| inc.hash))
-            .collect();
-        directives.sort_unstable();
-        // Use the raw identifiers, including names with no expansion in
-        // this command. Even an empty alternative to `#define SUFFIX ()`
-        // changes a function definition into a braced initializer.
-        let mut unstable = Vec::new();
+        // Only user instances are scanned by analyze_instance. Avoid
+        // inspecting the declarations and conditional stacks of system
+        // headers (usually the bulk of the TU).
+        let mut ranges: Vec<_> = instances.iter().filter_map(|i| sm.entry_bounds(i.base)).collect();
+        ranges.sort_unstable();
+        let user_edge = |at: Loc| {
+            at.is_file()
+                && ranges
+                    .get(ranges.partition_point(|&(_, hi)| hi < at))
+                    .is_some_and(|&(lo, _)| lo <= at)
+        };
+        // Use raw events: an identifier absent from the current expansion
+        // can still make a declarator out of an alternative head.
+        let mut changes = Vec::new();
         for instance in instances {
             for event in &instance.events {
-                if let ScanEvent::Ident { span, sym } = event
-                    && table.is_unstable(*sym)
-                {
-                    unstable.push(span.lo);
+                match event {
+                    ScanEvent::Cond { hash, .. } | ScanEvent::Include { hash, .. } => {
+                        changes.push(*hash)
+                    }
+                    ScanEvent::Ident { span, sym } if table.is_unstable(*sym) => {
+                        changes.push(span.lo)
+                    }
+                    _ => {}
                 }
             }
         }
-        unstable.sort_unstable();
+        changes.sort_unstable();
         let mut result = Self::default();
         for (d, extent) in ast.decl_extents.iter() {
             let body = extent.body;
-            if !body.is_valid() {
+            if !body.is_valid() || !(user_edge(body.lo) || user_edge(body.hi)) {
                 continue;
             }
             let kind = ast.decls.get(d).kind();
@@ -11804,28 +11824,31 @@ impl DeclarationBraces {
                 continue;
             }
             let start = sm.expansion_loc(extent.full.lo);
-            let open = sm.expansion_loc(body.lo);
-            let next = directives.partition_point(|&at| at < start);
+            let edge = if kind.is_function() {
+                let Some(open) = Self::function_open(ast, d) else { continue };
+                open
+            } else {
+                body.lo
+            };
+            let open = sm.expansion_loc(edge);
+            let next = changes.partition_point(|&at| at < start);
+            // Even a namespace name or linkage string can expand to the
+            // end of a head followed by an initializer in a sibling arm.
             if sm.same_entry_distance(start, open).is_none()
-                || directives.get(next).is_some_and(|&at| at < open)
+                || changes.get(next).is_some_and(|&at| at < open)
             {
                 continue;
             }
             if kind.is_function() {
-                // A shared close can belong to an initializer in the
-                // sibling arm. Head-neutrality alone (even under A5)
-                // does not establish that the declarator is unchanged.
                 let close = sm.expansion_loc(body.hi);
-                let first = unstable.partition_point(|&at| at < start);
                 if sm.same_entry_distance(open, close).is_none()
                     || pp.cond_at(sm, open) != pp.cond_at(sm, close)
-                    || unstable.get(first).is_some_and(|&at| at < open)
                 {
                     continue;
                 }
             }
-            if body.lo.is_file() {
-                result.opens.insert(body.lo);
+            if edge.is_file() {
+                result.opens.insert(edge);
             }
             // The tag specifier can be followed by a declarator. The
             // declaration itself still needs its terminating semicolon.
