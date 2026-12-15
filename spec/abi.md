@@ -2744,7 +2744,9 @@ For `OnUse(ImplicitInstantiation)` and `Elsewhere(NoDefinition)` this
 case yields `NoSymbol(DeclarationOnly)`. An invalid candidate yields
 `NoSymbol(FailedSubstitution)` only when each declaration is invalid
 and records a trapped function-signature or explicit-specifier
-substitution failure. An invalid flag alone proves neither outcome.
+substitution failure. An inherited deleted or defaulted marker does not
+define a specialization that failed to form. An invalid flag alone proves
+neither outcome.
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
 
@@ -2772,12 +2774,15 @@ template arguments. A guard, thunk, TLS auxiliary or class descriptor
 uses the visits of its own encoding. A fixed assembler label has no
 declaration-derived spelling.
 
-In the bare signature of a fully bound function specialization, a
-literal member identifier after a type qualifier (for example,
+In the template head and signature of a bound function specialization,
+a literal member identifier after a type qualifier (for example,
 `Traits<T>::type` or `Traits<T>::value`) is part of the primary pattern.
 The walker attributes the specialization, primary and encoded argument
-and qualifier declarations. It still requires each key. A free unresolved
-lookup or an unsupported qualifier remains undetermined. A numbered
+and qualifier declarations. A dependent template-id may retain one
+ordinary lookup candidate. The walker visits that template only if
+the name agrees and argument-dependent lookup is disabled. It still
+requires each key. An unresolved overload, an open lookup or an
+unsupported qualifier remains undetermined. A numbered
 closure contributes its own identity and the declarations in its encoded
 signature.
 

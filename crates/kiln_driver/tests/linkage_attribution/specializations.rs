@@ -20,6 +20,9 @@ using Ref = decltype(probe<Item>());
 template<class T> typename T::missing discard(T);
 long discard(...);
 auto x = discard(Item{});
+template<class T> typename T::missing blocked(T) = delete;
+long blocked(...);
+auto y = blocked(Item{});
 template<class T> int deferred(T);
 int use(Item i) { return deferred(i); }
 template<class T> int deferred(T) { return 1; }
@@ -37,9 +40,11 @@ Polymorphic<Item> object;
         |fe| {
             let tu = attributed_linkage_names(fe, None);
             let item = key(&tu, "Item");
-            for (name, why) in
-                [("probe", NoSymbol::DeclarationOnly), ("discard", NoSymbol::FailedSubstitution)]
-            {
+            for (name, why) in [
+                ("probe", NoSymbol::DeclarationOnly),
+                ("discard", NoSymbol::FailedSubstitution),
+                ("blocked", NoSymbol::FailedSubstitution),
+            ] {
                 let candidate = tu
                     .entities
                     .iter()
@@ -50,6 +55,7 @@ Polymorphic<Item> object;
                 assert!(candidate.key.is_some(), "{candidate:?}");
                 assert_eq!(candidate.emission, Emission::NoSymbol(why));
                 assert!(candidate.symbols.as_ref().unwrap().is_empty());
+                assert!(candidate.definition.is_none() && !candidate.defined_here);
             }
             for name in ["deferred", "outside", "supplied", "forced", "Polymorphic<Item>::get"] {
                 let function = row(&tu, name);
@@ -195,4 +201,37 @@ int use() { return test(); }
     };
     let edited = format!("inline int unrelated() {{ return []{{return 1;}}(); }}\n{source}");
     assert_eq!(collect(source), collect(&edited));
+}
+
+#[test]
+fn dependent_template_head_keeps_the_unique_variable_template() {
+    parse(
+        r"
+struct Payload {};
+template<bool> struct Requires { using type = bool; };
+template<class T> inline constexpr bool valid = true;
+template<class T, typename Requires<valid<T>>::type = true>
+int gated(T) { return 1; }
+int use(Payload p) { return gated(p); }
+",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let payload = key(&tu, "Payload");
+            let ast = fe.ast;
+            let valid = ast
+                .lookup_local(
+                    ast.tu,
+                    kiln_ast::names::DeclName::ident(ast.symbols().get("valid").unwrap()),
+                )
+                .single()
+                .unwrap();
+            let template = kiln_driver::decl_identity_key(ast, fe.sm, valid, None).unwrap();
+            let sym = first(&tu, "gated");
+            assert!(sym.name.contains("5valid"), "{sym:?}");
+            assert!(meets(sym, &template));
+            assert!(meets(sym, payload));
+            compare(&tu, &[payload, &template]);
+        },
+    );
 }
