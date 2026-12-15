@@ -3097,15 +3097,19 @@ The position must satisfy each step in order.
    use the invocation range, and the namespace's own header belongs
    to its parent opening. Leading Phase-2 line splices (`\<NL>`,
    `\<CR><NL>`, or `??/<NL>` with trigraphs, with optional horizontal
-   whitespace before the line terminator) directly preceding a
-   non-directive token—a member's first token, macro invocation, or
-   closing brace—belong to the preceding gap rather than the token
-   itself, so both the byte before the leading splice and the first
-   physical byte of the token after the splice are admissible boundary
-   positions, while a line splice inside a token or declaration remains
-   `NotMemberBoundary` and a preprocessing directive keeps its raw
-   `PpRecord` start location (so a spliced directive's `#` stays
-   `InsideDirective`, preserving conditional liveness; WP-5270).
+   whitespace before the line terminator) directly preceding a member's
+   first token, macro invocation, closing brace, or any preprocessing
+   directive `#` other than a continuing or closing conditional
+   directive (`#define`, `#undef`, `#include`, `#pragma`, `#line`, null
+   `#`, `#if`, `#ifdef`, `#ifndef`, etc.) belong to the preceding gap
+   rather than the token itself, so both the byte before the leading
+   splice and the first physical byte of the token after the splice are
+   admissible boundary positions where live (WP-5270, WP-5283). A line
+   splice inside a token or declaration remains `NotMemberBoundary`, and
+   continuing or closing conditional directives (`#else`, `#elif`,
+   `#elifdef`, `#elifndef`, `#endif`) keep their raw `PpRecord` start
+   location so their spliced `#` stays `InsideDirective` and preserves
+   preceding-branch liveness (WP-5270, WP-5283).
 6. Lex the gap from the preceding member's end to the next member's
    start, or to the opening's boundaries. A position in a comment, at a
    line comment's newline, or at EOF immediately after a line comment
@@ -9628,7 +9632,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). `REF_DEPENDENT_CALL` (8) and `REF_CALL_HELD` (16) record mangled-type holding for dependent calls (§18.12.8, WP-5114). Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). `REF_DEPENDENT_CALL` (8) and `REF_CALL_HELD` (16) record mangled-type holding for dependent calls (§18.12.8, WP-5114). `REF_ADL_REACH_MASK` (32 and 64) encodes the ADL reach of a dependent pattern entry (§18.12.8, WP-5249). `REF_FOLDED_OPERAND` (128) marks a dependent entry inside a template argument list kept only as spelling on a resolved reference (§18.19, WP-5244). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -21053,9 +21057,8 @@ Tests: `crates/kiln_ast/src/written_refs_carry.rs`
 With `-fkiln-written-ref-keys`, `WrittenRefs::selection_coverage(ast, ix,
 id)` says whether the rows of a `DEPENDENT` entry account for every
 resolution made at the name it writes. A client builds the index once
-(`selection_coverage_index(ast, sm)`) and asks per site. Nothing is
-recorded for the query beyond the region spans (§18.14.11); without keys
-every site answers `Incomplete(KeysOff)`.
+(`selection_coverage_index(ast, sm)`) and asks per site. Without keys every
+site answers `Incomplete(KeysOff)`.
 
 **Parts.** Every non-empty region span of a written declaration is a part
 `(decl, part, index, ordinal)`; `ordinal` counts the declaration's spans of
@@ -21153,6 +21156,11 @@ substitutes with arguments that are still dependent and splices into the
 place of use; if that place is in an opaque list the result is dropped,
 and the site was substituted without a row.
 
+**Clause C, `folded-operand`.** When a resolved template-id reference
+omits instantiation-dependent arguments from later substitution,
+dependent entries in its written argument list answer
+`Incomplete(Uncovered(folded-operand))` (WP-5244).
+
 **`requires`-expressions outside constraints, `requires-expr` (WP-5252).**
 `SelectionCoverageIndex` derives at query time which dependent entries lie
 inside a `requires`-expression (its parameter list or any simple, type,
@@ -21190,7 +21198,7 @@ failure rows into `specs()`, preserving §18.9.3's contract and failing
 closed across all silent requirement positions without any row exemption.
 
 **No exemption.** Rows of the entry's group or of a twin do not clear
-Clause A, Clause B, or `requires-expr`. They are tested after the existing
+Clause A, Clause B, Clause C, or `requires-expr`. They are tested after the existing
 `Uncovered` kinds; the first kind that applies is reported.
 
 The twins of an entry are the entries at its offset in the paired parts.
@@ -21221,7 +21229,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `SuspendedInstantiation` | `suspended_instantiations() != 0` |
 | `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
-| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
 | `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
@@ -21350,6 +21358,54 @@ the new parts with the regions and the count; a restore rejects an unknown
 part as before, and a module image withholds a region whose spans are not
 contiguous, which opens the groups of that declaration (`NoRegion`).
 Pairing is computed by the consumer and never carried.
+
+### 18.20 Instantiation verdict for a written operator (WP-5265)
+
+With written-reference keys enabled, a client builds the selection-coverage
+index (§18.19), then calls `WrittenRefs::instantiation_verdict(ast, ix, id)`.
+It returns the canonical source pattern when known and one of
+`NeverInstantiated`, `Instantiated { resolved, discarded }` or `Unknown` with
+a reason. It covers this translation unit and its configuration. The
+supported owners are function templates, function members and member
+function templates of class templates and partial specializations, and
+generic-lambda call-operator templates. Redeclarations and out-of-line
+definitions use the first declaration of the written template or member.
+The verdict and verifier use the closure's written owner (§5.9). A
+generic lambda within a variable-template initializer, alias-template
+type-id or default template argument gives `Unknown(UnsupportedOwner)`
+because the observer does not attribute rebuilding it to its source
+operator. This also applies to patterns nested inside such a closure.
+A concept check can supply the touch for a closure whose written owner is
+that concept.
+
+`NeverInstantiated` requires a complete textual observation sealed after
+the pending instantiation and vtable drain and end-of-unit checks. Both
+the independent recorded touches and final AST witnesses must be absent
+for the pattern and its applicable enclosing patterns and template family.
+An observed substitution with no concrete witness gives `Unknown`.
+Explicit instantiation declarations remain absence barriers, including
+those that affect members, unless an independent local instance is
+proved. Keys-off, incomplete, carried-prefix, module and artifact runs
+cannot prove absence. The instantiation record is transient.
+Unattributed template work prevents a seal. Local conversion and overload
+trials, including C++20 implicit move and builtin trait probes, can leave
+the seal intact. Template work they trigger is still attributed. A reflect
+or splice expression or an executed reflection intrinsic prevents the seal.
+C++26 units with no reflection use can seal.
+
+An exact pattern's concrete specialization or a selection row can establish
+`Instantiated`. The `resolved` bit records a row for the site or a proved
+twin. The `discarded` bit records a concrete `if constexpr` branch that
+skipped the written site in an instantiated definition. Both bits may be
+set. A macro site does not supply either bit. An instantiated-but-discarded
+operator can have `Complete` selection coverage with zero rows, just like
+an unused template. The verdict distinguishes these cases.
+
+`KILN_VERIFY_WRITTEN_REFS=1` checks that positive witnesses for the verdict
+have an attributed touch in a complete local record for a supported owner.
+The dual-compatibility
+tests are in `crates/kiln_driver/tests/instantiation_verdict.rs`, with native
+PCH restore also checked in `crates/kiln_driver/src/pch_snapshot.rs`.
 
 ## 19. The declaration-extent table (WP-2090)
 

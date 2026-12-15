@@ -1133,6 +1133,131 @@ fn discarded_alias_arguments_without_rows_refuse() {
 }
 
 #[test]
+fn folded_template_operands_refuse_while_replayed_operands_are_complete() {
+    // [temp.inst], [temp.dep.constexpr], [expr.sizeof].
+    let dir = scratch("selection-coverage-folded-operands");
+    let source = "namespace std { class type_info { long storage[2]; }; }\n\
+                  template<bool> struct Sel {};\n\
+                  template<class> constexpr bool T1 = false;\n\
+                  template<unsigned long> int answer();\n\
+                  struct X { using folded = int; using selected = int; };\n\
+                  struct H {\n\
+                      template<unsigned long> static int stat();\n\
+                      template<unsigned long> int member();\n\
+                      template<class T> void g() {\n\
+                          (void)stat<sizeof(sizeof(typename T::folded))>();\n\
+                          (void)member<sizeof(sizeof(typename T::folded))>();\n\
+                      }\n\
+                  };\n\
+                  template<class T, class... Pack> void f() {\n\
+                      static_assert(!T1<Sel<sizeof(sizeof(typename T::folded)) == 0>>);\n\
+                      static_assert(!T1<int[sizeof(sizeof(typename T::folded))]>);\n\
+                      static_assert(!T1<Sel<__alignof__(sizeof(typename T::folded)) == 0>>);\n\
+                      static_assert(!T1<Sel<noexcept(sizeof(sizeof(typename T::folded)))>>);\n\
+                      static_assert(!T1<Sel<sizeof(typeid(sizeof(typename T::folded))) == 0>>);\n\
+                      static_assert(!T1<Sel<sizeof(true ? 1u : sizeof(typename T::folded)) == 0>>);\n\
+                      (void)answer<sizeof(sizeof(typename T::folded))>();\n\
+                      int (H::*p)() = &H::member<sizeof(sizeof(typename T::folded))>; (void)p;\n\
+                      static_assert(sizeof(sizeof(typename T::selected)) > 0);\n\
+                      int arr[sizeof(sizeof(typename T::selected))]; (void)arr;\n\
+                      static_assert(!T1<Sel<sizeof(typename T::selected) == 0>>);\n\
+                      static_assert(!T1<decltype(sizeof(typename T::selected))>);\n\
+                      (void)typeid(sizeof(typename T::selected));\n\
+                      (void)(sizeof...(Pack) + sizeof(sizeof(typename T::selected)));\n\
+                  }\n\
+                  template<class T> void g() noexcept(sizeof(sizeof(typename T::selected)) > 0) {}\n\
+                  void run() { f<X>(); g<X>(); H{}.g<X>(); }\n";
+    std::fs::write(dir.join("folded.cpp"), source).unwrap();
+    let sites = |name: &str| -> Vec<String> {
+        positions(source, name)
+            .into_iter()
+            .map(|pos| {
+                let (line, col) = pos.split_once(':').unwrap();
+                format!("{line}:{}", col.parse::<usize>().unwrap() + 2)
+            })
+            .collect()
+    };
+    let folded = sites("::folded");
+    let replayed = sites("::selected");
+    assert_eq!(folded.len(), 10);
+    assert_eq!(replayed.len(), 7);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let out =
+            kiln(&dir, &[compat, "-fsyntax-only", "-fkiln-dump-selection-coverage", "folded.cpp"]);
+        assert!(out.status.success(), "{compat}\n{}", String::from_utf8_lossy(&out.stderr));
+        let dump = String::from_utf8(out.stdout).unwrap();
+        for site in &folded {
+            let lines = section(&dump, site);
+            assert!(
+                matches!(lines.as_slice(), [line] if line.starts_with("incomplete(uncovered(folded-operand))")),
+                "{compat} {site}: {lines:?}\n{dump}"
+            );
+        }
+        for site in &replayed {
+            let lines = section(&dump, site);
+            assert!(
+                matches!(lines.as_slice(), [line] if line.starts_with("complete ") && !line.ends_with(" rows=0")),
+                "{compat} {site}: {lines:?}\n{dump}"
+            );
+        }
+    }
+}
+
+#[test]
+fn folded_operand_coverage_survives_pch_restore() {
+    // [cpp.include], [temp.inst].
+    let dir = scratch("selection-coverage-folded-pch");
+    let hdr = "template<class> constexpr bool T1 = false;\n\
+               struct X { using a = int; };\n\
+               template<class T> void f() {\n\
+                   (void)T1<int[sizeof(sizeof(typename T::a))]>;\n\
+               }\n";
+    std::fs::write(dir.join("folded.hpp"), hdr).unwrap();
+    std::fs::write(dir.join("use.cpp"), "void run() { f<X>(); }\n").unwrap();
+    let pos = &positions(hdr, "T::a")[0];
+    let (line, col) = pos.split_once(':').unwrap();
+    let site = format!("folded.hpp:{line}:{}", col.parse::<usize>().unwrap() + 3);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let made = kiln(
+            &dir,
+            &[
+                compat,
+                "-fkiln-written-ref-keys",
+                "-x",
+                "c++-header",
+                "folded.hpp",
+                "-o",
+                "folded.pch",
+            ],
+        );
+        assert!(made.status.success(), "{compat}\n{}", String::from_utf8_lossy(&made.stderr));
+        let used = kiln(
+            &dir,
+            &[
+                compat,
+                "-v",
+                "-fsyntax-only",
+                "-fkiln-dump-selection-coverage",
+                "-include-pch",
+                "folded.pch",
+                "use.cpp",
+            ],
+        );
+        let diag = String::from_utf8_lossy(&used.stderr);
+        assert!(
+            used.status.success() && diag.contains("snapshot matches; restoring it"),
+            "{compat}\n{diag}"
+        );
+        let dump = String::from_utf8(used.stdout).unwrap();
+        let lines = section(&dump, &site);
+        assert!(
+            matches!(lines.as_slice(), [line] if line.starts_with("incomplete(uncovered(folded-operand))")),
+            "{compat} {site}: {lines:?}\n{dump}"
+        );
+    }
+}
+
+#[test]
 fn partially_discarding_alias_declaration_nodes_refuse() {
     let dir = scratch("selection-coverage-partial-discard-alias");
     let source = "template<class A, class B> using First = A;\n\
