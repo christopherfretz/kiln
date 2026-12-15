@@ -173,7 +173,8 @@ impl PlacementIndex {
             {
                 let lo = after_leading_splices(sm, opening_edge(sm, extent.full.lo, false), opts);
                 let hi = opening_edge(sm, extent.full.hi, true);
-                for span in project(sm, &sources, lo, hi, true) {
+                for raw_span in project(sm, &sources, lo, hi, true) {
+                    let span = Span::new(after_leading_splices(sm, raw_span.lo, opts), raw_span.hi);
                     if span.lo < span.hi
                         && let Some((base, _)) = sm.entry_bounds(span.lo)
                     {
@@ -199,7 +200,7 @@ impl PlacementIndex {
         namespace_bodies(ast, sm, opts, &sources, &mut scopes);
         let members =
             extents.into_iter().map(|(key, list)| (key, normalize_members(sm, list))).collect();
-        let included = included_members(ast, sm, &sources, &members);
+        let included = included_members(ast, sm, opts, &sources, &members);
         let scopes = scope_changes(ast, &scopes);
         let macros = macro_spans(sm, opts, &sources);
         Self {
@@ -397,6 +398,7 @@ type MemberEnds = (PlacementMember, PlacementMember);
 fn included_members(
     ast: &Ast,
     sm: &SourceManager,
+    opts: LexOptions,
     sources: &PlacementSources,
     members: &FxHashMap<(DeclId, Loc), Vec<PlacementMember>>,
 ) -> FxHashMap<(DeclId, Loc), Vec<IncludedMembers>> {
@@ -423,7 +425,8 @@ fn included_members(
     // once per opening, after any deeper members have been folded into it.
     let mut out = FxHashMap::<_, Vec<IncludedMembers>>::default();
     while let Some((base, openings)) = pending.pop_last() {
-        let directive = sources.entries[&base];
+        let raw_dir = sources.entries[&base];
+        let directive = Span::new(after_leading_splices(sm, raw_dir.lo, opts), raw_dir.hi);
         let line_end = Span::new(directive.hi, directive.hi.with_offset(2));
         let crlf = sm.span_text(line_end) == Some("\r\n");
         let Some((parent, _)) = sm.entry_bounds(directive.lo).filter(|&(p, _)| p < base) else {

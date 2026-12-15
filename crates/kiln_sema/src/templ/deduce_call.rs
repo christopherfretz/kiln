@@ -307,7 +307,7 @@ impl Sema<'_, '_> {
             }
             let r = self.in_deduction_sfinae_frame(
                 FrameKind::ExplicitArgSubstitution,
-                ft,
+                Some(ft),
                 Some(shown),
                 loc,
                 &mut Vec::new(),
@@ -353,6 +353,25 @@ impl Sema<'_, '_> {
         self.in_sfinae_held(kind, ft, args, loc, &mut Vec::new(), f)
     }
 
+    /// Probes a conversion or overload set under SFINAE without using
+    /// the TU sentinel as the owner of a template substitution.
+    pub(crate) fn in_constraint_trial<R>(
+        &mut self,
+        loc: Loc,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<(R, Result<(), Option<Diag>>)> {
+        self.in_deduction_sfinae_frame(
+            FrameKind::ConstraintSubstitution,
+            None,
+            None,
+            loc,
+            &mut Vec::new(),
+            false,
+            None,
+            f,
+        )
+    }
+
     /// [`Self::in_sfinae`], the warnings the frame held back (and nothing
     /// took) appended to `held`: one deduction's phases share them, as
     /// clang's `TemplateDeductionInfo` does (§5.7).
@@ -393,14 +412,14 @@ impl Sema<'_, '_> {
         keep_own: bool,
         f: impl FnOnce(&mut Self) -> R,
     ) -> Option<(R, Result<(), Option<Diag>>)> {
-        self.in_deduction_sfinae_frame(kind, ft, args, loc, held, keep_own, None, f)
+        self.in_deduction_sfinae_frame(kind, Some(ft), args, loc, held, keep_own, None, f)
     }
 
     #[allow(clippy::too_many_arguments, reason = "the frame's parts and optional deduction scope")]
     fn in_deduction_sfinae_frame<R>(
         &mut self,
         kind: FrameKind,
-        ft: DeclId,
+        owner: Option<DeclId>,
         args: Option<ArgListId>,
         loc: Loc,
         held: &mut Vec<Diag>,
@@ -410,7 +429,13 @@ impl Sema<'_, '_> {
     ) -> Option<(R, Result<(), Option<Diag>>)> {
         #[cfg(feature = "op-stats")]
         let _t = crate::templ::deduce_stats::timer("in_sfinae_held");
-        if !self.push_inst_frame(kind, ft, ft, loc) {
+        let ft = owner.unwrap_or(self.ast.tu);
+        let pushed = if owner.is_some() {
+            self.push_inst_frame(kind, ft, ft, loc)
+        } else {
+            self.push_constraint_trial(loc)
+        };
+        if !pushed {
             return None;
         }
         if let Some(fr) = self.inst.stack.frames.last_mut() {
@@ -1149,7 +1174,7 @@ impl Sema<'_, '_> {
             let formed = self.inst.stack.in_instantiation_record();
             let r = self.in_deduction_sfinae_frame(
                 FrameKind::ExplicitArgSubstitution,
-                ft,
+                Some(ft),
                 None,
                 loc,
                 &mut held,
@@ -1320,8 +1345,12 @@ impl Sema<'_, '_> {
             let stat_nodes = (self.ast.node_count(), self.ast.node_live_bytes(), held.len());
             // The memo (WP-661, `explicit_memo.rs`): a repeat of a
             // substitution that only computed types is answered in the
-            // same frame. Disabled when substitution keys are on so a
-            // `Deduction` scope always observes explicit-substitution rows.
+            // same frame. Disabled whenever substitution keys are on so a
+            // `Deduction` scope always observes explicit-substitution rows
+            // and runs completion links (X3) and extent accounting in full
+            // (WP-5094 audit: the memo's "created no node" check proves value
+            // reuse only, never account conservation, so keeping it off under
+            // `subst_keys_on()` closes the gap).
             let memo_key = if self.full_deduction || self.ast.written_refs.subst_keys_on() {
                 None
             } else {
@@ -1371,7 +1400,7 @@ impl Sema<'_, '_> {
             });
             let r = self.in_deduction_sfinae_frame(
                 FrameKind::ExplicitArgSubstitution,
-                ft,
+                Some(ft),
                 Some(shown),
                 loc,
                 &mut held,
@@ -1813,7 +1842,7 @@ impl Sema<'_, '_> {
                     let shown = self.ast.types.arg_list(&prior);
                     let r = self.in_deduction_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
-                        ft,
+                        Some(ft),
                         Some(deduced_frame_args),
                         loc,
                         &mut held,
@@ -1871,7 +1900,7 @@ impl Sema<'_, '_> {
                     let shown = self.ast.types.arg_list(&prior);
                     let r = self.in_deduction_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
-                        ft,
+                        Some(ft),
                         Some(deduced_frame_args),
                         loc,
                         &mut held,
@@ -1940,7 +1969,7 @@ impl Sema<'_, '_> {
                     let shown = self.ast.types.arg_list(&prior);
                     let r = self.in_deduction_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
-                        ft,
+                        Some(ft),
                         Some(deduced_frame_args),
                         loc,
                         &mut held,
@@ -1991,7 +2020,7 @@ impl Sema<'_, '_> {
             // the deduction forms it (`deduce_spec`; spec/ast.md §18.9.3).
             let r = self.in_deduction_sfinae_frame(
                 FrameKind::DeducedArgSubstitution,
-                ft,
+                Some(ft),
                 Some(deduced_frame_args),
                 loc,
                 &mut held,
@@ -2103,6 +2132,10 @@ impl Sema<'_, '_> {
             } else {
                 dscope.end_unrecorded();
             }
+            // Under clang 22, constraints fail before signature substitution
+            // reaches `link_template_extent(ft)` (WP-5095): still charge the
+            // caller when `ft`'s own declaration extent missed.
+            self.link_template_extent(ft);
             return Err(f);
         }
         if early {
@@ -2133,7 +2166,7 @@ impl Sema<'_, '_> {
         let fresh = held.is_empty() || !spec_cached;
         let r = self.in_deduction_sfinae_frame(
             FrameKind::DeducedArgSubstitution,
-            ft,
+            Some(ft),
             Some(sugared),
             loc,
             &mut Vec::new(),
@@ -2202,7 +2235,7 @@ impl Sema<'_, '_> {
                 if explicit_ran {
                     let r = self.in_deduction_sfinae_frame(
                         FrameKind::DeducedArgSubstitution,
-                        ft,
+                        Some(ft),
                         Some(sugared),
                         loc,
                         &mut Vec::new(),

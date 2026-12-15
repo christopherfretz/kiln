@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+#[path = "placement/wp5277.rs"]
+mod wp5277;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -10605,7 +10607,7 @@ fn wp5270_end_of_opening_comments_and_macros() {
     let macro_empty_fn = "#define EMPTY_FN(a)\nnamespace ns { int x; EMPTY_FN(1) }\n";
     let macro_unstable_decl = "\
 #ifdef ALT
-#define DECL int y();
+#define DECL int y(); int another();
 #else
 #define DECL int z();
 #endif
@@ -10842,7 +10844,8 @@ namespace ns { int x; EMPTY }
                 }
             });
 
-            // 5d. Unstable trailing macro control (R4 H3).
+            // 5d. One arm supplies two declarations, so WP-5277's
+            // single-declaration proof cannot exempt this unstable macro.
             for flag in ["-UALT", "-DALT"] {
                 with_front_end(dir.as_ref(), compat, &[flag], macro_unstable_decl, scope, |u| {
                     let ns = u.ns("ns");
@@ -11514,11 +11517,12 @@ fn wp5270_leading_line_splice_boundaries() {
     }
 }
 
-/// WP-5270: Preprocessing directives keep their raw `PpRecord` start location
-/// across leading Phase-2 line splices (`\<NL>#endif`, `\<NL>#else`,
-/// `\<NL>#elif`, `\<NL>#define`), so an offset at `#` after a leading line
-/// splice stays refused as `InsideDirective` and cannot bypass preceding-branch
-/// liveness in skipped conditional arms.
+/// WP-5270 / WP-5283: Continuing and closing conditional directives keep their
+/// raw `PpRecord` start location across leading Phase-2 line splices
+/// (`\<NL>#endif`, `\<NL>#else`, `\<NL>#elif`), so an offset at `#` after a
+/// leading line splice stays refused as `InsideDirective` and cannot bypass
+/// preceding-branch liveness in skipped conditional arms, whereas a live
+/// non-closing directive (`\<NL>#define`) admits `#` like its unspliced form.
 #[test]
 fn wp5270_spliced_directive_hash_refused() {
     let dir = scratch::scratch("wp5270-spliced-directives");
@@ -11579,19 +11583,25 @@ fn wp5270_spliced_directive_hash_refused() {
                 let bs = before(spliced_define, "\\\n#define");
                 let hash = before(spliced_define, "#define");
                 let ctx = format!("spliced_define {compat} {scope:?}");
-                assert_opening_end_admitted(
-                    &u,
-                    bs,
-                    ns,
-                    &[ns],
-                    Some("f"),
-                    Some(DeclKind::Function),
-                    &ctx,
-                );
-                for bad in [bs + 1, hash] {
-                    assert_eq!(u.at(bad), Err(R::InsideDirective), "{ctx} @{bad}");
-                    assert_eq!(u.at_in(bad, ns), Err(R::InsideDirective), "{ctx} @{bad} outer");
+                for ok_off in [bs, hash] {
+                    assert_opening_end_admitted(
+                        &u,
+                        ok_off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
                 }
+                assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at_in(bs + 1, ns), Err(R::UnknownText), "{ctx} inside splice outer");
+                assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+                assert_eq!(
+                    u.at_in(hash + 1, ns),
+                    Err(R::InsideDirective),
+                    "{ctx} after hash outer"
+                );
             });
         }
     }
@@ -13126,17 +13136,40 @@ fn wp5296_native_namespaces(
     args: &[&str],
     alternate: &[&str],
 ) {
-    // Other configurations can change the namespace without activating the fallback.
+    // Both commands compile. The declaration changes namespace in the alternate one.
     let observed = format!("{source}\nint check_namespace() {{ return legacy::stay(); }}\n");
     let changed = format!("{source}\nint check_namespace() {{ return evil::stay(); }}\n");
     compile_with_clang(clang, dir, &observed, args);
     compile_with_clang(clang, dir, &changed, &[args, alternate].concat());
 }
 
-/// [cpp.cond], [cpp.replace]: a guard on the live definition can be bypassed
-/// by an incoming macro, even when the numeric fallback is still unused.
+fn wp5296_assert_fallback(u: &Unit<'_>, source: &str, chain: u32) {
+    wp5296_a5_a6_placement(u, source, "LIMIT");
+    assert_eq!(
+        external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+    );
+    let answer = external_macro_neutrality_with_options(
+        u.ast,
+        u.sm,
+        u.pp,
+        "LIMIT",
+        &PlacementOptions::with_a6(),
+    );
+    assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral);
+    assert_eq!(answer.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    assert_eq!(
+        answer.assumed_observed_arms,
+        AssumedObservedArms::Known(
+            [wp5296_fallback_arm(u, source, chain, "#if !defined(LIMIT)")].into()
+        ),
+    );
+}
+
+/// The query checks one command. A command-line definition that bypasses
+/// the live definition has to pass its own A5 check in the other command.
 #[test]
-fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
+fn wp5296_guarded_live_definition_keeps_fallback_and_external_receipts() {
     let dir = scratch::scratch("wp5296-guarded-live");
     let system = wp5296_system_fixture(dir.as_ref());
     let live = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
@@ -13154,24 +13187,323 @@ fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
         {
             wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &alternate);
             with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
-                wp5296_a5_a6_placement(&u, &source, "LIMIT");
-                let neutrality = external_macro_neutrality_with_options(
-                    u.ast,
-                    u.sm,
-                    u.pp,
-                    "LIMIT",
-                    &PlacementOptions::with_a6(),
-                );
-                assert_eq!(
-                    neutrality.verdict,
-                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                    "{compat} {guard}"
-                );
-                assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
-                assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+                wp5296_assert_fallback(&u, &source, 0);
+            });
+            let other = [args.as_slice(), &alternate].concat();
+            with_front_end(dir.as_ref(), compat, &other, &source, PpRecordScope::Full, |u| {
+                for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast, u.sm, u.pp, "LIMIT", &options,
+                    );
+                    let ExternalMacroNeutrality::NonNeutral(p) = ev.verdict else {
+                        panic!("unexpected incoming LIMIT: {ev:?}");
+                    };
+                    assert_eq!(p.file, "<command line>");
+                    assert_eq!(p.reason, NonNeutralMacroReason::ScopeKeyword);
+                    assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                }
             });
         }
     }
+}
+
+const WP5296_INCLUDE: &str = "#include <limits-fixture.h>";
+const WP5296_LITERAL: &str = "0xffffffffffffffffULL";
+const WP5296_SCOPE: &str = "0;}}namespace evil{unsigned long long w(){return 0";
+
+fn wp5296_computed_include(directives: &str, fallback: bool) -> String {
+    let source =
+        include_str!("fixtures/wp5296-numeric-fallback.cpp").replace(WP5296_INCLUDE, directives);
+    if fallback {
+        source
+    } else {
+        // Keep LIMIT open in the ordinary neutrality query without a skipped #define.
+        source.replace(
+            &format!("#if !defined(LIMIT)\n#define LIMIT {WP5296_LITERAL}"),
+            "#ifdef LIMIT",
+        )
+    }
+}
+
+fn wp5296_check_header_operand(u: &Unit<'_>, source: &str, alternative: bool, fallback: bool) {
+    let strict = if fallback {
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+    } else if alternative {
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+    } else {
+        ExternalMacroNeutrality::HeadNeutral
+    };
+    assert_eq!(external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"), strict, "{source}");
+    let query = |options: &PlacementOptions| {
+        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", options)
+    };
+    let off = query(&PlacementOptions::off());
+    assert_eq!(off.verdict, strict, "{source}");
+    assert_eq!(off.assumptions, PlacementAssumptions::NONE);
+    assert_eq!(off.assumed_observed_arms, AssumedObservedArms::None);
+
+    let answer = query(&PlacementOptions::with_a6());
+    let mut arms = BTreeSet::new();
+    if alternative {
+        arms.insert(wp5296_fallback_arm(u, source, 0, "#ifdef X"));
+    }
+    if fallback {
+        arms.insert(wp5296_fallback_arm(u, source, u32::from(alternative), "#if !defined(LIMIT)"));
+    }
+    assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+    if arms.is_empty() {
+        assert_eq!(answer.assumptions, PlacementAssumptions::NONE);
+        assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::None);
+    } else {
+        assert_eq!(answer.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::Known(arms), "{source}");
+    }
+}
+
+fn wp5296_switched_header(dir: &std::path::Path, args: &[&str], selector: &str) {
+    for operand in ["#include HDR", "#define INDIRECT HDR\n#include INDIRECT"] {
+        for fallback in [false, true] {
+            let source = wp5296_computed_include(&format!("{selector}\n{operand}"), fallback);
+            for (clang, compat) in
+                [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+            {
+                wp5296_native_namespaces(clang, dir, &source, args, &["-DX"]);
+                with_front_end(dir, compat, args, &source, PpRecordScope::Full, |u| {
+                    wp5296_check_header_operand(&u, &source, true, fallback);
+                });
+            }
+        }
+    }
+}
+
+/// [cpp.include]: the include is entered in both commands. Its operand
+/// selects another file under -DX while the numeric fallback stays dead.
+#[test]
+fn wp5296_computed_include_receipts_cover_alternative_definitions() {
+    let dir = scratch::scratch("wp5296-computed-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    std::fs::write(system.join("evil.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    let selector = "#ifdef X\n#define HDR <evil.h>\n#else\n#define HDR <limits-fixture.h>\n#endif";
+    wp5296_switched_header(dir.as_ref(), &args, selector);
+}
+
+/// [cpp.include]: even a fixed HDR is rescanned. A skipped definition or
+/// undefinition of a token between the angle brackets can change the file.
+#[test]
+fn wp5296_computed_include_receipts_cover_rescanned_tokens() {
+    let dir = scratch::scratch("wp5296-rescanned-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    std::fs::copy(system.join("limits-fixture.h"), system.join("safe.h")).unwrap();
+    std::fs::write(system.join("evil.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    for selector in [
+        "#define HDR <safe.h>\n#ifdef X\n#define safe evil\n#endif",
+        "#define MAKE(x) <x.h>\n#define HDR MAKE(safe)\n#ifdef X\n#define safe evil\n#endif",
+        "#define evil safe\n#ifdef X\n#undef evil\n#endif\n#define HDR <evil.h>",
+    ] {
+        wp5296_switched_header(dir.as_ref(), &args, selector);
+    }
+}
+
+/// The unexpanded name can occur only in the written argument, outside
+/// all replacement lists. A synthesized spelling is not a closed operand.
+#[test]
+fn wp5296_checks_written_header_arguments_and_refuses_paste() {
+    let dir = scratch::scratch("wp5296-operand-argument");
+    let system = wp5296_system_fixture(dir.as_ref());
+    std::fs::copy(system.join("limits-fixture.h"), system.join("safe.h")).unwrap();
+    std::fs::write(system.join("evil.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    let src = wp5296_computed_include(
+        "#define MAKE(x) <x.h>\n#ifdef X\n#define safe evil\n#endif\n#include MAKE(safe)",
+        false,
+    );
+    let paste = src.replace("<x.h>", "<x ## fe.h>").replace("MAKE(safe)", "MAKE(sa)");
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        wp5296_native_namespaces(clang, dir.as_ref(), &src, &args, &["-DX"]);
+        with_front_end(dir.as_ref(), compat, &args, &src, PpRecordScope::Full, |u| {
+            wp5296_check_header_operand(&u, &src, true, false);
+        });
+        wp5296_native_namespaces(clang, dir.as_ref(), &paste, &args, &["-DX"]);
+        with_front_end(dir.as_ref(), compat, &args, &paste, PpRecordScope::Full, |u| {
+            let answer = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(
+                answer.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+            );
+            assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
+
+/// An unconditionally defined header name and its alias need no arm receipt.
+#[test]
+fn wp5296_unconditional_computed_include_adds_no_receipt() {
+    let dir = scratch::scratch("wp5296-fixed-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    for operand in ["#include HDR", "#define INDIRECT HDR\n#include INDIRECT"] {
+        let fixed = format!("#define HDR <limits-fixture.h>\n{operand}");
+        for fallback in [false, true] {
+            let source = wp5296_computed_include(&fixed, fallback);
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                    wp5296_check_header_operand(&u, &source, false, fallback);
+                });
+            }
+        }
+    }
+}
+
+fn wp5296_optional_provider() -> String {
+    include_str!("fixtures/wp5296-numeric-fallback.cpp")
+        .replace(WP5296_INCLUDE, &format!("#ifdef HAVE_LIMITS\n{WP5296_INCLUDE}\n#endif"))
+}
+
+/// [cpp.include]: toggling the provider changes which directive is
+/// skipped. Only the literal-only command has no exclusion obligation.
+#[test]
+fn wp5296_conditional_provider_preserves_exact_receipts() {
+    let dir = scratch::scratch("wp5296-optional");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let src = wp5296_optional_provider();
+    let literal = include_str!("fixtures/wp5296-numeric-fallback.cpp").replace(WP5296_INCLUDE, "");
+    let enabled = ["-isystem", system.to_str().unwrap(), "-DHAVE_LIMITS"];
+    let disabled = ["-isystem", system.to_str().unwrap(), "-UHAVE_LIMITS"];
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        let check = format!("{src}\nint check_namespace() {{ return legacy::stay(); }}\n");
+        compile_with_clang(clang, dir.as_ref(), &check, &enabled);
+        compile_with_clang(clang, dir.as_ref(), &check, &disabled);
+        with_front_end(dir.as_ref(), compat, &enabled, &src, PpRecordScope::Full, |u| {
+            wp5296_assert_fallback(&u, &src, 1);
+        });
+        with_front_end(dir.as_ref(), compat, &disabled, &src, PpRecordScope::Full, |u| {
+            // The fallback is live, but an unentered header remains.
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+            );
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            let include = WaivedArmTarget::SkippedInclude {
+                file: u.sm.file_name(u.main).to_owned(),
+                chain_id: 0,
+                arm_index: 0,
+                byte_range: wp5296_directive_range(&src, WP5296_INCLUDE),
+                include_text: WP5296_INCLUDE.to_owned(),
+            };
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([include].into()));
+        });
+        with_front_end(dir.as_ref(), compat, &disabled, &literal, PpRecordScope::Full, |u| {
+            // With the provider removed entirely there is no skipped site.
+            for opts in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &opts);
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        });
+    }
+}
+
+fn wp5296_refuse_scope(dir: &std::path::Path, source: &str, args: &[&str], alternate: &[&str]) {
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        wp5296_native_namespaces(clang, dir, source, args, alternate);
+        with_front_end(dir, compat, args, source, PpRecordScope::Full, |u| {
+            let cut = before(source, "int stay();");
+            for opts in [
+                PlacementOptions::off(),
+                PlacementOptions::with_a6(),
+                PlacementOptions::with_a5_allowlist([] as [&str; 0])
+                    .with_a6_observed_configurations(true),
+            ] {
+                assert!(u.at_opts(cut, &opts).is_err(), "{compat} {opts:?}\n{source}");
+                let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &opts);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} {opts:?}\n{source}"
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        });
+    }
+}
+
+/// [lex.phases], [cpp.replace]: an initially literal-looking physical
+/// line can continue into a replacement that changes namespace scope.
+#[test]
+fn wp5296_refuses_scope_fallback_and_line_splices() {
+    let dir = scratch::scratch("wp5296-scope-fallback");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let src = wp5296_optional_provider();
+    for splice in ["", "\\\n", "??/\n"] {
+        let mut args = vec!["-isystem", system.to_str().unwrap(), "-DHAVE_LIMITS"];
+        if splice.starts_with('?') {
+            args.push("-trigraphs");
+        }
+        let body = if splice.is_empty() {
+            WP5296_SCOPE.to_owned()
+        } else {
+            format!("{WP5296_LITERAL}{splice}{}", &WP5296_SCOPE[1..])
+        };
+        wp5296_refuse_scope(
+            dir.as_ref(),
+            &src.replace(WP5296_LITERAL, &body),
+            &args,
+            &["-UHAVE_LIMITS"],
+        );
+    }
+}
+
+/// A second skipped definition or a side effect in the fallback arm
+/// cannot be discharged by a receipt for that arm or a skipped include.
+#[test]
+fn wp5296_refuses_other_definitions_and_include_side_effects() {
+    let dir = scratch::scratch("wp5296-other-definitions");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap(), "-DHAVE_LIMITS"];
+    let src = wp5296_optional_provider();
+    let scope = format!("#define LIMIT {WP5296_SCOPE}");
+    let header = format!("#ifdef ALT\n{scope}\n#endif\n");
+    std::fs::write(dir.join("other.h"), header).unwrap();
+    let other = src.replace("#if !defined(LIMIT)", "#include \"other.h\"\n#if !defined(LIMIT)");
+    wp5296_refuse_scope(dir.as_ref(), &other, &args, &["-UHAVE_LIMITS", "-DALT"]);
+    let after_definition =
+        |extra: &str| src.replace(WP5296_LITERAL, &format!("{WP5296_LITERAL}\n{extra}"));
+    for undef in ["", "#undef LIMIT\n"] {
+        std::fs::write(dir.join("alt.h"), format!("{undef}{scope}\n")).unwrap();
+        wp5296_refuse_scope(
+            dir.as_ref(),
+            &after_definition("#include \"alt.h\""),
+            &args,
+            &["-UHAVE_LIMITS"],
+        );
+    }
+    let alternative = after_definition(&format!("#elif defined(ALT)\n{scope}"));
+    wp5296_refuse_scope(dir.as_ref(), &alternative, &args, &["-DALT"]);
 }
 
 /// [cpp.cond], [cpp.replace]: the shipped hosted dispatch and the user's
@@ -15195,6 +15527,823 @@ int done = LEAF_OK;
             },
         );
     }
+}
+
+/// Inserts a marker declaration at `offset` (under the newline-on-each-side
+/// paste contract) with `extra_args`, verifies compilation with Clang and kiln,
+/// and checks that the pasted declaration's lexical parent is `expected_opening`.
+#[allow(clippy::too_many_arguments)]
+fn assert_paste_lands_in_opening_with_args(
+    dir: &std::path::Path,
+    clangs: &[&str],
+    compat: &str,
+    extra_args: &[&str],
+    src: &str,
+    offset: usize,
+    expected_opening: Option<&str>,
+    ctx: &str,
+) {
+    let mut edited = src.to_owned();
+    edited.insert_str(offset, "\nint wp5283_paste_marker;\n");
+    for &cc in clangs {
+        compile_with_clang(cc, dir, &edited, extra_args);
+    }
+    with_front_end(dir, compat, extra_args, &edited, PpRecordScope::Structure, |u| {
+        let marker = u.decl("wp5283_paste_marker");
+        let parent = u.ast.decls.lexical_ctx(marker);
+        if let Some(expected_name) = expected_opening {
+            assert_eq!(
+                u.name(parent),
+                Some(expected_name),
+                "{ctx} @{offset}: pasted marker landed in wrong opening\n{edited}"
+            );
+        } else {
+            assert_eq!(
+                parent,
+                Some(u.ast.tu),
+                "{ctx} @{offset}: pasted marker expected TU parent\n{edited}"
+            );
+        }
+    });
+}
+
+/// WP-5283: An offset at `#` of any live non-continuing, non-closing
+/// preprocessing directive preceded by leading Phase-2 line splices (`#define`,
+/// `#undef`, `#include`, `#pragma`, `#line`, null `#`, `#if`, `#ifdef`,
+/// `#ifndef`) is admitted across all splice spellings (`\<NL>`, `\<CR><NL>`,
+/// trailing horizontal whitespace before NL, and chained `\<NL>\<NL>`), matching
+/// unspliced `#` and Clang 19/22 paste semantics.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5283_spliced_live_directives_and_splice_spellings() {
+    let dir = scratch::scratch("wp5283-spliced-live-directives");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(dir.join("h.h"), "void from_h();\n").unwrap();
+    std::fs::write(dir.join("empty.h"), "").unwrap();
+    std::fs::write(dir.join("start.h"), "int first;\nint split =\n").unwrap();
+    std::fs::write(
+        dir.join("h_hazard.h"),
+        "#ifdef ALT\nnamespace shifted {\n#endif\nvoid from_hz();\n",
+    )
+    .unwrap();
+
+    // All live directive kinds after a leading line splice (`\<NL>`).
+    let dir_define = "namespace ns {\nvoid f();\n\\\n#define M 1\n}\n";
+    let dir_define_sof = "\\\n#define M 1\nnamespace ns { void f(); }\n";
+    let dir_undef = "#define M 1\nnamespace ns {\nvoid f();\n\\\n#undef M\n}\n";
+    let dir_include = "namespace ns {\nvoid f();\n\\\n#include \"h.h\"\n}\n";
+    let dir_include_empty = "namespace ns {\nvoid f();\n\\\n#include \"empty.h\"\n}\n";
+    let dir_include_split = "namespace ns {\n\\\n#include \"start.h\"\n3;\n}\n";
+    let dir_include_hazard = "namespace ns {\nvoid f();\n\\\n#include \"h_hazard.h\"\n}\n";
+    let dir_pragma = concat!(
+        "namespace ns {\nvoid f();\n\\\n#pragma clang diagnostic push\n",
+        "#pragma clang diagnostic pop\n}\n",
+    );
+    let dir_line = "namespace ns {\nvoid f();\n\\\n#line 100\n}\n";
+    let dir_null = "namespace ns {\nvoid f();\n\\\n#\n}\n";
+    let dir_digraph = "namespace ns {\nvoid f();\n\\\n%:define M 1\n}\n";
+    let dir_if = "namespace ns {\nvoid f();\n\\\n#if 1\nvoid g();\n#endif\n}\n";
+    let dir_if_zero = "namespace ns {\nvoid f();\n\\\n#if 0\nvoid dead();\n#endif\n}\n";
+    let dir_ifdef = "namespace ns {\nvoid f();\n\\\n#ifdef ALT\nvoid g();\n#endif\n}\n";
+    let dir_if_not_def = "namespace ns {\nvoid f();\n\\\n#ifndef ALT\nvoid g();\n#endif\n}\n";
+
+    // Splice spellings before `#define`: CRLF, spaces, tab+space, indented, chained double.
+    let sp_crlf = "namespace ns {\r\nvoid f();\r\n\\\r\n#define M 1\r\n}\r\n";
+    let sp_spaces = "namespace ns {\nvoid f();\n\\  \n#define M 1\n}\n";
+    let sp_tab = "namespace ns {\nvoid f();\n\\\t \n#define M 1\n}\n";
+    let sp_indented = "namespace ns {\nvoid f();\n   \\\n#define M 1\n}\n";
+    let sp_double = "namespace ns {\nvoid f();\n\\\n\\\n#define M 1\n}\n";
+
+    for src in [
+        dir_define,
+        dir_define_sof,
+        dir_undef,
+        dir_include,
+        dir_include_empty,
+        dir_include_split,
+        dir_pragma,
+        dir_line,
+        dir_null,
+        dir_digraph,
+        dir_if,
+        dir_if_zero,
+        sp_crlf,
+        sp_spaces,
+        sp_tab,
+        sp_indented,
+        sp_double,
+    ] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+    }
+    for &cc in &clangs {
+        compile_with_clang(cc, dir.as_ref(), dir_include_hazard, &["-UALT"]);
+    }
+    for src in [dir_ifdef, dir_if_not_def] {
+        for flag in ["-UALT", "-DALT"] {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &[flag]);
+            }
+        }
+    }
+
+    // Verify exact byte positions on the primary `#define` repro.
+    assert_eq!(dir_define.as_bytes()[25], b'\\');
+    assert_eq!(dir_define.as_bytes()[27], b'#');
+
+    // Simple end-of-opening cases (prev = Some("f"), next = None).
+    let simple_cases: &[(&str, &str, &str)] = &[
+        ("define", dir_define, "#define"),
+        ("undef", dir_undef, "#undef"),
+        ("include_empty", dir_include_empty, "#include"),
+        ("pragma", dir_pragma, "#pragma"),
+        ("line", dir_line, "#line"),
+        ("null", dir_null, "#\n"),
+        ("digraph", dir_digraph, "%:define"),
+        ("if_zero", dir_if_zero, "#if 0"),
+    ];
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for &(label, src, needle) in simple_cases {
+                with_front_end(dir.as_ref(), compat, &[], src, scope, |u| {
+                    let ns = u.ns("ns");
+                    let hash = before(src, needle);
+                    let bs = hash - 2;
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    assert_eq!(src.as_bytes()[bs], b'\\', "{ctx}");
+                    for ok_off in [bs, hash] {
+                        assert_opening_end_admitted(
+                            &u,
+                            ok_off,
+                            ns,
+                            &[ns],
+                            Some("f"),
+                            Some(DeclKind::Function),
+                            &ctx,
+                        );
+                    }
+                    assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                    assert_eq!(u.at_in(bs + 1, ns), Err(R::UnknownText), "{ctx} inside splice");
+                    if needle != "#\n" {
+                        assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+                        assert_eq!(
+                            u.at_in(hash + 1, ns),
+                            Err(R::InsideDirective),
+                            "{ctx} after hash"
+                        );
+                    }
+                });
+            }
+
+            // Start-of-file spliced `#define`.
+            with_front_end(dir.as_ref(), compat, &[], dir_define_sof, scope, |u| {
+                let ctx = format!("define_sof {compat} {scope:?}");
+                for ok_off in [0usize, 2] {
+                    let p = u.at(ok_off).unwrap_or_else(|e| panic!("{ctx} @{ok_off}: {e:?}"));
+                    assert_eq!(p.opening, u.ast.tu, "{ctx} @{ok_off}");
+                    assert_eq!(p.prev, None, "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.next), Some("ns"), "{ctx} @{ok_off}");
+                }
+                assert_eq!(u.at(1), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at(3), Err(R::InsideDirective), "{ctx} after hash");
+            });
+
+            // Spliced `#include` with members (`prev = f, next = from_h`).
+            with_front_end(dir.as_ref(), compat, &[], dir_include, scope, |u| {
+                let ns = u.ns("ns");
+                let hash = before(dir_include, "#include");
+                let bs = hash - 2;
+                let ctx = format!("include {compat} {scope:?}");
+                for ok_off in [bs, hash] {
+                    let p = u.at(ok_off).unwrap_or_else(|e| panic!("{ctx} @{ok_off}: {e:?}"));
+                    assert_eq!(p.opening, ns, "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.prev), Some("f"), "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.next), Some("from_h"), "{ctx} @{ok_off}");
+                    assert_eq!(u.at_in(ok_off, ns), Ok(p), "{ctx} @{ok_off} outer=ns");
+                }
+                assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+            });
+
+            // Spliced `#include` sharing a split declaration (`prev = None, next = first`).
+            with_front_end(dir.as_ref(), compat, &[], dir_include_split, scope, |u| {
+                let ns = u.ns("ns");
+                let hash = before(dir_include_split, "#include");
+                let bs = hash - 2;
+                let ctx = format!("include_split {compat} {scope:?}");
+                for ok_off in [bs, hash] {
+                    let p = u.at(ok_off).unwrap_or_else(|e| panic!("{ctx} @{ok_off}: {e:?}"));
+                    assert_eq!(p.opening, ns, "{ctx} @{ok_off}");
+                    assert_eq!(p.prev, None, "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.next), Some("first"), "{ctx} @{ok_off}");
+                    assert_eq!(u.at_in(ok_off, ns), Ok(p), "{ctx} @{ok_off} outer=ns");
+                }
+                assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at(hash + 1), Err(R::NotMemberBoundary), "{ctx} after hash");
+            });
+
+            // Spliced `#include` whose header contains an unpaired conditional scope hazard:
+            // `#` sits BEFORE the inclusion (admitted), while after the inclusion refuses.
+            with_front_end(dir.as_ref(), compat, &["-UALT"], dir_include_hazard, scope, |u| {
+                let ns = u.ns("ns");
+                let hash = before(dir_include_hazard, "#include");
+                let bs = hash - 2;
+                let after_inc = after(dir_include_hazard, "#include \"h_hazard.h\"\n");
+                let ctx = format!("include_hazard -UALT {compat} {scope:?}");
+                for ok_off in [bs, hash] {
+                    let p = u.at(ok_off).unwrap_or_else(|e| panic!("{ctx} @{ok_off}: {e:?}"));
+                    assert_eq!(p.opening, ns, "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.prev), Some("f"), "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.next), Some("from_hz"), "{ctx} @{ok_off}");
+                    assert_eq!(u.at_in(ok_off, ns), Ok(p), "{ctx} @{ok_off} outer=ns");
+                }
+                assert!(
+                    matches!(u.at(after_inc), Err(R::ConditionalArmChangesScope { .. })),
+                    "{ctx} after_inc: got {:?}",
+                    u.at(after_inc)
+                );
+                assert!(
+                    matches!(u.at_in(after_inc, ns), Err(R::ConditionalArmChangesScope { .. })),
+                    "{ctx} after_inc outer=ns: got {:?}",
+                    u.at_in(after_inc, ns)
+                );
+            });
+
+            // Spliced opening conditionals: `#if`, `#ifdef`, `#ifndef`.
+            with_front_end(dir.as_ref(), compat, &[], dir_if, scope, |u| {
+                let ns = u.ns("ns");
+                let hash = before(dir_if, "#if 1");
+                let bs = hash - 2;
+                let ctx = format!("dir_if {compat} {scope:?}");
+                for ok_off in [bs, hash] {
+                    let p = u.at(ok_off).unwrap_or_else(|e| panic!("{ctx} @{ok_off}: {e:?}"));
+                    assert_eq!(p.opening, ns, "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.prev), Some("f"), "{ctx} @{ok_off}");
+                    assert_eq!(u.name(p.next), Some("g"), "{ctx} @{ok_off}");
+                    assert_eq!(u.at_in(ok_off, ns), Ok(p), "{ctx} @{ok_off} outer=ns");
+                }
+                assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+            });
+            for (label, src, needle, flag, want_next) in [
+                ("ifdef_u", dir_ifdef, "#ifdef", "-UALT", None),
+                ("ifdef_d", dir_ifdef, "#ifdef", "-DALT", Some("g")),
+                ("ifndef_u", dir_if_not_def, "#ifndef", "-UALT", Some("g")),
+                ("ifndef_d", dir_if_not_def, "#ifndef", "-DALT", None),
+            ] {
+                with_front_end(dir.as_ref(), compat, &[flag], src, scope, |u| {
+                    let ns = u.ns("ns");
+                    let hash = before(src, needle);
+                    let bs = hash - 2;
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    for ok_off in [bs, hash] {
+                        let p = u.at(ok_off).unwrap_or_else(|e| panic!("{ctx} @{ok_off}: {e:?}"));
+                        assert_eq!(p.opening, ns, "{ctx} @{ok_off}");
+                        assert_eq!(u.name(p.prev), Some("f"), "{ctx} @{ok_off}");
+                        assert_eq!(u.name(p.next), want_next, "{ctx} @{ok_off}");
+                        assert_eq!(u.at_in(ok_off, ns), Ok(p), "{ctx} @{ok_off} outer=ns");
+                    }
+                    assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                    assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+                });
+            }
+
+            // All splice spellings before `#define`: CRLF, spaces, tab+space, indented, double.
+            for (label, src) in [
+                ("sp_crlf", sp_crlf),
+                ("sp_spaces", sp_spaces),
+                ("sp_tab", sp_tab),
+                ("sp_indented", sp_indented),
+            ] {
+                with_front_end(dir.as_ref(), compat, &[], src, scope, |u| {
+                    let ns = u.ns("ns");
+                    let bs = before(src, "\\");
+                    let hash = before(src, "#define");
+                    let ctx = format!("{label} {compat} {scope:?}");
+                    for ok_off in [bs, hash] {
+                        assert_opening_end_admitted(
+                            &u,
+                            ok_off,
+                            ns,
+                            &[ns],
+                            Some("f"),
+                            Some(DeclKind::Function),
+                            &ctx,
+                        );
+                    }
+                    for bad in (bs + 1)..hash {
+                        assert_eq!(u.at(bad), Err(R::UnknownText), "{ctx} @{bad}");
+                        assert_eq!(u.at_in(bad, ns), Err(R::UnknownText), "{ctx} @{bad}");
+                    }
+                    assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+                });
+            }
+            with_front_end(dir.as_ref(), compat, &[], sp_double, scope, |u| {
+                let ns = u.ns("ns");
+                let bs1 = before(sp_double, "\\\n\\\n#define");
+                let bs2 = bs1 + 2;
+                let hash = before(sp_double, "#define");
+                let ctx = format!("sp_double {compat} {scope:?}");
+                for ok_off in [bs1, bs2, hash] {
+                    assert_opening_end_admitted(
+                        &u,
+                        ok_off,
+                        ns,
+                        &[ns],
+                        Some("f"),
+                        Some(DeclKind::Function),
+                        &ctx,
+                    );
+                }
+                for bad in [bs1 + 1, bs2 + 1] {
+                    assert_eq!(u.at(bad), Err(R::UnknownText), "{ctx} @{bad}");
+                    assert_eq!(u.at_in(bad, ns), Err(R::UnknownText), "{ctx} @{bad}");
+                }
+                assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+            });
+        }
+
+        // Differential paste round-trips against Clang 19 & 22 and kiln at both `\` and `#`.
+        for (label, src, needle, expected_ns) in [
+            ("define", dir_define, "#define", Some("ns")),
+            ("define_sof", dir_define_sof, "#define", None),
+            ("undef", dir_undef, "#undef", Some("ns")),
+            ("include", dir_include, "#include", Some("ns")),
+            ("pragma", dir_pragma, "#pragma", Some("ns")),
+            ("line", dir_line, "#line", Some("ns")),
+            ("null", dir_null, "#\n", Some("ns")),
+            ("digraph", dir_digraph, "%:define", Some("ns")),
+            ("if", dir_if, "#if", Some("ns")),
+            ("if_zero", dir_if_zero, "#if 0", Some("ns")),
+            ("sp_crlf", sp_crlf, "#define", Some("ns")),
+            ("sp_spaces", sp_spaces, "#define", Some("ns")),
+            ("sp_tab", sp_tab, "#define", Some("ns")),
+            ("sp_indented", sp_indented, "#define", Some("ns")),
+            ("sp_double", sp_double, "#define", Some("ns")),
+        ] {
+            let bs = before(src, "\\");
+            let hash = before(src, needle);
+            for (tag, off) in [("bs", bs), ("hash", hash)] {
+                assert_paste_lands_in_opening_with_args(
+                    dir.as_ref(),
+                    &clangs,
+                    compat,
+                    &[],
+                    src,
+                    off,
+                    expected_ns,
+                    &format!("paste {label} {tag} {compat}"),
+                );
+            }
+        }
+        assert_paste_lands_in_opening_with_args(
+            dir.as_ref(),
+            &clangs,
+            compat,
+            &["-UALT"],
+            dir_include_hazard,
+            before(dir_include_hazard, "#include"),
+            Some("ns"),
+            &format!("paste include_hazard -UALT {compat}"),
+        );
+        for flag in ["-UALT", "-DALT"] {
+            assert_paste_lands_in_opening_with_args(
+                dir.as_ref(),
+                &clangs,
+                compat,
+                &[flag],
+                dir_ifdef,
+                before(dir_ifdef, "#ifdef"),
+                Some("ns"),
+                &format!("paste ifdef {flag} {compat}"),
+            );
+            assert_paste_lands_in_opening_with_args(
+                dir.as_ref(),
+                &clangs,
+                compat,
+                &[flag],
+                dir_if_not_def,
+                before(dir_if_not_def, "#ifndef"),
+                Some("ns"),
+                &format!("paste ifndef {flag} {compat}"),
+            );
+        }
+    }
+}
+
+/// WP-5283: Negative controls and WP-5217 `-UALT`/`-DALT` spliced conditional
+/// pins — spliced continuing/closing conditionals (`#else`, `#elif`, `#elifdef`,
+/// `#elifndef`, `#endif`) keep refusing at `#`, spliced directives inside
+/// inactive arms keep refusing as `SkippedGroup`, and spliced non-neutral
+/// WP-5217 chains preserve scope-change refusal while admitting `#` of a
+/// spliced opening `#ifndef`.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5283_spliced_conditionals_wp5217_and_negatives() {
+    let dir = scratch::scratch("wp5283-spliced-negatives");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+
+    std::fs::write(dir.join("h.h"), "void from_h();\n").unwrap();
+
+    // 1. All 5 spliced continuing/closing conditional directives (under both `-UALT` & `-DALT`).
+    let s_endif = "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#endif\n}\n";
+    let s_else =
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#else\nvoid h();\n#endif\n}\n";
+    let s_elif =
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#elif 1\nvoid h();\n#endif\n}\n";
+    let s_elifdef = concat!(
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n",
+        "\\\n#elifdef ALT2\nvoid h();\n#endif\n}\n",
+    );
+    let s_elif_not_def = concat!(
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n",
+        "\\\n#elifndef ALT2\nvoid h();\n#endif\n}\n",
+    );
+    let s_endif_indented = "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n   \\\n#endif\n}\n";
+    let s_endif_comment = "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#/*c*/endif\n}\n";
+    let s_endif_spliced_kw =
+        "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#\\\nendif\n}\n";
+    let s_endif_digraph = "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n%:endif\n}\n";
+    let closing_cases: &[(&str, &str, &str)] = &[
+        ("s_endif", s_endif, "#endif"),
+        ("s_else", s_else, "#else"),
+        ("s_elif", s_elif, "#elif 1"),
+        ("s_elifdef", s_elifdef, "#elifdef"),
+        ("s_elifndef", s_elif_not_def, "#elifndef"),
+        ("s_endif_indented", s_endif_indented, "#endif"),
+        ("s_endif_comment", s_endif_comment, "#/*c*/endif"),
+        ("s_endif_spliced_kw", s_endif_spliced_kw, "#\\\nendif"),
+        ("s_endif_digraph", s_endif_digraph, "%:endif"),
+    ];
+
+    // 2. WP-5217 non-neutral chains under both `-UALT` and `-DALT`:
+    //    (a) spliced closing `#endif`s (refuse `#` as `InsideDirective`, `other` as scope hazard);
+    //    (b) spliced opening `#ifndef ALT` (admits `#` in both configs, refuses `other`).
+    let wp5217_spliced_close = concat!(
+        "namespace legacy {\n  void keep1();\n#ifndef ALT\n  void keep2();\n",
+        "#else\n  void keep2_alt();\n  namespace shifted {\n\\\n#endif\n",
+        "  void other();\n#ifdef ALT\n  }\n\\\n#endif\n}\n",
+    );
+    let wp5217_spliced_open = concat!(
+        "namespace legacy {\n  void keep1();\n\\\n#ifndef ALT\n  void keep2();\n",
+        "#else\n  void keep2_alt();\n  namespace shifted {\n#endif\n",
+        "  void other();\n#ifdef ALT\n  }\n#endif\n}\n",
+    );
+
+    // 3. Spliced directives inside an inactive arm (`#if 0` and `#ifdef ALT` with `-UALT`).
+    let inactive_if0 = concat!(
+        "namespace ns {\nvoid f();\n#if 0\n",
+        "\\\n#define DEAD 1\n\\\n#include \"h.h\"\n\\\n#if 1\n#endif\n",
+        "#endif\n}\n",
+    );
+    let inactive_ifdef = concat!(
+        "namespace ns {\nvoid f();\n#ifdef ALT\n",
+        "\\\n#define DEAD 1\n\\\n#include \"h.h\"\n",
+        "#endif\n}\n",
+    );
+
+    // 4. Mid-token splice and line-comment splice running into `#define`.
+    let mid_token = "namespace ns { vo\\\nid f(); }\n";
+    let comment_spliced_dir = "namespace ns {\nvoid f();\n// c\\\n#define M 1\n}\n";
+
+    for &(_, src, _) in closing_cases {
+        for flag in ["-UALT", "-DALT"] {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &[flag]);
+            }
+        }
+    }
+    for src in [wp5217_spliced_close, wp5217_spliced_open, inactive_ifdef] {
+        for flag in ["-UALT", "-DALT"] {
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), src, &[flag]);
+            }
+        }
+    }
+    for src in [inactive_if0, mid_token, comment_spliced_dir] {
+        for &cc in &clangs {
+            compile_with_clang(cc, dir.as_ref(), src, &[]);
+        }
+    }
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            // 1. Spliced continuing/closing conditionals: refused at `#` under `-UALT` & `-DALT`.
+            for &(label, src, needle) in closing_cases {
+                let hash = before(src, needle);
+                let bs = hash - 2;
+                assert_eq!(src.as_bytes()[bs], b'\\', "{label}");
+                for flag in ["-UALT", "-DALT"] {
+                    with_front_end(dir.as_ref(), compat, &[flag], src, scope, |u| {
+                        let ns = u.ns("ns");
+                        let ctx = format!("{label} {flag} {compat} {scope:?}");
+                        if flag == "-UALT" {
+                            assert_eq!(u.at(bs), Err(R::SkippedGroup), "{ctx} bs");
+                            assert_eq!(u.at_in(bs, ns), Err(R::SkippedGroup), "{ctx} bs outer");
+                        }
+                        for bad in [bs + 1, hash] {
+                            assert_eq!(u.at(bad), Err(R::InsideDirective), "{ctx} @{bad}");
+                            assert_eq!(
+                                u.at_in(bad, ns),
+                                Err(R::InsideDirective),
+                                "{ctx} @{bad} outer"
+                            );
+                        }
+                    });
+                }
+            }
+
+            // 2a. WP-5217 non-neutral chain with spliced closing `#endif`s (`-UALT` & `-DALT`).
+            for flag in ["-UALT", "-DALT"] {
+                with_front_end(dir.as_ref(), compat, &[flag], wp5217_spliced_close, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let first_hash = before(wp5217_spliced_close, "#endif");
+                    let second_hash = wp5217_spliced_close.rfind("#endif").unwrap();
+                    let at_other = before(wp5217_spliced_close, "void other();");
+                    let ctx = format!("wp5217_close {flag} {compat} {scope:?}");
+                    for hash in [first_hash, second_hash] {
+                        assert_eq!(u.at(hash), Err(R::InsideDirective), "{ctx} @{hash}");
+                        assert_eq!(
+                            u.at_in(hash, legacy),
+                            Err(R::InsideDirective),
+                            "{ctx} @{hash} outer"
+                        );
+                    }
+                    assert!(
+                        matches!(u.at(at_other), Err(R::ConditionalArmChangesScope { .. })),
+                        "{ctx} other: got {:?}",
+                        u.at(at_other)
+                    );
+                    assert!(
+                        matches!(
+                            u.at_in(at_other, legacy),
+                            Err(R::ConditionalArmChangesScope { .. })
+                        ),
+                        "{ctx} other outer: got {:?}",
+                        u.at_in(at_other, legacy)
+                    );
+                });
+            }
+
+            // 2b. WP-5217 non-neutral chain with spliced opening `#ifndef ALT` (`-UALT` & `-DALT`).
+            for flag in ["-UALT", "-DALT"] {
+                with_front_end(dir.as_ref(), compat, &[flag], wp5217_spliced_open, scope, |u| {
+                    let legacy = u.ns("legacy");
+                    let hash = before(wp5217_spliced_open, "#ifndef ALT");
+                    let bs = hash - 2;
+                    let at_other = before(wp5217_spliced_open, "void other();");
+                    let ctx = format!("wp5217_open {flag} {compat} {scope:?}");
+                    for ok_off in [bs, hash] {
+                        let p = u.at(ok_off).unwrap_or_else(|e| panic!("{ctx} @{ok_off}: {e:?}"));
+                        assert_eq!(p.opening, legacy, "{ctx} @{ok_off}");
+                        assert_eq!(u.name(p.prev), Some("keep1"), "{ctx} @{ok_off}");
+                        assert_eq!(u.at_in(ok_off, legacy), Ok(p), "{ctx} @{ok_off} outer");
+                    }
+                    assert_eq!(u.at(bs + 1), Err(R::UnknownText), "{ctx} inside splice");
+                    assert_eq!(u.at(hash + 1), Err(R::InsideDirective), "{ctx} after hash");
+                    assert!(
+                        matches!(u.at(at_other), Err(R::ConditionalArmChangesScope { .. })),
+                        "{ctx} other: got {:?}",
+                        u.at(at_other)
+                    );
+                });
+            }
+
+            // 3. Spliced directives inside inactive arms stay `SkippedGroup`.
+            with_front_end(dir.as_ref(), compat, &[], inactive_if0, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("inactive_if0 {compat} {scope:?}");
+                for needle in ["#define", "#include", "#if 1"] {
+                    let hash = before(inactive_if0, needle);
+                    for off in [hash - 2, hash - 1, hash] {
+                        assert_eq!(u.at(off), Err(R::SkippedGroup), "{ctx} {needle} @{off}");
+                        assert_eq!(
+                            u.at_in(off, ns),
+                            Err(R::SkippedGroup),
+                            "{ctx} {needle} @{off} outer"
+                        );
+                    }
+                }
+            });
+            with_front_end(dir.as_ref(), compat, &["-UALT"], inactive_ifdef, scope, |u| {
+                let ns = u.ns("ns");
+                let ctx = format!("inactive_ifdef {compat} {scope:?}");
+                for needle in ["#define", "#include"] {
+                    let hash = before(inactive_ifdef, needle);
+                    for off in [hash - 2, hash - 1, hash] {
+                        assert_eq!(u.at(off), Err(R::SkippedGroup), "{ctx} {needle} @{off}");
+                        assert_eq!(
+                            u.at_in(off, ns),
+                            Err(R::SkippedGroup),
+                            "{ctx} {needle} @{off} outer"
+                        );
+                    }
+                }
+            });
+
+            // 4. Mid-token splice and spliced `//` comment running into `#define`.
+            with_front_end(dir.as_ref(), compat, &[], mid_token, scope, |u| {
+                let ns = u.ns("ns");
+                let at_i = before(mid_token, "id f();");
+                assert_eq!(u.at(at_i), Err(R::NotMemberBoundary));
+                assert_eq!(u.at_in(at_i, ns), Err(R::NotMemberBoundary));
+            });
+            with_front_end(dir.as_ref(), compat, &[], comment_spliced_dir, scope, |u| {
+                let ns = u.ns("ns");
+                let bs = before(comment_spliced_dir, "\\\n#define");
+                let hash = before(comment_spliced_dir, "#define");
+                for off in [bs, bs + 1, hash] {
+                    assert_eq!(u.at(off), Err(R::InsideComment));
+                    assert_eq!(u.at_in(off, ns), Err(R::InsideComment));
+                }
+            });
+        }
+
+        // Clang 19 & 22 paste round-trip on WP-5217 spliced `#ifndef ALT` under both configs.
+        for flag in ["-UALT", "-DALT"] {
+            assert_paste_lands_in_opening_with_args(
+                dir.as_ref(),
+                &clangs,
+                compat,
+                &[flag],
+                wp5217_spliced_open,
+                before(wp5217_spliced_open, "#ifndef ALT"),
+                Some("legacy"),
+                &format!("paste wp5217_open {flag} {compat}"),
+            );
+        }
+    }
+}
+
+/// WP-5283: Exhaustive every-byte-offset differential paste sweep across
+/// spliced directives, conditionals (`-UALT`/`-DALT`), inactive arms, and
+/// splice spellings against `clang++-19` and `clang++-22`: every admitted
+/// offset compiles cleanly under both Clangs and lands in the exact predicted
+/// lexical opening, with zero false admissions.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5283_every_offset_differential_paste_sweep() {
+    let dir = scratch::scratch("wp5283-every-offset-sweep");
+    let clangs: Vec<&str> = ["clang++-19", "clang++-22"]
+        .into_iter()
+        .filter(|cc| std::process::Command::new(cc).arg("--version").output().is_ok())
+        .collect();
+    assert!(!clangs.is_empty(), "expected clang++-19 or clang++-22 on PATH");
+    std::fs::write(dir.join("h.h"), "void from_h();\n").unwrap();
+
+    let cases: &[(&str, &str, &[&str])] = &[
+        ("define", "namespace ns {\nvoid f();\n\\\n#define M 1\n}\n", &[]),
+        ("undef", "#define M 1\nnamespace ns {\nvoid f();\n\\\n#undef M\n}\n", &[]),
+        ("include", "namespace ns {\nvoid f();\n\\\n#include \"h.h\"\n}\n", &[]),
+        ("pragma", "namespace ns {\nvoid f();\n\\\n#pragma once\n}\n", &[]),
+        ("line", "namespace ns {\nvoid f();\n\\\n#line 100\n}\n", &[]),
+        ("null", "namespace ns {\nvoid f();\n\\\n#\n}\n", &[]),
+        ("digraph_define", "namespace ns {\nvoid f();\n\\\n%:define M 1\n}\n", &[]),
+        ("if1", "namespace ns {\nvoid f();\n\\\n#if 1\nvoid g();\n#endif\n}\n", &[]),
+        ("if0", "namespace ns {\nvoid f();\n\\\n#if 0\nvoid g();\n#endif\n}\n", &[]),
+        (
+            "ifdef_u",
+            "namespace ns {\nvoid f();\n\\\n#ifdef ALT\nvoid g();\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "ifdef_d",
+            "namespace ns {\nvoid f();\n\\\n#ifdef ALT\nvoid g();\n#endif\n}\n",
+            &["-DALT"],
+        ),
+        (
+            "ifndef_u",
+            "namespace ns {\nvoid f();\n\\\n#ifndef ALT\nvoid g();\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "ifndef_d",
+            "namespace ns {\nvoid f();\n\\\n#ifndef ALT\nvoid g();\n#endif\n}\n",
+            &["-DALT"],
+        ),
+        ("crlf", "namespace ns {\r\nvoid f();\r\n\\\r\n#define M 1\r\n}\r\n", &[]),
+        ("spaces", "namespace ns {\nvoid f();\n\\  \n#define M 1\n}\n", &[]),
+        ("tab", "namespace ns {\nvoid f();\n\\\t \n#define M 1\n}\n", &[]),
+        ("indented", "namespace ns {\nvoid f();\n   \\\n#define M 1\n}\n", &[]),
+        ("double", "namespace ns {\nvoid f();\n\\\n\\\n#define M 1\n}\n", &[]),
+        (
+            "close_endif_u",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "close_endif_d",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#endif\n}\n",
+            &["-DALT"],
+        ),
+        (
+            "close_else_u",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#else\nvoid h();\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "close_else_d",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#else\nvoid h();\n#endif\n}\n",
+            &["-DALT"],
+        ),
+        (
+            "close_elif_u",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#elif 1\nvoid h();\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "close_elifdef_u",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#elifdef X\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "close_elifndef_u",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n#elifndef X\n#endif\n}\n",
+            &["-UALT"],
+        ),
+        (
+            "close_digraph_u",
+            "namespace ns {\nvoid f();\n#ifdef ALT\nvoid g();\n\\\n%:endif\n}\n",
+            &["-UALT"],
+        ),
+        ("inactive_arm", "namespace ns {\nvoid f();\n#if 0\n\\\n#define D 1\n#endif\n}\n", &[]),
+    ];
+
+    let mut total_admitted = 0usize;
+    for &(label, src, extra) in cases {
+        let mut admitted: Vec<(usize, Option<String>)> = Vec::new();
+        with_front_end(
+            dir.as_ref(),
+            "-fclang-compat=22",
+            extra,
+            src,
+            PpRecordScope::Structure,
+            |u| {
+                for at in 0..=src.len() {
+                    if let Ok(pos) = u.at(at) {
+                        let expected = if pos.opening == u.ast.tu {
+                            None
+                        } else {
+                            Some(u.name(Some(pos.opening)).unwrap().to_owned())
+                        };
+                        admitted.push((at, expected));
+                    }
+                }
+            },
+        );
+        assert!(!admitted.is_empty(), "{label}: expected admitted offsets");
+        for (at, expected) in admitted {
+            total_admitted += 1;
+            let mut edited = src.to_owned();
+            edited.insert_str(at, "\nint __wp5283_sweep__;\n");
+            for &cc in &clangs {
+                compile_with_clang(cc, dir.as_ref(), &edited, extra);
+            }
+            with_front_end(
+                dir.as_ref(),
+                "-fclang-compat=22",
+                extra,
+                &edited,
+                PpRecordScope::Structure,
+                |p| {
+                    let found: Vec<_> = p
+                        .ast
+                        .decl_extents
+                        .iter()
+                        .map(|(d, _)| d)
+                        .filter(|&d| p.name(Some(d)) == Some("__wp5283_sweep__"))
+                        .collect();
+                    assert_eq!(found.len(), 1, "{label} @{at}: marker missing/dup\n{edited}");
+                    let parent = p.ast.decls.lexical_ctx(found[0]);
+                    if let Some(ref name) = expected {
+                        assert_eq!(
+                            p.name(parent),
+                            Some(name.as_str()),
+                            "{label} @{at}: wrong opening\n{edited}"
+                        );
+                    } else {
+                        assert_eq!(
+                            parent,
+                            Some(p.ast.tu),
+                            "{label} @{at}: expected TU parent\n{edited}"
+                        );
+                    }
+                },
+            );
+        }
+    }
+    assert!(total_admitted >= 200, "expected >= 200 swept offsets, got {total_admitted}");
 }
 
 fn wp5293_llvm_macro_policies(name: &str) -> [PlacementOptions; 4] {
