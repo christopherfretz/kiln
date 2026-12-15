@@ -3307,11 +3307,20 @@ The position must satisfy each step in order.
        `defined` operator from expansion. The operator and operand may
        come from separate macros, including a pasted operand. A condition
        in a skipped group or an unevaluated `#elif` lacks those reads.
-       From every identifier in such a condition, follow every read
-       definition, live and skipped, transitively. Refuse if a reached
-       replacement contains `defined` or a paste operator (`##` or `%:%:`),
-       or if the tokens cannot be recovered. An unrelated definition of
-       the operator alone does not trigger this rule.
+       Analyze each such `#if` or `#elif` separately. Starting with its
+       identifiers, follow all read definitions, live and skipped,
+       transitively. For a name defined only in platform headers, follow
+       just the live definitions if one precedes the condition in the
+       same translation-unit root and the record contains no `#undef` or
+       macro-stack change for that name. A command-line definition or
+       undefinition also prevents this exception.
+       Refuse if a reached replacement spells `defined` or the tokens
+       cannot be recovered. If a reached replacement contains `##` or
+       `%:%:`, also refuse when two or more identifier or preprocessing-number
+       spellings from this condition and its reached replacements can
+       concatenate to `defined`. Exclude each replacement's own parameters
+       from traversal and from these spellings. Do not combine spellings
+       across conditions.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
        The queried macro has no undefinition or stack change. Each skipped
