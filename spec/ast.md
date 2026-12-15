@@ -3593,9 +3593,11 @@ The position must satisfy each step in order.
      `int n alignas(8) {}`, `int n asm("s") {}`,
      `auto lam = []() { return 0; }`), type definitions (`struct S {}`,
      `enum E {}`), and bare blocks fail closed (`NonBoundary`), as do static-
-     paste and A6 live-only fallbacks over such bodies; any nested `{ ... }`,
-     `< ... >`, or `( ... )` group referencing a known macro that breaks brace
-     balance or is scope-bearing (`breaks_b || hot_a5`) also fails closed
+     paste and A6 live-only fallbacks over such bodies; any nested `{ ... }` or
+     `( ... )` group referencing a non-parameter known macro that breaks Rule B
+     brace/paren balance (`breaks_b`), and any nested `< ... >` template
+     parameter/argument group referencing any non-parameter known macro (since
+     Rule B does not track template angle brackets), also fails closed
      (`NonBoundary`). When `n`'s body (and
      any nested locally-Fixed/closed-bracket function-like calls whose own
      argument slices contain no `=`, brackets, braces, semicolons, nested

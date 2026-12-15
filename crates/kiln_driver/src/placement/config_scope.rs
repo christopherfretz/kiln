@@ -2475,12 +2475,13 @@ impl NameTable {
                             }
                         }
                     }
+                    // `NameTable` propagation (`hot`/`unstable`/`paste_star`/
+                    // `unstable_a6`) already enforces non-Rule-B scope hazards
+                    // across all callers; check `breaks_b()` here so a Fixed
+                    // brace-unbalancing macro cannot escape `{ ... }`.
                     CanonTok::Ident(id)
                         if !def.params.contains(id)
-                            && self
-                                .entries
-                                .get(id)
-                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                            && self.entries.get(id).is_some_and(NameEntry::breaks_b) =>
                     {
                         return BoundaryEffect::NonBoundary;
                     }
@@ -2515,12 +2516,14 @@ impl NameTable {
                         st.taint();
                         continue;
                     }
+                    // Rule B tracks parens and braces, not template `< >`, so
+                    // any non-parameter known macro inside `< ... >` could
+                    // close the angle bracket and inject a non-boundary tail.
                     CanonTok::Ident(id)
                         if !def.params.contains(id)
-                            && self
-                                .entries
-                                .get(id)
-                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                            && (self.entries.contains_key(id)
+                                || is_fixed_builtin_macro(interner.as_str(*id))
+                                || is_context_sensitive_builtin(interner.as_str(*id))) =>
                     {
                         return BoundaryEffect::NonBoundary;
                     }
@@ -2545,12 +2548,11 @@ impl NameTable {
                     CanonTok::Punct(Punct::LBrace | Punct::RBrace | Punct::Semi) => {
                         st.taint();
                     }
+                    // Defense in depth: escaping `(...)` requires unbalanced
+                    // parens, which already fail closed.
                     CanonTok::Ident(id)
                         if !def.params.contains(id)
-                            && self
-                                .entries
-                                .get(id)
-                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                            && self.entries.get(id).is_some_and(NameEntry::breaks_b) =>
                     {
                         return BoundaryEffect::NonBoundary;
                     }

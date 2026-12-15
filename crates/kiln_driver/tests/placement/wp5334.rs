@@ -934,6 +934,146 @@ int tail();
             );
         }
     }
+
+    // 5. Rule-B-clean macro expanding an unmatched `>` inside template `< ... >`
+    //    brackets (`auto n() -> S<X> { return {}; }`) MUST fail closed
+    //    (`NonBoundary`) across nested brackets, one-level closed brackets, and
+    //    Fixed macros, while plain types (`S<int>`) and macro parameters
+    //    (`S<T>`) keep certifying.
+    let template_escape_cases: &[(&str, &str)] = &[
+        (
+            "nested OUTER->INNER with Fixed X inside S<X>",
+            "\
+namespace num {
+template <class T> struct S {};
+#define X int> { return {}; } auto q = [] () -> S<int
+#define INNER(n) auto n() -> S<X> { return {}; }
+#define OUTER(n) INNER(n)
+OUTER(va)
+#undef OUTER
+#undef INNER
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+        (
+            "nested OUTER->INNER with bracketed X inside S<X>",
+            "\
+namespace num {
+template <class T> struct S {};
+#define X int> { return {}; } auto q = [] () -> S<int
+#define INNER(n) auto n() -> S<X> { return {}; }
+#define OUTER(n) INNER(n)
+OUTER(va)
+#undef OUTER
+#undef INNER
+#undef X
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+        (
+            "closed-bracket BI with bracketed X inside S<X>",
+            "\
+namespace num {
+template <class T> struct S {};
+#define X int> { return {}; } auto q = [] () -> S<int
+#define BI(n) auto n() -> S<X> { return {}; }
+BI(va)
+#undef BI
+#undef X
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+        (
+            "fixed BI with Fixed X inside S<X>",
+            "\
+namespace num {
+template <class T> struct S {};
+#define X int> { return {}; } auto q = [] () -> S<int
+#define BI(n) auto n() -> S<X> { return {}; }
+BI(va)
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+    ];
+    for &(label, src) in template_escape_cases {
+        let cut = before(src, ";\nint tail();");
+        assert_refuses_cond_scope_all_modes(dir.as_ref(), &["-std=c++20"], src, cut, "num", label);
+    }
+
+    // Positive controls: `S<int>` (non-macro type) and `S<T>` (macro parameter)
+    // certify cleanly at compat 19 and 22 (TU-wide and scoped).
+    let template_positive_cases: &[(&str, &str)] = &[
+        (
+            "positive S<int> closed-bracket BI",
+            "\
+namespace num {
+template <class T> struct S {};
+#define BI(n) auto n() -> S<int> { return {}; }
+BI(va)
+#undef BI
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+        (
+            "positive S<T> parameter closed-bracket BI",
+            "\
+namespace num {
+template <class T> struct S {};
+#define BI(n, T) auto n() -> S<T> { return {}; }
+BI(va, int)
+#undef BI
+#ifndef ALT
+;
+#endif
+;
+int tail();
+}
+",
+        ),
+    ];
+    for compat in COMPATS {
+        for &(label, src) in template_positive_cases {
+            let cut = before(src, ";\nint tail();");
+            with_front_end(dir.as_ref(), compat, &["-std=c++20"], src, PpRecordScope::Full, |u| {
+                let ns = u.ns("num");
+                let ev_tu =
+                    u.at_ev(cut).unwrap_or_else(|e| panic!("{label} {compat} TU-wide: {e:?}"));
+                assert_clean_cert(&ev_tu, compat, label);
+                assert_eq!(ev_tu.placement.opening, ns);
+
+                let ev_sc = u
+                    .at_in_ev(cut, ns)
+                    .unwrap_or_else(|e| panic!("{label} {compat} scoped: {e:?}"));
+                assert_clean_cert(&ev_sc, compat, label);
+                assert_eq!(ev_sc.placement.opening, ns);
+            });
+        }
+    }
 }
 
 /// WP-5334: consecutive `SCALED_NUMBER_BOP` and `SCALED_NUMBER_COMPARE_TO`
