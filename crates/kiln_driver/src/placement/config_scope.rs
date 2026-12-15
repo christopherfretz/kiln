@@ -1134,6 +1134,10 @@ struct NameEntry {
     /// Disjoint live `(instance_base, define_hash, undef_hash)` ranges of `n`'s
     /// closed local brackets (populated when `local_bracket_candidate` holds).
     local_bracket_ranges: Vec<(Loc, Loc, Loc)>,
+    /// Closed-bracket referrers (`#define` bodies mentioning `n`, WP-5334):
+    /// every referrer must itself close as a local bracket whose intervals are
+    /// strictly nested inside `n`'s own brackets.
+    local_bracket_referrers: Vec<Symbol>,
     /// Finalized local define/`#undef` bracket closure: `local_bracket_candidate`
     /// plus Rule-B, paren/bracket balance, inert-pragma cleanliness, and
     /// consistent object-/function-like kind.
@@ -1788,16 +1792,12 @@ impl NameTable {
             }
         }
 
-        // 2. Apply B3 (comma-capable identifier inside a paren group of any
-        //    read definition) and Rule P (unclosed paste reference in any
-        //    non-platform name), then seed base `hot`, `hot_a5`, `unstable`,
-        //    and `uses_ft_exempted`.
+        // 2a. Apply B3 (comma-capable identifier inside a paren group of any
+        //     read definition), `uses_ft_exempted`, and local bracket closure.
         for &sym in &syms {
             let paren_refs = self.entries[&sym].paren_refs.clone();
             let b3 = paren_refs.iter().any(|r| self.entries.get(r).is_some_and(|re| re.cc));
 
-            let is_platform = self.entries[&sym].is_platform();
-            let pragma_tainted = self.all_unstable || self.pragma_pushed_or_popped.contains(&sym);
             let ft_hit = self.feature_test_exempted.contains(&sym)
                 || self.entries[&sym]
                     .body_refs
@@ -1808,13 +1808,44 @@ impl NameTable {
             e.breaks_b3 |= b3;
             e.uses_ft_exempted = ft_hit;
             let mixed_kind = e.any_obj_like && e.any_func_like;
-            let local_bracket_closed = e.local_bracket_candidate
+            e.local_bracket_closed = e.local_bracket_candidate
                 && !e.breaks_b()
                 && !e.paren_unbalanced
                 && !e.bracket_unbalanced
                 && !e.has_non_inert_pragma
                 && !mixed_kind;
-            e.local_bracket_closed = local_bracket_closed;
+        }
+
+        // 2b. Monotone pruning for nested closed-bracket helpers (WP-5334):
+        //     if a helper is referenced inside another bracket macro's `#define`
+        //     body, every such referrer must itself finish `local_bracket_closed`.
+        loop {
+            let mut changed = false;
+            for &sym in &syms {
+                if !self.entries[&sym].local_bracket_closed {
+                    continue;
+                }
+                let bad_referrer = self.entries[&sym]
+                    .local_bracket_referrers
+                    .iter()
+                    .any(|r| !self.entries.get(r).is_some_and(|re| re.local_bracket_closed));
+                if bad_referrer {
+                    self.entries.get_mut(&sym).expect("key exists").local_bracket_closed = false;
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+
+        // 2c. Apply Rule P (unclosed paste reference in any non-platform name)
+        //     and seed base `hot`, `hot_a5`, and `unstable`.
+        for &sym in &syms {
+            let is_platform = self.entries[&sym].is_platform();
+            let pragma_tainted = self.all_unstable || self.pragma_pushed_or_popped.contains(&sym);
+            let e = self.entries.get_mut(&sym).expect("key exists");
+            let local_bracket_closed = e.local_bracket_closed;
             if local_bracket_closed {
                 e.unstable_witness = None;
             }
@@ -2151,7 +2182,6 @@ impl NameTable {
         }
     }
 
-    #[allow(clippy::too_many_lines)]
     fn compute_guaranteed_boundary_effect(
         &self,
         interner: &Interner,
@@ -2177,100 +2207,27 @@ impl NameTable {
         if !visiting.insert(sym) {
             return BoundaryEffect::NonBoundary;
         }
-        let mut saw_non_transparent = false;
-        let mut at_boundary = false;
-        let mut k = 0usize;
-        while k < def.tokens.len() {
-            // Allowlisted diagnostic `_Pragma("...")` produces zero C++ tokens.
-            if let [
-                CanonTok::Ident(id),
-                CanonTok::Punct(Punct::LParen),
-                CanonTok::Other(lit),
-                CanonTok::Punct(Punct::RParen),
-                ..,
-            ] = &def.tokens[k..]
-                && interner.as_str(*id) == "_Pragma"
-                && decode_cleaned_string_literal(lit).is_some_and(|d| {
-                    is_known_diagnostic_u_pragma_decoded(&d)
-                        || parse_pragma_string_macro_name(&d).is_some()
+        let eff = self.classify_tokens_boundary_effect(interner, def, false, false, &mut |id| {
+            self.entries
+                .get(&id)
+                .filter(|ce| {
+                    ce.user_def
+                        && !ce.has_differing_defs
+                        && !ce.unstable_local
+                        && !ce.paste_star
+                        && !ce.breaks_b()
+                        && !ce.hot
+                        && !ce.has_non_inert_pragma
                 })
-            {
-                k += 4;
-                continue;
-            }
-            match &def.tokens[k] {
-                CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace) => {
-                    saw_non_transparent = true;
-                    at_boundary = true;
-                    k += 1;
-                }
-                CanonTok::Ident(id) if !def.params.contains(id) => {
-                    if let Some(ce) = self.entries.get(id).filter(|ce| {
-                        ce.user_def
-                            && !ce.unstable_local
-                            && !ce.paste_star
-                            && !ce.breaks_b()
-                            && !ce.hot
-                            && !ce.has_non_inert_pragma
-                    }) {
-                        let (is_call, next_k) = if ce.any_func_like {
-                            if matches!(def.tokens.get(k + 1), Some(CanonTok::Punct(Punct::LParen)))
-                            {
-                                let mut depth = 1u32;
-                                let mut j = k + 2;
-                                while j < def.tokens.len() && depth > 0 {
-                                    match def.tokens[j] {
-                                        CanonTok::Punct(Punct::LParen) => depth += 1,
-                                        CanonTok::Punct(Punct::RParen) => depth -= 1,
-                                        _ => {}
-                                    }
-                                    j += 1;
-                                }
-                                if depth == 0 { (true, j) } else { (false, k + 1) }
-                            } else {
-                                (false, k + 1)
-                            }
-                        } else {
-                            (true, k + 1)
-                        };
-                        if is_call {
-                            match self.compute_guaranteed_boundary_effect(interner, *id, visiting) {
-                                BoundaryEffect::Transparent => {}
-                                BoundaryEffect::EndsAtBoundary => {
-                                    saw_non_transparent = true;
-                                    at_boundary = true;
-                                }
-                                BoundaryEffect::NonBoundary => {
-                                    saw_non_transparent = true;
-                                    at_boundary = false;
-                                }
-                            }
-                        } else {
-                            saw_non_transparent = true;
-                            at_boundary = false;
-                        }
-                        k = next_k;
-                    } else {
-                        saw_non_transparent = true;
-                        at_boundary = false;
-                        k += 1;
-                    }
-                }
-                _ => {
-                    saw_non_transparent = true;
-                    at_boundary = false;
-                    k += 1;
-                }
-            }
-        }
+                .map(|ce| {
+                    (
+                        ce.any_func_like,
+                        self.compute_guaranteed_boundary_effect(interner, id, visiting),
+                    )
+                })
+        });
         visiting.remove(&sym);
-        if !saw_non_transparent {
-            BoundaryEffect::Transparent
-        } else if at_boundary {
-            BoundaryEffect::EndsAtBoundary
-        } else {
-            BoundaryEffect::NonBoundary
-        }
+        eff
     }
 
     fn compute_boundary_effect(
@@ -2297,18 +2254,186 @@ impl NameTable {
         if !visiting.insert(sym) {
             return BoundaryEffect::NonBoundary;
         }
+        let eff = self.classify_tokens_boundary_effect(interner, def, true, false, &mut |id| {
+            self.entries
+                .get(&id)
+                .filter(|ce| {
+                    ce.user_def
+                        && !ce.has_differing_defs
+                        && !ce.platform_def
+                        && !ce.is_effective_open()
+                        && !ce.unstable
+                        && !ce.paste_star
+                })
+                .map(|ce| (ce.any_func_like, self.compute_boundary_effect(interner, id, visiting)))
+        });
+        visiting.remove(&sym);
+        eff
+    }
+
+    /// Classifies whether canonical replacement tokens `def` terminate at a
+    /// complete C++ declaration boundary (`;` or a complete namespace/linkage/
+    /// function-definition `}`, WP-5334), without recursing into other macros.
+    /// Used for static-paste closure and live-only A6 fallback checks.
+    fn canon_ends_at_boundary(
+        &self,
+        interner: &Interner,
+        def: &CanonDef,
+        allow_paste_in_name: bool,
+    ) -> bool {
+        matches!(
+            self.classify_tokens_boundary_effect(
+                interner,
+                def,
+                false,
+                allow_paste_in_name,
+                &mut |_| None,
+            ),
+            BoundaryEffect::EndsAtBoundary
+        )
+    }
+
+    /// Returns true iff every token in a nested function-like macro call's
+    /// argument slice inside a `#define` body is safe to substitute into a
+    /// complete-declaration head (no `=`, brackets, braces, semicolons, nested
+    /// parens, scope/type-head/decl-hazard keywords, or macro mentions, WP-5334).
+    fn nested_call_args_clean(
+        &self,
+        interner: &Interner,
+        caller_params: &[Symbol],
+        arg_tokens: &[CanonTok],
+    ) -> bool {
+        for tok in arg_tokens {
+            match tok {
+                CanonTok::Punct(
+                    Punct::Equal
+                    | Punct::LSquare
+                    | Punct::RSquare
+                    | Punct::LBrace
+                    | Punct::RBrace
+                    | Punct::Semi
+                    | Punct::LParen
+                    | Punct::RParen,
+                ) => return false,
+                CanonTok::Ident(aid) if !caller_params.contains(aid) => {
+                    let s = interner.as_str(*aid);
+                    if is_scope_keyword(s)
+                        || is_non_block_head_keyword(s)
+                        || is_decl_head_hazard_keyword(s)
+                        || is_fixed_builtin_macro(s)
+                        || is_context_sensitive_builtin(s)
+                        || self
+                            .entries
+                            .get(aid)
+                            .is_some_and(|ae| ae.has_def() || ae.cmdline || ae.tested)
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
+    /// Shared complete-declaration boundary classifier (spec/ast.md §4.3.1,
+    /// WP-5275, WP-5334) serving both Fixed macros and closed-bracket macros.
+    ///
+    /// A balanced top-level `{ ... }` closes a complete declaration ONLY when
+    /// preceded by a namespace head (`[inline] namespace ...`), an `extern "..."`
+    /// linkage head, or a function-definition declarator whose parameter list
+    /// `(...)` follows a return-type/specifier plus a declarator name (or
+    /// `operator <op>`) and is followed only by valid function trailing
+    /// qualifiers / `noexcept` / `-> return-type`. Braced-initialized variables
+    /// (`decltype(0) n {}`, `int (n) {}`, `const int (n) {}`, `int x = {}`,
+    /// `auto f = []() {}`), type definitions (`struct S {}`), and bare blocks
+    /// fail closed (`BoundaryEffect::NonBoundary`).
+    #[allow(clippy::too_many_lines)]
+    fn classify_tokens_boundary_effect(
+        &self,
+        interner: &Interner,
+        def: &CanonDef,
+        allow_unbalanced: bool,
+        allow_paste_in_name: bool,
+        resolve_callee: &mut impl FnMut(Symbol) -> Option<(bool, BoundaryEffect)>,
+    ) -> BoundaryEffect {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum FnHeadStage {
+            Start,
+            SawSpec,
+            SawDeclaratorName,
+            InParams,
+            AfterParams,
+            AfterTrailingArrow,
+            Invalid,
+        }
+
+        #[allow(clippy::struct_excessive_bools)]
+        struct DeclHeadState {
+            expect_template_angles: bool,
+            prev_was_operator: bool,
+            prev_was_noexcept: bool,
+            saw_type_spec: bool,
+            after_coloncolon: bool,
+            fn_stage: FnHeadStage,
+            is_ns_head: bool,
+            ns_prefix_ok: bool,
+            extern_stage: u8, // 0 = none, 1 = saw `extern`, 2 = saw `extern "..."`
+            head_tainted: bool,
+            top_block_completes_decl: bool,
+        }
+
+        impl DeclHeadState {
+            fn new() -> Self {
+                Self {
+                    expect_template_angles: false,
+                    prev_was_operator: false,
+                    prev_was_noexcept: false,
+                    saw_type_spec: false,
+                    after_coloncolon: false,
+                    fn_stage: FnHeadStage::Start,
+                    is_ns_head: false,
+                    ns_prefix_ok: true,
+                    extern_stage: 0,
+                    head_tainted: false,
+                    top_block_completes_decl: false,
+                }
+            }
+
+            fn reset(&mut self) {
+                *self = Self::new();
+            }
+
+            fn taint(&mut self) {
+                self.head_tainted = true;
+                self.fn_stage = FnHeadStage::Invalid;
+                self.is_ns_head = false;
+                self.ns_prefix_ok = false;
+                self.extern_stage = 0;
+                self.prev_was_operator = false;
+                self.prev_was_noexcept = false;
+                self.after_coloncolon = false;
+            }
+        }
+
         let mut saw_non_transparent = false;
         let mut at_boundary = false;
+        let mut brace_depth = 0u32;
+        let mut paren_depth = 0u32;
+        let mut angle_depth = 0u32;
+        let mut st = DeclHeadState::new();
+
+        let toks = &def.tokens;
         let mut k = 0usize;
-        while k < def.tokens.len() {
-            // `_Pragma("...")` with a known scope-free pragma produces zero C++ tokens.
+        while k < toks.len() {
+            // Allowlisted diagnostic `_Pragma("...")` produces zero C++ tokens.
             if let [
                 CanonTok::Ident(id),
                 CanonTok::Punct(Punct::LParen),
                 CanonTok::Other(lit),
                 CanonTok::Punct(Punct::RParen),
                 ..,
-            ] = &def.tokens[k..]
+            ] = &toks[k..]
                 && interner.as_str(*id) == "_Pragma"
                 && decode_cleaned_string_literal(lit).is_some_and(|d| {
                     is_known_diagnostic_u_pragma_decoded(&d)
@@ -2318,40 +2443,577 @@ impl NameTable {
                 k += 4;
                 continue;
             }
-            match &def.tokens[k] {
-                CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace) => {
-                    saw_non_transparent = true;
-                    at_boundary = true;
-                }
-                CanonTok::Ident(id) if !def.params.contains(id) => {
-                    if self.entries.get(id).is_some_and(NameEntry::has_def) {
-                        match self.compute_boundary_effect(interner, *id, visiting) {
-                            BoundaryEffect::Transparent => {}
-                            BoundaryEffect::EndsAtBoundary => {
-                                saw_non_transparent = true;
+
+            // Inside a top-level `{ ... }` block: track nested braces only.
+            if brace_depth > 0 {
+                saw_non_transparent = true;
+                match &toks[k] {
+                    CanonTok::Punct(Punct::LBrace) => {
+                        brace_depth += 1;
+                    }
+                    CanonTok::Punct(Punct::RBrace) => {
+                        brace_depth -= 1;
+                        if brace_depth == 0 {
+                            if st.top_block_completes_decl && paren_depth == 0 && angle_depth == 0 {
                                 at_boundary = true;
-                            }
-                            BoundaryEffect::NonBoundary => {
-                                saw_non_transparent = true;
+                                st.reset();
+                            } else {
                                 at_boundary = false;
+                                st.taint();
+                                st.top_block_completes_decl = false;
                             }
                         }
-                    } else {
-                        saw_non_transparent = true;
-                        at_boundary = false;
                     }
+                    _ => {}
                 }
-                _ => {
+                k += 1;
+                continue;
+            }
+
+            // Inside `< ... >` template parameter/argument list at top level.
+            if angle_depth > 0 {
+                saw_non_transparent = true;
+                at_boundary = false;
+                match &toks[k] {
+                    CanonTok::Punct(Punct::Less) => angle_depth += 1,
+                    CanonTok::Punct(Punct::Greater) => {
+                        angle_depth -= 1;
+                        if angle_depth == 0 {
+                            st.expect_template_angles = false;
+                        }
+                    }
+                    CanonTok::Punct(Punct::GreaterGreater) => {
+                        angle_depth = angle_depth.saturating_sub(2);
+                        if angle_depth == 0 {
+                            st.expect_template_angles = false;
+                        }
+                    }
+                    CanonTok::Punct(Punct::LBrace | Punct::RBrace | Punct::Semi) => {
+                        // Unexpected block/semicolon inside `<...>`: fail closed.
+                        angle_depth = 0;
+                        st.expect_template_angles = false;
+                        st.taint();
+                        continue;
+                    }
+                    _ => {}
+                }
+                k += 1;
+                continue;
+            }
+
+            // Inside top-level function parameter list `( ... )`.
+            if paren_depth > 0 {
+                saw_non_transparent = true;
+                at_boundary = false;
+                match &toks[k] {
+                    CanonTok::Punct(Punct::LParen) => paren_depth += 1,
+                    CanonTok::Punct(Punct::RParen) => {
+                        paren_depth -= 1;
+                        if paren_depth == 0 && st.fn_stage == FnHeadStage::InParams {
+                            st.fn_stage = FnHeadStage::AfterParams;
+                        }
+                    }
+                    CanonTok::Punct(Punct::LBrace | Punct::RBrace | Punct::Semi) => {
+                        st.taint();
+                    }
+                    _ => {}
+                }
+                k += 1;
+                continue;
+            }
+
+            // Top-level token (`brace_depth == 0`, `paren_depth == 0`, `angle_depth == 0`).
+            match &toks[k] {
+                CanonTok::Punct(Punct::Semi) => {
+                    saw_non_transparent = true;
+                    at_boundary = true;
+                    st.reset();
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::LBrace) => {
+                    let is_extern_c = st.extern_stage == 2;
+                    let valid_block_head = !st.head_tainted
+                        && (st.is_ns_head
+                            || is_extern_c
+                            || matches!(
+                                st.fn_stage,
+                                FnHeadStage::AfterParams | FnHeadStage::AfterTrailingArrow
+                            ));
+                    st.top_block_completes_decl = valid_block_head;
+                    brace_depth = 1;
+                    saw_non_transparent = true;
+                    at_boundary = allow_unbalanced && valid_block_head;
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::RBrace) => {
+                    // Unmatched closing `}` at top level (e.g., Fixed `#define NS_CLOSE }`).
+                    saw_non_transparent = true;
+                    at_boundary = allow_unbalanced;
+                    st.reset();
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::LParen) => {
                     saw_non_transparent = true;
                     at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    if st.prev_was_operator
+                        && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::RParen)))
+                    {
+                        st.prev_was_operator = false;
+                        k += 2;
+                    } else if st.fn_stage == FnHeadStage::SawDeclaratorName {
+                        st.fn_stage = FnHeadStage::InParams;
+                        paren_depth = 1;
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.after_coloncolon = false;
+                        k += 1;
+                    } else if st.fn_stage == FnHeadStage::AfterParams && st.prev_was_noexcept {
+                        st.prev_was_noexcept = false;
+                        if let Some(end) = skip_balanced_canon_parens(toks, k) {
+                            k = end;
+                        } else {
+                            st.taint();
+                            k += 1;
+                        }
+                    } else {
+                        // Parenthesized declarator (`int (n) {}`), bare `()`,
+                        // single-token head (`head () {}`), or unexpected `(`.
+                        st.taint();
+                        if let Some(end) = skip_balanced_canon_parens(toks, k) {
+                            k = end;
+                        } else {
+                            k += 1;
+                        }
+                    }
+                }
+                CanonTok::Punct(Punct::LSquare) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    if st.prev_was_operator
+                        && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::RSquare)))
+                    {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        k += 2;
+                    } else {
+                        st.taint();
+                        k += 1;
+                    }
+                }
+                CanonTok::Punct(Punct::Equal) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Arrow) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                    } else if st.fn_stage == FnHeadStage::AfterParams {
+                        st.fn_stage = FnHeadStage::AfterTrailingArrow;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::ColonColon) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    st.prev_was_operator = false;
+                    if st.is_ns_head
+                        || matches!(
+                            st.fn_stage,
+                            FnHeadStage::Start
+                                | FnHeadStage::SawSpec
+                                | FnHeadStage::SawDeclaratorName
+                                | FnHeadStage::AfterTrailingArrow
+                        )
+                    {
+                        st.after_coloncolon = true;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Less) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                    } else if st.expect_template_angles
+                        || matches!(
+                            st.fn_stage,
+                            FnHeadStage::SawSpec
+                                | FnHeadStage::SawDeclaratorName
+                                | FnHeadStage::AfterTrailingArrow
+                        )
+                    {
+                        angle_depth = 1;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Star | Punct::Amp | Punct::AmpAmp) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    st.after_coloncolon = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                    } else if matches!(
+                        st.fn_stage,
+                        FnHeadStage::SawSpec
+                            | FnHeadStage::AfterParams
+                            | FnHeadStage::AfterTrailingArrow
+                    ) {
+                        // Pointer/reference in return type or ref-qualifier after params.
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::Tilde) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                    } else if st.after_coloncolon && st.fn_stage == FnHeadStage::SawDeclaratorName {
+                        st.after_coloncolon = false;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(Punct::HashHash) if allow_paste_in_name => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.is_ns_head = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    if !matches!(st.fn_stage, FnHeadStage::SawSpec | FnHeadStage::SawDeclaratorName)
+                    {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Punct(_) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                        st.prev_was_noexcept = false;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        st.after_coloncolon = false;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Ident(id) if !def.params.contains(id) => {
+                    let s = interner.as_str(*id);
+                    let is_known_macro = is_fixed_builtin_macro(s)
+                        || is_context_sensitive_builtin(s)
+                        || self
+                            .entries
+                            .get(id)
+                            .is_some_and(|ce| ce.has_def() || ce.cmdline || ce.tested);
+                    if is_known_macro {
+                        if let Some((is_func_like, ceff)) = resolve_callee(*id) {
+                            let (is_call, next_k, args_clean) = if is_func_like {
+                                if matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::LParen))) {
+                                    if let Some(end) = skip_balanced_canon_parens(toks, k + 1) {
+                                        let clean = self.nested_call_args_clean(
+                                            interner,
+                                            &def.params,
+                                            &toks[k + 2..end - 1],
+                                        );
+                                        (true, end, clean)
+                                    } else {
+                                        (false, k + 1, false)
+                                    }
+                                } else {
+                                    (false, k + 1, false)
+                                }
+                            } else {
+                                (true, k + 1, true)
+                            };
+                            if is_call && args_clean {
+                                match ceff {
+                                    BoundaryEffect::Transparent => {}
+                                    BoundaryEffect::EndsAtBoundary => {
+                                        saw_non_transparent = true;
+                                        let clean_start = st.fn_stage == FnHeadStage::Start
+                                            && !st.saw_type_spec
+                                            && !st.head_tainted
+                                            && !st.is_ns_head
+                                            && st.extern_stage == 0
+                                            && !st.expect_template_angles;
+                                        if clean_start {
+                                            at_boundary = true;
+                                            st.reset();
+                                        } else {
+                                            at_boundary = false;
+                                            st.taint();
+                                        }
+                                    }
+                                    BoundaryEffect::NonBoundary => {
+                                        saw_non_transparent = true;
+                                        at_boundary = false;
+                                        st.taint();
+                                    }
+                                }
+                            } else {
+                                saw_non_transparent = true;
+                                at_boundary = false;
+                                st.taint();
+                            }
+                            k = next_k;
+                            continue;
+                        }
+                        // Unresolved/opaque macro at top level before `{`: fail closed.
+                        saw_non_transparent = true;
+                        at_boundary = false;
+                        st.taint();
+                        k += 1;
+                        continue;
+                    }
+
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.prev_was_noexcept = false;
+                    if s == "template" && st.fn_stage == FnHeadStage::Start && !st.saw_type_spec {
+                        st.expect_template_angles = true;
+                        st.ns_prefix_ok = false;
+                        st.extern_stage = 0;
+                        k += 1;
+                    } else if s == "namespace"
+                        && st.fn_stage == FnHeadStage::Start
+                        && !st.saw_type_spec
+                        && !st.head_tainted
+                        && st.ns_prefix_ok
+                    {
+                        st.is_ns_head = true;
+                        st.fn_stage = FnHeadStage::Invalid;
+                        st.extern_stage = 0;
+                        k += 1;
+                    } else if s == "extern"
+                        && st.fn_stage == FnHeadStage::Start
+                        && !st.saw_type_spec
+                    {
+                        st.extern_stage = 1;
+                        st.ns_prefix_ok = false;
+                        k += 1;
+                    } else if is_type_def_keyword(s) || is_decl_head_hazard_keyword(s) {
+                        if is_paren_type_spec_keyword(s)
+                            && matches!(
+                                st.fn_stage,
+                                FnHeadStage::Start
+                                    | FnHeadStage::SawSpec
+                                    | FnHeadStage::AfterTrailingArrow
+                            )
+                            && matches!(toks.get(k + 1), Some(CanonTok::Punct(Punct::LParen)))
+                            && let Some(end) = skip_balanced_canon_parens(toks, k + 1)
+                        {
+                            st.ns_prefix_ok = false;
+                            st.is_ns_head = false;
+                            st.extern_stage = 0;
+                            st.saw_type_spec = true;
+                            if st.fn_stage == FnHeadStage::Start {
+                                st.fn_stage = FnHeadStage::SawSpec;
+                            }
+                            st.after_coloncolon = false;
+                            k = end;
+                        } else {
+                            st.taint();
+                            k += 1;
+                        }
+                    } else if s == "operator" {
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        if matches!(
+                            st.fn_stage,
+                            FnHeadStage::Start
+                                | FnHeadStage::SawSpec
+                                | FnHeadStage::SawDeclaratorName
+                        ) {
+                            st.fn_stage = FnHeadStage::SawDeclaratorName;
+                            st.prev_was_operator = true;
+                            st.after_coloncolon = false;
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    } else if s == "noexcept" && st.fn_stage == FnHeadStage::AfterParams {
+                        st.prev_was_noexcept = true;
+                        k += 1;
+                    } else if st.fn_stage == FnHeadStage::AfterParams && is_fn_trailing_keyword(s) {
+                        k += 1;
+                    } else if is_decl_spec_qualifier(s) {
+                        if s != "inline" {
+                            st.ns_prefix_ok = false;
+                        }
+                        st.extern_stage = 0;
+                        if st.is_ns_head && s == "inline" {
+                            // `namespace a::inline b { ... }`
+                        } else if matches!(
+                            st.fn_stage,
+                            FnHeadStage::Start
+                                | FnHeadStage::SawSpec
+                                | FnHeadStage::AfterTrailingArrow
+                        ) {
+                            st.after_coloncolon = false;
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    } else if is_builtin_type_keyword(s) {
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.extern_stage = 0;
+                        st.after_coloncolon = false;
+                        if st.prev_was_operator {
+                            st.prev_was_operator = false;
+                        } else if matches!(st.fn_stage, FnHeadStage::Start | FnHeadStage::SawSpec) {
+                            st.saw_type_spec = true;
+                            st.fn_stage = FnHeadStage::SawSpec;
+                        } else if st.fn_stage == FnHeadStage::AfterTrailingArrow {
+                            // Allowed in trailing return type.
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    } else {
+                        st.ns_prefix_ok = false;
+                        st.extern_stage = 0;
+                        if st.is_ns_head {
+                            st.after_coloncolon = false;
+                        } else if st.prev_was_operator {
+                            st.prev_was_operator = false;
+                        } else if st.fn_stage == FnHeadStage::Start {
+                            st.saw_type_spec = true;
+                            st.fn_stage = FnHeadStage::SawSpec;
+                            st.after_coloncolon = false;
+                        } else if st.fn_stage == FnHeadStage::SawSpec {
+                            if st.after_coloncolon {
+                                st.after_coloncolon = false;
+                            } else {
+                                st.fn_stage = FnHeadStage::SawDeclaratorName;
+                            }
+                        } else if matches!(
+                            st.fn_stage,
+                            FnHeadStage::SawDeclaratorName | FnHeadStage::AfterTrailingArrow
+                        ) {
+                            st.after_coloncolon = false;
+                        } else {
+                            st.taint();
+                        }
+                        k += 1;
+                    }
+                }
+                CanonTok::Ident(_) => {
+                    // Macro parameter at top level.
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.ns_prefix_ok = false;
+                    st.extern_stage = 0;
+                    st.prev_was_noexcept = false;
+                    if st.is_ns_head {
+                        st.after_coloncolon = false;
+                    } else if st.prev_was_operator {
+                        st.prev_was_operator = false;
+                    } else if st.fn_stage == FnHeadStage::Start {
+                        st.saw_type_spec = true;
+                        st.fn_stage = FnHeadStage::SawSpec;
+                        st.after_coloncolon = false;
+                    } else if st.fn_stage == FnHeadStage::SawSpec {
+                        if st.after_coloncolon {
+                            st.after_coloncolon = false;
+                        } else {
+                            st.fn_stage = FnHeadStage::SawDeclaratorName;
+                        }
+                    } else if matches!(
+                        st.fn_stage,
+                        FnHeadStage::SawDeclaratorName | FnHeadStage::AfterTrailingArrow
+                    ) {
+                        st.after_coloncolon = false;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::Other(lit) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    if st.extern_stage == 1 && lit.starts_with('"') {
+                        st.extern_stage = 2;
+                        st.ns_prefix_ok = false;
+                        st.is_ns_head = false;
+                        st.prev_was_noexcept = false;
+                        st.prev_was_operator = false;
+                    } else {
+                        st.taint();
+                    }
+                    k += 1;
+                }
+                CanonTok::PpNumber(_) => {
+                    saw_non_transparent = true;
+                    at_boundary = false;
+                    st.taint();
+                    k += 1;
                 }
             }
-            k += 1;
         }
-        visiting.remove(&sym);
+
         if !saw_non_transparent {
             BoundaryEffect::Transparent
-        } else if at_boundary {
+        } else if at_boundary
+            && (allow_unbalanced || brace_depth == 0)
+            && paren_depth == 0
+            && angle_depth == 0
+        {
             BoundaryEffect::EndsAtBoundary
         } else {
             BoundaryEffect::NonBoundary
@@ -4917,6 +5579,8 @@ fn eval_skipped_file_local(
                 let mut arg_unstable = false;
                 let mut arg_stopped = false;
                 let mut arg_scope_kw_or_bracket = false;
+                let mut arg_macro_mention = false;
+                let mut arg_boundary_hazard = false;
                 while matches!(
                     events.get(next_i),
                     Some(ScanEvent::Punct { punct: Punct::LParen, .. })
@@ -4951,6 +5615,12 @@ fn eval_skipped_file_local(
                     }
                     if arg_scan.has_scope_keyword || arg_scan.bracket_unbalanced {
                         arg_scope_kw_or_bracket = true;
+                    }
+                    if arg_scan.has_macro_mention {
+                        arg_macro_mention = true;
+                    }
+                    if arg_scan.has_boundary_arg_hazard {
+                        arg_boundary_hazard = true;
                     }
                     if (arg_scan.has_scope_keyword || arg_scan.has_non_block_head_kw)
                         && let Some(frame) = stack.last_mut()
@@ -5065,21 +5735,30 @@ fn eval_skipped_file_local(
                     }
                 }
 
+                let arg_boundary_clean = !arg_hot
+                    && !arg_stopped
+                    && !arg_scope_kw_or_bracket
+                    && !arg_macro_mention
+                    && !arg_boundary_hazard;
                 let beff = if !is_unstable && !entry.paste_star {
-                    entry.boundary_effect
+                    if entry.any_func_like
+                        && (!arg_boundary_clean || num_groups != 1)
+                        && entry.boundary_effect == BoundaryEffect::EndsAtBoundary
+                    {
+                        BoundaryEffect::NonBoundary
+                    } else {
+                        entry.boundary_effect
+                    }
                 } else if static_paste_closed
-                    && entry.first_canon.as_ref().is_some_and(|c| {
-                        matches!(
-                            c.tokens.last(),
-                            Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
-                        )
-                    })
+                    && (!entry.any_func_like || (arg_boundary_clean && num_groups == 1))
+                    && entry
+                        .first_canon
+                        .as_ref()
+                        .is_some_and(|c| table.canon_ends_at_boundary(interner, c, true))
                 {
                     BoundaryEffect::EndsAtBoundary
                 } else if !is_hot
-                    && !arg_hot
-                    && !arg_stopped
-                    && !arg_scope_kw_or_bracket
+                    && arg_boundary_clean
                     && entry.user_def
                     && !entry.unstable_local
                     && !entry.paste_star
@@ -7979,6 +8658,8 @@ fn detect_local_undef_brackets(
     cond_mentioned: &FxHashSet<Symbol>,
     table: &mut NameTable,
 ) {
+    const MAX_LOCAL_BRACKET_NESTING: usize = 8;
+
     #[derive(Clone, Copy, PartialEq, Eq)]
     enum BracketState {
         Unseen,
@@ -7991,6 +8672,34 @@ fn detect_local_undef_brackets(
         state: BracketState,
         ranges: Vec<(Loc, Loc, Loc)>,
         has_outside_ident: bool,
+    }
+
+    fn nesting_depth(
+        sym: Symbol,
+        valid: &FxHashMap<Symbol, CandidateBracket>,
+        body_referrers: &FxHashMap<Symbol, Vec<Symbol>>,
+        visiting: &mut FxHashSet<Symbol>,
+    ) -> Option<usize> {
+        if !visiting.insert(sym) {
+            return None;
+        }
+        let mut best = 0usize;
+        if let Some(refs) = body_referrers.get(&sym) {
+            for &m in refs {
+                if !valid.contains_key(&m) {
+                    visiting.remove(&sym);
+                    return None;
+                }
+                let d = nesting_depth(m, valid, body_referrers, visiting)?;
+                best = best.max(d + 1);
+                if best > MAX_LOCAL_BRACKET_NESTING {
+                    visiting.remove(&sym);
+                    return None;
+                }
+            }
+        }
+        visiting.remove(&sym);
+        Some(best)
     }
 
     if table.all_unstable {
@@ -8022,12 +8731,46 @@ fn detect_local_undef_brackets(
         return;
     }
 
-    // Disqualify any candidate referenced inside ANY `#define` replacement body
-    // (live or skipped, user or platform, command-line or prefix), because
-    // another macro could expand it outside `[define, undef)`.
-    for e in table.entries.values() {
-        for r in &e.body_refs {
-            candidates.remove(r);
+    // Allow a local-bracket candidate `H` to be referenced in another macro
+    // `M`'s `#define` body ONLY when `M` is itself a local-bracket candidate
+    // (not `H` itself) whose every bracket interval is strictly nested inside
+    // one of `H`'s own brackets (WP-5334). Any non-candidate or self-referrer
+    // disqualifies `H` immediately (preserving WP-5314's fail-closed invariant).
+    let mut body_referrers: FxHashMap<Symbol, Vec<Symbol>> = FxHashMap::default();
+    let mut disqualified_by_ref: FxHashSet<Symbol> = FxHashSet::default();
+    for (&owner, e) in &table.entries {
+        for &r in &e.body_refs {
+            if !candidates.contains(&r) {
+                continue;
+            }
+            if owner == r || !candidates.contains(&owner) {
+                disqualified_by_ref.insert(r);
+            } else {
+                let refs = body_referrers.entry(r).or_default();
+                if !refs.contains(&owner) {
+                    refs.push(owner);
+                }
+            }
+        }
+    }
+    for sym in disqualified_by_ref {
+        candidates.remove(&sym);
+    }
+    loop {
+        let drop: Vec<Symbol> = candidates
+            .iter()
+            .copied()
+            .filter(|sym| {
+                body_referrers
+                    .get(sym)
+                    .is_some_and(|refs| refs.iter().any(|m| !candidates.contains(m)))
+            })
+            .collect();
+        if drop.is_empty() {
+            break;
+        }
+        for sym in drop {
+            candidates.remove(&sym);
         }
     }
     if candidates.is_empty() {
@@ -8202,10 +8945,11 @@ fn detect_local_undef_brackets(
         }
     }
 
+    let mut valid: FxHashMap<Symbol, CandidateBracket> = FxHashMap::default();
     for (sym, cb) in states {
         if cb.state == BracketState::Closed
             && !cb.ranges.is_empty()
-            && let Some(e) = table.entries.get_mut(&sym)
+            && let Some(e) = table.entries.get(&sym)
         {
             // When named on the command line (`-D`/`-U`), require a single
             // canonically identical bracket with zero outside mentions so a
@@ -8213,8 +8957,57 @@ fn detect_local_undef_brackets(
             if e.cmdline && (cb.ranges.len() != 1 || e.has_differing_defs || cb.has_outside_ident) {
                 continue;
             }
+            valid.insert(sym, cb);
+        }
+    }
+
+    // Strict bracket nesting + single-canonical-definition + bounded-depth
+    // pruning for closed-bracket helpers referenced by other `#define` bodies
+    // (WP-5334).
+    loop {
+        let drop: Vec<Symbol> = valid
+            .keys()
+            .copied()
+            .filter(|&h| {
+                let Some(refs) = body_referrers.get(&h) else {
+                    return false;
+                };
+                if refs.is_empty() {
+                    return false;
+                }
+                if table.entries.get(&h).is_none_or(|e| e.has_differing_defs) {
+                    return true;
+                }
+                let h_ranges = &valid[&h].ranges;
+                for &m in refs {
+                    let Some(m_cb) = valid.get(&m) else {
+                        return true;
+                    };
+                    let all_nested = m_cb.ranges.iter().all(|&(m_base, m_def, m_undef)| {
+                        h_ranges.iter().any(|&(h_base, h_def, h_undef)| {
+                            m_base == h_base && h_def < m_def && m_undef < h_undef
+                        })
+                    });
+                    if !all_nested {
+                        return true;
+                    }
+                }
+                nesting_depth(h, &valid, &body_referrers, &mut FxHashSet::default()).is_none()
+            })
+            .collect();
+        if drop.is_empty() {
+            break;
+        }
+        for sym in drop {
+            valid.remove(&sym);
+        }
+    }
+
+    for (sym, cb) in valid {
+        if let Some(e) = table.entries.get_mut(&sym) {
             e.local_bracket_candidate = true;
             e.local_bracket_ranges = cb.ranges;
+            e.local_bracket_referrers = body_referrers.remove(&sym).unwrap_or_default();
         }
     }
 }
@@ -11704,6 +12497,8 @@ fn analyze_instance(
                 let mut arg_unstable = false;
                 let mut arg_stopped = false;
                 let mut arg_scope_kw_or_bracket = false;
+                let mut arg_macro_mention = false;
+                let mut arg_boundary_hazard = false;
                 while matches!(
                     events.get(next_i),
                     Some(ScanEvent::Punct { punct: Punct::LParen, .. })
@@ -11752,6 +12547,12 @@ fn analyze_instance(
                     }
                     if arg_scan.has_scope_keyword || arg_scan.bracket_unbalanced {
                         arg_scope_kw_or_bracket = true;
+                    }
+                    if arg_scan.has_macro_mention {
+                        arg_macro_mention = true;
+                    }
+                    if arg_scan.has_boundary_arg_hazard {
+                        arg_boundary_hazard = true;
                     }
                     if (arg_scan.has_scope_keyword || arg_scan.has_non_block_head_kw)
                         && let Some(frame) = cond_stack.last_mut()
@@ -12034,14 +12835,18 @@ fn analyze_instance(
                     all_assumptions.insert(PlacementAssumptions::A3_FEATURE_TEST_OPERAND);
                 }
 
-                // Locally-Fixed, non-hot, Rule-B-clean user macro invocation
-                // whose expansion is guaranteed to end at `;` or `}` in every
-                // configuration `C'` (even when its body mentions a non-hot
-                // transparent platform macro such as `static_assert`, WP-5275).
-                let guaranteed_boundary = !is_hot
-                    && !arg_hot
+                // Locally-Fixed or closed-bracket, non-hot, Rule-B-clean user
+                // macro invocation whose expansion is guaranteed to end at a
+                // complete declaration boundary (`;` or complete namespace/
+                // linkage/function-definition `}`) in every configuration `C'`,
+                // with clean non-macro arguments (WP-5275, WP-5334).
+                let arg_boundary_clean = !arg_hot
                     && !arg_stopped
                     && !arg_scope_kw_or_bracket
+                    && !arg_macro_mention
+                    && !arg_boundary_hazard;
+                let guaranteed_boundary = !is_hot
+                    && arg_boundary_clean
                     && entry.user_def
                     && !entry.unstable_local
                     && !entry.paste_star
@@ -12184,7 +12989,15 @@ fn analyze_instance(
 
                 // Update declaration-boundary state.
                 if !is_unstable && !entry.paste_star {
-                    match entry.boundary_effect {
+                    let eff = if entry.any_func_like
+                        && (!arg_boundary_clean || num_groups != 1)
+                        && entry.boundary_effect == BoundaryEffect::EndsAtBoundary
+                    {
+                        BoundaryEffect::NonBoundary
+                    } else {
+                        entry.boundary_effect
+                    };
+                    match eff {
                         BoundaryEffect::Transparent => {}
                         BoundaryEffect::EndsAtBoundary => {
                             at_boundary = true;
@@ -12202,12 +13015,11 @@ fn analyze_instance(
                         }
                     }
                 } else if static_paste_closed
-                    && entry.first_canon.as_ref().is_some_and(|c| {
-                        matches!(
-                            c.tokens.last(),
-                            Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
-                        )
-                    })
+                    && (!entry.any_func_like || (arg_boundary_clean && num_groups == 1))
+                    && entry
+                        .first_canon
+                        .as_ref()
+                        .is_some_and(|c| table.canon_ends_at_boundary(interner, c, true))
                 {
                     at_boundary = true;
                     if all_live {
@@ -12229,10 +13041,10 @@ fn analyze_instance(
                                 if live_at_boundary {
                                     live_boundary_a6_deps.merge(&mention_a6_deps);
                                 }
-                            } else if matches!(
-                                lcanon.tokens.last(),
-                                Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
-                            ) {
+                            } else if (!entry.any_func_like
+                                || (arg_boundary_clean && num_groups == 1))
+                                && table.canon_ends_at_boundary(interner, lcanon, false)
+                            {
                                 live_at_boundary = true;
                                 live_boundary_a6_deps = mention_a6_deps;
                             } else {
@@ -12494,6 +13306,114 @@ fn is_non_block_head_keyword(s: &str) -> bool {
             | "import"
             | "template"
     )
+}
+
+/// Skips a balanced `(...)` group in canonical tokens starting at `toks[lparen]`,
+/// returning the index just past the matching `)`.
+fn skip_balanced_canon_parens(toks: &[CanonTok], lparen: usize) -> Option<usize> {
+    if !matches!(toks.get(lparen), Some(CanonTok::Punct(Punct::LParen))) {
+        return None;
+    }
+    let mut depth = 1u32;
+    let mut j = lparen + 1;
+    while j < toks.len() && depth > 0 {
+        match toks[j] {
+            CanonTok::Punct(Punct::LParen) => depth += 1,
+            CanonTok::Punct(Punct::RParen) => depth -= 1,
+            _ => {}
+        }
+        j += 1;
+    }
+    (depth == 0).then_some(j)
+}
+
+/// Type-definition keywords whose `{ ... }` requires a trailing `;` (WP-5334).
+fn is_type_def_keyword(s: &str) -> bool {
+    matches!(s, "class" | "struct" | "union" | "enum")
+}
+
+/// Declaration-specifier qualifiers and storage/function specifiers that never
+/// act as a function declarator name (WP-5334).
+fn is_decl_spec_qualifier(s: &str) -> bool {
+    matches!(
+        s,
+        "const"
+            | "volatile"
+            | "inline"
+            | "static"
+            | "extern"
+            | "constexpr"
+            | "consteval"
+            | "constinit"
+            | "virtual"
+            | "explicit"
+            | "friend"
+            | "mutable"
+            | "thread_local"
+            | "register"
+            | "typename"
+            | "restrict"
+            | "__restrict"
+            | "__restrict__"
+            | "__inline"
+            | "__inline__"
+            | "__extension__"
+    )
+}
+
+/// Builtin type keywords that set a type specifier without acting as a function
+/// declarator name (preventing `int (n) {}` / `const int (n) {}`, WP-5334).
+fn is_builtin_type_keyword(s: &str) -> bool {
+    matches!(
+        s,
+        "auto"
+            | "void"
+            | "bool"
+            | "char"
+            | "char8_t"
+            | "char16_t"
+            | "char32_t"
+            | "wchar_t"
+            | "short"
+            | "int"
+            | "long"
+            | "signed"
+            | "unsigned"
+            | "float"
+            | "double"
+            | "__int128"
+            | "__float128"
+            | "_Bool"
+            | "_Complex"
+            | "_Imaginary"
+    )
+}
+
+/// Parenthesized type-specifier keywords (`decltype(...)`, `typeof(...)`) whose
+/// balanced `(...)` is a type specifier, never a function parameter list (WP-5334).
+fn is_paren_type_spec_keyword(s: &str) -> bool {
+    matches!(s, "decltype" | "__decltype" | "typeof" | "__typeof" | "__typeof__" | "typeof_unqual")
+}
+
+/// Declaration-head keywords that cannot safely appear inside arguments
+/// substituted into a complete-declaration head (WP-5334).
+fn is_decl_head_hazard_keyword(s: &str) -> bool {
+    is_paren_type_spec_keyword(s)
+        || matches!(
+            s,
+            "sizeof"
+                | "alignof"
+                | "_Alignof"
+                | "static_assert"
+                | "_Static_assert"
+                | "__attribute__"
+                | "__attribute"
+        )
+}
+
+/// Trailing function-head qualifiers permitted between `)` and `{` (WP-5334).
+fn is_fn_trailing_keyword(s: &str) -> bool {
+    matches!(s, "const" | "volatile" | "override" | "final" | "mutable")
 }
 
 /// Returns `Some(brace_count)` iff `canon` is an object-like empty definition
@@ -12809,6 +13729,8 @@ struct GroupScanResult {
     all_pieces_end_pp_number: bool,
     has_scope_keyword: bool,
     has_non_block_head_kw: bool,
+    has_macro_mention: bool,
+    has_boundary_arg_hazard: bool,
     bracket_unbalanced: bool,
     stopped_early: bool,
 }
@@ -12846,6 +13768,8 @@ fn scan_macro_group(
     let mut all_pieces_end_pp_number = true;
     let mut has_scope_keyword = false;
     let mut has_non_block_head_kw = false;
+    let mut has_macro_mention = false;
+    let mut has_boundary_arg_hazard = false;
     let mut bracket_unbalanced = false;
 
     let mut at_piece_start = true;
@@ -12902,6 +13826,8 @@ fn scan_macro_group(
                     all_pieces_end_pp_number: false,
                     has_scope_keyword,
                     has_non_block_head_kw,
+                    has_macro_mention,
+                    has_boundary_arg_hazard: true,
                     bracket_unbalanced: true,
                     stopped_early: true,
                 };
@@ -12910,6 +13836,7 @@ fn scan_macro_group(
                 set_hot(HazardCause::Other, true);
                 has_unstable = true;
                 has_unstable_a6 = true;
+                has_boundary_arg_hazard = true;
                 literal_only = false;
                 cur_piece_last_pp = false;
                 prev_was_def_or_open = false;
@@ -12919,6 +13846,7 @@ fn scan_macro_group(
             &ScanEvent::Punct { punct, hi } => match punct {
                 Punct::LParen => {
                     paren_depth += 1;
+                    has_boundary_arg_hazard = true;
                     literal_only = false;
                     cur_piece_last_pp = false;
                     let counted = prev_was_def_or_open
@@ -12978,6 +13906,8 @@ fn scan_macro_group(
                             all_pieces_end_pp_number,
                             has_scope_keyword,
                             has_non_block_head_kw,
+                            has_macro_mention,
+                            has_boundary_arg_hazard,
                             bracket_unbalanced,
                             stopped_early: false,
                         };
@@ -12989,6 +13919,7 @@ fn scan_macro_group(
                     prev_was_rparen = !closed_va_opt;
                 }
                 Punct::LBrace => {
+                    has_boundary_arg_hazard = true;
                     literal_only = false;
                     cur_piece_last_pp = false;
                     stack.push(BracketFrame::Brace);
@@ -12997,6 +13928,7 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
                 Punct::RBrace => {
+                    has_boundary_arg_hazard = true;
                     if bracket_depths.last().is_some_and(|&d| d == stack.len()) {
                         bracket_unbalanced = true;
                     }
@@ -13012,6 +13944,7 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
                 Punct::LSquare => {
+                    has_boundary_arg_hazard = true;
                     bracket_depths.push(stack.len());
                     literal_only = false;
                     cur_piece_last_pp = false;
@@ -13020,9 +13953,18 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
                 Punct::RSquare => {
+                    has_boundary_arg_hazard = true;
                     if bracket_depths.pop() != Some(stack.len()) {
                         bracket_unbalanced = true;
                     }
+                    literal_only = false;
+                    cur_piece_last_pp = false;
+                    at_piece_start = false;
+                    prev_was_def_or_open = false;
+                    prev_was_rparen = false;
+                }
+                Punct::Equal | Punct::Semi => {
+                    has_boundary_arg_hazard = true;
                     literal_only = false;
                     cur_piece_last_pp = false;
                     at_piece_start = false;
@@ -13073,13 +14015,24 @@ fn scan_macro_group(
                 let sym_str = interner.as_str(sym);
                 if is_scope_keyword(sym_str) {
                     has_scope_keyword = true;
+                    has_boundary_arg_hazard = true;
                 }
                 if is_non_block_head_keyword(sym_str) {
                     has_non_block_head_kw = true;
+                    has_boundary_arg_hazard = true;
+                }
+                if is_decl_head_hazard_keyword(sym_str) {
+                    has_boundary_arg_hazard = true;
+                }
+                if is_fixed_builtin_macro(sym_str) || is_context_sensitive_builtin(sym_str) {
+                    has_macro_mention = true;
                 }
                 if let Some(ae) = table.entries.get(&sym)
                     && !ae.is_provably_undef_at(inst_base, span.lo, any_unread_skipped_include)
                 {
+                    if ae.has_def() || ae.cmdline || ae.tested {
+                        has_macro_mention = true;
+                    }
                     if ae.has_scope_keyword {
                         has_scope_keyword = true;
                     }
@@ -13172,6 +14125,8 @@ fn scan_macro_group(
         all_pieces_end_pp_number: false,
         has_scope_keyword,
         has_non_block_head_kw,
+        has_macro_mention,
+        has_boundary_arg_hazard: true,
         bracket_unbalanced: true,
         stopped_early: true,
     }

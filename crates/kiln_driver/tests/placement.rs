@@ -15641,3 +15641,5 @@ int windows_file();
 
 #[path = "placement/wp5314.rs"]
 mod wp5314;
+#[path = "placement/wp5334.rs"]
+mod wp5334;

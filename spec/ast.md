@@ -3564,20 +3564,41 @@ The position must satisfy each step in order.
      namespace, linkage, or export scope; meanwhile the name stays `Unstable`,
      so R4 H3 still refuses it in any enclosing namespace opening's head gap
      where a non-empty expansion could alter the declaration head.
-     *Locally-Fixed boundary-ending macros (WP-5275):* A user macro `n` that
-     is *locally Fixed* (single unconditional non-open, non-platform,
-     non-prefix, non-`#undef`, non-paste, Rule-B-clean definition with no
-     non-allowlisted `_Pragma`) does not become `hot` merely because its body
-     mentions a non-`hot` transparent platform or head-neutral macro (such as
-     `static_assert` defined in `<assert.h>` for C mode); in every `C'`, `n`'s
-     own balanced brace/head structure is identical and its non-`hot` callees
-     cannot unbalance braces or alter enclosing scope. When `n`'s body (and
-     any nested locally-Fixed function-like calls) is guaranteed to terminate
-     at a declaration boundary (`;` or `}`) after all parameters and non-Fixed
-     callees, and the mention's argument group is balanced and free of `Hot`
-     mentions and scope keywords, R4 H3 admits the mention at the preceding
-     member boundary (`m.hi == g_lo`) because every `C'` finishes `n` at `;`
-     or `}` and cannot bleed tokens into the following opening head.
+     *Locally-Fixed and closed-bracket boundary-ending macros (WP-5275,
+     WP-5334):* A user macro `n` that is *locally Fixed* (single unconditional
+     non-open, non-platform, non-prefix, non-`#undef`, non-paste, Rule-B-clean
+     definition with no non-allowlisted `_Pragma`) or closed by the local
+     `#define`/`#undef` bracket rule below (single canonical definition) does
+     not become `hot` merely because its body mentions a non-`hot` transparent
+     platform or head-neutral macro (such as `static_assert` defined in
+     `<assert.h>` for C mode); in every `C'`, `n`'s own balanced brace/head
+     structure is identical and its non-`hot` callees cannot unbalance braces
+     or alter enclosing scope. Both Fixed macros (`BoundaryEffect`) and
+     locally-Fixed/closed-bracket macros (`guaranteed_boundary_effect`) share
+     one complete-declaration boundary classifier: a top-level `;` ends a
+     declaration, and a balanced top-level `{ ... }` ends a complete
+     declaration ONLY when preceded by a namespace head
+     (`[inline] namespace ...`), an `extern "..."` linkage head, or a function
+     declarator whose parameter list `(...)` follows a return-type/specifier
+     plus a declarator name (or `operator <op>`) and is followed only by valid
+     function trailing qualifiers / `noexcept` / `-> return-type`. Braced-
+     initialized variables (`decltype(0) n {}`, `int (n) {}`,
+     `const int (n) {}`, `int (*n)() {}`, `int x = {}`,
+     `auto lam = []() { return 0; }`), type definitions (`struct S {}`,
+     `enum E {}`), and bare blocks fail closed (`NonBoundary`), as do static-
+     paste and A6 live-only fallbacks over such bodies. When `n`'s body (and
+     any nested locally-Fixed/closed-bracket function-like calls whose own
+     argument slices contain no `=`, brackets, braces, semicolons, nested
+     parens, scope/type-head/decl-hazard keywords, or macro mentions) is
+     guaranteed to terminate at a complete declaration boundary, and the call
+     site's single argument group is balanced and free of `Hot` mentions,
+     scope/type-head/decl-hazard keywords, `=`, brackets, braces, semicolons,
+     nested parens, and macro mentions (including defined, platform,
+     command-line, tested, and built-in macros, preventing macro-hidden `=`
+     or lambda heads in substituted arguments), R4 H3 admits the mention at the
+     preceding member boundary (`m.hi == g_lo`) and H2 preserves declaration-
+     boundary state because every `C'` finishes `n` at a complete declaration
+     and cannot bleed tokens into the following opening head.
    - `unstable(n)` holds if `open(n)`, or `n` has a platform definition, a
      read definition whose `(`/`)` do not balance on their own (ignoring
      braces), or a non-platform `##`, or two differing definitions, a
@@ -3601,9 +3622,17 @@ The position must satisfy each step in order.
      2. `n` has no platform definition, prefix-file definition, skipped-arm or
         skipped-header `#define`/`#undef`, conditional-directive occurrence
         (live or skipped, guard or non-guard), `#include`-operand occurrence,
-        `#define`-body reference in any macro, or `push_macro`/`pop_macro`
-        taint anywhere in the TU (live or skipped), and is not a
-        predefined/built-in macro or `defined`;
+        or `push_macro`/`pop_macro` taint anywhere in the TU (live or
+        skipped), is not a predefined/built-in macro or `defined`, and either
+        has no `#define`-body reference in any macro OR (nested closed-bracket
+        helper, WP-5334) has a single canonical definition
+        (`!has_differing_defs`), bounded nesting depth (`<= 8`, acyclic), and
+        every `#define` body referencing `n` belongs to another closed local
+        bracket `m` whose every bracket interval `[m_def, m_undef)` is
+        strictly nested inside one of `n`'s own bracket intervals
+        `[n_def, n_undef)` in the same file instance (`n_def < m_def` and
+        `m_undef < n_undef`) and whose own finalization closes as a local
+        bracket;
      3. if `n` is named on the command line (`-D`/`-U`), it has exactly one
         bracket whose definition is canonically identical to any `-D`
         (`[cpp.replace]/2–3`) and zero running-text occurrences of `n` outside
