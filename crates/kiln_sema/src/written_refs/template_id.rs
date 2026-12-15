@@ -486,7 +486,7 @@ impl Sema<'_, '_> {
                 class_template: first,
             });
         }
-        if kind != TemplateDeclKind::TemplateTemplateParam {
+        if self.kind_of(first) != DeclKind::TemplateTemplateParm {
             if let Some(q) = qual_resolved {
                 if let Some(cls) = self.written_class_of(q) {
                     return TemplateIdCapture {

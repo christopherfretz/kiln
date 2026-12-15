@@ -6228,7 +6228,16 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 215 (WP-5232) carries
+**Versioning and the fingerprint.** Version 222 (WP-5084) carries lambda
+body evidence and misses from required evaluations inside constexpr
+bodies in `body_miss` (spec/ast.md §18.14.11). Provisional versions 219 and
+220 can lack the latter evidence.
+If a declaration image header names a different version, the preprocessor
+replays the source capsule before the parser receives the image.
+Version 216 (WP-5111) requires written-reference evidence for reads of enum
+size, alignment, underlying and promoted types in the existing extent and
+key records (spec/ast.md §18.14.11).
+Version 215 (WP-5232) carries
 function-template deduction-input provenance (`deduction_inputs`) after
 `place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
 carried selection place, its place, template declaration word, optional key
