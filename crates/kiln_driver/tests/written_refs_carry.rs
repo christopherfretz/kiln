@@ -20244,6 +20244,12 @@ template <class T> struct CleanTrait { static constexpr bool value = false; };
 enum MissedBaseSize : Pick<noexcept(W<long>()), char, int>::type { mbs_zero = 0 };
 enum MissedBasePromo : Pick<noexcept(W<long>()), int, long>::type { mbp_zero = 0 };
 enum MissedUnfixed { muf_val = sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type) * 0x10000000 };
+struct UnfixedHolder {
+  enum MemberUnfixed { mu_val = sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type) * 0x10000000 };
+};
+template <class T> struct EnumHost { enum class Tag : int { v = 0 }; };
+enum class ScopedSign : Pick<noexcept(W<long>()), signed char, unsigned char>::type { lo = 0 };
+enum class CleanScopedSign : signed char { lo = 0 };
 enum CleanBase : char { cb_zero = 0 };
 ";
 
@@ -20257,6 +20263,7 @@ template <> inline constexpr int var_spec<TrB<long>::type> = 1;
 template <class T> struct ClassPartial<T, TrB<long>::type> { using type = Meta; };
 template <class T> inline constexpr int var_partial<T, TrB<long>::type> = 1;
 template <> inline constexpr int var_init_only<Meta> = noexcept(W<long>()) ? 1 : 2;
+template <> struct EnumHost<TrB<long>::type> { enum class Tag : char { v = 0 }; };
 template <> struct CleanTrait<int> { static constexpr bool value = true; };
 template <> struct CleanTrait<long> { static constexpr bool value = true; };
 template <class T> struct CleanTrait<const T> : CleanTrait<T> {};
@@ -20282,12 +20289,24 @@ using h_clean_trait = HCleanTrait<const int>;
 template <class U> using HEnumSize = IC<unsigned long, sizeof(U)>;
 using h_enum_size = HEnumSize<MissedBaseSize>;
 using h_enum_unfixed = HEnumSize<MissedUnfixed>;
+using h_enum_member_unfixed = HEnumSize<UnfixedHolder::MemberUnfixed>;
+using HostMetaTag = EnumHost<Meta>::Tag;
+using h_enum_rule_s_size = HEnumSize<HostMetaTag>;
 using h_enum_clean_size = HEnumSize<CleanBase>;
 template <class U> using HEnumUnder = IC<bool, __is_same(__underlying_type(U), char)>;
 using h_enum_under = HEnumUnder<MissedBaseSize>;
+using h_enum_rule_s_under = HEnumUnder<HostMetaTag>;
 using h_enum_clean_under = HEnumUnder<CleanBase>;
 template <class U> using HEnumPromo = decltype(+U{});
 using h_enum_promo = HEnumPromo<MissedBasePromo>;
+template <auto A, auto B> using HScopedCmp = IC<bool, (A < B)>;
+using h_scoped_cmp = HScopedCmp<static_cast<ScopedSign>(-1), ScopedSign::lo>;
+using h_clean_scoped_cmp = HScopedCmp<static_cast<CleanScopedSign>(-1), CleanScopedSign::lo>;
+template <class U> using HEnumIdentity = IC<bool, __is_same(U, U)>;
+template <class U> using HEnumConvertible = IC<bool, __is_convertible(U, int)>;
+using h_enum_identity = HEnumIdentity<MissedBaseSize>;
+using h_enum_convertible = HEnumConvertible<MissedBaseSize>;
+using h_enum_rule_s_identity = HEnumIdentity<HostMetaTag>;
 static_assert(__is_same(h_class_spec, Meta) == {yes});
 static_assert((h_var_spec::value == 1) == {yes} && (h_var_spec_ref::value == 1) == {yes});
 static_assert(__is_same(h_class_partial, Meta) == {yes} && (h_var_partial::value == 1) == {yes});
@@ -20295,35 +20314,55 @@ static_assert((h_var_init_hit::value == 1) == {yes} && h_var_init_clean::value =
 static_assert(h_clean_trait::value);
 static_assert((h_enum_size::value == 1) == {yes} && h_enum_under::value == {yes});
 static_assert(__is_same(h_enum_promo, int) == {yes} && (h_enum_unfixed::value == 4) == {yes});
+static_assert((h_enum_member_unfixed::value == 4) == {yes});
+static_assert(h_enum_rule_s_under::value == {yes} && (h_enum_rule_s_size::value == 1) == {yes});
+static_assert(h_scoped_cmp::value == {yes} && h_clean_scoped_cmp::value);
+static_assert(h_enum_identity::value && h_enum_convertible::value && h_enum_rule_s_identity::value);
 static_assert(h_enum_clean_size::value == 1 && h_enum_clean_under::value);
 ";
 
+const WP5097_CARRY_CHARGED: &[&str] = &[
+    "HClassSpec<Meta>",
+    "HVarSpec<Meta>",
+    "HVarSpecRef<(const int &)var_spec<Meta>>",
+    "HClassPartial<int>",
+    "HVarPartial<int>",
+    "HVarInitOnly<Meta>",
+    "HEnumSize<MissedBaseSize>",
+    "HEnumSize<MissedUnfixed>",
+    "HEnumSize<UnfixedHolder::MemberUnfixed>",
+    "HEnumSize<EnumHost<Meta>::Tag>",
+    "HEnumUnder<MissedBaseSize>",
+    "HEnumUnder<EnumHost<Meta>::Tag>",
+    "HEnumPromo<MissedBasePromo>",
+];
+
+const WP5097_CARRY_CERTIFIED: &[&str] = &[
+    "HVarInitOnly<Other>",
+    "HCleanTrait<const int>",
+    "HEnumSize<CleanBase>",
+    "HEnumUnder<CleanBase>",
+    "HEnumIdentity<MissedBaseSize>",
+    "HEnumConvertible<MissedBaseSize>",
+    "HEnumIdentity<EnumHost<Meta>::Tag>",
+];
+
 /// WP-5097 (spec/ast.md §18.14.11): specialization-head bits (explicit and
 /// partial, class and variable templates), variable initializer precision, and
-/// enumeration declaration-extent bits carry through `-include`, PCH, BMI
-/// declaration image, and BMI replay with identical accounts in both worlds.
+/// enumeration declaration-extent, rule-S, and scoped-comparison reads carry
+/// through `-include`, PCH, BMI declaration image, and BMI replay with
+/// identical accounts in both worlds while identity and convertibility stay
+/// certified.
 #[test]
 fn wp5097_decl_matching_reads_carry_through_pch_and_bmi() {
-    let charged = [
-        "HClassSpec<Meta>",
-        "HVarSpec<Meta>",
-        "HVarSpecRef<(const int &)var_spec<Meta>>",
-        "HClassPartial<int>",
-        "HVarPartial<int>",
-        "HVarInitOnly<Meta>",
-        "HEnumSize<MissedBaseSize>",
-        "HEnumSize<MissedUnfixed>",
-        "HEnumUnder<MissedBaseSize>",
-        "HEnumPromo<MissedBasePromo>",
-    ];
-    let certified = [
-        "HVarInitOnly<Other>",
-        "HCleanTrait<const int>",
-        "HEnumSize<CleanBase>",
-        "HEnumUnder<CleanBase>",
-    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        wp5308_check_enum_carry(compat);
+    }
+}
+
+fn wp5308_check_enum_carry(compat: &str) {
     for (size, yes) in [("int", "false"), ("long", "true")] {
-        let dir = scratch(&format!("wp5097-decl-matching-carry-{size}"));
+        let dir = scratch(&format!("wp5097-decl-matching-carry-{size}-{compat}"));
         let shared = WP5097_CARRY_SHARED
             .replace("sizeof(T) == sizeof(int)", &format!("sizeof(T) == sizeof({size})"));
         let consumer = WP5097_CARRY_CONSUMER.replace("{yes}", yes);
@@ -20339,6 +20378,7 @@ fn wp5097_decl_matching_reads_carry_through_pch_and_bmi() {
         std::fs::write(dir.join("import.cpp"), format!("import m;\n{consumer}")).unwrap();
         let run = |args: &[&str]| {
             let o = Command::new(kilnpp())
+                .arg(compat)
                 .args(args)
                 .current_dir(&dir)
                 .env("KILN_VERIFY_WRITTEN_REFS", "1")
@@ -20355,13 +20395,33 @@ fn wp5097_decl_matching_reads_carry_through_pch_and_bmi() {
         let keys = "-fkiln-written-ref-keys";
         let dump = [std, keys, "-fsyntax-only", "-fkiln-dump-written-refs"];
         let one = wp5142_accounts(&run(&[&dump[..], &["one.cpp"]].concat()));
-        for k in charged {
+        for &k in WP5097_CARRY_CHARGED {
             let a = one.get(k).map(String::as_str).unwrap_or_default();
             assert!(a.ends_with(" cert=0"), "{k} sizeof({size}): got `{a}` in {one:?}");
         }
-        for k in certified {
+        for &k in WP5097_CARRY_CERTIFIED {
             let a = one.get(k).map(String::as_str).unwrap_or_default();
             assert!(a.ends_with(" cert=1"), "{k} sizeof({size}): got `{a}` in {one:?}");
+        }
+        for (needle, exclude, suffix) in [
+            ("ScopedSign", Some("CleanScopedSign"), " cert=0"),
+            ("CleanScopedSign", None, " cert=1"),
+        ] {
+            let hits: Vec<_> = one
+                .iter()
+                .filter(|(k, _)| {
+                    k.starts_with("HScopedCmp<")
+                        && k.contains(needle)
+                        && exclude.is_none_or(|ex| !k.contains(ex))
+                })
+                .collect();
+            assert_eq!(hits.len(), 1, "HScopedCmp<{needle}> sizeof({size}): {one:?}");
+            assert!(
+                hits[0].1.ends_with(suffix),
+                "{} sizeof({size}): got `{}`",
+                hits[0].0,
+                hits[0].1
+            );
         }
         let include = wp5142_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
         assert_eq!(include, one, "-include sizeof({size})");

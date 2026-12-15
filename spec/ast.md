@@ -17078,11 +17078,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   of a class, function or variable template its primary template's; an explicitly specialized member
   of an implicit instantiation the template of the enclosing specialization's; a variable
   declarator's initializer on a partial or explicit specialization of a variable template or an
-  explicitly specialized static data member (as well as an in-class static data member initializer)
-  only that entity's own, not its template's head bit or an enclosing class template's selection bit
-  (WP-5097; an out-of-line static data member initializer of an explicit or partial class
-  specialization still charges the primary template's other specializations as a conservative
-  fail-closed over-report). A primary template's
+  explicitly specialized static data member (as well as an in-class static data member initializer
+  of an explicit class specialization) sets only that entity's own bit (WP-5097).
+  An out-of-line static data member initializer of an explicit or partial class specialization
+  still charges the primary template's other specializations conservatively. So does an in-class
+  initializer of a partial specialization or of the primary template (WP-5308). A primary template's
   bit covers its head and its explicit specializations (which specialization is explicit decides what
   a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
   bits, walking `instantiated_from` for instantiated member templates), a deduction key (the function
@@ -17421,11 +17421,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   for the reads made by `__underlying_type(U)`, `__make_signed(U)` and
   `__make_unsigned(U)`. Numeric value conversions to and from an enumeration
   account for the representation at the conversion.
+  A builtin comparison of two values of the same scoped enumeration type reads the
+  representation even though neither operand undergoes an integral conversion (WP-5308).
   These reads charge for a missed enum-base or, for a non-fixed underlying type, a missed
-  enumerator initializer. Known gaps tracked by WP-5308: enumeration representation and layout
-  reads do not yet consult enclosing class selection facts (rule S) for a member enumeration of a
-  class specialization, and builtin comparisons of two values of the same scoped enumeration type
-  do not yet record an enumeration fact read. A library alias such as `std::underlying_type_t<U>` or libc++'s
+  enumerator initializer. For a member enumeration they also consult the selection facts of
+  its enclosing class specializations (rule S), including when the key receives the enumeration
+  as a template argument. A non-dependent class records a missed member enumeration's own
+  declaration bit so a representation read need not charge for an unrelated sibling's miss.
+  A library alias such as `std::underlying_type_t<U>` or libc++'s
   `std::make_unsigned_t<U>` can delegate the charge to the key for the transform or read it through
   a member extent. A query such as `std::is_convertible_v<U, int>` or
   `std::convertible_to<U, int>` only checks the viability of converting an unscoped enumeration
