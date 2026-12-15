@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 #[path = "linkage_attribution/block_extern.rs"]
 mod block_extern;
+#[path = "linkage_attribution/bounds.rs"]
+mod bounds;
 mod scratch;
 #[path = "linkage_attribution/sites.rs"]
 mod sites;
