@@ -207,7 +207,7 @@ fn wp5312_standard_and_empty_alternatives_check_even_unexpanded_calls() {
                 );
             });
             with_front_end(&dir, compat, &["-DALIAS=OLD"], &src, PpRecordScope::Full, |u| {
-                refused(&u, &src)
+                refused(&u, &src);
             });
             let src = format!("{defs}{USE}#if 0\nOLD(BAD) int no();\n#endif\n{CUT}");
             with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| refused(&u, &src));
@@ -236,7 +236,7 @@ fn wp5312_single_direct_declaration_has_no_arm_obligation() {
                 assert!(ev.assumed_observed_arms.is_none());
             });
             with_front_end(&dir, compat, &["-DALIAS=OLD"], &src, PpRecordScope::Full, |u| {
-                refused(&u, &src)
+                refused(&u, &src);
             });
             let src = format!("{defs}{USE}#if 0\nOLD(BAD) int no();\n#endif\n{CUT}");
             with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| refused(&u, &src));
