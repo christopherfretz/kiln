@@ -14288,3 +14288,43 @@ int done = LEAF_OK;
         );
     }
 }
+
+#[test]
+fn wp5289_unresolved_skipped_includes_in_repeated_stddef() {
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+    use kiln_driver::{ExternalMacroNeutrality as Verdict, UnknownNeutralityReason as Why};
+    let dir = scratch::scratch("wp5289-repeated-stddef");
+    std::fs::write(
+        dir.join("unit.cpp"),
+        "#define __need_NULL\n#include <stddef.h>\n#define __need_size_t\n#include <stddef.h>\n",
+    )
+    .unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for resolve in [false, true] {
+            let mut opts = FrontEndOptions::default();
+            opts.working_directory = Some(dir.to_path_buf());
+            opts.pp_record = true;
+            opts.pp_record_scope = PpRecordScope::Full;
+            opts.pp_record_resolve_skipped = resolve;
+            let args = ["-std=c++20", compat, "-fsyntax-only", "unit.cpp"].map(String::from);
+            let result = run_front_end("kiln++", &args, opts, |fe| {
+                let query =
+                    |options| fe.external_macro_neutrality_with_options("ABSENT_M", &options);
+                let off = query(PlacementOptions::off());
+                assert_eq!(off.verdict, Verdict::Unknown(Why::NeverEnteredHeader));
+                let on = query(PlacementOptions::with_a6());
+                if resolve {
+                    assert_eq!(on.verdict, Verdict::HeadNeutral);
+                    assert!(on.assumed_observed_arms.known().is_some_and(|arms| !arms.is_empty()));
+                } else {
+                    assert_eq!(on.verdict, Verdict::Unknown(Why::UnresolvedSkippedIncludes));
+                    assert_eq!(on.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(on.assumed_observed_arms, AssumedObservedArms::None);
+                }
+            })
+            .unwrap();
+            assert_eq!(result.errors, 0, "{compat} {resolve} {:?}", result.first_error);
+            assert!(result.value.is_some());
+        }
+    }
+}
