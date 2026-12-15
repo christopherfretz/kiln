@@ -18,7 +18,10 @@ struct Body {
 }
 
 #[derive(Default)]
-struct Macros(FxHashMap<Symbol, Body>);
+struct Macros {
+    bodies: FxHashMap<Symbol, Body>,
+    by_spelling: Vec<Symbol>,
+}
 
 fn number(index: &NeutralityIndex<'_>, syms: &Interner, token: &Token) -> Option<Symbol> {
     let spelling = kiln_lex::spelling(index.sm, token, &index.opts);
@@ -30,7 +33,7 @@ impl Macros {
         let mut macros = Self::default();
         for d in pp.defs().iter().filter(|d| !d.def.is_builtin()) {
             let name = syms.intern(index.syms.as_str(d.def.name()));
-            let body = macros.0.entry(name).or_default();
+            let body = macros.bodies.entry(name).or_default();
             for token in d.def.body() {
                 match token.kind {
                     TokKind::Identifier(id) if !d.def.params().contains(&id) => {
@@ -56,7 +59,7 @@ impl Macros {
             let mut lex = Lexer::new_in_range(sm, syms, file, lo..hi, base, index.opts);
             lex.set_keep_comments(false);
             lex.set_in_directive(true);
-            let body = macros.0.entry(name).or_default();
+            let body = macros.bodies.entry(name).or_default();
             body.skipped = true;
             let mut params = FxHashSet::default();
             let mut formals = row.is_function_like();
@@ -85,7 +88,32 @@ impl Macros {
                 return None;
             }
         }
+        macros.by_spelling.extend(macros.bodies.keys().copied());
+        macros.by_spelling.sort_unstable_by_key(|&id| syms.as_str(id));
         Some(macros)
+    }
+
+    /// A paste need not produce the annotation directly. It can also
+    /// synthesize a helper that supplies another operand on rescan. Only
+    /// consider names with a prefix in this fragment's reachable set.
+    fn products(&self, syms: &Interner, seen: &FxHashSet<Symbol>, pending: &mut Vec<Symbol>) {
+        let mut words = Pieces::default();
+        for &id in seen {
+            words.insert(syms.as_str(id));
+        }
+        for &id in seen {
+            let prefix = syms.as_str(id);
+            let start = self.by_spelling.partition_point(|&n| syms.as_str(n) < prefix);
+            for &candidate in &self.by_spelling[start..] {
+                let name = syms.as_str(candidate);
+                if !name.starts_with(prefix) {
+                    break;
+                }
+                if !seen.contains(&candidate) && words.can_form(name) {
+                    pending.push(candidate);
+                }
+            }
+        }
     }
 
     /// A live spelling can still invoke a *skipped* replacement. The
@@ -101,21 +129,32 @@ impl Macros {
         let mut seen = FxHashSet::default();
         let mut pieces = Pieces::default();
         let mut paste = false;
-        while let Some(id) = pending.pop() {
-            if !seen.insert(id) {
-                continue;
+        loop {
+            while let Some(id) = pending.pop() {
+                if !seen.insert(id) {
+                    continue;
+                }
+                let spelling = syms.as_str(id);
+                if target.contains(spelling) {
+                    pieces.insert(spelling);
+                }
+                if let Some(body) = self.bodies.get(&id) {
+                    paste |= body.paste;
+                    skipped |= body.skipped;
+                    pending.extend(body.pieces.iter().copied());
+                }
             }
-            let spelling = syms.as_str(id);
-            if target.contains(spelling) {
-                pieces.insert(spelling);
+            if !paste {
+                return false;
             }
-            if let Some(body) = self.0.get(&id) {
-                paste |= body.paste;
-                skipped |= body.skipped;
-                pending.extend(body.pieces.iter().copied());
+            if skipped && pieces.can_form(target) {
+                return true;
+            }
+            self.products(syms, &seen, &mut pending);
+            if pending.is_empty() {
+                return false;
             }
         }
-        skipped && paste && pieces.can_form(target)
     }
 }
 
@@ -137,11 +176,16 @@ impl Scan<'_> {
         let mut all = Vec::new();
         let mut depth = 0i64;
         let mut across = false;
+        let mut after_directive = false;
         loop {
             let tok = lexer.next();
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
+                // The callee itself can be in another fragment, even
+                // when this fragment contains both parentheses.
+                across |= after_directive && tok.kind == P(Punct::LParen);
+                after_directive = false;
                 match tok.kind {
                     Id(id) => code.push(id),
                     TokKind::PpNumber => code.push(number(self.index, self.syms, &tok)?),
@@ -155,10 +199,11 @@ impl Scan<'_> {
                 return Some(true);
             }
             all.append(&mut code);
+            across |= depth != 0;
             if tok.is_eof() {
                 break;
             }
-            across |= depth != 0;
+            after_directive = true;
             depth = 0;
             lexer.set_in_directive(true);
             let mut directive = Vec::new();
