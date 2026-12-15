@@ -16,6 +16,7 @@ const EXPLICIT: &str = "template<> struct ScalarTraits<int> { static int f(); };
 enum Expected {
     Moves,
     PrimaryStays,
+    PlainOnly,
     Refused(RequalReason),
 }
 
@@ -34,9 +35,10 @@ int main() {{ return {call}; }}
     );
     let cut =
         src.find(if matches!(expected, Expected::PrimaryStays) { decl } else { PRIMARY }).unwrap();
-    let start = src.find(definition).unwrap() + definition.find("yaml::").unwrap();
-    let terminal =
-        start + definition[definition.find("yaml::").unwrap()..].find(">::").unwrap() + 3;
+    // The template head may qualify a concept in the same namespace.
+    let qualifier_start = definition.find("yaml::ScalarTraits").unwrap();
+    let start = src.find(definition).unwrap() + qualifier_start;
+    let terminal = start + definition[qualifier_start..].find(">::").unwrap() + 3;
     let files = Sources::new("", &src);
     for compat in ["19", "22"] {
         files.check_with_args(compat, &["-std=c++20"], |fe| {
@@ -93,6 +95,11 @@ int main() {{ return {call}; }}
                 return;
             }
             assert_eq!(projection, Ok(target));
+            if matches!(expected, Expected::PlainOnly) {
+                assert_eq!(plain, Ok(vec![acme, yaml]));
+                assert_eq!(member, Err(RequalReason::DeclaratorId));
+                return;
+            }
             if let Expected::Refused(reason) = expected {
                 assert_eq!(plain, Err(reason));
                 assert_eq!(member, Err(reason));
@@ -210,5 +217,41 @@ fn moved_specialization_loses_an_argument_binding() {
         "int yaml::ScalarTraits<int>::f() { return 0; }",
         "yaml::ScalarTraits<int>::f()",
         Expected::Refused(RequalReason::QualifierUnstable),
+    );
+}
+
+/// [temp.param], [temp.spec.partial.member]. A type constraint on the
+/// parameter is a separate obligation even without a requires-clause.
+#[test]
+fn constrained_type_parameter_of_a_partial_is_refused() {
+    check(
+        "template<class T> concept C = sizeof(T) > 0; template<C T> struct ScalarTraits<T*> { static int f(); };",
+        "template<yaml::C U> int yaml::ScalarTraits<U*>::f() { return 0; }",
+        "yaml::ScalarTraits<int*>::f()",
+        Expected::Refused(RequalReason::MemberSpecialization),
+    );
+}
+
+/// [temp.variadic], [temp.spec.partial.member]. A function type can
+/// hide a pack expansion inside a single type argument.
+#[test]
+fn pack_parameter_of_a_partial_is_refused() {
+    check(
+        "template<class... T> struct ScalarTraits<void(T...)> { static int f(); };",
+        "template<class... U> int yaml::ScalarTraits<void(U...)>::f() { return 0; }",
+        "yaml::ScalarTraits<void(int, char)>::f()",
+        Expected::Refused(RequalReason::MemberSpecialization),
+    );
+}
+
+/// [temp.expl.spec], [class.nest]. Only Nested is explicitly specialized.
+/// Its enclosing class is an implicit instantiation.
+#[test]
+fn explicit_member_class_specialization_of_an_instantiation_is_refused() {
+    check(
+        "template<class T> struct ScalarTraits { struct Nested { static int f() { return 7; } }; }; template<> struct ScalarTraits<int>::Nested;",
+        "template<> struct yaml::ScalarTraits<int>::Nested { static int f() { return 0; } };",
+        "yaml::ScalarTraits<int>::Nested::f()",
+        Expected::PlainOnly,
     );
 }
