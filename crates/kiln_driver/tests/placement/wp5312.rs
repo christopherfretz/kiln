@@ -293,11 +293,13 @@ fn wp5312_argument_depth_and_expansion_openers() {
     for header in ["open2.h", "pre.h"] {
         std::fs::write(dir.join(header), "void hf(\n").unwrap();
     }
-    for (args, prefix, suffix) in [
-        (&[][..], format!("{DEFS}{USE}#include \"open2.h\"\n"), ""),
-        (&["-include", "pre.h"][..], DEFS.to_owned(), USE),
+    // A later OLD would see the unmatched closer in the main file
+    // and independently refuse, masking the header EOF check.
+    for (args, prefix) in [
+        (&[][..], format!("{DEFS}{USE}#include \"open2.h\"\n")),
+        (&["-include", "pre.h"][..], DEFS.to_owned()),
     ] {
-        let src = format!("{prefix}OLD(\"m\") int p = 1);\n{suffix}{CUT}");
+        let src = format!("{prefix}OLD(\"m\") int p = 1);\n{CUT}");
         for compat in COMPATS {
             with_front_end(&dir, compat, args, &src, PpRecordScope::Full, |u| {
                 let ev =
