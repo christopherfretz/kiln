@@ -13156,6 +13156,98 @@ const WP5296_INCLUDE: &str = "#include <limits-fixture.h>";
 const WP5296_LITERAL: &str = "0xffffffffffffffffULL";
 const WP5296_SCOPE: &str = "0;}}namespace evil{unsigned long long w(){return 0";
 
+fn wp5296_computed_include(directives: &str, fallback: bool) -> String {
+    let source =
+        include_str!("fixtures/wp5296-numeric-fallback.cpp").replace(WP5296_INCLUDE, directives);
+    if fallback {
+        source
+    } else {
+        // Keep LIMIT open in the ordinary neutrality query without a skipped #define.
+        source.replace(
+            &format!("#if !defined(LIMIT)\n#define LIMIT {WP5296_LITERAL}"),
+            "#ifdef LIMIT",
+        )
+    }
+}
+
+fn wp5296_check_header_operand(u: &Unit<'_>, source: &str, alternative: bool, fallback: bool) {
+    let strict = if fallback {
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+    } else if alternative {
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+    } else {
+        ExternalMacroNeutrality::HeadNeutral
+    };
+    assert_eq!(external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"), strict, "{source}");
+    let query = |options: &PlacementOptions| {
+        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", options)
+    };
+    let off = query(&PlacementOptions::off());
+    assert_eq!(off.verdict, strict, "{source}");
+    assert_eq!(off.assumptions, PlacementAssumptions::NONE);
+    assert_eq!(off.assumed_observed_arms, AssumedObservedArms::None);
+
+    let answer = query(&PlacementOptions::with_a6());
+    let mut arms = BTreeSet::new();
+    if alternative {
+        arms.insert(wp5296_fallback_arm(u, source, 0, "#ifdef X"));
+    }
+    if fallback {
+        arms.insert(wp5296_fallback_arm(u, source, u32::from(alternative), "#if !defined(LIMIT)"));
+    }
+    assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+    if arms.is_empty() {
+        assert_eq!(answer.assumptions, PlacementAssumptions::NONE);
+        assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::None);
+    } else {
+        assert_eq!(answer.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::Known(arms), "{source}");
+    }
+}
+
+/// [cpp.include]: the include is entered in both commands. Its operand
+/// selects another file under -DX while the numeric fallback stays dead.
+#[test]
+fn wp5296_computed_include_receipts_cover_alternative_definitions() {
+    let dir = scratch::scratch("wp5296-computed-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    std::fs::write(system.join("evil.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    let selector = "#ifdef X\n#define HDR <evil.h>\n#else\n#define HDR <limits-fixture.h>\n#endif";
+    for operand in ["#include HDR", "#define INDIRECT HDR\n#include INDIRECT"] {
+        for fallback in [false, true] {
+            let source = wp5296_computed_include(&format!("{selector}\n{operand}"), fallback);
+            for (clang, compat) in
+                [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+            {
+                wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &["-DX"]);
+                with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                    wp5296_check_header_operand(&u, &source, true, fallback);
+                });
+            }
+        }
+    }
+}
+
+/// An unconditionally defined header name and its alias need no arm receipt.
+#[test]
+fn wp5296_unconditional_computed_include_adds_no_receipt() {
+    let dir = scratch::scratch("wp5296-fixed-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    for operand in ["#include HDR", "#define INDIRECT HDR\n#include INDIRECT"] {
+        let fixed = format!("#define HDR <limits-fixture.h>\n{operand}");
+        for fallback in [false, true] {
+            let source = wp5296_computed_include(&fixed, fallback);
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                    wp5296_check_header_operand(&u, &source, false, fallback);
+                });
+            }
+        }
+    }
+}
+
 fn wp5296_optional_provider() -> String {
     include_str!("fixtures/wp5296-numeric-fallback.cpp")
         .replace(WP5296_INCLUDE, &format!("#ifdef HAVE_LIMITS\n{WP5296_INCLUDE}\n#endif"))
