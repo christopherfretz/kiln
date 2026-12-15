@@ -1,6 +1,6 @@
 //! Declaration identities for independently parsed translation units.
 
-use kiln_ast::decl::{DeclKind, ParamData, PayloadClass};
+use kiln_ast::decl::{DeclFlags, DeclKind, ParamData, PayloadClass};
 use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{NnsId, RawId, TemplateNameId, TemplateParamListId};
 use kiln_ast::linkage::{LanguageLinkage, Linkage};
@@ -421,6 +421,14 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         self.out.push(u8::from(template.is_some()));
         if let Some(t) = template {
             self.identity_head(t.params, depth + 1)?;
+            // Itanium §5.1.8 numbers by <lambda-sig>. Only written template
+            // parameters appear in that signature, so the same canonical
+            // head and ordinal can describe both [](auto) and []<class T>(T).
+            // The head above already encodes the length of this sequence.
+            let list = ast.templates.param_list(t.params);
+            for param in ast.lists.iter::<DeclId>(list.params) {
+                self.out.push(u8::from(ast.decls.get(param).has(DeclFlags::IMPLICIT)));
+            }
         }
         // A lambda's ABI signature omits the result type deduced from the body.
         self.identity_function_signature(call, false, depth + 1, false)
