@@ -2712,6 +2712,8 @@ impl InstanceScan {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
             return true;
         }
+        // An admitted A5 route already covers this hazard, even if discovery
+        // cannot enumerate its names. Only consult A6 for outstanding hazards.
         if let Some((until, deps)) = &h.cancelled_after_a5
             && *until < at
             && a5_policy_admits(&options.a5, deps)
@@ -15647,6 +15649,45 @@ mod tests {
     use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
     use kiln_lex::Std;
     use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
+
+    /// WP-5295, spec/ast.md §4.3.1. Report the route used for each hazard.
+    #[test]
+    fn combined_macro_discovery_omits_only_redundant_arms() {
+        let at = Loc::from_raw(40);
+        let options =
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+        let arm = |chain_id, byte_range| WaivedArmTarget::ConditionalArm {
+            file: "unit.cpp".to_owned(),
+            chain_id,
+            arm_index: 1,
+            byte_range,
+            condition_text: "#else".to_owned(),
+        };
+        let unnecessary_arms = A6Deps::Known([arm(0, (11, 16))].into());
+        let needed_arms = A6Deps::Known([arm(1, (31, 36))].into());
+        let only_a6 = Hazard::a6_waivable(
+            Loc::from_raw(36),
+            None,
+            HazardCause::OpenByTest,
+            needed_arms.clone(),
+        );
+        for deps in
+            [A5Deps::single("visibility"), A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None)]
+        {
+            let either =
+                Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, deps.clone())
+                    .with_a6(Some(unnecessary_arms.clone()));
+            let mut ev = Step7Evidence::default();
+            assert!(InstanceScan::try_waive_hazard(&either, at, &[], &options, &mut ev));
+            assert_eq!(ev.assumed_external_macros, deps.to_public());
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert!(InstanceScan::try_waive_hazard(&only_a6, at, &[], &options, &mut ev));
+            assert_eq!(ev.assumed_external_macros, deps.to_public());
+            assert_eq!(ev.assumed_observed_arms, needed_arms.to_public());
+            assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
+        }
+    }
 
     #[test]
     #[allow(clippy::too_many_lines)]

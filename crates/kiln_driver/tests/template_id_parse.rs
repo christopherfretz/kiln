@@ -148,10 +148,28 @@ fn clang_compile_and_run(
     name: &str,
     program: &str,
 ) -> Option<i32> {
+    clang_compile_and_run_extra(dir, compat, std_flag, &[], name, program)
+}
+
+fn clang_compile_and_run_extra(
+    dir: &ScratchDir,
+    compat: &str,
+    std_flag: &str,
+    extra: &[&str],
+    name: &str,
+    program: &str,
+) -> Option<i32> {
     let path = dir.write(&format!("{name}-{compat}.cpp"), program);
     let exe = path.with_extension("run");
     let compiler = format!("clang++-{compat}");
-    let out = match Command::new(&compiler).args([std_flag, "-o"]).arg(&exe).arg(&path).output() {
+    let out = match Command::new(&compiler)
+        .arg(std_flag)
+        .args(extra)
+        .arg("-o")
+        .arg(&exe)
+        .arg(&path)
+        .output()
+    {
         Ok(o) => o,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
         Err(e) => panic!("{compiler} {name}: {e}"),
@@ -2407,4 +2425,291 @@ int main() { return modern::use() == 18 ? 0 : 1; }
             moved_prog,
         );
     }
+}
+
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "pins P2841 TTP early-Ok against same-spelled outer entities, hiding names, and clang 22 oracles"
+)]
+fn variable_and_concept_ttp_outer_homonyms_and_hiding_names() {
+    let dir = ScratchDir::new("p2841-ttp-hiding");
+    let src = "\
+namespace other { template <class> inline constexpr int VU = 200; template <class> concept CU = false; constexpr int W = 3; }
+namespace legacy {
+  template <class> inline constexpr int vt = 7; template <class> concept CC = true;
+  template <class> inline constexpr int VT = 100; int C = 5; template <class> concept NC = false;
+  using other::VU; using other::CU;
+  template <int> constexpr auto lam = [](int i) { return i + 10; };
+  struct B { static constexpr int X = 3; };
+  // CUT
+  template <template <class> auto VT> struct H { static constexpr int m = VT<int>; };
+  template <template <class> concept C> struct K { static constexpr bool b = C<int>; };
+  template <template <class> concept NC> struct K2 { static constexpr bool b = NC<int>; };
+  template <template <class> auto VU> struct H3 { static constexpr int m = VU<int>; };
+  template <template <int> auto X> struct E : B { static constexpr int f() { return X < 2 > (1); } };
+  template <template <int> auto W> struct G { static constexpr int f() { using other::W; return W < 2 > (1); } };
+  static_assert(H<vt>::m == 7 && K<CC>::b && K2<CC>::b && H3<vt>::m == 7 && E<lam>::f() == 0 && G<lam>::f() == 0);
+  int nsuse() { return VT<int> + int(NC<int>); }
+  int nsuse_vu() { return VU<int>; }
+}
+";
+    parse_with(&dir, "22", "-std=c++26", true, src, |fe| {
+        let h_vt = ref_at(fe, src, "m = VT<int>;", "m = ");
+        let k_c = ref_at(fe, src, "b = C<int>;", "b = ");
+        let k2_nc = ref_at(fe, src, "b = NC<int>;", "b = ");
+        let h3_vu = ref_at(fe, src, "m = VU<int>;", "m = ");
+        let e_x = ref_at(fe, src, "return X < 2 > (1);", "return ");
+        let g_w = ref_at(fe, src, "return W < 2 > (1);", "return ");
+        let ns_vt = ref_at(fe, src, "return VT<int> + int(NC<int>);", "return ");
+        let ns_nc = ref_at(fe, src, "int(NC<int>);", "int(");
+        let using_vu = ref_at(fe, src, "return VU<int>;", "return ");
+
+        // 1. TTP sites must resolve to TemplateTemplateParm (not same-spelled
+        // outer namespace entities or using-declarations).
+        for (label, id, expected_kind) in [
+            ("H::VT<int>", h_vt, TemplateDeclKind::Variable),
+            ("K::C<int>", k_c, TemplateDeclKind::Concept),
+            ("K2::NC<int>", k2_nc, TemplateDeclKind::Concept),
+            ("H3::VU<int>", h3_vu, TemplateDeclKind::Variable),
+        ] {
+            let rec = fe.ast.written_refs.template_id_recognition(id).unwrap();
+            assert!(
+                matches!(
+                    rec.basis,
+                    TemplateIdRecognitionBasis::LookupFoundTemplate { kind, .. }
+                        if kind == expected_kind
+                ),
+                "{label}: unexpected basis {:?}",
+                rec.basis
+            );
+            let found = fe.ast.written_refs.template_id_found_templates(rec);
+            assert_eq!(found.len(), 1, "{label}: expected 1 found template");
+            assert_eq!(
+                fe.ast.decls.get(fe.ast.strip_shadow(found[0])).kind(),
+                kiln_ast::decl::DeclKind::TemplateTemplateParm,
+                "{label}: must resolve specifically to TemplateTemplateParm"
+            );
+        }
+
+        // 2. Hiding sites (`B::X` via [temp.local], block-scope `using other::W`)
+        // parse as relational comparisons and carry no template-id recognition.
+        for (label, id) in [("E::f X", e_x), ("G::f W", g_w)] {
+            assert!(
+                fe.ast.written_refs.template_id_recognition(id).is_none(),
+                "{label}: hiding non-template name must carry no template-id recognition"
+            );
+            let loc = fe.ast.written_refs.get(id).range.lo;
+            assert!(
+                fe.ast.written_refs.template_id_recognition_at(loc).is_none(),
+                "{label}: hiding non-template name must carry no recognition at loc"
+            );
+        }
+
+        // 3. `nsuse` and `nsuse_vu` name the namespace-scope variable template,
+        // concept, and `using other::VU` variable template, not the TTPs.
+        let ns_vt_rec = fe.ast.written_refs.template_id_recognition(ns_vt).unwrap();
+        let ns_vt_found = fe.ast.written_refs.template_id_found_templates(ns_vt_rec);
+        assert_eq!(ns_vt_found.len(), 1);
+        assert_eq!(
+            fe.ast.decls.get(fe.ast.strip_shadow(ns_vt_found[0])).kind(),
+            kiln_ast::decl::DeclKind::VarTemplate
+        );
+        let ns_nc_rec = fe.ast.written_refs.template_id_recognition(ns_nc).unwrap();
+        let ns_nc_found = fe.ast.written_refs.template_id_found_templates(ns_nc_rec);
+        assert_eq!(ns_nc_found.len(), 1);
+        assert_eq!(
+            fe.ast.decls.get(fe.ast.strip_shadow(ns_nc_found[0])).kind(),
+            kiln_ast::decl::DeclKind::Concept
+        );
+        let using_vu_rec = fe.ast.written_refs.template_id_recognition(using_vu).unwrap();
+        assert!(matches!(
+            using_vu_rec.basis,
+            TemplateIdRecognitionBasis::LookupFoundTemplate {
+                kind: TemplateDeclKind::Variable,
+                ..
+            }
+        ));
+        let using_vu_found = fe.ast.written_refs.template_id_found_templates(using_vu_rec);
+        assert_eq!(using_vu_found.len(), 1);
+        assert_eq!(
+            fe.ast.decls.get(fe.ast.strip_shadow(using_vu_found[0])).kind(),
+            kiln_ast::decl::DeclKind::VarTemplate
+        );
+        assert!(
+            fe.ast.written_refs.routes(using_vu).iter().any(|rt| {
+                fe.ast.decls.get(rt.found).kind() == kiln_ast::decl::DeclKind::UsingShadow
+            }),
+            "nsuse_vu VU<int> must record its using-declaration shadow route"
+        );
+
+        // 4. Test both Retained and Moved splits.
+        for (split_label, second_side) in
+            [("retained", SplitSide::Retained), ("moved", SplitSide::Moved)]
+        {
+            let session = cut_two_segments(
+                fe,
+                src,
+                "legacy",
+                "// CUT",
+                SplitSide::Retained,
+                second_side,
+                "modern",
+                &[],
+            );
+
+            for (site_label, site) in [
+                ("H::VT<int>", h_vt),
+                ("K::C<int>", k_c),
+                ("K2::NC<int>", k2_nc),
+                ("H3::VU<int>", h3_vu),
+            ] {
+                for std in [Std::Cxx11, Std::Cxx14, Std::Cxx17, Std::Cxx20, Std::Cxx23] {
+                    assert_eq!(
+                        template_id_parse_admissible(&session, site, TemplateIdObserver::new(std)),
+                        Err(R::UnsupportedLanguageMode),
+                        "{split_label} {site_label} {std:?}: P2841 TTP requires C++26"
+                    );
+                }
+                assert_eq!(
+                    template_id_parse_admissible(&session, site, TemplateIdObserver::CXX26),
+                    Ok(()),
+                    "{split_label} {site_label}: C++26 must certify TTP"
+                );
+            }
+
+            // Hiding sites followed by `<` without a recognition record fail
+            // closed with `NoEvidence` (never early-Ok).
+            for (site_label, site) in [("E::f X", e_x), ("G::f W", g_w)] {
+                assert_eq!(
+                    template_id_parse_admissible(&session, site, TemplateIdObserver::CXX26),
+                    Err(R::NoEvidence),
+                    "{split_label} {site_label}: unrecorded name before `<` must fail closed"
+                );
+            }
+
+            // Namespace-scope `VT<int>` and `NC<int>` in `nsuse` keep normal
+            // lookup (no TTP early-Ok).
+            if second_side == SplitSide::Retained {
+                assert_eq!(
+                    template_id_parse_admissible(&session, ns_vt, TemplateIdObserver::CXX11),
+                    Err(R::UnsupportedLanguageMode),
+                    "retained nsuse VT<int> requires C++14+"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, ns_vt, TemplateIdObserver::CXX14),
+                    Ok(()),
+                    "retained nsuse VT<int> certifies in C++14"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, ns_vt, TemplateIdObserver::CXX26),
+                    Ok(()),
+                    "retained nsuse VT<int> certifies in C++26"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, ns_nc, TemplateIdObserver::CXX17),
+                    Err(R::UnsupportedLanguageMode),
+                    "retained nsuse NC<int> requires C++20+"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, ns_nc, TemplateIdObserver::CXX20),
+                    Ok(()),
+                    "retained nsuse NC<int> certifies in C++20"
+                );
+                assert_eq!(
+                    template_id_parse_admissible(&session, ns_nc, TemplateIdObserver::CXX26),
+                    Ok(()),
+                    "retained nsuse NC<int> certifies in C++26"
+                );
+            } else {
+                assert_eq!(
+                    (
+                        template_id_parse_admissible(&session, ns_vt, TemplateIdObserver::CXX26),
+                        template_id_parse_admissible(&session, ns_nc, TemplateIdObserver::CXX26),
+                        template_id_parse_admissible(&session, using_vu, TemplateIdObserver::CXX26),
+                    ),
+                    (Err(R::NoTemplateFound), Err(R::NoTemplateFound), Err(R::NoTemplateFound)),
+                    "moved nsuse VT<int>, NC<int>, and nsuse_vu VU<int> must refuse NoTemplateFound"
+                );
+            }
+        }
+    });
+
+    // 5. Clang 22 compile+run oracles (-std=c++26) for retained and moved
+    // programs, plus compile-fail oracles for moved `nsuse` and `nsuse_vu`.
+    let retained_prog = format!(
+        "{src}\nint main() {{ return (legacy::nsuse() == 100 && legacy::nsuse_vu() == 200) ? 0 : 1; }}\n"
+    );
+    if let Some(code) = clang_compile_and_run_extra(
+        &dir,
+        "22",
+        "-std=c++26",
+        &["-Wno-parentheses"],
+        "p2841-hiding-retained-26",
+        &retained_prog,
+    ) {
+        assert_eq!(code, 0, "clang++-22 -std=c++26 retained hiding/homonym program failed");
+    }
+
+    let moved_prog = "\
+namespace other { template <class> inline constexpr int VU = 200; template <class> concept CU = false; constexpr int W = 3; }
+namespace legacy {
+  template <class> inline constexpr int vt = 7; template <class> concept CC = true;
+  template <class> inline constexpr int VT = 100; int C = 5; template <class> concept NC = false;
+  using other::VU; using other::CU;
+  template <int> constexpr auto lam = [](int i) { return i + 10; };
+  struct B { static constexpr int X = 3; };
+}
+namespace modern {
+  template <template <class> auto VT> struct H { static constexpr int m = VT<int>; };
+  template <template <class> concept C> struct K { static constexpr bool b = C<int>; };
+  template <template <class> concept NC> struct K2 { static constexpr bool b = NC<int>; };
+  template <template <class> auto VU> struct H3 { static constexpr int m = VU<int>; };
+  template <template <int> auto X> struct E : legacy::B { static constexpr int f() { return X < 2 > (1); } };
+  template <template <int> auto W> struct G { static constexpr int f() { using other::W; return W < 2 > (1); } };
+  static_assert(H<legacy::vt>::m == 7 && K<legacy::CC>::b && K2<legacy::CC>::b && H3<legacy::vt>::m == 7 && E<legacy::lam>::f() == 0 && G<legacy::lam>::f() == 0);
+}
+int main() {
+  return (modern::H<legacy::vt>::m == 7 && modern::K<legacy::CC>::b
+          && modern::K2<legacy::CC>::b && modern::H3<legacy::vt>::m == 7
+          && modern::E<legacy::lam>::f() == 0 && modern::G<legacy::lam>::f() == 0) ? 0 : 1;
+}
+";
+    if let Some(code) = clang_compile_and_run_extra(
+        &dir,
+        "22",
+        "-std=c++26",
+        &["-Wno-parentheses"],
+        "p2841-hiding-moved-26",
+        moved_prog,
+    ) {
+        assert_eq!(code, 0, "clang++-22 -std=c++26 moved hiding/homonym program failed");
+    }
+
+    let moved_nsuse_bad = "\
+namespace legacy {
+  template <class> inline constexpr int VT = 100;
+  template <class> concept NC = false;
+}
+namespace modern {
+  int nsuse() { return VT<int> + int(NC<int>); }
+}
+";
+    clang_must_fail(&dir, "22", "-std=c++26", &[], "p2841-hiding-moved-nsuse-26", moved_nsuse_bad);
+
+    let moved_nsuse_vu_bad = "\
+namespace other { template <class> inline constexpr int VU = 200; }
+namespace legacy { using other::VU; }
+namespace modern {
+  int nsuse_vu() { return VU<int>; }
+}
+";
+    clang_must_fail(
+        &dir,
+        "22",
+        "-std=c++26",
+        &[],
+        "p2841-hiding-moved-nsuse-vu-26",
+        moved_nsuse_vu_bad,
+    );
 }
