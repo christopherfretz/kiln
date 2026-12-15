@@ -14074,10 +14074,7 @@ fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
     }
 }
 
-#[test]
-fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
-    let dir = scratch::scratch("wp5301-compiler-call");
-    let source = "\
+const WP5301_COMPILER_CALL: &str = "\
 #ifndef __has_builtin
 #define __has_builtin(x) 0
 #endif
@@ -14087,6 +14084,11 @@ fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
 #define TERMINAL __assume(false)
 #endif
 ";
+
+#[test]
+fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
+    let dir = scratch::scratch("wp5301-compiler-call");
+    let source = WP5301_COMPILER_CALL;
     let variants = [
         ("other_call", source.replace("__assume(false)", "unresolved(false)")),
         ("scope_tokens", source.replace("__assume(false)", "namespace moved {")),
@@ -14161,6 +14163,101 @@ fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
                     assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
                 }
             });
+        }
+    }
+}
+
+/// Dead groups and unevaluated elifs have no expansion reads. Check all
+/// reachable replacements, including definitions in skipped text.
+#[test]
+fn wp5301_compiler_call_unevaluated_conditions() {
+    let dir = scratch::scratch("wp5301-unevaluated");
+    let refused = [
+        (
+            "skipped_group",
+            "#define D defined\n#define CHK D(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        (
+            "skipped_all",
+            "#ifdef OTHER\n#define D defined\n#define CHK D(__builtin_unreachable)\n#if CHK\n#endif\n#endif\n",
+        ),
+        (
+            "skipped_paste",
+            "#define P(x) defined(x)\n#define CAT(a,b) a##b\n#ifdef OTHER\n#if P(CAT(__builtin_,unreachable))\n#endif\n#endif\n",
+        ),
+        (
+            "elif_uneval",
+            "#define D defined\n#define CHK D(__builtin_unreachable)\n#if !defined(OTHER)\n#elif CHK\n#endif\n",
+        ),
+        // The live leaf is safe. Its skipped replacement is two edges
+        // from CHK and must participate in the same traversal.
+        (
+            "transitive_skipped_body",
+            "#define CHK MID\n#define MID D(__builtin_unreachable)\n#define D(x) 0\n#ifdef OTHER\n#undef D\n#define D defined\n#if CHK\n#endif\n#endif\n",
+        ),
+        // No replacement spells the operator. The paste manufactures it.
+        (
+            "paste_operator",
+            "#define CAT(a,b) a##b\n#define CHK CAT(def,ined)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        (
+            "digraph_operator",
+            "#define CAT(a,b) a%:%:b\n#define CHK CAT(def,ined)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        ("spelled_group", "#ifdef OTHER\n#if defined(__builtin_unreachable)\n#endif\n#endif\n"),
+        ("spelled_elif", "#if !defined(OTHER)\n#elif defined(__builtin_unreachable)\n#endif\n"),
+    ];
+    let safe = [
+        (
+            "unrelated",
+            "#define D defined\n#define CAT(a,b) a##b\n#define CHK 1\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        ("cycle", "#define CHK MID\n#define MID CHK\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n"),
+    ];
+    let options = [
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (cases, neutral) in [(&refused[..], false), (&safe[..], true)] {
+            for (label, prefix) in cases {
+                let src = format!(
+                    "{prefix}{WP5301_COMPILER_CALL}namespace N {{ void f() {{ TERMINAL; }} int stay(); }}\n"
+                );
+                with_front_end(dir.as_ref(), compat, &[], &src, PpRecordScope::Full, |u| {
+                    for policy in &options {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast, u.sm, u.pp, "TERMINAL", policy,
+                        );
+                        let why = format!("{label} {compat} {policy:?}");
+                        if neutral {
+                            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{why}");
+                            let arms = ev.assumed_observed_arms.known().unwrap();
+                            assert_eq!(arms.len(), 1, "{why}");
+                            assert!(
+                                arms.iter().any(|arm| matches!(arm,
+                                    WaivedArmTarget::ConditionalArm { condition_text, .. }
+                                        if condition_text == "#elif defined(ALT_COMPILER)"
+                                )),
+                                "{why}"
+                            );
+                        } else {
+                            assert_eq!(
+                                ev.verdict,
+                                ExternalMacroNeutrality::Unknown(
+                                    UnknownNeutralityReason::MacroAlias
+                                ),
+                                "{why}"
+                            );
+                            assert_eq!(
+                                ev.assumed_observed_arms,
+                                AssumedObservedArms::None,
+                                "{why}"
+                            );
+                        }
+                    }
+                });
+            }
         }
     }
 }
