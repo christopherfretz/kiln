@@ -4,8 +4,13 @@ use super::{
     DeclId, DeclKind, Emission, Linkage, LinkageKind as K, LinkageUnknown, Record, Symbols, mangle,
 };
 
+pub(super) enum Group {
+    Nested(DeclId),
+    TemplateDefault,
+}
+
 impl Record<'_> {
-    pub(super) fn nested_owner(&self, d: DeclId, kind: K) -> Option<DeclId> {
+    pub(super) fn nested_owner(&self, d: DeclId, kind: K) -> Option<Group> {
         let ast = self.ast;
         // Follow the semantic owner, including lambdas in initializers
         // (whose declaration context can be the translation unit).
@@ -15,6 +20,18 @@ impl Record<'_> {
         let mut current = d;
         loop {
             let owner = ast.closure_owner(current).or_else(|| ast.semantic_parent(current))?;
+            // [temp.param] A template parameter has no ABI group of its
+            // own. A closure in its default can nevertheless emit externally
+            // visible members, even for an alias or a type-only class.
+            if matches!(
+                ast.decls.get(owner).kind(),
+                DeclKind::TemplateTypeParm | DeclKind::NonTypeTemplateParm
+            ) && let Some(ns) = ast.semantic_parent(current)
+                && ast.decls.get(ns).kind() == DeclKind::Namespace
+                && ast.linkage(ns) == Linkage::External
+            {
+                return self.externally_visible(d, kind).then_some(Group::TemplateDefault);
+            }
             current = ast.first(owner);
             let k = ast.decls.get(current).kind();
             if current == ast.tu || k == DeclKind::Namespace {
@@ -30,14 +47,17 @@ impl Record<'_> {
                 ))
                 && matches!(ast.linkage(current), Linkage::External | Linkage::Module)
             {
-                // Use code generation's visibility rule, not the standard
-                // language linkage of the local declaration.
-                let internal = match kind {
-                    K::Function => self.emit.fn_internal(d),
-                    _ => mangle::class_is_internal(ast, d),
-                };
-                return (!internal).then_some(current);
+                return self.externally_visible(d, kind).then_some(Group::Nested(current));
             }
+        }
+    }
+
+    // Use code generation's visibility rule, not the standard
+    // language linkage of the local declaration.
+    fn externally_visible(&self, d: DeclId, kind: K) -> bool {
+        match kind {
+            K::Function => !self.emit.fn_internal(d),
+            _ => !mangle::class_is_internal(self.ast, d),
         }
     }
 

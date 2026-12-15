@@ -352,7 +352,12 @@ fn collect(
         if matches!(linkage, Linkage::External | Linkage::Module) {
             decls.push((d, kind, linkage));
         } else if let Some(owner) = record.nested_owner(d, kind) {
-            record.nested.entry(owner).or_default().push((d, kind));
+            match owner {
+                nested::Group::Nested(parent) => {
+                    record.nested.entry(parent).or_default().push((d, kind));
+                }
+                nested::Group::TemplateDefault => decls.push((d, kind, Linkage::External)),
+            }
         } else {
             continue;
         }
