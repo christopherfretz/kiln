@@ -2430,11 +2430,37 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && matches!(self.ast.types.args(args), [c] if self.is_char_arg(c.view()))
     }
 
+    // Standard abbreviations still name the namespace. Ss/Si/So/Sd
+    // additionally encode the template and its fixed class arguments
+    // without sending those through the ordinary template argument walk.
+    fn visit_std(&mut self, d: DeclId, abbreviated: bool) {
+        if self.anon.trace.is_none() {
+            return;
+        }
+        if let Some(ns) = self.parent(d) {
+            self.anon.visit(ns);
+        }
+        if abbreviated && let Some((t, args)) = self.spec_of(d) {
+            self.anon.visit(t);
+            for arg in self.ast.types.args(args) {
+                if let ArgView::Type(q) = arg.view()
+                    && let Some(r) = self.ast.types.as_record(q)
+                {
+                    self.anon.visit(r);
+                    if let Some((template, _)) = self.spec_of(r) {
+                        self.anon.visit(template);
+                    }
+                }
+            }
+        }
+    }
+
     /// Writes `d`'s standard abbreviation, if it has one.
     fn try_std_abbrev(&mut self, d: DeclId) -> bool {
         self.anon.visit(d);
         match self.std_abbrev(d) {
             Some(code) => {
+                self.visit_std(d, true);
                 self.out.push_str(code);
                 true
             }
@@ -3199,6 +3225,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 self.template_args_of(t, args);
             } else {
                 if std {
+                    self.visit_std(d, false);
                     self.out.push_str("St");
                 }
                 self.l_prefix(d);
@@ -3347,6 +3374,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if std {
+            self.visit_std(t, false);
             self.out.push_str("St");
         }
         let internal_l = self.template_l_prefix(t);
@@ -3917,6 +3945,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 if top {
                     self.unqualified(t, Structor::Complete);
                 } else if parent.is_some_and(|p| self.is_std(p)) {
+                    self.visit_std(t, false);
                     self.out.push_str("St");
                     self.unqualified(t, Structor::Complete);
                 } else {
