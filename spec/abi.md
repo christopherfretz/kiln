@@ -2667,6 +2667,122 @@ prior use only needed a complete type. If an earlier
 cases, a later explicit instantiation definition still instantiates its
 members at that point.
 
+## Translation-unit linkage names
+
+For a verification parse, call `kiln_driver::linkage_names(fe, rename)`
+inside the existing `run_front_end` callback (WP-5335). Set
+`FrontEndOptions::static_init_facts` on both images to include the
+initialization and destruction decisions used by object generation
+(§25 of `spec/ast.md`). The query reads the finished AST. It performs no
+lookup, instantiation, additional parse or object generation. A client
+that makes no request constructs no linkage record.
+
+The returned `TuLinkage` owns its evidence. Its entities follow the
+first declaration in arena order. Each group carries the comparison
+key, declaration family, diagnostic qualified name, language linkage,
+external or module linkage, inline/ODR flag, source sites, provider and
+module information. Physical locations pair a file spelling with a
+zero-based byte offset, following macro expansion to the caller. Nested
+symbol rows inherit the group's metadata, with their own ABI variant,
+spelling and emission state. Internal and no-linkage declarations have
+no independent group. The ABI can still give an enclosing inline or
+instantiated entity externally visible names. Collect those names using
+the object generator's visibility rules and the semantic owner chain.
+This includes closure call operators in inline variable initializers,
+local class members, structors, virtual tables, RTTI, static locals and
+guards. A nested entry has its own emission decision. A failure anywhere
+in the chain invalidates the whole group. Template patterns contribute
+through their named or instantiated specializations.
+
+A shared lifetime-extended temporary (`_ZGR`) belongs to the extending
+variable, or to its enclosing function for a local static. Exclude the
+TU-private copy created for an ordinary non-inline reference. A template
+parameter object (`_ZTA`) can be shared by value across specializations.
+Each using specialization lists the on-use object once, including when
+a pack contains the same value more than once.
+
+A named module interface or partition has one `ModuleUnit` group for
+its `_ZGIW` initializer. These groups follow the declaration groups,
+first the current unit if applicable, then its direct named imports in
+object generation order. Imported initializers are declarations supplied
+by their units, including when the object generator can omit a call
+because the imported unit has no work to run. The AST has no declaration
+for the initializer. Its `decl` is the translation unit and its opaque
+key extends the terminal TU identity with the module and partition name.
+The key is the same in the provider and every importer. A member's module
+attachment follows its enclosing type and a specialization's follows its
+template, even when the declaration was built in an importer.
+
+For a namespace split, call `linkage_names_after_move(fe, &movement)`
+on the original image with the verification session's `DeclIdentityMove`.
+Store that record with the original shard. Call `linkage_names(fe, None)`
+on the edited image in the existing overlay callback. For a whole
+namespace rename use the same `NamespaceRename` as `decl_identity_key`.
+Projection changes only the key. In particular, a declaration that stays
+in place can acquire a different symbol when a parameter's type moves.
+Compare groups by the opaque key, then compare variant and spelling
+within each group. A `DeclId` is local to one parse. The file offset,
+diagnostic name and position in the vector are not cross-image keys.
+
+The symbol set is either complete or `Err(LinkageUnknown)`. Missing
+identity, unsupported attribute or mangling evidence, unavailable
+layout, and undecided initialization invalidate the entire group. A
+primary `NoSymbol` contributes no primary name. Independently emitted
+nested names still belong to its group. Preserve unknown results when replaying
+a shard. Treating an unknown set as empty can mask a missing provider.
+
+Names come from `kiln_abi::mangle` with the command's compatibility
+level, module ownership, language linkage, assembler labels and ABI tags.
+Constructors use C1 and C2 where applicable. This ABI emits no allocating
+C3 entry point. Destructors use D1 and D2 and a virtual destructor also
+has D0. The vtable session supplies adjustment thunks, VTT and construction
+tables. Class groups record key-function ownership and type descriptors,
+including descriptor demands from exceptions and typeid expressions.
+A pointer demand also includes each intermediate pointer descriptor and
+type name, retaining pointee qualifiers. An enumeration with a descriptor
+demand gets its own group. Composite signatures and pointer-to-member
+descriptors that cannot be attributed to a single entity mark affected
+groups unknown. Guards, static locals and thread-local objects use the
+same mangling routines as object generation.
+
+`Emission` has the meanings above. A body visible in the AST need not
+provide a definition. In particular, an extern template, a GNU inline
+body and a definition owned by an imported module can require another
+object. `provider_unit` identifies the supplying main file or imported
+unit when known. `OnUse` is conditional, including the entry points of
+unused implicit members. The shared variable rules in `Emit` cover
+discardability, instantiation kind and initializer side effects.
+Imported non-discardable storage belongs to the defining module. A
+discardable inline variable, static data member or implicit instantiation
+can supply storage in the importer. The importer records its own
+emission, guard and shared reference temporary as it would for a local
+definition. Its `provider_unit` then identifies the current TU while
+`module` still identifies the attachment. Unavailable initializer
+evidence invalidates the group.
+
+TLS entry points are distinct from their storage. An initializer with
+side effects can retain a discardable variable and guard even in a TU
+that never calls its wrapper. In that TU neither the wrapper (`_ZTW`)
+nor its initialization alias (`_ZTH`) is mandatory.
+
+| Storage | Wrapper | Dynamic initialization entry |
+| --- | --- | --- |
+| Non-discardable definition | Always, `weak_odr` | Always, with the storage's linkage |
+| Discardable definition | On use, `weak_odr` | On use, with the storage's `linkonce_odr` linkage |
+| Supplied elsewhere, including an extern instantiation | On use, `linkonce_odr` | Supplied elsewhere, referenced weakly |
+
+A non-discardable provider exports the wrapper even for a constant
+initializer. A declaration with `constinit` still needs a wrapper if
+destruction requires registration. A use while a template initializer
+is pending can request a wrapper even if the initializer later folds,
+in which case no initialization alias is needed. When weak or
+`selectany` storage could acquire an alias through a different ordered
+TLS initializer, report unknown for the group. For an implicit instantiation
+the on-use initialization entry carries `OnUse::ImplicitInstantiation`.
+An explicit instantiation definition supplies a `weak_odr` alias.
+These distinctions follow object generation's decision to create each
+alias while emitting the wrapper body.
+
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
 function definition for the link-time ODR checks: record kind 2 of

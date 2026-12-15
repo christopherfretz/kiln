@@ -110,6 +110,43 @@ int NAME();
     }
 }
 
+#[test]
+fn namespace_reopenings_are_looked_up_at_each_site() {
+    let src =
+        "namespace lib { int first(); }\n#include \"middle.h\"\nnamespace lib { int last(); }\n";
+    let scratch = Scratch::new();
+    scratch.write("middle.h", "namespace lib { int middle(); }\n");
+    let path = scratch.write("test.cpp", src);
+    for compat in [19, 22] {
+        parse_at_compat(&path, src, compat, |fe, _, _| {
+            let ast = fe.ast;
+            let lib = ns(ast, &["lib"]);
+            let openings: Vec<_> = ast.redecls_of(lib).collect();
+            let [third, second, first] = openings.as_slice() else { panic!("{openings:?}") };
+            let rows = namespace_introductions(ast, fe.sm).unwrap();
+            let [early, middle, late] = rows.as_slice() else { panic!("{rows:?}") };
+            let lookup = NamespaceLookupAt::new(ast, fe.sm, &NsCounterfactual::NONE).unwrap();
+            for (row, opening) in [(late, third), (early, first), (middle, second)] {
+                assert_eq!(row.namespace, lib);
+                assert_eq!(row.visible, Visibility::Member);
+                let answer = lookup
+                    .lookup(
+                        row.end.unwrap(),
+                        row.decl,
+                        &[],
+                        true,
+                        name(ast, "lib"),
+                        LookupKind::Nested,
+                    )
+                    .unwrap()
+                    .unwrap();
+                let [entry] = answer.found.entries() else { panic!("{answer:?}") };
+                assert_eq!(entry.found, *opening);
+            }
+        });
+    }
+}
+
 // [temp.expl.spec] and [temp.explicit] are separate written declaration roles.
 fn check_template_introductions(
     ast: &Ast,

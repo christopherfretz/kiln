@@ -40,6 +40,11 @@ mod help;
 pub mod hod;
 mod host_test;
 pub mod link;
+pub mod linkage_names;
+pub use linkage_names::{
+    LinkageEntity, LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant,
+    TuLinkage, linkage_names, linkage_names_after_move,
+};
 pub mod llvm;
 mod mason_meta;
 pub mod module_cache;
@@ -52,14 +57,16 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{
-    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
-    ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
-    PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
+    A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
+    AssumedObservedArms, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
+    ExternalMacroUnknown, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
+    PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
+    PlacementHazardReport, PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite,
     UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
     external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
     placement_admissible_in, placement_admissible_in_with_evidence,
     placement_admissible_in_with_options, placement_admissible_with_evidence,
-    placement_admissible_with_options,
+    placement_admissible_with_options, placement_hazards, placement_hazards_in,
 };
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
@@ -73,24 +80,26 @@ mod requal;
 #[doc(hidden)]
 pub use requal::CHECK_SIG_EXPR_ADMITTED_KINDS;
 pub use requal::{
-    AddedUsingDirective, Before, BoundarySide, ForwarderPlacement, ForwarderPreview,
-    ForwarderReason, ForwarderRefusal, ForwarderUnproved, InPlaceMemberDeclaratorEdit,
-    InstalledForwarder, Landing, LandingReason, LanguageLinkage, LanguageLinkageRecord,
-    LinkageLang, MacroArgumentEdit, MemberDeclaratorEdit, MemberDeclaratorForm,
-    NamespaceIntroduction, NamespaceIntroductionKind, NamespaceIntroductionVisibility,
-    NamespaceIntroductionsError, NamespacePrimaryVisibility, OpeningWrapSegment,
-    PlacementCertificate, ProjectedNamespace, RenameRulePlan, RenameRuleRefusal, RenamedHeader,
-    RequalReason, RequalSession, RetainedNamespaceLookup, SplitDirectiveId, SplitDirectivePair,
+    AddedUsingDirective, AdlScope, Before, BoundarySide, DependentLost, DependentRow,
+    DependentSiteRefusal, ForwarderPlacement, ForwarderPreview, ForwarderReason, ForwarderRefusal,
+    ForwarderUnproved, InPlaceMemberDeclaratorEdit, InstalledForwarder, Landing, LandingReason,
+    LanguageLinkage, LanguageLinkageRecord, LinkageLang, LostAdl, LostDefinition,
+    MacroArgumentEdit, MemberDeclaratorEdit, MemberDeclaratorForm, NamespaceIntroduction,
+    NamespaceIntroductionKind, NamespaceIntroductionVisibility, NamespaceIntroductionsError,
+    NamespacePrimaryVisibility, NoEvidenceReason, OpeningWrapSegment, PlacementCertificate,
+    ProjectedNamespace, RenameRulePlan, RenameRuleRefusal, RenamedHeader, RequalReason,
+    RequalSession, RetainedNamespaceLookup, SplitDirectiveId, SplitDirectivePair,
     SplitGuardedImport, SplitNamespaceBinding, SplitNomination, SplitNomineeEmptiness,
     SplitOpeningIndependence, SplitRedeclaration, SplitRedeclarations, SplitReopenChain,
     SplitReopenComponent, SplitReopenGroup, SplitSegmentRefusal, SplitSide, TemplateIdObserver,
     TemplateIdParseRefusal, TemplateIdSite, UnchangedDeclarator, UnplacedMember,
-    forwarder_admissible, namespace_introductions, placement_certificate, projected_respell_target,
-    rename_rule_plan, requal_admissible, respell_admissible, respell_admissible_projected,
-    respell_admissible_written, respell_member_declarator_admissible,
-    respell_member_declarator_in_place, respell_namespace_declarator_admissible,
-    respell_namespace_declarator_in_place, respell_out_of_line_in_place,
-    respell_stringized_argument_admissible, template_id_parse_admissible,
+    dependent_site_admissible, forwarder_admissible, namespace_introductions,
+    placement_certificate, projected_respell_target, rename_rule_plan, requal_admissible,
+    respell_admissible, respell_admissible_projected, respell_admissible_written,
+    respell_member_declarator_admissible, respell_member_declarator_in_place,
+    respell_namespace_declarator_admissible, respell_namespace_declarator_in_place,
+    respell_out_of_line_in_place, respell_stringized_argument_admissible,
+    template_id_parse_admissible,
 };
 pub mod rsp;
 pub mod sanitize;

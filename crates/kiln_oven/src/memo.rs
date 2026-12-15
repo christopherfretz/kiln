@@ -21,10 +21,14 @@ pub(crate) struct MemoKey {
     pub args: [u128; MAX_ARGS],
 }
 
-/// Bit in [`MemoVal::fold_flags`] recording that the entry was produced during
+/// Bit in [`MemoVal::proof_flags`] recording that the entry was produced during
 /// a checked evaluation (`RunState::checking == true`) and its low 4 bits hold
 /// the exact [`crate::FoldFlags`] relied on by the call (WP-3772).
 pub(crate) const MEMO_VERIFIED: u8 = 0x80;
+
+/// A call recorded with indirect-call observation active that reached no
+/// function-pointer call (WP-5084).
+pub(crate) const MEMO_NO_INDIRECT: u8 = 0x40;
 
 /// What a call produced and cost.
 #[derive(Clone, Copy, Debug, Default, kiln_snap::Snap)]
@@ -39,20 +43,15 @@ pub(crate) struct MemoVal {
     pub arena: u64,
     /// Deepest nesting below the call (1: the call itself).
     pub depth: u32,
-    /// Low 4 bits: [`crate::FoldFlags`] relied on by the call; bit 7:
-    /// [`MEMO_VERIFIED`] (fits in the struct's existing tail padding; WP-3772).
-    pub fold_flags: u8,
+    /// Low 4 bits: [`crate::FoldFlags`] relied on by the call; bit 6:
+    /// [`MEMO_NO_INDIRECT`]; bit 7: [`MEMO_VERIFIED`].
+    pub proof_flags: u8,
 }
 
 impl MemoVal {
     #[inline]
-    pub fn is_verified(self) -> bool {
-        self.fold_flags & MEMO_VERIFIED != 0
-    }
-
-    #[inline]
     pub fn flags(self) -> crate::FoldFlags {
-        crate::FoldFlags::from_bits(self.fold_flags)
+        crate::FoldFlags::from_bits(self.proof_flags)
     }
 }
 
@@ -199,12 +198,11 @@ impl Memo {
         Some(self.entries[i as usize].val)
     }
 
-    /// As [`Memo::get`], but when `require_verified` is true (checked silent
-    /// folds, WP-3772), ignores unverified entries so the caller re-evaluates
-    /// and upgrades them in-place.
+    /// As [`Memo::get`], but ignores entries without the proof bits the
+    /// current evaluation needs. The caller re-evaluates to obtain them.
     #[inline]
-    pub fn get_checked(&mut self, key: &MemoKey, require_verified: bool) -> Option<MemoVal> {
-        if !require_verified {
+    pub fn get_checked(&mut self, key: &MemoKey, required: u8) -> Option<MemoVal> {
+        if required == 0 {
             return self.get(key);
         }
         let Some(&i) = self.map.get(key) else {
@@ -212,7 +210,7 @@ impl Memo {
             return None;
         };
         let val = self.entries[i as usize].val;
-        if !val.is_verified() {
+        if val.proof_flags & required != required {
             self.misses += 1;
             return None;
         }
@@ -273,5 +271,16 @@ mod tests {
         assert_eq!(m.get(&k(1)).map(|v| v.result), Some(1));
         assert_eq!(m.get(&k(3)).map(|v| v.result), Some(3));
         assert_eq!(m.len(), 2);
+    }
+
+    #[test]
+    fn an_observed_call_requires_its_own_memo_proof() {
+        let mut m = Memo::new(1);
+        m.insert(k(1), MemoVal { result: 1, proof_flags: MEMO_VERIFIED, ..MemoVal::default() });
+        assert!(m.get_checked(&k(1), MEMO_VERIFIED).is_some());
+        assert!(m.get_checked(&k(1), MEMO_NO_INDIRECT).is_none());
+        let both = MEMO_VERIFIED | MEMO_NO_INDIRECT;
+        m.insert(k(1), MemoVal { result: 1, proof_flags: both, ..MemoVal::default() });
+        assert!(m.get_checked(&k(1), both).is_some());
     }
 }

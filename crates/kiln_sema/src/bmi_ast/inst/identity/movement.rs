@@ -350,7 +350,10 @@ impl<'a> DeclIdentityMove<'a> {
 fn canonical_selection(ast: &Ast, d: DeclId) -> DeclId {
     let d = ast.shadow_using(d).unwrap_or(d);
     let d = ast.described_template(d).unwrap_or(d);
-    ast.entity_key(d)
+    let key = ast.entity_key(d);
+    // A typedef and the tag it names for linkage are written together.
+    // They keep different keys but share a placement decision.
+    ast.decls.typedef_for_anon(key).map_or(key, |alias| ast.entity_key(alias))
 }
 
 fn placement_parent(ast: &Ast, d: DeclId) -> Option<DeclId> {

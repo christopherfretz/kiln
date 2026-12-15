@@ -2346,7 +2346,7 @@ impl Sema<'_, '_> {
     }
 
     /// Compares two implicit conversion sequences ([over.ics.rank]).
-    pub(crate) fn compare_ics(&self, a: &Ics, b: &Ics) -> IcsCompare {
+    pub(crate) fn compare_ics(&mut self, a: &Ics, b: &Ics) -> IcsCompare {
         // Since C++11 a sequence through the deprecated string literal to
         // `char*` conversion ([depr.string]) is worse than any other, an
         // ellipsis one included, unless both are bad (clang
@@ -2401,7 +2401,7 @@ impl Sema<'_, '_> {
             }
         }
         match (a, b) {
-            (Ics::Standard(x), Ics::Standard(y)) => compare_standard_conversions(self, x, y),
+            (Ics::Standard(x), Ics::Standard(y)) => self.compare_observed_scs(x, y),
             (Ics::UserDefined(x), Ics::UserDefined(y)) => {
                 // A class initialized through its initializer-list
                 // constructor does not convert to std::initializer_list
@@ -2416,12 +2416,21 @@ impl Sema<'_, '_> {
                     _ => false,
                 };
                 if same {
-                    compare_standard_conversions(self, &x.after, &y.after)
+                    self.compare_observed_scs(&x.after, &y.after)
                 } else {
                     IcsCompare::Indistinguishable
                 }
             }
             _ => IcsCompare::Indistinguishable,
         }
+    }
+
+    pub(crate) fn compare_observed_scs(
+        &mut self,
+        a: &StandardConversion,
+        b: &StandardConversion,
+    ) -> IcsCompare {
+        conv::note_enum_rank_reads(self, a, b);
+        compare_standard_conversions(self, a, b)
     }
 }
