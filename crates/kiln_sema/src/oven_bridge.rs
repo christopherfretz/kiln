@@ -805,7 +805,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
-        self.note_required_constexpr_eval(e);
+        self.note_key_constexpr_eval(e);
         // A carried value does not describe its indirect calls.
         if !self.observe_indirect_lambda_calls()
             && let Some(v) = self.carried_lookup(e, &ctx)
@@ -823,11 +823,13 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }
             let r: Result<ConstValueId, EvalFailure> = Ok(v);
             self.record_eval_answer(&r);
+            self.note_body_extent_eval(e);
             return r;
         }
         if let Some(f) = ctx.object.and_then(|v| self.host_failed_init(v)) {
             let r: Result<ConstValueId, EvalFailure> = Err(f);
             self.record_eval_answer(&r);
+            self.note_body_extent_eval(e);
             return r;
         }
         let probe = self.carried_probe(e, &ctx);
@@ -836,6 +838,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.clear_host_call_failed();
         let r = self
             .with_oven(Some(ctx.loc), EvalRoot::RequiredNoted, |oven, b| oven.evaluate(b, e, ctx));
+        self.note_body_extent_eval(e);
         if let Some(p) = probe {
             self.carried_record(&p, e, &r);
         }
@@ -864,11 +867,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         }
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
-        self.note_required_constexpr_eval(e);
+        self.note_key_constexpr_eval(e);
         self.clear_host_call_failed();
         let r = self.with_oven(Some(ctx.loc), EvalRoot::RequiredNoted, |oven, b| {
             oven.evaluate_in(b, e, ctx, Some(at))
         });
+        self.note_body_extent_eval(e);
         if r.is_err() && self.host_call_failed() {
             self.note_host_failure_in_sfinae();
         }

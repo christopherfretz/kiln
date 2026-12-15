@@ -7,14 +7,14 @@ dependent-no-account-commits=0
 failed-run-no-remark=2
 place-incomplete:  unrecorded-selection 513  unswept:spec-replay 2
 written-rows-under-declared-performer=42
-extent-charges: a=337 b=181 c=264 d=391 e=66 f=13 g=3538 h=43 i=1317 j=80
-extent-drops: none=1891 blocked=438 repeat=46  by-decl: ns=1849 class=11 class-tmpl=28 fn=236 fn-tmpl=8 var=218 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
+extent-charges: a=337 b=180 c=264 d=391 e=66 f=13 g=3546 h=43 i=1316 j=82
+extent-drops: none=1894 blocked=438 repeat=46  by-decl: ns=1852 class=11 class-tmpl=28 fn=236 fn-tmpl=8 var=218 var-tmpl=0 alias=25 enum=0 field=0 param=0 concept=0 other=0
 nested-place: construct=487 reason=65 cycle=0 dead=0
 operand-rows: made=3068 unkeyed=41 unattributed=0
 discarded-only: keys=479 roots=725 more=3 unplaced=3
-kind=alias keys=2023 complete=861 certified=835 no-account=0 rows=1601 unkeyed=14 failed=60 rejected=0 diverged=3
+kind=alias keys=2023 complete=860 certified=834 no-account=0 rows=1601 unkeyed=14 failed=60 rejected=0 diverged=3
   unaccounted by role:   none
-  unaccounted by reason: silent 0  miss 1161  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
+  unaccounted by reason: silent 0  miss 1162  delegation:alias 0  delegation:sat 1  delegation:default 0  ttp-head 0  nttp-type 0  reach-short 0
   not-reached by reason: empty-expansion 0  short-circuit 0  after-failure 9
   foreign: 0  expanded: 0
 kind=base-clause keys=552 complete=228 certified=217 no-account=0 rows=510 unkeyed=0
@@ -665,6 +665,7 @@ unaccounted leaves by template family:
   kind=alias unaccounted=1 no-account=0 tus=1 template=G12
   kind=alias unaccounted=1 no-account=0 tus=1 template=G13
   kind=alias unaccounted=1 no-account=0 tus=1 template=G14
+  kind=alias unaccounted=1 no-account=0 tus=1 template=G15
   kind=alias unaccounted=1 no-account=0 tus=1 template=G16
   kind=alias unaccounted=1 no-account=0 tus=1 template=G17
   kind=alias unaccounted=1 no-account=0 tus=1 template=G1V

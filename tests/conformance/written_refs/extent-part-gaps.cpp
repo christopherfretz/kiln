@@ -9,9 +9,9 @@
 // 16 or 8 (8 or 4 for the size of E4). The two
 // controls at the end, an array bound and a class head's `alignas` reading
 // the same selection, charge. The member and namespace-scope declaration
-// extents (WP-5068, WP-5062) cover the non-body cases. Required evaluations
-// in constexpr bodies (WP-5084) account for the nested template argument
-// in `P5`, `P25`, and `P30`.
+// extents (WP-5068, WP-5062) cover the non-body cases, and required
+// compile-time body evaluations (WP-5084, WP-5098) account for `P5`, `P25`,
+// and `P30`; their comments name the read scope's own historical gap.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-part-gaps.refs

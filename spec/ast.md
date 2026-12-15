@@ -3389,10 +3389,54 @@ The position must satisfy each step in order.
    - *open*: named by this run's `-D`/`-U` command line or in **E** (regardless
      of platform definitions), where **E** consists of the operands of `#ifdef`,
      `#ifndef`, `#elifdef`, `#elifndef`, and `defined` in non-guard
-     conditionals of user text (live or skipped), every identifier in a
-     non-guard `#if`/`#elif` expression of user text that has no read
-     definition anywhere in the unit, and the controlling macro of any
-     unconfirmed include guard. Tests in platform text are not evidence.
+     conditionals of user text (live or skipped), every unbound name
+     reached by a value test, and the controlling macro of any unconfirmed
+     include guard. Tests in platform text are not evidence. In A3', a
+     name tested for definedness is a member of **E**.
+     - A *test site* is a non-guard `#if` or `#elif` expression in user
+       text, including skipped text and unconfirmed guards. Its arm path
+       lists the enclosing non-guard arms, outermost first, including the
+       arms enclosing each include on the way to the site. A site in a
+       certified skipped inclusion has the position of its include and
+       inherits that directive's arm path before its own arms.
+     - A name is *bound* at a site only if read text contains no
+       `push_macro` or `pop_macro` of that name, the command line contains
+       no `-D` or `-U` of it, and at least one of these rules applies.
+       Both (b1) and (b2) require no `#undef` of the name in read text.
+       (b1) A user definition precedes the test in translation order and
+       its arm path is a prefix of the site's. Definitions in prefix files
+       and skipped inclusions do not bind. (b2) A conditional with an
+       `#else` ends before the test, its enclosing arm path is a prefix of
+       the site's, and every arm directly contains a definition of the name
+       or an `#error`. (b3) The last macro-state event before the site in
+       translation order is a live platform definition, including a
+       predefine in `<built-in>`. Every platform `#undef` of the name
+       precedes that definition, and there is no user definition,
+       undefinition, push or pop of the name, or command-line `-D` or `-U`.
+       For example, the platform reset and redefinition of `CHAR_BIT`
+       in `<limits.h>` precede its value test after `<climits>`.
+     - Reach starts with the identifiers in the expression, excluding
+       written `defined` and its operand, operator keywords and feature
+       tests with their operand groups as specified below. Repeatedly
+       add the non-parameter identifiers in each reached name's replacement
+       lists with the same exclusions. For a name bound only by (b3), use
+       the live platform definitions preceding the site. Otherwise use all
+       read user and platform definitions, live and skipped. External
+       replacements supplied only by a command line do not add names.
+       In a replacement list, `##` (including `%:%:`) consumes an operand
+       without looking up its spelling only when its neighbour cannot
+       disappear. This holds for a literal identifier or number and for
+       the first parameter when every reached use passes one preprocessing
+       number, directly or by forwarding that parameter. Otherwise keep
+       the operand in reach. With `#define F(x) x ## U`, `F(1)` consumes
+       `U`, but `F()` leaves `U` to rescan after a placemarker paste.
+       A value test of a bound name alone does not open that name, even
+       when another configuration's platform leaves it undefined.
+     - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves
+       `int v = HAVE_Z;` closed. With `#define HAVE_Z stable`, rescanning
+       reaches `stable`. If unbound it can change the scope of
+       `int HAVE_Z;` under `-Dstable`. A preceding `#define stable stable`
+       binds the second name too.
      **Feature-test operand exemption (`A3'-feature-test-operand`, WP-5274):**
      identifiers appearing inside the balanced parenthesized operand `(...)` of
      a preprocessor feature-test operator (`__has_cpp_attribute`,
@@ -16745,15 +16789,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   charges. It fails closed: it proves neither an exception specification nor a body, so the same
   shapes over clean parts charge too. Whatever the variable's type, the walk also follows each
   construction (and each temporary's destructor) into the run of its constexpr constructor
-  (WP-5115), as the key path's body closure does: its ctor-initializers, written mem-initializers and
-  the implicit base and member constructions alike, its body, the default arguments of the
+  (WP-5115) and each call of or reference to a non-template or missed
+  constexpr function into its body run (WP-5098), as the key path's body closure does: its
+  ctor-initializers, written mem-initializers and
+  the implicit base and member constructions alike, its body, implicit subobject destructors, the
+  default arguments of the
   constructors these run, the default member initializers they use, and the constexpr functions they
   call or name (a lambda's call operator, a function template specialization, a non-template
   constexpr function, a static member function, a virtual member of a constructed class), each walked
-  once per initialization. In such a run, and in a default member initializer the initializer uses
+  once per initialization (direct and mutual recursion terminate through the per-walk visited set).
+  In such a run, and in a default member initializer the initializer uses
   directly (an aggregate's), a `noexcept` operator that is not value-dependent charges, as for a
   variable of dependent type, and so does a function the body closure would charge: one whose body
-  extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its body.
+  extent missed, or whose definition is dependent with no complete `ConstexprBody` key over its
+  body; a non-local variable read in the run whose selection or `VarInit`
+  account is not certified charges too. An unevaluated `noexcept` operand outside a run is not
+  descended into (the namespace-scope declaration extent or dependent-variable `noexcept` rule
+  still charges `noexcept(f())` by default-deny).
   A class template's default member initializer, default argument or ctor-initializer is resolved
   once at its definition, where neither the part's read scope nor its declaration extent sees an
   exception specification computed earlier, so `template <class T> constexpr int w = Dk<int>().v;`
@@ -16762,11 +16814,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   A1<int> { constexpr A2() {} }` over `constexpr A1(int x = noexcept(W<long>()) ? 1 : 2)`, a default
   member initializer `int v = g() ? 1 : 2;` over `constexpr bool g() { return noexcept(W<long>()); }`
   (or over a lambda, a function template specialization or a static member function with that body),
-  and a written mem-initializer `v(noexcept(W<long>()) ? 1 : 2)`. The run is bounded by the body
+  a written mem-initializer `v(noexcept(W<long>()) ? 1 : 2)`, and a non-template constexpr function
+  called or named directly by a variable's initializer (`template <class T> constexpr T v = fx();`,
+  `template <class T> constexpr int v = fx();`, a static data member, a function pointer
+  `constexpr bool (*fp)() = &f;`, or a forward-declared function defined before instantiation,
+  WP-5098). The run is bounded by the body
   closure's node budget (past it, or at a body statement form the closure does not list, the variable
-  charges). It fails closed: a `noexcept` over a clean exception specification charges, and so does a
-  polymorphic class template specialization's object; a twin that reads nothing stays complete as its
-  key does (a lambda is charged by both).
+  charges). It fails closed: a `noexcept` over a clean exception specification charges, a
+  polymorphic class template specialization's object charges, and a variable initializer calling a
+  clean non-template `constexpr` function whose body calls a function template specialization with
+  a dependent body and no complete `ConstexprBody` key (`constexpr int uses_tmpl() { return mx(1,
+  2); }`) charges fail-closed even though a direct key call (`IC<int, uses_tmpl() + 0 * sizeof(T)>`)
+  walks the instantiated body concretely and stays complete; twins whose body closure reaches no
+  such dependent template call, `noexcept`, or missed body stay complete as their keys do (a lambda
+  is charged by both).
   So a chain of variables of any kind (`constexpr int n = m;`, a static data member, a reference, an
   aggregate, a variable template or a class template's static data member instantiated here or
   earlier) charges each reader. The walk also charges for a read of an enumerator whose enumeration
@@ -16774,13 +16835,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   of non-template code (an enumerator, an alias, an array bound, a default argument or default member
   initializer of a non-template, a member lookup through a missed base, an `auto` variable's type) are
   held by the namespace-scope declaration extent (WP-5062), and a satisfaction or atomic constraint
-  answered from its cache replays its taint bit to every reader (WP-5094, rule O above). Not covered
-  (known gap, `unaccounted=0` while the value flips): the body of a non-template constexpr function
-  called by a variable template's initializer outside a construction's run
-  (`template <class T> constexpr T v = fx();`; a constructor's run is walked, WP-5115). The member
-  declaration extents (WP-5068) and the namespace-scope declaration extents (WP-5062) hold the
+  answered from its cache replays its taint bit to every reader (WP-5094, rule O above). The member
+  declaration extents (WP-5068), the namespace-scope declaration extents (WP-5062), and the constexpr
+  body extents and runs (WP-5075, WP-5098) hold the
   non-dependent reads in the other parts of a template's definition (a function template's body, a default argument, a default member
-  initializer, an enumerator) and a non-template constexpr function's body read by a key directly.
+  initializer, an enumerator) and a non-template constexpr function's body read by a key or variable
+  initializer alike.
   The other declaration parts whose non-dependent parts are resolved
   once where they are written run under the same read scope (WP-5078): a templated function's body
   (its ctor-initializers included), a default argument, a default member initializer, an
@@ -16802,9 +16862,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
   complete when that scope alone holds them, although the value follows the `noexcept`
   (WP-5105). In `extent-part-gaps.cpp` the member and namespace-scope declaration extents
-  (WP-5068, WP-5062) cover the non-body cases. Required evaluations of template arguments
-  (WP-5084) account for the two constexpr function bodies and the constructor initializer.
-  When the scope misses it marks the part's owner: the
+  (WP-5068, WP-5062) cover the non-body cases, and required compile-time body evaluations
+  (WP-5084, WP-5098) account for the two constexpr function bodies and the constructor initializer
+  (`P5`, `P25`, `P30`). When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
@@ -17322,17 +17382,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   whose reads the declaration's type or value depends on. A reader is charged where it names the
   declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
-  non-dependent function body under a written return type (outside a `constexpr` body extent).
-  Template patterns are held through pattern bits (WP-5068, WP-5089, WP-5106, WP-5125, WP-5095):
-  class-template member declarations (each member declaration's own extent, including hidden friends
-  and member templates), function-template and member-function default arguments (per-parameter
-  extents, read at every default-argument use), requires-clauses (head and trailing, walking every
-  non-dependent operand under the enclosing declaration's extent), template-head default arguments
-  across class, alias, function and variable templates (including lambdas in them; known fail-closed
-  over-charge: because the template's head extent bit is shared with specialization-head selection,
-  WP-5106, supplying an explicit template argument that replaces a missed template-head default
-  still charges conservatively), and concept
-  definitions. The body of a call operator that is
+  non-dependent function body under a written return type (outside a `constexpr` body extent in
+  `body_miss`, below). Template patterns are held through pattern bits (WP-5068, WP-5089, WP-5106,
+  WP-5125, WP-5095): class-template member declarations (each member declaration's own extent,
+  including hidden friends and member templates), function-template and member-function default
+  arguments (per-parameter extents, read at every default-argument use), requires-clauses (head and
+  trailing, walking every non-dependent operand under the enclosing declaration's extent),
+  template-head default arguments across class, alias, function and variable templates (including
+  lambdas in them; known fail-closed over-charge: because the template's head extent bit is shared
+  with specialization-head selection, WP-5106, supplying an explicit template argument that replaces
+  a missed template-head default still charges conservatively), and concept definitions. The body of
+  a call operator that is
   specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
   wherever the lambda is written) is not held by that declaration either, but it is no gap: every
   specialization reads its pattern's bit (pattern bits, below), and a constant evaluation that calls
@@ -17595,7 +17655,43 @@ Over-reporting is acceptable; under-reporting is a defect.
   only body extents open, a speculative fold skips even the root
   walk setup. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
-  (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
+  (`constexpr int c = N2::f();` ahead of `FX<N2>`), on Oven's call-result
+  memo, or on evaluation order: `note_key_constexpr_eval` and the body
+  closure run before Oven executes, and direct or mutual recursion
+  terminates via the per-walk visited set (each function walked once per
+  evaluation). Because `body_miss` summarizes the whole parsed body, a
+  call whose dynamic path does not execute the missed branch (e.g., an
+  untaken `if` branch) still charges conservatively; sibling member
+  functions and non-`constexpr` functions stay unaffected.
+  **Variable initializers, compile-time body evaluations, and static proofs
+  consult `body_miss`** (WP-5098). Combining with WP-5075's `body_miss` bit
+  (no PCH or module image format change), every remaining path that evaluates
+  or proves a non-template `constexpr` function body now consults `body_miss`
+  and walks its body closure: variable initializers outside a constructor run
+  (variable templates of dependent or non-dependent type, static data members,
+  function pointers initialized to a `constexpr` function, and
+  forward-declared functions defined before instantiation), the root
+  walk's constructor and destructor arms, `function_body_is_proved`
+  (on-demand body / return-type proofs), and `concrete_init_is_proved`.
+  Compile-time constant evaluations inside a `constexpr` function body whose
+  operands are baked into types, specializations, enumerators or bounds and
+  are not walked again by `body_stmt_parts` (a class template argument
+  `H<read_i()>::k`, a local alias `using A = IC<int, read_i()>;`, a local
+  enumerator `enum E { e = read_i() };`, a local array bound
+  `char a[read_i()]`, a `case` label, or an immediate invocation) are also
+  accounted onto the enclosing body extent after Oven finishes evaluating
+  them, so clean evaluations (including clean instantiated function templates
+  called inside them) keep `body_miss` clear while missed ones mark the
+  function in `body_miss`. Clean non-template `constexpr` functions whose body
+  closure reaches no missed body, no unproved `noexcept`, and (for variable
+  initializers) no dependent function template specialization without a
+  complete `ConstexprBody` key stay complete, as do clean recursive calls and
+  unevaluated `sizeof(f())` calls; a variable initializer calling a clean
+  non-template `constexpr` function that calls a dependent function template
+  without a complete `ConstexprBody` key (`constexpr int uses_tmpl() { return
+  mx(1, 2); }`) charges fail-closed while direct key calls stay complete, and
+  `noexcept(f())` in a namespace-scope declaration or variable template
+  initializer still charges by default-deny.
   **Body bits are late-read on every path** (WP-5131). A body that ends
   clear while it waited on a late charge (it conserved a certified key, a
   failed deduction in a call above all, or read a pending bit) leaves its

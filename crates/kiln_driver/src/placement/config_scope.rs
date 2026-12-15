@@ -1161,6 +1161,7 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    reach: cond_reach::Inputs,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
@@ -1181,9 +1182,12 @@ struct NameTable {
     feature_test_exempted: FxHashSet<Symbol>,
 }
 
+mod cond_reach;
+
 impl NameTable {
     fn new() -> Self {
         Self {
+            reach: cond_reach::Inputs::default(),
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -2379,7 +2383,6 @@ struct CondWrapperCall {
     wrapper: Symbol,
     arity: usize,
     arg_idents: Vec<Symbol>,
-    witness: Option<CondWitness>,
     /// `(instance_base, directive_hash)` for live instances (`None` for skipped headers).
     live_site: Option<(Loc, Loc)>,
     /// Canonical key for skipped headers (`None` for live instances).
@@ -2786,14 +2789,10 @@ struct Pass1Deferred {
     /// Definitions / undefs inside a candidate guard without an enclosing
     /// non-guard conditional `(sym, guard_opener)`.
     defs_in_candidate_guard: Vec<(Symbol, CondIx)>,
-    /// Bare identifiers in non-guard `#if`/`#elif` expressions (joined to E if
-    /// the identifier has no read definition anywhere in the unit).
+    /// Written identifiers retained for the debug subset oracle only:
+    /// non-guards, skipped headers, and as-yet unconfirmed guards.
     bare_if_idents: Vec<(Symbol, CondWitness)>,
-    /// Bare identifiers in `#if`/`#elif` expressions inside skipped `#include`
-    /// closures (joined to E if the identifier has no read definition).
     skipped_bare_if_idents: Vec<(Symbol, Option<CondWitness>)>,
-    /// Bare identifiers in a candidate guard's `#if` expression (joined to E
-    /// only if the guard fails confirmation and the identifier has no def).
     guard_if_idents: Vec<(CondIx, Symbol, CondWitness)>,
     /// Deferred `W(...)` calls in `#if`/`#elif` expressions (Rule 2 feature-test
     /// wrapper exemption, WP-5274).
@@ -2954,6 +2953,7 @@ struct SkippedFileRaw {
     cond_kinds: Vec<CondKind>,
     cond_norms: Vec<Option<NormArmCond>>,
     child_edges: Vec<SkippedChildEdge>,
+    expressions: Vec<Vec<cond_reach::Atom>>,
     macro_ops: Vec<(Symbol, bool)>,
 }
 
@@ -3089,6 +3089,7 @@ impl SkippedHeaderCache {
                     deferred,
                     0,
                 ) {
+                    self.record_skipped_sites(&root, site_hash, witness, table);
                     SkippedIncSiteResolution::UserHeader { root }
                 } else {
                     SkippedIncSiteResolution::Opaque
@@ -3096,6 +3097,34 @@ impl SkippedHeaderCache {
             }
         };
         self.sites.insert(site_hash, res);
+    }
+
+    /// Cache expressions by physical header, but bind them at each outer
+    /// include site. Walk the completed graph once per site so shared children
+    /// and cycles do not duplicate tests within the same arm path.
+    fn record_skipped_sites(
+        &self,
+        root: &SkippedTargetKey,
+        site_hash: Loc,
+        witness: Option<CondWitness>,
+        table: &mut NameTable,
+    ) {
+        let mut pending = vec![root];
+        let mut seen = FxHashSet::default();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            let Some(raw) = self.files.get(key) else { continue };
+            for expression in &raw.expressions {
+                table.reach.skipped_site(site_hash, witness, expression.clone());
+            }
+            for edge in &raw.child_edges {
+                if let SkippedChildEdge::UserHeader(child) = edge {
+                    pending.push(child);
+                }
+            }
+        }
     }
 
     fn record_cached_macro_ops_a6(
@@ -3169,6 +3198,7 @@ impl SkippedHeaderCache {
         let mut cond_kinds = Vec::new();
         let mut cond_norms = Vec::new();
         let mut child_edges = Vec::new();
+        let mut expressions = Vec::new();
         let mut macro_ops = Vec::new();
         let mut budget_exceeded = false;
         let mut has_lex_error = false;
@@ -3224,6 +3254,9 @@ impl SkippedHeaderCache {
                                 let is_own_guard_opener =
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
                                 if !is_own_guard_opener {
+                                    if matches!(ck, CondKind::If | CondKind::Elif) {
+                                        expressions.push(cond_scan.expression);
+                                    }
                                     for sym in cond_scan.tested {
                                         table.mark_tested_opt(sym, witness);
                                     }
@@ -3241,7 +3274,6 @@ impl SkippedHeaderCache {
                                             wrapper,
                                             arity,
                                             arg_idents,
-                                            witness,
                                             live_site: None,
                                             skipped_key: Some(hdr.key.clone()),
                                         });
@@ -3499,6 +3531,7 @@ impl SkippedHeaderCache {
                 cond_kinds,
                 cond_norms,
                 child_edges,
+                expressions,
                 macro_ops,
             },
         );
@@ -5307,8 +5340,7 @@ impl ConfigScopeIndex {
         }
 
         // Pass 1b (platform): read `#define` lines from TU-scope system headers
-        // into `NameTable` (no conditional stack, row matching, `#undef`, or
-        // pragma scanning; platform names are always unstable under A2').
+        // into `NameTable`. Retain removal and stack operations for binding.
         for (file, base) in &sys_files {
             lex_system_header_into_table(sm, &interner, *file, *base, opts, &mut table);
         }
@@ -5404,26 +5436,6 @@ impl ConfigScopeIndex {
                 table.mark_unstable(sym, Some((opener, opener)));
             }
         }
-        for &(opener, sym, w) in &deferred.guard_if_idents {
-            if !confirmed_guards.contains(&opener)
-                && !table.entries.get(&sym).is_some_and(NameEntry::has_def)
-            {
-                table.mark_tested(sym, w);
-            }
-        }
-        // Identifiers in non-guard `#if`/`#elif` expressions of user text that
-        // have no read definition anywhere in the unit join E (open).
-        for &(sym, w) in &deferred.bare_if_idents {
-            if !table.entries.get(&sym).is_some_and(NameEntry::has_def) {
-                table.mark_tested(sym, w);
-            }
-        }
-        for &(sym, w) in &deferred.skipped_bare_if_idents {
-            if !table.entries.get(&sym).is_some_and(NameEntry::has_def) {
-                table.mark_tested_opt(sym, w);
-            }
-        }
-
         // Resolve deferred Rule 2 feature-test wrapper calls (`W(...)` in `#if`
         // / `#elif` expressions) once all read `#define`s and include guards
         // have been settled, before `table.finalize()`.
@@ -5444,29 +5456,66 @@ impl ConfigScopeIndex {
                 }
             }
         }
+        // A wrapper reached before its definition is itself open. Invalidate
+        // its operand exemption and continue until no wrapper is removed.
+        let reach = std::mem::take(&mut table.reach);
+        loop {
+            let previous = ft_wrappers.len();
+            reach.resolve(
+                &mut table,
+                &cond_reach::Context {
+                    sm,
+                    index,
+                    pp,
+                    ast,
+                    syms: &interner,
+                    guards: &confirmed_guards,
+                    prefix: &prefix_order,
+                    wrappers: &ft_wrappers,
+                    systems: &tu_system_instances,
+                },
+            );
+            ft_wrappers.retain(|id, _| !table.entries[id].is_open());
+            if previous == ft_wrappers.len() {
+                break;
+            }
+        }
+        drop(reach);
         let mut ft_assumption_sites: FxHashMap<Loc, Vec<Loc>> = FxHashMap::default();
         for &(base, hash) in &deferred.direct_ft_sites {
             ft_assumption_sites.entry(base).or_default().push(hash);
         }
         for call in &deferred.wrapper_calls {
             let exempted = ft_wrappers.get(&call.wrapper) == Some(&call.arity);
-            if exempted {
-                if !call.arg_idents.is_empty() {
-                    for &sym in &call.arg_idents {
-                        table.feature_test_exempted.insert(sym);
-                    }
-                    if let Some((base, hash)) = call.live_site {
-                        ft_assumption_sites.entry(base).or_default().push(hash);
-                    }
-                    if let Some(ref skey) = call.skipped_key {
-                        deferred.skipped_ft_keys.insert(skey.clone());
-                    }
-                }
-            } else {
+            if exempted && !call.arg_idents.is_empty() {
                 for &sym in &call.arg_idents {
-                    if !table.entries.get(&sym).is_some_and(NameEntry::has_def) {
-                        table.mark_tested_opt(sym, call.witness);
-                    }
+                    table.feature_test_exempted.insert(sym);
+                }
+                if let Some((base, hash)) = call.live_site {
+                    ft_assumption_sites.entry(base).or_default().push(hash);
+                }
+                if let Some(ref skey) = call.skipped_key {
+                    deferred.skipped_ft_keys.insert(skey.clone());
+                }
+            }
+        }
+
+        // The old written-test rule must remain a subset of this closure.
+        if cfg!(debug_assertions) {
+            let old_open =
+                |sym: &Symbol| table.entries.get(sym).is_some_and(|e| e.has_def() || e.tested);
+            for &(opener, sym, _) in &deferred.guard_if_idents {
+                debug_assert!(confirmed_guards.contains(&opener) || old_open(&sym));
+            }
+            for (sym, _) in &deferred.bare_if_idents {
+                debug_assert!(old_open(sym));
+            }
+            for (sym, _) in &deferred.skipped_bare_if_idents {
+                debug_assert!(old_open(sym));
+            }
+            for call in &deferred.wrapper_calls {
+                if ft_wrappers.get(&call.wrapper) != Some(&call.arity) {
+                    debug_assert!(call.arg_idents.iter().all(old_open));
                 }
             }
         }
@@ -7356,12 +7405,20 @@ fn lex_builtin_buffer(
                                 &MacroA6Provenance::Unmapped { is_live: true },
                             );
                         } else {
-                            parse_platform_define_into_table(interner, &mut lexer, table);
+                            parse_platform_define_into_table(
+                                sm,
+                                interner,
+                                &mut lexer,
+                                opts,
+                                table,
+                                cond_reach::Platform::Builtin,
+                            );
                         }
                     }
                     "undef" => {
                         let target = lexer.next();
                         if let TokKind::Identifier(sym) = target.kind {
+                            table.reach.invalidate(sym);
                             if in_cmdline {
                                 table.mark_cmdline_undef(sym);
                             } else {
@@ -7382,10 +7439,8 @@ fn lex_builtin_buffer(
     }
 }
 
-/// Pass 1b (platform): stream a TU-scope system header and record ONLY its
-/// `#define` lines into `NameTable` (Rule B, `cc`, `##`, `body_refs`,
-/// `paren_refs`). No conditional stack, row matching, `#undef`, or pragma
-/// scanning is needed because platform names are always unstable (A2').
+/// Pass 1b (platform): collect all read replacements and mutations,
+/// including skipped groups. Binding checks live instances separately.
 fn lex_system_header_into_table(
     sm: &SourceManager,
     interner: &Interner,
@@ -7410,7 +7465,45 @@ fn lex_system_header_into_table(
             let dir_tok = lexer.next();
             if let TokKind::Identifier(id) = dir_tok.kind {
                 match interner.as_str(id) {
-                    "define" => parse_platform_define_into_table(interner, &mut lexer, table),
+                    "define" => parse_platform_define_into_table(
+                        sm,
+                        interner,
+                        &mut lexer,
+                        opts,
+                        table,
+                        cond_reach::Platform::Header(tok.span.lo),
+                    ),
+                    "undef" => {
+                        let target = lexer.next();
+                        if let TokKind::Identifier(sym) = target.kind {
+                            table.reach.platform_undef(sym, tok.span.lo);
+                        }
+                        consume_to_eod(&mut lexer, target.kind);
+                    }
+                    "pragma" => {
+                        let pragma = lexer.next();
+                        if matches!(pragma.kind, TokKind::Identifier(sym)
+                            if matches!(interner.as_str(sym), "push_macro" | "pop_macro"))
+                        {
+                            let mut args = Vec::new();
+                            loop {
+                                let arg = lexer.next();
+                                if matches!(arg.kind, TokKind::Eod | TokKind::Eof) {
+                                    break;
+                                }
+                                args.push(arg);
+                                if arg.kind == TokKind::Punct(Punct::RParen) {
+                                    consume_to_eod(&mut lexer, arg.kind);
+                                    break;
+                                }
+                            }
+                            if let Some(name) = parse_pragma_macro_tokens(sm, &args, opts) {
+                                table.reach.invalidate(interner.intern(&name));
+                            }
+                        } else {
+                            consume_to_eod(&mut lexer, pragma.kind);
+                        }
+                    }
                     "error" | "warning" => {
                         consume_to_eod(&mut lexer, dir_tok.kind);
                         let _ = lexer.take_diagnostics();
@@ -7421,6 +7514,8 @@ fn lex_system_header_into_table(
                 consume_to_eod(&mut lexer, dir_tok.kind);
             }
             lexer.set_in_directive(false);
+        } else {
+            check_platform_pragma_literal(sm, interner, tok, opts, table);
         }
     }
 }
@@ -7558,6 +7653,9 @@ fn lex_user_instance(
                                 }
                             }
                             let opener = pp.cond(cix).opener().unwrap_or(cix);
+                            if matches!(ck, CondKind::If | CondKind::Elif) {
+                                table.reach.site(hash, Some((opener, cix)), cond_scan.expression);
+                            }
                             let is_guard_cand = pp.cond(opener).is_guard();
                             if is_guard_cand && cix == opener && cond_scan.tested.len() == 1 {
                                 deferred.guard_candidates.push((opener, cond_scan.tested[0]));
@@ -7585,7 +7683,6 @@ fn lex_user_instance(
                                         wrapper,
                                         arity,
                                         arg_idents,
-                                        witness: Some((opener, cix)),
                                         live_site: Some((base, hash)),
                                         skipped_key: None,
                                     });
@@ -7770,6 +7867,9 @@ fn lex_user_instance(
                                 }
                             }
                             "error" | "warning" => {
+                                if kw == "error" {
+                                    table.reach.error(hash);
+                                }
                                 consume_to_eod(&mut lexer, dir_tok.kind);
                                 // Discard lex diagnostics produced by free-form
                                 // `#error`/`#warning` prose (e.g. apostrophes).
@@ -8451,6 +8551,7 @@ fn build_paired_macro_tables(
 
 /// Output of scanning one conditional directive's condition line.
 struct CondDirectiveScan {
+    expression: Vec<cond_reach::Atom>,
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
     not_defined_guard: Option<Symbol>,
@@ -8461,6 +8562,7 @@ struct CondDirectiveScan {
 }
 
 /// Scans a conditional directive's condition tokens to EOD, collecting:
+/// - `expression`: the raw tokens of a value test, before expansion,
 /// - `tested`: macro names explicitly tested for definedness,
 /// - `bare_if`: other identifiers in `#if`/`#elif` expressions,
 /// - `not_defined_guard`: `Some(G)` for bare `#ifndef G` / `#if !defined(G)`,
@@ -8482,6 +8584,7 @@ fn scan_cond_directive(
     let mut wrapper_calls = Vec::new();
     let mut norm = None;
     let mut clean_endif = false;
+    let mut expression = Vec::new();
 
     match ck {
         CondKind::Ifdef | CondKind::Ifndef | CondKind::Elifdef | CondKind::Elifndef => {
@@ -8524,6 +8627,9 @@ fn scan_cond_directive(
                 }
                 raw_toks.push(t);
             }
+
+            expression =
+                raw_toks.iter().map(|&t| cond_reach::Atom::read(sm, interner, t)).collect();
 
             // Build canonical normalized condition (normalizing `defined X` ->
             // `defined ( X )` so `#ifdef X`, `#if defined(X)`, and `#if defined X`
@@ -8741,6 +8847,7 @@ fn scan_cond_directive(
 
     let clean = clean_endif || norm.is_some();
     CondDirectiveScan {
+        expression,
         tested,
         bare_if,
         not_defined_guard,
@@ -9271,9 +9378,11 @@ fn parse_user_define_into_table(
     let mut tokens: Vec<CanonTok> = Vec::new();
     let mut body: Vec<BodyTok> = Vec::new();
     let mut pragma_targets: Vec<Symbol> = Vec::new();
+    let mut atoms = Vec::new();
     let mut cur = pparams.first_body_tok;
 
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+        atoms.push(cond_reach::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         match cur.kind {
             TokKind::Identifier(sym) => {
@@ -9327,6 +9436,10 @@ fn parse_user_define_into_table(
         pparams.func_like,
         pragma_targets,
     );
+    if !cmdline {
+        let hash = def_site.as_ref().filter(|_| !in_prefix).map(|site| site.1);
+        table.reach.user(name, &pparams, atoms, hash);
+    }
     let canon = CanonDef {
         func_like: pparams.func_like,
         variadic: pparams.variadic,
@@ -9352,9 +9465,12 @@ fn parse_user_define_into_table(
 /// Parses a `#define` line in platform text (TU-scope system headers and
 /// `<built-in>` predefines) without allocating canonical token strings.
 fn parse_platform_define_into_table(
+    sm: &SourceManager,
     interner: &Interner,
     lexer: &mut Lexer<'_>,
+    opts: LexOptions,
     table: &mut NameTable,
+    origin: cond_reach::Platform,
 ) {
     let name_tok = lexer.next();
     let TokKind::Identifier(name) = name_tok.kind else {
@@ -9366,8 +9482,11 @@ fn parse_platform_define_into_table(
     };
 
     let mut body: Vec<BodyTok> = Vec::new();
+    let mut atoms = Vec::new();
     let mut cur = pparams.first_body_tok;
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+        check_platform_pragma_literal(sm, interner, cur, opts, table);
+        atoms.push(cond_reach::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         cur = lexer.next();
     }
@@ -9380,7 +9499,25 @@ fn parse_platform_define_into_table(
         pparams.func_like,
         Vec::new(),
     );
+    table.reach.platform(name, &pparams, atoms, origin);
     table.record_platform_define(name, parsed);
+}
+
+/// A platform macro can carry a `_Pragma` payload. Invalidate only the
+/// named binding, without changing the scope rules for system-header text.
+fn check_platform_pragma_literal(
+    sm: &SourceManager,
+    interner: &Interner,
+    tok: Token,
+    opts: LexOptions,
+    table: &mut NameTable,
+) {
+    if matches!(tok.kind, TokKind::StringLit(_) | TokKind::RawStringLit(_))
+        && let Some(payload) = decode_simple_string_literal(sm, tok, opts)
+        && let Some(name) = parse_pragma_string_macro_name(&payload)
+    {
+        table.reach.invalidate(interner.intern(&name));
+    }
 }
 
 /// Scans a `#pragma` line (after `pragma`). Updates `NameTable` for
