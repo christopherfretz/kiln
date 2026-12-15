@@ -20566,3 +20566,6 @@ fn wp5313_sibling_proof_preserves_unread_include_obligation() {
         });
     }
 }
+
+#[path = "placement/wp5314.rs"]
+mod wp5314;
