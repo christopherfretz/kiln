@@ -222,7 +222,7 @@ fn wp5315_paste_classes_and_inactive_sites() {
 #[test]
 fn wp5315_logging_body_needs_both_assumptions() {
     let dir = scratch::scratch("wp5315-logging");
-    let source = r#"
+    let source = r"
 enum Level { GTEST_FATAL, GTEST_INFO };
 int log_to(Level, const char*, int);
 #ifdef __INTEL_COMPILER
@@ -240,7 +240,7 @@ namespace n {
 void use(bool b) { CHECK(b); LOG(INFO); }
 int end();
 }
-"#;
+";
     native(&dir, source, &[]);
     native(&dir, source, &["-D__INTEL_COMPILER"]);
     for compat in COMPATS {
