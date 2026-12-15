@@ -21,6 +21,7 @@
 //! | `selection.arg_lists` | state: parsed template argument list spans `(head, lo, hi)` (§18.19, WP-5165) |
 //! | `selection.quiet_depth` | transient: the open quiet windows, none at rest |
 //! | `selection.unit_errors` | transient: set when the consumer's unit is finished (§18.19) |
+//! | `instantiation` | transient: restored observers start with an artifact gap (§18.20) |
 //! | `leads` | state: the leading `::` and `~` tokens (WP-2326), the closing `]`/`)` of an `operator` entry (WP-2820) and a friend specialization's `<` and `>` (WP-3008) |
 //! | `dtor_companions` | state: companion destructor `Type` rows linked to their primary destructor `Member`/`Expr` rows (§18.4, WP-4721) |
 //! | `found_rows`, `found_sets`, `found_decls` | state: the found sets of the dependent entries (§18.12, WP-2472) |
@@ -53,18 +54,18 @@ use super::template_id::TemplateIdTable;
 use super::{
     AdlReach, AdlSet, AdlSetId, CallerEvent, CauseIndices, DeclGroupRec, DeduceRegion,
     DeduceRegions, DeductionExtra, DeductionInput, DeductionInputId, DeductionParamInput,
-    DeductionParamKind, ExtentChargeEvent, FailReason, FoundDecl, FoundKey, FoundSetId,
-    FoundSetRec, InstReach, KeySpelling, KnownDivergence, OperSearch, OperSearchId,
-    OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath, QualStep,
-    REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
-    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_GROUP, REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS,
-    ROUTES_COMPLETE, RefExtra, RefLead, RefRole, RefUdirPath, RegionSpan, RootSlot, RootTag, Route,
-    RouteKind, RouteSetId, RouteSetKey, RouteSetRec, SPEC_DEAD, SelectionCoverageState,
-    SelectionPlace, SmallIds, SpecMiss, SpecRef, SpecRefId, SubstDelegation, SubstFail, SubstKey,
-    SubstKeyId, SubstKind, SubstOutcome, SubstRef, SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD,
-    TOKEN_LESS_DEPENDENT, TemplateIdRecognition, TokenLessCause, TokenLessId, TokenLessKey,
-    TokenLessSelection, UdirChainId, UdirChainRec, UdirPath, Unrecorded, WrittenRef, WrittenRefId,
-    WrittenRefs,
+    DeductionParamKind, ExtentChargeEvent, ExtentDropDeclKind, ExtentDropHolder, FailReason,
+    FoundDecl, FoundKey, FoundSetId, FoundSetRec, InstReach, KeySpelling, KnownDivergence,
+    OperSearch, OperSearchId, OuterBoundEntry, PatternNode, PlaceIncomplete, QualLink, QualPath,
+    QualStep, REF_ADL_REACH_MASK, REF_CALL_HELD, REF_DEPENDENT, REF_DEPENDENT_CALL,
+    REF_DEPENDENT_TYPE_MEMBER, REF_EXTRA_MASK, REF_FOLDED_OPERAND, REF_GROUP,
+    REF_WOULD_BE_DEPENDENT, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefExtra, RefLead, RefRole,
+    RefUdirPath, RegionSpan, RootSlot, RootTag, Route, RouteKind, RouteSetId, RouteSetKey,
+    RouteSetRec, SPEC_DEAD, SelectionCoverageState, SelectionPlace, SmallIds, SpecMiss, SpecRef,
+    SpecRefId, SubstDelegation, SubstFail, SubstKey, SubstKeyId, SubstKind, SubstOutcome, SubstRef,
+    SubstTable, TID_FLAGS_MASK, TOKEN_LESS_DEAD, TOKEN_LESS_DEPENDENT, TemplateIdRecognition,
+    TokenLessCause, TokenLessId, TokenLessKey, TokenLessSelection, UdirChainId, UdirChainRec,
+    UdirPath, Unrecorded, WrittenRef, WrittenRefId, WrittenRefs,
 };
 use crate::Ast;
 use crate::decl::DeclKind;
@@ -845,6 +846,9 @@ impl WrittenRefs {
             dependent_no_account_commits: 0,
             failed_run_no_remark: 0,
             extent_charges: [0; ExtentChargeEvent::ALL.len()],
+            extent_drop_holders: [0; ExtentDropHolder::ALL.len()],
+            extent_drop_decls: [0; ExtentDropDeclKind::ALL.len()],
+            naming_audit_misses: 0,
             conserved_certified: FxHashSet::default(),
             late_charges: 0,
             late_work: 0,
@@ -1046,10 +1050,17 @@ impl WrittenRefs {
 
     /// Entries: known extra-flag bits with their required row state,
     /// and every qualifier before its entry.
+    #[allow(
+        clippy::bad_bit_mask,
+        reason = "all extra-flag bits are assigned; still rejects a bit freed later"
+    )]
     fn validate_entries(entries: &[WrittenRef], keys_on: bool) -> Result<(), &'static str> {
         for (i, r) in entries.iter().enumerate() {
             if r.extra_flags & !REF_EXTRA_MASK != 0 {
                 return Err("a written-reference entry with unknown extra flags");
+            }
+            if r.extra_flags & REF_FOLDED_OPERAND != 0 && r.flags & REF_DEPENDENT == 0 {
+                return Err("a folded-operand written-reference entry that is not dependent");
             }
             if r.is_pack_index_qualifier() && (r.role != RefRole::Nns || r.entity.is_none()) {
                 return Err("a pack-index qualifier flag without a named pack component");
@@ -1192,6 +1203,7 @@ impl WrittenRefs {
         Ok(WrittenRefs {
             on,
             no_nodes: false,
+            instantiation: super::selcov::instantiation::InstantiationRecord::carried(),
             raw_dump: false,
             entries: s.entries,
             declared_max_owner: s.declared.iter().map(|&(_, d)| d.index()).max().unwrap_or(0),
@@ -2223,9 +2235,14 @@ mod tests {
         assert_eq!(back.written_refs.get(id).extra_flags, REF_WOULD_BE_DEPENDENT);
 
         let section = ast.written_refs.section();
+        // Every `extra_flags` bit is assigned; the top one (`REF_FOLDED_OPERAND`)
+        // on an entry that is not dependent is rejected.
         let mut unknown = section.clone();
         unknown.entries[0].extra_flags = 0x80;
-        assert!(WrittenRefs::from_section(unknown, true).is_err(), "unknown extra_flags bit");
+        assert!(
+            WrittenRefs::from_section(unknown, true).is_err(),
+            "folded-operand bit on a non-dependent entry",
+        );
 
         let mut dep_combo = section.clone();
         dep_combo.entries[0].flags |= REF_DEPENDENT;
