@@ -9070,22 +9070,35 @@ impl Sema<'_, '_> {
     }
 
     fn enum_fact_missed(&self, decl: DeclId) -> bool {
-        if self.no_extent_bits() {
+        if self.no_extent_bits() && self.no_selection_facts() {
             return false;
         }
         let definition = self.ast.definition(decl).unwrap_or(decl);
         self.part_read_missed(decl)
             || (!self.ast.decls.enumeration(definition).is_some_and(EnumData::is_fixed)
                 && self.enum_values_read_missed(decl))
+            || self.class_selection_missed(Some(decl), true)
     }
 
     /// Read an enumeration's underlying or promoted type.
     pub(crate) fn note_enum_fact_read(&mut self, ty: QualType) {
-        if !self.no_extent_bits()
+        if !(self.no_extent_bits() && self.no_selection_facts())
             && let Some(decl) = self.ast.types.as_enum(self.ast.types.canonical(ty))
             && self.enum_fact_missed(decl)
         {
             self.charge_type_fact_read();
+        }
+    }
+
+    /// Builtin comparison of two values of the same scoped enumeration type
+    /// reads the enumeration's underlying representation without an integral
+    /// cast (spec/ast.md §18.14.11, WP-5308).
+    pub(crate) fn note_scoped_enum_comparison(&mut self, lt: QualType, rt: QualType) {
+        if !(self.no_extent_bits() && self.no_selection_facts())
+            && self.ast.types.same_unqualified(lt, rt)
+            && crate::conv::is_scoped_enum(self, lt)
+        {
+            self.note_enum_fact_read(lt);
         }
     }
 
@@ -10308,10 +10321,15 @@ impl Sema<'_, '_> {
                 // Hidden friend functions and friend function templates of a
                 // non-template class without bases are found by ADL without
                 // reading the class's bit (`note_adl_bases_read`): carry the
-                // miss on the friend declaration itself (WP-5095).
+                // miss on the friend declaration itself (WP-5095). A member
+                // enum passed as a template argument similarly needs its own
+                // bit for a missed enum-base or enumerator, without charging
+                // clean siblings through the enclosing class (WP-5308).
                 for d in self.members_declared_after(c, last) {
-                    if self.ast.decls.get(d).misc().friend() != kiln_ast::decl::FriendKind::None
-                        && self.is_ns_decl_target(d)
+                    if self.kind_of(d) == DeclKind::Enum
+                        || (self.ast.decls.get(d).misc().friend()
+                            != kiln_ast::decl::FriendKind::None
+                            && self.is_ns_decl_target(d))
                     {
                         match late {
                             Some(v) if !missed => {
@@ -13387,6 +13405,7 @@ impl Sema<'_, '_> {
                 ast.instantiated_from(d).is_none()
                     && (fixed || !self.enum_values_read_missed(d))
                     && !self.extent_bit(ast.first(d))
+                    && !self.class_selection_missed(Some(d), true)
             }
             TypeView::Record(d) => {
                 if ast.spec_info(d).is_some() || ast.instantiated_from(d).is_some() {

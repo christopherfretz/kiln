@@ -161,7 +161,7 @@ impl Sema<'_, '_> {
     /// read the representation of their element or value type; references
     /// and pointers have their own layout.
     fn note_enum_layout_read(&mut self, mut ty: QualType) {
-        if self.no_extent_bits() {
+        if self.no_extent_bits() && self.no_selection_facts() {
             return;
         }
         loop {

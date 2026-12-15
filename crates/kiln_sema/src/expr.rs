@@ -5698,6 +5698,7 @@ impl Sema<'_, '_> {
         if complex && !matches!(op, BinaryOp::EQ | BinaryOp::NE) {
             return self.invalid_operands(l, r, loc);
         }
+        self.note_scoped_enum_comparison(lt, rt);
         match conv::usual_arithmetic_conversions_decayed(
             self,
             l2,
