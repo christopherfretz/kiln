@@ -8,12 +8,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::decl::{CtorInitKind, DeclKind};
+use kiln_ast::decl::{ConstexprKind, CtorInitKind, DeclKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprKind, UnaryOp};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, QualType, StmtId, TypeId};
 use kiln_ast::names::DeclNameKind;
 use kiln_ast::stmt::{IfKind, StmtKind};
-use kiln_ast::types::{ArgView, ExprOperand, TypeOfOperand, TypeView};
+use kiln_ast::types::{ArgView, ExprOperand, TemplateArg, TypeOfOperand, TypeView};
 use kiln_ast::{Ast, StringizedCallCheck};
 use kiln_source::Loc;
 
@@ -107,6 +107,12 @@ pub(super) struct StringizedIndex {
     lambda_stmt_expr: HashMap<StmtId, ExprId>,
     /// Declaration inside a lambda body -> enclosing `LambdaExpr`.
     lambda_decl_expr: HashMap<DeclId, ExprId>,
+    /// Statements inside a `constexpr`/`consteval` function body, `consteval`
+    /// lambda body, or `if consteval` / `if !consteval` immediate branch.
+    const_eval_stmts: HashSet<StmtId>,
+    /// Declarations inside a `constexpr`/`consteval` function body, `consteval`
+    /// lambda body, or `if consteval` / `if !consteval` immediate branch.
+    const_eval_decls: HashSet<DeclId>,
 }
 
 impl StringizedIndex {
@@ -130,32 +136,36 @@ impl StringizedIndex {
         }
     }
 
-    fn add_template_args(&mut self, ast: &Ast, args: ArgListId) {
-        let mut stack = vec![args];
-        while let Some(list) = stack.pop() {
-            for &arg in ast.types.args(list) {
-                match arg.view() {
-                    ArgView::Expr { expr, profile } => {
-                        self.add_parent(expr, Parent::TemplateArg);
-                        if let Some(p) = profile
-                            && let Some(e) = ast.types.profile_expr(p)
-                        {
-                            self.add_parent(e, Parent::TemplateArg);
-                        }
+    fn add_template_arg(&mut self, ast: &Ast, arg: TemplateArg, parent: Parent) {
+        let mut stack = vec![arg];
+        while let Some(cur) = stack.pop() {
+            match cur.view() {
+                ArgView::Expr { expr, profile } => {
+                    self.add_parent(expr, parent);
+                    if let Some(p) = profile
+                        && let Some(e) = ast.types.profile_expr(p)
+                    {
+                        self.add_parent(e, parent);
                     }
-                    ArgView::Profile(p) => {
-                        if let Some(e) = ast.types.profile_expr(p) {
-                            self.add_parent(e, Parent::TemplateArg);
-                        }
-                    }
-                    ArgView::Pack(inner) => stack.push(inner),
-                    ArgView::Type(_)
-                    | ArgView::Value { .. }
-                    | ArgView::Template(_)
-                    | ArgView::TemplateExpansion { .. }
-                    | ArgView::Null => {}
                 }
+                ArgView::Profile(p) => {
+                    if let Some(e) = ast.types.profile_expr(p) {
+                        self.add_parent(e, parent);
+                    }
+                }
+                ArgView::Pack(inner) => stack.extend_from_slice(ast.types.args(inner)),
+                ArgView::Type(_)
+                | ArgView::Value { .. }
+                | ArgView::Template(_)
+                | ArgView::TemplateExpansion { .. }
+                | ArgView::Null => {}
             }
+        }
+    }
+
+    fn add_template_args(&mut self, ast: &Ast, args: ArgListId) {
+        for &arg in ast.types.args(args) {
+            self.add_template_arg(ast, arg, Parent::TemplateArg);
         }
     }
 
@@ -321,6 +331,11 @@ impl StringizedIndex {
                     self.add_parent(msg, parent);
                 }
             }
+            if ast.decls.get(d).kind() == DeclKind::NonTypeTemplateParm
+                && let Some(&def) = ast.templates.defaults.get(d)
+            {
+                self.add_template_arg(ast, def, Parent::TemplateArg);
+            }
             if let Some(en) = ast.decls.enumerator(d)
                 && let Some(init) = en.init
             {
@@ -342,62 +357,84 @@ impl StringizedIndex {
 
     fn record_returns(&mut self, ast: &Ast, func: DeclId, root: StmtId) {
         let lam_expr = self.call_op_lambda_expr.get(&ast.first(func)).copied();
-        let mut stack = vec![root];
-        while let Some(s) = stack.pop() {
+        let fn_const_eval = ast.decls.function(func).is_some_and(|f| {
+            if lam_expr.is_some() {
+                f.spec.constexpr_kind() == ConstexprKind::Consteval || f.spec.escalated()
+            } else {
+                f.spec.constexpr_kind() != ConstexprKind::None || f.spec.escalated()
+            }
+        });
+        let mut stack = vec![(root, fn_const_eval)];
+        while let Some((s, in_ce)) = stack.pop() {
             if let Some(le) = lam_expr {
                 self.lambda_stmt_expr.insert(s, le);
+            }
+            if in_ce {
+                self.const_eval_stmts.insert(s);
             }
             match ast.stmts.get(s).kind() {
                 StmtKind::ReturnStmt => {
                     self.return_fn.insert(s, func);
                 }
                 StmtKind::DeclStmt => {
-                    if let Some(le) = lam_expr {
-                        for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                    for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                        if let Some(le) = lam_expr {
                             self.lambda_decl_expr.insert(d, le);
+                        }
+                        if in_ce {
+                            self.const_eval_decls.insert(d);
                         }
                     }
                 }
                 StmtKind::CompoundStmt => {
-                    stack.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
+                    stack.extend(
+                        ast.lists
+                            .iter::<StmtId>(ast.stmts.compound_body(s))
+                            .map(|sub| (sub, in_ce)),
+                    );
                 }
                 StmtKind::IfStmt => {
+                    let aux = ast.stmts.get(s).aux();
                     let d = ast.stmts.if_data(s);
-                    stack.extend(d.init);
-                    stack.extend(d.then);
-                    stack.extend(d.els);
+                    stack.extend(d.init.map(|x| (x, in_ce)));
+                    stack.extend(d.then.map(|x| (x, in_ce || aux == IfKind::Consteval as u16)));
+                    stack.extend(d.els.map(|x| (x, in_ce || aux == IfKind::NotConsteval as u16)));
                 }
                 StmtKind::SwitchStmt => {
                     let d = ast.stmts.switch_data(s);
-                    stack.extend(d.init);
-                    stack.push(d.body);
+                    stack.extend(d.init.map(|x| (x, in_ce)));
+                    stack.push((d.body, in_ce));
                 }
-                StmtKind::CaseStmt => stack.push(ast.stmts.case_data(s).sub),
-                StmtKind::DefaultStmt => stack.push(ast.stmts.default_sub(s)),
+                StmtKind::CaseStmt => stack.push((ast.stmts.case_data(s).sub, in_ce)),
+                StmtKind::DefaultStmt => stack.push((ast.stmts.default_sub(s), in_ce)),
                 StmtKind::LabelStmt | StmtKind::AttributedStmt => {
-                    stack.push(ast.stmts.sub_stmt(s));
+                    stack.push((ast.stmts.sub_stmt(s), in_ce));
                 }
                 StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
                     let d = ast.stmts.loop_data(s);
-                    stack.extend(d.init);
-                    stack.extend(d.body);
+                    stack.extend(d.init.map(|x| (x, in_ce)));
+                    stack.extend(d.body.map(|x| (x, in_ce)));
                 }
                 StmtKind::CXXForRangeStmt => {
                     let d = ast.stmts.range_for_data(s);
-                    stack.extend(d.init);
-                    stack.push(d.body);
+                    stack.extend(d.init.map(|x| (x, in_ce)));
+                    stack.push((d.body, in_ce));
                 }
                 StmtKind::CXXExpansionStmt => {
                     let d = ast.stmts.expansion_data(s);
-                    stack.extend(d.init);
-                    stack.push(d.body);
+                    stack.extend(d.init.map(|x| (x, in_ce)));
+                    stack.push((d.body, in_ce));
                 }
                 StmtKind::CXXTryStmt => {
-                    stack.push(ast.stmts.try_block(s));
-                    stack.extend(ast.lists.iter::<StmtId>(ast.stmts.try_handlers(s)));
+                    stack.push((ast.stmts.try_block(s), in_ce));
+                    stack.extend(
+                        ast.lists.iter::<StmtId>(ast.stmts.try_handlers(s)).map(|h| (h, in_ce)),
+                    );
                 }
-                StmtKind::CXXCatchStmt => stack.push(ast.stmts.catch_block(s)),
-                StmtKind::CoroutineBodyStmt => stack.push(ast.stmts.coroutine_body(s).body),
+                StmtKind::CXXCatchStmt => stack.push((ast.stmts.catch_block(s), in_ce)),
+                StmtKind::CoroutineBodyStmt => {
+                    stack.push((ast.stmts.coroutine_body(s).body, in_ce));
+                }
                 StmtKind::ExprStmt
                 | StmtKind::NullStmt
                 | StmtKind::BreakStmt
@@ -423,6 +460,11 @@ impl StringizedIndex {
                 | TypeView::TypeOf { operand: TypeOfOperand::Profile(prof), .. } => {
                     if let Some(expr) = ast.types.profile_expr(prof) {
                         self.add_parent(expr, Parent::TypeQuery);
+                    }
+                }
+                TypeView::ConstantArray(arr) => {
+                    if let Some(size) = arr.size_expr {
+                        self.add_parent(size, Parent::TypeExpr);
                     }
                 }
                 TypeView::VariableArray { size, .. } => self.add_parent(size, Parent::TypeExpr),
@@ -457,6 +499,8 @@ impl StringizedIndex {
             call_op_lambda_expr: HashMap::new(),
             lambda_stmt_expr: HashMap::new(),
             lambda_decl_expr: HashMap::new(),
+            const_eval_stmts: HashSet::new(),
+            const_eval_decls: HashSet::new(),
         };
         idx.index_exprs(ast);
         idx.index_stmts(ast);
@@ -485,6 +529,9 @@ pub(super) fn classify(session: &RequalSession<'_, '_>, at: Loc) -> StringizedLa
     let mut overall = StringizedLandingKind::Decays;
     for &lit in lits {
         let mut kind = classify_undecayed(ast, index, lit, 0);
+        if let Some(ctad_kind) = lookup_sema_ctad_check(ast, lit) {
+            kind = kind.join(ctad_kind);
+        }
         if kind == StringizedLandingKind::Decays
             && reaches_manifestly_constant_evaluated(ast, index, lit)
         {
@@ -525,6 +572,9 @@ fn reaches_manifestly_constant_evaluated(ast: &Ast, index: &StringizedIndex, lit
                     }
                 }
                 Parent::Stmt(s) => {
+                    if index.const_eval_stmts.contains(&s) {
+                        return true;
+                    }
                     let snode = ast.stmts.get(s);
                     match snode.kind() {
                         StmtKind::CaseStmt => return true,
@@ -540,6 +590,9 @@ fn reaches_manifestly_constant_evaluated(ast: &Ast, index: &StringizedIndex, lit
                     }
                 }
                 Parent::Decl(d) => {
+                    if index.const_eval_decls.contains(&d) {
+                        return true;
+                    }
                     match ast.decls.get(d).kind() {
                         DeclKind::StaticAssert
                         | DeclKind::EnumConstant
@@ -549,12 +602,19 @@ fn reaches_manifestly_constant_evaluated(ast: &Ast, index: &StringizedIndex, lit
                         {
                             return true;
                         }
+                        DeclKind::CXXConstructor
+                            if ast.decls.function(d).is_some_and(|f| {
+                                f.spec.constexpr_kind() != ConstexprKind::None || f.spec.escalated()
+                            }) =>
+                        {
+                            return true;
+                        }
                         DeclKind::Var
                         | DeclKind::VarTemplateSpecialization
                         | DeclKind::VarTemplatePartialSpecialization
                             if ast.decls.var(d).is_some_and(|v| {
                                 v.spec.is_constexpr() || v.spec.is_constinit()
-                            }) =>
+                            }) || is_const_integral_or_enum_var(ast, d) =>
                         {
                             return true;
                         }
@@ -1172,8 +1232,8 @@ fn classify_decayed_wrapper_parents(
 }
 
 /// Checks a resolved call receiving a decayed string literal as `arg_expr`,
-/// certifying solely through sema's counterfactual overload-resolution check
-/// recorded in `ast.stringized_call_checks`.
+/// certifying solely through sema's recorded candidate-set check in
+/// `ast.stringized_call_checks`.
 fn classify_decayed_call(
     ast: &Ast,
     call: ExprId,
@@ -1206,7 +1266,7 @@ fn classify_decayed_call(
 }
 
 /// Checks a constructor invocation receiving a decayed string literal, certifying
-/// solely through sema's counterfactual constructor-selection check recorded in
+/// solely through sema's recorded candidate-set check in
 /// `ast.stringized_call_checks`.
 fn classify_decayed_construct(
     ast: &Ast,
@@ -1235,6 +1295,25 @@ fn lookup_sema_call_check(ast: &Ast, expr: ExprId, arg_idx: usize) -> Stringized
         Some(StringizedCallCheck::LengthObserved) => StringizedLandingKind::LengthObserved,
         Some(StringizedCallCheck::Unknown) | None => StringizedLandingKind::Unknown,
     }
+}
+
+fn lookup_sema_ctad_check(ast: &Ast, lit: ExprId) -> Option<StringizedLandingKind> {
+    match ast.stringized_call_checks.get(&(lit, u32::MAX)) {
+        Some(StringizedCallCheck::LengthObserved) => Some(StringizedLandingKind::LengthObserved),
+        Some(StringizedCallCheck::Unknown) => Some(StringizedLandingKind::Unknown),
+        Some(StringizedCallCheck::Decays) | None => None,
+    }
+}
+
+/// Returns `true` when `d` is a non-volatile `const` variable of integral or
+/// enumeration type, whose initializer is usable in constant expressions
+/// (`[expr.const]/3`).
+fn is_const_integral_or_enum_var(ast: &Ast, d: DeclId) -> bool {
+    let Some(ty) = ast.decls.get(d).ty() else { return false };
+    let canon = ast.types.canonical(ty);
+    canon.quals().is_const()
+        && !canon.quals().is_volatile()
+        && (ast.types.is_integral(canon) || matches!(ast.types.view(canon.ty()), TypeView::Enum(_)))
 }
 
 fn resolve_call_callee(ast: &Ast, call: ExprId) -> Option<DeclId> {
@@ -1299,4 +1378,21 @@ fn is_pointer_or_bool_type(ast: &Ast, ty: QualType) -> bool {
         ast.types.canonical_view(ty),
         TypeView::Pointer(_) | TypeView::Builtin(kiln_ast::types::BuiltinType::Bool)
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use kiln_ast::types::{TargetTypes, TypeContext};
+    use kiln_lex::Interner;
+
+    use super::*;
+
+    #[test]
+    fn unrecorded_sema_call_check_fails_closed_as_unknown() {
+        let ast = Ast::new(Arc::new(Interner::new()), TypeContext::new(TargetTypes::default()));
+        assert_eq!(lookup_sema_call_check(&ast, ExprId::new(1), 0), StringizedLandingKind::Unknown);
+        assert_eq!(lookup_sema_ctad_check(&ast, ExprId::new(1)), None);
+    }
 }

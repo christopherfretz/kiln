@@ -531,72 +531,6 @@ impl Sema<'_, '_> {
         (set, out, types, reversible)
     }
 
-    /// Replays operator overload resolution with counterfactual operand types
-    /// for a macro-spelled string-literal argument check (WP-5330).
-    #[allow(
-        clippy::too_many_arguments,
-        reason = "replays operator overload resolution with counterfactual types"
-    )]
-    pub(crate) fn probe_oper_once(
-        &mut self,
-        form: OperForm,
-        op: OO,
-        extra: Option<OO>,
-        reversible: bool,
-        overloadable: bool,
-        member_only: bool,
-        ops: &[ExprId],
-        object: super::ArgInfo,
-        args: &[super::ArgInfo],
-        nonmember_cands: &[(DeclId, DeclId, bool)],
-        loc: Loc,
-    ) -> Option<super::stringized_probe::WinnerSnapshot> {
-        let mut set = self.begin_set(SetKind::Normal, loc);
-        self.defer_templates(&mut set);
-        set.oper = true;
-        set.note_extra_args = usize::from(form != OperForm::Call);
-        set.object = Some(object);
-        set.args.extend_from_slice(args);
-        let mut types = Vec::with_capacity(1 + args.len());
-        types.push(object.ty);
-        types.extend(args.iter().map(|a| a.ty));
-        for &(d, f, adl_only) in nonmember_cands {
-            if !adl_only {
-                self.add_nonmember_oper(&mut set, d, f, op, extra, ops, &types, false);
-            }
-        }
-        if overloadable {
-            self.add_member_opers(&mut set, op, ops, Rewrite::None, loc);
-            if form == OperForm::Call {
-                self.add_surrogates(&mut set, ops[0]);
-            }
-            if reversible && allows_reversed(op) {
-                self.add_member_opers(&mut set, op, ops, Rewrite::Reversed, loc);
-            }
-            if let Some(x) = extra {
-                self.add_member_opers(&mut set, x, ops, Rewrite::Different, loc);
-                if allows_reversed(x) {
-                    self.add_member_opers(&mut set, x, ops, Rewrite::DifferentReversed, loc);
-                }
-            }
-            if !member_only {
-                for &(d, f, adl_only) in nonmember_cands {
-                    if adl_only {
-                        self.add_nonmember_oper(&mut set, d, f, op, extra, ops, &types, true);
-                    }
-                }
-            }
-        }
-        self.add_builtin_candidates(&mut set, op, form, ops, &types);
-        let out = self.resolve_set(&mut set);
-        let win = match out {
-            OvlOutcome::Success(b) => Some(Self::snapshot_winner(&set, b)),
-            _ => None,
-        };
-        self.end_set(set);
-        win
-    }
-
     /// Resolves the operator `form` applied to `args` (the first operand
     /// first; `braced` the braced-init-list operands): an overloaded
     /// operator if an operand has class or enumeration type
@@ -756,10 +690,8 @@ impl Sema<'_, '_> {
                 let c = set.cand(b);
                 let chosen =
                     Chosen { f: c.func(), found: c.found, rewrite: c.rewrite, adl: c.adl_only };
-                let oper_probe = if !oper_probed_args.is_empty()
-                    && let Some(object) = set.object
-                {
-                    let winner = Self::snapshot_winner(&set, b);
+                let oper_probe = if !oper_probed_args.is_empty() && set.object.is_some() {
+                    let winner_ics = set.ics_of(b).to_vec();
                     let mut probed_args = oper_probed_args;
                     if chosen.rewrite.is_reversed() {
                         for arg in &mut probed_args {
@@ -775,26 +707,20 @@ impl Sema<'_, '_> {
                     } else {
                         None
                     };
-                    let oper_member_only = matches!(
-                        form,
-                        OperForm::Subscript | OperForm::Call | OperForm::Binary(BinaryOp::Assign)
-                    );
                     Some(super::stringized_probe::PendingStringizedCall {
                         call_expr: None,
                         probed_args,
                         kind: super::stringized_probe::PendingProbeKind::Operator {
-                            form,
                             op,
                             extra,
                             reversible,
-                            overloadable: true,
-                            member_only: oper_member_only,
                             ops: ops.clone(),
-                            object,
-                            args: set.args.clone(),
-                            nonmember_cands: oper_nonmember_cands,
-                            winner,
-                            loc,
+                            num_operands: 1 + set.args.len(),
+                            nonmember_cands: oper_nonmember_cands
+                                .into_iter()
+                                .map(|(d, _, _)| d)
+                                .collect(),
+                            winner_ics,
                         },
                     })
                 } else {

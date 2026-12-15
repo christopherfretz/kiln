@@ -604,25 +604,14 @@ impl Sema<'_, '_> {
                 if self.records_written_refs() && braced.iter().all(Option::is_none) {
                     let probed_args = self.collect_probed_args(args, 0, 0);
                     if !probed_args.is_empty() {
-                        let arg_infos: Vec<ArgInfo> =
-                            args.iter().map(|&a| self.arg_info(a)).collect();
                         self.written_walk_prov.stringized_probes.pending_call =
                             Some(super::stringized_probe::PendingStringizedCall {
                                 call_expr: None,
                                 probed_args,
                                 kind: super::stringized_probe::PendingProbeKind::Call {
-                                    cands: cands.clone(),
-                                    adl_found: adl_found.clone(),
-                                    explicit,
-                                    args: arg_infos,
-                                    winner: super::stringized_probe::WinnerSnapshot {
-                                        decl: Some(d),
-                                        kind: CandidateKind::Function,
-                                        rewrite: super::Rewrite::None,
-                                        ics: Vec::new(),
-                                    },
-                                    loc: at,
-                                    poi: n.loc(),
+                                    cands: cands.iter().map(|&(c, _)| c).collect(),
+                                    num_args: args.len(),
+                                    winner_ics: None,
                                 },
                             });
                     }
@@ -685,19 +674,14 @@ impl Sema<'_, '_> {
         {
             let probed_args = self.collect_probed_args(args, 0, 0);
             if !probed_args.is_empty() {
-                let winner = Self::snapshot_winner(&set, b);
                 self.written_walk_prov.stringized_probes.pending_call =
                     Some(super::stringized_probe::PendingStringizedCall {
                         call_expr: None,
                         probed_args,
                         kind: super::stringized_probe::PendingProbeKind::Call {
-                            cands: cands.clone(),
-                            adl_found: adl_found.clone(),
-                            explicit,
-                            args: set.args.clone(),
-                            winner,
-                            loc: at,
-                            poi: n.loc(),
+                            cands: cands.iter().map(|&(c, _)| c).collect(),
+                            num_args: args.len(),
+                            winner_ics: Some(set.ics_of(b).to_vec()),
                         },
                     });
             }

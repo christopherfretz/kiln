@@ -3421,6 +3421,7 @@ impl Sema<'_, '_> {
                  other member access)"
             );
         };
+        let any_braced = braced.iter().any(Option::is_some);
         let named = method.map(|d| CallCallee { decl: d, overloadable: false, enable_if: true });
         let Some(conv_args) =
             self.convert_call_args(named, callee, args, braced, &proto, loc, rparen)
@@ -3465,17 +3466,15 @@ impl Sema<'_, '_> {
         );
         if let Some(probe) = call_probe.take() {
             self.attach_stringized_probe(probe, call);
-        } else if self.records_written_refs() && braced.iter().all(Option::is_none) {
+        } else if self.records_written_refs() && !any_braced {
             let probed_args = self.collect_probed_args(args, 0, 0);
             if !probed_args.is_empty() {
-                let arg_infos = args.iter().map(|&a| self.arg_info(a)).collect();
                 self.attach_stringized_probe(
                     crate::overload::stringized_probe::PendingStringizedCall {
                         call_expr: None,
                         probed_args,
                         kind: crate::overload::stringized_probe::PendingProbeKind::FnProto {
                             fn_ty,
-                            args: arg_infos,
                         },
                     },
                     call,
@@ -3579,6 +3578,7 @@ impl Sema<'_, '_> {
             return self.recover_err(kids, loc);
         };
         let f = conv::decay(self, r);
+        let any_braced = all_braced.iter().any(Option::is_some);
         let named = Some(CallCallee { decl: m, overloadable: false, enable_if: !resolved });
         let conv_args = self.convert_call_args(named, r, kids, all_braced, &proto, loc, rparen);
         let Some(conv_args) = conv_args else {
@@ -3593,17 +3593,15 @@ impl Sema<'_, '_> {
             self.builder().call(f, &conv_args, ty, vk, loc, rparen, ExprFlags::MEMBER_SYNTAX);
         if let Some(probe) = call_probe {
             self.attach_stringized_probe(probe, call);
-        } else if self.records_written_refs() && all_braced.iter().all(Option::is_none) {
+        } else if self.records_written_refs() && !any_braced {
             let probed_args = self.collect_probed_args(kids, 0, 0);
             if !probed_args.is_empty() {
-                let arg_infos = kids.iter().map(|&a| self.arg_info(a)).collect();
                 self.attach_stringized_probe(
                     crate::overload::stringized_probe::PendingStringizedCall {
                         call_expr: None,
                         probed_args,
                         kind: crate::overload::stringized_probe::PendingProbeKind::FnProto {
                             fn_ty,
-                            args: arg_infos,
                         },
                     },
                     call,

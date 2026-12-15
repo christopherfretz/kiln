@@ -33,17 +33,24 @@ fn spelled_rows(fe: &FrontEnd<'_, '_>, offset: usize, role: RefRole) -> Vec<Writ
         .collect()
 }
 
-fn check_stringized(
+fn check_stringized_with_std(
     src: &str,
     needle: &str,
     prefix_len: usize,
     replaced: u8,
+    std_flag: &str,
     compat: u8,
     expect: Result<(), &[StringizedLandingKind]>,
 ) {
     let scratch = Scratch::new();
     let path = scratch.write("test.cpp", src);
-    parse_at_compat(&path, src, compat, |fe, _, _| {
+    let args = [
+        std_flag.to_owned(),
+        "-fsyntax-only".to_owned(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
+    let report = run_front_end("kiln++", &args, options(), |fe| {
         let opening = ns(fe.ast, &["legacy"]);
         let pp = fe.pp.record().unwrap();
         let acme = fe.ast.symbols().intern("acme");
@@ -83,14 +90,26 @@ fn check_stringized(
                 );
             }
         }
-    });
+    })
+    .unwrap();
+    assert_eq!(report.errors, 0, "{:?}\n{src}", report.first_error);
 }
 
-/// WP-5330: all five motivating length-observing shapes (`sizeof`, template
-/// `const char(&)[N]` deduction, array-size overload selection, competing
-/// `const char(&)[M]` / `const T&` / converting-constructor siblings, and
-/// nested `XSTR`/`STR` under `sizeof`) refuse as `LengthObserved` at compat 19
-/// and 22.
+fn check_stringized(
+    src: &str,
+    needle: &str,
+    prefix_len: usize,
+    replaced: u8,
+    compat: u8,
+    expect: Result<(), &[StringizedLandingKind]>,
+) {
+    check_stringized_with_std(src, needle, prefix_len, replaced, "-std=c++20", compat, expect);
+}
+
+/// WP-5330: the motivating direct length-observing shapes (`sizeof`, template
+/// `const char(&)[N]` deduction, selected array-size overload, selected
+/// converting-constructor template `const char(&)[N]`, and nested `XSTR`/`STR`
+/// under `sizeof`) refuse as `LengthObserved` at compat 19 and 22.
 #[test]
 fn wp5330_motivating_length_observed_shapes_refuse() {
     let cases = [
@@ -111,30 +130,6 @@ fn wp5330_motivating_length_observed_shapes_refuse() {
              template <unsigned long N> int sel(const char (&)[N]) { return 99; }\n\
              #define EXPECT(expr) ((expr) + sel(#expr))\n\
              int run() { return EXPECT(detail::f(S{})) - 16; }\n",
-        ),
-        (
-            "pre-edit const char* winner with competing const char(&)[M] sibling",
-            "int sel(const char *) { return 1; }\n\
-             int sel(const char (&)[21]) { return 21; }\n\
-             #define EXPECT(expr) ((expr) + sel(#expr))\n\
-             int run() { return EXPECT(detail::f(S{})); }\n",
-        ),
-        (
-            "pre-edit const void* winner with competing size-constrained template const T& sibling",
-            "int sel(const void *) { return 1; }\n\
-             template <typename T> requires (sizeof(T) > 18) int sel(const T &) { return 2; }\n\
-             #define EXPECT(expr) ((expr) + sel(#expr))\n\
-             int run() { return EXPECT(detail::f(S{})); }\n",
-        ),
-        (
-            "converting constructor overload with competing const char(&)[21] sibling",
-            "struct View {\n\
-               View(const char *) {}\n\
-               View(const char (&)[21]) {}\n\
-             };\n\
-             int take(View) { return 0; }\n\
-             #define EXPECT(expr) ((expr) + take(#expr))\n\
-             int run() { return EXPECT(detail::f(S{})); }\n",
         ),
         (
             "converting constructor template deducing const char(&)[N]",
@@ -307,6 +302,12 @@ fn wp5330_additional_length_observed_contexts_refuse() {
                return (expr) + int(c0) + int(c14); }())\n\
              int run() { return EXPECT(detail::f(S{})); }\n",
         ),
+        (
+            "braced argument take({#expr}) fails closed ([over.ics.list])",
+            "int take(const char *) { return 0; }\n\
+             #define EXPECT(expr) ((expr) + take({#expr}))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
     ];
 
     for compat in COMPATS {
@@ -326,15 +327,24 @@ fn wp5330_additional_length_observed_contexts_refuse() {
 }
 
 /// WP-5330 (`[over.match]`, `[basic.lookup.argdep]`, `[namespace.udir]`,
-/// `[namespace.udecl]`, `[over.ics.rank]`): sema's counterfactual overload
-/// resolution refuses competing array-bound siblings regardless of how they
-/// entered the overload set — ADL, using-directives, derived-class using
+/// `[namespace.udecl]`, `[over.ics.rank]`): sema's recorded candidate-set check
+/// fails closed (`Unknown`) whenever any competing candidate—viable or not—can
+/// deduce or bind from the literal's array type, regardless of how it entered
+/// the overload set (local, ADL, using-directives, derived-class using
 /// declarations, template-argument ADL operators, block-scope declarations,
-/// member operators, and constructors.
+/// member operators, reversed operators, constructors, or UDC converting
+/// constructors).
 #[test]
 #[allow(clippy::too_many_lines)]
-fn wp5330_sema_overload_resolution_refuses_nonlocal_array_siblings() {
+fn wp5330_sema_candidate_set_refuses_competing_array_siblings() {
     let cases = [
+        (
+            "local competing const char(&)[21] sibling",
+            "int sel(const char *) { return 1; }\n\
+             int sel(const char (&)[21]) { return 21; }\n\
+             #define EXPECT(expr) ((expr) + sel(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
         (
             "ADL sibling in associated namespace ([basic.lookup.argdep])",
             "namespace adl { struct Tag {}; int sel(Tag, const char (&)[21]) { return 21; } }\n\
@@ -401,6 +411,15 @@ fn wp5330_sema_overload_resolution_refuses_nonlocal_array_siblings() {
              int run() { return EXPECT(detail::f(S{})); }\n",
         ),
         (
+            "reversed C++20 operator== with competing const char(&)[21] sibling ([over.match.oper])",
+            "struct Tag {\n\
+               bool operator==(const char *) const { return true; }\n\
+               bool operator==(const char (&)[21]) const { return false; }\n\
+             };\n\
+             #define EXPECT(expr) ((expr) + int(#expr == Tag{}))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
             "direct constructor with competing const char(&)[21] sibling ([over.match.ctor])",
             "struct Box {\n\
                int v;\n\
@@ -420,6 +439,33 @@ fn wp5330_sema_overload_resolution_refuses_nonlocal_array_siblings() {
              #define EXPECT(expr) ([&]() { Box b = #expr; return (expr) + b.v; }())\n\
              int run() { return EXPECT(detail::f(S{})); }\n",
         ),
+        (
+            "UDC converting constructor with competing const char(&)[21] sibling ([over.ics.user])",
+            "struct Wrap {\n\
+               Wrap(const char *) {}\n\
+               Wrap(const char (&)[21]) {}\n\
+             };\n\
+             int take(Wrap) { return 0; }\n\
+             #define EXPECT(expr) ((expr) + take(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "UDC converting constructor template sibling ([over.ics.user])",
+            "struct View {\n\
+               View(const char *) {}\n\
+               template <unsigned long N> View(const char (&)[N]) {}\n\
+             };\n\
+             int take(View) { return 0; }\n\
+             #define EXPECT(expr) ((expr) + take(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "call with sibling braced argument fails closed as Unknown ([over.ics.list])",
+            "struct Pair { int a; };\n\
+             int take(Pair, const char *) { return 0; }\n\
+             #define EXPECT(expr) ((expr) + take({0}, #expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
     ];
 
     for compat in COMPATS {
@@ -431,20 +477,262 @@ fn wp5330_sema_overload_resolution_refuses_nonlocal_array_siblings() {
                 "detail::".len(),
                 1,
                 compat,
-                Err(&[StringizedLandingKind::LengthObserved]),
+                Err(&[StringizedLandingKind::Unknown]),
             );
             let _ = label;
         }
     }
 }
 
-/// WP-5330 (`[conv.array]`, `[over.ics.rank]`): real standard-library
-/// `<iostream>` (`std::cout << #expr`, whose candidate set includes the
-/// constrained rvalue-stream insertion template) and `<string>`
-/// (`std::string(#expr)` and copy-initialized `std::string s = #expr;`)
-/// certify cleanly as `Decays` at compat 19 and 22.
+/// WP-5330 (`[temp.constr.decl]`, `[temp.deduct]`, `[over.match]`): any
+/// constrained, SFINAE'd, or unconstrained template candidate with a
+/// `const T(&)[N]`, `const T&`, or forwarding-reference parameter fails closed
+/// as `Unknown`—even for narrow length windows that finite length sampling
+/// would miss.
 #[test]
-fn wp5330_stdlib_iostream_and_string_certify_decays() {
+#[allow(clippy::too_many_lines)]
+fn wp5330_constrained_and_sfinae_templates_refuse_unknown() {
+    let cases = [
+        (
+            "free function template with exact requires (N == 21) window",
+            "int sel(const char *) { return 1; }\n\
+             template <unsigned long N> requires (N == 21) int sel(const char (&)[N]) { return 21; }\n\
+             #define EXPECT(expr) ((expr) + sel(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "member function template with exact requires (N == 21) window",
+            "struct Obj {\n\
+               int sel(const char *) { return 1; }\n\
+               template <unsigned long N> requires (N == 21) int sel(const char (&)[N]) { return 21; }\n\
+             };\n\
+             #define EXPECT(expr) ((expr) + Obj{}.sel(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "direct constructor template with exact requires (N == 21) window",
+            "struct Box {\n\
+               int v;\n\
+               Box(const char *, int) : v(1) {}\n\
+               template <unsigned long N> requires (N == 21) Box(const char (&)[N], int) : v(21) {}\n\
+             };\n\
+             #define EXPECT(expr) ((expr) + Box(#expr, 0).v)\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "braced constructor template Box{#expr, 0} with requires (N == 21)",
+            "struct Box {\n\
+               int v;\n\
+               Box(const char *, int) : v(1) {}\n\
+               template <unsigned long N> requires (N == 21) Box(const char (&)[N], int) : v(21) {}\n\
+             };\n\
+             #define EXPECT(expr) ((expr) + Box{#expr, 0}.v)\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "SFINAE window EI<(N > 16 && N < 22)>",
+            "template <bool B> struct EI {};\n\
+             template <> struct EI<true> { using type = int; };\n\
+             int sel(const char *) { return 1; }\n\
+             template <unsigned long N, typename = typename EI<(N > 16 && N < 22)>::type>\n\
+             int sel(const char (&)[N]) { return 21; }\n\
+             #define EXPECT(expr) ((expr) + sel(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "constrained const T& window requires (sizeof(T) > 16 && sizeof(T) < 22)",
+            "int sel(const void *) { return 1; }\n\
+             template <typename T> requires (sizeof(T) > 16 && sizeof(T) < 22)\n\
+             int sel(const T &) { return 2; }\n\
+             #define EXPECT(expr) ((expr) + sel(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "unconstrained competing template const T& next to const char*",
+            "int sel(const char *) { return 1; }\n\
+             template <typename T> int sel(const T &) { return 2; }\n\
+             #define EXPECT(expr) ((expr) + sel(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "constrained UDC converting-constructor template window",
+            "struct Wrap {\n\
+               int v;\n\
+               Wrap(const char *) : v(1) {}\n\
+               template <unsigned long N> requires (N == 21) Wrap(const char (&)[N]) : v(21) {}\n\
+             };\n\
+             int take(Wrap w) { return w.v; }\n\
+             #define EXPECT(expr) ((expr) + take(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "competing non-selected UDC overload whose class has an array-ref constructor",
+            "struct Wrap {\n\
+               template <unsigned long N> requires (N == 21) Wrap(const char (&)[N]) {}\n\
+             };\n\
+             int take(const char *, int) { return 1; }\n\
+             int take(Wrap, long) { return 21; }\n\
+             #define EXPECT(expr) ((expr) + take(#expr, 0))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "free operator<< template with requires (N == 21) window",
+            "struct Stream {};\n\
+             int operator<<(Stream, const char *) { return 1; }\n\
+             template <unsigned long N> requires (N == 21)\n\
+             int operator<<(Stream, const char (&)[N]) { return 21; }\n\
+             #define EXPECT(expr) ((expr) + (Stream{} << #expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "member operator<< template with requires (N == 21) window",
+            "struct Stream {\n\
+               int operator<<(const char *) { return 1; }\n\
+               template <unsigned long N> requires (N == 21)\n\
+               int operator<<(const char (&)[N]) { return 21; }\n\
+             };\n\
+             #define EXPECT(expr) ((expr) + (Stream{} << #expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "variadic parameter-pack template const Ts&... competing with const char*",
+            "int sel(int, const char *) { return 1; }\n\
+             template <typename... Ts> int sel(const Ts &...) { return 2; }\n\
+             #define EXPECT(expr) ((expr) + sel(0, #expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "functor with surrogate call function taking const char(&)[21]",
+            "struct F {\n\
+               int operator()(const char *) const { return 1; }\n\
+               using ArrFn = int (*)(const char (&)[21]);\n\
+               operator ArrFn() const { return nullptr; }\n\
+             };\n\
+             #define EXPECT(expr) ((expr) + F{}(#expr))\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+    ];
+
+    for compat in COMPATS {
+        for (label, body) in cases {
+            let src = format!("{MOVING_NS_PRELUDE}{body}");
+            check_stringized(
+                &src,
+                "detail::f(S{})",
+                "detail::".len(),
+                1,
+                compat,
+                Err(&[StringizedLandingKind::Unknown]),
+            );
+            let _ = label;
+        }
+    }
+}
+
+/// WP-5330 (`[over.match.class.deduct]`): CTAD deduction guides taking an array
+/// reference (`const char(&)[N]`) refuse as `LengthObserved` when selected
+/// (direct, copy-init, and 2-argument guides) and as `Unknown` when competing
+/// against a decaying guide; a clean `const char *`-only guide certifies as
+/// `Decays`.
+#[test]
+fn wp5330_ctad_deduction_guides_refuse_and_clean_control() {
+    let ctad_prelude = "\
+        template <unsigned long N> struct Size { static constexpr unsigned long value = N; };\n\
+        template <typename T> struct W {\n\
+          W(const char *) {}\n\
+          W(int, const char *) {}\n\
+        };\n\
+        template <unsigned long N> W(const char (&)[N]) -> W<Size<N>>;\n\
+        template <unsigned long N> W(int, const char (&)[N]) -> W<Size<N>>;\n";
+
+    let length_observed_cases = [
+        (
+            "direct CTAD W(#expr)",
+            "#define EXPECT(expr) ([&]() { auto w = W(#expr); (void)w; return (expr); }())\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "copy-init CTAD W w = #expr;",
+            "#define EXPECT(expr) ([&]() { W w = #expr; (void)w; return (expr); }())\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "two-argument CTAD W(0, #expr)",
+            "#define EXPECT(expr) ([&]() { auto w = W(0, #expr); (void)w; return (expr); }())\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+    ];
+
+    let competing_guide = format!(
+        "{MOVING_NS_PRELUDE}\
+         template <unsigned long N> struct Size {{}};\n\
+         template <typename T> struct W {{ W(const char *) {{}} }};\n\
+         W(const char *) -> W<int>;\n\
+         template <unsigned long N> requires (N == 21) W(const char (&)[N]) -> W<Size<N>>;\n\
+         #define EXPECT(expr) ([&]() {{ auto w = W(#expr); (void)w; return (expr); }}())\n\
+         int run() {{ return EXPECT(detail::f(S{{}})); }}\n"
+    );
+
+    let braced_ctad = format!(
+        "{MOVING_NS_PRELUDE}\
+         struct Pair {{ int a; }};\n\
+         template <typename T = int> struct BracedW {{ Pair p; const char *s; }};\n\
+         BracedW(Pair, const char *) -> BracedW<int>;\n\
+         #define EXPECT(expr) ([&]() {{ BracedW w{{{{0}}, #expr}}; (void)w; return (expr); }}())\n\
+         int run() {{ return EXPECT(detail::f(S{{}})); }}\n"
+    );
+
+    let clean_ctad = format!(
+        "{MOVING_NS_PRELUDE}\
+         template <typename T = int> struct CleanW {{ CleanW(const char *) {{}} }};\n\
+         CleanW(const char *) -> CleanW<int>;\n\
+         #define EXPECT(expr) ([&]() {{ auto w = CleanW(#expr); (void)w; return (expr); }}())\n\
+         int run() {{ return EXPECT(detail::f(S{{}})); }}\n"
+    );
+
+    for compat in COMPATS {
+        for (label, body) in length_observed_cases {
+            let src = format!("{MOVING_NS_PRELUDE}{ctad_prelude}{body}");
+            check_stringized(
+                &src,
+                "detail::f(S{})",
+                "detail::".len(),
+                1,
+                compat,
+                Err(&[StringizedLandingKind::LengthObserved]),
+            );
+            let _ = label;
+        }
+        check_stringized(
+            &competing_guide,
+            "detail::f(S{})",
+            "detail::".len(),
+            1,
+            compat,
+            Err(&[StringizedLandingKind::Unknown]),
+        );
+        check_stringized(
+            &braced_ctad,
+            "detail::f(S{})",
+            "detail::".len(),
+            1,
+            compat,
+            Err(&[StringizedLandingKind::Unknown]),
+        );
+        check_stringized(&clean_ctad, "detail::f(S{})", "detail::".len(), 1, compat, Ok(()));
+    }
+}
+
+/// WP-5330 (`[conv.array]`, `[over.match]`): known over-refusals on libstdc++
+/// `<iostream>` (`std::cout << #expr`, due to the rvalue-stream template
+/// `operator<<(_Ostream&&, const _Tp&)`) and C++17+ `<string>`
+/// (`std::string(#expr)`, due to the SFINAE constructor template
+/// `basic_string(const _Tp&, const _Alloc& = _Alloc())`) are pinned as
+/// `Unknown`, while `std::string("a") + #expr`, `<cstdio>`
+/// (`printf`/`fputs`/`puts`), and `<cstring>` (`strcmp`) certify cleanly as
+/// `Decays`.
+#[test]
+fn wp5330_stdlib_known_overrefusals_and_decays_controls() {
     let iostream_src = format!(
         "#include <iostream>\n\
          {MOVING_NS_PRELUDE}\
@@ -463,9 +751,32 @@ fn wp5330_stdlib_iostream_and_string_certify_decays() {
          #define EXPECT(expr) ([&]() {{ std::string s = #expr; return (expr) + int(s.empty()); }}())\n\
          int run() {{ return EXPECT(detail::f(S{{}})); }}\n"
     );
+    let string_plus_src = format!(
+        "#include <string>\n\
+         {MOVING_NS_PRELUDE}\
+         #define EXPECT(expr) ([&]() {{ std::string s = std::string(\"a\") + #expr; return (expr) + int(s.empty()); }}())\n\
+         int run() {{ return EXPECT(detail::f(S{{}})); }}\n"
+    );
+    let cstdio_cstring_src = format!(
+        "#include <cstdio>\n\
+         #include <cstring>\n\
+         {MOVING_NS_PRELUDE}\
+         #define EXPECT(expr) (std::puts(#expr), std::fputs(#expr, stdout), std::printf(\"%s\", #expr), (expr) + std::strcmp(#expr, \"x\"))\n\
+         int run() {{ return EXPECT(detail::f(S{{}})); }}\n"
+    );
 
     for compat in COMPATS {
         for src in [&iostream_src, &string_direct_src, &string_copy_src] {
+            check_stringized(
+                src,
+                "detail::f(S{})",
+                "detail::".len(),
+                1,
+                compat,
+                Err(&[StringizedLandingKind::Unknown]),
+            );
+        }
+        for src in [&string_plus_src, &cstdio_cstring_src] {
             check_stringized(src, "detail::f(S{})", "detail::".len(), 1, compat, Ok(()));
         }
     }
@@ -478,6 +789,7 @@ fn wp5330_stdlib_iostream_and_string_certify_decays() {
 /// call, while an ordinary runtime call certifies as `Decays` and direct
 /// `sizeof(#expr)` inside `static_assert` stays `LengthObserved`.
 #[test]
+#[allow(clippy::too_many_lines)]
 fn wp5330_manifestly_constant_evaluated_contexts_refuse_unknown() {
     let clen_prelude = "\
         constexpr int clen(const char *s) {\n\
@@ -518,7 +830,56 @@ fn wp5330_manifestly_constant_evaluated_contexts_refuse_unknown() {
             "#define EXPECT(expr) (clen(#expr) + (expr))\n\
              constinit int g_val = EXPECT(detail::f(S{}));\n",
         ),
+        (
+            "array bound via constexpr call ([dcl.array])",
+            "#define EXPECT(expr) ([&]() { char buf[clen(#expr)]; return (expr) + int(sizeof(buf)); }())\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "const integral variable usable in constant expressions ([expr.const]/3)",
+            "#define EXPECT(expr) ([&]() { const int n = clen(#expr); return (expr) + n; }())\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "static const integral variable usable in constant expressions ([expr.const]/3)",
+            "#define EXPECT(expr) ([&]() { static const int n = clen(#expr); return (expr) + n; }())\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "lambda default non-type template argument ([temp.param])",
+            "#define EXPECT(expr) ([&]() { return (expr) + [&]<int K = clen(#expr)>() { return K; }(); }())\n\
+             int run() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "constexpr function body ([dcl.constexpr])",
+            "#define EXPECT(expr) (clen(#expr) + (expr))\n\
+             constexpr int ce_fn() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "consteval function body ([dcl.constexpr])",
+            "#define EXPECT(expr) (clen(#expr) + (expr))\n\
+             consteval int cv_fn() { return EXPECT(detail::f(S{})); }\n",
+        ),
+        (
+            "constexpr constructor member initializer ([dcl.constexpr])",
+            "#define EXPECT(expr) (clen(#expr) + (expr))\n\
+             struct CeCtor { int n; constexpr CeCtor() : n(EXPECT(detail::f(S{}))) {} };\n",
+        ),
     ];
+
+    let if_consteval_case = format!(
+        "namespace legacy {{\n\
+         namespace detail {{\n\
+         struct S {{}};\n\
+         constexpr int f(S) {{ return 1; }}\n\
+         }}\n\
+         }}\n\
+         using namespace legacy;\n\
+         using namespace legacy::detail;\n\
+         {clen_prelude}\
+         #define EXPECT(expr) (clen(#expr) + (expr))\n\
+         int run() {{ if consteval {{ return EXPECT(detail::f(S{{}})); }} return 0; }}\n"
+    );
 
     let runtime_control = format!(
         "{MOVING_NS_PRELUDE}{clen_prelude}\
@@ -534,7 +895,12 @@ fn wp5330_manifestly_constant_evaluated_contexts_refuse_unknown() {
 
     for compat in COMPATS {
         for (label, body) in unknown_cases {
-            let src = if label.contains("constinit") || label.contains("lambda macro") {
+            let src = if label.contains("constinit")
+                || label.contains("lambda macro")
+                || label.contains("constexpr function")
+                || label.contains("consteval function")
+                || label.contains("constexpr constructor")
+            {
                 format!(
                     "namespace legacy {{\n\
                      namespace detail {{\n\
@@ -559,6 +925,15 @@ fn wp5330_manifestly_constant_evaluated_contexts_refuse_unknown() {
             );
             let _ = label;
         }
+        check_stringized_with_std(
+            &if_consteval_case,
+            "detail::f(S{})",
+            "detail::".len(),
+            1,
+            "-std=c++23",
+            compat,
+            Err(&[StringizedLandingKind::Unknown]),
+        );
         check_stringized(&runtime_control, "detail::f(S{})", "detail::".len(), 1, compat, Ok(()));
         check_stringized(
             &direct_sizeof_in_static_assert,
@@ -711,20 +1086,20 @@ fn wp5330_decaying_controls_certify_with_decays_kind() {
              int run() { return EXPECT(detail::f(S{})); }\n",
         ),
         (
-            "non-template const char* unconditionally beats unconstrained template const T& ([over.match.best])",
-            "int sel(const char *) { return 1; }\n\
-             template <typename T> int sel(const T &) { return 2; }\n\
-             #define EXPECT(expr) ((expr) + sel(#expr))\n\
+            "plain decaying member function call obj.log(#expr)",
+            "struct Logger {\n\
+               int log(const char *) { return 0; }\n\
+               int log(int) { return 1; }\n\
+             };\n\
+             #define EXPECT(expr) ((expr) + Logger{}.log(#expr))\n\
              int run() { return EXPECT(detail::f(S{})); }\n",
         ),
         (
-            "non-template converting ctor beats template array ctor for every length ([over.match.best])",
-            "struct View {\n\
-               View(const char *) {}\n\
-               template <unsigned long N> View(const char (&)[N]) {}\n\
+            "reversed C++20 operator== with const char*-only overload",
+            "struct Tag {\n\
+               bool operator==(const char *) const { return true; }\n\
              };\n\
-             int take(View) { return 0; }\n\
-             #define EXPECT(expr) ((expr) + take(#expr))\n\
+             #define EXPECT(expr) ((expr) + int(#expr == Tag{}))\n\
              int run() { return EXPECT(detail::f(S{})); }\n",
         ),
     ];
