@@ -12280,7 +12280,13 @@ impl Sema<'_, '_> {
                 | ExprKind::OffsetOfExpr
                 | ExprKind::CXXTypeidExpr => {
                     descend = false;
-                    let deferred_to_closing_proof = matches!(holder, ExtentHolder::Key(_))
+                    let in_outer_memo = matches!(holder, ExtentHolder::Key(id) if self
+                        .key_scopes
+                        .memo_frames
+                        .iter()
+                        .any(|f| (id.0 as usize) < f.scopes_len));
+                    let deferred_to_closing_proof = !in_outer_memo
+                        && matches!(holder, ExtentHolder::Key(_))
                         && matches!(
                             owner_kind,
                             Some(SubstKind::VarInit | SubstKind::ConstexprBody)
@@ -12902,7 +12908,7 @@ impl Sema<'_, '_> {
                 && let Some((source, concrete)) = source.zip(concrete)
             {
                 if let Some(delegation) = self.initializer_concept_account(source, concrete) {
-                    return self.concept_delegation_var_init_account(delegation);
+                    return VarInitAccount::Delegate(delegation);
                 }
                 if info.from_args.is_none()
                     && self.ast.templates.partials_of(self.ast.first(info.template)).is_empty()
@@ -12935,27 +12941,12 @@ impl Sema<'_, '_> {
                 )
                 .is_some()
         {
-            return self.concept_delegation_var_init_account(delegation);
+            return VarInitAccount::Delegate(delegation);
         }
         if let Some(delegation) = self.collect_var_init_delegation(var) {
             return VarInitAccount::Delegate(delegation);
         }
         VarInitAccount::Charge
-    }
-
-    /// Accounts for a variable initializer that forwards directly to a
-    /// `Satisfaction` delegation `d` (WP-5094): a tainted satisfaction cache
-    /// entry whose miss is not carried by an uncertified committed key must
-    /// charge directly rather than delegate to a trivial or certified key.
-    fn concept_delegation_var_init_account(&self, d: SubstDelegation) -> VarInitAccount {
-        let key = (self.ast.first(d.template), d.args);
-        if !self.templ.sat_memo_miss.is_empty() && self.templ.sat_memo_miss.contains(&key) {
-            let committed = self.ast.written_refs.subst_delegation_key(d);
-            if committed.is_none() || self.delegation_complete(d, 0) {
-                return VarInitAccount::Charge;
-            }
-        }
-        VarInitAccount::Delegate(d)
     }
 
     fn written_var_initializer(&self, var: DeclId) -> Option<ExprId> {

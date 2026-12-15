@@ -16569,17 +16569,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   open before the compute began or drops with no active unsuppressed holder (including when the outer
   holder is already missed, blocked, repeated, a function-body extent hidden by constant-evaluation walks,
   or suppressed by a class `static_assert`, where a probe
-  extent holds the compute so constant-evaluation walks and base-choice reads run in full); charges to an
+  extent holds the compute so constant-evaluation walks and base-choice reads run in full; an
+  unevaluated operand inside a memo compute running directly under an outer `VarInit` or
+  `ConstexprBody` scope is charged immediately rather than deferred to the outer key's closing
+  proof); charges to an
   inner holder opened inside the compute belong to that inner entity and do not taint the entry. For an
   atomic constraint computed under a recording key scope, an uncertified delegation added during the atom
   also sets the atom's taint bit for non-delegating later readers, while `KeyedAtom` records the atom's
   direct miss even when the recording scope was already missed. On a cache hit, the taint bit (or late
   wait) is replayed into the current holder unless the reader already delegates to a committed key that
   carries the miss (or an extent already conserved that key), and charges any open variable or
-  declaration-part initialization read scope when the hit runs directly inside it (not inside an inner
-  class/member extent or suppressed `static_assert`). A variable template or static data member whose
-  initializer forwards directly to a concept-id does not delegate to a trivial or certified satisfaction
-  key when `sat_memo_miss` is set for that concept-id. **Link rule for unplaced keys** (WP-5094):
+  declaration-part initialization read scope when the compute or hit runs directly inside it (not inside
+  an inner class/member extent or suppressed `static_assert`). **Link rule for unplaced keys** (WP-5094):
   whenever a committed key cannot be placed (`PLACE_INCOMPLETE`, including `unswept:hook` when a site
   sheds non-attempt keys such as a constrained constructor's `Satisfaction` key inside `__is_constructible`),
   if the key is not certified and the current reader does not already reach it through delegations (with

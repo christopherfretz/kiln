@@ -839,7 +839,7 @@ fn memo_taint_var_template_and_trait_v_delegates() {
                         out.stdout
                     );
                 }
-                for clean in ["AVwC", "AIsC", "ALayout"] {
+                for clean in ["AVwC", "AIsC", "APsBaseC", "ALayout"] {
                     assert_eq!(
                         find_alias_verdict(&out.stdout, clean),
                         KeyVerdict { unaccounted: 0, cert: true },
@@ -848,8 +848,10 @@ fn memo_taint_var_template_and_trait_v_delegates() {
                     );
                 }
                 assert!(
-                    out.stdout.contains("keys  key=base-clause:Ps@")
-                        && out.stdout.contains("unaccounted=1 cert=0"),
+                    out.stdout.lines().any(|l| {
+                        l.starts_with("keys  key=base-clause:Ps@")
+                            && l.contains("unaccounted=1 cert=0")
+                    }),
                     "{file} ({compat} {sz} {tag}): partial-trait Ps<D6 *> base-clause must charge\n{}",
                     out.stdout
                 );
@@ -988,6 +990,207 @@ fn memo_taint_probe_extents_none_blocked_repeat_and_suppressed() {
                         find_alias_verdict(&out.stdout, "CleanSupNoexOwn"),
                         KeyVerdict { unaccounted: 0, cert: true },
                         "{file} ({compat} {sz}): SupNoex<int> must stay clean"
+                    );
+                }
+            }
+        }
+    }
+}
+
+const READ_SCOPE_COMMON: &str = r"
+struct PlainNoexRS { PlainNoexRS(const void *) noexcept(sizeof(int) == sizeof(SZ)); };
+template <class T> concept CmNoexRS = noexcept(PlainNoexRS((T *)nullptr));
+template <class T> concept CmNoexFn = noexcept(PlainNoexRS((T *)nullptr));
+template <class T> concept CmNoexRSC = (sizeof(T) > 0);
+template <class T> concept CmNoexFnC = (sizeof(T) > 0);
+template <class T> struct AtomNoexBoxRS {
+  template <class U>
+  static char g(U) requires (noexcept(PlainNoexRS((T *)nullptr)));
+  template <class U>
+  static short g(...);
+};
+template <class T> struct AtomNoexBoxRSC {
+  template <class U>
+  static char g(U) requires (sizeof(T) > 0);
+  template <class U>
+  static short g(...);
+};
+";
+
+const READ_SCOPE_PRIMERS: &str = r"
+static_assert(Cm<D6> || !Cm<D6>);
+static_assert(CmC<D6C> || !CmC<D6C>);
+static_assert(CmNoexRS<int> || !CmNoexRS<int>);
+static_assert(CmNoexFn<int> || !CmNoexFn<int>);
+static_assert(CmNoexRSC<int> || !CmNoexRSC<int>);
+static_assert(CmNoexFnC<int> || !CmNoexFnC<int>);
+static_assert(sizeof(AtomNoexBoxRS<int>::g<int>(0)) > 0);
+static_assert(sizeof(AtomNoexBoxRSC<int>::g<int>(0)) > 0);
+";
+
+const READ_SCOPE_BODY: &str = r"
+// Variable template and constexpr function template evaluating a noexcept
+// concept directly under an outer VarInit / ConstexprBody scope before plain
+// namespace-scope variables read the same cached concept.
+template <class T> constexpr bool vw_noex = CmNoexRS<T>;
+template <class T> constexpr bool vw_noex_c = CmNoexRSC<T>;
+template <class T> using AVwNoex = IC<bool, vw_noex<T>>;
+template <class T> using AVwNoexC = IC<bool, vw_noex_c<T>>;
+using k_vwn = AVwNoex<int>;
+using k_vwnc = AVwNoexC<int>;
+
+template <class T> constexpr bool fn_noex() { return CmNoexFn<T>; }
+template <class T> constexpr bool fn_noex_c() { return CmNoexFnC<T>; }
+static_assert(fn_noex<int>() || !fn_noex<int>());
+static_assert(fn_noex_c<int>() || !fn_noex_c<int>());
+
+// Plain non-template variables (sat_cache with and without class reads, plus
+// direct 2-level atom_cache).
+constexpr bool plain_sat = Cm<D6>;
+constexpr bool plain_sat_c = CmC<D6C>;
+constexpr bool plain_noex = CmNoexRS<int>;
+constexpr bool plain_noex_fn = CmNoexFn<int>;
+constexpr bool plain_noex_c = CmNoexRSC<int>;
+constexpr bool plain_noex_fn_c = CmNoexFnC<int>;
+constexpr bool plain_atom = sizeof(AtomNoexBoxRS<int>::g<int>(0)) == 1;
+constexpr bool plain_atom_c = sizeof(AtomNoexBoxRSC<int>::g<int>(0)) == 1;
+
+// Non-dependent variable template initializer.
+template <class T> constexpr bool v_nondep = Cm<D6>;
+template <class T> constexpr bool v_nondep_c = CmC<D6C>;
+
+// Written declaration parts (separate enums so each enumerator is independent).
+enum EReadScopeSat { EvSat = Cm<D6> };
+enum EReadScopeSatC { EvSatC = CmC<D6C> };
+enum EReadScopeNoex { EvNoex = CmNoexRS<int> };
+enum EReadScopeNoexC { EvNoexC = CmNoexRSC<int> };
+enum EReadScopeAtom { EvAtom = sizeof(AtomNoexBoxRS<int>::g<int>(0)) == 1 };
+enum EReadScopeAtomC { EvAtomC = sizeof(AtomNoexBoxRSC<int>::g<int>(0)) == 1 };
+constexpr bool f_darg_rs(bool b = Cm<D6>) { return b; }
+constexpr bool f_darg_rs_c(bool b = CmC<D6C>) { return b; }
+struct SNsdmiRS { bool b = Cm<D6>; };
+struct SNsdmiRSC { bool b = CmC<D6C>; };
+template <class T> constexpr bool f_body_rs() { return Cm<D6>; }
+template <class T> constexpr bool f_body_rs_c() { return CmC<D6C>; }
+
+template <class T> using APlainSat = IC<int, (plain_sat ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using APlainSatC = IC<int, (plain_sat_c ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using APlainNoex = IC<int, (plain_noex ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using APlainNoexFn = IC<int, (plain_noex_fn ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using APlainNoexC = IC<int, (plain_noex_c ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using APlainNoexFnC = IC<int, (plain_noex_fn_c ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using APlainAtom = IC<int, (plain_atom ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using APlainAtomC = IC<int, (plain_atom_c ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using AVNonDep = IC<bool, v_nondep<T>>;
+template <class T> using AVNonDepC = IC<bool, v_nondep_c<T>>;
+template <class T> using AEnumSat = IC<int, (EvSat ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using AEnumSatC = IC<int, (EvSatC ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using AEnumNoex = IC<int, (EvNoex ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using AEnumNoexC = IC<int, (EvNoexC ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using AEnumAtom = IC<int, (EvAtom ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using AEnumAtomC = IC<int, (EvAtomC ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using ADargRS = IC<int, (f_darg_rs() ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using ADargRSC = IC<int, (f_darg_rs_c() ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using ANsdmiRS = IC<int, (SNsdmiRS{}.b ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using ANsdmiRSC = IC<int, (SNsdmiRSC{}.b ? 1 : 0) + 0 * sizeof(T)>;
+template <class T> using ABodyRS = IC<bool, f_body_rs<T>()>;
+template <class T> using ABodyRSC = IC<bool, f_body_rs_c<T>()>;
+
+using k_psat = APlainSat<int>;
+using k_psatc = APlainSatC<int>;
+using k_pnoex = APlainNoex<int>;
+using k_pnoexfn = APlainNoexFn<int>;
+using k_pnoexc = APlainNoexC<int>;
+using k_pnoexfnc = APlainNoexFnC<int>;
+using k_patom = APlainAtom<int>;
+using k_patomc = APlainAtomC<int>;
+using k_vnd = AVNonDep<int>;
+using k_vndc = AVNonDepC<int>;
+using k_esat = AEnumSat<int>;
+using k_esatc = AEnumSatC<int>;
+using k_enoex = AEnumNoex<int>;
+using k_enoexc = AEnumNoexC<int>;
+using k_eatom = AEnumAtom<int>;
+using k_eatomc = AEnumAtomC<int>;
+using k_darg = ADargRS<int>;
+using k_dargc = ADargRSC<int>;
+using k_nsdmi = ANsdmiRS<int>;
+using k_nsdmic = ANsdmiRSC<int>;
+using k_body = ABodyRS<int>;
+using k_bodyc = ABodyRSC<int>;
+";
+
+#[test]
+fn memo_taint_var_and_part_read_scopes() {
+    let dir = scratch("written-refs-memo-taint-read-scopes");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for sz in ["-DSZ=int", "-DSZ=long"] {
+            for warm in [false, true] {
+                let mut src = format!("{PRELUDE}{READ_SCOPE_COMMON}");
+                if warm {
+                    src.push_str(READ_SCOPE_PRIMERS);
+                }
+                src.push_str(READ_SCOPE_BODY);
+                let file = format!(
+                    "read_scopes_{}_{}_{}.cpp",
+                    if warm { "warm" } else { "cold" },
+                    if sz.ends_with("long") { "long" } else { "int" },
+                    if compat.ends_with("22") { "22" } else { "19" },
+                );
+                std::fs::write(dir.join(&file), &src).unwrap();
+                let out = run_kiln(
+                    &dir,
+                    &[
+                        "-std=c++20",
+                        compat,
+                        sz,
+                        "-fsyntax-only",
+                        "-fkiln-written-ref-keys",
+                        "-fkiln-dump-written-refs",
+                        &file,
+                    ],
+                );
+                assert_eq!(out.code, 0, "{file}: {}", out.stderr);
+                for dirty in [
+                    "AVwNoex",
+                    "APlainSat",
+                    "APlainNoex",
+                    "APlainNoexFn",
+                    "APlainAtom",
+                    "AVNonDep",
+                    "AEnumSat",
+                    "AEnumNoex",
+                    "AEnumAtom",
+                    "ADargRS",
+                    "ANsdmiRS",
+                    "ABodyRS",
+                ] {
+                    assert_eq!(
+                        find_alias_verdict(&out.stdout, dirty),
+                        KeyVerdict { unaccounted: 1, cert: false },
+                        "{file} ({compat} {sz} warm={warm}): {dirty} must read unaccounted=1 cert=0\n{}",
+                        out.stdout
+                    );
+                }
+                for clean in [
+                    "AVwNoexC",
+                    "APlainSatC",
+                    "APlainNoexC",
+                    "APlainNoexFnC",
+                    "APlainAtomC",
+                    "AVNonDepC",
+                    "AEnumSatC",
+                    "AEnumNoexC",
+                    "AEnumAtomC",
+                    "ADargRSC",
+                    "ANsdmiRSC",
+                    "ABodyRSC",
+                ] {
+                    assert_eq!(
+                        find_alias_verdict(&out.stdout, clean),
+                        KeyVerdict { unaccounted: 0, cert: true },
+                        "{file} ({compat} {sz} warm={warm}): clean {clean} must stay certified\n{}",
+                        out.stdout
                     );
                 }
             }
