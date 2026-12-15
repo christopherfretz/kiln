@@ -134,11 +134,17 @@ pub enum DependencyMatches<'a> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct ReverseIndex {
     symbols: FxHashMap<Arc<[u8]>, Vec<Row>>,
-    pub(super) undetermined: Vec<Undetermined>,
+    undetermined: Vec<Undetermined>,
 }
 
 impl ReverseIndex {
-    pub(super) fn new(entities: &[LinkageEntity]) -> Self {
+    pub(super) fn new(
+        entities: &[LinkageEntity],
+        fe: &FrontEnd<'_, '_>,
+        mut evidence: super::bounds::EvidenceMap,
+        project: &impl Fn(DeclId) -> Option<Box<[u8]>>,
+        normalized: bool,
+    ) -> Self {
         let mut index = Self::default();
         for (entity, e) in entities.iter().enumerate() {
             match &e.symbols {
@@ -176,6 +182,11 @@ impl ReverseIndex {
                     }
                 }
             }
+        }
+        for row in &mut index.undetermined {
+            let owner = entities[row.entity].decl;
+            let visits = evidence.remove(&(owner, row.symbol)).unwrap_or_default();
+            row.bound(fe.ast, fe.sm, owner, visits, project, normalized);
         }
         index
     }

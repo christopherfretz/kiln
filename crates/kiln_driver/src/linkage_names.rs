@@ -375,12 +375,7 @@ fn collect(
         decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
     coalesce_failed_attempts(&mut entities);
     record.module_units(&mut entities);
-    let mut reverse = ReverseIndex::new(&entities);
-    for u in &mut reverse.undetermined {
-        let owner = entities[u.entity].decl;
-        let evidence = record.evidence.remove(&(owner, u.symbol)).unwrap_or_default();
-        u.bound(ast, fe.sm, owner, evidence, &key, normalized);
-    }
+    let reverse = ReverseIndex::new(&entities, fe, record.evidence, &key, normalized);
     TuLinkage { main_file, entities, reverse }
 }
 
