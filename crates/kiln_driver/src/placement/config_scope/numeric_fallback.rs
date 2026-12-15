@@ -160,23 +160,31 @@ pub(super) fn range_tokens(
     }
 }
 
-fn is_guarded_fallback_atom(
+enum FallbackAtom {
+    Integer(u128),
+    PlainIdent,
+}
+
+fn classify_guarded_fallback_atom(
     sm: &SourceManager,
     syms: &Interner,
     opts: LexOptions,
     tokens: &[Token],
-) -> bool {
-    let [token] = unparenthesized(tokens) else { return false };
-    if integer(sm, opts, *token, "").is_some() {
-        return true;
+) -> Option<FallbackAtom> {
+    let [token] = unparenthesized(tokens) else { return None };
+    if let Some(value) = integer(sm, opts, *token, "") {
+        return Some(FallbackAtom::Integer(value));
     }
     if let TokKind::Identifier(id) = token.kind {
         let spelling = syms.as_str(id);
-        return !matches!(spelling, "defined" | "_Pragma" | "__VA_ARGS__" | "__VA_OPT__")
+        if !matches!(spelling, "defined" | "_Pragma" | "__VA_ARGS__" | "__VA_OPT__")
             && !is_scope_keyword(spelling)
-            && !is_type_head_keyword(spelling);
+            && !is_type_head_keyword(spelling)
+        {
+            return Some(FallbackAtom::PlainIdent);
+        }
     }
-    false
+    None
 }
 
 fn is_guarded_fallback_replacement(
@@ -184,18 +192,33 @@ fn is_guarded_fallback_replacement(
     syms: &Interner,
     opts: LexOptions,
     replacement: &[Token],
+    expected: LiveConstant,
 ) -> bool {
     let inner = unparenthesized(replacement);
-    if is_guarded_fallback_atom(sm, syms, opts, inner) {
-        return true;
+    if let Some(atom) = classify_guarded_fallback_atom(sm, syms, opts, inner) {
+        return match (expected, atom) {
+            (LiveConstant::Integer(v), FallbackAtom::Integer(n)) => n == v,
+            (LiveConstant::Integer(_) | LiveConstant::SignedMin(_), FallbackAtom::PlainIdent) => {
+                true
+            }
+            (LiveConstant::SignedMin(_), FallbackAtom::Integer(_)) => false,
+        };
     }
     // Signed-minimum idiom such as `((-INT64_MAX)-1)` or `(-9223372036854775807LL - 1)`.
+    let LiveConstant::SignedMin(expected_mag) = expected else { return false };
     let [lhs @ .., minus, one] = inner else { return false };
     if minus.kind != TokKind::Punct(Punct::Minus) || integer(sm, opts, *one, "") != Some(1) {
         return false;
     }
     let [neg, atom @ ..] = unparenthesized(lhs) else { return false };
-    neg.kind == TokKind::Punct(Punct::Minus) && is_guarded_fallback_atom(sm, syms, opts, atom)
+    if neg.kind != TokKind::Punct(Punct::Minus) {
+        return false;
+    }
+    match classify_guarded_fallback_atom(sm, syms, opts, atom) {
+        Some(FallbackAtom::Integer(n)) => n == expected_mag,
+        Some(FallbackAtom::PlainIdent) => true,
+        None => false,
+    }
 }
 
 /// Audits the full physical body `lo..hi` of a non-taken single-arm
@@ -213,6 +236,7 @@ fn audit_guarded_fallback_body(
     lo: Loc,
     hi: Loc,
     name: &str,
+    expected: LiveConstant,
 ) -> bool {
     const MAX_BODY_TOKENS: usize = 512;
     const MAX_NESTING_DEPTH: u32 = 64;
@@ -315,7 +339,7 @@ fn audit_guarded_fallback_body(
                         });
                         complete
                             && !func_like
-                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl)
+                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl, expected)
                     } else {
                         false
                     }
@@ -337,6 +361,7 @@ fn guarded_fallback_arm(
     opts: LexOptions,
     row: &SkippedMacro,
     name: &str,
+    expected: LiveConstant,
     audited_arms: &mut FxHashSet<CondIx>,
 ) -> Option<CondIx> {
     match (row.parent(), pp.inclusion_of(sm, row.hash)) {
@@ -387,7 +412,7 @@ fn guarded_fallback_arm(
         ) if *d == defined && *id == name_kind => {}
         _ => return None,
     }
-    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name) {
+    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name, expected) {
         return None;
     }
     audited_arms.insert(arm);
@@ -517,7 +542,7 @@ fn definition_targets(
             (chain, arm)
         } else if row.is_define() && !row.function_like {
             if let Some(arm) =
-                guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audited_arms)
+                guarded_fallback_arm(sm, pp, index.opts, row, name, value, &mut audited_arms)
             {
                 if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                     != std::cmp::Ordering::Less
