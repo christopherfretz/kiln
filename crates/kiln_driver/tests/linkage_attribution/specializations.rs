@@ -246,3 +246,41 @@ int use(Payload p) { return gated(p); }
         },
     );
 }
+
+#[test]
+fn nested_symbols_of_an_emitted_specialization_follow_its_argument() {
+    parse(
+        r"
+namespace old { struct Item {}; }
+int init();
+template<class T> inline int wrap(T) {
+    return [] { static int n = init(); return n; }();
+}
+int use() { return wrap(old::Item{}); }
+",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let item = key(&tu, "old::Item");
+            let group = row(&tu, "wrap");
+            assert!(group.key.is_some() && group.defined_here, "{group:?}");
+            let symbols = group.symbols.as_ref().unwrap();
+            // Clang 19/22 emit the specialization, its lambda call operator,
+            // the local storage and its initialization guard.
+            for expected in [
+                "_Z4wrapIN3old4ItemEEiT_",
+                "_ZZ4wrapIN3old4ItemEEiT_ENKUlvE_clEv",
+                "_ZZZ4wrapIN3old4ItemEEiT_ENKUlvE_clEvE1n",
+                "_ZGVZZ4wrapIN3old4ItemEEiT_ENKUlvE_clEvE1n",
+            ] {
+                let symbol = symbols
+                    .iter()
+                    .find(|s| s.name.as_ref() == expected)
+                    .unwrap_or_else(|| panic!("missing {expected} in {group:?}"));
+                assert!(matches!(symbol.emission, Emission::OnUse(_)), "{symbol:?}");
+                assert!(meets(symbol, item), "{symbol:?}");
+            }
+            compare(&tu, &[item]);
+        },
+    );
+}
