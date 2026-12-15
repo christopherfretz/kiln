@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use kiln_ast::decl::{DeclKind, PayloadClass};
+use kiln_ast::decl::{DeclKind, FriendKind, PayloadClass};
 use kiln_ast::lookup::{LookupKind, NsLookupResult};
 use kiln_ast::names::DeclName;
 use kiln_ast::{Ast, DeclId};
@@ -136,6 +136,11 @@ impl<'a> DeclIdentityMove<'a> {
         // A specialization's selection parent may be a partial. The
         // primary and the semantic context also control its placement.
         owners.extend(ast.spec_info(d).map(|(_, s)| s.template));
+        // The implicit friend primary has no body of its own. Both its
+        // instantiated class and the written definition control placement.
+        if let Some((_, written)) = instantiated_friend_definition(ast, d) {
+            owners.push(written);
+        }
         owners.extend(identity_parent(ast, d));
         owners.push(canonical_selection(ast, d));
         Some(owners)
@@ -420,4 +425,27 @@ fn defined_friend_owner(ast: &Ast, d: DeclId) -> Option<DeclId> {
         .filter(|f| f.body.is_some())
         .and_then(|_| ast.decls.lexical_ctx(definition))
         .filter(|&owner| ast.decls.get(owner).kind().payload() == PayloadClass::Record)
+        .or_else(|| instantiated_friend_definition(ast, d).map(|(owner, _)| owner))
+}
+
+// [temp.friend] Instantiating a class declares a new namespace template,
+// leaving its body on the source pattern until a specialization needs it.
+// Check the written friend itself: a separate namespace definition does
+// not make a friend *declaration* move with the class.
+fn instantiated_friend_definition(ast: &Ast, d: DeclId) -> Option<(DeclId, DeclId)> {
+    let template = ast.described_template(d).unwrap_or(d);
+    if ast.decls.get(template).kind() != DeclKind::FunctionTemplate {
+        return None;
+    }
+    // A namespace redeclaration can be first in the chain.
+    ast.redecls_of(template).find_map(|member| {
+        let written = ast.instantiated_from(member)?;
+        let pattern = ast.template_info(written)?.pattern?;
+        if ast.decls.get(pattern).misc().friend() == FriendKind::None {
+            return None;
+        }
+        ast.decls.function(pattern)?.body?;
+        let owner = ast.decls.lexical_ctx(member)?;
+        (ast.decls.get(owner).kind().payload() == PayloadClass::Record).then_some((owner, written))
+    })
 }
