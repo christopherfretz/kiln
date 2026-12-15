@@ -99,14 +99,14 @@ impl Record<'_> {
             out.push(symbol(V::Guard, mangle::mangle_guard(ast, &mut self.anon, d, 0), emission));
         }
         if tls {
-            self.tls_names(d, init_def, emission, needs, &mut out);
+            self.tls_names(d, init_def, emission, needs, &mut out)?;
         }
         self.temporary_names(d, None, emission, &mut out);
         Ok(out)
     }
 
-    /// Cg::emit_tls_trailer exports the wrappers of non-discardable
-    /// definitions. Cg::emit_tls_wrapper_body creates an initializer
+    /// `Cg::emit_tls_trailer` exports the wrappers of non-discardable
+    /// definitions. `Cg::emit_tls_wrapper_body` creates an initializer
     /// alias only when emitting the corresponding wrapper.
     fn tls_names(
         &mut self,
@@ -115,17 +115,30 @@ impl Record<'_> {
         storage: Emission,
         needs: bool,
         out: &mut Vec<LinkageSymbol>,
-    ) {
+    ) -> Result<(), LinkageUnknown> {
         let ast = self.ast;
         let supplied = matches!(storage, Emission::Elsewhere(_));
         let exported = !supplied && def.is_some_and(|r| !self.emit.discardable_var(r));
-        let dynamic = needs
-            || def.is_none()
-                && !ast.redecls_of(d).any(|r| {
-                    ast.decls.var(r).is_some_and(|v| v.spec.is_constinit() || v.spec.is_constexpr())
-                });
-        if !dynamic && !exported {
-            return;
+        let constant = ast.redecls_of(d).any(|r| {
+            ast.decls.var(r).is_some_and(|v| v.spec.is_constinit() || v.spec.is_constexpr())
+        });
+        // Cg::uses_thread_wrapper checks destruction before constinit.
+        let external_cleanup = def.is_none()
+            && ast.inherited_attr(d, AttrKind::NO_DESTROY).is_none()
+            && ast.decls.get(d).ty().is_some_and(|ty| ast.needs_destruction(ty));
+        let dynamic = needs || external_cleanup || def.is_none() && !constant;
+        // Constant weak and selectany definitions can acquire an alias
+        // through another ordered TLS initializer. The declaration's own
+        // initialization evidence cannot settle that question. A discardable
+        // weak definition also has no precise conditional weak state here.
+        if def.is_some()
+            && (ast.is_weak_decl(d) || ast.is_selectany(d))
+            && ((!constant && !needs) || (!exported && !supplied))
+        {
+            return Err(LinkageUnknown::Initialization);
+        }
+        if !dynamic && !exported && (constant || supplied || !self.pending_tls_initializer(d)) {
+            return Ok(());
         }
         let wrapper = if exported {
             Emission::Always(Always::WeakOdr)
@@ -156,6 +169,21 @@ impl Record<'_> {
                 init,
             ));
         }
+        Ok(())
+    }
+
+    // A use before a pending instantiation is handed to codegen can
+    // request a wrapper even if the initializer later folds. No alias is
+    // then needed when Cg::emit_tls_wrapper_body examines the final value.
+    fn pending_tls_initializer(&self, d: DeclId) -> bool {
+        let ast = self.ast;
+        self.emit.var_instantiation_linkage(d).is_some()
+            && ast
+                .templates
+                .end_of_tu_defs()
+                .iter()
+                .chain(ast.templates.ref_var_insts().iter().map(|(_, _, v)| v))
+                .any(|&v| ast.first(v) == d)
     }
 
     pub(super) fn local_names(

@@ -1,5 +1,5 @@
 //! Distinguish conditional entry points from retained TLS storage. nm
-//! alone cannot distinguish weak_odr and linkonce_odr wrappers.
+//! alone cannot distinguish `weak_odr` and `linkonce_odr` wrappers.
 use super::{
     Always, Command, Elsewhere, Emission, OnUse, Path, TuLinkage, V, linkage_names, nm, parse, row,
     run, scratch,
@@ -74,6 +74,7 @@ fn check_conditional(tu: &TuLinkage, actual: &BTreeMap<String, char>, ir: &str, 
         assert_eq!(actual.contains_key(&wrap), used, "{wrap}");
         if used {
             wrapper(ir, &wrap, "weak_odr");
+            assert!(ir.contains(&format!("@{init} = linkonce_odr")));
         }
     }
     assert_eq!(state(tu, "_ZTW7foreign", V::TlsWrapper), Emission::OnUse(OnUse::Inline));
@@ -116,6 +117,7 @@ fn retained_tls_storage_does_not_force_wrappers_or_aliases() {
 const INTERFACE: &str = r"export module m;
 int g();
 export inline int miv=g();
+export inline int extra=g();
 export struct C { static inline int sm=g(); static inline const int& sr=g(); };
 export inline const int& mir=g();
 export inline int fixed=42;
@@ -127,6 +129,8 @@ export inline thread_local int itls=g();
 fn imported_storage(tu: &TuLinkage, object: &BTreeMap<String, char>) {
     for (qual, name, temporary) in [
         ("miv", "W1m3miv", false),
+        // Kiln retains this unused dynamic initializer in the importer.
+        ("extra", "W1m5extra", false),
         ("C::sm", "NW1m1C2smE", false),
         ("mir", "W1m3mir", true),
         ("C::sr", "NW1m1C2srE", true),
@@ -177,7 +181,7 @@ fn imported_inline_storage_uses_the_importers_comdat() {
         let tu = parse(&client, compat, None, &[arg], |fe| linkage_names(fe, None));
         let module = parse(&interface, compat, None, &[], |fe| linkage_names(fe, None));
         imported_storage(&tu, &object);
-        for name in ["miv", "C::sm", "mir", "C::sr", "itls", "fixed"] {
+        for name in ["miv", "extra", "C::sm", "mir", "C::sr", "itls", "fixed"] {
             let local = row(&tu, name);
             let original = row(&module, name);
             assert_eq!(local.key, original.key, "{name}");
@@ -255,6 +259,57 @@ int use(){return a<int> + a<short> + b<short> + b<long>;}
                 };
                 assert!(ir.contains(&format!("@{init} = {linkage}")));
             }
+        }
+    }
+}
+
+#[test]
+fn pending_folds_and_extern_constinit_destruction() {
+    let dir = scratch::scratch("tls-edges");
+    let path = dir.join("edge.cpp");
+    std::fs::write(
+        &path,
+        r"
+int g();
+template<class T> thread_local T held = T{3};
+template<class T> inline thread_local T extra = T{4};
+template<class T> inline thread_local constinit T known = T{5};
+struct D { int x; ~D(); };
+extern thread_local constinit D need_dtor;
+thread_local __attribute__((weak)) int w = 3;
+inline thread_local __attribute__((weak)) int w2 = 3;
+thread_local int provide = g();
+int use(){return held<int> + extra<short> + known<int> + need_dtor.x + w + w2 + provide;}
+",
+    )
+    .unwrap();
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        let (obj, ir) = object_and_ir(&path, compat, false);
+        for suffix in ["4heldIiE", "5extraIsE"] {
+            let wrap = format!("_ZTW{suffix}");
+            let init = format!("_ZTH{suffix}");
+            wrapper(&ir, &wrap, "weak_odr");
+            assert_eq!(state(&tu, &wrap, V::TlsWrapper), Emission::OnUse(OnUse::WeakOdr));
+            assert!(!obj.contains_key(&init));
+            assert!(
+                !tu.entities
+                    .iter()
+                    .filter_map(|e| e.symbols.as_ref().ok())
+                    .flatten()
+                    .any(|s| s.name.as_ref() == init)
+            );
+        }
+        assert!(!obj.contains_key("_ZTW5knownIiE"));
+        wrapper(&ir, "_ZTW9need_dtor", "linkonce_odr");
+        assert_eq!(state(&tu, "_ZTW9need_dtor", V::TlsWrapper), Emission::OnUse(OnUse::Inline));
+        assert_eq!(
+            state(&tu, "_ZTH9need_dtor", V::TlsInit),
+            Emission::Elsewhere(Elsewhere::NoDefinition)
+        );
+        for (var, alias) in [("w", "_ZTH1w"), ("w2", "_ZTH2w2")] {
+            assert!(obj.contains_key(alias));
+            assert_eq!(row(&tu, var).symbols, Err(kiln_driver::LinkageUnknown::Initialization));
         }
     }
 }

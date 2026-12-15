@@ -2772,8 +2772,12 @@ nor its initialization alias (`_ZTH`) is mandatory.
 | Supplied elsewhere, including an extern instantiation | On use, `linkonce_odr` | Supplied elsewhere, referenced weakly |
 
 A non-discardable provider exports the wrapper even for a constant
-initializer. A known constant with trivial destruction needs no
-initialization entry or client wrapper. For an implicit instantiation
+initializer. A declaration with `constinit` still needs a wrapper if
+destruction requires registration. A use while a template initializer
+is pending can request a wrapper even if the initializer later folds,
+in which case no initialization alias is needed. When weak or
+`selectany` storage could acquire an alias through a different ordered
+TLS initializer, report unknown for the group. For an implicit instantiation
 the on-use initialization entry carries `OnUse::ImplicitInstantiation`.
 An explicit instantiation definition supplies a `weak_odr` alias.
 These distinctions follow object generation's decision to create each
