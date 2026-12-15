@@ -40,10 +40,7 @@ use super::{
 };
 
 mod identity;
-pub use identity::{
-    DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_is_positional,
-    decl_identity_key,
-};
+pub use identity::{DeclIdentityMove, DeclIdentityMoveError, NamespaceRename, decl_identity_key};
 
 /// The deepest nesting a key may have (entities, argument lists and
 /// types together); deeper keys are not formed.

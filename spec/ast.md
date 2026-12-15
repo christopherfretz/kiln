@@ -14002,18 +14002,15 @@ declaration identities. The first qualifying declarator supplies the
 name. A subsequent typedef of a previously declared type cannot change
 its identity. A C-linkage function retains its C name domain.
 
-Other written, unnamed namespace-scope tags and variables use the
-physical source filename and their ordinal among unnamed declarations
-of the same kind without a linkage name in that file. The ordinary
-scope correspondence still applies. `decl_identity_is_positional(key)`
-identifies keys that depend on such an ordinal, including through a
-signature. Clients can compare these keys across namespace edits that
-preserve the physical file and the relative order of those declarations.
-An inserted named declaration or a change in byte offsets does not change
-the ordinal. A positional identity requires a file location. Unsupported
-identities, including block-scope entities, translation-unit-local entities
-without a cross-parse name, and unsupported dependent expressions, return
-`None`. The client can handle those cases with its own correspondence evidence.
+An unnamed, unscoped namespace-scope enumeration without a typedef
+name for linkage uses its first enumerator as its linkage name
+([dcl.enum]). This name is encoded distinctly from ordinary tag names
+and linkage typedefs. A declaration's position and physical source
+path do not enter its identity. An unnamed record without a linkage
+typedef, or an unnamed enumeration with neither a linkage typedef nor
+an enumerator, has no key. A signature requiring such a type also
+returns `None`. Internal-linkage C++ declarations, block-scope entities
+and unsupported dependent expressions return `None`. The client can handle those cases with its own correspondence evidence.
 
 **Selective namespace correspondence (WP-5220).**
 `DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`

@@ -41,6 +41,7 @@ fn parse<T: Send>(
     ];
     let mut opts = FrontEndOptions::default();
     opts.written_refs = true;
+    opts.decl_extents = true;
     let report = run_front_end("kiln++", &args, opts, check).unwrap();
     assert_eq!(report.errors, 0, "{:?} in {}", report.first_error, path.display());
     report.value.unwrap()

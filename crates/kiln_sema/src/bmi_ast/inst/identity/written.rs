@@ -11,7 +11,7 @@ use super::{KeyCx, put_u32};
 
 // Neither can occur as the leading DeclNameKind of an ordinary name.
 const LINKAGE_TYPEDEF: u8 = 0xfe;
-const POSITIONAL_NAME: u8 = 0xff;
+const FIRST_ENUMERATOR: u8 = 0xff;
 
 impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
     pub(super) fn written_name(&mut self, d: DeclId, depth: u32) -> Option<()> {
@@ -31,45 +31,22 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             self.out.push(LINKAGE_TYPEDEF);
             return self.identity_name(ast.decls.get(alias).name());
         }
-        let kind = node.kind();
-        if !matches!(kind, DeclKind::CXXRecord | DeclKind::Enum | DeclKind::Var)
+        // [dcl.enum] gives an unnamed unscoped enum without a
+        // linkage typedef its first enumerator as a name for linkage.
+        // A physical position cannot distinguish insertions from moves.
+        if node.kind() != DeclKind::Enum
             || node.has(DeclFlags::IMPLICIT)
+            || ast.is_scoped_enum(d)
             || !self.namespace_level(d)
         {
             return None;
         }
-        let (file, _) = self.sm.offset_of(node.loc())?;
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "position: physical file for a post-parse comparison key, never a semantic input"
-        )]
-        let path = self.sm.file_name(file);
-        if path.is_empty() || path.starts_with('<') {
-            return None;
-        }
-        // Only same-kind, unnamed declarations in this physical file
-        // contribute. Unrelated named declarations and location shifts
-        // do not affect the ordinal. Redeclarations have one anchor.
-        let ordinal = ast
-            .decls
-            .ids()
-            .take_while(|&id| id != d)
-            .filter(|&id| {
-                let n = ast.decls.get(id);
-                n.kind() == kind
-                    && n.name().is_empty()
-                    && !n.has(DeclFlags::IMPLICIT)
-                    && self.sm.offset_of(n.loc()).is_some_and(|(f, _)| f == file)
-                    && ast.decls.typedef_for_anon(id).is_none()
-                    && self.namespace_level(id)
-                    && ast.entity_key(id) == id
-            })
-            .count();
-        self.identity.as_mut()?.positional = true;
-        self.out.push(POSITIONAL_NAME);
-        self.identity_symbol_text(path)?;
-        put_u32(&mut self.out, u32::try_from(ordinal).ok()?);
-        Some(())
+        let first =
+            ast.decls.members(d).find(|&m| ast.decls.get(m).kind() == DeclKind::EnumConstant)?;
+        let enumerator = ast.decls.get(first).name();
+        enumerator.as_ident()?;
+        self.out.push(FIRST_ENUMERATOR);
+        self.identity_name(enumerator)
     }
 
     fn namespace_level(&self, d: DeclId) -> bool {

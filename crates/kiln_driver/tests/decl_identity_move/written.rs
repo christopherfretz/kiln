@@ -2,7 +2,6 @@
 use super::{DeclIdentityMove, FrontEnd, RENAME, decl_identity_key, lookup, parse, plain, scratch};
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::names::DeclNameKind;
-use kiln_driver::decl_identity_is_positional;
 use std::collections::BTreeSet;
 
 const TAGS: &str = "
@@ -15,11 +14,9 @@ typedef struct { int read() const; } Reader;
 using Writer = struct { int field; };
 enum { First, Last };
 enum : unsigned { Start = 1 };
-struct { int value; } first;
-struct { int value; } second;
 enum { other } original;
 typedef decltype(original) Later;
-void positional(Later);
+void read_later(Later);
 ";
 
 const MODELS: &str = "
@@ -67,7 +64,6 @@ template<class... T> auto format(const char*, T&&... args)
 #[derive(Debug, PartialEq, Eq)]
 struct Snapshot {
     keys: Vec<Box<[u8]>>,
-    positional: usize,
     guides: usize,
     partials: usize,
 }
@@ -76,7 +72,7 @@ fn snapshot(fe: &FrontEnd<'_, '_>, scope: &str, moving: bool) -> Snapshot {
     let ast = fe.ast;
     let ns = lookup(ast, ast.tu, scope);
     let plan = moving.then(|| DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[]).unwrap());
-    let mut out = Snapshot { keys: Vec::new(), positional: 0, guides: 0, partials: 0 };
+    let mut out = Snapshot { keys: Vec::new(), guides: 0, partials: 0 };
     for d in ast.members(ns) {
         let node = ast.decls.get(d);
         if node.has(DeclFlags::IMPLICIT) || node.kind() == DeclKind::Empty {
@@ -94,7 +90,6 @@ fn snapshot(fe: &FrontEnd<'_, '_>, scope: &str, moving: bool) -> Snapshot {
         if let Some(plan) = &plan {
             assert_eq!(k, plan.declaration_key(d).unwrap());
         }
-        out.positional += usize::from(decl_identity_is_positional(&k));
         out.guides += usize::from(node.name().kind() == DeclNameKind::DeductionGuide);
         out.partials += usize::from(ast.partial_spec_info(d).is_some());
         out.keys.push(k);
@@ -123,12 +118,10 @@ fn stable(body: &str, label: &str) -> Snapshot {
     result.unwrap()
 }
 
+/// [dcl.typedef]/9 and [dcl.enum] supply distinct names for linkage.
 #[test]
-fn linked_tags_and_unlinked_positions_survive_edits() {
-    let summary = stable(TAGS, "wp5341-tags");
-    // Two plain enums, two records, the enum whose typedef came later,
-    // and the signature that names that last positional type.
-    assert_eq!(summary.positional, 6);
+fn linked_tags_and_first_enumerators_survive_edits() {
+    stable(TAGS, "wp5341-tags");
 }
 
 #[test]
@@ -138,6 +131,7 @@ fn written_templates_partials_and_guides_survive_edits() {
     assert_eq!(summary.partials, 5);
 }
 
+/// [dcl.typedef]/9 binds the alias and the unnamed tag for linkage.
 #[test]
 fn linkage_typedef_and_tag_share_placement_but_keep_distinct_keys() {
     let dir = scratch("wp5341-linked-move");
@@ -171,6 +165,100 @@ fn linkage_typedef_and_tag_share_placement_but_keep_distinct_keys() {
                 }
                 assert_eq!(plan.declaration_key(consume).unwrap(), plain(fe, consume));
             }
+        });
+    }
+}
+
+/// The bytes here are the identity protocol as of 78a121d04. In particular,
+/// absence of written template arguments on a `DeclRefExpr` adds no byte.
+#[test]
+fn existing_identity_bytes_are_unchanged() {
+    use std::fmt::Write as _;
+    let dir = scratch("identity-bytes");
+    let path = dir.join("golden.cpp");
+    for compat in [19, 22] {
+        let actual = parse(&path, include_str!("golden.cpp"), compat, |fe| {
+            let ast = fe.ast;
+            let mut seen = std::collections::HashSet::new();
+            let mut out = String::new();
+            for d in ast.decls.ids() {
+                let Some(ext) = ast.decl_extents.get(d) else { continue };
+                let Some((file, _)) = fe.sm.offset_of(ext.name.lo) else { continue };
+                if Some(file) != fe.main_file {
+                    continue;
+                }
+                let key = ast.entity_key(ast.described_template(d).unwrap_or(d));
+                if !seen.insert(key) {
+                    continue;
+                }
+                let Some(bytes) = decl_identity_key(ast, fe.sm, key, None) else { continue };
+                let name = fe.sm.span_text(ext.name).unwrap();
+                write!(out, "{:?}\t{name}\t", ast.decls.get(key).kind()).unwrap();
+                for b in &bytes {
+                    write!(out, "{b:02x}").unwrap();
+                }
+                out.push('\n');
+            }
+            out
+        });
+        assert_eq!(actual, include_str!("golden.tsv"));
+    }
+}
+
+/// [dcl.enum] and [dcl.typedef]/9 identify the type independently of
+/// source order. Inserting a new enum must not join adjacent overloads.
+#[test]
+fn first_enumerator_prevents_wrong_joins() {
+    let dir = scratch("wp5341-enum-insertion");
+    let path = dir.join("unit.cpp");
+    std::fs::write(dir.join("x.h"), "enum { x1 };\n").unwrap();
+    for compat in [19, 22] {
+        let keys = |outside: &str, prefix: &str| {
+            let text = format!(
+                "{outside}\nnamespace legacy {{\n{prefix}\nenum {{ a1 }};\nenum {{ b1 }};\n\
+                 int f(decltype(a1));\nint f(decltype(b1));\n}}\n"
+            );
+            parse(&path, &text, compat, |fe| {
+                let ns = lookup(fe.ast, fe.ast.tu, "legacy");
+                let mut out = fe
+                    .ast
+                    .members(ns)
+                    .filter(|&d| {
+                        matches!(fe.ast.decls.get(d).kind(), DeclKind::Enum | DeclKind::Function)
+                    })
+                    .map(|d| plain(fe, d))
+                    .collect::<Vec<_>>();
+                assert!(out.len() >= 4);
+                assert_eq!(out.iter().collect::<BTreeSet<_>>().len(), out.len());
+                out.split_off(out.len() - 4)
+            })
+        };
+        let baseline = keys("namespace other {}", "");
+        assert_eq!(baseline, keys("namespace other {}", "enum { n1 };"));
+        assert_eq!(baseline, keys("namespace other { enum { z1 }; }", ""));
+        assert_eq!(keys("", "enum { x1 };"), keys("", "#include \"x.h\""));
+    }
+}
+
+/// [dcl.typedef]/9 and [dcl.enum] supply no name for either type.
+/// A signature using such a type must not acquire a positional key.
+#[test]
+fn anonymous_types_without_a_linkage_name_stay_unknown() {
+    let dir = scratch("wp5341-no-linkage-name");
+    for compat in [19, 22] {
+        let text = "namespace legacy { enum {} e; struct {} r; void f(decltype(e)); void g(decltype(r)); }";
+        parse(&dir.join("unit.cpp"), text, compat, |fe| {
+            let ns = lookup(fe.ast, fe.ast.tu, "legacy");
+            let mut count = 0;
+            for d in fe.ast.members(ns) {
+                let node = fe.ast.decls.get(d);
+                if matches!(node.kind(), DeclKind::Enum | DeclKind::CXXRecord | DeclKind::Function)
+                {
+                    assert!(decl_identity_key(fe.ast, fe.sm, d, None).is_none(), "{d:?}");
+                    count += 1;
+                }
+            }
+            assert_eq!(count, 4);
         });
     }
 }
