@@ -93,7 +93,9 @@ fn replay(u: &Unit<'_>, cut: usize, external: &[&str], products: &[&str]) {
         }
     };
     let discover = policy().with_a7_discover_all();
-    let evidence = u.at_opts(cut, &discover).unwrap();
+    let evidence = u.at_opts(cut, &discover).unwrap_or_else(|err| {
+        panic!("{err:?} with {discover:?} on {:?} at {cut} in {}", u.pp.scope(), u.sm.text(u.main));
+    });
     assert!(evidence.assumptions.contains(PlacementAssumptions::A7_PASTE_PRODUCTS));
     let expected = if products.is_empty() {
         AssumedPasteProducts::None
@@ -185,7 +187,7 @@ fn wp5315_paste_classes_and_inactive_sites() {
         ),
         (
             CONDITIONAL,
-            "#if 1\nint MK(One);\n#else\nint MK(Two);\n#endif",
+            "#if 1\nint MK(One);\n#else\nint MK(Two);\n#endif\nint between();",
             &["item_One", "item_Two"][..],
         ),
         ("#if 1\n#define MK(x) item_%:%:x\n#endif", "int MK(/*gap*/ One);", &["item_One"][..]),
@@ -196,6 +198,17 @@ fn wp5315_paste_classes_and_inactive_sites() {
         for compat in COMPATS {
             for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
                 with_front_end(&dir, compat, &[], &source, scope, |u| {
+                    if body.contains("int between") {
+                        // The skipped mention is still in the head gap before
+                        // this sibling. A7 does not waive H3 instability.
+                        assert!(
+                            u.at_opts(
+                                before(&source, "int between"),
+                                &PlacementOptions::off().with_a7_discover_all()
+                            )
+                            .is_err()
+                        );
+                    }
                     replay(&u, before(&source, "int end"), &[], products);
                     if scope == PpRecordScope::Full {
                         check_expansions(&u, "MK");
@@ -218,7 +231,7 @@ int log_to(Level, const char*, int);
 #define BLOCK switch (0) case 0: default:
 #endif
 #ifndef LOG
-#define LOG(level) log_to(GTEST_##level, __FILE__, __LINE__)
+#define LOG(level) ::log_to(GTEST_##level, __FILE__, __LINE__)
 #endif
 #ifndef CHECK
 #define CHECK(x) BLOCK if (x) ; else (void)(#x, LOG(FATAL))
@@ -530,7 +543,7 @@ fn wp5315_derived_attack_across_direct_and_forwarded_conditions() {
 fn wp5315_definition_and_site_boundaries() {
     let dir = scratch::scratch("wp5315-boundaries");
     std::fs::write(dir.join("prefix.h"), CONDITIONAL).unwrap();
-    std::fs::write(dir.join("left.h"), "int MK\n").unwrap();
+    std::fs::write(dir.join("left.h"), "using Info = int; int MK\n").unwrap();
     std::fs::write(dir.join("empty.h"), "").unwrap();
     held(
         &dir,
