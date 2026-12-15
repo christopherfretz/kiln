@@ -13440,6 +13440,47 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
     }
 }
 
+/// WP-5295, spec/ast.md §4.3.1. A definedness-tested macro in live text
+/// still needs an A5 proof when its defining chain supplies no A6 waiver.
+#[test]
+fn wp5295_definedness_tested_macro_has_no_arm_receipt() {
+    let dir = scratch::scratch("wp5295-definedness-tested");
+    let source = r#"#if defined(HIDDEN_VISIBILITY)
+#endif
+#if !defined(ALT)
+#define HIDDEN_VISIBILITY __attribute__((visibility("hidden")))
+#else
+#define HIDDEN_VISIBILITY
+#endif
+
+HIDDEN_VISIBILITY int verify;
+#undef HIDDEN_VISIBILITY
+
+namespace legacy {
+int stay();
+}
+"#;
+    let at = before(source, "int stay();");
+    assert_eq!(at, 235);
+    assert_eq!(source.find("#else"), Some(120));
+    let discover = PlacementOptions::with_a5_discover_all();
+    let combined = discover.clone().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], source, PpRecordScope::Full, |u| {
+            for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+                assert!(matches!(
+                    u.at_opts(at, &options),
+                    Err(R::ConditionalArmChangesScope { .. })
+                ));
+            }
+            let evidence = u.at_opts(at, &combined).unwrap();
+            assert_eq!(evidence, u.at_opts(at, &discover).unwrap());
+            assert_eq!(evidence.assumed_external_macros, AssumedExternalMacros::Unknown);
+            assert_eq!(evidence.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
+
 /// WP-5282: A6 (`A6-observed-configurations`) two-configuration fixture
 /// (`-DALT` / `-UALT`), nested conditional chains, `#elif` chains, and skipped
 /// headers never entered (listing `WaivedArmTarget::SkippedInclude`).
