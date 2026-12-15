@@ -6,9 +6,13 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod annotation_paste;
 mod compiler_call;
+mod deprecated_annotation;
 mod export_annotation;
 mod numeric_fallback;
+mod pieces;
+mod skipped_headers;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1396,8 +1400,10 @@ impl NameTable {
         let pure_paired_closer = parse_paired_closer_def(interner, &canon);
         let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
-        let is_alias = is_alias_def(interner, name, &canon);
-        let annotation = export_annotation::recognized(interner, &canon);
+        let is_alias = is_alias_def(interner, name, &canon)
+            || deprecated_annotation::candidate(interner, &canon);
+        let annotation = export_annotation::recognized(interner, &canon)
+            || deprecated_annotation::recognized(interner, &canon);
         let a5_call_alias = classify_a5_call_alias(interner, &canon, is_alias);
         let is_live_op = matches!(
             a6_prov,
@@ -5498,7 +5504,15 @@ impl ConfigScopeIndex {
 
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
-        export_annotation::close_aliases(ast, sm, pp, &cond_arm_map, &interner, &mut table);
+        export_annotation::close_aliases(
+            ast,
+            sm,
+            pp,
+            &cond_arm_map,
+            &interner,
+            &mut table,
+            &skipped_cache.scratch_sm,
+        );
         table.finalize(sm, pp, &interner, &cond_arm_map);
 
         let pragma_op_sym = interner.intern("_Pragma");
@@ -13606,6 +13620,9 @@ impl<'a> NeutralityIndex<'a> {
             for &d in defs {
                 if !d.def.is_builtin() {
                     if d.def.is_function_like() {
+                        if deprecated_annotation::live_candidate(self.syms, &d.def) {
+                            first_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
+                        }
                         if any_obj && mixed_prov.is_none() {
                             mixed_prov = Some(def_provenance(
                                 self.sm,
@@ -13875,16 +13892,18 @@ pub(crate) fn external_macro_neutrality_with_options(
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
+                let no_credit = !options.a6_observed_configurations;
                 if !matches!(
                     reason,
                     UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
-                ) || !options.a6_observed_configurations
-                    || !macro_neutrality_record_complete(pp)
+                ) || !macro_neutrality_record_complete(pp)
+                    || no_credit && !deprecated_annotation::direct_candidate(&index, name)
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
                 let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
                 let proof = match reason {
+                    _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
                         if let Some(deps) = numeric_fallback::prove(&index, pp, &arms, name) {
                             return ExternalMacroNeutralityEvidence {
@@ -13901,9 +13920,14 @@ pub(crate) fn external_macro_neutrality_with_options(
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
-                let Some(deps) = proof else {
+                let Some(deps) = proof
+                    .or_else(|| deprecated_annotation::prove(ast, &index, pp, &arms, name, None))
+                else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
+                if no_credit && !deps.is_none() {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
                 fallback = Some((reason, deps));
             }
             ExternalMacroNeutrality::HeadNeutral => {}

@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+#[path = "placement/wp5312.rs"]
+mod wp5312;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

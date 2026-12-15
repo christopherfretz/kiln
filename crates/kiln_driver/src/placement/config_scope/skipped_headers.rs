@@ -1,17 +1,12 @@
 //! One skipped-source view for the annotation query and placement.
-use super::{
-    A6Deps, Ast, CondArmMap, ConfigScopeIndex, NeutralityIndex, PpRecord, SourceManager,
-    export_annotation,
-};
+use super::{Ast, ConfigScopeIndex, NeutralityIndex, PpRecord, SourceManager, export_annotation};
 
 pub(super) fn check(
     ast: &Ast,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    _arms: &CondArmMap,
     name: &str,
     scratch: Option<&SourceManager>,
-    _deps: &mut A6Deps,
 ) -> Option<()> {
     // While constructing the index, close_aliases supplies the scratch
     // manager directly. Looking up the cache there would recurse into its

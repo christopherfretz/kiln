@@ -3229,6 +3229,10 @@ The position must satisfy each step in order.
      does not by itself close the name.
      Ordinary transitive dependencies and the remaining head-neutrality
      checks still apply.
+     The same rule applies to a function-like deprecation annotation
+     (WP-5312). The open macro is still an A5 dependency even when every
+     argument is a literal. Check all uses in the entered files and the
+     skipped headers read by placement before retaining that name.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3351,6 +3355,36 @@ The position must satisfy each step in order.
        a single live definition, no changes to its macro state and a
        declaration boundary before the invocation. Calls, stringification,
        paste, ordinary aliases and expression uses cannot establish this proof.
+       For a function-like deprecation annotation (WP-5312), every
+       definition must have exactly one named nonvariadic parameter
+       `p`. Its replacement must be empty or exactly one of
+       `[[deprecated(p)]]`, `__attribute__((deprecated(p)))` or
+       `__declspec(deprecated(p))`. At least one replacement must be
+       nonempty. These rules preclude stringification, pastes and any
+       parameter outside the attribute argument. Check helper names
+       and record the outer inactive arm of every skipped definition,
+       including any legacy empty GNU attribute shim, as above.
+       With no excluded arms or headers, no A6 credit is necessary.
+       The standard syntax also requires this check even though its
+       replacement does not start with an identifier.
+       Each site must directly invoke the macro with one or more adjacent
+       ordinary string literals. Require a declaration boundary followed
+       by the annotation, optional specifiers and a simple built-in type
+       with a declarator, or a class-head position after `class` or
+       `struct`. Inspect all entered source including inactive branches.
+       The export and deprecation proofs use the same site scanner.
+       A directive is not a declaration boundary. Each sibling starts
+       with its parent's boundary and nesting. For deprecation calls,
+       every path must establish the required context. Each replacement
+       list must balance parentheses and square brackets on its own.
+       Require zero depth at arm ends and end of file. Reject a paste in
+       inactive text when its operands or reachable macro definitions
+       can form the annotation name. Check the same skipped user-header
+       text for placement and for the standalone query, including nested
+       includes. Reject indirect expansions,
+       calls in replacement lists, arguments or conditions, and uses
+       interrupted by a directive. Only the macro's own definition name
+       and direct definedness tests are exempt from the site check.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
