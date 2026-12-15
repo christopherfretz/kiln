@@ -5,10 +5,12 @@ use std::sync::Arc;
 use kiln_abi::emission::{EmissionOpts, Emit};
 use kiln_abi::mangle::{self, AnonIds, Structor};
 use kiln_abi::vtable::VTableSession;
+use kiln_ast::decl::SubstFailedKind;
 use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits};
 use kiln_ast::dump::AstNames;
+use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, SourceManager};
 
 use crate::front_end::FrontEnd;
@@ -33,7 +35,8 @@ mod variables;
 pub struct TuLinkage {
     /// The main file, when the driver entered one.
     pub main_file: Option<Arc<str>>,
-    /// One row group per first declaration, then module unit groups.
+    /// One group per first declaration, coalescing failed attempts at the
+    /// same specialization, followed by module unit groups.
     pub entities: Vec<LinkageEntity>,
     reverse: ReverseIndex,
 }
@@ -327,7 +330,7 @@ fn collect(
                     }
                     continue;
                 }
-                if ast.is_in_class_static(d) {
+                if variables::is_member(ast, d) {
                     LinkageKind::StaticMember
                 } else {
                     LinkageKind::Variable
@@ -366,9 +369,49 @@ fn collect(
     let main_file = fe.main_file.map(|f| record.path(f));
     let mut entities: Vec<_> =
         decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    coalesce_failed_attempts(&mut entities);
     record.module_units(&mut entities);
     let reverse = ReverseIndex::new(&entities);
     TuLinkage { main_file, entities, reverse }
+}
+
+// A trapped substitution can leave a distinct first declaration in the
+// arena. A later deduction, for example after completing a class, can
+// form the very same specialization. Prefer that entire group (including
+// unknown evidence) and retain its position before indexing symbols.
+// Only proven-empty failures may be discarded. Never merge two providers
+// or treat unkeyed attempts as identical.
+fn coalesce_failed_attempts(entities: &mut Vec<LinkageEntity>) {
+    let failed = |e: &LinkageEntity| {
+        e.emission == Emission::NoSymbol(NoSymbol::FailedSubstitution)
+            && e.symbols.as_ref().is_ok_and(|s| s.is_empty())
+    };
+    let mut attempts = FxHashMap::default();
+    let mut discard = FxHashSet::default();
+    // Retain the first attempt if the specialization never formed.
+    for e in entities.iter().rev() {
+        if failed(e)
+            && let Some(key) = e.key.as_deref()
+            && let Some(later) = attempts.insert(key, e.decl)
+        {
+            discard.insert(later);
+        }
+    }
+    if attempts.is_empty() {
+        return;
+    }
+    for e in entities.iter() {
+        if e.kind == LinkageKind::Function
+            && !failed(e)
+            && let Some(key) = e.key.as_deref()
+            && let Some(attempt) = attempts.remove(key)
+        {
+            discard.insert(attempt);
+        }
+    }
+    if !discard.is_empty() {
+        entities.retain(|e| !discard.contains(&e.decl));
+    }
 }
 
 impl Record<'_> {
@@ -382,6 +425,69 @@ impl Record<'_> {
         Some(LinkageLocation { file: self.path(file), offset })
     }
 
+    fn failed_signature(&self, r: DeclId) -> bool {
+        self.ast.decls.get(r).has(DeclFlags::INVALID)
+            && matches!(
+                self.ast.decls.subst_failed(r),
+                Some(SubstFailedKind::FunctionSignature | SubstFailedKind::ExplicitSpecifier)
+            )
+    }
+
+    // The general emission query describes a potential provider even
+    // for a declaration formed during overload resolution. Here the AST
+    // is finished, including end-of-unit instantiations. Refine only
+    // direct implicit specializations that never acquired a definition,
+    // an odr-use, a retention obligation or a vtable slot.
+    fn function_emission(&self, d: DeclId, def: Option<DeclId>) -> Emission {
+        let ast = self.ast;
+        let usual = self.emit.function(d);
+        if def.is_some()
+            || !matches!(
+                usual,
+                Emission::OnUse(OnUse::ImplicitInstantiation)
+                    | Emission::Elsewhere(Elsewhere::NoDefinition)
+                    | Emission::Unknown(Unknown::Invalid)
+            )
+            || !ast.spec_info(d).is_some_and(|(_, s)| s.kind == SpecKind::ImplicitInstantiation)
+            || ast.module_attachment(d).is_some()
+            || ast.redecls_of(d).any(|r| {
+                ast.decls.get(r).has(DeclFlags::USED)
+                    || ast.decls.function(r).is_none_or(|f| f.spec.is_virtual())
+                    || self.emit.owned_by_imported_unit(r)
+            })
+            || self.emit.retained(d)
+        {
+            return usual;
+        }
+        if usual == Emission::Unknown(Unknown::Invalid) {
+            // INVALID on its own can come from a diagnosed error. Demand
+            // affirmative trapped-substitution evidence for every redecl.
+            return if ast.redecls_of(d).all(|r| self.failed_signature(r)) {
+                Emission::NoSymbol(NoSymbol::FailedSubstitution)
+            } else {
+                usual
+            };
+        }
+        Emission::NoSymbol(NoSymbol::DeclarationOnly)
+    }
+
+    fn definition(&self, d: DeclId, kind: LinkageKind) -> Option<DeclId> {
+        let ast = self.ast;
+        match kind {
+            LinkageKind::Function => ast.redecls_of(d).find(|&r| {
+                ast.decls.function(r).is_some_and(|f| {
+                    // A failed candidate can inherit =delete or =default
+                    // from its pattern before signature substitution fails.
+                    f.body.is_some()
+                        || ((f.spec.defaulted() != Defaulted::No || f.spec.is_deleted())
+                            && !self.failed_signature(r))
+                })
+            }),
+            LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
+            _ => variables::definition(ast, d),
+        }
+    }
+
     fn emission(&self, d: DeclId, kind: LinkageKind, def: Option<DeclId>) -> Emission {
         match kind {
             LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
@@ -393,7 +499,7 @@ impl Record<'_> {
                 }
                 other => other,
             },
-            LinkageKind::Function => self.emit.function(d),
+            LinkageKind::Function => self.function_emission(d, def),
             _ => self.variable_emission(d, def),
         }
     }
@@ -406,15 +512,7 @@ impl Record<'_> {
         key: Option<Box<[u8]>>,
     ) -> LinkageEntity {
         let ast = self.ast;
-        let def = match kind {
-            LinkageKind::Function => ast.redecls_of(d).find(|&r| {
-                ast.decls.function(r).is_some_and(|f| {
-                    f.body.is_some() || f.spec.defaulted() != Defaulted::No || f.spec.is_deleted()
-                })
-            }),
-            LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
-            _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
-        };
+        let def = self.definition(d, kind);
         let emission = self.emission(d, kind, def);
         let mut qualified_name = String::new();
         AstNames::new(ast).write_qualified_spec_name(d, &mut qualified_name);
@@ -452,11 +550,18 @@ impl Record<'_> {
             }
         } || matches!(emission, Emission::OnUse(OnUse::ImplicitInstantiation));
         let reflections = self.anon.reflection_literals();
-        let mut symbols = if key.is_none() {
+        // A proven empty set needs no spelling. A separate descriptor
+        // obligation can still invalidate that proof.
+        let mut symbols = if key.is_none() && !matches!(emission, Emission::NoSymbol(_)) {
             Err(LinkageUnknown::Identity)
         } else {
             self.group_names(d, kind, def, emission)
         };
+        // A primary NoSymbol can still own nested names or template
+        // parameter objects. Only a truly empty group needs no key.
+        if key.is_none() && symbols.as_ref().is_ok_and(|rows| !rows.is_empty()) {
+            symbols = Err(LinkageUnknown::Identity);
+        }
         let bad_expr = !self.anon.take_unmangleable().is_empty();
         let order_dependent = self.anon.take_order_dependent_ids();
         if !self.anon.take_unlaid_member_pointers().is_empty()
@@ -473,10 +578,10 @@ impl Record<'_> {
             linkage,
             qualified_name: qualified_name.into(),
             location: self.location(d),
-            definition: def.and_then(|r| self.location(r)),
+            definition: def.and_then(|r| self.definition_location(r)),
             defined_here: def
                 .is_some_and(|r| local_storage || !self.emit.owned_by_imported_unit(r)),
-            provider: provider_decl.and_then(|r| self.location(r)),
+            provider: provider_decl.and_then(|r| self.definition_location(r)),
             provider_unit,
             module: modules::attachment(ast, d),
             language: ast.language_linkage(d),

@@ -2724,12 +2724,14 @@ Compare groups by the opaque key, then compare variant and spelling
 within each group. A `DeclId` is local to one parse. The file offset,
 diagnostic name and position in the vector are not cross-image keys.
 
-The symbol set is either complete or `Err(LinkageUnknown)`. Missing
-identity, unsupported attribute or mangling evidence, unavailable
-layout, and undecided initialization invalidate the entire group. A
-primary `NoSymbol` contributes no primary name. Independently emitted
-nested names still belong to its group. Preserve unknown results when replaying
-a shard. Treating an unknown set as empty can mask a missing provider.
+The symbol set is either complete or `Err(LinkageUnknown)`. Unsupported
+attribute or mangling evidence, unavailable layout and undecided
+initialization invalidate the entire group. A primary `NoSymbol`
+contributes no primary name. Independent descriptor obligations, nested
+names and template parameter objects still belong to its group. An empty
+group needs no comparison key. Every nonempty group requires one.
+Preserve unknown results when replaying a shard.
+Treating an unknown set as empty can mask a missing provider.
 
 Names come from `kiln_abi::mangle` with the command's compatibility
 level, module ownership, language linkage, assembler labels and ABI tags.
@@ -2757,7 +2759,11 @@ discardable inline variable, static data member or implicit instantiation
 can supply storage in the importer. The importer records its own
 emission, guard and shared reference temporary as it would for a local
 definition. Its `provider_unit` then identifies the current TU while
-`module` still identifies the attachment. Unavailable initializer
+`module` still identifies the attachment. For a static member variable
+template instantiated from an out-of-class definition, the record uses
+the concrete specialization for emission and static initialization.
+The definition and provider locations point to the selected written
+pattern ([temp.inst]/7, spec/ast.md §29.1). Unavailable initializer
 evidence invalidates the group.
 
 TLS entry points are distinct from their storage. An initializer with
@@ -2782,6 +2788,32 @@ the on-use initialization entry carries `OnUse::ImplicitInstantiation`.
 An explicit instantiation definition supplies a `weak_odr` alias.
 These distinctions follow object generation's decision to create each
 alias while emitting the wrapper body.
+
+### Template specializations (WP-5342)
+
+The record refines the general emission query after end-of-unit
+instantiations. A direct implicit function specialization with no
+definition, odr-use, virtual obligation, retention or module ownership
+may be a deduction candidate or exist only for an unevaluated operand.
+For `OnUse(ImplicitInstantiation)` and `Elsewhere(NoDefinition)` this
+case yields `NoSymbol(DeclarationOnly)`. An invalid candidate yields
+`NoSymbol(FailedSubstitution)` only when each declaration is invalid
+and records a trapped function-signature or explicit-specifier
+substitution failure. An inherited deleted or defaulted marker does not
+define a specialization that failed to form. An invalid flag alone proves
+neither outcome.
+
+A failed deduction and a subsequent successful deduction can have
+separate first declarations in the arena. For a given specialization
+key, keep the formed group's declaration, emission, provider, symbol
+set and attribution in declaration order. Omit its proven-empty failed
+attempts. If every attempt failed, keep one empty group at the first
+attempt. An absent key cannot establish equality. Never discard an
+unknown symbol set or independent nested names as a failed attempt.
+The reverse index uses the resulting group positions.
+
+Explicit instantiation requests, definitions and variable templates
+keep their usual provider, initialization and retention rules.
 
 ### Symbol dependencies (WP-5336)
 
@@ -2813,6 +2845,18 @@ template arguments. A guard, thunk, TLS auxiliary or class descriptor
 uses the visits of its own encoding. A fixed assembler label has no
 declaration-derived spelling.
 
+In the template head and signature of a bound function specialization,
+a literal member identifier after a type qualifier (for example,
+`Traits<T>::type` or `Traits<T>::value`) is part of the primary pattern.
+The walker attributes the specialization, primary and encoded argument
+and qualifier declarations. A dependent template-id may retain one
+ordinary lookup candidate. The walker visits that template only if
+the name agrees and argument-dependent lookup is disabled. It still
+requires each key. An unresolved overload, an open lookup or an
+unsupported qualifier remains undetermined. A numbered
+closure contributes its own identity and the declarations in its encoded
+signature.
+
 A dependency groups the physical spelling starts of references to that
 key within the contributing declaration, across its redeclarations and
 the originating pattern where available. The walk distinguishes name
@@ -2828,7 +2872,10 @@ deduced template argument. A written parameter or result of an
 explicit specialization can spell a substituted argument. A parameter
 excludes its default argument. An explicit instantiation supplies
 written and deduced template argument sites in its own signature
-even when it inherits an earlier definition. A repeated spelling can
+even when it inherits an earlier definition. When a specialization
+encodes a dependent result such as `T::type`, its concrete return type
+can enter only through the tag trial. Its site is the written return
+type of the directive. A repeated spelling can
 have several sites even when the ABI compresses later mentions into
 substitutions.
 

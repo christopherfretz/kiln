@@ -372,8 +372,11 @@ impl Attributor {
                 for &(written, loc) in occurrences {
                     if written == position
                         || (written == NamePosition::Result && position == NamePosition::ResultTags)
+                        // A directive can spell a concrete result where
+                        // its primary encodes a bound member (T::type).
+                        // Only the tag trial then visits that result.
                         || (written == NamePosition::TemplateArgument
-                            && matches!(position, NamePosition::Result | NamePosition::Parameter))
+                            && matches!(position, NamePosition::Result | NamePosition::Parameter | NamePosition::ResultTags))
                     {
                         add(loc);
                     }
