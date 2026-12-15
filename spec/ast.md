@@ -3235,11 +3235,12 @@ The position must satisfy each step in order.
        macro that evaluates to `NonNeutral` (inheriting that referent's
        provenance; cycle-safe via an active visiting stack);
      - `ExternalMacroNeutrality::Unknown(UnknownNeutralityReason)` when
-       neutrality cannot be proven for this compile command because of token
-       pasting (`##`), an unclosable macro alias (`UnknownNeutralityReason::MacroAlias`:
-       a bare alias to an undefined name, a reference cycle `A -> B -> A` with no
-       non-neutral branch, or a reference to a macro whose own verdict is
-       `Unknown` such as a paste, skipped `#define`, or `push_macro` referent),
+       neutrality cannot be proven for this compile command because of an
+       unproved token paste (`##` or `%:%:`, reported as `TokenPaste` even through
+       macro aliases), an unclosable macro alias
+       (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
+       a reference cycle `A -> B -> A` with no non-neutral branch, or a reference to
+       an unresolved skipped `#define` or `push_macro` referent),
        a skipped `#define` (`skipped_macros`, which carries no replacement
        list), `push_macro`/`pop_macro`, a never-entered `#include`
        (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
@@ -3250,6 +3251,37 @@ The position must satisfy each step in order.
        conditional arms and false `#if __has_include(...)` groups), an opaque
        builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
        record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
+       One replacement-list call can discharge a paste when its sole raw
+       argument is exactly one preprocessing-number token. Every recorded
+       definition of the helper must have one non-variadic parameter and just
+       that parameter pasted with a supported integer suffix (`u`, `l` or
+       `ll`, with standard case and unsigned combinations). The helper must
+       have no macro-stack event. Every skipped definition of the helper must
+       have an exact physical directive span that relexes completely to the same
+       one-parameter suffix form. Pasting uses the raw argument ([cpp.concat]).
+       The result remains a preprocessing number ([lex.ppnumber]) and cannot
+       rescan as a macro name ([cpp.rescan]).
+       The helper itself and calls with other argument forms retain their
+       paste obligation.
+       A skipped definition of the queried macro still causes a refusal
+       unless the following A6 integer fallback proof applies. The full
+       record must show a file definition and no `#undef` or macro-stack
+       change for the name. A main-file `#ifndef NAME` or `#if !defined(NAME)`
+       that was not taken can supply a receipt when its only contents are a
+       definition of that name as an integer literal. The observed definition
+       must precede the guard and have the same integer value, either as a
+       literal or a literal-suffix helper call as above. Optional balanced
+       parentheses are transparent to the proof. The shipped resource
+       `<stdint.h>` has a separate inactive freestanding arm for
+       `UINT64_MAX`. The proof checks the wrapper contents and reports the
+       observed exclusion of that arm as a separate dependency. Every
+       skipped definition must be accounted for and its arm must be
+       identifiable and non-live throughout the command. The receipts
+       describe observed configurations and must be discharged for the fleet.
+       Equal literal values do not establish equal C++ expression types.
+       Placement can use the same A6 receipts for hazards attributed solely to
+       the proved fallback guard or to its macro after the guard. It records
+       those receipts even with A5 discovery enabled.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
