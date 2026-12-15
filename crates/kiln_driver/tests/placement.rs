@@ -13205,6 +13205,22 @@ fn wp5296_check_header_operand(u: &Unit<'_>, source: &str, alternative: bool, fa
     }
 }
 
+fn wp5296_switched_header(dir: &std::path::Path, args: &[&str], selector: &str) {
+    for operand in ["#include HDR", "#define INDIRECT HDR\n#include INDIRECT"] {
+        for fallback in [false, true] {
+            let source = wp5296_computed_include(&format!("{selector}\n{operand}"), fallback);
+            for (clang, compat) in
+                [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+            {
+                wp5296_native_namespaces(clang, dir, &source, args, &["-DX"]);
+                with_front_end(dir, compat, args, &source, PpRecordScope::Full, |u| {
+                    wp5296_check_header_operand(&u, &source, true, fallback);
+                });
+            }
+        }
+    }
+}
+
 /// [cpp.include]: the include is entered in both commands. Its operand
 /// selects another file under -DX while the numeric fallback stays dead.
 #[test]
@@ -13214,18 +13230,23 @@ fn wp5296_computed_include_receipts_cover_alternative_definitions() {
     std::fs::write(system.join("evil.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
     let args = ["-isystem", system.to_str().unwrap()];
     let selector = "#ifdef X\n#define HDR <evil.h>\n#else\n#define HDR <limits-fixture.h>\n#endif";
-    for operand in ["#include HDR", "#define INDIRECT HDR\n#include INDIRECT"] {
-        for fallback in [false, true] {
-            let source = wp5296_computed_include(&format!("{selector}\n{operand}"), fallback);
-            for (clang, compat) in
-                [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
-            {
-                wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &["-DX"]);
-                with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
-                    wp5296_check_header_operand(&u, &source, true, fallback);
-                });
-            }
-        }
+    wp5296_switched_header(dir.as_ref(), &args, selector);
+}
+
+/// [cpp.include]: even a fixed HDR is rescanned. A skipped definition or
+/// undefinition of a token between the angle brackets can change the file.
+#[test]
+fn wp5296_computed_include_receipts_cover_rescanned_tokens() {
+    let dir = scratch::scratch("wp5296-rescanned-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    std::fs::copy(system.join("limits-fixture.h"), system.join("safe.h")).unwrap();
+    std::fs::write(system.join("evil.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    for selector in [
+        "#define HDR <safe.h>\n#ifdef X\n#define safe evil\n#endif",
+        "#define evil safe\n#ifdef X\n#undef evil\n#endif\n#define HDR <evil.h>",
+    ] {
+        wp5296_switched_header(dir.as_ref(), &args, selector);
     }
 }
 
