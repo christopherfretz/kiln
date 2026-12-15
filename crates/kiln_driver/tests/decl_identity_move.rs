@@ -509,9 +509,12 @@ fn dependent_alias_return_keys_distinguish_candidates_and_selected_overloads() {
     }
 }
 
+/// WP-5357, [temp.over.link] and [expr.prim.fold]. A supported fold
+/// participates in a projected return type. An unknown operand still
+/// makes the entire signature unavailable.
 #[test]
-fn dependent_return_pack_and_noexcept_have_keys_but_unsupported_folds_refuse() {
-    let dir = scratch("identity-unsupported-return-expressions");
+fn dependent_return_pack_noexcept_and_fold_have_projected_keys() {
+    let dir = scratch("identity-dependent-return-expressions");
     let path = dir.join("test.cpp");
     let source = "
 namespace legacy {
@@ -519,20 +522,25 @@ namespace legacy {
   template<class... T> typename Result<(sizeof...(T) != 0)>::type count(T...);
   template<class T> typename Result<noexcept(T())>::type safe(T);
   template<bool... B> typename Result<(B && ...)>::type all();
+  template<bool... B> typename Result<(static_cast<bool>(B) && ...)>::type unsupported();
 }
 ";
     for compat in [19, 22] {
-        parse(&path, source, compat, |fe| {
-            let scope = lookup(fe.ast, fe.ast.tu, "legacy");
-            for name in ["count", "safe", "all"] {
-                let d = lookup(fe.ast, scope, name);
-                assert_eq!(
-                    decl_identity_key(fe.ast, fe.sm, d, None).is_some(),
-                    name != "all",
-                    "{name}"
-                );
-            }
-        });
+        let keys = |text: &str, namespace: &str, rename| {
+            parse(&path, text, compat, |fe| {
+                let scope = lookup(fe.ast, fe.ast.tu, namespace);
+                let key = |name| {
+                    let d = lookup(fe.ast, scope, name);
+                    decl_identity_key(fe.ast, fe.sm, d, rename)
+                };
+                assert!(key("unsupported").is_none());
+                ["count", "safe", "all"].map(|name| key(name).unwrap())
+            })
+        };
+        let projected = keys(source, "legacy", Some(RENAME));
+        let post = source.replace("legacy", "acme");
+        assert_eq!(projected, keys(&post, "acme", None));
+        assert_ne!(projected[2], keys(&post.replace("B &&", "B ||"), "acme", None)[2]);
     }
 }
 
