@@ -13443,12 +13443,7 @@ fn wp5301_resource_only_integer_fallback_receipt() {
     }
 }
 
-/// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
-/// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
-/// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
-/// (`Unknown`), skipped `#define` (`Unknown`, or `NonNeutral` when also proven),
-/// `push_macro`/`pop_macro` (`Unknown`), and never-entered header (`Unknown`,
-/// while proven `NonNeutral` still wins) at compat 19 and 22./// A fallback appearing after the cut must still leave the open name under A5.
+/// A fallback appearing after the cut must still leave the open name under A5.
 #[test]
 fn wp5296_fallback_after_cut_keeps_a5() {
     let dir = scratch::scratch("wp5296-fallback-after-cut");
@@ -13467,6 +13462,12 @@ fn wp5296_fallback_after_cut_keeps_a5() {
     }
 }
 
+/// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
+/// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
+/// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
+/// (`Unknown`), skipped `#define` (`Unknown`, or `NonNeutral` when also proven),
+/// `push_macro`/`pop_macro` (`Unknown`), and never-entered header (`Unknown`,
+/// while proven `NonNeutral` still wins) at compat 19 and 22.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5278_per_command_external_macro_neutrality_verdicts() {
@@ -14096,37 +14097,69 @@ fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
             format!("#define CHK defined(__builtin_unreachable)\n#if CHK\n#endif\n{source}"),
         ),
         ("skipped_defined", format!("#if 0\n#define CHK defined(__assume)\n#endif\n{source}")),
+        (
+            "nested_defined_op",
+            format!(
+                "#define D defined\n#define CHK D(__builtin_unreachable)\n#if CHK\n#endif\n{source}"
+            ),
+        ),
+        (
+            "nested_fn",
+            format!("#define P(x) defined(x)\n#define CHK P(__assume)\n#if CHK\n#endif\n{source}"),
+        ),
+        (
+            "paste_cond",
+            format!(
+                "#define P(x) defined(x)\n#define CAT(a,b) a##b\n#if P(CAT(__builtin_,unreachable))\n#endif\n{source}"
+            ),
+        ),
         ("rewritten_feature_test", source.replace("__has_builtin(x) 0", "__has_builtin(x) x")),
         ("changed_arg", format!("#if 0\n#define false 1\n#endif\n{source}")),
         ("modified_head", format!("#if 0\n#undef __assume\n#endif\n{source}")),
     ];
-    let options = PlacementOptions::with_a6();
+    let options = [
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+    ];
+    let unused = format!("#define D defined\n{source}");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
-            assert_eq!(
-                external_macro_neutrality(u.ast, u.sm, u.pp, "TERMINAL"),
-                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
-            );
-            let ev =
-                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "TERMINAL", &options);
-            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
-            let arms = ev.assumed_observed_arms.known().unwrap();
-            assert_eq!(arms.len(), 1);
-            assert!(arms.iter().any(|arm| matches!(arm,
-                WaivedArmTarget::ConditionalArm { condition_text, .. }
-                    if condition_text == "#elif defined(ALT_COMPILER)"
-            )));
-        });
+        for src in [source, unused.as_str()] {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "TERMINAL"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
+                );
+                for policy in &options {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast, u.sm, u.pp, "TERMINAL", policy,
+                    );
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::HeadNeutral,
+                        "{compat} {policy:?} {src}"
+                    );
+                    let arms = ev.assumed_observed_arms.known().unwrap();
+                    assert_eq!(arms.len(), 1);
+                    assert!(arms.iter().any(|arm| matches!(arm,
+                        WaivedArmTarget::ConditionalArm { condition_text, .. }
+                            if condition_text == "#elif defined(ALT_COMPILER)"
+                    )));
+                }
+            });
+        }
         for (label, src) in &variants {
             with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
-                let ev =
-                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "TERMINAL", &options);
-                assert_eq!(
-                    ev.verdict,
-                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
-                    "{label} {compat}"
-                );
-                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                for policy in &options {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast, u.sm, u.pp, "TERMINAL", policy,
+                    );
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                        "{label} {compat} {policy:?}"
+                    );
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                }
             });
         }
     }
