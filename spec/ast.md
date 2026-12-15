@@ -3267,8 +3267,8 @@ The position must satisfy each step in order.
        a reference cycle `A -> B -> A` with no non-neutral branch, or a reference
        to a macro whose own verdict is `Unknown` for any reason other than
        `TokenPaste`),
-       a skipped `#define` (`skipped_macros`, which carries no replacement
-       list), `push_macro`/`pop_macro`, a never-entered `#include`
+       an unproved skipped `#define` (`skipped_macros` records its source
+       span), `push_macro`/`pop_macro`, a never-entered `#include`
        (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
        `pp.incs()` whose body was not entered and recorded in this command—such
        as `NotFound`, `DepthLimit`, `Malformed`, or a guard-/once-skipped
@@ -3289,8 +3289,23 @@ The position must satisfy each step in order.
        rescan as a macro name ([cpp.rescan]).
        The helper itself and calls with other argument forms retain their
        paste obligation.
-       A skipped definition of the queried macro still causes a refusal
-       unless the following A6 integer fallback proof applies. The full
+       For a skipped definition in another arm of the same conditional
+       as a live file definition (WP-5313), relex the complete physical
+       directive with the command's lexical options. Require a clean relex
+       of at most 32 tokens including the directive prefix, the recorded
+       name and span, and the same object-like or non-variadic function-like
+       signature, including parameter spellings, across all definitions.
+       No undefinition or macro-stack change is allowed. Each skipped list
+       must pass the live structural checks as written ([cpp.cond],
+       [cpp.replace]), without stringification, paste or macro dependencies.
+       Its identifiers must be parameters or recognized non-alias language
+       keywords with no recorded definition, including later, command-line
+       and skipped definitions. Thus an empty list and
+       `switch (0) case 0: default:` can both be examined without an arm
+       receipt. This proves only per-command head-neutrality. It grants
+       no annotation or placement waiver and leaves any independent
+       unread-header and transitive paste obligations intact.
+       Separate integer fallback guards retain the following A6 proof. The full
        record must show one file definition and no `#undef` or macro-stack
        change for the name.
        The proof reads the skipped definition from source. Its exact
