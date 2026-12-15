@@ -3229,8 +3229,9 @@ The position must satisfy each step in order.
        unproved token paste (`##` or `%:%:`, reported as `TokenPaste` even through
        macro aliases), an unclosable macro alias
        (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
-       a reference cycle `A -> B -> A` with no non-neutral branch, or a reference to
-       an unresolved skipped `#define` or `push_macro` referent),
+       a reference cycle `A -> B -> A` with no non-neutral branch, or a reference
+       to a macro whose own verdict is `Unknown` for any reason other than
+       `TokenPaste`),
        a skipped `#define` (`skipped_macros`, which carries no replacement
        list), `push_macro`/`pop_macro`, a never-entered `#include`
        (`UnknownNeutralityReason::NeverEnteredHeader`: any live `#include` in
@@ -3241,7 +3242,7 @@ The position must satisfy each step in order.
        conditional arms and false `#if __has_include(...)` groups), an opaque
        builtin, or an incomplete / `Structure`-only / PCH-restored / precompiled
        record (`TRUNCATED`, `LOC_SPACE_EXHAUSTED`, `IMPORTED`, `RESTORED`);
-       One replacement-list call can discharge a paste when its sole raw
+       Each replacement-list call can discharge a paste when its sole raw
        argument is exactly one preprocessing-number token. Every recorded
        definition of the helper must have one non-variadic parameter and just
        that parameter pasted with a supported integer suffix (`u`, `l` or
