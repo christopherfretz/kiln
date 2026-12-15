@@ -172,11 +172,12 @@ fn wp5333_only_the_live_int64_c_contributes_pieces() {
     check("formal", "#define MAKE(VE_Z) HA##VE_Z\n#if MAKE(VE_W)\n#endif", "MK(Z)", true);
 }
 
-const HIDDEN_CALLS: [(&str, &str, &str); 4] = [
+const HIDDEN_CALLS: [(&str, &str, &str); 5] = [
     ("B1", "#define X HAVE_Z\n", "CAT(F,WD)(defined(X))"),
     ("B2", "#define OPEN FWD(\n#define X HAVE_Z\n", "OPEN defined(X))"),
     ("B3", "#define MKZ(x) HA##x\n", "CAT(F,WD)(defined(MKZ(VE_Z)))"),
     ("B4", "#define OPEN FWD(\n#define MKZ(x) HA##x\n", "OPEN defined(MKZ(VE_Z)))"),
+    ("B5", "#define ID(x) x\n#define X HAVE_Z\n", "ID(FWD)(defined(X))"),
 ];
 
 fn check_hidden_calls(cases: &[(&str, &str, &str)]) {
@@ -201,7 +202,13 @@ fn wp5333_hidden_call_prescans_defined_operand() {
 
 #[test]
 fn wp5333_hidden_call_prescans_pasted_operand_without_panicking() {
-    check_hidden_calls(&HIDDEN_CALLS[2..]);
+    check_hidden_calls(&HIDDEN_CALLS[2..4]);
+}
+
+#[test]
+fn wp5333_returned_callee_prescans_defined_operand() {
+    // ID supplies the callee without a paste or an unmatched parenthesis.
+    check_hidden_calls(&HIDDEN_CALLS[4..]);
 }
 
 fn check_open_name(body: &str, name: &str) {
