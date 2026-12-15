@@ -17077,10 +17077,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   specialization its own and its primary template's; an explicit specialization
   of a class, function or variable template its primary template's; an explicitly specialized member
   of an implicit instantiation the template of the enclosing specialization's; a variable
-  declarator's initializer (a partial or explicit specialization of a variable template, an
-  explicitly specialized static data member, or an out-of-line static data member of a class
-  specialization) only that entity's own, not its template's head bit or an enclosing class
-  template's selection bit (WP-5097). A primary template's
+  declarator's initializer on a partial or explicit specialization of a variable template or an
+  explicitly specialized static data member (as well as an in-class static data member initializer)
+  only that entity's own, not its template's head bit or an enclosing class template's selection bit
+  (WP-5097; an out-of-line static data member initializer of an explicit or partial class
+  specialization still charges the primary template's other specializations as a conservative
+  fail-closed over-report). A primary template's
   bit covers its head and its explicit specializations (which specialization is explicit decides what
   a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
   bits, walking `instantiated_from` for instantiated member templates), a deduction key (the function

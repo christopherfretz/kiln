@@ -47610,6 +47610,54 @@ using r_var_init_clean = ReadVarInitOnly<Other>;
 template <const int &R> using ReadVarInitOnlyRef = IC<int, R>;
 using r_var_init_hit_ref = ReadVarInitOnlyRef<var_init_only<Meta>>;
 
+// Precision: an explicitly specialized static data member and an in-class
+// static data member initializer on an explicit class specialization charge
+// only that specialization, not the primary template's other specializations.
+template <class T> struct SM { static const int m; };
+template <class T> const int SM<T>::m = 2;
+template <> const int SM<Meta>::m = noexcept(W<long>()) ? 1 : 2;
+template <class U> using ReadSM = IC<int, SM<U>::m>;
+using r_sm_hit = ReadSM<Meta>;
+using r_sm_clean = ReadSM<Other>;
+
+template <class T> struct IN { static const int m = 2; };
+template <> struct IN<Meta> { static const int m = noexcept(W<long>()) ? 1 : 2; };
+template <class U> using ReadIN = IC<int, IN<U>::m>;
+using r_in_hit = ReadIN<Meta>;
+using r_in_clean = ReadIN<Other>;
+
+// Fail-closed over-charge (spec/ast.md §18.14.11): an out-of-line static data
+// member initializer of an explicit or partial class specialization still
+// charges the primary template's other specializations (`ReadOL<Other>`,
+// `ReadOP<int>`), while clean out-of-line initializers stay certified.
+template <class T> struct OL { static const int m = 2; };
+template <> struct OL<Meta> { static const int m; };
+const int OL<Meta>::m = noexcept(W<long>()) ? 1 : 2;
+template <class U> using ReadOL = IC<int, OL<U>::m>;
+using r_ol_hit = ReadOL<Meta>;
+using r_ol_over = ReadOL<Other>;
+
+template <class T> struct OP { static const int m = 2; };
+template <class T> struct OP<T *> { static const int m; };
+template <class T> const int OP<T *>::m = noexcept(W<long>()) ? 1 : 2;
+template <class U> using ReadOP = IC<int, OP<U>::m>;
+using r_op_hit = ReadOP<int *>;
+using r_op_over = ReadOP<int>;
+
+template <class T> struct OLClean { static const int m = 2; };
+template <> struct OLClean<Meta> { static const int m; };
+const int OLClean<Meta>::m = 1;
+template <class U> using ReadOLClean = IC<int, OLClean<U>::m>;
+using c_ol_spec = ReadOLClean<Meta>;
+using c_ol_prim = ReadOLClean<Other>;
+
+template <class T> struct OPClean { static const int m = 2; };
+template <class T> struct OPClean<T *> { static const int m; };
+template <class T> const int OPClean<T *>::m = 1;
+template <class U> using ReadOPClean = IC<int, OPClean<U>::m>;
+using c_op_part = ReadOPClean<int *>;
+using c_op_prim = ReadOPClean<int>;
+
 // Clean twin: a primary class template with many clean explicit and partial
 // specializations stays certified.
 template <class T> struct CleanTrait { static constexpr bool value = false; };
@@ -47642,37 +47690,58 @@ template <class U> using ReadCleanPartial = typename CleanPartial<U>::type;
 using c_class_partial = ReadCleanPartial<int>;
 ";
 
+const WP5097_SPEC_HEADS_CHARGED: &[&str] = &[
+    "alias:ReadClassSpec<Meta>",
+    "alias:ReadVarSpec<Meta>",
+    "alias:ReadVarSpecRef<(const int &)var_spec<Meta>>",
+    "alias:ReadClassPartial<int>",
+    "alias:ReadVarPartial<int>",
+    "alias:ReadFnSpec<Meta>",
+    "alias:ReadMemVarPartial<char>",
+    "alias:ReadVarInitOnly<Meta>",
+    "alias:ReadVarInitOnlyRef<(const int &)var_init_only<Meta>>",
+    "alias:ReadSM<Meta>",
+    "alias:ReadIN<Meta>",
+    "alias:ReadOL<Meta>",
+    // Pinned conservative fail-closed over-charges (spec/ast.md §18.14.11):
+    // out-of-line static data member initializers of explicit or partial class
+    // specializations still charge the primary template's other specializations.
+    "alias:ReadOL<Other>",
+    "alias:ReadOP<int *>",
+    "alias:ReadOP<int>",
+];
+
+const WP5097_SPEC_HEADS_CERTIFIED: &[&str] = &[
+    "alias:ReadVarInitOnly<Other>",
+    "alias:ReadSM<Other>",
+    "alias:ReadIN<Other>",
+    "alias:ReadOLClean<Meta>",
+    "alias:ReadOLClean<Other>",
+    "alias:ReadOPClean<int *>",
+    "alias:ReadOPClean<int>",
+    "alias:ReadCleanTrait<int>",
+    "alias:ReadCleanTrait<const long>",
+    "alias:ReadCleanTrait<double>",
+    "alias:ReadCleanVar<Meta>",
+    "alias:ReadCleanVar<Other>",
+    "alias:ReadCleanVar<int *>",
+    "alias:ReadCleanVarRef<(const int &)clean_var<Meta>>",
+    "alias:ReadCleanPartial<int>",
+];
+
 /// WP-5097 (spec/ast.md §18.14.11): explicit and partial specialization heads
 /// with a missed non-dependent argument charge every reader (class, variable,
 /// function, and member templates, including variable specializations passed
 /// by reference as non-type template arguments), while primaries with many
-/// clean specializations and variable explicit specializations whose head is
-/// clean and only initializer missed stay certified.
+/// clean specializations, variable explicit specializations, explicitly
+/// specialized static data members, and in-class static data member
+/// initializers whose head is clean and only initializer missed stay
+/// certified on unrelated specializations; out-of-line static data member
+/// initializers of explicit or partial class specializations are pinned as
+/// conservative fail-closed over-charges on the primary's other specializations.
 #[test]
 fn wp5097_specialization_head_reads_and_precision() {
     use std::fmt::Write as _;
-    let charged = [
-        "alias:ReadClassSpec<Meta>",
-        "alias:ReadVarSpec<Meta>",
-        "alias:ReadVarSpecRef<(const int &)var_spec<Meta>>",
-        "alias:ReadClassPartial<int>",
-        "alias:ReadVarPartial<int>",
-        "alias:ReadFnSpec<Meta>",
-        "alias:ReadMemVarPartial<char>",
-        "alias:ReadVarInitOnly<Meta>",
-        "alias:ReadVarInitOnlyRef<(const int &)var_init_only<Meta>>",
-    ];
-    let certified = [
-        "alias:ReadVarInitOnly<Other>",
-        "alias:ReadCleanTrait<int>",
-        "alias:ReadCleanTrait<const long>",
-        "alias:ReadCleanTrait<double>",
-        "alias:ReadCleanVar<Meta>",
-        "alias:ReadCleanVar<Other>",
-        "alias:ReadCleanVar<int *>",
-        "alias:ReadCleanVarRef<(const int &)clean_var<Meta>>",
-        "alias:ReadCleanPartial<int>",
-    ];
     for compat in [19, 22] {
         for (size, yes) in [("int", "false"), ("long", "true")] {
             let mut src = WP5097_SPEC_HEADS_SRC
@@ -47688,6 +47757,12 @@ static_assert((r_fn_spec::value == 1) == {yes});
 static_assert((r_mem_var_partial::value == 1) == {yes});
 static_assert((r_var_init_hit::value == 1) == {yes} && (r_var_init_hit_ref::value == 1) == {yes});
 static_assert(r_var_init_clean::value == 2);
+static_assert((r_sm_hit::value == 1) == {yes} && r_sm_clean::value == 2);
+static_assert((r_in_hit::value == 1) == {yes} && r_in_clean::value == 2);
+static_assert((r_ol_hit::value == 1) == {yes} && r_ol_over::value == 2);
+static_assert((r_op_hit::value == 1) == {yes} && r_op_over::value == 2);
+static_assert(c_ol_spec::value == 1 && c_ol_prim::value == 2);
+static_assert(c_op_part::value == 1 && c_op_prim::value == 2);
 static_assert(c_trait_int::value && c_trait_const::value && !c_trait_double::value);
 static_assert(c_var_expl::value == 1 && c_var_prim::value == 2 && c_var_part::value == 3 && c_var_expl_ref::value == 1);
 static_assert(__is_same(c_class_partial, Meta));
@@ -47695,14 +47770,14 @@ static_assert(__is_same(c_class_partial, Meta));
             );
             let (_, dump) = key_accounts("wp5097_spec_heads.cpp", &src, compat);
             let certs = wp5068_certs(&dump);
-            for label in charged {
+            for &label in WP5097_SPEC_HEADS_CHARGED {
                 assert_eq!(
                     certs.get(label).copied(),
                     Some(false),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in certified {
+            for &label in WP5097_SPEC_HEADS_CERTIFIED {
                 assert_eq!(
                     certs.get(label).copied(),
                     Some(true),
