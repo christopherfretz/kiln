@@ -1,5 +1,7 @@
 //! WP-5359. spec/abi.md “Translation-unit linkage names”. The provider
 //! belongs to the source of the ABI entry, including grouped children.
+use std::collections::BTreeMap;
+
 use super::{
     Command, Elsewhere, Emission, OnUse, Path, TuLinkage, linkage_names, nm, parse, row, run,
     scratch,
@@ -15,7 +17,7 @@ const ANONYMOUS: &str = "namespace legacy { struct W { struct { int as; }; union
 const SPECIALS: &str = "namespace legacy { int use(W p) { W q; W r = p; W s = static_cast<W&&>(q); s = p; r = static_cast<W&&>(s); return r.as; } }";
 const LAMBDA: &str = "namespace legacy { class Buf; struct S { int k = [](Buf *b) { return 1; }(nullptr); }; class Buf { public: int v; }; int unrelated() { return S{}.k; } }";
 
-fn objects(path: &Path, compat: u32, tu: &TuLinkage) {
+fn objects(path: &Path, compat: u32, tu: &TuLinkage) -> BTreeMap<String, char> {
     let obj = path.with_extension("o");
     let compile = |cmd: &mut Command| {
         run(cmd.args(["-std=c++20", "-O0", "-c"]).arg(path).arg("-o").arg(&obj));
@@ -28,6 +30,11 @@ fn objects(path: &Path, compat: u32, tu: &TuLinkage) {
         assert_eq!(actual, compile(&mut Command::new(native)));
     }
     for (name, binding) in &actual {
+        // Undefined references still participate in object parity. Only
+        // definitions need a source in this translation unit.
+        if *binding == 'U' {
+            continue;
+        }
         let symbol = tu
             .entities
             .iter()
@@ -43,13 +50,18 @@ fn objects(path: &Path, compat: u32, tu: &TuLinkage) {
             if matches!(s.emission, Emission::Always(_)) {
                 assert!(actual.contains_key(s.name.as_ref()), "{s:?}");
             } else if !s.defined_here {
-                assert!(!actual.contains_key(s.name.as_ref()), "{s:?}");
+                assert!(actual.get(s.name.as_ref()).is_none_or(|b| *b == 'U'), "{s:?}");
             }
         }
     }
+    actual
 }
 
 fn check(source: &str, test: impl Fn(&TuLinkage)) {
+    with_bindings(source, |tu, _| test(tu));
+}
+
+fn with_bindings(source: &str, test: impl Fn(&TuLinkage, &BTreeMap<String, char>)) {
     let dir = scratch::scratch("abi-entry-provider");
     let path = dir.join("unit.cpp");
     std::fs::write(&path, source).unwrap();
@@ -64,9 +76,9 @@ fn check(source: &str, test: impl Fn(&TuLinkage)) {
             }
             (linkage_names(fe, None), traced)
         });
-        test(&plain);
-        test(&traced);
-        objects(&path, compat, &plain);
+        let actual = objects(&path, compat, &plain);
+        test(&plain, &actual);
+        test(&traced, &actual);
     }
 }
 
@@ -195,3 +207,6 @@ fn header_inline_is_a_pattern() {
         objects(&path, compat, &tu);
     }
 }
+
+#[path = "providers/variants.rs"]
+mod variants;

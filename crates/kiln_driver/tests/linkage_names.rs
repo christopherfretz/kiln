@@ -130,7 +130,12 @@ fn symbol_sets_match_objects() {
         assert_eq!(row(&tu, "Base").holds_key_function, Some(true));
         assert_eq!(row(&tu, "D").holds_key_function, Some(true));
         assert_eq!(row(&tu, "header").emission, Emission::Elsewhere(Elsewhere::GnuInline));
-        assert!(row(&tu, "header").defined_here);
+        assert!(row(&tu, "header").definition.is_some());
+        assert!(!row(&tu, "header").defined_here);
+        assert_eq!(actual["_Z6headeri"], 'U');
+        if let Some(native) = &clang {
+            assert_eq!(native["_Z6headeri"], 'U');
+        }
         assert!(row(&tu, "header").provider.is_none());
         assert_eq!(row(&tu, "client").provider_unit, tu.main_file);
         assert_eq!(row(&tu, "variable").emission, Emission::Always(Always::Retained));
@@ -261,8 +266,20 @@ fn gnu_inline_c_body_is_not_a_definition_provider() {
             ),
             "{f:?}"
         );
-        assert!(f.defined_here);
+        assert!(f.definition.is_some() && !f.defined_here);
         assert_eq!(names(f), BTreeSet::from(["f"]));
+        let [symbol] = f.symbols.as_deref().unwrap() else { panic!("{f:?}") };
+        assert!(!symbol.defined_here && symbol.provider.is_none());
+        let obj = path.with_extension("o");
+        let compile = |cmd: &mut Command| {
+            run(cmd.args(["-std=gnu89", "-O0", "-c"]).arg(&path).arg("-o").arg(&obj));
+            assert_eq!(nm(&obj)["f"], 'U');
+        };
+        compile(Command::new(env!("CARGO_BIN_EXE_kiln")).arg(format!("-fclang-compat={compat}")));
+        let clang = format!("clang-{compat}");
+        if Command::new(&clang).arg("--version").output().is_ok() {
+            compile(&mut Command::new(clang));
+        }
     }
 }
 
