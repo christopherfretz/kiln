@@ -46987,20 +46987,22 @@ template <class T> bool tf() {{ const bool l = *peb; return id(l); }}
 /// WP-5096 (spec/ast.md §18.14.11): deep recursive constant evaluation
 /// reading alternating clean globals (`A[i] + B[i]`) while an unrelated
 /// declaration carries an extent bit (so variable-read tracking is active)
-/// scales linearly across recursion depths (`DEPTH = 200` and `400`) and
-/// leaves the clean reader key complete (`unaccounted=0`) at compat 19 and 22.
+/// queries `SemaBridge::var_extent_tracked` only O(distinct variables) times
+/// (constant across recursion depths `DEPTH = 200` and `400`, rather than
+/// quadratic in depth x reads) and leaves the clean reader key complete
+/// (`unaccounted=0`) at compat 19 and 22.
 #[test]
 fn wp5096_alternating_clean_globals_deep_recursion_scales_linearly() {
     const SRC: &str = r"
 template <class T, T V> struct IC { static constexpr T value = V; };
 template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
 constexpr bool eb = noexcept(W<long>());
-constexpr int A[64] = {1, 2, 3, 4, 5, 6, 7, 8};
-constexpr int B[64] = {8, 7, 6, 5, 4, 3, 2, 1};
+constexpr int A[256] = {1, 2, 3, 4, 5, 6, 7, 8};
+constexpr int B[256] = {8, 7, 6, 5, 4, 3, 2, 1};
 constexpr int walk(int d) {
     if (d == 0) return 0;
     int s = 0;
-    for (int i = 0; i < 64; ++i) s += A[i] + B[i];
+    for (int i = 0; i < 256; ++i) s += A[i] + B[i];
     return s + walk(d - 1);
 }
 template <class T> using Sum = IC<int, walk(__DEPTH__) + 0 * sizeof(T)>;
@@ -47008,15 +47010,70 @@ using k = Sum<int>;
 static_assert(k::value == __DEPTH__ * 72);
 ";
 
+    let run = |compat: u32, depth: u32| -> u64 {
+        let src = SRC.replace("__DEPTH__", &depth.to_string());
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("alt_clean_globals.cpp", src).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat: compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut limits = ConstexprLimits::default();
+        limits.budget.steps = 10_000_000;
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, limits);
+        drop(engine);
+        let diags = sink.take();
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(diags.is_empty(), "compat={compat} depth={depth} diags: {diags:?}\n{dump}");
+        assert!(
+            tu.shadow_failed_repeat_mismatches.is_empty(),
+            "compat={compat} depth={depth} shadow mismatches: {:?}",
+            tu.shadow_failed_repeat_mismatches,
+        );
+        let sum_unaccounted = tu
+            .ast
+            .written_refs
+            .subst_keys()
+            .find(|(_, key)| {
+                tu.ast
+                    .decls
+                    .get(key.template)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|n| tu.ast.symbols().as_str(n) == "Sum")
+            })
+            .map(|(_, key)| key.unaccounted());
+        assert_eq!(
+            sum_unaccounted,
+            Some(Some(0)),
+            "compat={compat} depth={depth} expected Sum<int> unaccounted=0:\n{dump}",
+        );
+        tu.oven.var_extent_tracked_calls()
+    };
+
     for compat in [19u32, 22u32] {
-        for depth in [200u32, 400u32] {
-            let src = SRC.replace("__DEPTH__", &depth.to_string());
-            let (accounts, dump) = key_accounts("alt_clean_globals.cpp", &src, compat);
-            assert_eq!(
-                accounts.get("alias:Sum<int>"),
-                Some(&Some(0)),
-                "compat={compat} depth={depth} expected unaccounted=0:\n{dump}",
-            );
-        }
+        let calls_200 = run(compat, 200);
+        let calls_400 = run(compat, 400);
+        assert!(
+            (2..=16).contains(&calls_200),
+            "compat={compat} depth=200: expected 2..=16 var_extent_tracked calls, got {calls_200}",
+        );
+        assert!(
+            (2..=16).contains(&calls_400),
+            "compat={compat} depth=400: expected 2..=16 var_extent_tracked calls, got {calls_400}",
+        );
+        assert_eq!(
+            calls_400, calls_200,
+            "compat={compat}: var_extent_tracked calls grew with recursion depth \
+             ({calls_200} at depth=200 vs {calls_400} at depth=400)",
+        );
     }
 }
