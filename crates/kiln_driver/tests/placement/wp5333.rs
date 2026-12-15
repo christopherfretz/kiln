@@ -340,3 +340,19 @@ fn wp5333_boost_style_table_reuses_paste_closure() {
         check_source(&dir, &format!("{sites} table sites"), &source, true);
     }
 }
+
+#[test]
+fn wp5333_numeric_memo_rejects_a_new_spelling() {
+    use std::fmt::Write as _;
+
+    let mut table = format!("{CAT}#define INC(x) CAT(INC_, x)\n#define DEC(x) CAT(DEC_, x)\n");
+    for k in 0..32 {
+        writeln!(table, "#define INC_{k} {}\n#define DEC_{} {k}", k + 1, k + 1).unwrap();
+    }
+    table.push_str("#if INC(0) > DEC(1)\n#endif\n#if INC(2) > DEC(3)\n#endif\n");
+    check("decimal only", &table, "INC_0xff", true);
+    // Same identifiers and punctuation, but decimal pieces cannot form
+    // this pp-number. A cache keyed only by the root names loses the test.
+    table.push_str("#if INC(0xff) > DEC(1)\n#endif\n");
+    check_open_name(&table, "INC_0xff");
+}
