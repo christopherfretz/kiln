@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 mod scratch;
+#[path = "placement/wp5311.rs"]
+mod wp5311;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -14073,6 +14075,85 @@ fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
     }
 }
 
+/// A C11 stdbool macro is rescanned in the skipped compiler alternative.
+/// Keep its own skipped definition in the receipt ([cpp.rescan], [cpp.cond]).
+#[test]
+fn wp5306_c_boolean_in_an_assume_argument() {
+    let dir = scratch::scratch("wp5306-c-bool");
+    let chain = "\
+#if __has_builtin(__builtin_unreachable) || defined(__GNUC__)
+#define TERMINAL __builtin_unreachable()
+#elif defined(_MSC_VER)
+#define TERMINAL __assume(false)
+#endif
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let check = |prefix: &str| {
+            let path = dir.join("unit.c");
+            std::fs::write(&path, format!("{prefix}\n{chain}")).unwrap();
+            let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+            opts.decl_extents = true;
+            opts.pp_record_resolve_skipped = true;
+            let args = vec![
+                "-std=c11".into(),
+                compat.into(),
+                "-fsyntax-only".into(),
+                path.to_str().unwrap().to_owned(),
+            ];
+            let result = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+                fe.external_macro_neutrality_with_options("TERMINAL", &PlacementOptions::with_a6())
+            })
+            .unwrap();
+            assert_eq!(result.errors + result.driver_errors, 0, "{prefix} {compat}");
+            result.value.unwrap()
+        };
+        for prefix in [
+            "",
+            "#define false 0",
+            "#define false 1",
+            "#include <stdbool.h>",
+            "#define false 0\n#if 0\n#define false false\n#endif",
+        ] {
+            let ev = check(prefix);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} {prefix}");
+            let arms = ev.assumed_observed_arms.known().unwrap();
+            assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                condition_text, .. } if condition_text == "#elif defined(_MSC_VER)")));
+            if prefix.starts_with("#include") {
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    file, condition_text, .. } if file.ends_with("/stdbool.h")
+                        && condition_text == "#elif defined(__GNUC__) && !defined(__STRICT_ANSI__)")));
+            } else if prefix.contains("#if 0") {
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    condition_text, .. } if condition_text == "#if 0")));
+            } else {
+                assert_eq!(arms.len(), 1);
+            }
+        }
+        for prefix in [
+            "#define false namespace injected {",
+            "#define false 0\n#if 0\n#define false namespace injected {\n#endif",
+            "#define false 0\n#if 0\n#define false ALIAS\n#endif",
+            "#define false TERMINAL",
+            "#define false(x) 0",
+            "#define false 0 + 1",
+            "#define false 2",
+            "#define false 0\n#undef false",
+            "#define false 0\n#pragma push_macro(\"false\")",
+            "#define false 0\n#define CHK defined(false)\n#if CHK\n#endif",
+            "#define false 0\n#define __assume 1",
+        ] {
+            let ev = check(prefix);
+            assert_eq!(
+                ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                "{compat} {prefix}"
+            );
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+        }
+    }
+}
+
 #[test]
 fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
     let dir = scratch::scratch("wp5301-compiler-call");
@@ -14168,6 +14249,12 @@ namespace legacy { int move(); int stay(); }
     let refused = [
         ("unrecognized_call", src.replace("__assume(false)", "unknown_call(false)")),
         ("open_call", format!("#if defined(__builtin_unreachable)\n#endif\n{src}")),
+        // A pasted test opens the same terminal before A5 processes alias
+        // bodies, even though the macro name is absent from the directive.
+        (
+            "derived_open_call",
+            format!("#define TEST(x) __builtin_##x\n#if TEST(unreachable)\n#endif\n{src}"),
+        ),
         ("skipped_rewrite", format!("#if 0\n#define __assume(x) x\n#endif\n{src}")),
         ("open_forwarder", format!("#if defined(RUN)\n#endif\n{src}")),
     ];
