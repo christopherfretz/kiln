@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 337)
+u32 FORMAT_VERSION                      little-endian (now 338)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -549,6 +549,12 @@ restore for liveness, bounds, completeness invariants, and AST handle ranges
 
 Version 337 (WP-5268) adds the transient `Diag::using_decl_id` field
 to the schema descriptor. The snapshot encoder skips the field.
+
+Version 338 (WP-5094) carries `TemplState::atom_memo_miss` and
+`TemplState::atom_memo_late` in the template state alongside
+`ConceptState::atom_cache`, so an atomic-constraint cache hit after the
+prefix replays its taint bit or late wait into the reader just as the
+first evaluation did (spec/ast.md §18.14.11, rule O).
 
 ### SCHEMA_HASH and SHAPE_HASH
 

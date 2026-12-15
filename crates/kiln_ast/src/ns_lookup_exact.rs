@@ -14,13 +14,14 @@ use super::{
 use crate::Ast;
 use crate::decl::{Access, DeclFlags, DeclKind, DefinitionBits, FriendKind};
 use crate::exact_map::is_before_in_tu;
-use crate::ids::DeclId;
+use crate::ids::{DeclId, StmtId};
 use crate::lookup::{
     BasePath, ClassLookupOptions, LookupEdgeProvider, LookupFlags, LookupKind, NsLookupEntry,
     NsLookupResult, is_tag_kind, scope_for_hiding,
 };
 use crate::modules::ModuleVisibility;
 use crate::names::DeclName;
+use crate::stmt::StmtKind;
 use crate::templates::SpecKind;
 use crate::types::Nns;
 use crate::written_refs::{ElaboratedOutcome, ElaboratedUse, NsLayout};
@@ -179,6 +180,8 @@ impl ExactSite {
     }
 }
 
+type BlockDirectiveMap = HashMap<DeclId, (Loc, Loc)>;
+
 pub(super) struct ExactPositions<'a> {
     pub(super) sm: &'a SourceManager,
     added: HashMap<DeclId, usize>,
@@ -187,6 +190,7 @@ pub(super) struct ExactPositions<'a> {
     front: OnceCell<Option<Loc>>,
     module_visibility: ModuleVisibility,
     source_index: OnceCell<SourceIndex>,
+    block_directives: RefCell<HashMap<DeclId, Option<BlockDirectiveMap>>>,
     verified_written: RefCell<HashMap<(DeclId, Option<NsRef>), bool>>,
     verifying_written: RefCell<HashSet<(DeclId, Option<NsRef>)>>,
     synthetic: Option<Box<SyntheticOverlay>>,
@@ -199,6 +203,17 @@ impl ExactPositions<'_> {
 
     fn source_index(&self, ast: &Ast) -> &SourceIndex {
         self.source_index.get_or_init(|| SourceIndex::build(ast))
+    }
+
+    fn block_directive_bounds(
+        &self,
+        ast: &Ast,
+        func: DeclId,
+        directive: DeclId,
+    ) -> Option<(Loc, Loc)> {
+        let mut cache = self.block_directives.borrow_mut();
+        let map = cache.entry(func).or_insert_with(|| collect_block_directives(ast, func));
+        map.as_ref()?.get(&directive).copied()
     }
 }
 
@@ -213,6 +228,7 @@ impl<'a> ExactPositions<'a> {
             front: OnceCell::new(),
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
+            block_directives: RefCell::new(HashMap::new()),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
             synthetic: None,
@@ -479,6 +495,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             front: OnceCell::new(),
             module_visibility: ast.module_visibility(),
             source_index: OnceCell::new(),
+            block_directives: RefCell::new(HashMap::new()),
             verified_written: RefCell::new(HashMap::new()),
             verifying_written: RefCell::new(HashSet::new()),
             synthetic: None,
@@ -1443,7 +1460,29 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
         kind: LookupKind,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
-        self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None)
+        self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None, false)
+    }
+
+    /// Like [`Self::lookup`], projecting enclosing block-scope
+    /// `using`-directives declared before `at` into the nearest common
+    /// enclosing namespace of the function's projected namespace and each
+    /// projected nominee (`[namespace.udir]/2`). A directive whose enclosing
+    /// block cannot be shown to enclose `at`, or any block-scope declaration
+    /// of `name`, remains unanswerable.
+    ///
+    /// # Errors
+    /// The source position, lookup context, block scope, or visibility of an
+    /// edit is unknown in this view.
+    pub fn lookup_with_block_directives(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        qualifier: &[Symbol],
+        rooted: bool,
+        name: DeclName,
+        kind: LookupKind,
+    ) -> Result<Option<PositionedLookup>, NsViewError> {
+        self.lookup_with_owner(at, enclosing, qualifier, rooted, (name, kind), None, true)
     }
 
     /// Finds the namespace-scope function candidates contributed by the
@@ -1507,23 +1546,56 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         enclosing: DeclId,
         name: DeclName,
     ) -> Result<PositionedLookup, NsViewError> {
+        self.lookup_operator_unqualified_inner(at, enclosing, name, false)
+    }
+
+    /// Like [`Self::lookup_operator_unqualified`], projecting enclosing
+    /// block-scope `using`-directives declared before `at` per
+    /// `[namespace.udir]/2`.
+    ///
+    /// # Errors
+    /// The source position, lookup context, block scope, or visibility of an
+    /// edit is unknown in this view, or a declaration splits across namespaces.
+    pub fn lookup_operator_unqualified_with_block_directives(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        name: DeclName,
+    ) -> Result<PositionedLookup, NsViewError> {
+        self.lookup_operator_unqualified_inner(at, enclosing, name, true)
+    }
+
+    fn lookup_operator_unqualified_inner(
+        &self,
+        at: Loc,
+        enclosing: DeclId,
+        name: DeclName,
+        allow_block_directives: bool,
+    ) -> Result<PositionedLookup, NsViewError> {
         let view = &self.view;
         view.take_fail();
         let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
         let limit = LookupLimit::Site(lookup_at);
-        match self.prove_no_local_shadow_with_opts(
+        let nominees = match self.prove_no_local_shadow_with_opts(
             enclosing,
             at,
             name,
             LookupKind::Ordinary,
             true,
+            allow_block_directives,
         )? {
-            LocalScopeOutcome::Clear => {}
+            LocalScopeOutcome::Clear(nominees) => nominees,
             LocalScopeOutcome::InjectedClass(class_scope, _) => {
                 return Err(NsViewError::Unanswerable(class_scope));
             }
-        }
-        let found = self.unqualified(scope, name, LookupKind::Ordinary, limit);
+        };
+        let found = self.unqualified_with_block_directives(
+            scope,
+            name,
+            LookupKind::Ordinary,
+            limit,
+            &nominees,
+        );
         view.moved_block_externs(name);
         let found = view.finish(found)?;
         if !found.new.is_empty() {
@@ -1550,13 +1622,60 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
     ) -> Result<Vec<NsLookupEntry>, NsViewError> {
         let view = &self.view;
-        let ast = view.ast;
-        if ast.modules.active {
+        if view.ast.modules.active {
             return Err(NsViewError::Unanswerable(enclosing));
         }
         view.take_fail();
         let (_, lookup_at) = self.edit_scope(at, enclosing)?;
-        let limit = LookupLimit::Site(lookup_at);
+        self.adl_lookup_at_limit(
+            LookupLimit::Site(lookup_at),
+            enclosing,
+            namespaces,
+            associated_classes,
+            name,
+        )
+    }
+
+    /// Argument-dependent lookup of `name` in the projected associated
+    /// namespaces `namespaces` (including inline parents and children, ignoring
+    /// `using`-directives, `[basic.lookup.argdep]/3-4`), plus hidden friends of
+    /// `associated_classes` (`[basic.lookup.argdep]/4.2`), with visibility
+    /// limited at the end of the translation unit.
+    ///
+    /// # Errors
+    /// Fails closed when C++20 modules are active, any namespace or friend
+    /// projection is uncertain, or a declaration splits across namespaces.
+    pub fn adl_lookup_at_end(
+        &self,
+        enclosing: DeclId,
+        namespaces: &[NsRef],
+        associated_classes: &[DeclId],
+        name: DeclName,
+    ) -> Result<Vec<NsLookupEntry>, NsViewError> {
+        let view = &self.view;
+        if view.ast.modules.active {
+            return Err(NsViewError::Unanswerable(enclosing));
+        }
+        view.take_fail();
+        self.adl_lookup_at_limit(
+            LookupLimit::EndOfTu,
+            enclosing,
+            namespaces,
+            associated_classes,
+            name,
+        )
+    }
+
+    fn adl_lookup_at_limit(
+        &self,
+        limit: LookupLimit,
+        enclosing: DeclId,
+        namespaces: &[NsRef],
+        associated_classes: &[DeclId],
+        name: DeclName,
+    ) -> Result<Vec<NsLookupEntry>, NsViewError> {
+        let view = &self.view;
+        let ast = view.ast;
 
         let mut expanded = Vec::with_capacity(namespaces.len());
         for &ns in namespaces {
@@ -1625,8 +1744,39 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let view = &self.view;
         view.take_fail();
         let (_, lookup_at) = self.edit_scope(at, enclosing)?;
+        self.direct_namespace_lookup_at_limit(LookupLimit::Site(lookup_at), enclosing, ns, name)
+    }
+
+    /// Direct namespace-member lookup of `name` in `ns` only (without
+    /// `using`-directives or inline children), with visibility limited at the
+    /// end of the translation unit.
+    ///
+    /// # Errors
+    /// The namespace or visibility of an edit is unknown in this view, or a
+    /// declaration splits across namespaces.
+    pub fn direct_namespace_lookup_at_end(
+        &self,
+        enclosing: DeclId,
+        ns: NsRef,
+        name: DeclName,
+    ) -> Result<Vec<NsLookupEntry>, NsViewError> {
+        let view = &self.view;
+        if view.ast.modules.active {
+            return Err(NsViewError::Unanswerable(enclosing));
+        }
+        view.take_fail();
+        self.direct_namespace_lookup_at_limit(LookupLimit::EndOfTu, enclosing, ns, name)
+    }
+
+    fn direct_namespace_lookup_at_limit(
+        &self,
+        limit: LookupLimit,
+        enclosing: DeclId,
+        ns: NsRef,
+        name: DeclName,
+    ) -> Result<Vec<NsLookupEntry>, NsViewError> {
+        let view = &self.view;
         let target = self.namespace(ns)?;
-        let limit = LookupLimit::Site(lookup_at);
         let edges = ExactEdges::for_lookup(self, LookupKind::Ordinary, limit);
         let own = edges.own_direct(target, name);
         let classified = edges.classify(own);
@@ -1853,7 +2003,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 {
                     return Err(NsViewError::NotANamespace(injected));
                 }
-                self.unqualified_split(scope, name, kind, limit, Some(&mut trace))
+                self.unqualified_split(scope, name, kind, limit, &[], Some(&mut trace))
             };
             let matched = view.finish(matched)?;
             let mut ambiguous = matched.found.is_ambiguous();
@@ -1909,7 +2059,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let (scope, lookup_at) = self.edit_scope(at, enclosing)?;
         if !matches!(
             self.prove_no_local_shadow(enclosing, at, name, kind)?,
-            LocalScopeOutcome::Clear
+            LocalScopeOutcome::Clear(_)
         ) {
             return Err(refuse);
         }
@@ -1919,6 +2069,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             name,
             kind,
             LookupLimit::Site(lookup_at),
+            &[],
             Some(&mut trace),
         );
         let matched = view.finish(matched)?;
@@ -2051,9 +2202,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             rooted,
             (name, LookupKind::Nested),
             Some(ast.first(owner.unwrap_or(outer))),
+            false,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "exact-site lookup with owner and block-directive opt-in"
+    )]
     fn lookup_with_owner(
         &self,
         at: Loc,
@@ -2062,14 +2218,27 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         rooted: bool,
         (name, kind): (DeclName, LookupKind),
         member_owner: Option<DeclId>,
+        allow_block_directives: bool,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
         let view = &self.view;
         view.take_fail();
         let (scope, mut lookup_at) = self.edit_scope(at, enclosing)?;
         lookup_at.member_owner = member_owner;
-        self.lookup_from_scope((at, enclosing), scope, lookup_at, qualifier, rooted, (name, kind))
+        self.lookup_from_scope(
+            (at, enclosing),
+            scope,
+            lookup_at,
+            qualifier,
+            rooted,
+            (name, kind),
+            allow_block_directives,
+        )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "exact-site lookup from scope with block-directive opt-in"
+    )]
     fn lookup_from_scope(
         &self,
         (at, enclosing): (Loc, DeclId),
@@ -2078,6 +2247,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         qualifier: &[Symbol],
         rooted: bool,
         (name, kind): (DeclName, LookupKind),
+        allow_block_directives: bool,
     ) -> Result<Option<PositionedLookup>, NsViewError> {
         let view = &self.view;
         let limit = LookupLimit::Site(lookup_at);
@@ -2087,13 +2257,26 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
             let found = if let Some(ns) = current {
                 self.qualified(ns, part, LookupKind::Nested, limit)
             } else {
-                match self.prove_no_local_shadow(enclosing, at, part, LookupKind::Nested)? {
-                    LocalScopeOutcome::Clear => {}
+                let nominees = match self.prove_no_local_shadow_with_opts(
+                    enclosing,
+                    at,
+                    part,
+                    LookupKind::Nested,
+                    false,
+                    allow_block_directives,
+                )? {
+                    LocalScopeOutcome::Clear(nominees) => nominees,
                     LocalScopeOutcome::InjectedClass(class_scope, _) => {
                         return Err(NsViewError::Unanswerable(class_scope));
                     }
-                }
-                self.unqualified(scope, part, LookupKind::Nested, limit)
+                };
+                self.unqualified_with_block_directives(
+                    scope,
+                    part,
+                    LookupKind::Nested,
+                    limit,
+                    &nominees,
+                )
             };
             let found = view.finish(found)?;
             current = self.qualifier_scope(found)?;
@@ -2104,8 +2287,17 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let found = if let Some(ns) = current {
             self.qualified(ns, name, kind, limit)
         } else {
-            match self.prove_no_local_shadow(enclosing, at, name, kind)? {
-                LocalScopeOutcome::Clear => self.unqualified(scope, name, kind, limit),
+            match self.prove_no_local_shadow_with_opts(
+                enclosing,
+                at,
+                name,
+                kind,
+                false,
+                allow_block_directives,
+            )? {
+                LocalScopeOutcome::Clear(nominees) => {
+                    self.unqualified_with_block_directives(scope, name, kind, limit, &nominees)
+                }
                 LocalScopeOutcome::InjectedClass(class_scope, inj) => {
                     if !self.injected_class_available(inj, limit) {
                         return Err(NsViewError::Unanswerable(class_scope));
@@ -2169,7 +2361,15 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         let (_, site) = self.edit_scope(at, lexical)?;
         let scope = self.namespace(owner_namespace)?;
         view.check_decl(declaration)?;
-        self.lookup_from_scope((at, declaration), scope, site, qualifier, rooted, (name, kind))
+        self.lookup_from_scope(
+            (at, declaration),
+            scope,
+            site,
+            qualifier,
+            rooted,
+            (name, kind),
+            false,
+        )
     }
 
     /// Whether moving a class template leaves a declaration tied to its
@@ -2214,7 +2414,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
     ) -> Result<(), NsViewError> {
         self.view.check_decl(declaration)?;
         match self.prove_no_local_shadow(declaration, at, name, kind)? {
-            LocalScopeOutcome::Clear => Ok(()),
+            LocalScopeOutcome::Clear(_) => Ok(()),
             LocalScopeOutcome::InjectedClass(class_scope, _) => {
                 Err(NsViewError::Unanswerable(class_scope))
             }
@@ -2885,10 +3085,21 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         kind: LookupKind,
         limit: LookupLimit,
     ) -> ExactMatch {
+        self.unqualified_with_block_directives(scope, name, kind, limit, &[])
+    }
+
+    fn unqualified_with_block_directives(
+        &self,
+        scope: NsRef,
+        name: DeclName,
+        kind: LookupKind,
+        limit: LookupLimit,
+        block_nominees: &[NsRef],
+    ) -> ExactMatch {
         if self.split.is_none() {
-            return self.view.unqualified_exact(scope, name, kind, limit);
+            return self.view.unqualified_exact(scope, name, kind, limit, block_nominees);
         }
-        self.unqualified_split(scope, name, kind, limit, None)
+        self.unqualified_split(scope, name, kind, limit, block_nominees, None)
     }
 
     fn unqualified_split(
@@ -2897,6 +3108,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
         kind: LookupKind,
         limit: LookupLimit,
+        block_nominees: &[NsRef],
         mut trace: Option<&mut SplitLookupTrace>,
     ) -> ExactMatch {
         let view = &self.view;
@@ -2916,6 +3128,9 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         for (index, &ns) in scopes.iter().enumerate() {
             let mut work = Vec::new();
             self.push_split_edges(ns, limit, &mut work, index, trace.as_deref_mut());
+            if index == 0 {
+                work.extend_from_slice(block_nominees);
+            }
             work.reverse();
             while let Some(target) = work.pop() {
                 if !seen.insert(target) {
@@ -3002,7 +3217,7 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
         kind: LookupKind,
     ) -> Result<LocalScopeOutcome, NsViewError> {
-        self.prove_no_local_shadow_with_opts(enclosing, at, name, kind, false)
+        self.prove_no_local_shadow_with_opts(enclosing, at, name, kind, false, false)
     }
 
     fn prove_no_local_shadow_with_opts(
@@ -3012,12 +3227,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         name: DeclName,
         kind: LookupKind,
         ignore_class_members: bool,
+        allow_block_directives: bool,
     ) -> Result<LocalScopeOutcome, NsViewError> {
         let view = &self.view;
         let ast = view.ast;
         // Walk both contexts: a friend has lexical class scope and namespace
         // membership, while an out-of-line member's class is its semantic scope.
         let mut injected: Option<(DeclId, DeclId)> = None;
+        let mut active_directives: Vec<DeclId> = Vec::new();
         for lexical in [true, false] {
             let mut visited = HashSet::new();
             let mut chain = Vec::new();
@@ -3034,6 +3251,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                     &chain,
                     !lexical,
                     ignore_class_members,
+                    allow_block_directives,
+                    &mut active_directives,
                 ) {
                     ScopeCheck::Clear => {}
                     ScopeCheck::Blocked => return Err(NsViewError::Unanswerable(cur)),
@@ -3061,10 +3280,28 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
                 cur = parent;
             }
         }
-        Ok(match injected {
-            Some((class_scope, inj)) => LocalScopeOutcome::InjectedClass(class_scope, inj),
-            None => LocalScopeOutcome::Clear,
-        })
+        if let Some((class_scope, inj)) = injected {
+            return Ok(LocalScopeOutcome::InjectedClass(class_scope, inj));
+        }
+        let mut nominees = Vec::new();
+        if !active_directives.is_empty() {
+            active_directives.sort_unstable();
+            active_directives.dedup();
+            for d in active_directives {
+                let Some(target) = ast.using_target(d) else {
+                    return Err(NsViewError::Unanswerable(d));
+                };
+                let proj = if target == ast.tu {
+                    NsRef::Real(ast.tu)
+                } else {
+                    self.projected_namespace_target(target)?
+                };
+                if !nominees.contains(&proj) {
+                    nominees.push(proj);
+                }
+            }
+        }
+        Ok(LocalScopeOutcome::Clear(nominees))
     }
 
     #[expect(clippy::too_many_arguments, reason = "local scope shadow check with lookup context")]
@@ -3077,6 +3314,8 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         chain: &[DeclId],
         is_semantic: bool,
         ignore_class_members: bool,
+        allow_block_directives: bool,
+        active_directives: &mut Vec<DeclId>,
     ) -> ScopeCheck {
         let view = &self.view;
         let ast = view.ast;
@@ -3171,15 +3410,14 @@ impl<'a, 'c> NamespaceLookupAt<'a, 'c> {
         }
         let locals = &self.source_index().locals;
         let Some(exact) = view.exact.as_ref() else { return ScopeCheck::Blocked };
-        if locals.get(&scope).into_iter().flatten().any(|&d| {
-            let r = ast.decls.get(d);
-            (r.kind() == DeclKind::UsingDirective || (r.name() == name && accept(d)))
-                && (!r.loc().is_valid() || r.loc() == at || is_before_in_tu(exact.sm, r.loc(), at))
-        }) {
-            ScopeCheck::Blocked
-        } else {
-            ScopeCheck::Clear
-        }
+        let Some(scope_locals) = locals.get(&scope) else { return ScopeCheck::Clear };
+        check_function_locals(
+            ast,
+            exact,
+            (scope, scope_locals, at, name, kind),
+            allow_block_directives,
+            active_directives,
+        )
     }
 
     fn injected_class_available(&self, inj: DeclId, limit: LookupLimit) -> bool {
@@ -3905,6 +4143,7 @@ impl View<'_, '_> {
         name: DeclName,
         kind: LookupKind,
         limit: LookupLimit,
+        block_nominees: &[NsRef],
     ) -> ExactMatch {
         let edges = ExactEdges::for_view(self, kind, limit);
         let mut scopes = Vec::new();
@@ -3922,6 +4161,9 @@ impl View<'_, '_> {
         for (index, &ns) in scopes.iter().enumerate() {
             let mut work = Vec::new();
             self.edges(ns, Some(limit), &mut |target, _| work.push(target));
+            if index == 0 {
+                work.extend_from_slice(block_nominees);
+            }
             work.reverse();
             while let Some(target) = work.pop() {
                 if !seen.insert(target) {
@@ -4099,7 +4341,7 @@ impl View<'_, '_> {
             let kind = if i + 1 == names.len() { terminal_kind } else { LookupKind::Nested };
             let matched = match cur {
                 Some(ns) => self.qualified_exact(ns, name, kind, limit),
-                None => self.unqualified_exact(scope, name, kind, limit),
+                None => self.unqualified_exact(scope, name, kind, limit, &[]),
             };
             if self.fail.borrow().is_some() {
                 return false;
@@ -4310,9 +4552,9 @@ fn is_top_level_ns_member(ast: &Ast, d: DeclId) -> bool {
     matches!(ast.decls.get(home).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum LocalScopeOutcome {
-    Clear,
+    Clear(Vec<NsRef>),
     InjectedClass(DeclId, DeclId),
 }
 
@@ -4321,6 +4563,174 @@ enum ScopeCheck {
     Clear,
     Blocked,
     Injected(DeclId),
+}
+
+fn check_function_locals(
+    ast: &Ast,
+    exact: &ExactPositions<'_>,
+    (scope, scope_locals, at, name, kind): (DeclId, &[DeclId], Loc, DeclName, LookupKind),
+    allow_block_directives: bool,
+    active_directives: &mut Vec<DeclId>,
+) -> ScopeCheck {
+    let accept = |d| ast.accept_lookup(ast.strip_shadow(d), kind, ast.lang_c);
+    for &d in scope_locals {
+        let r = ast.decls.get(d);
+        if r.kind() == DeclKind::UsingDirective {
+            if !check_block_using_directive(
+                ast,
+                exact,
+                scope,
+                d,
+                at,
+                allow_block_directives,
+                active_directives,
+            ) {
+                return ScopeCheck::Blocked;
+            }
+            continue;
+        }
+        if r.name() == name
+            && accept(d)
+            && (!r.loc().is_valid() || r.loc() == at || is_before_in_tu(exact.sm, r.loc(), at))
+        {
+            return ScopeCheck::Blocked;
+        }
+    }
+    ScopeCheck::Clear
+}
+
+fn check_block_using_directive(
+    ast: &Ast,
+    exact: &ExactPositions<'_>,
+    scope: DeclId,
+    d: DeclId,
+    at: Loc,
+    allow_block_directives: bool,
+    active_directives: &mut Vec<DeclId>,
+) -> bool {
+    let d_loc = ast.decls.get(d).loc();
+    if !allow_block_directives {
+        return d_loc.is_valid() && d_loc != at && !is_before_in_tu(exact.sm, d_loc, at);
+    }
+    if !at.is_valid() || !at.is_file() || !d_loc.is_valid() || !d_loc.is_file() {
+        return false;
+    }
+    if is_before_in_tu(exact.sm, at, d_loc) {
+        return true;
+    }
+    let Some((lbrace, rbrace)) = exact.block_directive_bounds(ast, scope, d) else {
+        return false;
+    };
+    if !lbrace.is_valid() || !rbrace.is_valid() || !lbrace.is_file() || !rbrace.is_file() {
+        return false;
+    }
+    if rbrace == at || is_before_in_tu(exact.sm, rbrace, at) {
+        return true;
+    }
+    if is_before_in_tu(exact.sm, lbrace, at)
+        && is_before_in_tu(exact.sm, at, rbrace)
+        && is_before_in_tu(exact.sm, d_loc, at)
+    {
+        active_directives.push(d);
+        return true;
+    }
+    false
+}
+
+/// Maps each block-scope `UsingDirective` declared directly inside a
+/// `CompoundStmt` of `func`'s body to that `CompoundStmt`'s `(lbrace, rbrace)`.
+/// Returns `None` when `func` has no body or exceeds the walk bound so callers
+/// fail closed.
+fn collect_block_directives(ast: &Ast, func: DeclId) -> Option<BlockDirectiveMap> {
+    const BLOCK_STMT_CAP: usize = 1 << 16;
+    let body = ast.decls.function(func)?.body?;
+    let mut out = BlockDirectiveMap::new();
+    let mut stack: Vec<(StmtId, Option<(Loc, Loc)>)> = vec![(body, None)];
+    let mut steps = 0usize;
+    while let Some((s, block)) = stack.pop() {
+        steps += 1;
+        if steps > BLOCK_STMT_CAP {
+            return None;
+        }
+        let node = ast.stmts.get(s);
+        match node.kind() {
+            StmtKind::CompoundStmt => {
+                let bounds = (node.loc(), ast.stmts.rbrace(s));
+                for child in ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)) {
+                    stack.push((child, Some(bounds)));
+                }
+            }
+            StmtKind::DeclStmt => {
+                if let Some(bounds) = block {
+                    for decl in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                        if ast.decls.get(decl).kind() == DeclKind::UsingDirective {
+                            out.insert(decl, bounds);
+                        }
+                    }
+                }
+            }
+            StmtKind::IfStmt => {
+                let d = ast.stmts.if_data(s);
+                stack.extend([d.init, d.then, d.els].into_iter().flatten().map(|c| (c, None)));
+            }
+            StmtKind::SwitchStmt => {
+                let d = ast.stmts.switch_data(s);
+                if let Some(init) = d.init {
+                    stack.push((init, None));
+                }
+                stack.push((d.body, None));
+            }
+            StmtKind::CaseStmt => stack.push((ast.stmts.case_data(s).sub, block)),
+            StmtKind::DefaultStmt => stack.push((ast.stmts.default_sub(s), block)),
+            StmtKind::WhileStmt | StmtKind::DoStmt | StmtKind::ForStmt => {
+                let d = ast.stmts.loop_data(s);
+                stack.extend([d.init, d.body].into_iter().flatten().map(|c| (c, None)));
+            }
+            StmtKind::LabelStmt | StmtKind::AttributedStmt => {
+                stack.push((ast.stmts.sub_stmt(s), block));
+            }
+            StmtKind::CXXForRangeStmt => {
+                let d = ast.stmts.range_for_data(s);
+                if let Some(init) = d.init {
+                    stack.push((init, None));
+                }
+                stack.push((d.body, None));
+            }
+            StmtKind::CXXExpansionStmt => {
+                let d = ast.stmts.expansion_data(s);
+                if let Some(init) = d.init {
+                    stack.push((init, None));
+                }
+                stack.push((d.body, None));
+                for st in ast
+                    .lists
+                    .iter::<StmtId>(d.prelude)
+                    .chain(ast.lists.iter::<StmtId>(d.expansions))
+                {
+                    stack.push((st, None));
+                }
+            }
+            StmtKind::CXXTryStmt => {
+                stack.push((ast.stmts.try_block(s), None));
+                for handler in ast.lists.iter::<StmtId>(ast.stmts.try_handlers(s)) {
+                    stack.push((handler, None));
+                }
+            }
+            StmtKind::CXXCatchStmt => stack.push((ast.stmts.catch_block(s), None)),
+            StmtKind::CoroutineBodyStmt => stack.push((ast.stmts.coroutine_body(s).body, None)),
+            StmtKind::ExprStmt
+            | StmtKind::NullStmt
+            | StmtKind::BreakStmt
+            | StmtKind::ContinueStmt
+            | StmtKind::ReturnStmt
+            | StmtKind::GotoStmt
+            | StmtKind::IndirectGotoStmt
+            | StmtKind::CoreturnStmt
+            | StmtKind::GCCAsmStmt
+            | StmtKind::ContractAssertStmt => {}
+        }
+    }
+    Some(out)
 }
 
 /// True when `at` lies strictly before `class`'s opening `{` (for example, in
