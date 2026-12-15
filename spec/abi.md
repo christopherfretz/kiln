@@ -2821,17 +2821,29 @@ Only spellings in a matching position contribute. For example, the
 return type of a static member does not supply a class prefix site.
 The parser's argument-list spans attach references in a declarator-id
 to the specialization's template arguments. An argument of its class
-qualifier belongs to the prefix. A conversion-type-id belongs to the
-operator name. A written parameter of an explicit specialization can
-also spell a substituted argument. A parameter excludes its default
-argument. An explicit instantiation supplies written and deduced
-template argument sites in its own
-signature even when it inherits an earlier definition. A repeated
-spelling can have several sites even when the ABI compresses later
-mentions into substitutions. An implicit prefix or type can have only a
-declaration location, or no source site for a synthesized name. The
-written-reference table supplies locations. The mangler supplies the
-set of keys.
+qualifier belongs to the prefix. An ordinary conversion-type-id contributes to
+the operator name. The operand of an explicit-specifier does not.
+For a conversion template the concrete type can instead supply a
+deduced template argument. A written parameter or result of an
+explicit specialization can spell a substituted argument. A parameter
+excludes its default argument. An explicit instantiation supplies
+written and deduced template argument sites in its own signature
+even when it inherits an earlier definition. A repeated spelling can
+have several sites even when the ABI compresses later mentions into
+substitutions.
+
+`LinkageDependency::occurrences` holds only matching physical spellings.
+The implementation never substitutes a referenced type's declaration
+for a missing use. `sites` is `DependencySites::Exact` when every retained
+visit has matching evidence. Otherwise it is `Incomplete(cause)`, and
+the list can still contain independently proven sites. The cause
+identifies a macro expansion that obscures the signature boundary
+(`MacroExpansion`), an unmatched conversion template
+(`ConversionTemplate`), an unmatched specialized result
+(`SpecializationResult`) or another missing spelling such as an
+implicit prefix (`NotWritten`). These locations are diagnostic.
+The mangler determines dependency keys. Incomplete sites leave the
+key, tag condition and reverse lookup unchanged.
 
 `TuLinkage::symbols_depending_on(keys)` looks up a union of original
 keys in the inverted index built with the record. The result contains
