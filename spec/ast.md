@@ -3354,15 +3354,18 @@ The position must satisfy each step in order.
        whenever `report.verdict` is `Ok(_)`, zero hazards have empty
        `waived_by`.
      - **Single-pass per-hazard payload (`PlacementHazard`):** continues past
-       every step-7 early return (R1/R2/R3 across instances and child headers,
-       R4 H1–H4 on `at` and every enclosing opening, Rule E, includer chain,
-       and prefix/forced-include headers) in a single pass over the cached
-       `ConfigScopeIndex`. Each entry records `reason: PlacementReason`,
+       every step-7 early return (R1/R2/R3 across instances and recursively
+       expanded entered child headers—emitting each distinct child chain once
+       with only its own A5 names and A6 receipts rather than merged header
+       summaries—R4 H1–H4 on `at` and every enclosing opening, Rule E, includer
+       chain, and prefix/forced-include headers) in a single pass over the
+       cached `ConfigScopeIndex`. Each entry records `reason: PlacementReason`,
        `rule: PlacementHazardRule`, optional `chain_opener: PlacementSite`,
        associated chain `arms: Vec<PlacementHazardArm>` (with `ArmLiveness`:
        `Taken | NotTaken | Skipped | Unknown`), `a5_macros: AssumedExternalMacros`
-       with typed `a5_unknown_reason: Option<ExternalMacroUnknown>` when
-       `Unknown`, `a6_receipt: AssumedObservedArms`, and
+       with typed `a5_unknown_reason: Option<ExternalMacroUnknown>`
+       (`MacroAlias | UndefRedefChain | IncompleteOrOpaque`) when `Unknown`,
+       `a6_receipt: AssumedObservedArms`, and
        `waived_by: PlacementAssumptions` (`NONE` iff blocking). All diagnostic
        types implement `Display`. No PCH or BMI format changes.
    - **Fact F (pinned by test).** A function-like macro is invoked only when

@@ -484,14 +484,14 @@ int moved_fn() {
             // Destination paste position inside `namespace dest {` is admissible
             // under both A6 OFF and A6 ON (before `#undef OTHER_OS`).
             let paste_off = u32::try_from(move_src.find("}\n#undef OTHER_OS").unwrap()).unwrap();
-            assert!(
-                placement_admissible_with_options(fe.ast, fe.sm, pp, main_fid, paste_off, &a6_off)
-                    .is_ok()
-            );
-            assert!(
-                placement_admissible_with_options(fe.ast, fe.sm, pp, main_fid, paste_off, &a6_on)
-                    .is_ok()
-            );
+            for opts in [&a6_off, &a6_on] {
+                let norm =
+                    placement_admissible_with_options(fe.ast, fe.sm, pp, main_fid, paste_off, opts);
+                let rep = fe.placement_hazards(main_fid, paste_off, opts);
+                assert_eq!(rep.verdict, norm);
+                assert_eq!(rep.blocking_hazards().count(), 0);
+                assert!(norm.is_ok());
+            }
 
             // Moving `moved_fn` into `namespace dest` crosses `#undef OTHER_OS`,
             // flipping `#ifdef OTHER_OS` from NotTaken to Taken (and entering

@@ -35,11 +35,28 @@ struct Unit<'a> {
 
 impl Unit<'_> {
     fn check(&self, file: FileId, at: usize) -> Result<Placement, R> {
-        placement_admissible(self.ast, self.sm, self.pp, file, u32::try_from(at).unwrap())
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible(self.ast, self.sm, self.pp, file, off);
+        let report =
+            placement_hazards(self.ast, self.sm, self.pp, file, off, &PlacementOptions::off());
+        assert_hazards_placement_equal("Unit::check", res, &report);
+        res
     }
 
     fn check_in(&self, file: FileId, at: usize, outer: DeclId) -> Result<Placement, R> {
-        placement_admissible_in(self.ast, self.sm, self.pp, file, u32::try_from(at).unwrap(), outer)
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_in(self.ast, self.sm, self.pp, file, off, outer);
+        let report = placement_hazards_in(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            off,
+            outer,
+            &PlacementOptions::off(),
+        );
+        assert_hazards_placement_equal("Unit::check_in", res, &report);
+        res
     }
 
     fn at(&self, at: usize) -> Result<Placement, R> {
@@ -51,24 +68,29 @@ impl Unit<'_> {
     }
 
     fn check_ev(&self, file: FileId, at: usize) -> Result<PlacementEvidence, R> {
-        placement_admissible_with_evidence(
-            self.ast,
-            self.sm,
-            self.pp,
-            file,
-            u32::try_from(at).unwrap(),
-        )
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_with_evidence(self.ast, self.sm, self.pp, file, off);
+        let report =
+            placement_hazards(self.ast, self.sm, self.pp, file, off, &PlacementOptions::off());
+        assert_hazards_verdict_equal("Unit::check_ev", res.clone(), &report);
+        res
     }
 
     fn check_in_ev(&self, file: FileId, at: usize, outer: DeclId) -> Result<PlacementEvidence, R> {
-        placement_admissible_in_with_evidence(
+        let off = u32::try_from(at).unwrap();
+        let res =
+            placement_admissible_in_with_evidence(self.ast, self.sm, self.pp, file, off, outer);
+        let report = placement_hazards_in(
             self.ast,
             self.sm,
             self.pp,
             file,
-            u32::try_from(at).unwrap(),
+            off,
             outer,
-        )
+            &PlacementOptions::off(),
+        );
+        assert_hazards_verdict_equal("Unit::check_in_ev", res.clone(), &report);
+        res
     }
 
     fn at_ev(&self, at: usize) -> Result<PlacementEvidence, R> {
@@ -113,14 +135,11 @@ impl Unit<'_> {
         at: usize,
         options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
-        placement_admissible_with_options(
-            self.ast,
-            self.sm,
-            self.pp,
-            file,
-            u32::try_from(at).unwrap(),
-            options,
-        )
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_with_options(self.ast, self.sm, self.pp, file, off, options);
+        let report = placement_hazards(self.ast, self.sm, self.pp, file, off, options);
+        assert_hazards_verdict_equal("Unit::check_opts", res.clone(), &report);
+        res
     }
 
     fn check_in_opts(
@@ -130,15 +149,13 @@ impl Unit<'_> {
         outer: DeclId,
         options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
-        placement_admissible_in_with_options(
-            self.ast,
-            self.sm,
-            self.pp,
-            file,
-            u32::try_from(at).unwrap(),
-            outer,
-            options,
-        )
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_in_with_options(
+            self.ast, self.sm, self.pp, file, off, outer, options,
+        );
+        let report = placement_hazards_in(self.ast, self.sm, self.pp, file, off, outer, options);
+        assert_hazards_verdict_equal("Unit::check_in_opts", res.clone(), &report);
+        res
     }
 
     fn at_opts(&self, at: usize, options: &PlacementOptions) -> Result<PlacementEvidence, R> {
@@ -14315,6 +14332,37 @@ int done = LEAF_OK;
     }
 }
 
+/// Helper asserting WP-5294 verdict equality for plain `Result<Placement, R>`.
+fn assert_hazards_placement_equal(
+    label: &str,
+    normal: Result<Placement, R>,
+    report: &PlacementHazardReport,
+) {
+    let diag_plain = report.verdict.as_ref().map(|ev| ev.placement).map_err(|&r| r);
+    assert_eq!(
+        diag_plain, normal,
+        "{label}: diagnostic placement must equal normal placement\nreport:\n{report}"
+    );
+    match normal {
+        Ok(_) => {
+            assert_eq!(
+                report.blocking_hazards().count(),
+                0,
+                "{label}: Ok placement must have zero blocking hazards\nreport:\n{report}"
+            );
+        }
+        Err(expected_reason) => {
+            let first_blocking = report.blocking_hazards().next().unwrap_or_else(|| {
+                panic!("{label}: Err({expected_reason:?}) must have a blocking hazard\n{report}")
+            });
+            assert_eq!(
+                first_blocking.reason, expected_reason,
+                "{label}: first blocking hazard reason must match normal Err\nreport:\n{report}"
+            );
+        }
+    }
+}
+
 /// Helper asserting all four WP-5294 diagnostic-mode verdict-equality
 /// invariants against the normal early-exit API.
 #[allow(clippy::needless_pass_by_value)]
@@ -14698,6 +14746,10 @@ fn wp5294_verdict_equality_across_corpus_and_options() {
         ("a5_disc", PlacementOptions::with_a5_discover_all()),
         ("a5_partial", PlacementOptions::with_a5_allowlist(["EXT_A"])),
         ("a6", PlacementOptions::with_a6()),
+        (
+            "a5_partial_a6",
+            PlacementOptions::with_a5_allowlist(["EXT_A"]).with_a6_observed_configurations(true),
+        ),
         ("a5_a6", PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)),
     ];
 
@@ -14769,64 +14821,430 @@ fn wp5294_verdict_equality_across_corpus_and_options() {
     ];
 
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for &(name, flags, src, anchors, test_scoped) in fixtures {
-            with_front_end(dir.as_ref(), compat, flags, src, PpRecordScope::Full, |u| {
-                let mut offsets: Vec<usize> = anchors.iter().map(|a| before(src, a)).collect();
-                if offsets.is_empty() {
-                    // Rule E fixture: query inside `eq_leaf.h`!
-                    let leaf_fid =
-                        u.sm.file_ids()
-                            .find(|&fid| u.sm.file_name(fid).ends_with("eq_leaf.h"))
-                            .expect("eq_leaf.h loaded");
-                    let leaf_text = u.sm.text(leaf_fid);
-                    let leaf_off = u32::try_from(before(leaf_text, "int stay();")).unwrap();
-                    for (opt_name, opts) in &options_matrix {
-                        let normal = placement_admissible_with_options(
-                            u.ast, u.sm, u.pp, leaf_fid, leaf_off, opts,
-                        );
-                        let report = placement_hazards(u.ast, u.sm, u.pp, leaf_fid, leaf_off, opts);
-                        assert_hazards_verdict_equal(
-                            &format!("{name} {compat} {opt_name} leaf"),
-                            normal,
-                            &report,
-                        );
-                    }
-                    return;
-                }
-                // Also test EOF offset on each fixture.
-                offsets.push(src.len());
-
-                let ns_decls: Vec<DeclId> = if test_scoped {
-                    u.ast
-                        .decls
-                        .ids()
-                        .filter(|&id| u.ast.decls.get(id).kind() == DeclKind::Namespace)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-
-                for off in offsets {
-                    for (opt_name, opts) in &options_matrix {
-                        let normal = u.at_opts(off, opts);
-                        let report = u.hazards(off, opts);
-                        assert_hazards_verdict_equal(
-                            &format!("{name} {compat} {opt_name} off={off}"),
-                            normal,
-                            &report,
-                        );
-                        for &outer in &ns_decls {
-                            let normal_in = u.at_in_opts(off, outer, opts);
-                            let report_in = u.hazards_in(off, outer, opts);
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            for &(name, flags, src, anchors, test_scoped) in fixtures {
+                with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                    let mut offsets: Vec<usize> = anchors.iter().map(|a| before(src, a)).collect();
+                    if offsets.is_empty() {
+                        // Rule E fixture: query inside `eq_leaf.h`!
+                        let leaf_fid =
+                            u.sm.file_ids()
+                                .find(|&fid| u.sm.file_name(fid).ends_with("eq_leaf.h"))
+                                .expect("eq_leaf.h loaded");
+                        let leaf_text = u.sm.text(leaf_fid);
+                        let leaf_off = u32::try_from(before(leaf_text, "int stay();")).unwrap();
+                        for (opt_name, opts) in &options_matrix {
+                            let normal = placement_admissible_with_options(
+                                u.ast, u.sm, u.pp, leaf_fid, leaf_off, opts,
+                            );
+                            let report =
+                                placement_hazards(u.ast, u.sm, u.pp, leaf_fid, leaf_off, opts);
                             assert_hazards_verdict_equal(
-                                &format!("{name} {compat} {opt_name} off={off} outer={outer:?}"),
-                                normal_in,
-                                &report_in,
+                                &format!("{name} {compat} {scope:?} {opt_name} leaf"),
+                                normal,
+                                &report,
                             );
                         }
+                        return;
                     }
-                }
-            });
+                    // Also test EOF offset on each fixture.
+                    offsets.push(src.len());
+
+                    let ns_decls: Vec<DeclId> = if test_scoped {
+                        u.ast
+                            .decls
+                            .ids()
+                            .filter(|&id| u.ast.decls.get(id).kind() == DeclKind::Namespace)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+
+                    for off in offsets {
+                        for (opt_name, opts) in &options_matrix {
+                            let normal = u.at_opts(off, opts);
+                            let report = u.hazards(off, opts);
+                            assert_hazards_verdict_equal(
+                                &format!("{name} {compat} {scope:?} {opt_name} off={off}"),
+                                normal,
+                                &report,
+                            );
+                            for &outer in &ns_decls {
+                                let normal_in = u.at_in_opts(off, outer, opts);
+                                let report_in = u.hazards_in(off, outer, opts);
+                                assert_hazards_verdict_equal(
+                                    &format!(
+                                        "{name} {compat} {scope:?} {opt_name} off={off} outer={outer:?}"
+                                    ),
+                                    normal_in,
+                                    &report_in,
+                                );
+                            }
+                        }
+                    }
+                });
+            }
         }
+    }
+}
+
+/// WP-5294: Entered headers expand per-chain without cross-chain A5/A6 merge
+/// pollution or duplicate summary repeats (`two.h`, `ext.h`, nested
+/// `outer.h -> inner.h`, and mixed A5/A6/`Unknown` chains under partial
+/// allowlists + A6 ON/OFF at compat 19 and 22).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5294_per_chain_header_expansion_no_cross_chain_pollution() {
+    let dir = scratch::scratch("wp5294-per-chain-hdr");
+    let off = PlacementOptions::off();
+    let a6_on = PlacementOptions::with_a6();
+    let a5_ext1 = PlacementOptions::with_a5_allowlist(["EXT1"]);
+    let a5_ext1_a6 =
+        PlacementOptions::with_a5_allowlist(["EXT1"]).with_a6_observed_configurations(true);
+    let a5_all = PlacementOptions::with_a5_discover_all();
+    let a5_all_a6 = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+
+    // 1. `two.h`: `#ifdef C1` gets ONLY C1's arm, `#ifdef C2` gets ONLY C2's
+    //    arm, zero duplicates, matching the inlined version 1:1.
+    let two_h = "\
+#ifdef C1
+namespace c1 {
+#endif
+int a1;
+#ifdef C2
+namespace c2 {
+#endif
+";
+    std::fs::write(dir.join("two.h"), two_h).unwrap();
+    let unit_two = "#include \"two.h\"\nnamespace legacy { int stay(); }\n";
+    let inlined_two = format!("{two_h}namespace legacy {{ int stay(); }}\n");
+    let at_unit_two = before(unit_two, "int stay();");
+    let at_inlined_two = before(&inlined_two, "int stay();");
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for opts in [&off, &a6_on] {
+            let mut inc_receipts: Vec<(String, Vec<String>)> = Vec::new();
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UC1", "-UC2"],
+                unit_two,
+                PpRecordScope::Full,
+                |u| {
+                    let rep = u.hazards(at_unit_two, opts);
+                    assert_hazards_verdict_equal("two.h", u.at_opts(at_unit_two, opts), &rep);
+                    assert_eq!(
+                        rep.hazards.len(),
+                        2,
+                        "{compat} two.h must report exactly 2 hazards (no duplicates):\n{rep}"
+                    );
+                    for h in &rep.hazards {
+                        let cond = h.arms[0].condition_text.clone();
+                        let targets: Vec<String> = h
+                            .a6_receipt
+                            .known()
+                            .expect("Known A6 receipt")
+                            .iter()
+                            .map(|t| match t {
+                                WaivedArmTarget::ConditionalArm { condition_text, .. } => {
+                                    condition_text.clone()
+                                }
+                                WaivedArmTarget::SkippedInclude { include_text, .. } => {
+                                    include_text.clone()
+                                }
+                            })
+                            .collect();
+                        assert_eq!(
+                            targets,
+                            vec![cond.clone()],
+                            "{compat} chain {cond} must carry ONLY its own arm:\n{rep}"
+                        );
+                        inc_receipts.push((cond, targets));
+                    }
+                    assert_eq!(inc_receipts[0].0, "#ifdef C1");
+                    assert_eq!(inc_receipts[1].0, "#ifdef C2");
+                },
+            );
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UC1", "-UC2"],
+                &inlined_two,
+                PpRecordScope::Full,
+                |u| {
+                    let rep = u.hazards(at_inlined_two, opts);
+                    assert_eq!(rep.hazards.len(), 2);
+                    let inlined_receipts: Vec<(String, Vec<String>)> = rep
+                        .hazards
+                        .iter()
+                        .map(|h| {
+                            let cond = h.arms[0].condition_text.clone();
+                            let targets: Vec<String> = h
+                                .a6_receipt
+                                .known()
+                                .unwrap()
+                                .iter()
+                                .map(|t| match t {
+                                    WaivedArmTarget::ConditionalArm { condition_text, .. } => {
+                                        condition_text.clone()
+                                    }
+                                    WaivedArmTarget::SkippedInclude { include_text, .. } => {
+                                        include_text.clone()
+                                    }
+                                })
+                                .collect();
+                            (cond, targets)
+                        })
+                        .collect();
+                    assert_eq!(
+                        inc_receipts, inlined_receipts,
+                        "{compat} included two.h must match inlined per-chain receipts"
+                    );
+                },
+            );
+        }
+    }
+
+    // 2. `ext.h`: under `with_a5_allowlist(["EXT1"])`, EXT1 carries ONLY
+    //    `{EXT1}` (waived!) and EXT2 carries ONLY `{EXT2}` (blocking!), with
+    //    no merged `{EXT1, EXT2}` and no duplicates.
+    let ext_h = "\
+#ifndef EXT1
+#define EXT1 1
+#endif
+#ifndef EXT2
+#define EXT2 2
+#endif
+int e1 = EXT1;
+int e2 = EXT2;
+";
+    std::fs::write(dir.join("ext.h"), ext_h).unwrap();
+    let unit_ext = "#include \"ext.h\"\nnamespace legacy { int stay(); }\n";
+    let at_unit_ext = before(unit_ext, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], unit_ext, PpRecordScope::Full, |u| {
+            let rep = u.hazards(at_unit_ext, &a5_ext1);
+            assert_hazards_verdict_equal(
+                "ext.h allow EXT1",
+                u.at_opts(at_unit_ext, &a5_ext1),
+                &rep,
+            );
+            assert_eq!(
+                rep.hazards.len(),
+                2,
+                "{compat} ext.h must report exactly 2 hazards (no duplicates):\n{rep}"
+            );
+            assert_eq!(
+                rep.hazards[0].a5_macros,
+                AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()])),
+                "{compat} EXT1 must not merge EXT2:\n{rep}"
+            );
+            assert!(
+                rep.hazards[0].waived_by.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL),
+                "{compat} EXT1 must be waived:\n{rep}"
+            );
+            assert_eq!(
+                rep.hazards[1].a5_macros,
+                AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()])),
+                "{compat} EXT2 must not merge EXT1:\n{rep}"
+            );
+            assert!(
+                rep.hazards[1].waived_by.is_empty(),
+                "{compat} EXT2 must remain blocking:\n{rep}"
+            );
+
+            // DiscoverAll waives both and reports `{EXT1, EXT2}` on verdict.
+            let rep_all = u.hazards(at_unit_ext, &a5_all);
+            assert_hazards_verdict_equal("ext.h all", u.at_opts(at_unit_ext, &a5_all), &rep_all);
+            assert_eq!(rep_all.hazards.len(), 2);
+            assert!(rep_all.verdict.is_ok());
+        });
+    }
+
+    // 3. Nested headers (`outer.h -> inner.h`) with mixed A5 (`either`), A6,
+    //    `MacroAlias`, and `UndefRedefChain` under partial allowlist + A6.
+    std::fs::write(
+        dir.join("inner_nest.h"),
+        "\
+#ifndef EXT1
+#define EXT1
+#endif
+#ifndef EXT2
+#define EXT2
+#endif
+#ifdef E_C1
+EXT1 int n1;
+#endif
+#ifdef E_C2
+EXT2 int n2;
+#endif
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("outer_nest.h"),
+        "\
+#include \"inner_nest.h\"
+#ifdef OUTER_C
+namespace outer_only {
+#endif
+",
+    )
+    .unwrap();
+    let unit_nest = "#include \"outer_nest.h\"\nnamespace legacy { int stay(); }\n";
+    let at_unit_nest = before(unit_nest, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UE_C1", "-UE_C2", "-UOUTER_C"],
+            unit_nest,
+            PpRecordScope::Full,
+            |u| {
+                for (tag, opts) in [
+                    ("off", &off),
+                    ("a5_ext1", &a5_ext1),
+                    ("a6_on", &a6_on),
+                    ("a5_ext1_a6", &a5_ext1_a6),
+                    ("a5_all_a6", &a5_all_a6),
+                ] {
+                    let rep = u.hazards(at_unit_nest, opts);
+                    assert_hazards_verdict_equal(
+                        &format!("nested {compat} {tag}"),
+                        u.at_opts(at_unit_nest, opts),
+                        &rep,
+                    );
+                    assert_eq!(
+                        rep.hazards.len(),
+                        3,
+                        "{compat} {tag}: outer->inner must emit exactly 3 distinct leaf chains:\n{rep}"
+                    );
+                    assert_eq!(rep.hazards[0].arms[0].condition_text, "#ifdef E_C1");
+                    assert_eq!(
+                        rep.hazards[0].a5_macros,
+                        AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()]))
+                    );
+                    assert_eq!(rep.hazards[1].arms[0].condition_text, "#ifdef E_C2");
+                    assert_eq!(
+                        rep.hazards[1].a5_macros,
+                        AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()]))
+                    );
+                    assert_eq!(rep.hazards[2].arms[0].condition_text, "#ifdef OUTER_C");
+                    assert!(rep.hazards[2].a5_macros.is_none());
+                }
+                // Specifically verify partial allowlist + A6 splits E_C1 (A5) vs E_C2 (A6)!
+                let rep_split = u.hazards(at_unit_nest, &a5_ext1_a6);
+                let ev = rep_split.verdict.as_ref().expect("a5_ext1_a6 must certify");
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()]))
+                );
+                assert!(
+                    rep_split.hazards[0]
+                        .waived_by
+                        .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                );
+                assert!(
+                    rep_split.hazards[1]
+                        .waived_by
+                        .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                );
+                assert!(
+                    rep_split.hazards[2]
+                        .waived_by
+                        .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                );
+            },
+        );
+    }
+
+    // 4. Mixed `Known` + `Unknown(MacroAlias)` + `Unknown(UndefRedefChain)`
+    //    inside an entered header: each chain keeps its own A5 status.
+    std::fs::write(
+        dir.join("mixed_unk.h"),
+        "\
+#ifndef OK_EXT
+#define OK_EXT 1
+#endif
+int ok_v = OK_EXT;
+#define ALIAS_EXT OK_EXT
+int alias_v = ALIAS_EXT;
+#ifndef REDEF_EXT
+#define REDEF_EXT 1
+#endif
+#undef REDEF_EXT
+#define REDEF_EXT 2
+int redef_v = REDEF_EXT;
+",
+    )
+    .unwrap();
+    let unit_unk = "#include \"mixed_unk.h\"\nnamespace legacy { int stay(); }\n";
+    let at_unit_unk = before(unit_unk, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], unit_unk, PpRecordScope::Full, |u| {
+            for (tag, opts) in [("off", &off), ("a5_all", &a5_all)] {
+                let rep = u.hazards(at_unit_unk, opts);
+                assert_hazards_verdict_equal(
+                    &format!("mixed_unk {compat} {tag}"),
+                    u.at_opts(at_unit_unk, opts),
+                    &rep,
+                );
+                assert_eq!(rep.hazards.len(), 3, "{compat} {tag}:\n{rep}");
+                assert_eq!(
+                    rep.hazards[0].a5_macros,
+                    AssumedExternalMacros::Known(BTreeSet::from(["OK_EXT".to_owned()]))
+                );
+                assert_eq!(rep.hazards[1].a5_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(
+                    rep.hazards[1].a5_unknown_reason,
+                    Some(ExternalMacroUnknown::MacroAlias)
+                );
+                assert_eq!(rep.hazards[2].a5_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(
+                    rep.hazards[2].a5_unknown_reason,
+                    Some(ExternalMacroUnknown::UndefRedefChain)
+                );
+            }
+        });
+    }
+
+    // 5. Repeated expansions of the same header-defined conditional open macro
+    //    deduplicate cleanly to a single entry (preserving first-seen order).
+    std::fs::write(dir.join("attr_def.h"), "#ifndef ATTR_ND\n#define ATTR_ND\n#endif\n").unwrap();
+    std::fs::write(
+        dir.join("attr_use.h"),
+        "#include \"attr_def.h\"\nATTR_ND int f1();\nATTR_ND int f2();\nATTR_ND int f3();\n",
+    )
+    .unwrap();
+    let unit_dedup =
+        "#include \"attr_use.h\"\nATTR_ND int f4();\nnamespace legacy { int stay(); }\n";
+    let at_unit_dedup = before(unit_dedup, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            unit_dedup,
+            PpRecordScope::Full,
+            |u| {
+                for (tag, opts) in [("off", &off), ("a5_all", &a5_all)] {
+                    let rep = u.hazards(at_unit_dedup, opts);
+                    assert_hazards_verdict_equal(
+                        &format!("dedup {compat} {tag}"),
+                        u.at_opts(at_unit_dedup, opts),
+                        &rep,
+                    );
+                    assert_eq!(
+                        rep.hazards.len(),
+                        1,
+                        "{compat} {tag}: repeated ATTR_ND expansions must deduplicate to 1:\n{rep}"
+                    );
+                    assert_eq!(
+                        rep.hazards[0].a5_macros,
+                        AssumedExternalMacros::Known(BTreeSet::from(["ATTR_ND".to_owned()]))
+                    );
+                }
+            },
+        );
     }
 }

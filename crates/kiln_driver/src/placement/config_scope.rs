@@ -700,6 +700,11 @@ struct Hazard {
     /// candidate waived arm or `#include` site was live in another inclusion
     /// instance of this compile command (diagnostic classification, WP-5294).
     a6_live_conflict: bool,
+    /// True ONLY for summarized child-header entries pushed from
+    /// `summarize_uncancelled_hazards` at an entered `#include` site (distinct
+    /// from parent-owned hazards at the same `#include` `hash`, such as an R3
+    /// unstable macro-form `#include CFG_HDR` operand).
+    from_child_summary: bool,
     /// When `Some(deps)`, this hazard arises solely from external-definition
     /// openness under A3' on head-neutral macros, so caller opt-in A5 waives it
     /// iff `a5_policy_admits(policy, deps)` and records `deps` in the answer's
@@ -730,6 +735,7 @@ impl Hazard {
             witness,
             cause,
             a6_live_conflict: false,
+            from_child_summary: false,
             waived_by_a5: None,
             waived_by_a6: None,
             waived_by_a5_and_a6: None,
@@ -755,6 +761,7 @@ impl Hazard {
             witness,
             cause,
             a6_live_conflict: false,
+            from_child_summary: false,
             waived_by_a5: Some(Box::new(deps)),
             waived_by_a6: None,
             waived_by_a5_and_a6: None,
@@ -784,6 +791,7 @@ impl Hazard {
             witness,
             cause,
             a6_live_conflict,
+            from_child_summary: false,
             waived_by_a5: None,
             waived_by_a6,
             waived_by_a5_and_a6: None,
@@ -816,6 +824,7 @@ impl Hazard {
             witness,
             cause,
             a6_live_conflict,
+            from_child_summary: false,
             waived_by_a5: None,
             waived_by_a6: None,
             waived_by_a5_and_a6,
@@ -2945,6 +2954,9 @@ pub(crate) struct ConfigScopeIndex {
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
+    /// True when any uncertified skipped `#include` prevents standalone A5
+    /// waiving inside entered child headers (matching `summarize_uncancelled_hazards`).
+    any_unread_skipped_include: bool,
     /// Assumption A1: if any read `#define` body spells `defined`, every query
     /// refuses with this witness.
     defined_in_macro: DefinedInMacro,
@@ -5184,6 +5196,7 @@ impl ConfigScopeIndex {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
                 has_bmi_image: true,
+                any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
                 cond_arm_map: CondArmMap::default(),
                 instances: FxHashMap::default(),
@@ -5902,6 +5915,7 @@ impl ConfigScopeIndex {
 
         Self {
             has_bmi_image,
+            any_unread_skipped_include,
             defined_in_macro: table.defined_in_macro,
             cond_arm_map,
             instances,
@@ -6232,6 +6246,26 @@ fn site_of_directive_line(sm: &SourceManager, hash: Loc) -> Option<PlacementSite
 /// Classifies a single `Hazard` from `InstanceScan` into a diagnostic
 /// [`PlacementHazard`] and updates `evidence` identically to
 /// `InstanceScan::try_waive_hazard` (WP-5294).
+/// Looks up the entered child instance base at `#include` directive location
+/// `hash` in `inst` (`entered_children` is sorted by ascending `hash`).
+fn entered_child_at(inst: &InstanceScan, hash: Loc) -> Option<Loc> {
+    inst.entered_children
+        .binary_search_by_key(&hash, |ch| ch.hash)
+        .ok()
+        .map(|idx| inst.entered_children[idx].child_base)
+}
+
+/// Returns `Some(child)` when `child_base` is a finalized user child instance
+/// whose raw per-chain hazards can be expanded directly in place of the
+/// parent's merged `summarize_uncancelled_hazards` entries.
+fn expandable_child(cs: &ConfigScopeIndex, child_base: Loc) -> Option<&InstanceScan> {
+    if cs.tu_system_instances.contains(&child_base) {
+        return None;
+    }
+    let child = cs.instances.get(&child_base)?;
+    (!child.row_mismatch).then_some(child)
+}
+
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn evaluate_instance_hazard(
     sm: &SourceManager,
@@ -6249,16 +6283,22 @@ fn evaluate_instance_hazard(
     {
         return None;
     }
+    // Inside an entered child header, standalone A5 waivers are suppressed when
+    // the TU contains any uncertified skipped `#include`, matching
+    // `summarize_uncancelled_hazards(any_unread_skipped_include)`.
+    let suppress_a5_only = at.is_none() && cs.any_unread_skipped_include;
 
     let mut waived_by = PlacementAssumptions::NONE;
-    if let Some((until, deps)) = &h.cancelled_after_a5
+    if !suppress_a5_only
+        && let Some((until, deps)) = &h.cancelled_after_a5
         && at.is_none_or(|a| *until < a)
         && a5_policy_admits(&options.a5, deps)
     {
         evidence.record_a5(deps);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
         waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
-    } else if let Some(deps) = &h.waived_by_a5
+    } else if !suppress_a5_only
+        && let Some(deps) = &h.waived_by_a5
         && a5_policy_admits(&options.a5, deps)
     {
         evidence.record_a5(deps);
@@ -6288,15 +6328,18 @@ fn evaluate_instance_hazard(
 
     // Extract A5 macro requirements (even when currently blocking so callers see
     // what A5 allowlist entries or unknown causes are needed).
-    let a5_deps_opt: Option<&A5Deps> = h
-        .waived_by_a5
-        .as_deref()
-        .or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(a5, _)| a5))
-        .or_else(|| {
-            h.cancelled_after_a5
-                .as_ref()
-                .and_then(|(until, d)| at.is_none_or(|a| *until < a).then_some(d.as_ref()))
-        });
+    let a5_deps_opt: Option<&A5Deps> = if suppress_a5_only {
+        h.waived_by_a5_and_a6.as_deref().map(|(a5, _)| a5)
+    } else {
+        h.waived_by_a5
+            .as_deref()
+            .or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(a5, _)| a5))
+            .or_else(|| {
+                h.cancelled_after_a5
+                    .as_ref()
+                    .and_then(|(until, d)| at.is_none_or(|a| *until < a).then_some(d.as_ref()))
+            })
+    };
     let a5_macros = a5_deps_opt.map_or(AssumedExternalMacros::None, A5Deps::to_public);
     let a5_unknown_reason = a5_deps_opt.and_then(A5Deps::unknown_reason);
 
@@ -6363,10 +6406,10 @@ fn evaluate_instance_hazard(
     })
 }
 
-/// Expands additional distinct uncancelled hazards inside an entered child
-/// header whose hazards were merged by `summarize_uncancelled_hazards`
-/// (appended AFTER the parent's summarized hazard so first-blocking verdict
-/// ordering is preserved identically).
+/// Recursively expands raw per-chain hazards inside an entered child header
+/// without emitting intermediate `summarize_uncancelled_hazards` merges, so
+/// every distinct chain appears once with only its own A5 names and A6 receipt
+/// (WP-5294).
 #[allow(clippy::too_many_arguments)]
 fn expand_child_instance_hazards(
     sm: &SourceManager,
@@ -6374,47 +6417,68 @@ fn expand_child_instance_hazards(
     cs: &ConfigScopeIndex,
     child_base: Loc,
     options: &PlacementOptions,
-    emitted_keys: &mut FxHashSet<(Option<CondWitness>, HazardCause)>,
+    evidence: &mut Step7Evidence,
     visited_children: &mut FxHashSet<Loc>,
-    parent_had_blocking: bool,
     hazards: &mut Vec<PlacementHazard>,
 ) {
-    if !visited_children.insert(child_base) || cs.tu_system_instances.contains(&child_base) {
+    if !visited_children.insert(child_base) {
         return;
     }
-    let Some(child) = cs.instances.get(&child_base) else {
+    let Some(child) = expandable_child(cs, child_base) else {
         return;
     };
-    if child.row_mismatch {
-        return;
-    }
-    let child_by_hash: FxHashMap<Loc, Loc> =
-        child.entered_children.iter().map(|ch| (ch.hash, ch.child_base)).collect();
-    let mut dummy_ev = Step7Evidence::default();
-    for h in &child.hazards {
-        if h.cancelled_after.is_some() {
+    let slice = child.hazards.as_slice();
+    let mut i = 0usize;
+    while i < slice.len() {
+        let h = &slice[i];
+        i += 1;
+        let cur_at = h.at;
+        if h.from_child_summary
+            && let Some(nested_base) = entered_child_at(child, cur_at)
+        {
+            let batch_start = i - 1;
+            while i < slice.len() && slice[i].at == cur_at && slice[i].from_child_summary {
+                i += 1;
+            }
+            let batch = &slice[batch_start..i];
+            let any_active = batch.iter().any(|entry| entry.cancelled_after.is_none());
+            if !any_active {
+                continue;
+            }
+            if expandable_child(cs, nested_base).is_some() {
+                expand_child_instance_hazards(
+                    sm,
+                    pp,
+                    cs,
+                    nested_base,
+                    options,
+                    evidence,
+                    visited_children,
+                    hazards,
+                );
+            } else {
+                for entry in batch {
+                    if let Some(diag) = evaluate_instance_hazard(
+                        sm,
+                        pp,
+                        cs,
+                        entry,
+                        false,
+                        None,
+                        &[],
+                        options,
+                        evidence,
+                    ) {
+                        hazards.push(diag);
+                    }
+                }
+            }
             continue;
         }
-        let key = (h.witness, h.cause);
-        if emitted_keys.insert(key)
-            && let Some(diag) =
-                evaluate_instance_hazard(sm, pp, cs, h, false, None, &[], options, &mut dummy_ev)
-            && (!diag.waived_by.is_empty() || parent_had_blocking)
+        if let Some(diag) =
+            evaluate_instance_hazard(sm, pp, cs, h, false, None, &[], options, evidence)
         {
             hazards.push(diag);
-        }
-        if let Some(&nested_base) = child_by_hash.get(&h.at) {
-            expand_child_instance_hazards(
-                sm,
-                pp,
-                cs,
-                nested_base,
-                options,
-                emitted_keys,
-                visited_children,
-                parent_had_blocking,
-                hazards,
-            );
         }
     }
 }
@@ -6484,8 +6548,6 @@ fn collect_instance_hazards(
     let ord_end = inst.hazards[ord_start..].partition_point(|h| h.at < at) + ord_start;
     let ord_slice = &inst.hazards[ord_start..ord_end];
 
-    let child_by_hash: FxHashMap<Loc, Loc> =
-        inst.entered_children.iter().map(|ch| (ch.hash, ch.child_base)).collect();
     let mut visited_children: FxHashSet<Loc> = FxHashSet::default();
 
     // Two-pointer merge in ascending `h.at` order (ordinary before unterminated
@@ -6503,9 +6565,54 @@ fn collect_instance_hazards(
             let h = &ord_slice[oi];
             oi += 1;
             let cur_at = h.at;
-            let mut batch_blocking = false;
-            let mut emitted_keys: FxHashSet<(Option<CondWitness>, HazardCause)> =
-                FxHashSet::default();
+            if h.from_child_summary
+                && let Some(child_base) = entered_child_at(inst, cur_at)
+            {
+                let batch_start = oi - 1;
+                while oi < ord_slice.len()
+                    && ord_slice[oi].at == cur_at
+                    && ord_slice[oi].from_child_summary
+                {
+                    oi += 1;
+                }
+                let batch = &ord_slice[batch_start..oi];
+                let any_active = batch.iter().any(|entry| {
+                    !exempt_locs.contains(&entry.at)
+                        && entry.cancelled_after.is_none_or(|until| until >= at)
+                });
+                if !any_active {
+                    continue;
+                }
+                if expandable_child(cs, child_base).is_some() {
+                    expand_child_instance_hazards(
+                        sm,
+                        pp,
+                        cs,
+                        child_base,
+                        options,
+                        evidence,
+                        &mut visited_children,
+                        hazards,
+                    );
+                } else {
+                    for entry in batch {
+                        if let Some(diag) = evaluate_instance_hazard(
+                            sm,
+                            pp,
+                            cs,
+                            entry,
+                            false,
+                            Some(at),
+                            exempt_locs,
+                            options,
+                            evidence,
+                        ) {
+                            hazards.push(diag);
+                        }
+                    }
+                }
+                continue;
+            }
             if let Some(diag) = evaluate_instance_hazard(
                 sm,
                 pp,
@@ -6517,44 +6624,7 @@ fn collect_instance_hazards(
                 options,
                 evidence,
             ) {
-                batch_blocking |= diag.waived_by.is_empty();
-                emitted_keys.insert((h.witness, h.cause));
                 hazards.push(diag);
-            }
-            // If `cur_at` is an `#include` site, drain all summarized hazards at
-            // the same `cur_at` first, then expand any additional distinct child
-            // hazards merged by `summarize_uncancelled_hazards`.
-            if let Some(&child_base) = child_by_hash.get(&cur_at) {
-                while oi < ord_slice.len() && ord_slice[oi].at == cur_at {
-                    let h2 = &ord_slice[oi];
-                    oi += 1;
-                    if let Some(diag) = evaluate_instance_hazard(
-                        sm,
-                        pp,
-                        cs,
-                        h2,
-                        false,
-                        Some(at),
-                        exempt_locs,
-                        options,
-                        evidence,
-                    ) {
-                        batch_blocking |= diag.waived_by.is_empty();
-                        emitted_keys.insert((h2.witness, h2.cause));
-                        hazards.push(diag);
-                    }
-                }
-                expand_child_instance_hazards(
-                    sm,
-                    pp,
-                    cs,
-                    child_base,
-                    options,
-                    &mut emitted_keys,
-                    &mut visited_children,
-                    batch_blocking,
-                    hazards,
-                );
             }
         } else {
             let h = &unterm_slice[ui];
@@ -7676,6 +7746,8 @@ pub(crate) fn collect_config_scope_hazards(
         }
     }
 
+    dedup_hazards_in_place(&mut hazards);
+
     let verdict = if let Some(first_blocking) = hazards.iter().find(|h| h.waived_by.is_empty()) {
         Err(first_blocking.reason)
     } else {
@@ -7687,6 +7759,25 @@ pub(crate) fn collect_config_scope_hazards(
         })
     };
     PlacementHazardReport { verdict, hazards }
+}
+
+/// Removes exact duplicate [`PlacementHazard`] entries (for example, when an
+/// open attribute macro defined by one conditional chain in a header is
+/// expanded at many call sites) while preserving first-occurrence order.
+fn dedup_hazards_in_place(hazards: &mut Vec<PlacementHazard>) {
+    let mut by_key: FxHashMap<(PlacementHazardRule, Option<PlacementSite>), Vec<usize>> =
+        FxHashMap::default();
+    let mut keep = Vec::with_capacity(hazards.len());
+    for h in hazards.drain(..) {
+        let key = (h.rule, h.chain_opener.clone());
+        let bucket = by_key.entry(key).or_default();
+        if bucket.iter().any(|&idx| keep[idx] == h) {
+            continue;
+        }
+        bucket.push(keep.len());
+        keep.push(h);
+    }
+    *hazards = keep;
 }
 
 /// Detects a recursive re-entry of `file` while an outer instance of `file` on
@@ -8292,6 +8383,191 @@ fn check_instance_before(
     check_instance_in_span_exempt(cs, base, None, at, &[], options)
 }
 
+/// Exact per-child hazard check used by `check_hazards_in_exempt_with_children`
+/// only when an active A5 policy cannot be resolved losslessly from a parent's
+/// merged `summarize_uncancelled_hazards` entries (partial allowlists,
+/// allowlist+A6 `either` splits, or `DiscoverAll` with mixed `Known`/`Unknown`).
+fn check_child_hazards_exact(
+    cs: &ConfigScopeIndex,
+    child_base: Loc,
+    options: &PlacementOptions,
+    ev: &mut Step7Evidence,
+    visited: &mut FxHashSet<Loc>,
+) -> Result<(), Hazard> {
+    if !visited.insert(child_base) {
+        return Ok(());
+    }
+    let Some(child) = expandable_child(cs, child_base) else {
+        return Ok(());
+    };
+    let slice = child.hazards.as_slice();
+    let mut i = 0usize;
+    while i < slice.len() {
+        let h = &slice[i];
+        i += 1;
+        let cur_at = h.at;
+        if h.from_child_summary
+            && let Some(nested_base) = entered_child_at(child, cur_at)
+        {
+            let batch_start = i - 1;
+            while i < slice.len() && slice[i].at == cur_at && slice[i].from_child_summary {
+                i += 1;
+            }
+            let batch = &slice[batch_start..i];
+            if !batch.iter().any(|entry| entry.cancelled_after.is_none()) {
+                continue;
+            }
+            if expandable_child(cs, nested_base).is_some() {
+                check_child_hazards_exact(cs, nested_base, options, ev, visited)?;
+                continue;
+            }
+            for entry in batch {
+                if !try_waive_child_hazard(cs, entry, options, ev) {
+                    return Err(entry.clone());
+                }
+            }
+            continue;
+        }
+        if !try_waive_child_hazard(cs, h, options, ev) {
+            return Err(h.clone());
+        }
+    }
+    Ok(())
+}
+
+fn try_waive_child_hazard(
+    cs: &ConfigScopeIndex,
+    h: &Hazard,
+    options: &PlacementOptions,
+    ev: &mut Step7Evidence,
+) -> bool {
+    if h.cancelled_after.is_some() {
+        return true;
+    }
+    if !cs.any_unread_skipped_include {
+        if let Some((_, deps)) = &h.cancelled_after_a5
+            && a5_policy_admits(&options.a5, deps)
+        {
+            ev.record_a5(deps);
+            return true;
+        }
+        if let Some(deps) = &h.waived_by_a5
+            && a5_policy_admits(&options.a5, deps)
+        {
+            ev.record_a5(deps);
+            return true;
+        }
+    }
+    if options.a6_observed_configurations {
+        if let Some(deps) = &h.waived_by_a6
+            && deps.is_admissible()
+        {
+            ev.record_a6(deps);
+            return true;
+        }
+        if let Some(pair) = &h.waived_by_a5_and_a6 {
+            let (a5_deps, a6_deps) = pair.as_ref();
+            if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
+                ev.record_a5(a5_deps);
+                ev.record_a6(a6_deps);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn check_hazards_in_exempt_with_children(
+    cs: &ConfigScopeIndex,
+    inst: &InstanceScan,
+    lo: Loc,
+    at: Loc,
+    exempt_locs: &[Loc],
+    options: &PlacementOptions,
+) -> Result<Step7Evidence, Hazard> {
+    if inst.row_mismatch {
+        return Err(Hazard::new(Loc::INVALID, None, HazardCause::Other));
+    }
+    let mut ev = Step7Evidence::default();
+    let mut unterm: Option<&Hazard> = None;
+    for h in inst.unterminated.iter().take_while(|h| h.at < at) {
+        if InstanceScan::try_waive_hazard(h, at, exempt_locs, options, &mut ev) {
+            continue;
+        }
+        unterm = Some(h);
+        break;
+    }
+    let start = inst.hazards.partition_point(|h| h.at < lo);
+    let end = inst.hazards[start..].partition_point(|h| h.at < at) + start;
+    let slice = &inst.hazards[start..end];
+    let mut ordinary: Option<(Loc, Hazard)> = None;
+    let mut visited: FxHashSet<Loc> = FxHashSet::default();
+    let mut i = 0usize;
+    while i < slice.len() {
+        let h = &slice[i];
+        i += 1;
+        let cur_at = h.at;
+        if h.from_child_summary
+            && let Some(child_base) = entered_child_at(inst, cur_at)
+            && expandable_child(cs, child_base).is_some()
+        {
+            let batch_start = i - 1;
+            while i < slice.len() && slice[i].at == cur_at && slice[i].from_child_summary {
+                i += 1;
+            }
+            let batch = &slice[batch_start..i];
+            let any_active = batch.iter().any(|entry| {
+                !exempt_locs.contains(&entry.at)
+                    && entry.cancelled_after.is_none_or(|until| until >= at)
+            });
+            if !any_active {
+                continue;
+            }
+            // Fast path: check parent summary entries unless an `either` entry
+            // under A6-on could split per-chain between A5 and A6.
+            let needs_either_split = options.a6_observed_configurations
+                && batch.iter().any(|entry| {
+                    entry.waived_by_a6.is_some()
+                        && entry
+                            .waived_by_a5
+                            .as_deref()
+                            .is_some_and(|d5| !a5_policy_admits(&options.a5, d5))
+                });
+            if !needs_either_split {
+                let mut tmp = Step7Evidence::default();
+                let mut all_ok = true;
+                for entry in batch {
+                    if !InstanceScan::try_waive_hazard(entry, at, exempt_locs, options, &mut tmp) {
+                        all_ok = false;
+                        break;
+                    }
+                }
+                if all_ok {
+                    ev.merge(&tmp);
+                    continue;
+                }
+            }
+            if let Err(child_err) =
+                check_child_hazards_exact(cs, child_base, options, &mut ev, &mut visited)
+            {
+                ordinary = Some((cur_at, child_err));
+                break;
+            }
+            continue;
+        }
+        if !InstanceScan::try_waive_hazard(h, at, exempt_locs, options, &mut ev) {
+            ordinary = Some((cur_at, h.clone()));
+            break;
+        }
+    }
+    match (unterm, ordinary) {
+        (Some(u), Some((o_at, o))) => Err(if o_at <= u.at { o } else { u.clone() }),
+        (Some(u), None) => Err(u.clone()),
+        (None, Some((_, o))) => Err(o),
+        (None, None) => Ok(ev),
+    }
+}
+
 fn check_instance_in_span_exempt(
     cs: &ConfigScopeIndex,
     base: Loc,
@@ -8310,7 +8586,13 @@ fn check_instance_in_span_exempt(
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     };
     let lo = floor.unwrap_or(base).max(base);
-    let mut extra = match inst.check_hazards_in_exempt(lo, at, exempt_locs, options) {
+    let res =
+        if matches!(options.a5, A5ExternalMacroPolicy::Off) || inst.entered_children.is_empty() {
+            inst.check_hazards_in_exempt(lo, at, exempt_locs, options)
+        } else {
+            check_hazards_in_exempt_with_children(cs, inst, lo, at, exempt_locs, options)
+        };
+    let mut extra = match res {
         Ok(ev) => ev,
         Err(h) => {
             let reason = if h.cause == HazardCause::SystemIncludesUserText {
@@ -12366,6 +12648,7 @@ fn analyze_instance(
                                 let mut first_cause = None;
                                 for (_, mut ch_h) in child_summaries {
                                     ch_h.at = hash;
+                                    ch_h.from_child_summary = true;
                                     first_cause.get_or_insert(ch_h.cause);
                                     if ch_h.waived_by_a5.is_none() {
                                         any_non_a5 = true;
@@ -15514,6 +15797,7 @@ mod tests {
         );
         let cs = ConfigScopeIndex {
             has_bmi_image: false,
+            any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
             cond_arm_map: CondArmMap::default(),
             instances,

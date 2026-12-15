@@ -606,12 +606,6 @@ pub enum ExternalMacroUnknown {
     MacroAlias,
     /// An open macro underwent `#undef` / redefinition in user text.
     UndefRedefChain,
-    /// Token pasting (`##` / `%:%:`) in a macro definition or expansion.
-    TokenPaste,
-    /// A `#define` / `#undef` occurred in a skipped arm or unentered header.
-    NeverEnteredHeader,
-    /// `#pragma push_macro` / `pop_macro` tainted macro stability.
-    PushPopMacro,
     /// The preprocessing record or source provenance was incomplete or opaque.
     IncompleteOrOpaque,
 }
@@ -621,9 +615,6 @@ impl fmt::Display for ExternalMacroUnknown {
         f.write_str(match self {
             Self::MacroAlias => "macro-alias",
             Self::UndefRedefChain => "undef-redef-chain",
-            Self::TokenPaste => "token-paste",
-            Self::NeverEnteredHeader => "never-entered-header",
-            Self::PushPopMacro => "push-pop-macro",
             Self::IncompleteOrOpaque => "incomplete-or-opaque",
         })
     }
