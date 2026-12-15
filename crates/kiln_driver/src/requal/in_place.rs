@@ -1041,40 +1041,40 @@ impl OpeningLookup<'_, '_, '_> {
         name: &ReturnName,
         expected: &[FoundKey],
     ) -> Result<(), RequalReason> {
+        const REFUSAL: RequalReason = RequalReason::TrailingReturnLookup;
         let session = self.session;
         let ast = session.ast;
         let lookup = session.original_lookup()?;
-        let refusal = RequalReason::TrailingReturnLookup;
         if let Some(NsRef::Real(scope)) = name.scope {
             // Every written prefix component is checked separately. For
             // the qualified step require direct ownership in an unchanged
             // namespace, so a retained reopening cannot supply the name.
-            let [key] = expected else { return Err(refusal) };
-            let Some(decl) = key.direct_real() else { return Err(refusal) };
+            let [key] = expected else { return Err(REFUSAL) };
+            let Some(decl) = key.direct_real() else { return Err(REFUSAL) };
             return (namespace_parent(ast, decl, false) == Some(scope)
                 && !self.namespace_changes(scope)
                 && !self.namespace_changes(decl))
             .then_some(())
-            .ok_or(refusal);
+            .ok_or(REFUSAL);
         }
         if name.rooted || !name.qualifier.is_empty() || name.scope.is_some() {
-            return Err(refusal);
+            return Err(REFUSAL);
         }
         let kind = name.kind;
         let name = name.name;
-        lookup.check_declarator_type_scope(at, declaration, name, kind).map_err(|_| refusal)?;
+        lookup.check_declarator_type_scope(at, declaration, name, kind).map_err(|_| REFUSAL)?;
         let at_return = Self { at, ..*self };
         while owner != ast.tu {
             if at_return.has_using(owner, name, true) {
-                return Err(refusal);
+                return Err(REFUSAL);
             }
-            let candidates = at_return.find(owner, name, kind).map_err(|_| refusal)?;
+            let candidates = at_return.find(owner, name, kind).map_err(|_| REFUSAL)?;
             if !candidates.is_not_found() {
                 return (found_set(ast, lookup, kind, &candidates).as_deref() == Some(expected))
                     .then_some(())
-                    .ok_or(refusal);
+                    .ok_or(REFUSAL);
             }
-            owner = namespace_parent(ast, owner, false).ok_or(refusal)?;
+            owner = namespace_parent(ast, owner, false).ok_or(REFUSAL)?;
         }
         // A type visible only through an old using-directive can disappear
         // from its nominated namespace. Require a direct global member.
@@ -1082,15 +1082,15 @@ impl OpeningLookup<'_, '_, '_> {
             namespace_parent(ast, decl, false) == Some(ast.tu)
                 && !self.namespace_changes(decl)
         })) {
-            return Err(refusal);
+            return Err(REFUSAL);
         }
         let candidates = lookup
             .lookup(at, ast.tu, &[], false, name, kind)
-            .map_err(|_| refusal)?
-            .ok_or(refusal)?;
+            .map_err(|_| REFUSAL)?
+            .ok_or(REFUSAL)?;
         (positioned_found_set(ast, lookup, kind, &candidates).as_deref() == Some(expected))
             .then_some(())
-            .ok_or(refusal)
+            .ok_or(REFUSAL)
     }
 
     fn namespace_changes(&self, namespace: DeclId) -> bool {
@@ -1379,13 +1379,13 @@ fn verify_retained_use_sites(
     let mut key_selected: Vec<DeclId> = selected.iter().copied().collect();
     key_selected.sort_unstable();
     let cache_key = (old_root, key_selected);
-    if let Some(&cached) = session.retained_use_memo.borrow().get(&cache_key) {
+    if let Some(cached) = session.retained_use_memo.borrow().get(&cache_key).cloned() {
         return cached;
     }
     #[cfg(test)]
     session.retained_use_scans.set(session.retained_use_scans.get() + 1);
     let verdict = verify_retained_use_sites_uncached(session, old_root, selected);
-    session.retained_use_memo.borrow_mut().insert(cache_key, verdict);
+    session.retained_use_memo.borrow_mut().insert(cache_key, verdict.clone());
     verdict
 }
 

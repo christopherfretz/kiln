@@ -316,7 +316,7 @@ int main() { return legacy::route::f() != 7; }
                     _ => RequalReason::TrailingReturnLookup,
                 };
                 let expected = if scenario == "macro" {
-                    [Ok(()), Err(refusal), Err(refusal)]
+                    [Ok(()), Err(refusal.clone()), Err(refusal)]
                 } else {
                     [Ok(()), Ok(()), Err(refusal)]
                 };
@@ -1091,7 +1091,7 @@ fn check_added_overload_refusal(
     owner: NsRef,
     at: kiln_source::Loc,
     id: WrittenRefId,
-    expected: RequalReason,
+    expected: &RequalReason,
 ) {
     let cf = NsCounterfactual {
         remove: &[(NsRef::Real(from), added)],
@@ -1103,12 +1103,12 @@ fn check_added_overload_refusal(
         RequalSession::with_placements(fe.ast, fe.sm, fe.pp.record().unwrap(), &cf, &places)
             .unwrap();
     for rooted in [false, true] {
-        assert_eq!(respell_admissible(&session, id, 1, owner, rooted), Err(expected));
+        assert_eq!(respell_admissible(&session, id, 1, owner, rooted), Err(expected.clone()));
     }
     for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
         assert_eq!(
             respell_namespace_declarator_admissible(&session, id, 1, owner, form),
-            Err(expected)
+            Err(expected.clone())
         );
     }
 }
@@ -1196,9 +1196,9 @@ fn namespace_declarator_counterfactual_added_overload() {
                 (conflict, lookup(ast, conflict, "f"), fn_id, RequalReason::NoEvidence),
                 (extra_tmpl, extra_tmpl_decl, tmpl_id, RequalReason::NoEvidence),
             ] {
-                check_added_overload_refusal(fe, from, decl, owner, early_loc, id, expected);
+                check_added_overload_refusal(fe, from, decl, owner, early_loc, id, &expected);
                 // WP-4726 (c): conflicting additions also refuse at earlier sites.
-                check_added_overload_refusal(fe, from, decl, owner, late_loc, id, expected);
+                check_added_overload_refusal(fe, from, decl, owner, late_loc, id, &expected);
             }
             // WP-4726 (a): non-matching added functions certify even before the declarator.
             check_late_overload_certifies(

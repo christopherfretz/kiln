@@ -1174,7 +1174,7 @@ fn fail_closed_refusal_matrix() {
         ),
     ];
 
-    for &(label, src, cut_needle, expected_reason) in cases {
+    for (label, src, cut_needle, expected_reason) in cases {
         let sources = Sources::new("", src);
         for compat in ["19", "22"] {
             sources.check(compat, |fe| {
@@ -1193,7 +1193,7 @@ fn fail_closed_refusal_matrix() {
                     &[],
                 )
                 .unwrap_err();
-                assert_eq!(err.reason, expected_reason, "{label} c{compat}: {err:?}");
+                assert_eq!(&err.reason, expected_reason, "{label} c{compat}: {err:?}");
             });
         }
     }

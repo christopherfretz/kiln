@@ -5108,26 +5108,43 @@ once. `Landing::stringized_at` reports that delivered location and
 - `Decays`: every AST node containing that delivered string-literal token
   (including concatenated literals such as `#a "x"` and `"x" #a`) is proved
   to undergo array-to-pointer decay to a character pointer (for example
-  `const char *` in `operator<<`, `printf`, a non-overloaded `const char *`
-  parameter, or a pointer initializer) with no overload, converting
-  constructor, template argument deduction, type query, or array-length-observing
-  operation observing the literal's array bound.
+  `const char *` in `std::cout << #a`, `std::string(#a)`, `printf`, a
+  non-overloaded `const char *` parameter, or a pointer initializer) with no
+  overload, converting constructor, template argument deduction, type query, or
+  array-length-observing operation observing the literal's array bound, and
+  without reaching a manifestly constant-evaluated context. For a literal that
+  lands as a call, overloaded-operator, or constructor argument (without an
+  intervening explicit pointer cast), certification runs sema's own overload
+  resolution counterfactually on the recorded candidate set with `const CharT[M]`
+  in both directions (`M < N` and `M > N`) and at every concrete array bound
+  appearing in the candidate set, requiring the same selected function and the
+  same implicit-conversion ranking (`[over.match]`, `[over.ics.rank]`). If sema
+  cannot re-resolve the call or recorded no candidate set, the landing answers
+  `Unknown`.
 - `LengthObserved`: the literal's array type or bound is observed (for example
   by `sizeof`, `alignof`, `decltype`, `typeof`, `typeid`, `&#expr`, binding to
   `const char(&)[N]`/`auto&`/`decltype(auto)`, template deduction of `N`, an
-  overload or converting-constructor set with a competing array-reference or
-  deduced-reference candidate, `char[]` array initialization, structured
-  bindings, subscripting/pointer arithmetic, conditional-operator `sizeof`, or
-  a string user-defined literal).
+  overload, operator, or constructor candidate set where counterfactual
+  re-resolution changes the selected function or conversion ranking, `char[]`
+  array initialization, structured bindings, subscripting/pointer arithmetic,
+  conditional-operator `sizeof`/`decltype`, or a string user-defined literal).
 - `Unknown`: the landing could not be proved either `Decays` or
   `LengthObserved` (for example inside an uninstantiated dependent template, a
-  `static_assert` message, an `asm` template, or an unrecognized AST context).
+  manifestly constant-evaluated context such as a template argument,
+  `static_assert`, `if constexpr`, or `constexpr`/`constinit` initializer per
+  `[expr.const]`, a `static_assert` or attribute message, an `asm` template, a
+  call sema could not re-resolve counterfactually, or an unrecognized AST
+  context). Runtime content or computed-length observation (such as `strlen` or
+  diagnostic printing) is outside this contract, because the stringized content
+  changes with any respelling and callers decide whether runtime text changes
+  are acceptable.
 
 Multiple AST nodes for the same delivered token (such as a template pattern
 and its instantiations) combine with the fail-closed lattice
 `LengthObserved > Unknown > Decays`. `respell_stringized_argument_admissible`
 certifies only when every stringized copy's landing is `Decays`, and otherwise
-refuses that landing with `Landing(StringizedLanding(kind))`. A non-delivery
+refuses with `Landing(StringizedLanding(kinds))` listing every delivered
+stringized landing's classification in preprocessing order. A non-delivery
 fate refuses by name, and an empty or multiple-delivery answer with no other
 fate gives `Landing(Unrecorded)`. The ordinary respell and certificate queries
 still refuse a stringized copy as `Landing(Stringized)`.

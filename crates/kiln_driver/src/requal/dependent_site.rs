@@ -125,7 +125,7 @@ impl DependentLost {
 
 /// Why [`dependent_site_admissible`] lacks complete evidence to certify or
 /// return a typed semantic refusal.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NoEvidenceReason {
     /// The entry is not a dependent unqualified call or per-instantiation
     /// dependent operator site.
@@ -159,7 +159,7 @@ pub enum NoEvidenceReason {
 }
 
 /// Closed refusal for [`dependent_site_admissible`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DependentSiteRefusal {
     /// Definition lookup gained a candidate outside the original definition set
     /// (not an unmoved member of an existing destination namespace).
@@ -388,7 +388,7 @@ impl DependentSiteState {
             }
             Ok(dests)
         });
-        res.as_ref().map_err(|&e| e)
+        res.as_ref().map_err(Clone::clone)
     }
 }
 
@@ -1648,7 +1648,7 @@ fn check_eq_rewrite_stability(
     let proj_ns = projected_namespace_of_fn(ast, edited_lookup, eq_decl)
         .map_err(|r| DependentSiteRefusal::NoEvidence(NoEvidenceReason::Lookup(r)))?;
     let key = (eq_decl, orig_ns, proj_ns);
-    if let Some(&cached) = dep_state(session).ne_stability.borrow().get(&key) {
+    if let Some(cached) = dep_state(session).ne_stability.borrow().get(&key).cloned() {
         return cached.map_err(DependentSiteRefusal::NoEvidence);
     }
     let computed = compute_eq_rewrite_stability(
@@ -1660,7 +1660,7 @@ fn check_eq_rewrite_stability(
         orig_ns,
         proj_ns,
     );
-    dep_state(session).ne_stability.borrow_mut().insert(key, computed);
+    dep_state(session).ne_stability.borrow_mut().insert(key, computed.clone());
     computed.map_err(DependentSiteRefusal::NoEvidence)
 }
 

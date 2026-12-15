@@ -8,13 +8,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use kiln_ast::Ast;
 use kiln_ast::decl::{CtorInitKind, DeclKind};
 use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprKind, UnaryOp};
 use kiln_ast::ids::{ArgListId, DeclId, ExprId, QualType, StmtId, TypeId};
-use kiln_ast::names::{DeclName, DeclNameKind};
-use kiln_ast::stmt::StmtKind;
+use kiln_ast::names::DeclNameKind;
+use kiln_ast::stmt::{IfKind, StmtKind};
 use kiln_ast::types::{ArgView, ExprOperand, TypeOfOperand, TypeView};
+use kiln_ast::{Ast, StringizedCallCheck};
 use kiln_source::Loc;
 
 use super::RequalSession;
@@ -101,6 +101,12 @@ pub(super) struct StringizedIndex {
     /// Enclosing function `DeclId` for each `ReturnStmt` (for checking direct
     /// non-decayed `return #expr;`).
     return_fn: HashMap<StmtId, DeclId>,
+    /// Canonical call-operator `DeclId` -> enclosing `LambdaExpr`.
+    call_op_lambda_expr: HashMap<DeclId, ExprId>,
+    /// Statement inside a lambda body -> enclosing `LambdaExpr`.
+    lambda_stmt_expr: HashMap<StmtId, ExprId>,
+    /// Declaration inside a lambda body -> enclosing `LambdaExpr`.
+    lambda_decl_expr: HashMap<DeclId, ExprId>,
 }
 
 impl StringizedIndex {
@@ -174,6 +180,11 @@ impl StringizedIndex {
                         && let Some(targs) = extra.template_args
                     {
                         self.add_template_args(ast, targs);
+                    }
+                }
+                ExprKind::LambdaExpr => {
+                    if let Some(call_op) = ast.exprs.lambda(e).call_op {
+                        self.call_op_lambda_expr.insert(ast.first(call_op), e);
                     }
                 }
                 _ => {}
@@ -330,11 +341,22 @@ impl StringizedIndex {
     }
 
     fn record_returns(&mut self, ast: &Ast, func: DeclId, root: StmtId) {
+        let lam_expr = self.call_op_lambda_expr.get(&ast.first(func)).copied();
         let mut stack = vec![root];
         while let Some(s) = stack.pop() {
+            if let Some(le) = lam_expr {
+                self.lambda_stmt_expr.insert(s, le);
+            }
             match ast.stmts.get(s).kind() {
                 StmtKind::ReturnStmt => {
                     self.return_fn.insert(s, func);
+                }
+                StmtKind::DeclStmt => {
+                    if let Some(le) = lam_expr {
+                        for d in ast.lists.iter::<DeclId>(ast.stmts.decl_stmt_decls(s)) {
+                            self.lambda_decl_expr.insert(d, le);
+                        }
+                    }
                 }
                 StmtKind::CompoundStmt => {
                     stack.extend(ast.lists.iter::<StmtId>(ast.stmts.compound_body(s)));
@@ -376,8 +398,7 @@ impl StringizedIndex {
                 }
                 StmtKind::CXXCatchStmt => stack.push(ast.stmts.catch_block(s)),
                 StmtKind::CoroutineBodyStmt => stack.push(ast.stmts.coroutine_body(s).body),
-                StmtKind::DeclStmt
-                | StmtKind::ExprStmt
+                StmtKind::ExprStmt
                 | StmtKind::NullStmt
                 | StmtKind::BreakStmt
                 | StmtKind::ContinueStmt
@@ -433,6 +454,9 @@ impl StringizedIndex {
             lit_by_token_loc: HashMap::new(),
             parents: HashMap::new(),
             return_fn: HashMap::new(),
+            call_op_lambda_expr: HashMap::new(),
+            lambda_stmt_expr: HashMap::new(),
+            lambda_decl_expr: HashMap::new(),
         };
         idx.index_exprs(ast);
         idx.index_stmts(ast);
@@ -460,13 +484,92 @@ pub(super) fn classify(session: &RequalSession<'_, '_>, at: Loc) -> StringizedLa
     }
     let mut overall = StringizedLandingKind::Decays;
     for &lit in lits {
-        let kind = classify_undecayed(ast, index, lit, 0);
+        let mut kind = classify_undecayed(ast, index, lit, 0);
+        if kind == StringizedLandingKind::Decays
+            && reaches_manifestly_constant_evaluated(ast, index, lit)
+        {
+            kind = StringizedLandingKind::Unknown;
+        }
         overall = overall.join(kind);
         if overall == StringizedLandingKind::LengthObserved {
             return overall;
         }
     }
     overall
+}
+
+/// Returns `true` if `lit` reaches a manifestly constant-evaluated context
+/// (`[expr.const]/19`: template argument, `static_assert`, `if constexpr`,
+/// `constexpr`/`constinit` initializer, `case`, enumerator, bit-field width,
+/// `ConstantExpr`, or type-level expression). In any such context, even a
+/// decayed `const char *` can have its characters or length observed at compile
+/// time through a `constexpr` call, so the landing fails closed as `Unknown`.
+fn reaches_manifestly_constant_evaluated(ast: &Ast, index: &StringizedIndex, lit: ExprId) -> bool {
+    let mut visited = HashSet::new();
+    let mut stack = vec![(lit, 0usize)];
+    visited.insert(lit);
+    while let Some((cur, depth)) = stack.pop() {
+        if depth >= MAX_WALK_DEPTH {
+            return true;
+        }
+        for &parent in index.parents_of(cur) {
+            match parent {
+                Parent::TemplateArg | Parent::TypeExpr => return true,
+                Parent::TypeQuery => {}
+                Parent::Expr(p) => {
+                    if ast.exprs.get(p).kind() == ExprKind::ConstantExpr {
+                        return true;
+                    }
+                    if visited.insert(p) {
+                        stack.push((p, depth + 1));
+                    }
+                }
+                Parent::Stmt(s) => {
+                    let snode = ast.stmts.get(s);
+                    match snode.kind() {
+                        StmtKind::CaseStmt => return true,
+                        StmtKind::IfStmt if snode.aux() == IfKind::Constexpr as u16 => {
+                            return true;
+                        }
+                        _ => {}
+                    }
+                    if let Some(&le) = index.lambda_stmt_expr.get(&s)
+                        && visited.insert(le)
+                    {
+                        stack.push((le, depth + 1));
+                    }
+                }
+                Parent::Decl(d) => {
+                    match ast.decls.get(d).kind() {
+                        DeclKind::StaticAssert
+                        | DeclKind::EnumConstant
+                        | DeclKind::NonTypeTemplateParm => return true,
+                        DeclKind::Field
+                            if ast.decls.field(d).is_some_and(|f| f.bit_width == Some(cur)) =>
+                        {
+                            return true;
+                        }
+                        DeclKind::Var
+                        | DeclKind::VarTemplateSpecialization
+                        | DeclKind::VarTemplatePartialSpecialization
+                            if ast.decls.var(d).is_some_and(|v| {
+                                v.spec.is_constexpr() || v.spec.is_constinit()
+                            }) =>
+                        {
+                            return true;
+                        }
+                        _ => {}
+                    }
+                    if let Some(&le) = index.lambda_decl_expr.get(&d)
+                        && visited.insert(le)
+                    {
+                        stack.push((le, depth + 1));
+                    }
+                }
+            }
+        }
+    }
+    false
 }
 
 const MAX_WALK_DEPTH: usize = 64;
@@ -552,7 +655,9 @@ fn classify_undecayed_stmt(ast: &Ast, index: &StringizedIndex, s: StmtId) -> Str
             }
             K::Unknown
         }
-        StmtKind::CXXForRangeStmt | StmtKind::CXXExpansionStmt => K::LengthObserved,
+        // C++11 range-for (`for (char c : #expr)`) desugars to a hidden
+        // `auto&& __range = #expr` `VarDecl` handled in `classify_undecayed_decl`.
+        StmtKind::CXXExpansionStmt => K::LengthObserved,
         _ => K::Unknown,
     }
 }
@@ -577,7 +682,7 @@ fn classify_undecayed_expr(
             _ => K::Unknown,
         },
         ExprKind::ImplicitCastExpr => match ast.exprs.cast_kind(p) {
-            CastKind::ArrayToPointerDecay => classify_decayed(ast, index, p, false, depth),
+            CastKind::ArrayToPointerDecay => classify_decayed(ast, index, p, false, false, depth),
             CastKind::NoOp if is_array_type(ast, pnode.ty()) => {
                 classify_undecayed(ast, index, p, depth)
             }
@@ -585,7 +690,7 @@ fn classify_undecayed_expr(
             _ => K::Unknown,
         },
         k if k.is_explicit_cast() => match ast.exprs.cast_kind(p) {
-            CastKind::ArrayToPointerDecay => classify_decayed(ast, index, p, false, depth),
+            CastKind::ArrayToPointerDecay => classify_decayed(ast, index, p, false, true, depth),
             CastKind::ToVoid => K::Decays,
             _ if is_array_or_ref_to_array(ast, pnode.ty()) => K::LengthObserved,
             _ => K::Unknown,
@@ -636,11 +741,12 @@ fn classify_undecayed_expr(
             }
         }
         ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
-            if is_dependent_expr(ast, p) || resolve_call_callee(ast, p).is_none() {
+            if is_dependent_expr(ast, p) {
                 K::Unknown
             } else {
-                // Resolved call receiving an un-decayed string literal binds
-                // the literal directly as an array reference (`const char(&)[N]`).
+                // Resolved call (direct, member, operator, or function-pointer)
+                // receiving an un-decayed string literal binds the literal
+                // directly as an array reference (`const char(&)[N]`).
                 K::LengthObserved
             }
         }
@@ -657,6 +763,7 @@ fn classify_decayed(
     index: &StringizedIndex,
     cur: ExprId,
     through_cond_op: bool,
+    explicit_ptr_cast: bool,
     depth: usize,
 ) -> StringizedLandingKind {
     use StringizedLandingKind as K;
@@ -681,9 +788,15 @@ fn classify_decayed(
             Parent::TypeExpr => K::Unknown,
             Parent::Decl(d) => classify_decayed_decl(ast, d, through_cond_op),
             Parent::Stmt(s) => classify_decayed_stmt(ast, s, through_cond_op),
-            Parent::Expr(p) => {
-                classify_decayed_expr(ast, index, p, cur, through_cond_op, depth + 1)
-            }
+            Parent::Expr(p) => classify_decayed_expr(
+                ast,
+                index,
+                p,
+                cur,
+                through_cond_op,
+                explicit_ptr_cast,
+                depth + 1,
+            ),
         };
         overall = overall.join(k);
         if overall == K::LengthObserved {
@@ -751,6 +864,7 @@ fn classify_decayed_expr(
     p: ExprId,
     child: ExprId,
     through_cond_op: bool,
+    explicit_ptr_cast: bool,
     depth: usize,
 ) -> StringizedLandingKind {
     use StringizedLandingKind as K;
@@ -761,14 +875,16 @@ fn classify_decayed_expr(
         | ExprKind::ExprWithCleanups
         | ExprKind::OpaqueValueExpr
         | ExprKind::MaterializeTemporaryExpr
-        | ExprKind::CXXBindTemporaryExpr => classify_decayed(ast, index, p, through_cond_op, depth),
+        | ExprKind::CXXBindTemporaryExpr => {
+            classify_decayed(ast, index, p, through_cond_op, explicit_ptr_cast, depth)
+        }
         ExprKind::ImplicitCastExpr => match ast.exprs.cast_kind(p) {
             CastKind::NoOp
             | CastKind::BitCast
             | CastKind::PointerToBoolean
             | CastKind::AddressSpaceConversion
             | CastKind::ConstructorConversion => {
-                classify_decayed(ast, index, p, through_cond_op, depth)
+                classify_decayed(ast, index, p, through_cond_op, explicit_ptr_cast, depth)
             }
             CastKind::ToVoid => K::Decays,
             _ => K::Unknown,
@@ -782,7 +898,7 @@ fn classify_decayed_expr(
             | CastKind::AddressSpaceConversion => {
                 // An explicit cast fixes the result type independently of any
                 // enclosing conditional operator's arm lengths.
-                classify_decayed(ast, index, p, false, depth)
+                classify_decayed(ast, index, p, false, true, depth)
             }
             _ => K::Unknown,
         },
@@ -796,7 +912,9 @@ fn classify_decayed_expr(
         ExprKind::ArraySubscriptExpr => K::LengthObserved,
         ExprKind::UnaryOperator => match ast.exprs.unary_op(p) {
             UnaryOp::LNot => K::Decays,
-            UnaryOp::Extension => classify_decayed(ast, index, p, through_cond_op, depth),
+            UnaryOp::Extension => {
+                classify_decayed(ast, index, p, through_cond_op, explicit_ptr_cast, depth)
+            }
             _ => K::Unknown,
         },
         ExprKind::BinaryOperator => match ast.exprs.binary_op(p) {
@@ -813,7 +931,7 @@ fn classify_decayed_expr(
             BinaryOp::Comma => {
                 let [lhs, rhs] = ast.exprs.operands(p);
                 if child == rhs {
-                    classify_decayed(ast, index, p, through_cond_op, depth)
+                    classify_decayed(ast, index, p, through_cond_op, explicit_ptr_cast, depth)
                 } else if child == lhs {
                     K::Decays
                 } else {
@@ -825,7 +943,7 @@ fn classify_decayed_expr(
         ExprKind::ConditionalOperator => {
             let [then_arm, else_arm] = ast.exprs.cond_arms(p);
             if child == then_arm || child == else_arm {
-                classify_decayed(ast, index, p, true, depth)
+                classify_decayed(ast, index, p, !explicit_ptr_cast, explicit_ptr_cast, depth)
             } else {
                 // Condition operand (`#expr ? a : b`): pointer-to-bool only.
                 K::Decays
@@ -835,7 +953,7 @@ fn classify_decayed_expr(
             let [common, _cond, true_arm, false_arm] =
                 ast.exprs.binary_conditional_operands(p, &ast.lists);
             if child == common || child == true_arm || child == false_arm {
-                classify_decayed(ast, index, p, true, depth)
+                classify_decayed(ast, index, p, !explicit_ptr_cast, explicit_ptr_cast, depth)
             } else {
                 K::Decays
             }
@@ -844,24 +962,164 @@ fn classify_decayed_expr(
             if is_dependent_expr(ast, p) {
                 return K::Unknown;
             }
-            classify_decayed_wrapper_parents(ast, index, p, through_cond_op, depth, K::Unknown)
+            classify_decayed_wrapper_parents(
+                ast,
+                index,
+                p,
+                through_cond_op,
+                explicit_ptr_cast,
+                depth,
+                K::Unknown,
+            )
         }
         ExprKind::CXXThrowExpr => K::Decays,
         ExprKind::CallExpr | ExprKind::CXXMemberCallExpr | ExprKind::CXXOperatorCallExpr => {
-            classify_decayed_call(ast, p, child)
+            classify_decayed_call(ast, p, child, explicit_ptr_cast)
         }
         ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
-            let ctor_kind = classify_decayed_construct(ast, p, child);
+            let ctor_kind = classify_decayed_construct(ast, p, child, explicit_ptr_cast);
             if ctor_kind != K::Decays {
                 return ctor_kind;
             }
-            // Also walk upward in case this converting constructor was selected
-            // as an argument conversion to an overloaded outer call that has a
-            // competing `const char(&)[N]` sibling.
-            classify_decayed_wrapper_parents(ast, index, p, through_cond_op, depth, K::Decays)
+            if pnode.kind() == ExprKind::CXXConstructExpr {
+                // Only an implicit converting constructor (`ConstructorConversion`)
+                // can serve as an argument conversion to an enclosing call,
+                // operator, or constructor whose overload set may have a
+                // competing `const char(&)[N]` sibling.
+                classify_after_converting_ctor(
+                    ast,
+                    index,
+                    p,
+                    through_cond_op,
+                    explicit_ptr_cast,
+                    depth,
+                )
+            } else {
+                K::Decays
+            }
         }
         _ => K::Unknown,
     }
+}
+
+fn classify_after_converting_ctor(
+    ast: &Ast,
+    index: &StringizedIndex,
+    ctor_expr: ExprId,
+    through_cond_op: bool,
+    explicit_ptr_cast: bool,
+    depth: usize,
+) -> StringizedLandingKind {
+    use StringizedLandingKind as K;
+    let mut overall = K::Decays;
+    for &parent in index.parents_of(ctor_expr) {
+        if let Parent::Expr(conv) = parent
+            && ast.exprs.get(conv).kind() == ExprKind::ImplicitCastExpr
+            && ast.exprs.cast_kind(conv) == CastKind::ConstructorConversion
+        {
+            let k = classify_converting_ctor_consumer(
+                ast,
+                index,
+                conv,
+                through_cond_op,
+                explicit_ptr_cast,
+                depth + 1,
+            );
+            overall = overall.join(k);
+            if overall == K::LengthObserved {
+                return overall;
+            }
+        }
+    }
+    overall
+}
+
+fn classify_converting_ctor_consumer(
+    ast: &Ast,
+    index: &StringizedIndex,
+    cur: ExprId,
+    through_cond_op: bool,
+    explicit_ptr_cast: bool,
+    depth: usize,
+) -> StringizedLandingKind {
+    use StringizedLandingKind as K;
+    if depth >= MAX_WALK_DEPTH {
+        return K::Unknown;
+    }
+    let mut overall = K::Decays;
+    for &parent in index.parents_of(cur) {
+        let k = match parent {
+            Parent::Decl(d) => {
+                if ast.decls.is_decomposition(d) {
+                    K::LengthObserved
+                } else {
+                    K::Decays
+                }
+            }
+            Parent::Stmt(_) | Parent::TypeQuery => K::Decays,
+            Parent::TemplateArg => K::LengthObserved,
+            Parent::TypeExpr => K::Unknown,
+            Parent::Expr(ep) => match ast.exprs.get(ep).kind() {
+                ExprKind::ParenExpr
+                | ExprKind::ConstantExpr
+                | ExprKind::ExprWithCleanups
+                | ExprKind::OpaqueValueExpr
+                | ExprKind::MaterializeTemporaryExpr
+                | ExprKind::CXXBindTemporaryExpr => classify_converting_ctor_consumer(
+                    ast,
+                    index,
+                    ep,
+                    through_cond_op,
+                    explicit_ptr_cast,
+                    depth + 1,
+                ),
+                ExprKind::ImplicitCastExpr
+                    if matches!(
+                        ast.exprs.cast_kind(ep),
+                        CastKind::NoOp | CastKind::ConstructorConversion
+                    ) =>
+                {
+                    classify_converting_ctor_consumer(
+                        ast,
+                        index,
+                        ep,
+                        through_cond_op,
+                        explicit_ptr_cast,
+                        depth + 1,
+                    )
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXMemberCallExpr
+                | ExprKind::CXXOperatorCallExpr => {
+                    classify_decayed_call(ast, ep, cur, explicit_ptr_cast)
+                }
+                ExprKind::CXXConstructExpr | ExprKind::CXXTemporaryObjectExpr => {
+                    classify_decayed_construct(ast, ep, cur, explicit_ptr_cast)
+                }
+                ExprKind::InitListExpr => {
+                    if is_dependent_expr(ast, ep) {
+                        K::Unknown
+                    } else {
+                        classify_decayed_wrapper_parents(
+                            ast,
+                            index,
+                            ep,
+                            through_cond_op,
+                            explicit_ptr_cast,
+                            depth + 1,
+                            K::Decays,
+                        )
+                    }
+                }
+                _ => K::Decays,
+            },
+        };
+        overall = overall.join(k);
+        if overall == K::LengthObserved {
+            return overall;
+        }
+    }
+    overall
 }
 
 fn classify_decayed_wrapper_parents(
@@ -869,6 +1127,7 @@ fn classify_decayed_wrapper_parents(
     index: &StringizedIndex,
     p: ExprId,
     through_cond_op: bool,
+    explicit_ptr_cast: bool,
     depth: usize,
     empty_fallback: StringizedLandingKind,
 ) -> StringizedLandingKind {
@@ -888,9 +1147,15 @@ fn classify_decayed_wrapper_parents(
                 }
             }
             Parent::Stmt(_) => K::Decays,
-            Parent::Expr(ep) => {
-                classify_decayed_expr(ast, index, ep, p, through_cond_op, depth + 1)
-            }
+            Parent::Expr(ep) => classify_decayed_expr(
+                ast,
+                index,
+                ep,
+                p,
+                through_cond_op,
+                explicit_ptr_cast,
+                depth + 1,
+            ),
             Parent::TypeQuery => {
                 if through_cond_op {
                     K::LengthObserved
@@ -906,8 +1171,15 @@ fn classify_decayed_wrapper_parents(
     overall
 }
 
-/// Checks a resolved call receiving a decayed string literal as `arg_expr`.
-fn classify_decayed_call(ast: &Ast, call: ExprId, arg_expr: ExprId) -> StringizedLandingKind {
+/// Checks a resolved call receiving a decayed string literal as `arg_expr`,
+/// certifying solely through sema's counterfactual overload-resolution check
+/// recorded in `ast.stringized_call_checks`.
+fn classify_decayed_call(
+    ast: &Ast,
+    call: ExprId,
+    arg_expr: ExprId,
+    explicit_ptr_cast: bool,
+) -> StringizedLandingKind {
     use StringizedLandingKind as K;
     if is_dependent_expr(ast, call) {
         return K::Unknown;
@@ -917,97 +1189,31 @@ fn classify_decayed_call(ast: &Ast, call: ExprId, arg_expr: ExprId) -> Stringize
         // `arg_expr` is the callee itself (e.g. invalid/non-argument slot).
         return K::Unknown;
     };
-    let Some(target) = resolve_call_callee(ast, call) else {
-        // Indirect call through a function pointer (`fp(#expr)`): single
-        // concrete prototype, no overload set.
-        let callee_ty = ast.exprs.get(ast.exprs.callee(call)).ty();
-        return match ast.types.canonical_view(callee_ty) {
-            TypeView::Pointer(pointee) => match ast.types.proto(pointee) {
-                Some(proto) => {
-                    let params = ast.types.params(proto);
-                    if let Some(&pty) = params.get(arg_idx) {
-                        if param_may_observe_array_length(ast, pty, true) {
-                            K::LengthObserved
-                        } else {
-                            K::Decays
-                        }
-                    } else if proto.variadic() {
-                        K::Decays
-                    } else {
-                        K::Unknown
-                    }
-                }
-                None => K::Unknown,
-            },
-            _ => K::Unknown,
-        };
-    };
-
-    let callee_decl = target.decl;
-    let callee_name = ast.decls.get(callee_decl).name();
-    // String user-defined literal (`#expr ""_sv` passes `(ptr, len)`):
-    // length is explicitly synthesized and observed!
-    if callee_name.kind() == DeclNameKind::LiteralOperator {
-        return K::LengthObserved;
-    }
-
-    let is_operator_call = ast.exprs.get(call).kind() == ExprKind::CXXOperatorCallExpr;
-    let Some(callee_param_idx) = call_param_index(ast, callee_decl, arg_idx, is_operator_call)
-    else {
-        return K::Unknown;
-    };
-
-    // Check the selected callee's own parameter type first.
-    if fn_param_observes_length(ast, callee_decl, callee_param_idx) {
-        return K::LengthObserved;
-    }
-
-    // Collect every candidate sibling in the overload set that could compete if
-    // `#expr`'s array length changes.
-    let mut visited_ctxs = HashSet::new();
-    let mut candidates = Vec::new();
-    if let Some(ctx) = ast.decls.get(callee_decl).ctx() {
-        collect_overloads_in_ctx(ast, ctx, callee_name, &mut visited_ctxs, &mut candidates);
-    }
-    if let Some(found) = target.found_decl
-        && let Some(found_ctx) = ast.decls.get(found).ctx()
+    if let Some(callee_decl) = resolve_call_callee(ast, call)
+        && ast.decls.get(callee_decl).name().kind() == DeclNameKind::LiteralOperator
     {
-        collect_overloads_in_ctx(ast, found_ctx, callee_name, &mut visited_ctxs, &mut candidates);
+        // String user-defined literal (`#expr ""_sv` passes `(ptr, len)`):
+        // length is explicitly synthesized and observed.
+        return K::LengthObserved;
     }
-    if is_operator_call {
-        // Operator calls may combine member candidates on arg 0's class and
-        // non-member candidates in its enclosing namespace or TU.
-        if let Some(&lhs) = args.first()
-            && let Some(rec) = record_of_expr(ast, lhs)
-        {
-            collect_overloads_in_ctx(ast, rec, callee_name, &mut visited_ctxs, &mut candidates);
-            if let Some(ns_ctx) = ast.decls.get(rec).ctx() {
-                collect_overloads_in_ctx(
-                    ast,
-                    ns_ctx,
-                    callee_name,
-                    &mut visited_ctxs,
-                    &mut candidates,
-                );
-            }
-        }
-        collect_overloads_in_ctx(ast, ast.tu, callee_name, &mut visited_ctxs, &mut candidates);
+    if explicit_ptr_cast {
+        // An explicit pointer cast (`static_cast<const char *>(#expr)`) already
+        // fixed the argument type to a pointer before overload resolution, so
+        // changing the literal's array bound cannot affect the call.
+        return K::Decays;
     }
-
-    for cand in candidates {
-        let Some(c_idx) = call_param_index(ast, cand, arg_idx, is_operator_call) else {
-            continue;
-        };
-        if fn_param_observes_length(ast, cand, c_idx) {
-            return K::LengthObserved;
-        }
-    }
-
-    K::Decays
+    lookup_sema_call_check(ast, call, arg_idx)
 }
 
-/// Checks a constructor invocation receiving a decayed string literal.
-fn classify_decayed_construct(ast: &Ast, expr: ExprId, arg_expr: ExprId) -> StringizedLandingKind {
+/// Checks a constructor invocation receiving a decayed string literal, certifying
+/// solely through sema's counterfactual constructor-selection check recorded in
+/// `ast.stringized_call_checks`.
+fn classify_decayed_construct(
+    ast: &Ast,
+    expr: ExprId,
+    arg_expr: ExprId,
+    explicit_ptr_cast: bool,
+) -> StringizedLandingKind {
     use StringizedLandingKind as K;
     if is_dependent_expr(ast, expr) {
         return K::Unknown;
@@ -1016,46 +1222,29 @@ fn classify_decayed_construct(ast: &Ast, expr: ExprId, arg_expr: ExprId) -> Stri
     let Some(arg_idx) = args.iter().position(|&a| a == arg_expr) else {
         return K::Unknown;
     };
-    let ctor = ast.exprs.constructor(expr);
-    if fn_param_observes_length(ast, ctor, arg_idx) {
-        return K::LengthObserved;
+    if explicit_ptr_cast {
+        return K::Decays;
     }
-    if let Some(record) = ast.decls.get(ctor).ctx() {
-        let def = ast.definition(record).unwrap_or(record);
-        for cand in ast.constructors(def).iter() {
-            let resolved = unwrap_candidate(ast, cand);
-            if fn_param_observes_length(ast, resolved, arg_idx) {
-                return K::LengthObserved;
-            }
-        }
-    }
-    K::Decays
+    lookup_sema_call_check(ast, expr, arg_idx)
 }
 
-struct CalleeTarget {
-    decl: DeclId,
-    found_decl: Option<DeclId>,
+fn lookup_sema_call_check(ast: &Ast, expr: ExprId, arg_idx: usize) -> StringizedLandingKind {
+    let key = (expr, u32::try_from(arg_idx).unwrap_or(u32::MAX));
+    match ast.stringized_call_checks.get(&key) {
+        Some(StringizedCallCheck::Decays) => StringizedLandingKind::Decays,
+        Some(StringizedCallCheck::LengthObserved) => StringizedLandingKind::LengthObserved,
+        Some(StringizedCallCheck::Unknown) | None => StringizedLandingKind::Unknown,
+    }
 }
 
-fn resolve_call_callee(ast: &Ast, call: ExprId) -> Option<CalleeTarget> {
+fn resolve_call_callee(ast: &Ast, call: ExprId) -> Option<DeclId> {
     let mut e = ast.exprs.callee(call);
     for _ in 0..16 {
         let node = ast.exprs.get(e);
         match node.kind() {
-            ExprKind::DeclRefExpr => {
+            ExprKind::DeclRefExpr | ExprKind::MemberExpr => {
                 let d = ast.exprs.decl(e);
-                if !is_callable_decl(ast, d) {
-                    return None;
-                }
-                let found_decl = ast.exprs.decl_ref_extra(e).and_then(|x| x.found_decl);
-                return Some(CalleeTarget { decl: d, found_decl });
-            }
-            ExprKind::MemberExpr => {
-                let d = ast.exprs.decl(e);
-                if !is_callable_decl(ast, d) {
-                    return None;
-                }
-                return Some(CalleeTarget { decl: d, found_decl: None });
+                return is_callable_decl(ast, d).then_some(d);
             }
             ExprKind::ParenExpr | ExprKind::ImplicitCastExpr => {
                 e = ast.exprs.first_child(e, &ast.lists)?;
@@ -1075,169 +1264,6 @@ fn is_callable_decl(ast: &Ast, d: DeclId) -> bool {
             | DeclKind::CXXConversion
             | DeclKind::FunctionTemplate
     )
-}
-
-fn unwrap_candidate(ast: &Ast, mut d: DeclId) -> DeclId {
-    for _ in 0..8 {
-        match ast.decls.get(d).kind() {
-            DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
-                if let Some(target) = ast.using_target(d) {
-                    d = target;
-                } else {
-                    break;
-                }
-            }
-            DeclKind::FunctionTemplate => {
-                if let Some(pattern) = ast.template_info(d).and_then(|ti| ti.pattern) {
-                    d = pattern;
-                } else {
-                    break;
-                }
-            }
-            _ => break,
-        }
-    }
-    d
-}
-
-fn call_param_index(
-    ast: &Ast,
-    cand: DeclId,
-    arg_idx: usize,
-    is_operator_call: bool,
-) -> Option<usize> {
-    let decl = ast.decls.get(cand);
-    if is_operator_call
-        && decl.kind() == DeclKind::CXXMethod
-        && ast.decls.function(cand).is_some_and(|f| !f.spec.has_explicit_object())
-    {
-        arg_idx.checked_sub(1)
-    } else {
-        Some(arg_idx)
-    }
-}
-
-fn collect_overloads_in_ctx(
-    ast: &Ast,
-    ctx: DeclId,
-    name: DeclName,
-    visited_ctxs: &mut HashSet<DeclId>,
-    out: &mut Vec<DeclId>,
-) {
-    let primary = ast.first(ctx);
-    if !visited_ctxs.insert(primary) {
-        return;
-    }
-    for d in ast.lookup_local(primary, name).iter() {
-        let resolved = unwrap_candidate(ast, d);
-        if is_callable_decl(ast, resolved) {
-            out.push(resolved);
-        }
-    }
-    if matches!(
-        ast.decls.get(primary).kind(),
-        DeclKind::CXXRecord
-            | DeclKind::ClassTemplateSpecialization
-            | DeclKind::ClassTemplatePartialSpecialization
-    ) {
-        let def = ast.definition(primary).unwrap_or(primary);
-        for base in ast.decls.bases(def, &ast.lists) {
-            if let Some(base_rec) = ast.types.as_record(base.ty) {
-                collect_overloads_in_ctx(ast, base_rec, name, visited_ctxs, out);
-            }
-        }
-    }
-}
-
-fn fn_param_observes_length(ast: &Ast, fn_decl: DeclId, param_idx: usize) -> bool {
-    let Some(ty) = ast.decls.get(fn_decl).ty() else { return false };
-    let Some(proto) = ast.types.proto(ty) else { return false };
-    let params = ast.types.params(proto);
-    if let Some(&param_ty) = params.get(param_idx) {
-        return param_may_observe_array_length(ast, param_ty, true);
-    }
-    // Check for a trailing parameter pack in a function template pattern
-    // (e.g. `template <class... Ts> void f(const Ts&...)`).
-    if let Some(&last_ty) = params.last()
-        && matches!(ast.types.canonical_view(last_ty), TypeView::PackExpansion { pattern, .. }
-            if param_may_observe_array_length(ast, pattern, true))
-    {
-        return true;
-    }
-    false
-}
-
-/// Returns `true` if a parameter of type `param_ty` can bind an array
-/// reference, deduce a template type/bound from `const char[N]`, or (when
-/// `allow_user_conv` is `true`, per `[over.ics.user]`) implicitly construct a
-/// class whose non-explicit converting constructor observes `const char[N]`.
-fn param_may_observe_array_length(ast: &Ast, param_ty: QualType, allow_user_conv: bool) -> bool {
-    match ast.types.canonical_view(param_ty) {
-        TypeView::ConstantArray(_)
-        | TypeView::DependentSizedArray { .. }
-        | TypeView::IncompleteArray(_)
-        | TypeView::VariableArray { .. } => true,
-        TypeView::LValueRef(inner) | TypeView::RValueRef(inner) => {
-            match ast.types.canonical_view(inner) {
-                TypeView::ConstantArray(_)
-                | TypeView::DependentSizedArray { .. }
-                | TypeView::IncompleteArray(_)
-                | TypeView::VariableArray { .. }
-                | TypeView::TemplateTypeParm(_)
-                | TypeView::CanonTemplateTypeParm { .. }
-                | TypeView::Auto { .. }
-                | TypeView::DependentName { .. }
-                | TypeView::DependentTemplateSpecialization { .. } => true,
-                TypeView::Record(rec) if allow_user_conv => {
-                    record_has_length_observing_converting_ctor(ast, rec)
-                }
-                _ => false,
-            }
-        }
-        TypeView::PackExpansion { pattern, .. } => {
-            param_may_observe_array_length(ast, pattern, allow_user_conv)
-        }
-        TypeView::Record(rec) if allow_user_conv => {
-            record_has_length_observing_converting_ctor(ast, rec)
-        }
-        TypeView::Auto { deduced: Some(d), .. } => {
-            param_may_observe_array_length(ast, d, allow_user_conv)
-        }
-        // Pointers, builtins, enums, member pointers, and by-value template
-        // parameters (`template <class T> void f(T)`, which decays
-        // `const char[N]` to `const char *` per `[temp.deduct.call]/2`) do not
-        // observe the array bound.
-        _ => false,
-    }
-}
-
-fn record_has_length_observing_converting_ctor(ast: &Ast, rec: DeclId) -> bool {
-    let def = ast.definition(rec).unwrap_or(rec);
-    for cand in ast.constructors(def).iter() {
-        let ctor = unwrap_candidate(ast, cand);
-        if ast.decls.function(ctor).is_some_and(|f| f.spec.is_explicit()) {
-            continue;
-        }
-        let Some(ty) = ast.decls.get(ctor).ty() else { continue };
-        let Some(proto) = ast.types.proto(ty) else { continue };
-        let Some(&p0) = ast.types.params(proto).first() else { continue };
-        // At most one user-defined conversion is allowed in an implicit
-        // conversion sequence (`[over.ics.user]`), so `p0` cannot chain into a
-        // second converting constructor (including copy/move constructors).
-        if param_may_observe_array_length(ast, p0, false) {
-            return true;
-        }
-    }
-    false
-}
-
-fn record_of_expr(ast: &Ast, expr: ExprId) -> Option<DeclId> {
-    let ty = ast.exprs.get(expr).ty();
-    match ast.types.canonical_view(ty) {
-        TypeView::Record(rec) => Some(rec),
-        TypeView::LValueRef(inner) | TypeView::RValueRef(inner) => ast.types.as_record(inner),
-        _ => None,
-    }
 }
 
 fn is_dependent_expr(ast: &Ast, e: ExprId) -> bool {

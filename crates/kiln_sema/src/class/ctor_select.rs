@@ -80,7 +80,90 @@ impl Sema<'_, '_> {
         no_udc: bool,
     ) -> Selected {
         let (set, out) = self.ctor_overload(class, args, style, actual_ctor, no_udc);
+        if self.records_written_refs()
+            && let OvlOutcome::Success(b) = out
+            && set.args.iter().all(|a| a.list.is_none())
+        {
+            let probed_args = self.collect_probed_args(args, 0, 0);
+            if !probed_args.is_empty() {
+                let winner = Self::snapshot_winner(&set, b);
+                let loc = args.first().map_or(Loc::INVALID, |&a| self.begin_loc(a));
+                self.written_walk_prov.stringized_probes.pending_ctor =
+                    Some(crate::overload::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: crate::overload::stringized_probe::PendingProbeKind::Construct {
+                            class,
+                            style,
+                            actual_ctor,
+                            no_udc,
+                            args: set.args.clone(),
+                            winner,
+                            loc,
+                        },
+                    });
+            }
+        }
         self.selected_of(set, out)
+    }
+
+    /// Replays constructor overload resolution with counterfactual `ArgInfo`
+    /// types for a macro-spelled string-literal argument check (WP-5330).
+    pub(crate) fn probe_ctor_overload(
+        &mut self,
+        class: DeclId,
+        args: &[crate::overload::ArgInfo],
+        style: InitStyle,
+        actual_ctor: bool,
+        no_udc: bool,
+        loc: Loc,
+    ) -> (OverloadCandidateSet, OvlOutcome) {
+        let _ = actual_ctor;
+        let c = self.class_def(class);
+        let (kind, opts, by_ctor) = if style == InitStyle::Copy {
+            let same_or_derived = match args {
+                [a] => {
+                    let cty = self.class_type(c);
+                    self.ast.types.as_record(a.ty).is_some_and(|r| {
+                        crate::conv::bases::same_class(self, r, c)
+                            || self.derived_from_at(a.ty, cty, loc)
+                    })
+                }
+                _ => false,
+            };
+            let opts = if same_or_derived && !no_udc {
+                IcsOptions::NONE
+            } else {
+                IcsOptions::SUPPRESS_UDC
+            };
+            (SetKind::CopyInit, opts, same_or_derived)
+        } else if no_udc {
+            (SetKind::Normal, IcsOptions::SUPPRESS_UDC, true)
+        } else {
+            (SetKind::Normal, IcsOptions::NONE, true)
+        };
+        let mut set = self.begin_set(kind, loc);
+        if by_ctor {
+            self.defer_templates(&mut set);
+        }
+        set.args.extend_from_slice(args);
+        if let [arg] = args
+            && style == InitStyle::Copy
+            && self.ast.types.as_record(arg.ty).is_none()
+        {
+            self.add_converting_ctor_candidates(&mut set, c, opts);
+        } else {
+            let opts =
+                if args.len() == 1 && matches!(style, InitStyle::Direct | InitStyle::DirectList) {
+                    opts.with(IcsOptions::DIRECT_COPY_CTOR)
+                } else {
+                    opts
+                };
+            self.add_ctor_candidates_ex(&mut set, c, opts, false, style == InitStyle::Copy);
+        }
+        let out = self.resolve_set(&mut set);
+        let out = self.elision_against_ctors(&mut set, out, c);
+        (set, out)
     }
 
     /// The resolved candidate set of [`Sema::resolve_ctor_opts`], kept for

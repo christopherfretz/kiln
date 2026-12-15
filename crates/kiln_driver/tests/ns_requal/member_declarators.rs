@@ -421,13 +421,13 @@ fn moved_declarators_report_why_their_class_qualifiers_cannot_be_rewritten() {
                     };
                     assert_eq!(
                         respell_admissible(session, id, 0, target, false),
-                        Err(reason),
+                        Err(reason.clone()),
                         "c{compat} {label}: ordinary respelling",
                     );
                     for form in [Unrooted, ParenthesizedRooted, TrailingReturn] {
                         assert_eq!(
                             respell_member_declarator_admissible(session, id, 0, target, form),
-                            Err(reason),
+                            Err(reason.clone()),
                             "c{compat} {label} {form:?}",
                         );
                     }

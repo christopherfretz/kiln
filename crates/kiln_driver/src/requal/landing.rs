@@ -35,7 +35,7 @@ pub use stringized::StringizedLandingKind;
 
 /// Why one landing of a macro-written edit is refused
 /// ([`RequalReason::Landing`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum LandingReason {
     /// The unit has no full preprocessing record (off, or `Structure`).
     NoRecord,
@@ -46,11 +46,13 @@ pub enum LandingReason {
     Unrecorded,
     /// A copy of the bytes was stringized.
     Stringized,
-    /// A stringized copy delivered a literal whose AST landing was not proved
-    /// to decay cleanly to a character pointer (WP-5330): either its array
-    /// length/type is observed ([`StringizedLandingKind::LengthObserved`]) or
-    /// its landing could not be classified ([`StringizedLandingKind::Unknown`]).
-    StringizedLanding(StringizedLandingKind),
+    /// One or more stringized copies delivered literals whose AST landings
+    /// were not all proved to decay cleanly to a character pointer (WP-5330).
+    /// Lists every delivered stringized landing's classification in
+    /// preprocessing order (at least one entry is
+    /// [`StringizedLandingKind::LengthObserved`] or
+    /// [`StringizedLandingKind::Unknown`]).
+    StringizedLanding(Vec<StringizedLandingKind>),
     /// A copy of the bytes was joined by `##`, or the edit's own token is
     /// one `##` made.
     Pasted,
@@ -140,7 +142,7 @@ impl PlacementCertificate {
     /// # Errors
     /// The first refused landing's reason.
     pub fn admissible(&self) -> Result<(), RequalReason> {
-        self.landings.iter().try_for_each(|l| l.verdict)
+        self.landings.iter().try_for_each(|l| l.verdict.clone())
     }
 }
 
@@ -208,7 +210,7 @@ pub fn respell_stringized_argument_admissible(
                 landing.verdict = if kind == StringizedLandingKind::Decays {
                     Ok(())
                 } else {
-                    Err(RequalReason::Landing(LandingReason::StringizedLanding(kind)))
+                    Err(RequalReason::Landing(LandingReason::StringizedLanding(vec![kind])))
                 };
             } else {
                 let reason = first
@@ -220,7 +222,14 @@ pub fn respell_stringized_argument_admissible(
             }
         }
     }
-    cert.admissible()?;
+    if let Err(err) = cert.admissible() {
+        if matches!(err, RequalReason::Landing(LandingReason::StringizedLanding(_))) {
+            let all_kinds: Vec<StringizedLandingKind> =
+                cert.landings.iter().filter_map(|l| l.stringized_kind).collect();
+            return Err(RequalReason::Landing(LandingReason::StringizedLanding(all_kinds)));
+        }
+        return Err(err);
+    }
     let _mode = MacroMode::enter(session);
     let path = check_spelling(session, row, replaced, target, rooted, true, None)?;
     Ok((path, cert))

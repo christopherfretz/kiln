@@ -111,7 +111,7 @@ fn pasted_qualifier_head_refuses() {
                 let refusal = RequalReason::Landing(LandingReason::Pasted);
                 assert_eq!(
                     placement_certificate(&session, terminal, 1, target, true),
-                    Err(refusal),
+                    Err(refusal.clone()),
                     "{definition}, compatibility {compat}",
                 );
                 assert_eq!(
@@ -140,7 +140,7 @@ fn pasted_terminal_still_checks_lookup_at_other_expansions() {
             let target = session.projected_ref_owner(terminal).unwrap();
             let cert = placement_certificate(&session, terminal, 1, target, true).unwrap();
             assert_eq!(
-                cert.landings.iter().map(|landing| landing.verdict).collect::<Vec<_>>(),
+                cert.landings.iter().map(|landing| landing.verdict.clone()).collect::<Vec<_>>(),
                 [Ok(()), Ok(()), Err(RequalReason::QualifierUnstable)],
                 "{cert:?}",
             );

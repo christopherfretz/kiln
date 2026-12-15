@@ -579,6 +579,32 @@ impl Sema<'_, '_> {
         }
         let out = self.resolve_set(&mut set);
         self.ovl.lists.truncate(mark);
+        if self.records_written_refs()
+            && let super::OvlOutcome::Success(b) = out
+            && braced.iter().all(Option::is_none)
+            && let Some(object) = set.object
+        {
+            let probed_args = self.collect_probed_args(args, 0, 0);
+            if !probed_args.is_empty() {
+                let winner = Self::snapshot_winner(&set, b);
+                let cands: Vec<(DeclId, DeclId)> =
+                    m.decls.iter().copied().zip(m.found.iter().copied()).collect();
+                self.written_walk_prov.stringized_probes.pending_call =
+                    Some(super::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: super::stringized_probe::PendingProbeKind::MemberCall {
+                            object,
+                            cands,
+                            explicit: m.targs,
+                            args: set.args.clone(),
+                            winner,
+                            loc,
+                            poi: self.templ.deduce_poi,
+                        },
+                    });
+            }
+        }
         let won = self.call_winner(&set, out, name, loc, loc, true);
         let won = won.map(|b| {
             let c = set.cand(b);

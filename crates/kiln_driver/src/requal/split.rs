@@ -58,7 +58,7 @@ pub struct OpeningWrapSegment {
 }
 
 /// Why a segmented in-place namespace split session could not be certified.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SplitSegmentRefusal {
     /// Index of the offending segment in the input `segments` slice, if known.
     pub segment: Option<usize>,

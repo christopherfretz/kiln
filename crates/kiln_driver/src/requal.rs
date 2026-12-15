@@ -1485,7 +1485,7 @@ pub struct AddedUsingDirective<'a> {
 }
 
 /// Why a namespace qualifier edit could not be certified at the written site.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RequalReason {
     /// An insertion needs the leader of an unqualified name.
     NotLeader,

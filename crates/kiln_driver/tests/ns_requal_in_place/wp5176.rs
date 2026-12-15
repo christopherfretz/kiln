@@ -291,7 +291,7 @@ fn a_header_refusal_names_the_failing_fate() {
                 let openings = legacy_openings(fe);
                 let op = openings[0];
                 let refusal = split(fe, &[op], &[whole(op, Moved)]).unwrap_err();
-                assert_eq!(refusal.reason, R::Landing(case.reason), "{}", case.source);
+                assert_eq!(refusal.reason, R::Landing(case.reason.clone()), "{}", case.source);
                 assert_eq!(refusal.segment, Some(0));
                 assert_eq!(refusal.opening, Some(op));
                 assert_eq!(

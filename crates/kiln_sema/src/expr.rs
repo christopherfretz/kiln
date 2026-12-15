@@ -7118,6 +7118,7 @@ impl Sema<'_, '_> {
         // The reference a one-candidate overload set resolved to, whose
         // written reference waits for the argument conversions.
         let mut single = None;
+        self.written_walk_prov.stringized_probes.pending_call = None;
         let callee = if !self.expr_is_type_dependent(callee)
             && !args_dep
             && let Some((ule, addr)) = self.overload_operand(callee)
@@ -7172,6 +7173,7 @@ impl Sema<'_, '_> {
         } else {
             callee
         };
+        let mut call_probe = self.written_walk_prov.stringized_probes.pending_call.take();
         if self.expr_is_type_dependent(callee) || args_dep {
             // A braced-init-list argument is kept as written (nested
             // lists included) and list-initializes its parameter at
@@ -7249,7 +7251,7 @@ impl Sema<'_, '_> {
         }
         let call_place = self.expr_row_performer(callee);
         if let Some(e) = self.with_selection_place(call_place, |s| {
-            s.try_member_call(callee, args, &mut braced, loc, rparen)
+            s.try_member_call(callee, args, &mut braced, &mut call_probe, loc, rparen)
         }) {
             return e;
         }
@@ -7449,6 +7451,25 @@ impl Sema<'_, '_> {
             flags = flags.with(ExprFlags::DEPENDENT_CALLEE_LOOKUP);
         }
         let call = self.builder().call(f, &conv_args, ty, vk, loc, rparen, flags);
+        if let Some(probe) = call_probe.take() {
+            self.attach_stringized_probe(probe, call);
+        } else if self.records_written_refs() && braced.iter().all(Option::is_none) {
+            let probed_args = self.collect_probed_args(args, 0, 0);
+            if !probed_args.is_empty() {
+                let arg_infos = args.iter().map(|&a| self.arg_info(a)).collect();
+                self.attach_stringized_probe(
+                    crate::overload::stringized_probe::PendingStringizedCall {
+                        call_expr: None,
+                        probed_args,
+                        kind: crate::overload::stringized_probe::PendingProbeKind::FnProto {
+                            fn_ty,
+                            args: arg_infos,
+                        },
+                    },
+                    call,
+                );
+            }
+        }
         let call = self.maybe_bind_temporary(call);
         match named {
             Some(d) => {

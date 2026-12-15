@@ -1209,7 +1209,7 @@ int main() { return legacy::Keep{}.m({}) == 1 ? 0 : 1; }
                 let call = row(fe, src.rfind("probe(t)").unwrap(), RefRole::Expr);
                 assert_eq!(
                     requal_admissible(&session, call, NsRef::New(0), true),
-                    Err(expected_err),
+                    Err(expected_err.clone()),
                     "{label} c{compat}"
                 );
             });

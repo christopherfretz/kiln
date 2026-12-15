@@ -262,6 +262,9 @@ pub(crate) struct WrittenWalkScratch {
     /// route sets stay fail-closed until a non-dependent use confirms or
     /// retargets them at parse time (WP-4964).
     pub unconfirmed_tid_routes: FxHashMap<kiln_ast::ExprId, kiln_ast::written_refs::WrittenRefId>,
+    /// Transient per-TU counterfactual overload-resolution probes for
+    /// macro-spelled string-literal arguments (WP-5330).
+    pub stringized_probes: crate::overload::stringized_probe::StringizedProbeScratch,
     /// Cached primary `WrittenRefId` (or `None` when none exists) for an
     /// early-resolved function template-id's underlying `UnresolvedLookupExpr`,
     /// avoiding repeated full-table scans across many uses or instantiations

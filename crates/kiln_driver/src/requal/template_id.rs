@@ -1129,6 +1129,7 @@ fn check_redirected_openings(
     Ok(())
 }
 
+#[allow(clippy::needless_pass_by_value, reason = "passed as Result::map_err callback")]
 fn map_requal_error(reason: RequalReason) -> TemplateIdParseRefusal {
     match reason {
         RequalReason::Forwarder => TemplateIdParseRefusal::Forwarder,

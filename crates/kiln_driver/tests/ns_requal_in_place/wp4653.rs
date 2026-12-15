@@ -96,14 +96,14 @@ fn assert_in_place_refuses(sources: &Sources, compat: &str, case: &RefusalCase<'
         let terminal = redecl_row(fe, case.source, case.decl_anchor);
         assert_eq!(
             respell_out_of_line_in_place(&session, terminal, &[chosen], acme),
-            Err(case.expected),
+            Err(case.expected.clone()),
             "{} c{compat} out_of_line",
             case.label
         );
         for &form in case.forms {
             assert_eq!(
                 respell_namespace_declarator_in_place(&session, terminal, &[chosen], acme, form),
-                Err(case.expected),
+                Err(case.expected.clone()),
                 "{} c{compat} {form:?}",
                 case.label
             );
@@ -304,7 +304,7 @@ fn wp4653_in_place_refuses_qualified_old_path_and_unqualified_uses_in_retained_o
                     decl_anchor: "legacy::detail::helper",
                     sel_nth: 0,
                     forms: &FORMS,
-                    expected,
+                    expected: expected.clone(),
                 },
             );
         }

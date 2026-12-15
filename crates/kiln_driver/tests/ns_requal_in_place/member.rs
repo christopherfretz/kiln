@@ -414,7 +414,7 @@ fn in_place_member_retains_named_refusals() {
                 for form in FORMS {
                     assert_eq!(
                         respell_member_declarator_in_place(&session, id, &[selected], root, form,),
-                        Err(refusal),
+                        Err(refusal.clone()),
                         "c{compat} {reason} {form:?}",
                     );
                 }

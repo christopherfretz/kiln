@@ -28,6 +28,24 @@ use crate::strings::StringPool;
 use crate::templates::TemplateTables;
 use crate::types::{LayoutCache, TypeContext};
 
+/// Result of Sema's counterfactual overload-resolution check for one
+/// macro-spelled string-literal argument of a resolved call, operator, or
+/// constructor expression (WP-5330). Transient in snapshots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StringizedCallCheck {
+    /// Sema re-resolved the exact candidate set with counterfactual array
+    /// lengths in both directions (and every concrete candidate array bound),
+    /// selecting the same function/specialization with the same implicit-
+    /// conversion ranking and array-to-pointer decay.
+    Decays,
+    /// Counterfactual re-resolution flipped the winner, failed or became
+    /// ambiguous, changed the implicit-conversion ranking, or bound an array
+    /// reference / template length parameter.
+    LengthObserved,
+    /// Sema could not re-resolve this call cleanly (fail closed).
+    Unknown,
+}
+
 /// One shadow of a using-declaration as [`Ast::using_named`] reads it
 /// (spec/ast.md §4.2, WP-3403).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -131,6 +149,11 @@ pub struct Ast {
     /// transient in snapshots.
     #[doc(hidden)]
     pub non_gluing_rparens: kiln_source::fx::FxHashSet<kiln_source::Loc>,
+    /// Transient per-`(call_or_ctor_expr, arg_idx)` stringized-literal
+    /// overload-stability verdicts recorded by sema when written-reference
+    /// recording is active (WP-5330). Never carried in snapshots.
+    #[doc(hidden)]
+    pub stringized_call_checks: kiln_source::fx::FxHashMap<(ExprId, u32), StringizedCallCheck>,
     /// The finished unit's lazy placement index. Never carried.
     pub(crate) placement_index: std::sync::OnceLock<Box<crate::ns_placement::PlacementIndex>>,
     /// Poison state for a completed textual observer. Never carried.
@@ -693,6 +716,7 @@ impl Ast {
             decl_extents: crate::decl_extents::DeclExtents::default(),
             placement_lex_options: None,
             non_gluing_rparens: kiln_source::fx::FxHashSet::default(),
+            stringized_call_checks: kiln_source::fx::FxHashMap::default(),
             placement_index: std::sync::OnceLock::new(),
             textual_observer: std::sync::OnceLock::new(),
             clause_extents: crate::clause_extents::ClauseExtents::default(),

@@ -3049,8 +3049,8 @@ fn requal_diff_adl_call_qualification_matrix() {
             assert_eq!(rep.errors, 0, "{} c{compat}: {:?}", case.label, rep.first_error);
             let verdict = rep.value.unwrap();
             assert_eq!(
-                verdict.as_deref().map_err(|&e| e),
-                case.expect,
+                verdict.as_deref().map_err(Clone::clone),
+                case.expect.clone(),
                 "{} c{compat}: unexpected verdict",
                 case.label
             );

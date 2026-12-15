@@ -20,6 +20,7 @@ pub(crate) mod member;
 pub(crate) mod oper;
 pub(crate) mod redecl;
 pub(crate) mod redecl_index;
+pub(crate) mod stringized_probe;
 pub(crate) mod surrogate;
 pub(crate) mod udc;
 
