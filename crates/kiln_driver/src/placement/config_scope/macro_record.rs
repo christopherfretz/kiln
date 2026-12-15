@@ -1,5 +1,5 @@
 //! Build the shared graph directly from the record. This initializer
-//! must be callable from inside ConfigScopeIndex::build and from an
+//! must be callable from inside `ConfigScopeIndex::build` and from an
 //! independent annotation query without recursing into either proof.
 use super::{
     Ast, Interner, LexOptions, LexSeverity, Lexer, PlacementIndex, PpRecord, SkippedMacro,
@@ -15,6 +15,8 @@ pub(super) fn get<'a>(
     pp: &PpRecord,
 ) -> &'a MacroClosure {
     index.macro_closure(|| {
+        #[cfg(test)]
+        super::text_shape::cost::CLOSURES.with(|n| n.set(n.get() + 1));
         let syms = Interner::new();
         let mut builder = Builder::new(&syms);
         let Some(opts) = ast.placement_lex_options else {

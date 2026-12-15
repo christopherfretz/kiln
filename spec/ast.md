@@ -3226,7 +3226,10 @@ The position must satisfy each step in order.
      name. A5 alone still reports an unknown name set in discovery and
      refuses under an allowlist. The caller may supply the name before
      a file's `#ifndef`, so excluding skipped alternative definitions
-     does not by itself close the name.
+     does not by itself close the name. For this proof A5 also requires
+     any unread external definition of an open name to have balanced
+     parentheses and contain no token paste. The checks on replacement
+     lists below quantify over read definitions, including skipped ones.
      Ordinary transitive dependencies and the remaining head-neutrality
      checks still apply.
 
@@ -3337,34 +3340,62 @@ The position must satisfy each step in order.
        missing or conflicting arm evidence block this proof. The only
        accepted helper definition is a skipped empty one-argument
        `__attribute__` shim with its own exact exclusion receipt.
-       Uses must occupy declaration prefixes or class-head attribute
-       positions. Inspect entered files including skipped text, checking
-       unexpanded operands and replacement-list occurrences as well as
-       parsed declarations. Check each inclusion separately. Match live
-       spelling locations and counts against the expansion record. Exclude
-       collected macro arguments even when a replacement supplies the opening
-       parenthesis. Stringification, discarded operands and paste-generated
-       uses cannot substitute for a checked spelling. In entered text, also
-       reject a reachable skipped paste or stringification path whose
-       identifier and preprocessing-number pieces can form the name.
-       A namespace declaration wrapper may spell the annotation once in
-       declaration position after the opening brace. Require one live file
-       definition, no macro-state changes and receipts for all skipped
-       alternatives. Match each indirect expansion to that body location
-       and to one direct invocation of the wrapper outside arguments at
-       a declaration boundary.
-       A directive ends the declaration fragment. Check each arm from
-       its incoming context. Carry a declaration boundary across the
-       chain only if every arm, including an implicit final arm, ends at
-       depth zero after a semicolon or brace or preserves a prior boundary.
-       A bare closing parenthesis cannot supply a boundary. A recorded
-       invocation of a unique file macro ending in a literal closing brace
-       with balanced delimiters and no alternative can close a declaration.
-       An empty file macro call with zero arguments or one numeric argument
-       can preserve a boundary if all alternatives of that signature are
-       empty or the corresponding warning pop or push/disable pragmas.
-       In skipped text the numeric prefix before a class head needs an
-       earlier recorded empty call of that same stable macro.
+       Verify all of the following conditions on user and system text.
+       Summarize each translation unit once, including all entered file
+       instances, forced includes and skipped arms.
+
+       1. Every read replacement list has balanced parentheses. Each
+          conditional arm ends at the same parenthesis depth as its
+          siblings. An implicit final arm ends at the entering depth.
+          Include directives occur only at depth zero. File depth never
+          goes negative and ends at zero. Require complete lexing and a
+          record row for every conditional directive. Reject an include
+          or file end immediately after an identifier run containing a
+          macro that can reach a paste. This keeps the callee and argument
+          list in the same file.
+       2. Check the annotation name and every wrapper that spells it in
+          a read replacement list. Reject escaped pieces or incomplete
+          evidence. When any list uses token paste (`##` or `%:%:`),
+          reject a name that can be concatenated from the identifier and
+          preprocessing-number pieces in read lists and paste-fed argument
+          groups. Stringification alone does not paste tokens. Include
+          the decimal digits for builtin expansions. In running text and
+          directive operands a top-level group feeds paste if a macro
+          reaching paste appears in the preceding identifier run or
+          anywhere inside the group, if it follows another such group,
+          or if it crosses a conditional directive. Include nested groups.
+       3. Uses must occur at depth zero at declaration prefixes or in the
+          permitted class, struct and friend positions. A parsed declaration
+          can establish only the suffix. Check the prefix in raw text even
+          for a parsed use. Match live locations and counts to expansions.
+          Reject argument uses, including discarded or stringified operands.
+          A namespace wrapper may spell the annotation once in declaration
+          position after its opening brace. Require one live file definition,
+          no state changes and receipts for skipped alternatives. Match each
+          indirect expansion to that body and one recorded direct call.
+          Even skipped wrapper uses require a boundary and depth zero.
+          Reject any read list referencing a wrapper.
+       4. A root starts at a declaration boundary. A header can assume a
+          boundary only if every possible entry site supplies one, including
+          resolved skipped sites. A semicolon or brace establishes a boundary.
+          Other tokens clear it. At an include, apply the included instance's
+          exit state (clears, preserves or establishes a boundary). At a
+          conditional join take the weakest exit across all arms, including
+          the entering state for a missing final arm. A resolved but unentered
+          include takes the weakest prior exit of that file, or clears the
+          boundary without prior evidence. An unresolved include preserves
+          the state subject to its separate exclusion proof.
+       5. Within a spelling file, carry a boundary across a conditional
+          only if all arms end at depth zero at a boundary. A closing
+          parenthesis alone cannot establish one. A recorded invocation
+          of a unique file macro ending in a literal closing brace with
+          balanced delimiters and no alternative can close a declaration.
+          An empty control call taking zero arguments or a sequence of
+          preprocessing numbers can preserve a boundary if all alternatives
+          of its signature are empty or the corresponding warning pragmas.
+          A skipped numeric control before a class head requires an earlier
+          recorded empty call of that stable macro. These exceptions do
+          not establish a file's exit state.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

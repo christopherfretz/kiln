@@ -481,13 +481,16 @@ pub(super) fn positions(
     });
     for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
         let text = sm.text(file);
-        if (sites.uses.bases.contains(&base)
+        if sites.uses.bases.contains(&base)
             || shape.odd(file)
             || text.contains(name)
-            || wrappers.iter().any(|&m| text.contains(closure.name(m))))
-            && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts), shape.entry(file))
+            || wrappers.iter().any(|&m| text.contains(closure.name(m)))
         {
-            return false;
+            #[cfg(test)]
+            super::text_shape::cost::BYTES.with(|n| n.set(n.get() + text.len()));
+            if !sites.scan(Lexer::new(sm, &syms, file, base, index.opts), shape.entry(file)) {
+                return false;
+            }
         }
     }
     sites.used && sites.uses.complete()

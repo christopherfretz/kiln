@@ -60,6 +60,8 @@ impl TextShape {
         opts: LexOptions,
         graph: &MacroClosure,
     ) -> Self {
+        #[cfg(test)]
+        cost::SHAPES.with(|n| n.set(n.get() + 1));
         let syms = Interner::new();
         let mut scan = Scan {
             sm,
@@ -366,5 +368,58 @@ impl Scan<'_> {
         let exit = flow.state.exit;
         self.prior.entry(file).and_modify(|old| *old = (*old).min(exit)).or_insert(exit);
         Some(exit)
+    }
+}
+
+#[cfg(test)]
+pub(in super::super) mod cost {
+    use crate::front_end::{FrontEndOptions, run_front_end};
+    use crate::{ExternalMacroNeutrality, PlacementOptions};
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(in super::super) static CLOSURES: Cell<usize> = const { Cell::new(0) };
+        pub(in super::super) static SHAPES: Cell<usize> = const { Cell::new(0) };
+        pub(in super::super) static BYTES: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn wp5309_reuses_both_summaries_and_lexes_only_spelling_files() {
+        let dir = std::env::temp_dir().join(format!("kiln-wp5309-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = r#"#include "unrelated.h"
+#ifndef API
+#ifdef _MSC_VER
+#define API __declspec(dllexport)
+#elif __has_attribute(visibility)
+#define API __attribute__((visibility("default")))
+#else
+#define API
+#endif
+#endif
+API int annotate();
+"#;
+        std::fs::write(dir.join("unrelated.h"), "int unrelated();\n".repeat(256)).unwrap();
+        let file = dir.join("main.cpp");
+        std::fs::write(&file, src).unwrap();
+        let args = vec!["-fsyntax-only".into(), "-std=c++17".into(), file.display().to_string()];
+        let mut options = FrontEndOptions::default();
+        options.decl_extents = true;
+        options.pp_record_resolve_skipped = true;
+        let result = run_front_end("kiln++", &args, options, |fe| {
+            CLOSURES.set(0);
+            SHAPES.set(0);
+            BYTES.set(0);
+            for _ in 0..2 {
+                let answer =
+                    fe.external_macro_neutrality_with_options("API", &PlacementOptions::with_a6());
+                assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral);
+            }
+            (CLOSURES.get(), SHAPES.get(), BYTES.get())
+        });
+        std::fs::remove_dir_all(dir).unwrap();
+        let report = result.unwrap();
+        assert_eq!(report.errors, 0);
+        assert_eq!(report.value, Some((1, 1, src.len() * 2)));
     }
 }
