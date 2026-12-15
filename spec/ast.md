@@ -16870,17 +16870,18 @@ Over-reporting is acceptable; under-reporting is a defect.
   in a template's definition, where it records what the body reads
   non-dependently, for every specialization), and so has the instantiated
   body of a `constexpr` function template specialization or class template
-  member. It records only what the body reads: a specialization whose
-  extent missed, an unproved exception specification, a trait's read set.
-  What an evaluation in the body (a speculative fold, a local constant)
-  cannot prove is no read of the body, and every key that evaluates the
-  function proves it again through the body closure below: under a body
-  extent, the root walk, its closure and an evaluation's on-demand parts
-  charge the holder below the body extents (a class extent re-opened for a
-  placeholder member's body, an enclosing key or attempt, as without body
-  extents), and with no such holder they do not run, so neither a lambda,
-  `new`, `__func__` nor a function template call in a body puts its
-  function in `body_miss`, and parsing a body walks no callee closure. A
+  member. It records what the body reads: a specialization whose extent
+  missed, an unproved exception specification, a trait's read set, and
+  reads of required constant evaluations whose results can be folded into
+  the body (WP-5084). A template argument, `if constexpr` condition, or local
+  `constexpr` initializer is accounted for under the body extent, including
+  reads from executed indirect calls to lambda operators. The enclosing
+  holder keeps its own accounting. Speculative folds and on-demand part
+  discovery for an enclosing evaluation charge the holder below the body
+  extents (a class extent re-opened for a placeholder member's body, an
+  enclosing key or attempt), and with no such holder the speculative walk
+  does not run. Every key that evaluates the function checks the operations
+  that remain in the body through the closure below. A
   miss there puts the defining function's first declaration in
   `body_miss`, which a PCH and a module image carry, and is also observed
   by the holder below (a class extent re-opened for a placeholder member's
@@ -16952,10 +16953,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   bit, so a body that relied on a late-charged key left every key that
   evaluated it certified (`late-charge-constexpr-body.cpp`; the module
   twins carry the pending bit through a declaration image).
-  Not covered: a lambda's call operator defined outside every `constexpr`
-  body (a namespace-scope lambda) has no body extent (its body's own miss
-  is the pattern bit above, WP-5089), and a namespace-scope variable's
-  initializer. A
+  Lambda call operators use their body bits as described above. This rule
+  leaves a namespace-scope variable's initializer outside a function body. A
   specialization's own completion is linked as for any other read. The class's own `BaseClause` key
   holds a charge of its base-specifier choice and the class stays out of `extent_miss` (D2), so a
   member the class declares itself, found by a lookup that never enters the bases, stays complete

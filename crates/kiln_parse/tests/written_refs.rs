@@ -40954,9 +40954,10 @@ static_assert(k64::value == {yes});
 /// A body read at an executed indirect call must charge even when no
 /// expression on the call path names the closure type. A local lambda
 /// also needs a body bit when its definition has no enclosing holder.
+/// See spec/ast.md §18.14.11.
 #[test]
 fn wp5084_lambda_body_reads() {
-    let src = r#"
+    let src = r"
 template<bool Value> struct Bit { static constexpr bool value = Value; };
 template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(ValueType)); };
 template<bool> struct Choice;
@@ -41012,7 +41013,7 @@ void ordinary_block() {
     static_assert(__is_same(Type, bool) && __is_same(GenericType, bool));
     static_assert(Value::value == noexcept(Test<long>()) && GenericValue::value == Value::value);
 }
-"#;
+";
     for compat in [19, 22] {
         for ty in ["int", "long"] {
             let twin = src.replace("ValueType", ty);
@@ -41041,6 +41042,104 @@ void ordinary_block() {
             ] {
                 assert_eq!(
                     accounts.get(&format!("alias:{key}")),
+                    Some(&Some(0)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// Required constant evaluations inside a constexpr body account for values
+/// already folded into the body, even when the caller cannot see the call.
+/// See spec/ast.md §18.14.11.
+#[test]
+fn wp5084_nested_constexpr_body_evaluations() {
+    let src = r"
+template<bool Value> struct Bit { static constexpr bool value = Value; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(ValueType)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+
+inline auto lam = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+inline auto clean = []() -> bool { return true; };
+using Ptr = bool (*)();
+constexpr bool call(Ptr p) { return p(); }
+constexpr bool dirtyfn() { using A = Reads<long>::type; return __is_same(A, int); }
+
+constexpr bool direct_arg() { return Bit<decltype(lam){}()>::value; }
+constexpr bool indirect_arg() { return Bit<call(+decltype(lam){})>::value; }
+constexpr bool plain_if() { if constexpr ((+decltype(lam){})()) return true; else return false; }
+template<class T> constexpr bool template_arg() { return Bit<decltype(lam){}()>::value; }
+template<class T> constexpr bool template_if() {
+    if constexpr ((+decltype(lam){})()) return true; else return false;
+}
+template<class T> constexpr bool template_local() { constexpr bool v = call(+decltype(lam){}); return v; }
+template<class T> struct Class {
+    static constexpr bool member() { if constexpr ((+decltype(lam){})()) return true; else return false; }
+};
+template<class F> constexpr bool dependent_arg() { return Bit<F{}()>::value; }
+template<class F> struct DependentClass {
+    static constexpr bool member() { if constexpr ((+F{})()) return true; else return false; }
+};
+constexpr bool plain_arg_control() { return Bit<dirtyfn()>::value; }
+constexpr bool clean_arg() { return Bit<call(+decltype(clean){})>::value; }
+constexpr bool skipped_arg() { return Bit<false && call(+decltype(lam){})>::value; }
+
+template<class T> using KDirect = Bit<direct_arg() && sizeof(T)>;
+template<class T> using KIndirect = Bit<indirect_arg() && sizeof(T)>;
+template<class T> using KIf = Bit<plain_if() && sizeof(T)>;
+template<class T> using KTemplateArg = Bit<template_arg<T>()>;
+template<class T> using KTemplateIf = Bit<template_if<T>()>;
+template<class T> using KLocal = Bit<template_local<T>()>;
+template<class T> using KMember = Bit<Class<T>::member()>;
+template<class F> using KDependentArg = Bit<dependent_arg<F>()>;
+template<class F> using KDependentMember = Bit<DependentClass<F>::member()>;
+template<class T> using Q1 = Bit<plain_arg_control() && sizeof(T)>;
+template<class T> using KClean = Bit<clean_arg() && sizeof(T)>;
+template<class T> using KSkipped = Bit<skipped_arg() && sizeof(T)>;
+constexpr bool expected = noexcept(Test<long>());
+static_assert(KDirect<int>::value == expected && KIndirect<int>::value == expected);
+static_assert(KIf<int>::value == expected && KTemplateArg<int>::value == expected);
+static_assert(KTemplateIf<int>::value == expected && KLocal<int>::value == expected);
+static_assert(KMember<int>::value == expected && Q1<int>::value == expected);
+static_assert(KDependentArg<decltype(lam)>::value == expected);
+static_assert(KDependentMember<decltype(lam)>::value == expected);
+static_assert(KClean<int>::value);
+static_assert(!KSkipped<int>::value);
+";
+    for compat in [19, 22] {
+        for ty in ["int", "long"] {
+            let twin = src.replace("ValueType", ty);
+            let (accounts, dump) = key_accounts("nested_body_evaluations.cpp", &twin, compat);
+            for key in [
+                "KDirect",
+                "KIndirect",
+                "KIf",
+                "KTemplateArg",
+                "KTemplateIf",
+                "KLocal",
+                "KMember",
+                "Q1",
+            ] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<int>")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in ["KDependentArg", "KDependentMember"] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<(lambda)>")),
+                    Some(&Some(1)),
+                    "{key}, {ty}, compat {compat}:\n{dump}"
+                );
+            }
+            for key in ["KClean", "KSkipped"] {
+                assert_eq!(
+                    accounts.get(&format!("alias:{key}<int>")),
                     Some(&Some(0)),
                     "{key}, {ty}, compat {compat}:\n{dump}"
                 );

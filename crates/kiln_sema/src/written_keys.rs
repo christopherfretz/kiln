@@ -796,7 +796,7 @@ struct Extent {
     /// extent's summary at its end.
     through: Option<KeyScopeId>,
     /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
-    /// records what the body reads, not what its evaluations' walks deny.
+    /// records what the body reads, including required local evaluations.
     body: bool,
     /// Whether the extent was charged since the body of the innermost
     /// lambda it holds began ([`Sema::hold_lambda_body`], WP-5089): unlike
@@ -9446,8 +9446,9 @@ impl Sema<'_, '_> {
     /// it ([`Self::body_closure`]). A templated function's body
     /// records what its definition reads non-dependently, for every
     /// specialization; a specialization's instantiated body records what it
-    /// reads. Only reads are recorded: an evaluation in the body charges the
-    /// holder below ([`Self::with_body_extents_hidden`]). The miss is also
+    /// reads. Required evaluations that determine the body also account for
+    /// their reads in its extent. Evaluation accounting for the holder below
+    /// continues through [`Self::with_body_extents_hidden`]. The miss is also
     /// observed by the holder below (a class extent re-opened for a
     /// placeholder member's body, an enclosing body). Paired with
     /// [`Self::act_on_finish_body_extent`].
@@ -9476,12 +9477,10 @@ impl Sema<'_, '_> {
 
     /// Runs `walk`, the default-deny account of a constant evaluation's root
     /// (spec/ast.md §18.14.11), with the body extents of `constexpr`
-    /// functions out of the way: a body extent records only what the body
-    /// reads (a specialization whose extent missed, an exception
-    /// specification), never what an evaluation in the body (a speculative
-    /// fold, a local constant) cannot prove, which every key that evaluates
-    /// the function proves again through its body closure. The walk
-    /// charges the holder below the body extents, as before they existed
+    /// functions out of the way to account for the enclosing holder. In a
+    /// speculative fold this is the only walk: an evaluation of the function
+    /// checks the expressions that remain in its body through the closure.
+    /// The walk charges the holder below the body extents, as before they existed
     /// (none for a body parsed outside every extent, so no callee closure
     /// is walked while such a body is parsed).
     pub(crate) fn with_body_extents_hidden(&mut self, walk: impl FnOnce(&mut Self)) {
@@ -9498,6 +9497,19 @@ impl Sema<'_, '_> {
         let hidden = self.key_scopes.extents.split_off(keep);
         walk(self);
         self.key_scopes.extents.extend(hidden);
+    }
+
+    /// Required evaluations can fold away the expressions their callers
+    /// would otherwise read. Account for the body and retain the enclosing
+    /// holder's separate proof (spec/ast.md §18.14.11, WP-5084).
+    fn with_constexpr_eval_holders(&mut self, required: bool, mut account: impl FnMut(&mut Self)) {
+        if required
+            && self.key_scopes.extents.last().is_some_and(|e| e.body && !e.missed)
+            && self.extent_holder() == ExtentHolder::Extent
+        {
+            account(self);
+        }
+        self.with_body_extents_hidden(account);
     }
 
     /// Ends the extent [`Self::act_on_start_body_extent`] opened: a miss
@@ -11097,6 +11109,12 @@ impl Sema<'_, '_> {
         self.with_body_extents_hidden(|this| this.note_key_constexpr_eval_walk(root));
     }
 
+    /// Accounts for a required value, such as a template argument or an
+    /// `if constexpr` condition, before it is folded into a body.
+    pub(crate) fn note_required_constexpr_eval(&mut self, root: ExprId) {
+        self.with_constexpr_eval_holders(true, |this| this.note_key_constexpr_eval_walk(root));
+    }
+
     /// Closed root walk for constant evaluations (H5, spec/ast.md §18.14.11,
     /// WP-5026): checks every node against the closed transparent whitelist,
     /// charging the innermost open holder (`Key`, `Extent`, or `Attempt`) for
@@ -11370,13 +11388,13 @@ impl Sema<'_, '_> {
 
     /// Accounts for an executed pointer call to a static lambda call
     /// operator or to the invoker that forwards to it.
-    pub(crate) fn note_indirect_lambda_call(&mut self, f: DeclId) {
+    pub(crate) fn note_indirect_lambda_call(&mut self, f: DeclId, required: bool) {
         let op = match self.ast.closure_thunk(f) {
             Some(kiln_ast::lambda::ClosureThunk::Invoker { call_op }) => call_op,
             _ => f,
         };
         if self.is_lambda_call_op(op) {
-            self.with_body_extents_hidden(|this| {
+            self.with_constexpr_eval_holders(required, |this| {
                 let holder = this.extent_holder();
                 if !matches!(
                     holder,
