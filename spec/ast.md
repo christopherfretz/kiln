@@ -17420,7 +17420,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__make_unsigned(U)`. Numeric value conversions to and from an enumeration
   account for the representation at the conversion.
   These reads charge for a missed enum-base or, for a non-fixed underlying type, a missed
-  enumerator initializer. A library alias such as `std::underlying_type_t<U>` or libc++'s
+  enumerator initializer. Known gaps tracked by WP-5308: enumeration representation and layout
+  reads do not yet consult enclosing class selection facts (rule S) for a member enumeration of a
+  class specialization, and builtin comparisons of two values of the same scoped enumeration type
+  do not yet record an enumeration fact read. A library alias such as `std::underlying_type_t<U>` or libc++'s
   `std::make_unsigned_t<U>` can delegate the charge to the key for the transform or read it through
   a member extent. A query such as `std::is_convertible_v<U, int>` or
   `std::convertible_to<U, int>` only checks the viability of converting an unscoped enumeration

@@ -47720,6 +47720,7 @@ template <bool B, class A, class B2> struct Pick { using type = A; };
 template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
 struct Meta {};
 struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
 template <class T> struct Box { using type = T; };
 template <class T> struct StripPtr { using type = T; };
 template <class T> struct StripPtr<T *> { using type = T; };
@@ -47736,8 +47737,17 @@ enum MissedBaseSize : Pick<noexcept(W<long>()), char, int>::type { mbs_zero = 0 
 enum MissedBasePromo : Pick<noexcept(W<long>()), int, long>::type { mbp_zero = 0 };
 enum MissedBaseSign : Pick<noexcept(W<long>()), int, unsigned int>::type { mbsign_zero = 0 };
 
-// Missed unfixed enumeration at namespace scope.
+// Missed unfixed enumerations (namespace-scope and non-template class member).
 enum MissedUnfixed { muf_val = sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type) * 0x10000000 };
+struct UnfixedHolder {
+  enum MemberUnfixed { mu_val = sizeof(Pick<noexcept(W<long>()), Al8, Al16>::type) * 0x10000000 };
+};
+
+// Member enumeration of a class specialization with a missed explicit
+// specialization (rule S), passed as a template argument through an alias.
+template <class T> struct EnumHost { enum class Tag : int { v = 0 }; };
+template <> struct EnumHost<TrB<long>::type> { enum class Tag : char { v = 0 }; };
+using HostMetaTag = EnumHost<Meta>::Tag;
 
 // Clean enumerations, including a clean member enumeration in a class that
 // has an unrelated missed member.
@@ -47778,6 +47788,10 @@ using r_nttp = ReadEnumNttp<mbp_zero>;
 using r_signedness = ReadEnumSignedness<MissedBaseSign>;
 using r_unfixed_size = ReadEnumSize<MissedUnfixed>;
 using r_unfixed_under = ReadEnumUnderlyingSize<MissedUnfixed>;
+using r_member_unfixed_size = ReadEnumSize<UnfixedHolder::MemberUnfixed>;
+using r_member_unfixed_under = ReadEnumUnderlyingSize<UnfixedHolder::MemberUnfixed>;
+using r_rule_s_under = ReadEnumUnderlying<HostMetaTag>;
+using r_rule_s_size = ReadEnumSize<HostMetaTag>;
 
 // Clean twins.
 using c_size = ReadEnumSize<CleanBase>;
@@ -47797,9 +47811,12 @@ using c_mixed_member_under = ReadEnumUnderlyingSize<MixedHolder::CleanMember>;
 
 /// WP-5097 (spec/ast.md §18.14.11): keys that read the underlying type,
 /// layout, promotion, overload ranking, or signedness of an enumeration whose
-/// enum-base or unfixed enumerator values missed are charged (via WP-5111);
-/// clean enumerations (including a clean member enumeration of a class with
-/// an unrelated missed member) stay certified.
+/// enum-base or unfixed enumerator values missed (including a non-template
+/// class member enumeration) are charged (via WP-5111 / WP-5095); clean
+/// enumerations (including a clean member enumeration of a class with an
+/// unrelated missed member) stay certified. Member enumerations whose
+/// enclosing class specialization carries a rule-S selection miss
+/// (`EnumHost<Meta>::Tag`) are pinned as a documented known gap for WP-5308.
 #[test]
 fn wp5097_enum_template_arguments_and_clean_twins() {
     use std::fmt::Write as _;
@@ -47819,6 +47836,8 @@ fn wp5097_enum_template_arguments_and_clean_twins() {
         "alias:ReadEnumSignedness<MissedBaseSign>",
         "alias:ReadEnumSize<MissedUnfixed>",
         "alias:ReadEnumUnderlyingSize<MissedUnfixed>",
+        "alias:ReadEnumSize<UnfixedHolder::MemberUnfixed>",
+        "alias:ReadEnumUnderlyingSize<UnfixedHolder::MemberUnfixed>",
     ];
     let certified = [
         "alias:ReadEnumSize<CleanBase>",
@@ -47850,6 +47869,8 @@ static_assert(r_concept::value == {yes} && __is_same(r_promote, int) == {yes});
 static_assert(__is_same(r_overload, Meta) == {yes} && __is_same(r_nttp, int) == {yes});
 static_assert(r_signedness::value == {yes});
 static_assert((r_unfixed_size::value == 4) == {yes} && (r_unfixed_under::value == 4) == {yes});
+static_assert((r_member_unfixed_size::value == 4) == {yes} && (r_member_unfixed_under::value == 4) == {yes});
+static_assert(r_rule_s_under::value == {yes} && (r_rule_s_size::value == 1) == {yes});
 static_assert(c_size::value == 1 && c_underlying::value && c_make_signed::value);
 static_assert(__is_same(c_ptr, char) && __is_same(c_wrapped, char) && c_concept::value);
 static_assert(__is_same(c_promote, int) && __is_same(c_overload, Meta) && __is_same(c_nttp, int));
@@ -47873,6 +47894,22 @@ static_assert(c_mixed_member_size::value == sizeof(int) && c_mixed_member_under:
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+            // Known gap (spec/ast.md §18.14.11, tracked by WP-5308): enum fact
+            // reads do not yet consult enclosing class selection facts (rule S),
+            // so `ReadEnumUnderlying<EnumHost<Meta>::Tag>` stays certified in
+            // both worlds and `ReadEnumSize<EnumHost<Meta>::Tag>` stays
+            // certified in the explicit-specialization (`sizeof(long)`) world
+            // despite flipping values above.
+            assert_eq!(
+                certs.get("alias:ReadEnumUnderlying<EnumHost<Meta>::Tag>").copied(),
+                Some(true),
+                "known gap (WP-5308) ReadEnumUnderlying<EnumHost<Meta>::Tag> sizeof({size}) compat {compat}:\n{dump}"
+            );
+            assert_eq!(
+                certs.get("alias:ReadEnumSize<EnumHost<Meta>::Tag>").copied(),
+                Some(size == "long"),
+                "known gap (WP-5308) ReadEnumSize<EnumHost<Meta>::Tag> sizeof({size}) compat {compat}:\n{dump}"
+            );
         }
     }
 }
