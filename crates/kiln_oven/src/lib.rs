@@ -432,6 +432,9 @@ pub trait SemaBridge {
     /// evaluate nested constant expressions with `oven` meanwhile
     /// (R-OVEN-1: spec/oven.md "Nested evaluation").
     fn ensure_body(&mut self, f: DeclId, oven: &mut Oven) -> Option<StmtId>;
+    /// A function-pointer call resolved to `f` in a run that records
+    /// indirect body reads.
+    fn observe_indirect_call(&mut self, _f: DeclId) {}
     /// The translation unit's language standard as its year (1998, 2003,
     /// 2011, ..., 2026): the rules that depend on the language mode
     /// (P2747 placement new outside namespace std in C++26). The default
@@ -1029,6 +1032,8 @@ pub struct Oven {
     /// In-flight and handled exceptions (P3068, `vm/exc.rs`).
     pub(crate) exc: vm::exc::Excs,
     pub(crate) memo: Memo,
+    /// This evaluation accounts for actual function-pointer targets.
+    pub(crate) observe_indirect_calls: bool,
     pub(crate) stats: EvalStats,
     pub(crate) run: vm::RunState,
     pub(crate) scratch: value::Scratch,
@@ -1142,6 +1147,7 @@ impl Oven {
             cleanups: Vec::new(),
             exc: vm::exc::Excs::default(),
             memo: Memo::new(budget.memo_entries),
+            observe_indirect_calls: false,
             stats: EvalStats::default(),
             run: vm::RunState::default(),
             scratch: value::Scratch::default(),
@@ -1156,6 +1162,12 @@ impl Oven {
             step_stop: budget.steps,
             sess: None,
         }
+    }
+
+    /// Sets whether the bridge observes function-pointer calls during
+    /// this evaluation, returning the enclosing evaluation's setting.
+    pub fn set_indirect_call_observation(&mut self, enabled: bool) -> bool {
+        std::mem::replace(&mut self.observe_indirect_calls, enabled)
     }
 
     /// Interns an allocation origin for `Alloc` instructions.

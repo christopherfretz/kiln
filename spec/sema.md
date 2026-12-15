@@ -8317,6 +8317,14 @@ WP-802): an operand kept unchanged from a template pattern (`V()` in
 implicit default constructor) was built without resolving them, and
 the instantiation must not count them as potentially-throwing
 (`tests/conformance/except.spec/p13-noexcept-operand-from-pattern-resolves-specs-run.cpp`).
+In a template or concept definition (`in_template()`), `resolve_operand_exc_specs`
+likewise resolves a deferred implicit special-member exception specification
+on a complete, non-dependent class not currently being defined (both for
+`noexcept(...)` operands and for compound `{ e } noexcept` requirements,
+keys on or off, matching Clang:
+`tests/conformance/except.spec/deferred-noexcept-in-template.cpp`,
+`tests/conformance/except.spec/deferred-noexcept-in-template-errors.cpp`,
+WP-5099).
 
 ### 5.4 Builtin functions (`builtins.rs`)
 clang's `LazilyCreateBuiltin`. kiln knows one builtin,

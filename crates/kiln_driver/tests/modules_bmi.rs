@@ -2113,6 +2113,32 @@ fn kind2_declaration_image_fallback() {
     }
 }
 
+/// The source capsule remains usable when its declaration image is older.
+#[test]
+fn kind2_older_image_replays_capsule() {
+    use kiln_pp::bmi;
+    let d = setup_im("older-image");
+    ok(&d, &["-fkiln-bmi-image", "--precompile", "im.cppm", "-o", "im.pcm"]);
+    let mut c = bmi::read(&std::fs::read(d.join("im.pcm")).unwrap()).unwrap();
+    let image = c.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    image.bytes[..4].copy_from_slice(&(version - 1).to_le_bytes());
+    std::fs::write(d.join("older.pcm"), bmi::write(&c)).unwrap();
+    let o = kiln(
+        &d,
+        &["-v", "-fkiln-bmi-image", "-fsyntax-only", "-fmodule-file=im=older.pcm", "u.cpp"],
+    );
+    assert_eq!(o.code, 0, "{}", o.stderr);
+    assert!(
+        o.stderr.contains(&format!(
+            "replayed 'im': its declaration image version is {}, expected {version}",
+            version - 1
+        )),
+        "{}",
+        o.stderr
+    );
+}
+
 /// A damaged image section behind a valid checksum is the corrupt-file
 /// error (or, for a flip that still decodes, at worst a different
 /// module), never a panic.
