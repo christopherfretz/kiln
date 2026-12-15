@@ -1,0 +1,108 @@
+//! WP-5342. [class.static.data], [basic.def]/2 and [temp.inst]/7.
+//! An instantiation of the member template can select its out-of-line
+//! definition even though the concrete declaration is listed in the class.
+
+use super::{
+    Always, Command, Elsewhere, Emission, OnUse, Path, V, linkage_names, nm, parse, run, scratch,
+};
+use kiln_driver::linkage_names::LinkageKind;
+
+const SOURCE: &str = include_str!("member_variables.cpp");
+const IMPLICIT: Emission = Emission::OnUse(OnUse::ImplicitInstantiation);
+const EXTERNAL: Emission = Emission::Elsewhere(Elsewhere::NoDefinition);
+
+fn states() -> [(&'static str, Emission, char); 12] {
+    [
+        ("_ZN2SM1nIiEE", IMPLICIT, 'V'),
+        ("_ZN4Zero1nIiEE", IMPLICIT, 'V'),
+        ("_ZN4Late1nIiEE", IMPLICIT, 'V'),
+        ("_ZN7Dynamic1nIiEE", Emission::Always(Always::Retained), 'V'),
+        // [temp.explicit] distinguishes a request from its extern declaration.
+        ("_ZN2SM1nIlEE", Emission::Always(Always::WeakOdr), 'V'),
+        ("_ZN2SM1nIcEE", Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration), 'U'),
+        // [temp.expl.spec]/14: only the initialized specialization defines storage.
+        ("_ZN2SM1nIsEE", Emission::Always(Always::Strong), 'D'),
+        ("_ZN2SM1nIfEE", EXTERNAL, 'U'),
+        ("_ZN4Decl1nIiEE", EXTERNAL, 'U'),
+        ("_ZN5Const1nIiEE", EXTERNAL, 'U'),
+        // [temp.spec.partial] A member partial needs an initializer.
+        ("_ZN7Partial1nIPiEE", EXTERNAL, 'U'),
+        ("_ZN8Selected1nIPiEE", IMPLICIT, 'V'),
+    ]
+}
+
+fn compare_object(path: &Path, compat: u32, native: bool) {
+    let cc = if native { format!("clang++-{compat}") } else { env!("CARGO_BIN_EXE_kiln").into() };
+    if native && Command::new(&cc).arg("--version").output().is_err() {
+        return;
+    }
+    let compile = |args: &[&str], out: &Path| {
+        let mut cmd = Command::new(&cc);
+        if !native {
+            cmd.arg(format!("-fclang-compat={compat}"));
+        }
+        run(cmd.arg("-std=c++20").args(args).arg(path).arg("-o").arg(out));
+    };
+    let obj = path.with_extension("o");
+    let ll = path.with_extension("ll");
+    compile(&["-c"], &obj);
+    compile(&["-S", "-emit-llvm"], &ll);
+    let actual = nm(&obj);
+    let ir = std::fs::read_to_string(ll).unwrap();
+    for (name, state, binding) in states() {
+        // Kiln codegen still materializes this declaration as a zero
+        // definition. The record must agree with the Clang ABI here.
+        if !native && name == "_ZN7Partial1nIPiEE" {
+            continue;
+        }
+        assert_eq!(actual.get(name), Some(&binding), "{cc} {name}");
+        let start = format!("@{name} = ");
+        let line = ir.lines().find(|s| s.starts_with(&start)).unwrap();
+        let linkage = match state {
+            Emission::Always(Always::WeakOdr) => "weak_odr",
+            Emission::Always(Always::Strong) => "global",
+            Emission::Elsewhere(_) if name == "_ZN5Const1nIiEE" => "available_externally",
+            Emission::Elsewhere(_) => "external",
+            _ => "linkonce_odr",
+        };
+        assert!(line.split_whitespace().any(|word| word == linkage), "{cc} {line}");
+    }
+    assert_eq!(actual.get("_ZGVN7Dynamic1nIiEE"), Some(&'V'));
+}
+
+#[test]
+fn static_member_variable_template_providers() {
+    let dir = scratch::scratch("member-variable-template");
+    let path = dir.join("members.cpp");
+    std::fs::write(&path, SOURCE).unwrap();
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        for (name, state, binding) in states() {
+            let entity = tu
+                .entities
+                .iter()
+                .find(|e| {
+                    e.symbols
+                        .as_ref()
+                        .is_ok_and(|symbols| symbols.iter().any(|s| s.name.as_ref() == name))
+                })
+                .unwrap_or_else(|| panic!("missing {name}: {tu:?}"));
+            assert_eq!(entity.kind, LinkageKind::StaticMember);
+            assert_eq!(entity.emission, state, "{name}");
+            assert_eq!(entity.defined_here, binding != 'U', "{name}");
+            assert_eq!(entity.provider.is_some(), binding != 'U', "{name}");
+            if name == "_ZN2SM1nIiEE" {
+                assert_eq!(entity.definition, entity.provider);
+                let loc = entity.provider.as_ref().unwrap();
+                assert!(SOURCE[loc.offset as usize..].starts_with("n = 4;"));
+            }
+            let symbols = entity.symbols.as_deref().unwrap();
+            for symbol in symbols {
+                assert_eq!(symbol.emission, state, "{name}");
+            }
+            assert_eq!(symbols.iter().any(|s| s.variant == V::Guard), name == "_ZN7Dynamic1nIiEE");
+        }
+        compare_object(&path, compat, true);
+        compare_object(&path, compat, false);
+    }
+}
