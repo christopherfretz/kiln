@@ -543,7 +543,9 @@ impl Mangler<'_, '_> {
     // its primary signature. Its actual arguments and the qualifier are
     // still walked normally and every visited key must be available.
     fn bound_member(&self, nns: NnsId) -> bool {
-        self.in_bound_signature() && matches!(self.ast.types.nns_view(nns), Nns::Type { .. })
+        self.in_bound_signature()
+            && self.bound_signature.is_some_and(|d| self.spec_of(d).is_some())
+            && matches!(self.ast.types.nns_view(nns), Nns::Type { .. })
     }
 
     fn in_bound_signature(&self) -> bool {
@@ -551,10 +553,35 @@ impl Mangler<'_, '_> {
             && self.bound_signature == self.encoding_stack.last().copied()
     }
 
+    // The instantiated member must come from the selected class pattern,
+    // not an arbitrary declaration of another specialization. Only the
+    // direct primary case is covered here ([temp.inst], [temp.class.spec]).
+    fn class_member_origins(&self, member: DeclId) -> Option<[DeclId; 3]> {
+        use kiln_ast::templates::SpecKind;
+        let ast = self.ast;
+        let owner = ast.semantic_parent(member)?;
+        let (_, spec) = ast.spec_info(owner)?;
+        let pattern = ast.instantiated_from(member)?;
+        let primary = ast.template_info(spec.template)?.pattern?;
+        let kind = ast.decls.get(member).kind();
+        (matches!(kind, DeclKind::CXXMethod | DeclKind::CXXConstructor)
+            && ast.decls.get(pattern).kind() == kind
+            && ast.decls.get(owner).kind() == DeclKind::ClassTemplateSpecialization
+            && matches!(
+                spec.kind,
+                SpecKind::ImplicitInstantiation
+                    | SpecKind::ExplicitInstantiationDeclaration
+                    | SpecKind::ExplicitInstantiationDefinition
+            )
+            && ast.first(spec.from) == ast.first(primary)
+            && ast.first(ast.semantic_parent(pattern)?) == ast.first(primary))
+        .then_some([owner, spec.template, pattern])
+    }
+
     // A template-id with dependent arguments uses an UnresolvedLookupExpr
     // even if ordinary lookup gives exactly one template. Do not guess
     // which candidate provides an overload or an ADL-dependent call.
-    fn bound_lookup(&self, e: ExprId, name: DeclName) -> Option<DeclId> {
+    fn bound_lookup(&mut self, e: ExprId, name: DeclName) -> Option<DeclId> {
         let ast = self.ast;
         let n = ast.exprs.get(e);
         if !self.in_bound_signature() || n.aux() != 0 {
@@ -563,10 +590,22 @@ impl Mangler<'_, '_> {
         let mut found = ast.lists.iter::<DeclId>(kiln_ast::ids::ListId::try_new(n.b())?);
         let d = found.next()?;
         let decl = ast.decls.get(d);
-        (found.next().is_none()
-            && decl.name() == name
-            && matches!(decl.kind(), DeclKind::VarTemplate | DeclKind::FunctionTemplate))
-        .then_some(d)
+        if found.next().is_some()
+            || decl.name() != name
+            || !matches!(decl.kind(), DeclKind::VarTemplate | DeclKind::FunctionTemplate)
+        {
+            return None;
+        }
+        let member = self.bound_signature?;
+        if self.spec_of(member).is_none() {
+            if decl.kind() != DeclKind::VarTemplate || !ast.templates.expr_targs.contains(e) {
+                return None;
+            }
+            for origin in self.class_member_origins(member)? {
+                self.anon.visit(origin);
+            }
+        }
+        Some(d)
     }
 
     /// A `DependentName` type: `[Ts|Tu|Te] N <prefix> <source-name> E`.
