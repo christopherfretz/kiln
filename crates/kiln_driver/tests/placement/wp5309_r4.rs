@@ -873,12 +873,10 @@ fn wp5309_vfs_receipts_are_in_entered_files() {
     for level in [19, 22] {
         let mut command = vec!["-fsyntax-only".to_owned(), format!("-fclang-compat={level}")];
         command.extend_from_slice(&args);
-        let opts = FrontEndOptions {
-            working_directory: Some(dir.clone()),
-            decl_extents: true,
-            pp_record_resolve_skipped: true,
-            ..Default::default()
-        };
+        let mut opts = FrontEndOptions::default();
+        opts.working_directory = Some(dir.clone());
+        opts.decl_extents = true;
+        opts.pp_record_resolve_skipped = true;
         let report = run_front_end("kiln++", &command, opts, |fe| {
             let pp = fe.pp.record().unwrap();
             let query = || {
