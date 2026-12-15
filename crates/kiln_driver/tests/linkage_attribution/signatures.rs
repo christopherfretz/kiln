@@ -176,10 +176,12 @@ fn member_constraints_need_concrete_origins() {
             let entity = row(&tu, member);
             let pattern = ast.instantiated_from(entity.decl).unwrap();
             let origin = decl_identity_key(ast, fe.sm, pattern, None).unwrap();
+            let owner = ast.semantic_parent(entity.decl).unwrap();
+            let class = decl_identity_key(ast, fe.sm, owner, None).unwrap();
             let symbols = entity.symbols.as_ref().unwrap();
             assert!(!symbols.is_empty());
             for symbol in symbols {
-                for required in [&*enabled, &*holder, &*origin, key(&tu, "Holder<int>")] {
+                for required in [&*enabled, &*holder, &*origin, &*class] {
                     assert!(meets(symbol, required), "{member}: {}", symbol.name);
                 }
             }

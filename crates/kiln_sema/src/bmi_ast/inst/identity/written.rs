@@ -1,13 +1,13 @@
 //! Names of written declarations shared by ordinary and specialization keys.
 
 use kiln_ast::decl::{DeclFlags, DeclKind};
-use kiln_ast::expr::ExprKind;
+use kiln_ast::expr::{ExprFlags, ExprKind};
 use kiln_ast::ids::{ArgListId, ListId};
 use kiln_ast::names::{DeclName, DeclNameView};
 use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::FileId;
 
-use super::{KeyCx, put_u32};
+use super::{KeyCx, put_bytes, put_u32};
 
 // Neither can occur as the leading DeclNameKind of an ordinary name.
 const LINKAGE_TYPEDEF: u8 = 0xfe;
@@ -113,6 +113,21 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         self.written_template_arguments(ast.templates.expr_targs.get(expr).copied(), depth)
     }
 
+    fn member_reference(&mut self, expr: ExprId, depth: u32) -> Option<()> {
+        let ast = self.ast;
+        let node = ast.exprs.get(expr);
+        let extra = ast.exprs.decl_ref_extra(expr);
+        self.out.push(u8::from(node.has(ExprFlags::ARROW)));
+        self.ent(ast.exprs.decl(expr), depth)?;
+        self.identity_optional_expr(ExprId::try_new(node.a()), depth)?;
+        let qualifier = extra.and_then(|x| x.qualifier);
+        self.out.push(u8::from(qualifier.is_some()));
+        if let Some(nns) = qualifier {
+            self.identity_nns(ast.types.canonical_nns(nns), depth)?;
+        }
+        self.written_template_arguments(extra.and_then(|x| x.template_args), depth)
+    }
+
     pub(super) fn written_expression(&mut self, expr: ExprId, depth: u32) -> Option<()> {
         use ExprKind as K;
         let exprs = &self.ast.exprs;
@@ -131,10 +146,50 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
             K::CXXNewExpr => self.new_expression(expr, depth)?,
             K::RequiresExpr => self.requires_expression(expr, depth)?,
             K::CXXFoldExpr => self.fold_expression(expr, depth)?,
-            K::CStyleCastExpr => {
+            K::CStyleCastExpr
+            | K::CXXFunctionalCastExpr
+            | K::CXXStaticCastExpr
+            | K::CXXConstCastExpr
+            | K::CXXReinterpretCastExpr
+            | K::CXXDynamicCastExpr => {
                 self.out.push(n.value_category() as u8);
                 self.ty(exprs.cast_written_type(expr).unwrap_or_else(|| n.ty()), depth)?;
                 self.identity_expr(exprs.operand(expr), depth)?;
+            }
+            K::CXXDeleteExpr => {
+                self.out.push(u8::from(n.has(ExprFlags::GLOBAL)));
+                self.out.push(u8::from(n.has(ExprFlags::ARRAY_FORM)));
+                self.identity_expr(exprs.delete_operand(expr), depth)?;
+            }
+            K::CXXNullPtrLiteralExpr | K::GNUNullExpr => self.ty(n.ty(), depth)?,
+            K::FloatingLiteral => {
+                self.ty(n.ty(), depth)?;
+                self.value(exprs.literal_const(expr)?, depth)?;
+            }
+            K::StringLiteral => {
+                let (encoding, bytes) = self.ast.strings.get(exprs.string_lit(expr));
+                self.out.push(encoding as u8);
+                self.ty(n.ty(), depth)?;
+                put_bytes(&mut self.out, bytes);
+            }
+            K::MemberExpr => self.member_reference(expr, depth)?,
+            K::CXXThisExpr => {
+                self.out.push(u8::from(exprs.this_is_implicit(expr)));
+                self.ty(n.ty(), depth)?;
+            }
+            K::CompoundAssignOperator => {
+                self.out.push(exprs.binary_op(expr) as u8);
+                self.identity_expr(ExprId::try_new(n.a())?, depth)?;
+                self.identity_expr(exprs.compound_assign(expr).rhs, depth)?;
+            }
+            K::ArraySubscriptExpr => {
+                for operand in exprs.operands(expr) {
+                    self.identity_expr(operand, depth)?;
+                }
+            }
+            K::InitListExpr => {
+                let list = exprs.syntactic_list(expr).unwrap_or(expr);
+                self.written_arguments(exprs.init_list_inits(list), depth)?;
             }
             K::ParenListExpr => self.written_arguments(ListId::try_new(n.a())?, depth)?,
             K::PackExpansionExpr => self.identity_expr(exprs.operand(expr), depth)?,
