@@ -22,7 +22,7 @@
 //! committed with the rows.
 
 use kiln_ast::decl::{ConstexprKind, DeclFlags, DeclKind, Defaulted, DefinitionBits, EnumData};
-use kiln_ast::expr::{BinaryOp, CastKind, ExprKind, TraitKind, TypeTrait, UnaryOp};
+use kiln_ast::expr::{BinaryOp, CastKind, ExprDeps, ExprKind, TraitKind, TypeTrait, UnaryOp};
 use kiln_ast::ids::ListId;
 use kiln_ast::names::DeclName;
 use kiln_ast::templates::{PatternMemInitArgs, PatternMemInitId, SpecKind};
@@ -226,7 +226,9 @@ pub(crate) fn trait_family(t: TypeTrait) -> TraitFamily {
         | T::IsImplicitLifetime
         | T::IsCppTriviallyRelocatable
         | T::IsBaseOf
-        | T::IsVirtualBaseOf => TraitFamily::ClassProperty,
+        | T::IsVirtualBaseOf
+        | T::IsLayoutCompatible
+        | T::IsPointerInterconvertibleBaseOf => TraitFamily::ClassProperty,
         T::IsConstructible
         | T::IsNothrowConstructible
         | T::IsTriviallyConstructible
@@ -250,9 +252,7 @@ pub(crate) fn trait_family(t: TypeTrait) -> TraitFamily {
         | T::GtSynthesizesFromSpaceship
         | T::GeSynthesizesFromSpaceship => TraitFamily::Operation,
         // `IsCompleteType` (order-dependent), `StructuredBindingSize`
-        // (reads `tuple_size`), `IsLayoutCompatible`,
-        // `IsPointerInterconvertibleBaseOf`, `IsStructural`, and every
-        // trait not listed.
+        // (reads `tuple_size`), `IsStructural`, and every trait not listed.
         _ => TraitFamily::Charged,
     }
 }
@@ -289,10 +289,7 @@ pub(crate) fn var_init_trait_read(t: TypeTrait) -> VarInitTraitRead {
         TraitFamily::Pure => VarInitTraitRead::Pure,
         TraitFamily::ClassProperty | TraitFamily::Operation => VarInitTraitRead::Operands,
         TraitFamily::Charged => match t {
-            T::IsPointerInterconvertibleBaseOf
-            | T::IsLayoutCompatible
-            | T::IsStructural
-            | T::StructuredBindingSize => VarInitTraitRead::Operands,
+            T::IsStructural | T::StructuredBindingSize => VarInitTraitRead::Operands,
             _ => VarInitTraitRead::Charge,
         },
     }
@@ -823,6 +820,20 @@ struct DeducedDefaultAttempt {
 /// completion, function specialization signature/explicit-specifier
 /// declaration, or variable specialization declaration; spec/ast.md
 /// §18.14.11, WP-5026).
+/// Kind of an open declaration or probe [`Extent`].
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum ExtentKind {
+    /// A regular declaration extent.
+    Normal,
+    /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
+    /// records what the body reads, not what its evaluations' walks deny.
+    Body,
+    /// A memo-account probe extent opened by [`Sema::begin_memo_account`]
+    /// when a cached satisfaction or atom check runs with no active recording
+    /// holder (WP-5094, WP-5099).
+    Probe,
+}
+
 #[derive(Debug)]
 struct Extent {
     depth: u32,
@@ -836,9 +847,7 @@ struct Extent {
     /// takes what the extent is charged and delegated as a tee, and not the
     /// extent's summary at its end.
     through: Option<KeyScopeId>,
-    /// A `constexpr` function's body extent (spec/ast.md §18.14.11): it
-    /// records what the body reads, not what its evaluations' walks deny.
-    body: bool,
+    kind: ExtentKind,
     /// Whether the extent was charged since the body of the innermost
     /// lambda it holds began ([`Sema::hold_lambda_body`], WP-5089): unlike
     /// `missed`, set by every charge, so a body's own miss is known
@@ -1795,6 +1804,12 @@ pub(crate) struct KeyScopes {
     /// proved only under that same holder, which received every event its
     /// evaluation raised. Transient: cleared when no holder is open.
     trait_holders: FxHashMap<ExprId, HolderStamp>,
+    /// The holder each non-dependent `RequiresExpr` node was evaluated under
+    /// (spec/ast.md §18.14.11, WP-5099): under a namespace-declaration or
+    /// satisfaction holder, the requires-expression is proved when evaluated
+    /// under that same holder, which received every event its requirements
+    /// raised. Transient: cleared when no holder is open.
+    requires_holders: FxHashMap<ExprId, HolderStamp>,
     /// The trait nodes of [`Self::trait_holders`] that are not T1 / T2 but
     /// were evaluated inside a variable initialization read scope as
     /// operand readers ([`VarInitTraitRead::Operands`], WP-5058): the scope
@@ -7516,12 +7531,15 @@ impl Sema<'_, '_> {
         // computed directly under a body extent needs a non-body probe extent
         // as well (WP-5094).
         let body_extent = holder == ExtentHolder::Extent
-            && self.key_scopes.extents.last().is_some_and(|e| e.body);
+            && self.key_scopes.extents.last().is_some_and(|e| e.kind == ExtentKind::Body);
         let needs_probe =
             matches!(holder, ExtentHolder::None | ExtentHolder::Blocked | ExtentHolder::Repeat)
                 || body_extent
                 || self.is_no_value_suppressed(holder);
         let probe = needs_probe && self.begin_extent(entity);
+        if probe && let Some(ext) = self.key_scopes.extents.last_mut() {
+            ext.kind = ExtentKind::Probe;
+        }
         let frame = MemoCaptureFrame {
             scopes_len: self.key_scopes.scopes.len(),
             extents_len: self.key_scopes.extents.len().saturating_sub(usize::from(probe)),
@@ -7843,7 +7861,7 @@ impl Sema<'_, '_> {
             charged: false,
             serial,
             through: None,
-            body: false,
+            kind: ExtentKind::Normal,
             pending: Vec::new(),
             late: Vec::new(),
         });
@@ -8074,8 +8092,9 @@ impl Sema<'_, '_> {
             && self.key_scopes.deduced_default_attempts.is_empty()
     }
 
-    /// Clears the transient trait stamps once no holder is open (WP-5033 M1).
-    /// Also ends the trait-form memo's holder nest (WP-5059 r3).
+    /// Clears the transient trait and requires-expression stamps once no
+    /// holder is open (WP-5033 M1, WP-5099). Also ends the trait-form memo's
+    /// holder nest (WP-5059 r3).
     ///
     /// Note: `naming_audit` entries are never bulk-cleared here because an
     /// `NsDecl` extent suspended across a function body (`ns_decls[i].suspended`)
@@ -8084,10 +8103,12 @@ impl Sema<'_, '_> {
     /// audit state in [`Self::finish_naming_audit_holder`].
     fn maybe_clear_trait_holders(&mut self) {
         if (!self.key_scopes.trait_holders.is_empty()
+            || !self.key_scopes.requires_holders.is_empty()
             || !self.key_scopes.trait_init_memo.is_empty())
             && self.no_extent_holder_open()
         {
             self.key_scopes.trait_holders.clear();
+            self.key_scopes.requires_holders.clear();
             self.key_scopes.var_scope_traits.clear();
             self.key_scopes.trait_init_memo.clear();
         }
@@ -8158,6 +8179,132 @@ impl Sema<'_, '_> {
             && self
                 .holder_stamp(holder)
                 .is_some_and(|h| self.key_scopes.trait_holders.get(&e) == Some(&h))
+    }
+
+    /// Stamps the non-dependent `RequiresExpr` node `e` with the holder its
+    /// requirements were checked under (spec/ast.md §18.14.11, WP-5099).
+    pub(crate) fn stamp_requires_holder(&mut self, e: ExprId) {
+        if !self.records_written_refs()
+            || !self.ast.written_refs.subst_keys_on()
+            || self.no_extent_holder_open()
+            || self.ast.exprs.get(e).kind() != ExprKind::RequiresExpr
+        {
+            return;
+        }
+        let holder = self.extent_holder();
+        if self.is_no_value_suppressed(holder) {
+            return;
+        }
+        if let Some(stamp) = self.holder_stamp(holder) {
+            let _ = self.key_scopes.requires_holders.insert(e, stamp);
+        }
+    }
+
+    /// Whether `RequiresExpr` node `e` was evaluated under `holder` (WP-5099):
+    /// every read its requirements performed already landed on that holder.
+    fn requires_evaluated_under(&self, e: ExprId, holder: ExtentHolder) -> bool {
+        self.holder_stamp(holder)
+            .is_some_and(|h| self.key_scopes.requires_holders.get(&e) == Some(&h))
+    }
+
+    /// Charges the current holder and any open variable-initialization read
+    /// scope when `__is_layout_compatible` encounters an incomplete operand
+    /// (spec/ast.md §18.14.11, WP-5099).
+    pub(crate) fn note_incomplete_layout_trait(&mut self) {
+        self.charge_var_init_reads();
+        if self.extent_events_recorded() {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Checks every enumeration whose underlying type `__is_layout_compatible`
+    /// reads (directly as an operand or as a non-static data member in a
+    /// class's subobject closure, arrays peeled): an enumeration whose
+    /// underlying type is not proved charges the current holder and any open
+    /// variable-initialization read scope (spec/ast.md §18.14.11, WP-5099).
+    pub(crate) fn check_layout_compatible_enums(&mut self, a: QualType, b: QualType) {
+        if !self.extent_events_recorded() && self.key_scopes.var_read_scopes.is_empty() {
+            return;
+        }
+        let missed = {
+            let _quiet = kiln_ast::ast::audit_quiet();
+            self.layout_compatible_enum_missed(a) || self.layout_compatible_enum_missed(b)
+        };
+        if missed {
+            self.charge_var_init_reads();
+            if self.extent_events_recorded() {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            }
+        }
+    }
+
+    fn layout_compatible_enum_missed(&self, root: QualType) -> bool {
+        let ast = &self.ast;
+        let mut stack = vec![(root, 0u32)];
+        let mut seen_records: FxHashSet<DeclId> = FxHashSet::default();
+        while let Some((mut q, depth)) = stack.pop() {
+            if depth > OPERAND_WALK_CAP {
+                return true;
+            }
+            for _ in 0..64 {
+                if q == QualType::ERROR {
+                    return false;
+                }
+                let c = ast.types.canonical(q);
+                if ast.types.flags(c.ty()).intersects(TypeFlags::DEPENDENT) {
+                    return true;
+                }
+                match ast.types.view(c.ty()) {
+                    TypeView::ConstantArray(arr) => q = arr.elem,
+                    TypeView::IncompleteArray(el) => q = el,
+                    TypeView::Enum(e) => {
+                        if !self.enum_layout_is_proved(e) {
+                            return true;
+                        }
+                        break;
+                    }
+                    TypeView::Record(r) => {
+                        let first = ast.first(r);
+                        if !seen_records.insert(first) {
+                            break;
+                        }
+                        let Some(def) = ast.definition(first) else {
+                            break;
+                        };
+                        for b in ast.decls.bases(def, &ast.lists) {
+                            stack.push((b.ty, depth + 1));
+                        }
+                        for m in ast.members(def) {
+                            if self.kind_of(m) == DeclKind::Field
+                                && let Some(fty) = ast.decls.get(m).ty()
+                            {
+                                stack.push((fty, depth + 1));
+                            }
+                        }
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        false
+    }
+
+    fn enum_layout_is_proved(&self, e: DeclId) -> bool {
+        let ast = &self.ast;
+        let first = ast.first(e);
+        if self.extent_bit(first) {
+            return false;
+        }
+        if self.class_selection_missed(ast.semantic_parent(first), true) {
+            return false;
+        }
+        let def = ast.definition(first).unwrap_or(first);
+        let fixed = ast.decls.enumeration(def).is_some_and(EnumData::is_fixed);
+        if fixed {
+            return ast.instantiated_from(first).is_none();
+        }
+        !self.enum_values_read_missed(first) && self.enum_part_is_proved(first)
     }
 
     /// Whether the open holder reached by an event would record it: keys
@@ -8813,11 +8960,12 @@ impl Sema<'_, '_> {
                     }
                 }
                 // In a constructor's run whatever the variable's type, as for
-                // a variable of dependent type.
-                ExprKind::CXXNoexceptExpr
-                    if (dependent || ctor_run) && !self.expr_is_value_dependent(e) =>
-                {
-                    return true;
+                // a variable of dependent type; otherwise unevaluated.
+                ExprKind::CXXNoexceptExpr => {
+                    if (dependent || ctor_run) && !self.expr_is_value_dependent(e) {
+                        return true;
+                    }
+                    continue;
                 }
                 ExprKind::CallExpr
                 | ExprKind::CXXMemberCallExpr
@@ -10700,7 +10848,7 @@ impl Sema<'_, '_> {
             if me.active
                 && let Some(ext) = self.key_scopes.extents.last_mut()
             {
-                ext.body = true;
+                ext.kind = ExtentKind::Body;
             }
             me
         });
@@ -10719,11 +10867,13 @@ impl Sema<'_, '_> {
     /// is walked while such a body is parsed).
     pub(crate) fn with_body_extents_hidden(&mut self, walk: impl FnOnce(&mut Self)) {
         let exts = &self.key_scopes.extents;
-        if !exts.last().is_some_and(|e| e.body) || self.extent_holder() != ExtentHolder::Extent {
+        if !exts.last().is_some_and(|e| e.kind == ExtentKind::Body)
+            || self.extent_holder() != ExtentHolder::Extent
+        {
             walk(self);
             return;
         }
-        let keep = exts.iter().rposition(|e| !e.body).map_or(0, |i| i + 1);
+        let keep = exts.iter().rposition(|e| e.kind != ExtentKind::Body).map_or(0, |i| i + 1);
         // A read queued on a hidden body extent is applied while that
         // extent is still in place: a holder that closes during the walk
         // drains the queue, and would otherwise find the target gone.
@@ -12365,6 +12515,408 @@ impl Sema<'_, '_> {
         self.note_extent_miss(Some(e), ExtentChargeEvent::Unevaluated);
     }
 
+    /// Accounts a compound requirement's `noexcept` check on expression `e`
+    /// (spec/ast.md §18.14.11, WP-5099): under a namespace-declaration extent
+    /// or a constraint-satisfaction evaluation, proves `e` through the closed
+    /// exception-specification walk ([`Self::noexcept_operand_is_proved`]),
+    /// charging only when `e` reaches an unproved exception specification,
+    /// class subobject closure, default argument, or default member
+    /// initializer; under any other holder charges as an unproven operand.
+    pub(crate) fn note_requires_noexcept_operand(&mut self, e: ExprId) {
+        if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
+            return;
+        }
+        let holder = self.extent_holder();
+        if self.is_precision_holder(holder) && self.noexcept_operand_is_proved(e) {
+            return;
+        }
+        self.note_key_unproven_operand(e);
+    }
+
+    /// Whether `holder` is a namespace-declaration extent or directly holds a
+    /// constraint-satisfaction evaluation (WP-5099): the holders under which
+    /// `noexcept(...)`, compound `noexcept` requirements, and same-holder
+    /// `requires`-expressions use the tighter precision proofs instead of
+    /// charging unconditionally by default-deny.
+    fn is_precision_holder(&self, holder: ExtentHolder) -> bool {
+        (holder == ExtentHolder::Extent && self.ns_decl_innermost().is_some())
+            || self.in_satisfaction_evaluation(holder)
+    }
+
+    /// Whether `holder` directly holds a constraint-satisfaction evaluation
+    /// (WP-5099): a `Satisfaction` key scope, or a keyless/trivial satisfaction
+    /// check running directly under a `ConceptCheck` / `ConstraintsCheck`
+    /// frame (either on an enclosing key scope or on a memo probe extent, with
+    /// no intervening non-`Satisfaction` key scope, non-probe extent, or
+    /// on-demand frame).
+    fn in_satisfaction_evaluation(&self, holder: ExtentHolder) -> bool {
+        match holder {
+            ExtentHolder::Key(id) => {
+                if self.key_scopes.scopes.get(id.0 as usize).map(|s| s.kind)
+                    == Some(SubstKind::Satisfaction)
+                {
+                    return true;
+                }
+            }
+            ExtentHolder::Extent => {
+                if !self.key_scopes.extents.last().is_some_and(|e| e.kind == ExtentKind::Probe) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        for f in self.inst.stack.frames.iter().rev() {
+            if matches!(f.kind, FrameKind::ConceptCheck | FrameKind::ConstraintsCheck) {
+                return true;
+            }
+            if f.key_scope != 0 {
+                let id = KeyScopeId(f.key_scope - 1);
+                if let Some(s) = self.key_scopes.scopes.get(id.0 as usize)
+                    && charges_constant_evaluation(s.kind)
+                    && s.kind != SubstKind::Satisfaction
+                {
+                    return false;
+                }
+            }
+            if is_on_demand_frame_kind(f.kind) {
+                return false;
+            }
+        }
+        false
+    }
+
+    /// Closed walk over `expr` mirroring [`Sema::can_throw`] (spec/ast.md
+    /// §18.14.11, WP-5099): returns `true` only when every function,
+    /// constructor, destructor, elided constructor, allocation/deallocation
+    /// function, default argument, default member initializer, and class
+    /// subobject closure whose exception specification `can_throw` reads is
+    /// proved (not deferred/dependent, not in `exc_spec_miss` or `extent_miss`,
+    /// no missed base-clause choice or rule-S selection miss). Bounded by
+    /// [`BODY_CLOSURE_BUDGET`]; fails closed past the budget or on any
+    /// dependent/unresolved/error expression.
+    #[allow(clippy::too_many_lines, reason = "closed noexcept operand walk mirroring can_throw")]
+    fn noexcept_operand_is_proved(&mut self, expr: ExprId) -> bool {
+        if self.expr_is_value_dependent(expr) || self.has_errors_in(expr) {
+            return false;
+        }
+        let bad_deps = ExprDeps::TYPE
+            .with(ExprDeps::VALUE)
+            .with(ExprDeps::UNEXPANDED_PACK)
+            .with(ExprDeps::ERROR);
+        let mut stack = vec![expr];
+        let mut steps = 0usize;
+        while let Some(x) = stack.pop() {
+            steps += 1;
+            if steps > BODY_CLOSURE_BUDGET {
+                return false;
+            }
+            if !self.elided_ctors.is_empty()
+                && let Some(c) = self.elided_ctors.get(&x).copied()
+                && !self.noexcept_callee_is_proved(c)
+            {
+                return false;
+            }
+            let n = *self.ast.exprs.get(x);
+            if n.deps().intersects(bad_deps) {
+                return false;
+            }
+            match n.kind() {
+                // Unevaluated operand forms skipped by `can_throw`, plus
+                // `throw` (unconditionally potentially-throwing: cannot flip).
+                ExprKind::UnaryExprOrTypeTraitExpr
+                | ExprKind::CXXNoexceptExpr
+                | ExprKind::TypeTraitExpr
+                | ExprKind::ArrayTypeTraitExpr
+                | ExprKind::ExpressionTraitExpr
+                | ExprKind::CXXTypeidExpr
+                | ExprKind::CXXPseudoDestructorExpr
+                | ExprKind::RequiresExpr
+                | ExprKind::CXXThrowExpr => continue,
+                // Dependent or unresolved forms: fail closed.
+                ExprKind::UnresolvedLookupExpr
+                | ExprKind::UnresolvedMemberExpr
+                | ExprKind::DependentScopeDeclRefExpr
+                | ExprKind::CXXDependentScopeMemberExpr
+                | ExprKind::CXXUnresolvedConstructExpr
+                | ExprKind::RecoveryExpr => return false,
+                ExprKind::CXXNewExpr => {
+                    let (op_new, op_del) = {
+                        let extra = self.ast.exprs.new_extra(x);
+                        (extra.operator_new, extra.operator_delete)
+                    };
+                    if let Some(f) = op_new
+                        && !self.noexcept_callee_is_proved(f)
+                    {
+                        return false;
+                    }
+                    if let Some(f) = op_del
+                        && !self.noexcept_callee_is_proved(f)
+                    {
+                        return false;
+                    }
+                }
+                ExprKind::CXXDeleteExpr => {
+                    if let Some(f) = self.ast.exprs.operator_delete(x)
+                        && !self.noexcept_callee_is_proved(f)
+                    {
+                        return false;
+                    }
+                    let rec = {
+                        let t = &self.ast.types;
+                        let op_ty = self.ast.exprs.get(self.ast.exprs.delete_operand(x)).ty();
+                        let mut dt = t.pointee(op_ty);
+                        while let Some(el) = dt.and_then(|d| t.element(d)) {
+                            dt = Some(el);
+                        }
+                        dt.and_then(|d| t.as_record(d))
+                    };
+                    if let Some(r) = rec {
+                        if !self.noexcept_class_is_proved(r) {
+                            return false;
+                        }
+                        if let Some(d) =
+                            self.ast.definition(r).and_then(|def| self.ast.destructor(def))
+                            && !self.noexcept_callee_is_proved(d)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                ExprKind::CallExpr
+                | ExprKind::CXXOperatorCallExpr
+                | ExprKind::UserDefinedLiteral => {
+                    let callee = self.ast.exprs.callee(x);
+                    let c = self.ignore_paren_imp_casts(callee);
+                    if self.ast.exprs.get(c).kind() != ExprKind::CXXPseudoDestructorExpr {
+                        if let Some(f) = self.callee_decl(x) {
+                            if !self.noexcept_callee_is_proved(f) {
+                                return false;
+                            }
+                        } else if !self.noexcept_indirect_callee_is_proved(callee) {
+                            return false;
+                        }
+                    }
+                }
+                ExprKind::CXXMemberCallExpr => {
+                    let callee = self.ast.exprs.callee(x);
+                    let c = self.ignore_parens(callee);
+                    if self.ast.exprs.get(c).kind() == ExprKind::MemberExpr {
+                        let f = self.ast.exprs.decl(c);
+                        if !self.noexcept_callee_is_proved(f) {
+                            return false;
+                        }
+                    } else if !self.noexcept_member_ptr_callee_is_proved(c) {
+                        return false;
+                    }
+                }
+                ExprKind::CXXConstructExpr
+                | ExprKind::CXXTemporaryObjectExpr
+                | ExprKind::CXXInheritedCtorInitExpr => {
+                    let ctor = self.ast.exprs.constructor(x);
+                    if !self.noexcept_callee_is_proved(ctor) {
+                        return false;
+                    }
+                    if let Some(r) = self.subobject_class(self.ast.types.canonical(n.ty()))
+                        && !self.noexcept_class_is_proved(r)
+                    {
+                        return false;
+                    }
+                }
+                ExprKind::CXXBindTemporaryExpr => {
+                    if let Some(r) = self.ast.types.as_record(n.ty()) {
+                        if !self.noexcept_class_is_proved(r) {
+                            return false;
+                        }
+                        if let Some(d) =
+                            self.ast.definition(r).and_then(|def| self.ast.destructor(def))
+                            && !self.noexcept_callee_is_proved(d)
+                        {
+                            return false;
+                        }
+                    }
+                }
+                ExprKind::CXXDefaultArgExpr => {
+                    let param = self.ast.exprs.default_arg_param(x);
+                    if !self.default_arg_is_proved(param) {
+                        return false;
+                    }
+                    let Some(def) = self.ast.default_arg_expr(x) else { return false };
+                    stack.push(def);
+                    continue;
+                }
+                ExprKind::CXXDefaultInitExpr => {
+                    let field = self.ast.exprs.default_init_field(x);
+                    if !self.field_nsdmi_is_proved(field) {
+                        return false;
+                    }
+                    let Some(init) = self.ast.default_init_expr(x) else { return false };
+                    stack.push(init);
+                    continue;
+                }
+                _ => {}
+            }
+            self.ast.exprs.children_into(x, &self.ast.lists, &mut stack);
+        }
+        true
+    }
+
+    fn noexcept_proto_exc_is_proved(&self, ty: QualType) -> bool {
+        let t = &self.ast.types;
+        t.proto(ty).is_some_and(|p| {
+            !matches!(
+                t.exc_spec(p),
+                ExcSpec::Deferred(_)
+                    | ExcSpec::DependentNoexcept(_)
+                    | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+            )
+        })
+    }
+
+    fn noexcept_indirect_callee_is_proved(&self, callee: ExprId) -> bool {
+        let t = &self.ast.types;
+        let mut ty = self.ast.exprs.get(callee).ty();
+        if let Some(p) = t.exc_pointee(ty) {
+            ty = p;
+        }
+        self.noexcept_proto_exc_is_proved(ty)
+    }
+
+    fn noexcept_member_ptr_callee_is_proved(&self, c: ExprId) -> bool {
+        let t = &self.ast.types;
+        let mut ty = self.ast.exprs.get(c).ty();
+        if self.ast.exprs.get(c).kind() == ExprKind::BinaryOperator
+            && let Some(&rhs) = self.ast.exprs.children(c, &self.ast.lists).get(1)
+            && crate::conv::scs::member_pointer_parts(self, self.ast.exprs.get(rhs).ty()).is_some()
+            && let Some(p) = t.exc_pointee(self.ast.exprs.get(rhs).ty())
+        {
+            ty = p;
+        }
+        self.noexcept_proto_exc_is_proved(ty)
+    }
+
+    /// Whether function `f`'s exception specification is proved for a
+    /// `noexcept(...)` operand or compound `noexcept` requirement (WP-5099).
+    fn noexcept_callee_is_proved(&mut self, f: DeclId) -> bool {
+        if !self.kind_of(f).is_function() {
+            return false;
+        }
+        let first = self.ast.first(f);
+        if self.uninstantiated_exc.contains_key(&first) || self.unparsed_exc.contains(&first) {
+            return false;
+        }
+        let Some(ty) = self.ast.decls.get(first).ty() else {
+            return false;
+        };
+        if matches!(
+            self.written_exc_spec(ty),
+            ExcSpec::Deferred(_)
+                | ExcSpec::DependentNoexcept(_)
+                | ExcSpec::NoexceptExpr { value: NoexceptValue::Dependent(_), .. }
+        ) {
+            return false;
+        }
+        if !self.exception_spec_is_proved(first) {
+            return false;
+        }
+        if self.named_extent_missed(first) {
+            return false;
+        }
+        let mut pattern = self.ast.function_pattern(first);
+        while let Some(&outer) = self.written_tl_patterns.get(&pattern) {
+            pattern = outer;
+        }
+        let pat_first = self.ast.first(pattern);
+        if pat_first != first && self.named_extent_missed(pat_first) {
+            return false;
+        }
+        if let Some((_, info)) = self.ast.spec_info(first)
+            && info.kind != SpecKind::ExplicitSpecialization
+            && self.named_extent_missed(self.ast.first(info.template))
+        {
+            return false;
+        }
+        for ctx in [self.ast.decls.get(first).ctx(), self.ast.decls.lexical_ctx(first)]
+            .into_iter()
+            .flatten()
+        {
+            if matches!(
+                self.kind_of(ctx),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            ) && !self.noexcept_class_is_proved(ctx)
+            {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Whether class `class` and its subobject closure have no missed extent,
+    /// no rule-S selection miss, and no uncertified base-clause choice
+    /// (WP-5099).
+    fn noexcept_class_is_proved(&mut self, class: DeclId) -> bool {
+        let first = self.ast.first(class);
+        if self.operand_walk(first, 0).missed {
+            return false;
+        }
+        if self.class_selection_missed(Some(first), true) {
+            return false;
+        }
+        if self.base_clause_uncertified_in_closure(first) {
+            return false;
+        }
+        true
+    }
+
+    /// Whether any class in the subobject closure of `c` (bases and fields,
+    /// transitively) has an uncertified or impure-unkeyed base-clause choice,
+    /// registering a late wait on every certified `BaseClause` key consulted.
+    fn base_clause_uncertified_in_closure(&mut self, c: DeclId) -> bool {
+        let mut seen: FxHashSet<DeclId> = FxHashSet::default();
+        let mut work = vec![self.ast.first(c)];
+        while let Some(cur) = work.pop() {
+            if !seen.insert(cur) {
+                continue;
+            }
+            if seen.len() > 256 {
+                return true;
+            }
+            if self.base_choice_missed(cur) {
+                return true;
+            }
+            if let Some((template, args)) = self.base_clause_key_identity(cur)
+                && self
+                    .ast
+                    .written_refs
+                    .subst_key_of(SubstKind::BaseClause, template, args, 0)
+                    .is_some()
+            {
+                self.late_read_edge(LateEdge::Key(SubstDelegation {
+                    kind: SubstKind::BaseClause,
+                    template,
+                    args,
+                    extra: 0,
+                }));
+            }
+            let Some(def) = self.ast.definition(cur) else { continue };
+            let mut next = Vec::new();
+            for b in self.ast.decls.bases(def, &self.ast.lists) {
+                if let Some(r) = self.subobject_class(b.ty) {
+                    next.push(r);
+                }
+            }
+            for m in self.ast.members(def) {
+                if self.kind_of(m) == DeclKind::Field
+                    && let Some(r) =
+                        self.ast.decls.get(m).ty().and_then(|t| self.subobject_class(t))
+                {
+                    next.push(r);
+                }
+            }
+            work.extend(next);
+        }
+        false
+    }
+
     /// Whether the value of the unevaluated operand form `e` (in a
     /// constant evaluation owned by a key of kind `kind`) is covered by a
     /// written proof (spec/ast.md §18.14.11, WP-5018). Default-deny: a
@@ -12477,10 +13029,26 @@ impl Sema<'_, '_> {
                         );
                     // WP-5033 M1: a T1 / T2 trait evaluated under this
                     // holder already charged it what it read.
-                    let trait_proved = self.ast.exprs.get(e).kind() == ExprKind::TypeTraitExpr
-                        && self.trait_evaluated_under(e, holder);
+                    let kind = self.ast.exprs.get(e).kind();
+                    let trait_proved =
+                        kind == ExprKind::TypeTraitExpr && self.trait_evaluated_under(e, holder);
+                    // WP-5099: under a namespace-declaration extent or a
+                    // constraint-satisfaction evaluation, a requires-expression
+                    // evaluated under the same holder and a `noexcept(...)`
+                    // whose operand reads only proved exception specifications
+                    // and clean class closures stay complete.
+                    let precision = self.is_precision_holder(holder);
+                    let requires_proved = precision
+                        && kind == ExprKind::RequiresExpr
+                        && self.requires_evaluated_under(e, holder);
+                    let noexcept_proved = precision
+                        && kind == ExprKind::CXXNoexceptExpr
+                        && !self.expr_is_value_dependent(e)
+                        && self.noexcept_operand_is_proved(self.ast.exprs.noexcept_operand(e));
                     if !deferred_to_closing_proof
                         && !trait_proved
+                        && !requires_proved
+                        && !noexcept_proved
                         && !self.unevaluated_operand_is_proven(e, owner_kind)
                     {
                         charge = Some(ExtentChargeEvent::Unevaluated);
@@ -14930,7 +15498,7 @@ impl Sema<'_, '_> {
             }
             ArgView::Expr { expr, profile } => {
                 profile.is_none_or(|p| !self.ast.types.profile_flags(p).intersects(dep))
-                    && self.ast.exprs.get(expr).deps() == kiln_ast::expr::ExprDeps::NONE
+                    && self.ast.exprs.get(expr).deps() == ExprDeps::NONE
             }
             ArgView::Pack(l) => self
                 .ast
@@ -21552,7 +22120,7 @@ impl Sema<'_, '_> {
     pub(crate) fn hold_constraint_expr(&mut self, e: ExprId) {
         if !self.extent_events_possible()
             || self.extent_holder() != ExtentHolder::Extent
-            || self.key_scopes.extents.last().is_none_or(|x| x.body)
+            || self.key_scopes.extents.last().is_none_or(|x| x.kind == ExtentKind::Body)
         {
             return;
         }

@@ -16552,10 +16552,36 @@ Over-reporting is acceptable; under-reporting is a defect.
   `decltype` operand would be (an expression operand such as
   `sizeof(E::last)` included), and only its type's layout is read. In a Satisfaction key, a requires-expression is
   the key's own constraint and its requirements are accounted for by
-  the `Constraint` region, so it does not charge as a whole; a compound
-  requirement with `noexcept` charges one miss where it is checked,
-  in every key kind, as does a deduced default of a function template
-  accepted for a call in the key's region. In a VarInit or
+  the `Constraint` region, so it does not charge as a whole. Under a
+  namespace-declaration extent or a constraint-satisfaction evaluation
+  (a `Satisfaction` key scope, or a keyless/trivial satisfaction check
+  running directly under a `ConceptCheck` / `ConstraintsCheck` frame on
+  an enclosing key scope or memo probe extent with no intervening
+  non-`Satisfaction` key scope, non-probe extent, or on-demand frame;
+  WP-5099), three default-deny forms tighten to closed proofs:
+  (1) a non-dependent requires-expression evaluated under the same
+  holder (tracked by a transient per-holder stamp cleared when no holder
+  is open) does not charge as a whole, since every read its requirements
+  made already landed on that holder;
+  (2) a `noexcept(...)` expression and (3) a compound requirement with
+  `noexcept` stay complete when a closed walk mirroring `can_throw`
+  (bounded by the body-closure node budget, failing closed on any
+  dependent, unresolved, or error node) proves every callee, constructor,
+  destructor, elided constructor, allocation/deallocation function,
+  default argument, default member initializer, and indirect/member-pointer
+  function prototype it reads: the callee's exception specification must
+  be resolved (not deferred, uninstantiated, unparsed, or dependent) and
+  proved (`exception_spec_is_proved`, consulting `exc_spec_miss` and its
+  late wait), the function, its pattern, and its template must not carry
+  a missed declaration extent, and any semantic or lexical enclosing
+  class (covering hidden friends) must pass the subobject `extent_miss`
+  walk, rule-S selection check, and subobject base-clause certification
+  check (recording late waits on certified `BaseClause` keys). Under any
+  other holder (`Alias`, `DefaultArg`, `PartialMatch`, `NttpType`,
+  `BaseClause`, class/member extents), `noexcept(...)`, compound
+  `noexcept` requirements, and `requires`-expressions continue to charge
+  by default-deny; a deduced default of a function template accepted for
+  a call in the key's region still charges. In a VarInit or
   ConstexprBody key the key's closing proof (pure forms plus the closed
   rules R1/R2 over the written initializer or return operand,
   default-deny, WP-4996) decides these forms instead: it charges the
@@ -16924,7 +16950,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   above, a class-property trait (T1: `__is_empty`, `__is_final`, `__is_polymorphic`, `__is_abstract`,
   `__is_aggregate`, the trivially/standard-layout/literal/destructible/relocatable traits,
   `__has_trivial_*`, `__has_virtual_destructor`, `__has_unique_object_representations`,
-  `__is_base_of`, `__is_virtual_base_of`) and an operation trait (T2: `__is_constructible`,
+  `__is_base_of`, `__is_virtual_base_of`, `__is_layout_compatible`,
+  `__is_pointer_interconvertible_base_of`; WP-5099) and an operation trait (T2: `__is_constructible`,
   `__is_assignable`, `__is_convertible`, `__is_invocable` and their nothrow/trivially forms,
   `__reference_*_from_temporary`, `__has_nothrow_*`, `__builtin_*_synthesizes_from_spaceship`) read only extents:
   operand class completions, the overload resolution, access and deletedness they perform, and the member
@@ -17476,11 +17503,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   after the definition, including for an out-of-line static data member. Rule H above accounts
   for missed explicit and partial specialization heads where the key reads their selection.
   `extent-namespace-read-coverage.cpp` pins these readers and their clean and order cases (WP-5111).
-  An unevaluated operand in a namespace-scope declaration (`noexcept`, a
-  requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
-  non-template classes with no miss: such a class's facts can be formed through a read whose bit is
-  kept on its own declaration (such as a concept definition or requires-clause), not the class's. A type trait the walk
-  counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
+  Under a namespace-scope declaration extent (and under a constraint-satisfaction evaluation,
+  WP-5099), `noexcept(...)`, a compound `noexcept` requirement, and a same-holder
+  `requires`-expression stay complete when their closed proofs pass (above), and
+  `__is_layout_compatible` and `__is_pointer_interconvertible_base_of` are accounted as T1
+  class-property traits (with `__is_layout_compatible` also checking every enumeration operand or
+  enumeration subobject field's underlying-type proof); they charge whenever a read touches a missed
+  class, subobject, base choice, selection fact, exception specification, default argument, default
+  member initializer, or enumeration underlying type. Unproved unevaluated forms (`typeid`,
+  `__builtin_offsetof`, T3 traits, array and expression traits) still charge by default-deny. A type
+  trait the walk counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
   `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
   or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic
   lambda's body charge through the body closure (WP-4641), conservatively, at namespace scope and in a
@@ -17638,10 +17670,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   probed, so reuse charges as the first formation did, and a computed specification is proved only when
   it is not in `exc_spec_miss`. A T2 evaluation also walks its built operation expression (unevaluated
   operands skipped, at most 4096 nodes, else a charge): each default argument and default member
-  initializer is reached, and for a nothrow trait each named function's exception specification. The
-  traits `__is_complete_type`, `__builtin_is_structural`, `__is_layout_compatible`,
-  `__is_pointer_interconvertible_base_of`, `__builtin_structured_binding_size`, unlisted traits, array
-  and expression traits stay charged (T3).
+  initializer is reached, and for a nothrow trait each named function's exception specification.
+  `__is_layout_compatible` (T1, WP-5099) additionally walks enumeration operands and enumeration
+  non-static data members in the operand classes' subobject closures (arrays peeled, up to the
+  subobject walk depth cap), charging the current holder and any open variable-initialization read
+  scope if any enumeration's underlying type is unproved (missed extent bit, rule-S selection miss on
+  its enclosing class, missed enumerator values when unfixed, or dependent pattern enumerators) or if
+  either operand is incomplete; `__is_pointer_interconvertible_base_of` (T1, WP-5099) likewise
+  charges on an incomplete derived operand. The traits `__is_complete_type`,
+  `__builtin_is_structural`, `__builtin_structured_binding_size`, unlisted traits, array and
+  expression traits stay charged (T3).
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,
