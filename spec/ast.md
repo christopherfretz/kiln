@@ -3882,12 +3882,19 @@ The position must satisfy each step in order.
      (previous running-text token `;`, a certified declaration body edge,
      a boundary-ending Fixed macro, or none). **WP-5350.** In an entered
      instance, a running-text `{` or `}` needs the matching file-spelled
-     start or end of a §19 function, class, enum, namespace, linkage or
-     export body. Check each edge at its own source location. A brace in
-     unparsed skipped text has no such evidence. Braced initializers and
-     lambda expressions leave their enclosing declaration unfinished
-     until its terminating `;`, even when that token is conditional.
-     The same boundary state supplies H4's entered-file summary.
+     start or end of a §19 function, namespace, linkage or export body.
+     Check each edge at its own source location. From the declaration
+     start to its body the spelling must stay in one file instance with
+     no intervening conditional or include directive. This prevents a
+     function head in one arm from standing in for an initializer in
+     another. Class and enum bodies supply an opening edge only. Their
+     declarations, like those with braced initializers and lambda
+     expressions, still need the terminating `;`.
+     In skipped text the raw scan recognizes only literal, non-macro
+     `namespace [name] {` and `extern "C" {` or `extern "C++" {` heads.
+     It matches the close by nesting within the same arm or through
+     the single-arm paired-chain proof above. The same boundary state
+     supplies H4's entered-file summary.
      (**H3**) Every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes

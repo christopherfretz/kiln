@@ -4,7 +4,7 @@
 use std::process::Command;
 
 use super::{
-    PlacementOptions, PpRecordScope, R, Unit, after, compile_with_clang, scratch, with_front_end,
+    PlacementOptions, PpRecordScope, R, Unit, compile_with_clang, scratch, with_front_end,
 };
 
 const INPUTS: &[&str] = &[
@@ -19,9 +19,14 @@ const INPUTS: &[&str] = &[
     "struct S { int (*f)(); }; S va {[] { return 1; }}",
     "auto va = []<class T>(T x) { return T{x}; }",
     "int va <%%>",
+    "struct S {}",
+    "enum E { zero }",
+    "#ifndef ALT\nint f()\n#else\nint va\n#endif\n{}",
+    "#ifndef ALT\nint f()\n#else\nauto va = []\n#endif\n{}",
 ];
 
 const COMPLETE: &[&str] = &[
+    "",
     "int va {};",
     "auto va = [] { return 0; };",
     "int f() { return 0; }",
@@ -36,9 +41,13 @@ fn source(head: &str) -> String {
     format!("namespace num {{\n{head}\n#ifndef ALT\n;\n#endif\n;\nint tail();\n}}\n")
 }
 
+fn cut_offset(src: &str) -> usize {
+    src.rfind("#endif\n").unwrap() + "#endif\n".len()
+}
+
 fn check(u: &Unit<'_>, src: &str, accept: bool) {
-    let cut = after(src, "#endif\n");
-    let opener = u.sm.loc(u.main, u32::try_from(src.find("#ifndef ALT").unwrap()).unwrap());
+    let cut = cut_offset(src);
+    let opener = u.sm.loc(u.main, u32::try_from(src.rfind("#ifndef ALT").unwrap()).unwrap());
     let chain =
         kiln_pp::CondIx::from_index(u.pp.conds().iter().position(|c| c.hash == opener).unwrap());
     for policy in [
@@ -91,7 +100,7 @@ fn wp5350_native_paste_needs_the_conditional_semicolon() {
             // Both original configurations are valid. Inserting between
             // the two semicolons breaks precisely the one lacking the first.
             compile_with_clang(clang, &dir, &src, &["-DALT"]);
-            src.insert_str(after(&src, "#endif\n"), "namespace pasted { int x; }\n");
+            src.insert_str(cut_offset(&src), "namespace pasted { int x; }\n");
             compile_with_clang(clang, &dir, &src, &["-UALT"]);
             let cmd = Command::new(clang)
                 .args(["-std=c++20", "-fsyntax-only", "-DALT"])
