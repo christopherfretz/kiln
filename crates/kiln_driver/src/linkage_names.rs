@@ -10,7 +10,7 @@ use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits};
 use kiln_ast::dump::AstNames;
 use kiln_ast::templates::SpecKind;
 use kiln_ast::{Ast, DeclId};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{FileId, SourceManager};
 
 use crate::front_end::FrontEnd;
@@ -32,7 +32,8 @@ mod variables;
 pub struct TuLinkage {
     /// The main file, when the driver entered one.
     pub main_file: Option<Arc<str>>,
-    /// One row group per first declaration, then module unit groups.
+    /// One group per first declaration, coalescing failed attempts at the
+    /// same specialization, followed by module unit groups.
     pub entities: Vec<LinkageEntity>,
     reverse: ReverseIndex,
 }
@@ -365,9 +366,49 @@ fn collect(
     let main_file = fe.main_file.map(|f| record.path(f));
     let mut entities: Vec<_> =
         decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    coalesce_failed_attempts(&mut entities);
     record.module_units(&mut entities);
     let reverse = ReverseIndex::new(&entities);
     TuLinkage { main_file, entities, reverse }
+}
+
+// A trapped substitution can leave a distinct first declaration in the
+// arena. A later deduction, for example after completing a class, can
+// form the very same specialization. Prefer that entire group (including
+// unknown evidence) and retain its position before indexing symbols.
+// Only proven-empty failures may be discarded. Never merge two providers
+// or treat unkeyed attempts as identical.
+fn coalesce_failed_attempts(entities: &mut Vec<LinkageEntity>) {
+    let failed = |e: &LinkageEntity| {
+        e.emission == Emission::NoSymbol(NoSymbol::FailedSubstitution)
+            && e.symbols.as_ref().is_ok_and(|s| s.is_empty())
+    };
+    let mut attempts = FxHashMap::default();
+    let mut discard = FxHashSet::default();
+    // Retain the first attempt if the specialization never formed.
+    for e in entities.iter().rev() {
+        if failed(e)
+            && let Some(key) = e.key.as_deref()
+            && let Some(later) = attempts.insert(key, e.decl)
+        {
+            discard.insert(later);
+        }
+    }
+    if attempts.is_empty() {
+        return;
+    }
+    for e in entities.iter() {
+        if e.kind == LinkageKind::Function
+            && !failed(e)
+            && let Some(key) = e.key.as_deref()
+            && let Some(attempt) = attempts.remove(key)
+        {
+            discard.insert(attempt);
+        }
+    }
+    if !discard.is_empty() {
+        entities.retain(|e| !discard.contains(&e.decl));
+    }
 }
 
 impl Record<'_> {
