@@ -2,45 +2,33 @@
 use kiln_source::fx::FxHashSet;
 
 #[derive(Default, Clone)]
-pub(super) struct Pieces {
-    spellings: FxHashSet<Box<str>>,
-    open_prescan: bool,
-}
+pub(super) struct Pieces(FxHashSet<Box<str>>);
 
 impl Pieces {
-    /// A forwarded argument may supply a piece absent from the read lists.
-    /// Only the final identifier query needs this upper bound.
-    pub(super) fn open_prescan(&mut self) {
-        self.open_prescan = true;
-    }
-
     pub(super) fn insert(&mut self, spelling: &str) {
-        self.spellings.insert(spelling.into());
+        self.0.insert(spelling.into());
     }
 
     pub(super) fn contains(&self, spelling: &str) -> bool {
-        self.spellings.contains(spelling)
+        self.0.contains(spelling)
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
-        self.spellings.iter().map(AsRef::as_ref)
+        self.0.iter().map(AsRef::as_ref)
     }
 
     /// Word break with at least two non-empty operands. A written target
     /// alone cannot witness an operator assembled by token pasting.
     pub(super) fn can_form(&self, target: &str) -> bool {
-        if self.open_prescan {
-            return true;
-        }
         let mut reachable = vec![false; target.len() + 1];
         reachable[0] = true;
         for (i, _) in target.char_indices() {
             if reachable[i] {
-                if i > 0 && self.spellings.contains(&target[i..]) {
+                if i > 0 && self.0.contains(&target[i..]) {
                     return true;
                 }
                 for (j, _) in target.char_indices().filter(|&(j, _)| j > i) {
-                    if self.spellings.contains(&target[i..j]) {
+                    if self.0.contains(&target[i..j]) {
                         reachable[j] = true;
                     }
                 }
