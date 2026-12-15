@@ -3430,8 +3430,8 @@ The position must satisfy each step in order.
        repeating until neither names nor pieces grow. Keep sites separate.
        For example, `#define MKA(x) HA##x` with `#if MKA(VE_Y)` reaches
        `HAVE_Y`. If `HAVE_Y` expands to `HAVE_Z`, it reaches `HAVE_Z` too.
-       A backslash in a piece, a reached dynamic builtin, a possibly
-       derived feature-test operator or `defined`, or a forwarded `defined`
+       A backslash in a piece, a reached dynamic builtin or feature-test
+       operator, a possibly derived `defined`, or a forwarded `defined`
        operand exposed to paste makes every placement query refuse. These
        cases can produce tokens or tests absent from the written operands.
      - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves

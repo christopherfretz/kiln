@@ -6,11 +6,15 @@ const DEFS: &str = "#define MKA(x) HA##x\n#define MK(x) HAVE_##x\n";
 
 fn check(label: &str, condition: &str, declaration: &str, admits: bool) {
     let dir = scratch::scratch("wp5333-derived-tests");
+    check_in(&dir, label, condition, declaration, admits);
+}
+
+fn check_in(dir: &std::path::Path, label: &str, condition: &str, declaration: &str, admits: bool) {
     let source =
         format!("{DEFS}{condition}\nnamespace legacy {{ int {declaration}; int moved(); }}\n");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
-            with_front_end(&dir, compat, &[], &source, scope, |u| {
+            with_front_end(dir, compat, &[], &source, scope, |u| {
                 let cut = before(&source, "int moved();");
                 for options in [
                     PlacementOptions::off(),
@@ -58,8 +62,8 @@ fn wp5333_derived_tests_preserve_other_products_and_unexpanded_operands() {
     check("defined", "#if defined(MKA)\n#endif", "MK(Z)", true);
     check("defined bare", "#if defined MKA\n#endif", "MK(Z)", true);
     check("ifdef", "#ifdef MKA\n#endif", "MK(Z)", true);
-    let known = "#define HAVE_Z stable\n#if MKA(VE_Z)\n#endif";
-    // A read definition does not become open through a value test. Static
+    let known = "#define stable stable\n#define HAVE_Z stable\n#if MKA(VE_Z)\n#endif";
+    // Both HAVE_Z and its alias must bind under WP-5332. Static
     // paste closure still rejects a product already in the macro table.
     check("known spelled", known, "HAVE_Z", true);
     check("known pasted", known, "MK(Z)", false);
@@ -91,8 +95,8 @@ fn wp5333_derived_names_reach_running_text_and_further_definitions() {
         ("R13", CAT, "CAT(HAVE,_Z)"),
         ("digraph", "#define D(x) HA %:%: x\n", "D(VE_Z)"),
         ("va_opt", "#define V(...) __VA_OPT__(HA##VE_Z)\n", "V(x)"),
-        ("second paste", "#define HAVE_Y MKA(VE_Z)\n", "MKA(VE_Y)"),
-        ("cycle", "#define HAVE_Y MKA(VE_Y) + MKA(VE_Z)\n", "MKA(VE_Y)"),
+        ("second paste", "#define MKB(x) HA##x\n#define HAVE_Y MKB(VE_Z)\n", "MKA(VE_Y)"),
+        ("cycle", "#define MKB(x) HA##x\n#define HAVE_Y HAVE_Y + MKB(VE_Z)\n", "MKA(VE_Y)"),
     ] {
         let body = format!("{setup}#if 1\n#elif {expr}\n#endif\n");
         for (site, prefix) in [
@@ -134,12 +138,21 @@ fn wp5333_unsafe_paste_refuses_even_an_unrelated_cut() {
             "FWD(defined(CAT(__builtin_,unreachable)))",
         ),
         ("dynamic", CAT, "CAT(__LI,NE__)"),
+        ("dynamic argument", CAT, "CAT(HAVE_,__LINE__)"),
+        ("operator result", CAT, "CAT(HAVE_,__has_builtin(__builtin_unreachable))"),
         ("operator", CAT, "CAT(__has_,builtin)(example)"),
         ("backslash", CAT, "CAT(HA,VE_\\\nZ)"),
         ("escaped number", CAT, "CAT(HA,1\\\n2)"),
     ] {
         let body = format!("{setup}#if 1\n#elif {expr}\n#endif");
         check(label, &body, "other", false);
+        if label.starts_with("R12") || label.starts_with("F7") {
+            let live = format!("#ifndef SKIP_TEST\n{setup}#if {expr}\n#endif\n#endif");
+            check(label, &live, "other", false);
+        }
+        let dir = scratch::scratch("wp5333-opaque");
+        std::fs::write(dir.join("site.h"), format!("{body}\n")).unwrap();
+        check_in(&dir, label, "#ifdef ENTER_SITE\n#include \"site.h\"\n#endif", "other", false);
     }
 }
 

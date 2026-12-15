@@ -507,10 +507,12 @@ impl Reach {
                 continue;
             }
             let builtin = is_pp_cond_builtin_op(word);
+            // Feature-test *arguments* stay exempt, but the result of
+            // __has_builtin(...) can supply an unspelled digit to a paste.
+            self.opaque |= super::is_fixed_builtin_macro(word);
             if builtin || word == "defined" || is_pp_cond_keyword(word) {
                 self.exempt.insert(id);
             } else {
-                self.opaque |= super::is_fixed_builtin_macro(word);
                 let proven = numeric_actual(&tokens[i..], numeric);
                 if self.seen.insert(id) {
                     if proven {
