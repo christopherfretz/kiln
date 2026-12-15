@@ -3857,6 +3857,45 @@ mod tests {
         f(&sm, &interner, pp.record().unwrap(), &seen)
     }
 
+    /// Each input to condition reach invalidates the memo independently.
+    #[test]
+    fn condition_reach_rebuilds_after_record_mutation() {
+        use super::{DefSource, NONE, PpRecord, PpRecordScope, SkippedMacroKind};
+
+        fn check(record: &PpRecord) {
+            let counts = (record.conds().len(), record.defs().len(), record.skipped_macros().len());
+            let cached = record.cached_condition_reach(|| Box::new(counts));
+            assert_eq!(cached.downcast_ref::<(usize, usize, usize)>(), Some(&counts));
+            record.cached_condition_reach(|| panic!("unchanged record rebuilt its summary"));
+        }
+
+        let src = "#define A 1\n#if 0\n#define B 2\n#endif\n";
+        run_full_record(src.into(), |_, syms, full, _| {
+            let mut r = PpRecord::new(syms.intern("__VA_OPT__"), PpRecordScope::Full);
+            check(&r);
+            let a = full.defs().iter().find(|d| d.source == DefSource::File).unwrap();
+            r.push_def(&a.def, a.source, a.provenance, a.hash, a.end);
+            check(&r);
+            let c = &full.conds()[0];
+            let arm = r.push_cond_row(c.kind(), c.outcome(), c.hash, c.cond, c.end, NONE);
+            check(&r);
+            let b = &full.skipped_macros()[0];
+            r.push_skipped_macro(
+                SkippedMacroKind::Define,
+                b.hash,
+                b.end,
+                b.name_span,
+                Some("B".into()),
+                false,
+                arm,
+                NONE,
+                Provenance::EMPTY,
+                false,
+            );
+            check(&r);
+        });
+    }
+
     /// WP-5034: `origin`, `dump`, `dump_fates`, `fates`, `carried`, and
     /// `written_range` scale linearly when many expansions run inside one
     /// macro argument's pre-expansion (4x input -> ~4x work).
