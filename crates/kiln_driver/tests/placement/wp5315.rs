@@ -567,3 +567,32 @@ fn wp5315_products_from_headers_are_in_the_receipt() {
         }
     }
 }
+
+#[test]
+fn wp5315_static_closure_still_needs_no_assumptions() {
+    let dir = scratch::scratch("wp5315-existing-proof");
+    for test in ["", "#define NUM(x) 1##x\n#if NUM(2) > 0\n#endif\n"] {
+        let source =
+            format!("{test}#define MK(x) item_##x\nnamespace n {{ int MK(Info); int end(); }}");
+        native(&dir, &source, &[]);
+        for compat in COMPATS {
+            for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                with_front_end(&dir, compat, &[], &source, scope, |u| {
+                    let cut = before(&source, "int end");
+                    let off = PlacementOptions::off();
+                    let baseline = u.at_opts(cut, &off).unwrap();
+                    assert!(baseline.assumed_paste_products.is_none());
+                    for opts in [
+                        off.clone().with_a7_discover_all(),
+                        off.with_a7_allowlist(std::iter::empty::<&str>()),
+                    ] {
+                        assert_eq!(u.at_opts(cut, &opts), Ok(baseline.clone()), "{test}");
+                    }
+                    if scope == PpRecordScope::Full {
+                        check_expansions(&u, "MK");
+                    }
+                });
+            }
+        }
+    }
+}
