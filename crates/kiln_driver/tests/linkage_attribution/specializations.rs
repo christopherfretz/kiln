@@ -141,14 +141,25 @@ fn unresolved_free_lookup_in_a_bound_signature_remains_partial() {
     parse(
         r"
 struct Item {};
-int select(Item);
+template<class T> int select(T);
 template<class T> auto pick(T t) -> decltype(select(t)) { return select(t); }
-int use(Item i) { return pick(i); }
+template<class T> auto fixed(T t) -> decltype(::select(t)) { return ::select(t); }
+int use(Item i) { return pick(i) + fixed(i); }
 ",
         true,
         |fe| {
             let tu = attributed_linkage_names(fe, None);
             let item = key(&tu, "Item");
+            let ast = fe.ast;
+            let select = ast
+                .lookup_local(
+                    ast.tu,
+                    kiln_ast::names::DeclName::ident(ast.symbols().get("select").unwrap()),
+                )
+                .single()
+                .unwrap();
+            let template = kiln_driver::decl_identity_key(ast, fe.sm, select, None).unwrap();
+            assert!(meets(first(&tu, "fixed"), &template));
             let DependencyMatches::Partial { undetermined, .. } = tu.symbols_depending_on(&[item])
             else {
                 panic!("free lookup was treated as a bound member");
