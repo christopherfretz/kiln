@@ -580,8 +580,7 @@ fn a5_policy_admits(options: &PlacementOptions, deps: &A5Deps) -> bool {
 }
 
 mod conditional_last_member;
-mod derived_numeric;
-mod derived_tests;
+mod paste_defs;
 
 /// A witnessing conditional `(chain_opener, offending_arm)`.
 type CondWitness = (CondIx, CondIx);
@@ -1216,14 +1215,12 @@ struct NameTable {
     /// Second view of the same names, created only for A6 queries.
     observed: Option<Box<NameTable>>,
     a7: Option<Box<a7::Proofs>>,
-    /// Raw test and replacement tokens kept only up to the paste* fixpoint.
-    derived_tests: derived_tests::Inputs,
-    /// An unreplayable test may have opened any identifier paste (WP-5311).
-    derived_test_taint: bool,
+    /// Replacement tokens for the opt-in A7 site and body proofs.
+    paste_defs: paste_defs::Inputs,
     reach: cond_reach::Inputs,
     /// One independent vocabulary per test site that reaches a paste.
     /// Keep these even for products not interned until running text is checked.
-    paste_sites: Vec<pieces::Pieces>,
+    paste_sites: pieces::TestSites,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
@@ -1254,10 +1251,9 @@ impl NameTable {
         Self {
             observed: None,
             a7: None,
-            derived_tests: derived_tests::Inputs::default(),
-            derived_test_taint: false,
+            paste_defs: paste_defs::Inputs::default(),
             reach: cond_reach::Inputs::default(),
-            paste_sites: Vec::new(),
+            paste_sites: pieces::TestSites::default(),
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -1270,7 +1266,7 @@ impl NameTable {
     }
 
     fn possibly_derived(&self, spelling: &str) -> bool {
-        self.paste_sites.iter().any(|pieces| pieces.can_form(spelling))
+        self.paste_sites.can_form(spelling)
     }
 
     fn mark_all_unstable(&mut self, witness: Option<CondWitness>) {
@@ -1624,13 +1620,15 @@ impl NameTable {
         sm: &SourceManager,
         name: Symbol,
         pparams: &ParsedParams,
-        derived: Vec<derived_tests::Atom>,
+        derived: Vec<paste_defs::Atom>,
         spans: &[Span],
         in_prefix: bool,
         a6_prov: &MacroA6Provenance<'_>,
     ) {
         if let Some(proofs) = self.a7.as_mut() {
             proofs.note_body(sm, name, &pparams.params, &derived, spans, a6_prov);
+        } else {
+            return;
         }
         if let Some(live) = &mut self.observed
             && a6_prov.is_live()
@@ -1638,9 +1636,9 @@ impl NameTable {
             if let Some(proofs) = live.a7.as_mut() {
                 proofs.note_body(sm, name, &pparams.params, &derived, spans, a6_prov);
             }
-            live.derived_tests.define(name, pparams, derived.clone(), in_prefix);
+            live.paste_defs.define(name, pparams, derived.clone(), in_prefix);
         }
-        self.derived_tests.define(name, pparams, derived, in_prefix);
+        self.paste_defs.define(name, pparams, derived, in_prefix);
     }
 
     fn record_platform_define(&mut self, name: Symbol, parsed: ParsedBody) {
@@ -1735,7 +1733,7 @@ impl NameTable {
         cond_arm_map: &CondArmMap,
         opts: LexOptions,
     ) {
-        let mut syms: Vec<Symbol> = self.entries.keys().copied().collect();
+        let syms: Vec<Symbol> = self.entries.keys().copied().collect();
 
         // 1. Seed `paste_star` from `has_paste`, then close `cc*` and `paste*`
         //    over `body_refs`.
@@ -1770,15 +1768,13 @@ impl NameTable {
             }
         }
 
-        // A conditional expansion can test identifiers that are not spelled
-        // in the directive. Resolve those before open names feed any other
-        // closure. New names have no read definitions, so paste* is settled.
-        let inputs = std::mem::take(&mut self.derived_tests);
-        inputs.resolve(self, &mut syms, interner, opts);
+        // Conditional reach has already established the command's test
+        // inventory. A7 still needs the replacement tokens for paste sites.
         if let Some(mut proofs) = self.a7.take() {
+            let inputs = std::mem::take(&mut self.paste_defs);
             proofs.close_bodies(self, &inputs, interner, opts, sm, pp);
             self.a7 = Some(proofs);
-            self.derived_tests = inputs;
+            self.paste_defs = inputs;
         }
         // A terminal call may name a product opened by a conditional test.
         self.close_a5_call_aliases();
@@ -3377,7 +3373,6 @@ impl SkippedHeaderCache {
                                 let is_own_guard_opener =
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
                                 if !is_own_guard_opener {
-                                    table.derived_tests.test(cond_scan.expression.clone(), witness);
                                     if matches!(ck, CondKind::If | CondKind::Elif) {
                                         expressions.push(cond_scan.expression);
                                     }
@@ -7879,11 +7874,7 @@ fn lex_user_instance(
                             }
                             let opener = pp.cond(cix).opener().unwrap_or(cix);
                             if matches!(ck, CondKind::If | CondKind::Elif) {
-                                table.reach.site(
-                                    hash,
-                                    Some((opener, cix)),
-                                    cond_scan.expression.clone(),
-                                );
+                                table.reach.site(hash, Some((opener, cix)), cond_scan.expression);
                             }
                             let is_guard_cand = pp.cond(opener).is_guard();
                             if is_guard_cand && cix == opener && cond_scan.tested.len() == 1 {
@@ -7895,7 +7886,6 @@ fn lex_user_instance(
                                     deferred.guard_if_idents.push((opener, sym, (opener, cix)));
                                 }
                             } else {
-                                table.derived_tests.test(cond_scan.expression, Some((opener, cix)));
                                 for sym in cond_scan.tested {
                                     table.mark_tested(sym, (opener, cix));
                                 }
@@ -9737,10 +9727,12 @@ fn parse_platform_define_into_table(
         pparams.func_like,
         Vec::new(),
     );
-    if let Some(live) = &mut table.observed {
-        live.derived_tests.define(name, &pparams, atoms.clone(), false);
+    if table.a7.is_some() {
+        if let Some(live) = &mut table.observed {
+            live.paste_defs.define(name, &pparams, atoms.clone(), false);
+        }
+        table.paste_defs.define(name, &pparams, atoms.clone(), false);
     }
-    table.derived_tests.define(name, &pparams, atoms.clone(), false);
     table.reach.platform(name, &pparams, atoms, origin);
     table.record_platform_define(name, parsed);
 }
@@ -12755,10 +12747,7 @@ fn pasted_result_is_closed(
             // Reject ANY identifier known to the unit's macro table (live or
             // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
             // or targeted by `push_macro`/`pop_macro`).
-            !table.derived_test_taint
-                && !table.a7.as_ref().is_some_and(|p| p.numeric_test)
-                && !table.entries.contains_key(&psym)
-                && !table.possibly_derived(p_str)
+            !table.entries.contains_key(&psym) && !table.possibly_derived(p_str)
         }
         _ => false,
     }

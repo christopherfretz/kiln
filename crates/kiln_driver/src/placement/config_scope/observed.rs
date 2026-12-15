@@ -105,7 +105,9 @@ impl NameTable {
         self.defined_in_macro = full.defined_in_macro;
         self.all_unstable = full.all_unstable;
         self.all_unstable_witness = full.all_unstable_witness;
-        self.derived_test_taint = full.derived_test_taint;
+        // Only directives are reduced. Conditional tests, including their
+        // still-unwritten paste products, retain the full read vocabulary.
+        self.paste_sites.clone_from(&full.paste_sites);
         self.feature_test_exempted.clone_from(&full.feature_test_exempted);
         self.pragma_pushed_or_popped.clone_from(&full.pragma_pushed_or_popped);
         for (&name, original) in &full.entries {

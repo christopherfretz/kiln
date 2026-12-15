@@ -3816,23 +3816,6 @@ The position must satisfy each step in order.
      `INT64_C(-1)` is closed while `INT64_C()` is unclosed); and
    - when no group follows, `q` has no function-like read definition.
 
-   **Derived tests (WP-5311, all modes).** In a non-guard `#if` or `#elif`
-   expression of user text, live or skipped, follow each `paste*` name
-   through its read replacement lists, including platform definitions.
-   Each identifier product with no read definition anywhere in the unit
-   joins **E**, just like a written identifier in the expression. Operands
-   of `defined` and the `#ifdef` family are tested without expansion.
-   At a function-like site the one complete argument group must match the
-   parameter count. At an object-like site no group may follow. Reconstruct
-   each `##` chain from literal identifiers and pp-numbers and the single
-   unexpanded token of each paste argument. Every contiguous run of operands
-   must form one identifier or pp-number in the unit's lexical mode.
-   An unresolved site gives the unit *derived-test taint*. This includes a
-   forwarded paste parameter, a variadic paste, an operand with a backslash,
-   a chain longer than 32 operands, or a product whose rescan can reach
-   another paste. Under this taint static paste closure fails for every
-   identifier product. Numeric products keep their existing rule.
-
    **Static paste closure (`[cpp.concat]`):** A mention `m` of a user macro
    `q` with `##` that is otherwise Fixed (unique non-variadic user definition,
    neither open nor platform, paren-balanced, Rule-B-clean, no instability
@@ -3864,23 +3847,16 @@ The position must satisfy each step in order.
    A conditional definition stays unstable for H3. An open macro still
    needs A5. An unread skipped include anywhere in the unit precludes A7.
 
-   When deciding whether a product is plain, A7 can also prove a narrow
-   forwarded numeric test. A call `UINT_C(number)` must take one literal
-   pp-number. Every read definition must be the existing integer-suffix
-   paste or exactly `UINT_C(v) → ADD_U(v, SUFFIX)`,
-   `ADD_U(v, suffix) → JOIN(v ## U, suffix)`, `JOIN(a, b) → a ## b`.
-   Names in this example stand for the corresponding parameters and
-   helpers. The written suffix uses the literal integer-suffix grammar
-   from WP-5290. The second suffix must be empty or another such spelling,
-   directly or through an object-like definition. Platform definitions
-   may additionally name the compiler's `__INTn_C_SUFFIX__` for a width
-   from 8 through 64 in steps of 8. A width without a definition contributes
-   that single identifier token. Each concatenation thus has a pp-number
-   on the left and yields a pp-number. All read alternatives and each
-   invocation must pass, including skipped text. A different identifier
-   argument still taints the unit. This proof grants no forwarding
-   permission to user paste sites in running text. The always-on static
-   rule keeps its original derived-test taint.
+   Static closure, A7 and the A6 observed table use the same conditional
+   reach and per-site paste pieces (WP-5333). An identifier that can be
+   formed at any one test site cannot be plain, even when it occurs only
+   as a paste product. Reducing skipped directives preserves all test
+   sites and their pieces. For example, `JOIN(HA,1) || JOIN(W,Z)` can
+   contribute `HA`, `1` and `Z` at one site, blocking `HA1Z` but leaving
+   `HA2Z` unrelated. Forwarding a literal or identifier in a test follows
+   the same rule. A forwarded numeric suffix does not by itself block
+   unrelated identifier products or grant permission to forward arguments
+   at a running-text paste site.
 
    A read user paste name is *regular* when it has no prefix definition or
    macro-stack operation, its definitions agree on object-like form or
@@ -3937,7 +3913,10 @@ The position must satisfy each step in order.
    and preserves the receipt. The two full-record queries also have
    `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
    a witness, or `Unknown` for incomplete evidence, unexamined headers or
-   derived-test taint. A6 can cover never-entered skipped includes with
+   a possible derived test. In the absence of a stronger presence witness,
+   a name that can be formed by a test site's pieces, or an incomplete
+   conditional reach proof under A1, gives `Unknown(DerivedTest)`.
+   A6 can cover never-entered skipped includes with
    the same receipt as external neutrality. `paste_closure` reports every
    direct site in the command and its products or failure. Its product
    set is unavailable if any site fails. The options-aware external
