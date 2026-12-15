@@ -8,6 +8,7 @@ use kiln_source::fx::FxHashMap;
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager};
 
+use super::compiler_call::check_expanded_defined;
 use super::numeric_fallback::macro_state_changes;
 use super::{
     NeutralityIndex, condition_stack, is_fixed_builtin_macro, is_non_alias_cpp_keyword,
@@ -154,9 +155,22 @@ fn lex_directive_range(
     }
 }
 
-/// Ensures `target` is never tested in any conditional directive or paired
-/// with `defined` inside any live or skipped macro definition ([cpp.cond]).
+/// Ensures `target` is never tested in any conditional directive (directly or
+/// through macro expansion / token pasting) or paired with `defined` inside
+/// any live or skipped macro definition ([cpp.cond]).
 fn target_untested(index: &NeutralityIndex<'_>, target_sym: Symbol, target: &str) -> bool {
+    // Reject any evaluated condition that read `target` (including through
+    // macro expansion or token pasting), any evaluated condition that obtained
+    // `defined` from macro expansion, and any unevaluated `#if` / `#elif` that
+    // can reach `defined` (directly or by pasting) through live or skipped
+    // definitions.
+    if (0..index.pp.conds().len())
+        .any(|i| index.pp.reads(CondIx::from_index(i)).iter().any(|r| r.name == target_sym))
+        || check_expanded_defined(index, index.pp).is_none()
+    {
+        return false;
+    }
+
     if index.pp.defs().iter().any(|d| {
         let mut seen_defined = false;
         let mut seen_target = false;

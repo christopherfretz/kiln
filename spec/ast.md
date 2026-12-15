@@ -3361,21 +3361,31 @@ The position must satisfy each step in order.
        definition of the macro or its argument contributes its exact outer
        non-live arm receipt. An
        unidentified arm, or an arm live in another inclusion, refuses.
-       An object-like file definition whose replacement list (after stripping
-       optional balanced outer parentheses) is a single non-keyword identifier
-       `I` also closes a bare-alias obligation when the preprocessing record is
-       complete and proves `I` is a non-macro enumerator (WP-5318): `I` has no
-       recorded live or skipped definition, undefinition, macro-stack change,
-       conditional-directive mention, or live/skipped macro definition pairing
-       `defined` with `I`; and `I` is declared at a non-macro file location as
-       an `EnumConstant` of a complete, non-template, file-scope (translation
-       unit, linkage specification, or namespace) unscoped `enum` strictly
-       preceding the `#define` in the same inclusion instance, with every
-       conditional arm enclosing the enumerator also enclosing the `#define`.
-       Ordinary record-completeness, skipped-definition, and never-entered
-       header checks still apply (so unentered skipped inclusions stay
-       `Unknown(NeverEnteredHeader)` when A6 is OFF and produce
-       `SkippedInclude` receipts when A6 is ON).
+     - In the ordinary neutrality query (with A6 off as well as with A6 on;
+       WP-5318), an object-like file definition whose replacement list (after
+       stripping optional balanced outer parentheses) is a single non-keyword
+       identifier `I` also closes a bare-alias obligation when the
+       preprocessing record is complete and proves `I` is a non-macro
+       enumerator:
+       - `I` has no recorded live or skipped definition, undefinition,
+         macro-stack change, direct conditional-directive mention (`#if`,
+         `#elif`, `#ifdef`, `#ifndef`, including line-spliced or UCN
+         spellings), evaluated-condition read, or live/skipped macro definition
+         pairing `defined` with `I`.
+       - No evaluated condition obtained a `defined` operator from macro
+         expansion, and no unevaluated `#if` or `#elif` (in a skipped group or
+         unevaluated `#elif`) can reach `defined` directly or by token pasting
+         through live or skipped definitions (using the same reachability check
+         as above).
+       - `I` is declared at a non-macro file location as an `EnumConstant` of a
+         complete, non-template, file-scope (translation unit, linkage
+         specification, or namespace) unscoped `enum` strictly preceding the
+         `#define` in the same inclusion instance, with every conditional arm
+         enclosing the enumerator also enclosing the `#define`.
+       Ordinary record-completeness, skipped-definition, live macro-computed
+       include, and never-entered header checks still apply (so unentered
+       skipped inclusions stay `Unknown(NeverEnteredHeader)` when A6 is OFF and
+       produce `SkippedInclude` receipts when A6 is ON).
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.

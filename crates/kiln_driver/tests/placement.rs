@@ -18860,6 +18860,42 @@ int x = RLIMIT_RSS;
             )));
         });
     }
+
+    // 4. File-scope namespace enumerators (named, inline, and anonymous
+    //    namespaces) certify `HeadNeutral` under both A6 off and A6 on.
+    for (label, src) in [
+        (
+            "named-namespace-enum",
+            "namespace ns { enum E { __RLIMIT_RSS = 5 }; }\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+        ),
+        (
+            "inline-namespace-enum",
+            "inline namespace inl { enum E { __RLIMIT_RSS = 5 }; }\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+        ),
+        (
+            "anon-namespace-enum",
+            "namespace { enum E { __RLIMIT_RSS = 5 }; }\n#define RLIMIT_RSS __RLIMIT_RSS\n",
+        ),
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "RLIMIT_RSS"),
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat} A6 off"
+                );
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "RLIMIT_RSS", &a6_on);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat} A6 on"
+                );
+                assert_eq!(ev.assumptions, PlacementAssumptions::NONE, "{label} {compat}");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+            });
+        }
+    }
 }
 
 /// WP-5318: Fail-closed twins for enumerator-alias external-macro neutrality.
@@ -18914,6 +18950,66 @@ fn wp5318_enumerator_alias_fail_closed_twins() {
             "if-defined-target",
             &[],
             "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if defined(__RLIMIT_RSS)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "elif-defined-target-evaluated",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#elif defined(__RLIMIT_RSS)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "elif-defined-target-unevaluated",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 1\n#elif defined(__RLIMIT_RSS)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "line-spliced-ifdef-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#ifdef __\\\nRLIMIT_RSS\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "line-spliced-skipped-ifdef-target",
+            &[],
+            "enum { __RLIMIT_RSS = 5 };\n#define RLIMIT_RSS __RLIMIT_RSS\n#if 0\n#ifdef __\\\nRLIMIT_RSS\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-live-if",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define ARG __R\n#if CHK(ARG)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-uneval-elif",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define ARG __R\n#if 1\n#elif CHK(ARG)\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-skipped-group",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define ARG __R\n#if 0\n#if CHK(ARG)\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-paste-arg",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define CAT(a, b) a##b\n#if CHK(CAT(__, R))\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-defined-skipped-paste-arg",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CHK(x) defined(x)\n#define CAT(a, b) a##b\n#if 0\n#if CHK(CAT(__, R))\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "pasted-defined-skipped-group",
+            &[],
+            "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CAT(a, b) a##b\n#define ARG __R\n#if 0\n#if CAT(def, ined)(ARG)\n#endif\n#endif\n",
             unknown_alias.clone(),
         ),
         (
