@@ -126,6 +126,177 @@ fn substitution_keys_use_the_same_header_identity_across_working_directories() {
     }
 }
 
+#[test]
+fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
+    let d = scratch("libcxx-enum-fact-keys");
+    let src = include_str!("fixtures/wp5111-enum-facts-libcxx.cpp");
+    std::fs::write(d.join("t.cpp"), src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for size in ["int", "long"] {
+            let out = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-stdlib=libc++",
+                    &format!("-DSZ={size}"),
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "t.cpp",
+                ],
+            );
+            if out.stderr.contains("'type_traits' file not found") {
+                eprintln!("Skipping {compat}: libc++ headers are unavailable");
+                continue;
+            }
+            assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);
+            for (alias, args, own, cert) in [
+                ("std::make_unsigned_t", "E9", 1, 0),
+                ("std::make_unsigned_t", "CE9", 0, 1),
+                ("StdUnsigned", "E9", 0, 0),
+                ("StdUnsigned", "CE9", 0, 1),
+                ("Q1", "E9", 0, 1),
+                ("Q2", "E9", 0, 1),
+                ("Q3", "E9", 0, 1),
+                ("R5s", "E9", 1, 0),
+                ("R5s", "CE9", 0, 1),
+            ] {
+                let prefix = format!("keys  key=alias:{alias}@");
+                let argument = format!("<{args}> rows=");
+                let verdict = format!(" unaccounted={own} cert={cert}");
+                assert!(
+                    out.stdout.lines().any(|l| {
+                        l.starts_with(&prefix) && l.contains(&argument) && l.ends_with(&verdict)
+                    }),
+                    "{compat} {size}: {prefix} {verdict}\n{}",
+                    out.stdout
+                );
+            }
+        }
+    }
+}
+
+fn assert_enum_fact_keys(out: &Out, cases: &[(&str, &str, &str)], compat: u8, size: &str) {
+    assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);
+    for (key, args, evidence) in cases {
+        let prefix = format!("keys  key={key}@");
+        let args = format!("<{args}> rows=");
+        assert!(
+            out.stdout.lines().any(|line| {
+                line.starts_with(&prefix) && line.contains(&args) && line.ends_with(evidence)
+            }),
+            "{compat} {size}: {key}{args} {evidence}\n{}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn enum_completeness_and_comparison_keys_distinguish_validity_and_value() {
+    const COMPLETE: &str = " unaccounted=0 cert=1";
+    const CHARGED: &str = " unaccounted=1 cert=0";
+    let d = scratch("wp5292-enum-fact-keys");
+    std::fs::write(d.join("t.cpp"), include_str!("fixtures/wp5292-enum-facts.cpp")).unwrap();
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let args = [
+                "-std=c++20",
+                &format!("-fclang-compat={compat}"),
+                &format!("-DSZ={size}"),
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "t.cpp",
+            ];
+            let out = kiln(&d, &args);
+            let bit_cast = if size == "long" { " unaccounted=1 failed cert=0" } else { CHARGED };
+            assert_enum_fact_keys(
+                &out,
+                &[
+                    ("alias:K4", "E9", COMPLETE),
+                    ("alias:AX", "E9", COMPLETE),
+                    ("partial:HasSz", "E9, void", COMPLETE),
+                    ("partial:HasAlign", "E9, void", COMPLETE),
+                    ("alias:EQd", "E9", COMPLETE),
+                    ("alias:LTd", "E9", COMPLETE),
+                    ("alias:Size", "E9", CHARGED),
+                    ("alias:Alignment", "E9", CHARGED),
+                    ("alias:Add", "EP", CHARGED),
+                    ("alias:BC", "E9", CHARGED),
+                    ("partial:BitCastable", "E9, void", bit_cast),
+                    ("alias:ValueCmp", "EP", CHARGED),
+                    ("alias:NestedCmp", "EP", CHARGED),
+                    ("sat:NestedReq", "EP", CHARGED),
+                    ("alias:ReqCmp", "EP", " unaccounted=0 cert=0"),
+                    ("alias:K4", "CE9", COMPLETE),
+                    ("alias:AX", "CE9", COMPLETE),
+                    ("alias:EQd", "CE9", COMPLETE),
+                    ("alias:LTd", "CE9", COMPLETE),
+                    ("alias:Size", "CE9", COMPLETE),
+                    ("alias:Alignment", "CE9", COMPLETE),
+                    ("alias:Add", "CEP", COMPLETE),
+                    ("alias:BC", "CE9", COMPLETE),
+                    ("alias:ValueCmp", "CEP", COMPLETE),
+                    ("alias:NestedCmp", "CEP", COMPLETE),
+                    ("alias:ReqCmp", "CEP", COMPLETE),
+                ],
+                compat,
+                size,
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn libstdcxx_enum_completeness_and_comparison_keys_stay_certified() {
+    let d = scratch("wp5292-libstdcxx-enum-fact-keys");
+    std::fs::write(d.join("t.cpp"), include_str!("fixtures/wp5292-enum-facts.cpp")).unwrap();
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let out = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-stdlib=libstdc++",
+                    "-DWP5292_LIBSTDCXX",
+                    &format!("-fclang-compat={compat}"),
+                    &format!("-DSZ={size}"),
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "t.cpp",
+                ],
+            );
+            if out.stderr.contains("'concepts' file not found")
+                && std::env::var_os("KILN_REQUIRE_GCC").is_none()
+            {
+                eprintln!("Skipping {compat}: libstdc++ headers are unavailable");
+                continue;
+            }
+            let mut cases = Vec::new();
+            for which in ["E9", "CE9"] {
+                for key in [
+                    "alias:S9",
+                    "alias:S4",
+                    "alias:L8",
+                    "alias:L9",
+                    "alias:Hash",
+                    "base-clause:std::optional",
+                ] {
+                    cases.push((key, which, " unaccounted=0 cert=1"));
+                }
+            }
+            cases.extend([
+                ("sat:std::__detail::__weakly_eq_cmp_with", "E9, E9", " unaccounted=0 cert=1"),
+                ("sat:std::__detail::__partially_ordered_with", "E9, E9", " unaccounted=0 cert=1"),
+            ]);
+            assert_enum_fact_keys(&out, &cases, compat, size);
+        }
+    }
+}
+
 /// The public key spellings stay distinct across libstdc++'s written
 /// forward declaration and definition of `basic_string` ([temp.param]/12).
 #[cfg(target_os = "linux")]
@@ -16081,7 +16252,10 @@ void use() {
         for line in unused_census.lines() {
             assert!(
                 no_cert(line).ends_with(" 0")
-                    || line.split_whitespace().skip(1).all(|w| w.ends_with("=0")),
+                    || line
+                        .split_whitespace()
+                        .skip(1)
+                        .all(|w| w == "by-decl:" || w.ends_with("=0")),
                 "unused default census non-zero ({compat}): {line}\n{unused_census}"
             );
         }

@@ -9,7 +9,7 @@ use kiln_source::SourceManager;
 
 use super::{Check, OBSERVER};
 use crate::pch_snapshot::Capture;
-use crate::{UsingDeclarationRoutes, using_declaration_routes};
+use crate::{UsingDeclarationRoutes, spec_using_declaration_routes, using_declaration_routes};
 
 const FORWARDERS: &str = "
 namespace input { struct Item {}; }
@@ -100,6 +100,62 @@ fn using_chains_survive_native_pch_restore() {
         );
         assert!(log.contains("snapshot matches; restoring it"), "{log}");
         assert_eq!(plain, restored);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn check_replaced_namespace_shadows(ast: &Ast, sm: &SourceManager, prefix: bool) {
+    let refs = &ast.written_refs;
+    let mut checked = 0;
+    for (id, row) in refs.iter() {
+        if row.role != RefRole::Expr || sm.span_text(row.range) != Some("replaced_pick") {
+            continue;
+        }
+        assert_eq!(sm.is_snapshot_prefix_loc(row.range.lo), prefix);
+        let answer = using_declaration_routes(ast, sm, id, None);
+        let UsingDeclarationRoutes::Definition { candidates, .. } = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(candidates.len(), 3);
+        let (spec, _) = refs.specs_of(id).next().unwrap();
+        let answer = spec_using_declaration_routes(ast, sm, spec, None);
+        let UsingDeclarationRoutes::Several { bindings, .. } = answer else {
+            panic!("{answer:?}");
+        };
+        assert_eq!(bindings.len(), 2);
+        assert!(bindings.into_iter().all(|binding| candidates.contains(&Ok(binding))));
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
+fn replaced_namespace_shadows_survive_native_pch_restore() {
+    let dir =
+        std::env::temp_dir().join(format!("kiln-replaced-shadows-pch-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let header = dir.join("prefix.h");
+    let pch = dir.join("prefix.pch");
+    let main = dir.join("main.cpp");
+    std::fs::write(&header, include_str!("../../tests/using_declaration_routes/dependent.cpp"))
+        .unwrap();
+    std::fs::write(&main, "int main() {}\n").unwrap();
+    let (header, pch, main) =
+        (header.to_str().unwrap(), pch.to_str().unwrap(), main.to_str().unwrap());
+    for compat in [19, 22] {
+        let made = run(compat, &["-v", "-x", "c++-header", header, "-o", pch], None);
+        assert!(made.contains("snapshot written"), "{made}");
+        run(
+            compat,
+            &["-fsyntax-only", "-include", header, main],
+            Some(Box::new(|ast, sm, _| check_replaced_namespace_shadows(ast, sm, false))),
+        );
+        let loaded = run(
+            compat,
+            &["-v", "-fsyntax-only", "-fkiln-pch-snapshot=load", "-include-pch", pch, main],
+            Some(Box::new(|ast, sm, _| check_replaced_namespace_shadows(ast, sm, true))),
+        );
+        assert!(loaded.contains("snapshot matches; restoring it"), "{loaded}");
     }
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -145,7 +145,7 @@ impl Sema<'_, '_> {
                     self.emit(d);
                     return None;
                 }
-                crate::conv::rank::enum_data(self, t).and_then(|d| d.int_type)?
+                self.query_enum_underlying_type(t)?
             }
         })
     }
@@ -235,7 +235,7 @@ impl Sema<'_, '_> {
             }
             _ => {
                 if is_enum {
-                    let int = crate::conv::rank::enum_data(self, t).and_then(|d| d.int_type);
+                    let int = self.query_enum_underlying_type(t);
                     match int.map(|i| self.ast.types.canonical_view(i)) {
                         Some(TypeView::BitInt { width, .. }) => {
                             let r = self.ast.types.bit_int(signed, width);

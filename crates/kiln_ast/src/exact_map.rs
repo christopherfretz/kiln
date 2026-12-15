@@ -2509,23 +2509,28 @@ pub fn is_before_in_tu(sm: &SourceManager, a: Loc, b: Loc) -> bool {
     if !ea.is_file() || !eb.is_file() || ea == eb {
         return false;
     }
-    let mut ca = include_chain(sm, ea);
-    let mut cb = include_chain(sm, eb);
-    ca.reverse();
-    cb.reverse();
-    if let (Some(&ra), Some(&rb)) = (ca.first(), cb.first()) {
-        let rank_a = tu_root_rank(sm, ra);
-        let rank_b = tu_root_rank(sm, rb);
-        if rank_a != rank_b {
-            return rank_a < rank_b;
-        }
+    ExactTuPosition::from_file_loc(sm, ea) < ExactTuPosition::from_file_loc(sm, eb)
+}
+
+/// A reusable key for the exact order in [`is_before_in_tu`].
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct ExactTuPosition {
+    root_rank: u8,
+    chain: Vec<Loc>,
+}
+
+impl ExactTuPosition {
+    pub(crate) fn new(sm: &SourceManager, loc: Loc) -> Option<Self> {
+        let loc = sm.expansion_loc(loc);
+        loc.is_file().then(|| Self::from_file_loc(sm, loc))
     }
-    for (&la, &lb) in ca.iter().zip(&cb) {
-        if la != lb {
-            return la.to_raw() < lb.to_raw();
-        }
+
+    fn from_file_loc(sm: &SourceManager, loc: Loc) -> Self {
+        let mut chain = include_chain(sm, loc);
+        chain.reverse();
+        let root_rank = tu_root_rank(sm, chain[0]);
+        Self { root_rank, chain }
     }
-    ca.len() < cb.len()
 }
 
 #[expect(clippy::disallowed_methods, reason = "position: exact-path TU order check")]
