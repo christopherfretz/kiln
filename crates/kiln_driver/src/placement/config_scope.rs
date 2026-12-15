@@ -16398,4 +16398,24 @@ mod tests {
         // Before `early_at`, no hazard applies.
         assert!(scan.first_hazard_in(base, early_at).is_none());
     }
+
+    #[test]
+    fn a5_deps_merge_preserves_arm_receipts_with_empty_names() {
+        let arm = WaivedArmTarget::ConditionalArm {
+            file: "unit.cpp".to_owned(),
+            chain_id: 0,
+            arm_index: 1,
+            byte_range: (10, 20),
+            condition_text: "#else".to_owned(),
+        };
+        let with_arm = A5Deps::Known(BTreeSet::new(), Some(Box::new(A6Deps::Known([arm].into()))));
+        let mut merged = A5Deps::None;
+        merged.merge(&with_arm);
+        assert_eq!(merged, with_arm);
+
+        let empty_without_arm = A5Deps::Known(BTreeSet::new(), None);
+        let mut merged_empty = A5Deps::None;
+        merged_empty.merge(&empty_without_arm);
+        assert_eq!(merged_empty, A5Deps::None);
+    }
 }
