@@ -108,7 +108,7 @@ fn encode<'a>(
     let mut cx = KeyCx::key(ast, sm, |_| None, Vec::new());
     cx.identity = Some(mode);
     cx.ent(d, 0)?;
-    if cx.identity?.positional {
+    if cx.identity.as_ref()?.positional {
         cx.out.insert(0, POSITIONAL_KEY);
     }
     cx.room(0)?;
