@@ -1,5 +1,5 @@
 //! Build the shared graph directly from the record. This initializer
-//! must be callable from inside ConfigScopeIndex::build and from an
+//! must be callable from inside `ConfigScopeIndex::build` and from an
 //! independent annotation query without recursing into either proof.
 use super::{
     Ast, Interner, LexOptions, LexSeverity, Lexer, PlacementIndex, PpRecord, SkippedMacro,

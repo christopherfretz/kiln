@@ -369,6 +369,28 @@ impl Inputs {
         names
     }
 
+    fn bindings(
+        &self,
+        cx: &Context<'_>,
+        sym: Symbol,
+        defs: &[Definition],
+        instances: &FxHashMap<FileId, Vec<Loc>>,
+        errors: &FxHashSet<CondIx>,
+    ) -> Vec<Binding> {
+        let mut covered = errors.clone();
+        for def in defs {
+            if let Origin::User(hash) = def.origin
+                && let Some(&c) = cx.position(hash, None).arms.last()
+            {
+                covered.insert(c);
+            }
+        }
+        let mut origins =
+            defs.iter().map(|d| d.binding(cx, instances, &covered)).collect::<Vec<_>>();
+        self.after_removals(cx, sym, defs, &mut origins, instances);
+        origins
+    }
+
     pub(super) fn resolve(&self, table: &mut NameTable, cx: &Context<'_>) -> bool {
         let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
         for &base in cx.systems {
@@ -412,22 +434,9 @@ impl Inputs {
             loop {
                 while let Some(sym) = reach.pending.pop() {
                     let defs = self.defs.get(&sym).map_or(&[][..], Vec::as_slice);
-                    let origins = bindings.entry(sym).or_insert_with(|| {
-                        let mut covered = errors.clone();
-                        for def in defs {
-                            if let Origin::User(hash) = def.origin
-                                && let Some(&c) = cx.position(hash, None).arms.last()
-                            {
-                                covered.insert(c);
-                            }
-                        }
-                        let mut origins = defs
-                            .iter()
-                            .map(|d| d.binding(cx, &instances, &covered))
-                            .collect::<Vec<_>>();
-                        self.after_removals(cx, sym, defs, &mut origins, &instances);
-                        origins
-                    });
+                    let origins = bindings
+                        .entry(sym)
+                        .or_insert_with(|| self.bindings(cx, sym, defs, &instances, &errors));
                     let stable = !self.invalid.contains(&sym)
                         && !table.pragma_pushed_or_popped.contains(&sym)
                         && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);

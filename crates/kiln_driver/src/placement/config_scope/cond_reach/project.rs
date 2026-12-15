@@ -101,7 +101,7 @@ impl<'a> Project<'a> {
         let mut found = Vec::new();
         let graph = self.graph;
         graph.close_products(&mut pieces, &reach.extra, &mut flags, &mut Seen::default(), |m| {
-            found.push(m)
+            found.push(m);
         });
         if found.iter().all(|&m| self.ordinary(m)) {
             reach.pieces = pieces;
