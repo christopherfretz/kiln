@@ -126,6 +126,57 @@ fn substitution_keys_use_the_same_header_identity_across_working_directories() {
     }
 }
 
+#[test]
+fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
+    let d = scratch("libcxx-enum-fact-keys");
+    let src = include_str!("fixtures/wp5111-enum-facts-libcxx.cpp");
+    std::fs::write(d.join("t.cpp"), src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for size in ["int", "long"] {
+            let out = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-stdlib=libc++",
+                    &format!("-DSZ={size}"),
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "t.cpp",
+                ],
+            );
+            if out.stderr.contains("'type_traits' file not found") {
+                eprintln!("Skipping {compat}: libc++ headers are unavailable");
+                continue;
+            }
+            assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);
+            for (alias, args, own, cert) in [
+                ("std::make_unsigned_t", "E9", 1, 0),
+                ("std::make_unsigned_t", "CE9", 0, 1),
+                ("StdUnsigned", "E9", 0, 0),
+                ("StdUnsigned", "CE9", 0, 1),
+                ("Q1", "E9", 0, 1),
+                ("Q2", "E9", 0, 1),
+                ("Q3", "E9", 0, 1),
+                ("R5s", "E9", 1, 0),
+                ("R5s", "CE9", 0, 1),
+            ] {
+                let prefix = format!("keys  key=alias:{alias}@");
+                let argument = format!("<{args}> rows=");
+                let verdict = format!(" unaccounted={own} cert={cert}");
+                assert!(
+                    out.stdout.lines().any(|l| {
+                        l.starts_with(&prefix) && l.contains(&argument) && l.ends_with(&verdict)
+                    }),
+                    "{compat} {size}: {prefix} {verdict}\n{}",
+                    out.stdout
+                );
+            }
+        }
+    }
+}
+
 /// The public key spellings stay distinct across libstdc++'s written
 /// forward declaration and definition of `basic_string` ([temp.param]/12).
 #[cfg(target_os = "linux")]
@@ -16081,7 +16132,10 @@ void use() {
         for line in unused_census.lines() {
             assert!(
                 no_cert(line).ends_with(" 0")
-                    || line.split_whitespace().skip(1).all(|w| w.ends_with("=0")),
+                    || line
+                        .split_whitespace()
+                        .skip(1)
+                        .all(|w| w == "by-decl:" || w.ends_with("=0")),
                 "unused default census non-zero ({compat}): {line}\n{unused_census}"
             );
         }

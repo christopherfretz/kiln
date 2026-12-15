@@ -2912,6 +2912,44 @@ impl WrittenRefs {
         }
     }
 
+    /// Dropped `note_extent_miss` event counts by holder kind (parse-local, WP-5093).
+    pub fn extent_drop_holders(&self) -> [u64; super::ExtentDropHolder::ALL.len()] {
+        self.subst.extent_drop_holders
+    }
+
+    /// Dropped `note_extent_miss` event counts by declaration kind (parse-local, WP-5093).
+    pub fn extent_drop_decls(&self) -> [u64; super::ExtentDropDeclKind::ALL.len()] {
+        self.subst.extent_drop_decls
+    }
+
+    /// Records one dropped `note_extent_miss` event by holder kind and
+    /// declaration kind (parse-local, WP-5093).
+    #[inline]
+    pub fn note_extent_drop(
+        &mut self,
+        holder: super::ExtentDropHolder,
+        decl: super::ExtentDropDeclKind,
+    ) {
+        if self.subst_keys_on() {
+            let h = &mut self.subst.extent_drop_holders[holder as usize];
+            *h = h.saturating_add(1);
+            let d = &mut self.subst.extent_drop_decls[decl as usize];
+            *d = d.saturating_add(1);
+        }
+    }
+
+    /// Count of debug-only row-funnel naming audit misses (parse-local, WP-5093).
+    pub fn naming_audit_misses(&self) -> u64 {
+        self.subst.naming_audit_misses
+    }
+
+    /// Records one debug-only row-funnel naming audit miss (parse-local, WP-5093).
+    pub fn note_naming_audit_miss(&mut self) {
+        if self.subst_keys_on() {
+            self.subst.naming_audit_misses = self.subst.naming_audit_misses.saturating_add(1);
+        }
+    }
+
     /// Counts attempts withheld after hitting the attempt-key table limit.
     pub fn subst_attempt_limit_hits(&self) -> u32 {
         self.subst.attempt_limit_hits
@@ -3815,7 +3853,19 @@ impl WrittenRefs {
             "census-extent-charges a={} b={} c={} d={} e={} f={} g={} h={} i={} j={}",
             ec[0], ec[1], ec[2], ec[3], ec[4], ec[5], ec[6], ec[7], ec[8], ec[9],
         );
+        let dh = self.extent_drop_holders();
+        let dd = self.extent_drop_decls();
+        out.push_str("census-extent-drops");
+        for (h, &n) in super::ExtentDropHolder::ALL.iter().zip(&dh) {
+            let _ = write!(out, " {}={n}", h.label());
+        }
+        out.push_str("  by-decl:");
+        for (d, &n) in super::ExtentDropDeclKind::ALL.iter().zip(&dd) {
+            let _ = write!(out, " {}={n}", d.label());
+        }
+        out.push('\n');
         let _ = writeln!(out, "census-late-charges {}", self.subst_late_charges());
+        let _ = writeln!(out, "census-naming-audit-misses {}", self.naming_audit_misses());
         out
     }
 
@@ -4277,6 +4327,47 @@ mod tests {
         assert!(census.contains("census-dependent-no-account-commits 1\n"), "{census}");
         assert!(census.contains("census-failed-run-no-remark 1\n"), "{census}");
         assert!(census.contains("census-late-charges 0\n"), "{census}");
+        assert!(census.contains("census-naming-audit-misses 0\n"), "{census}");
+    }
+
+    /// §18.14.11 (WP-5093): dropped `note_extent_miss` events and naming audit
+    /// misses are ignored while keys are off and printed in `dump_census`
+    /// while keys are on.
+    #[test]
+    fn wp5093_extent_drops_and_naming_audit_counters_are_dumped() {
+        use crate::written_refs::{ExtentDropDeclKind, ExtentDropHolder};
+
+        let mut off = table(false);
+        off.note_extent_drop(ExtentDropHolder::None, ExtentDropDeclKind::Function);
+        off.note_naming_audit_miss();
+        assert_eq!(off.extent_drop_holders(), [0; ExtentDropHolder::ALL.len()]);
+        assert_eq!(off.extent_drop_decls(), [0; ExtentDropDeclKind::ALL.len()]);
+        assert_eq!(off.naming_audit_misses(), 0);
+
+        let mut on = table(true);
+        on.note_extent_drop(ExtentDropHolder::None, ExtentDropDeclKind::Function);
+        on.note_extent_drop(ExtentDropHolder::Blocked, ExtentDropDeclKind::Var);
+        on.note_extent_drop(ExtentDropHolder::Repeat, ExtentDropDeclKind::Alias);
+        on.note_extent_drop(ExtentDropHolder::None, ExtentDropDeclKind::Function);
+        on.note_naming_audit_miss();
+        assert_eq!(on.extent_drop_holders(), [2, 1, 1]);
+        assert_eq!(on.extent_drop_decls()[ExtentDropDeclKind::Function as usize], 2);
+        assert_eq!(on.extent_drop_decls()[ExtentDropDeclKind::Var as usize], 1);
+        assert_eq!(on.extent_drop_decls()[ExtentDropDeclKind::Alias as usize], 1);
+        assert_eq!(on.naming_audit_misses(), 1);
+
+        let ast = crate::Ast::new(
+            std::sync::Arc::new(kiln_source::symbol::Interner::new()),
+            crate::types::TypeContext::default(),
+        );
+        let census = on.dump_census(&ast);
+        assert!(
+            census.contains(
+                "census-extent-drops none=2 blocked=1 repeat=1  by-decl: ns=0 class=0 class-tmpl=0 fn=2 fn-tmpl=0 var=1 var-tmpl=0 alias=1 enum=0 field=0 param=0 concept=0 other=0\n"
+            ),
+            "{census}"
+        );
+        assert!(census.contains("census-naming-audit-misses 1\n"), "{census}");
     }
 
     /// §18.14.11 (WP-5107): a key marked `diverged` after an extent

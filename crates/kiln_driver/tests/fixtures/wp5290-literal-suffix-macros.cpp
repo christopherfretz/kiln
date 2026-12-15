@@ -4,6 +4,7 @@
 #define NUMBER (SUFFIX(18446744073709551615))
 #define NUMBER_ALIAS NUMBER
 #define DIRECT_NUMBER SUFFIX(42)
+#define R_TWICE (SUFFIX(1) + SUFFIX(2))
 #define DIGRAPH(c) c %:%: ULL
 #define DIGRAPH_NUMBER DIGRAPH(42)
 #define PARAMETER(x) SUFFIX(x)
@@ -25,6 +26,9 @@
 #define GNU_RESULT GNU_COMMA(1)
 #define BAD_SCOPE namespace bad {
 #define NON_NEUTRAL BAD_SCOPE IDENTIFIER
+#define B undefined_x
+#define A B
+#define C A
 
 #if 1
 #define SAFE_ALTERNATE(c) c ## UL
@@ -61,6 +65,7 @@
 
 static_assert(NUMBER_ALIAS == 18446744073709551615ULL);
 static_assert(DIRECT_NUMBER == 42 && DIGRAPH_NUMBER == 42);
+static_assert(R_TWICE == 3);
 static_assert(MULTI_TOKEN == 3 && TWO_ARGS_CALL == 42 && REPEATED_CALL == 84);
 static_assert(2 PUNCTUATOR_RESULT 1);
 static_assert(GNU_RESULT == 1 && REDEFINED_NUMBER == 42 && SAFE_ALTERNATE_CALL == 42);

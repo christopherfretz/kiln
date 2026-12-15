@@ -134,7 +134,8 @@ pub enum TemplateIdParseRefusal {
     /// `>>` splitting and modern template rules differ) or predates a C++
     /// language feature required by this template-id (variable templates
     /// require C++14+, concepts and type-constraints require C++20+, and
-    /// reflection template-ids require C++26+).
+    /// reflection template-ids as well as variable/concept template template
+    /// parameters require C++26+).
     UnsupportedLanguageMode,
 }
 
@@ -236,6 +237,13 @@ fn check_observer_language_mode(
     {
         return Err(R::UnsupportedLanguageMode);
     }
+    for &d in session.ast.written_refs.template_id_found_templates(rec) {
+        if let Some(req) = required_std_for_decl(session.ast, d)
+            && observer.std < req
+        {
+            return Err(R::UnsupportedLanguageMode);
+        }
+    }
     if let Some(entry_id) = rec.entry {
         let row = session.ast.written_refs.get(entry_id);
         for d in [row.entity, row.found].into_iter().flatten() {
@@ -261,11 +269,16 @@ const fn required_std_for_template_kind(kind: TemplateDeclKind) -> Std {
 }
 
 fn required_std_for_decl(ast: &Ast, d: DeclId) -> Option<Std> {
-    match ast.decls.get(ast.strip_shadow(d)).kind() {
+    let d = ast.strip_shadow(d);
+    match ast.decls.get(d).kind() {
         DeclKind::VarTemplate
         | DeclKind::VarTemplateSpecialization
         | DeclKind::VarTemplatePartialSpecialization => Some(Std::Cxx14),
         DeclKind::Concept => Some(Std::Cxx20),
+        DeclKind::TemplateTemplateParm => match ast.template_parm(d).map(|x| x.ttp_kind) {
+            Some(TtpKind::Variable | TtpKind::Concept) => Some(Std::Cxx26),
+            Some(TtpKind::Type) | None => None,
+        },
         _ => None,
     }
 }
@@ -477,10 +490,12 @@ fn check_explicit_template_keyword(
                     NsLookupResult::Found(entries) => {
                         let mut has_template = false;
                         for e in entries {
-                            if let Some(tk) =
-                                template_decl_kind(session.ast, session.ast.strip_shadow(e.decl))
-                            {
-                                if observer.std < required_std_for_template_kind(tk) {
+                            let d = session.ast.strip_shadow(e.decl);
+                            if let Some(tk) = template_decl_kind(session.ast, d) {
+                                if observer.std < required_std_for_template_kind(tk)
+                                    || required_std_for_decl(session.ast, d)
+                                        .is_some_and(|req| observer.std < req)
+                                {
                                     return Err(R::UnsupportedLanguageMode);
                                 }
                                 has_template = true;
@@ -583,9 +598,9 @@ fn check_lookup_found_template(
     observer: TemplateIdObserver,
 ) -> Result<(), TemplateIdParseRefusal> {
     use TemplateIdParseRefusal as R;
-    // A template template parameter lives in its enclosing template parameter
-    // list, inside every namespace scope.
-    if kind == TemplateDeclKind::TemplateTemplateParam {
+    // Any template template parameter (type, variable, or concept) lives in
+    // its enclosing template parameter list, inside every namespace scope.
+    if is_template_template_param_rec(session.ast, rec, kind) {
         return if rec.is_qualified() { Err(R::NoEvidence) } else { Ok(()) };
     }
     let name = rec.name.ok_or(R::NoEvidence)?;
@@ -608,6 +623,23 @@ fn check_lookup_found_template(
         check_unqualified_found_after(session.ast, rec, kind, observer, &after)?;
     }
     Ok(())
+}
+
+/// Whether `rec` resolved to an in-scope template template parameter of any
+/// kind (`TtpKind::Type`, `TtpKind::Variable`, or `TtpKind::Concept`).
+fn is_template_template_param_rec(
+    ast: &Ast,
+    rec: &TemplateIdRecognition,
+    kind: TemplateDeclKind,
+) -> bool {
+    if kind == TemplateDeclKind::TemplateTemplateParam {
+        return true;
+    }
+    let found = ast.written_refs.template_id_found_templates(rec);
+    !found.is_empty()
+        && found
+            .iter()
+            .all(|&d| ast.decls.get(ast.strip_shadow(d)).kind() == DeclKind::TemplateTemplateParm)
 }
 
 fn check_qualified_lookup_found_template(
