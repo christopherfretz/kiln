@@ -265,6 +265,9 @@ impl Sema<'_, '_> {
         if let Some(r) = reads {
             self.end_trait_reads(r, loc);
         }
+        if t == TypeTrait::IsLayoutCompatible && args.len() == 2 {
+            self.check_layout_compatible_enums(args[0].0, args[1].0);
+        }
         let mut attempts =
             if collecting { self.pop_attempt_collector() } else { AttemptBuf::new() };
         if collecting {

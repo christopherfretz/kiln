@@ -366,6 +366,37 @@ impl Sites<'_, '_> {
         true
     }
 
+    fn check_candidate(
+        &self,
+        code: &[TokKind],
+        i: usize,
+        parsed: bool,
+        skipped: Option<Loc>,
+        parens: Option<usize>,
+    ) -> bool {
+        use TokKind::Punct as P;
+        let after = &code[i + 1..];
+        if self.mode == Mode::Deprecated {
+            return deprecated_annotation::site(self.syms, &code[..i], after);
+        }
+        let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+        // The parse only proves the declaration tail. A different
+        // arm can still prepend a specifier to a parsed declaration.
+        if parsed
+            && boundary(before)
+            && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
+        {
+            return true;
+        }
+        match self.mode {
+            Mode::GeneralAttribute => {
+                general_attribute::site(self.syms, self.index, before, after, parens)
+            }
+            Mode::Export => declaration(self.syms, before, after),
+            Mode::Deprecated => unreachable!("handled above"),
+        }
+    }
+
     fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
         use TokKind::Punct as P;
         lexer.set_keep_comments(false);
@@ -433,30 +464,7 @@ impl Sites<'_, '_> {
                 continue;
             }
             for (i, parsed, skipped, parens) in candidates.drain(..) {
-                let after = &code[i + 1..];
-                if self.mode == Mode::Deprecated {
-                    if !deprecated_annotation::site(self.syms, &code[..i], after) {
-                        return false;
-                    }
-                    continue;
-                }
-                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
-                // The parse only proves the declaration tail. A different
-                // arm can still prepend a specifier to a parsed declaration.
-                if parsed
-                    && boundary(before)
-                    && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
-                {
-                    continue;
-                }
-                let ok = match self.mode {
-                    Mode::GeneralAttribute => {
-                        general_attribute::site(self.syms, self.index, before, after, parens)
-                    }
-                    Mode::Export => declaration(self.syms, before, after),
-                    Mode::Deprecated => unreachable!("handled above"),
-                };
-                if !ok {
+                if !self.check_candidate(&code, i, parsed, skipped, parens) {
                     return false;
                 }
             }
@@ -523,7 +531,8 @@ pub(super) fn positions(
     let shape = placement
         .text_shape(|| super::text_shape::TextShape::build(index, pp, closure, arms, scratch));
     let wrappers = closure.spellers(name);
-    if request.mode == Mode::Deprecated && (!wrappers.is_empty() || !shape.brackets_balanced(closure))
+    if request.mode == Mode::Deprecated
+        && (!wrappers.is_empty() || !shape.brackets_balanced(closure))
         || !shape.allows(closure, name)
         || wrappers.iter().any(|&m| !shape.allows(closure, closure.name(m)))
     {
@@ -778,15 +787,7 @@ pub(super) fn prove(
     } else {
         Mode::GeneralAttribute
     };
-    if !positions(
-        ast,
-        index,
-        pp,
-        name,
-        arms,
-        &mut deps,
-        &mut Request { scratch, external, mode },
-    ) {
+    if !positions(ast, index, pp, name, arms, &mut deps, &mut Request { scratch, external, mode }) {
         return None;
     }
     for d in definitions {
@@ -883,10 +884,7 @@ pub(super) fn close_aliases(
             if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
                 entry.has_alias_def = false;
                 let mut evidence = if entry.is_open() {
-                    super::A5Deps::Known(
-                        [name.to_owned()].into(),
-                        deps.into_waiver().map(Box::new),
-                    )
+                    super::A5Deps::Known([name.to_owned()].into(), deps.into_waiver().map(Box::new))
                 } else {
                     super::A5Deps::Known(BTreeSet::new(), deps.into_waiver().map(Box::new))
                 };
