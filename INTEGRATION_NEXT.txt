@@ -1,0 +1,5 @@
+integration/next (best effort; never a landing input)
+main 12589f622827641d6810ad47d6d6492bc86eced5
+pr -1785 integration head 486aaa0448fb41871649da47cc53b500e99f770a (pin chain r2 heads: -1777 26d5a9688, -1774 8b7e7c639, -1779 86dd20022, -1780 b3f891110, -1781 d0260b33d)
+pr #1773 661623abeabfa57832f4d720f8caff95d87553ec (incl. -1778 r1; placement.rs/spec union; A5Deps::Unknown(cause) adapt)
+skipped none
