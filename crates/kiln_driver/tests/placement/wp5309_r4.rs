@@ -425,6 +425,24 @@ fn wp5309_read_target_skipped_exit() {
     );
 }
 
+/// Isolate header entry from its exit. The reset separates the skipped include from
+/// the live one, so only an unwaived dirty entry can spoil the leading annotation.
+#[test]
+fn wp5309_read_target_skipped_entry() {
+    resolved(
+        "U4 skipped dirty entry waived",
+        &[("boundary.h", "API int visible();\n")],
+        "#if HIDE\nstatic\n#include \"boundary.h\"\n#endif\nint reset;\n#include \"boundary.h\"",
+        true,
+    );
+    resolved(
+        "U4 live dirty entry retained",
+        &[("boundary.h", "API int hidden();\n")],
+        "#if HIDE\nstatic\n#include \"boundary.h\"\n#endif\nint reset;\nstatic\n#include \"boundary.h\"",
+        false,
+    );
+}
+
 /// An ordinary guard skip still uses the prior exit.
 #[test]
 fn wp5309_prior_guard_exit() {
