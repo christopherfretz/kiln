@@ -1,7 +1,7 @@
 //! Source providers are a property of each ABI name, even when that
 //! name has no separate verification key (e.g. an anonymous member).
 use super::{
-    Always, Arc, DeclId, Elsewhere, Emission, LinkageKind as K, LinkageLocation, OnUse,
+    Always, Arc, DeclId, Elsewhere, Emission, LinkageKind as K, LinkageLocation, NoSymbol, OnUse,
     PendingSymbol, ProviderKind, Record,
 };
 
@@ -79,8 +79,13 @@ impl Record<'_> {
         } else {
             passive
         };
+        // A visible body can be suppressed by an extern template. A
+        // deleted definition likewise supplies no callable entry point.
+        // Both the group and every individual entry use this predicate.
         let defined_here =
-            generated || def.is_some_and(|r| local || !self.emit.owned_by_imported_unit(r));
+            !matches!(emission, Emission::Elsewhere(_) | Emission::NoSymbol(NoSymbol::Deleted))
+                && (generated
+                    || def.is_some_and(|r| local || !self.emit.owned_by_imported_unit(r)));
         let unit = source.and_then(|decl| {
             let owner = ast.modules.owner(decl).unit;
             if local || owner == 0 || !self.emit.owned_by_imported_unit(decl) {
@@ -118,8 +123,7 @@ impl Record<'_> {
                 auxiliary = self.provider(d, kind, def.or(Some(d)), row.emission, None);
                 &auxiliary
             };
-            row.defined_here =
-                source.defined_here && !matches!(row.emission, Emission::Elsewhere(_));
+            row.defined_here = source.defined_here;
             row.provider.clone_from(&source.site);
             row.provider_unit.clone_from(&source.unit);
             row.provider_kind = source.kind;

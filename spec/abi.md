@@ -2820,7 +2820,12 @@ concrete definition. The pattern is never substituted for an explicit
 specialization or an explicit instantiation declaration
 ([temp.expl.spec]/14, [temp.explicit]). A concrete implicit instantiation
 can have both a pattern provider and `defined_here = true`. This flag
-describes a concrete definition available in the TU. Conditional
+describes a concrete definition available in the TU. Both the primary
+entity and each ABI entry have `defined_here = false` for their own
+`Elsewhere` or `NoSymbol(Deleted)` emission, even if `definition` identifies
+a visible suppressed body or a deleted definition. A child deleted by
+the variant-member rule for anonymous unions contributes no ABI name
+or provider ([class.copy.ctor]/10, [class.copy.assign]/7). Conditional
 emission still depends on use, including for special members.
 
 ### Template specializations (WP-5342)

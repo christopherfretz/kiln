@@ -1360,7 +1360,10 @@ What still deletes them (`delete_for_variant_member`):
   deleted or user-provided. An anonymous union has no user-provided
   constructor.
 
-Copy and move members keep the variant-member rule. Earlier modes keep
+Copy and move members keep the variant-member rule. It applies both
+to the anonymous union's own implicit members and to the enclosing
+class that checks its injected fields ([class.copy.ctor]/10,
+[class.copy.assign]/7). Earlier modes keep
 all the old rules and diagnostics
 (`tests/conformance/class.union/trivial-union-cxx26.cpp`,
 `trivial-union-deleted-cxx26.cpp`, `trivial-union-cxx23.cpp`). GCC 17

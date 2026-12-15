@@ -282,7 +282,15 @@ impl Sema<'_, '_> {
             };
             return (DeleteReason::Yes, notes);
         }
-        if k != K::DefaultCtor && k != K::Dtor && bits.contains(DefinitionBits::ANONYMOUS) {
+        // The enclosing class checks the injected fields of an anonymous
+        // union, but its own implicit members also have ABI names. Apply
+        // the variant-member rule to the union itself ([class.copy.ctor]/10,
+        // [class.copy.assign]/7). Anonymous structs have no variant members.
+        if k != K::DefaultCtor
+            && k != K::Dtor
+            && bits.contains(DefinitionBits::ANONYMOUS)
+            && !self.is_union(class)
+        {
             return (DeleteReason::No, Vec::new());
         }
         let mut notes = Vec::new();
