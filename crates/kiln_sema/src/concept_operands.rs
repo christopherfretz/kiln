@@ -23,7 +23,8 @@
 
 use kiln_ast::attr::{AttrKind, AttrNode};
 use kiln_ast::decl::{
-    CtorInitKind, DeclFlags, DeclKind, FieldData, FriendTarget, ParamData, VarPlaceholder,
+    CtorInitKind, DeclFlags, DeclKind, Defaulted, FieldData, FriendTarget, ParamData,
+    VarPlaceholder,
 };
 use kiln_ast::expr::{ExprKind, GenericControl, OffsetofComponent, OffsetofStep, TypeidOperand};
 use kiln_ast::reflect::Reflectee;
@@ -46,8 +47,8 @@ use crate::Sema;
 const MAX_TYPE_DEPTH: u32 = 128;
 
 /// Outputs accumulated by [`Sema::constraint_operands`] and
-/// [`Sema::stmt_decl_operands`] for one concept definition walk
-/// ([`Sema::hold_concept_constraint`]).
+/// [`Sema::stmt_decl_operands`] for one constraint walk
+/// ([`Sema::hold_constraint_expr`]).
 #[derive(Default)]
 pub(crate) struct ConceptWalkOut {
     /// Expressions written in types, names, requirements, declarators and
@@ -64,9 +65,16 @@ pub(crate) struct ConceptWalkOut {
     /// fields encountered during the walk, checked against `seen_locals` at
     /// the walk's end.
     pub(crate) dep_defaults: Vec<DeclId>,
-    /// Prior declarations redeclared or named by local declarations (probed
-    /// against `extent_miss` by the caller).
+    /// Declarations named, redeclared, or carrying unobserved part-read bits
+    /// (such as `ParmVar` default arguments, `Typedef`/`TypeAlias` names in
+    /// type operands, `Enum`s, `Using` targets, prior `Function`/`Var`
+    /// redeclarations) probed against `extent_miss` by the caller.
     pub(crate) probed: Vec<DeclId>,
+    /// Local `CXXRecord` declarations probed via `probe_member_extent`.
+    pub(crate) probed_records: Vec<DeclId>,
+    /// Local functions and lambda call operators probed for `exc_spec_miss`
+    /// and `body_miss` part-read bits.
+    pub(crate) probed_fns: Vec<DeclId>,
 }
 
 impl Sema<'_, '_> {
@@ -130,7 +138,7 @@ impl Sema<'_, '_> {
             ExprKind::MemberExpr => {
                 children(kids);
                 if let Some(t) = ex.dtor_written_type(e) {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
             }
             // The object expression (`a`).
@@ -218,58 +226,58 @@ impl Sema<'_, '_> {
                 } else {
                     written_ty.unwrap_or(x.ty())
                 };
-                ok &= self.type_operands(t, &mut out.held, 0);
+                ok &= self.type_operands(t, out, 0);
             }
             // The arguments and the written type of `T(args)`, `T()`.
             ExprKind::CXXTemporaryObjectExpr | ExprKind::CXXScalarValueInitExpr => {
                 children(kids);
-                ok &= self.type_operands(written_ty.unwrap_or(x.ty()), &mut out.held, 0);
+                ok &= self.type_operands(written_ty.unwrap_or(x.ty()), out, 0);
             }
             ExprKind::CXXUnresolvedConstructExpr => {
                 children(kids);
-                ok &= self.type_operands(ex.unresolved_construct_type(e), &mut out.held, 0);
+                ok &= self.type_operands(ex.unresolved_construct_type(e), out, 0);
             }
             // The bound, initializer and placement arguments; the
             // allocated type as written.
             ExprKind::CXXNewExpr => {
                 children(kids);
-                ok &= self.type_operands(ex.new_extra(e).allocated_ty, &mut out.held, 0);
+                ok &= self.type_operands(ex.new_extra(e).allocated_ty, out, 0);
             }
             // The object expression; the destroyed and qualifying types.
             ExprKind::CXXPseudoDestructorExpr => {
                 children(kids);
                 let (_, _, dty) = ex.pseudo_destructor(e);
-                ok &= self.type_operands(dty, &mut out.held, 0);
+                ok &= self.type_operands(dty, out, 0);
                 if let Some(&(first, _)) = ast.templates.pseudo_dtor_first.get(e) {
-                    ok &= self.type_operands(first, &mut out.held, 0);
+                    ok &= self.type_operands(first, out, 0);
                 }
             }
             // An expression operand, or a type operand.
             ExprKind::CXXTypeidExpr => match ex.typeid_operand(e) {
                 TypeidOperand::Expr(_) => children(kids),
-                TypeidOperand::Type(t) => ok &= self.type_operands(t, &mut out.held, 0),
+                TypeidOperand::Type(t) => ok &= self.type_operands(t, out, 0),
             },
             ExprKind::UnaryExprOrTypeTraitExpr => match ex.trait_type_arg(e) {
-                Some(t) => ok &= self.type_operands(t, &mut out.held, 0),
+                Some(t) => ok &= self.type_operands(t, out, 0),
                 None => children(kids),
             },
             ExprKind::TypeTraitExpr => {
                 for t in ast.lists.iter::<QualType>(ex.type_trait_args(e)) {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
             }
             ExprKind::ArrayTypeTraitExpr => {
-                ok &= self.type_operands(ex.array_trait_type(e), &mut out.held, 0);
+                ok &= self.type_operands(ex.array_trait_type(e), out, 0);
                 out.held.extend(ex.array_trait(e).dim);
             }
             // The index operands; the designator's type and indices.
             ExprKind::OffsetOfExpr => {
                 children(kids);
                 if let Some((t, _)) = ex.offsetof_designator(e) {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
                 if let Some((t, comps)) = ex.cold.offsetof_pattern.get(e) {
-                    ok &= self.type_operands(*t, &mut out.held, 0);
+                    ok &= self.type_operands(*t, out, 0);
                     for c in comps {
                         if let OffsetofComponent::Index { index, .. } = *c {
                             out.held.push(index);
@@ -299,7 +307,7 @@ impl Sema<'_, '_> {
                 for r in ast.templates.requirements(req) {
                     match *r {
                         Requirement::Simple(c) | Requirement::Nested(c) => out.held.push(c),
-                        Requirement::Type(t, _) => ok &= self.type_operands(t, &mut out.held, 0),
+                        Requirement::Type(t, _) => ok &= self.type_operands(t, out, 0),
                         Requirement::Compound { expr, constraint, .. } => {
                             out.held.push(expr);
                             out.held.extend(constraint);
@@ -314,11 +322,11 @@ impl Sema<'_, '_> {
             ExprKind::GenericSelectionExpr => {
                 children(kids);
                 if let GenericControl::Type(t, _) = ex.generic_control(e, &ast.lists) {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
                 for a in ex.generic_assocs(e, &ast.lists) {
                     if let Some(t) = a.ty {
-                        ok &= self.type_operands(t, &mut out.held, 0);
+                        ok &= self.type_operands(t, out, 0);
                     }
                 }
             }
@@ -328,14 +336,14 @@ impl Sema<'_, '_> {
                 if x.aux() != Reflectee::DEPENDENT_NAME_TAG
                     && let Reflectee::Type(t) = ast.reflect_operand(e)
                 {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
             }
             // Shared with the declaration they come from: when not
             // dependent, the root walk accounts them through that
             // declaration's proof; when dependent, allowed iff their
             // parameter or field was declared and walked inside this
-            // constraint (verified at the end of `hold_concept_constraint`).
+            // constraint (verified at the end of `hold_constraint_expr`).
             ExprKind::CXXDefaultArgExpr => {
                 if dependent {
                     out.dep_defaults.push(ex.default_arg_param(e));
@@ -369,13 +377,13 @@ impl Sema<'_, '_> {
                 .into_iter()
                 .flatten()
         {
-            ok &= self.args_operands(l, &mut out.held, 0);
+            ok &= self.args_operands(l, out, 0);
         }
         if let Some(&l) = ast.templates.size_of_pack_partial.get(e) {
-            ok &= self.args_operands(l, &mut out.held, 0);
+            ok &= self.args_operands(l, out, 0);
         }
         if let Some(t) = ex.conv_written_type(e) {
-            ok &= self.type_operands(t, &mut out.held, 0);
+            ok &= self.type_operands(t, out, 0);
         }
         if let Some(t) = written_ty
             && !matches!(
@@ -393,7 +401,7 @@ impl Sema<'_, '_> {
                     | ExprKind::CXXScalarValueInitExpr
             )
         {
-            ok &= self.type_operands(t, &mut out.held, 0);
+            ok &= self.type_operands(t, out, 0);
         }
         out.held.extend(ast.templates.pack_index_origin.get(e).copied());
         out.held.extend(ast.templates.pack_index_written.get(e).copied());
@@ -406,7 +414,7 @@ impl Sema<'_, '_> {
             _ => None,
         };
         for q in [qualifier, ast.templates.expr_nns.get(e).copied()].into_iter().flatten() {
-            ok &= self.nns_operands(q, &mut out.held, 0);
+            ok &= self.nns_operands(q, out, 0);
         }
         ok
     }
@@ -427,8 +435,9 @@ impl Sema<'_, '_> {
         }
         out.stmts.extend(data.body);
         let Some(op) = data.call_op else { return false };
-        let mut ok = self.decl_common_operands(op, &mut out.held, 0);
-        ok &= self.function_written_type_operands(op, &mut out.held, 0);
+        out.probed_fns.push(op);
+        let mut ok = self.decl_common_operands(op, out, 0);
+        ok &= self.function_written_type_operands(op, out, 0);
         if let Some(f) = ast.decls.function(op) {
             for p in ast.lists.iter::<DeclId>(f.params) {
                 ok &= self.local_decl_operands(p, out, 0, false);
@@ -442,7 +451,7 @@ impl Sema<'_, '_> {
         }
         if let Some(t) = ast.described_template(op) {
             let Some(info) = ast.template_info(t) else { return false };
-            ok &= self.template_head_operands(info.params, &mut out.held, 0);
+            ok &= self.template_head_operands(info.params, out, 0);
         }
         ok
     }
@@ -455,14 +464,14 @@ impl Sema<'_, '_> {
     fn function_written_type_operands(
         &self,
         d: DeclId,
-        held: &mut Vec<ExprId>,
+        out: &mut ConceptWalkOut,
         depth: u32,
     ) -> bool {
         let ast = &self.ast;
         let deduced = ast.decls.function(d).is_some_and(|f| f.spec.return_deduced());
         if !deduced {
             let t = ast.decls.written_decl_type(d).or_else(|| ast.decls.get(d).ty());
-            return t.is_none_or(|t| self.type_operands(t, held, depth));
+            return t.is_none_or(|t| self.type_operands(t, out, depth));
         }
         let mut ok = true;
         let t = &ast.types;
@@ -473,7 +482,7 @@ impl Sema<'_, '_> {
                     | TypeView::Paren(x)
                     | TypeView::ExtQual { base: x, .. } => w = x,
                     TypeView::Function(p) => {
-                        ok &= self.type_operands(p.ret(), held, depth + step + 1);
+                        ok &= self.type_operands(p.ret(), out, depth + step + 1);
                         break;
                     }
                     _ => break,
@@ -488,9 +497,9 @@ impl Sema<'_, '_> {
                     | TypeView::ExtQual { base: x, .. } => q = x,
                     TypeView::Function(p) => {
                         let next = depth + step + 1;
-                        ok &= self.exc_spec_operands(t.exc_spec(&p), held, next);
+                        ok &= self.exc_spec_operands(t.exc_spec(&p), out, next);
                         for &pt in t.params(&p) {
-                            ok &= self.type_operands(pt, held, next);
+                            ok &= self.type_operands(pt, out, next);
                         }
                         break;
                     }
@@ -502,13 +511,10 @@ impl Sema<'_, '_> {
     }
 
     /// The expressions written in exception specification `exc`. Fails
-    /// closed on a canonical dependent profile (`DependentNoexcept`) or a
-    /// deferred specification whose written expression is still unparsed
-    /// (`unparsed_exc`) or uninstantiated (`uninstantiated_exc`). An
-    /// implicitly computed `Deferred` specification (a destructor or
-    /// defaulted special member declared without a *noexcept-specifier*)
-    /// has no written expression.
-    fn exc_spec_operands(&self, exc: ExcSpec, held: &mut Vec<ExprId>, depth: u32) -> bool {
+    /// closed on any deferred specification (`ExcSpec::Deferred`, whether
+    /// unparsed, uninstantiated, or implicitly computed from subobject
+    /// special members) or canonical dependent profile (`DependentNoexcept`).
+    fn exc_spec_operands(&self, exc: ExcSpec, out: &mut ConceptWalkOut, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
         }
@@ -519,7 +525,7 @@ impl Sema<'_, '_> {
             | ExcSpec::NothrowAttr
             | ExcSpec::BasicNoexcept => true,
             ExcSpec::NoexceptExpr { expr, .. } => {
-                held.push(expr);
+                out.held.push(expr);
                 true
             }
             ExcSpec::Dynamic(l) => self
@@ -527,42 +533,38 @@ impl Sema<'_, '_> {
                 .types
                 .type_list_types(l)
                 .iter()
-                .all(|&x| self.type_operands(x, held, depth)),
-            ExcSpec::Deferred(f) => {
-                !self.unparsed_exc.contains(&f)
-                    && !self.uninstantiated_exc.contains_key(&self.ast.first(f))
-            }
-            ExcSpec::DependentNoexcept(_) => false,
+                .all(|&x| self.type_operands(x, out, depth)),
+            ExcSpec::Deferred(_) | ExcSpec::DependentNoexcept(_) => false,
         }
     }
 
     /// Written expressions on declaration `d` outside its kind-specific
     /// payload: `alignas`, declarator or using qualifier, attributes and
     /// annotations.
-    fn decl_common_operands(&self, d: DeclId, held: &mut Vec<ExprId>, depth: u32) -> bool {
+    fn decl_common_operands(&self, d: DeclId, out: &mut ConceptWalkOut, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
         }
         let ast = &self.ast;
         let mut ok = true;
         if let Some(&e) = ast.decls.cold.alignment.get(d) {
-            held.push(e);
+            out.held.push(e);
         }
         if let Some(q) = ast.using_qualifier(d).or_else(|| ast.decls.decl_qualifier(d)) {
-            ok &= self.nns_operands(q, held, depth);
+            ok &= self.nns_operands(q, out, depth);
         }
         for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
-            ok &= self.attr_operands(a, held, depth);
+            ok &= self.attr_operands(a, out, depth);
         }
         for a in ast.lists.iter::<AnnId>(ast.annots.of_decl(d)) {
-            held.push(ast.annots.get(a).expr);
+            out.held.push(ast.annots.get(a).expr);
         }
         ok
     }
 
     /// Written expressions and type operands of attribute `a`. Fails closed
     /// on unnormalized parameter-index attributes (`WRITTEN_PARAMETER_INDICES`).
-    fn attr_operands(&self, a: AttrId, held: &mut Vec<ExprId>, depth: u32) -> bool {
+    fn attr_operands(&self, a: AttrId, out: &mut ConceptWalkOut, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
         }
@@ -575,10 +577,10 @@ impl Sema<'_, '_> {
         match n.kind {
             AttrKind::ALIGNED => {
                 if let Some(e) = ExprId::try_new(n.a) {
-                    held.push(e);
+                    out.held.push(e);
                 }
                 if let Some(t) = QualType::from_raw(n.b) {
-                    ok &= self.type_operands(t, held, depth);
+                    ok &= self.type_operands(t, out, depth);
                 }
             }
             AttrKind::ASSUME
@@ -594,40 +596,40 @@ impl Sema<'_, '_> {
             | AttrKind::ALLOC_ALIGN
             | AttrKind::LOOP_HINT => {
                 if let Some(e) = ExprId::try_new(n.a) {
-                    held.push(e);
+                    out.held.push(e);
                 }
             }
             AttrKind::ENABLE_IF | AttrKind::DIAGNOSE_IF | AttrKind::ALLOC_SIZE => {
                 if let Some(e) = ExprId::try_new(n.a) {
-                    held.push(e);
+                    out.held.push(e);
                 }
                 if let Some(e) = ExprId::try_new(n.b) {
-                    held.push(e);
+                    out.held.push(e);
                 }
             }
             AttrKind::PREFERRED_NAME => {
                 if let Some(t) = QualType::from_raw(n.b) {
-                    ok &= self.type_operands(t, held, depth);
+                    ok &= self.type_operands(t, out, depth);
                 }
             }
             AttrKind::GSL_OWNER | AttrKind::GSL_POINTER
                 if n.flags & AttrNode::GSL_HAS_TYPE != 0 =>
             {
                 if let Some(t) = QualType::from_raw(n.b) {
-                    ok &= self.type_operands(t, held, depth);
+                    ok &= self.type_operands(t, out, depth);
                 }
             }
             AttrKind::NONNULL => {
                 if let Some(l) = ListId::try_new(n.a) {
-                    held.extend(ast.lists.iter::<ExprId>(l));
+                    out.held.extend(ast.lists.iter::<ExprId>(l));
                 }
             }
             AttrKind::ANNOTATE => {
                 if let Some(e) = ExprId::try_new(n.a) {
-                    held.push(e);
+                    out.held.push(e);
                 }
                 if let Some(l) = ListId::try_new(n.b) {
-                    held.extend(ast.lists.iter::<ExprId>(l));
+                    out.held.extend(ast.lists.iter::<ExprId>(l));
                 }
             }
             AttrKind::CONSTRUCTOR | AttrKind::DESTRUCTOR
@@ -635,17 +637,17 @@ impl Sema<'_, '_> {
                     && n.flags & AttrNode::PRIORITY_DEPENDENT != 0 =>
             {
                 if let Some(e) = ExprId::try_new(n.a) {
-                    held.push(e);
+                    out.held.push(e);
                 }
             }
             AttrKind::ALIGN_VALUE if n.flags & AttrNode::ALIGN_VALUE_DEPENDENT != 0 => {
                 if let Some(e) = ExprId::try_new(n.a) {
-                    held.push(e);
+                    out.held.push(e);
                 }
             }
             AttrKind::ADDRESS_SPACE if n.flags & AttrNode::SPACE_DEPENDENT != 0 => {
                 if let Some(e) = ExprId::try_new(n.a) {
-                    held.push(e);
+                    out.held.push(e);
                 }
             }
             _ => {}
@@ -659,7 +661,7 @@ impl Sema<'_, '_> {
     fn template_head_operands(
         &self,
         h: kiln_ast::ids::TemplateParamListId,
-        held: &mut Vec<ExprId>,
+        out: &mut ConceptWalkOut,
         depth: u32,
     ) -> bool {
         if depth > MAX_TYPE_DEPTH {
@@ -670,21 +672,21 @@ impl Sema<'_, '_> {
         let mut ok = true;
         for p in ast.lists.iter::<DeclId>(list.params) {
             if let Some(info) = ast.template_parm(p).copied() {
-                held.extend(info.constraint);
+                out.held.extend(info.constraint);
                 if let Some(inner) = info.params {
-                    ok &= self.template_head_operands(inner, held, depth + 1);
+                    ok &= self.template_head_operands(inner, out, depth + 1);
                 }
             }
             if self.kind_of(p) == DeclKind::NonTypeTemplateParm
                 && let Some(t) = ast.decls.get(p).ty()
             {
-                ok &= self.type_operands(t, held, 0);
+                ok &= self.type_operands(t, out, 0);
             }
             if let Some(&a) = ast.templates.defaults.get(p) {
-                ok &= self.arg_operands(a, held, 0);
+                ok &= self.arg_operands(a, out, 0);
             }
         }
-        held.extend(list.requires);
+        out.held.extend(list.requires);
         ok
     }
 
@@ -710,7 +712,7 @@ impl Sema<'_, '_> {
         let ast = &self.ast;
         let mut ok = true;
         for h in ast.friend_own_heads(d) {
-            ok &= self.template_head_operands(h, &mut out.held, 0);
+            ok &= self.template_head_operands(h, out, 0);
         }
         if let Some(&c) = ast.decls.cold.contracts.get(d) {
             for s in ast.lists.iter::<StmtId>(c) {
@@ -718,7 +720,7 @@ impl Sema<'_, '_> {
             }
         }
         for a in ast.lists.iter::<AttrId>(ast.attrs.of_decl(d)) {
-            ok &= self.attr_operands(a, &mut out.held, depth);
+            ok &= self.attr_operands(a, out, depth);
         }
         for a in ast.lists.iter::<AnnId>(ast.annots.of_decl(d)) {
             out.held.push(ast.annots.get(a).expr);
@@ -726,23 +728,23 @@ impl Sema<'_, '_> {
         let row = ast.decls.friend_form_row(d).copied();
         let qual = row.and_then(|r| r.qualifier).or_else(|| ast.decls.decl_qualifier(d));
         if let Some(q) = qual {
-            ok &= self.nns_operands(q, &mut out.held, 0);
+            ok &= self.nns_operands(q, out, 0);
         }
         match ast.decls.friend_target(d) {
             FriendTarget::Type { ty, .. } => {
                 let target_ty = ast.decls.written_decl_type(d).unwrap_or(ty);
-                ok &= self.type_operands(target_ty, &mut out.held, 0);
+                ok &= self.type_operands(target_ty, out, 0);
             }
             FriendTarget::Decl(target) => {
                 if let Some(w) = ast.decls.written_decl_type(d) {
-                    ok &= self.type_operands(w, &mut out.held, 0);
+                    ok &= self.type_operands(w, out, 0);
                 }
                 ok &= self.local_decl_operands(target, out, depth + 1, false);
             }
         }
         if let Some(r) = row {
             if let Some(args) = r.args {
-                ok &= self.args_operands(args, &mut out.held, 0);
+                ok &= self.args_operands(args, out, 0);
             }
             out.held.extend(r.requires);
         }
@@ -776,21 +778,28 @@ impl Sema<'_, '_> {
         match node.kind() {
             DeclKind::ParmVar => {
                 out.seen_locals.insert(d);
-                let mut ok = self.decl_common_operands(d, &mut out.held, next);
+                // Default arguments in templates are parsed under an
+                // unobserved part extent whose miss or late wait lands on
+                // the parameter's own bit (`extent_miss` / `LateNode::Extent`,
+                // WP-5095). Probe `d` so any read miss in a local function,
+                // local member, or lambda parameter default argument charges
+                // the enclosing constraint.
+                out.probed.push(d);
+                let mut ok = self.decl_common_operands(d, out, next);
                 if let Some(p) = ast.decls.param(d) {
                     if p.default_arg.is_none() && p.flags & ParamData::DEFAULT_ARG_PENDING != 0 {
                         return false;
                     }
                     out.held.extend(p.default_arg);
                     if let Some(orig) = p.original_ty {
-                        ok &= self.type_operands(orig, &mut out.held, 0);
+                        ok &= self.type_operands(orig, out, 0);
                     }
                 }
                 let t = ast.decls.written_decl_type(d).or_else(|| node.ty());
-                ok && t.is_none_or(|t| self.type_operands(t, &mut out.held, 0))
+                ok && t.is_none_or(|t| self.type_operands(t, out, 0))
             }
             DeclKind::Var => {
-                let mut ok = self.decl_common_operands(d, &mut out.held, next);
+                let mut ok = self.decl_common_operands(d, out, next);
                 if let Some(v) = ast.decls.var(d) {
                     if let Some(prev) = v.redecl.prev {
                         out.probed.push(prev);
@@ -808,13 +817,13 @@ impl Sema<'_, '_> {
                     }
                     if v.spec.placeholder() != VarPlaceholder::None {
                         if let Some(w) = ast.decls.written_decl_type(d) {
-                            ok &= self.type_operands(w, &mut out.held, 0);
+                            ok &= self.type_operands(w, out, 0);
                         }
                     } else if let Some(t) = ast.decls.written_decl_type(d).or_else(|| node.ty()) {
-                        ok &= self.type_operands(t, &mut out.held, 0);
+                        ok &= self.type_operands(t, out, 0);
                     }
                 } else if let Some(t) = ast.decls.written_decl_type(d).or_else(|| node.ty()) {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
                 if let Some(bs) = ast.decls.decomp_bindings(d) {
                     for b in ast.lists.iter::<DeclId>(bs) {
@@ -824,7 +833,7 @@ impl Sema<'_, '_> {
                 ok
             }
             DeclKind::Binding => {
-                let mut ok = self.decl_common_operands(d, &mut out.held, next);
+                let mut ok = self.decl_common_operands(d, out, next);
                 out.held.extend(ast.decls.binding_expr(d));
                 if let Some(hv) = ast.decls.binding_var(d) {
                     ok &= self.local_decl_operands(hv, out, next, true);
@@ -836,12 +845,29 @@ impl Sema<'_, '_> {
             | DeclKind::CXXConstructor
             | DeclKind::CXXDestructor
             | DeclKind::CXXConversion => {
+                // Implicitly declared or defaulted special members (and
+                // destructors without a written exception specification)
+                // compute their exception specification, deletion, and
+                // triviality from base/member subobjects without written
+                // operands: fail closed.
                 if node.has(DeclFlags::IMPLICIT) {
-                    return true;
+                    return false;
                 }
-                let mut ok = self.decl_common_operands(d, &mut out.held, next);
-                ok &= self.function_written_type_operands(d, &mut out.held, 0);
                 let Some(f) = ast.decls.function(d) else { return false };
+                if f.spec.defaulted() != Defaulted::No || f.spec.exc_spec_computed() {
+                    return false;
+                }
+                if node.kind() == DeclKind::CXXDestructor
+                    && (self.implicit_exc_dtors.contains(&ast.first(d))
+                        || node.ty().is_none_or(|ty| {
+                            matches!(self.written_exc_spec(ty), ExcSpec::None | ExcSpec::Deferred(_))
+                        }))
+                {
+                    return false;
+                }
+                out.probed_fns.push(d);
+                let mut ok = self.decl_common_operands(d, out, next);
+                ok &= self.function_written_type_operands(d, out, 0);
                 if let Some(prev) = f.redecl.prev {
                     out.probed.push(prev);
                 } else if node.kind() == DeclKind::Function
@@ -865,7 +891,7 @@ impl Sema<'_, '_> {
                 out.held.extend(ast.decls.cold.explicit_expr.get(d).copied());
                 out.held.extend(ast.decls.cold.delete_message.get(d).copied());
                 if let Some(&t) = ast.decls.cold.conversion_spec_target.get(d) {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
                 if let Some(&c) = ast.decls.cold.contracts.get(d) {
                     for s in ast.lists.iter::<StmtId>(c) {
@@ -876,7 +902,7 @@ impl Sema<'_, '_> {
                     if matches!(ci.kind, CtorInitKind::Base | CtorInitKind::VirtualBase)
                         && let Some(t) = TypeId::try_new(ci.target)
                     {
-                        ok &= self.type_operands(QualType::unqual(t), &mut out.held, 0);
+                        ok &= self.type_operands(QualType::unqual(t), out, 0);
                     }
                     if ci.is_written()
                         || ast.exprs.get(ci.init).kind() != ExprKind::CXXDefaultInitExpr
@@ -893,9 +919,10 @@ impl Sema<'_, '_> {
                 if node.has(DeclFlags::IMPLICIT) || ast.closure_lambda(d).is_some() {
                     return true;
                 }
-                let mut ok = self.decl_common_operands(d, &mut out.held, next);
+                out.probed_records.push(d);
+                let mut ok = self.decl_common_operands(d, out, next);
                 for (i, b) in ast.decls.bases(d, &ast.lists).enumerate() {
-                    ok &= self.type_operands(b.ty, &mut out.held, 0);
+                    ok &= self.type_operands(b.ty, out, 0);
                     let annots = ast.annots.of_base(d, i as u32);
                     for a in ast.lists.iter::<AnnId>(annots) {
                         out.held.push(ast.annots.get(a).expr);
@@ -908,9 +935,10 @@ impl Sema<'_, '_> {
             }
             DeclKind::Field => {
                 out.seen_locals.insert(d);
-                let mut ok = self.decl_common_operands(d, &mut out.held, next);
+                out.probed.push(d);
+                let mut ok = self.decl_common_operands(d, out, next);
                 if let Some(t) = node.ty() {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
                 let Some(f) = ast.decls.field(d) else { return false };
                 if f.init.is_none() && f.flags & FieldData::HAS_DEFAULT_INIT != 0 {
@@ -921,12 +949,13 @@ impl Sema<'_, '_> {
                 ok
             }
             DeclKind::Enum => {
-                let mut ok = self.decl_common_operands(d, &mut out.held, next);
+                out.probed.push(d);
+                let mut ok = self.decl_common_operands(d, out, next);
                 let Some(ed) = ast.decls.enumeration(d) else { return false };
                 if ed.is_fixed()
                     && let Some(t) = ed.int_type
                 {
-                    ok &= self.type_operands(t, &mut out.held, 0);
+                    ok &= self.type_operands(t, out, 0);
                 }
                 for m in ast.members(d) {
                     ok &= self.local_decl_operands(m, out, next, false);
@@ -934,26 +963,27 @@ impl Sema<'_, '_> {
                 ok
             }
             DeclKind::EnumConstant => {
-                let ok = self.decl_common_operands(d, &mut out.held, next);
+                out.probed.push(d);
+                let ok = self.decl_common_operands(d, out, next);
                 out.held.extend(ast.decls.enumerator(d).and_then(|e| e.init));
                 ok
             }
             DeclKind::Typedef | DeclKind::TypeAlias => {
-                let ok = self.decl_common_operands(d, &mut out.held, next);
+                let ok = self.decl_common_operands(d, out, next);
                 ok && ast
                     .decls
                     .typedef(d)
-                    .is_none_or(|td| self.type_operands(td.underlying, &mut out.held, 0))
+                    .is_none_or(|td| self.type_operands(td.underlying, out, 0))
             }
             DeclKind::StaticAssert | DeclKind::ConstevalBlock => {
-                let ok = self.decl_common_operands(d, &mut out.held, next);
+                let ok = self.decl_common_operands(d, out, next);
                 let Some(sa) = ast.decls.static_assert(d) else { return false };
                 out.held.push(sa.cond);
                 out.held.extend(sa.message);
                 ok
             }
             DeclKind::Using => {
-                let ok = self.decl_common_operands(d, &mut out.held, next);
+                let ok = self.decl_common_operands(d, out, next);
                 for s in ast.using_shadows(d) {
                     if let Some(target) = ast.using_target(s) {
                         out.probed.push(target);
@@ -962,7 +992,7 @@ impl Sema<'_, '_> {
                 ok
             }
             DeclKind::UsingEnum | DeclKind::UsingShadow | DeclKind::ConstructorUsingShadow => {
-                let ok = self.decl_common_operands(d, &mut out.held, next);
+                let ok = self.decl_common_operands(d, out, next);
                 if let Some(target) = ast.using_target(d) {
                     out.probed.push(target);
                 }
@@ -972,9 +1002,9 @@ impl Sema<'_, '_> {
             | DeclKind::UnresolvedUsingTypename
             | DeclKind::UnresolvedUsingIfExists
             | DeclKind::UsingDirective
-            | DeclKind::Label => self.decl_common_operands(d, &mut out.held, next),
+            | DeclKind::Label => self.decl_common_operands(d, out, next),
             DeclKind::NamespaceAlias => {
-                let ok = self.decl_common_operands(d, &mut out.held, next);
+                let ok = self.decl_common_operands(d, out, next);
                 if let Some(t) = ast.using_target(d)
                     && let Some(e) = self.dependent_alias_splice(t)
                 {
@@ -1025,7 +1055,7 @@ impl Sema<'_, '_> {
                 .ast
                 .lists
                 .iter::<AttrId>(st.stmt_attrs(s))
-                .all(|a| self.attr_operands(a, &mut out.held, 0));
+                .all(|a| self.attr_operands(a, out, 0));
         }
         let decls: Vec<DeclId> = match st.get(s).kind() {
             StmtKind::DeclStmt => self.ast.lists.iter::<DeclId>(st.decl_stmt_decls(s)).collect(),
@@ -1048,13 +1078,16 @@ impl Sema<'_, '_> {
     /// bounds, widths, sizes, `decltype` / `typeof` operands, a pack index,
     /// a splice, a function type's `noexcept` operand, and those in
     /// template arguments, qualifiers and template names; the types it is
-    /// written of are walked in turn. What a name denotes (a typedef's or
-    /// alias's type, a class, a substituted or deduced type) was formed
-    /// where it was declared and is not walked. `false` for a canonical
-    /// profile standing for an expression, an unparsed or uninstantiated
-    /// exception specification, or past [`MAX_TYPE_DEPTH`].
+    /// written of are walked in turn. Named typedefs, aliases, enumerations,
+    /// and using-type targets are queued in `out.probed` so a missed
+    /// underlying declaration charges the constraint. What a name denotes
+    /// (a typedef's or alias's underlying type, a class, a substituted or
+    /// deduced type) was formed where it was declared and is not walked.
+    /// `false` for a canonical profile standing for an expression, a
+    /// deferred or canonical dependent exception specification, or past
+    /// [`MAX_TYPE_DEPTH`].
     #[allow(clippy::too_many_lines, reason = "one arm per TypeView, no catch-all")]
-    pub(crate) fn type_operands(&self, q: QualType, held: &mut Vec<ExprId>, depth: u32) -> bool {
+    pub(crate) fn type_operands(&self, q: QualType, out: &mut ConceptWalkOut, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
         }
@@ -1071,20 +1104,27 @@ impl Sema<'_, '_> {
             TypeView::Invalid
             | TypeView::Builtin(_)
             | TypeView::Record(_)
-            | TypeView::Enum(_)
             | TypeView::UnresolvedUsing(_)
-            | TypeView::Typedef { .. }
-            | TypeView::Using { .. }
             | TypeView::TemplateTypeParm(_)
             | TypeView::CanonTemplateTypeParm { .. }
             | TypeView::SubstTemplateTypeParm { .. }
             | TypeView::SubstTemplateTypeParmPack { .. }
             | TypeView::InjectedClassName { .. } => true,
-            TypeView::BitInt { width_expr, .. } => {
-                held.extend(width_expr);
+            TypeView::Typedef { decl, .. } | TypeView::Enum(decl) => {
+                out.probed.push(decl);
                 true
             }
-            TypeView::DependentBitInt { width, .. } => operand(width, held),
+            TypeView::Using { shadow, .. } => {
+                if let Some(target) = self.ast.using_target(shadow) {
+                    out.probed.push(target);
+                }
+                true
+            }
+            TypeView::BitInt { width_expr, .. } => {
+                out.held.extend(width_expr);
+                true
+            }
+            TypeView::DependentBitInt { width, .. } => operand(width, &mut out.held),
             TypeView::Pointer(x)
             | TypeView::LValueRef(x)
             | TypeView::RValueRef(x)
@@ -1098,101 +1138,100 @@ impl Sema<'_, '_> {
             | TypeView::PackExpansion { pattern: x, .. }
             | TypeView::UnaryTransform { base: x, .. }
             | TypeView::TypeOf { operand: TypeOfOperand::Type(x), .. } => {
-                self.type_operands(x, held, d)
+                self.type_operands(x, out, d)
             }
             TypeView::QualifiedArray { base, .. } => {
-                self.type_operands(QualType::unqual(base), held, d)
+                self.type_operands(QualType::unqual(base), out, d)
             }
             TypeView::MemberPointer { pointee, class } => {
-                self.type_operands(pointee, held, d)
-                    && self.type_operands(QualType::unqual(class), held, d)
+                self.type_operands(pointee, out, d)
+                    && self.type_operands(QualType::unqual(class), out, d)
             }
             TypeView::ConstantArray(a) => {
-                held.extend(a.size_expr);
-                self.type_operands(a.elem, held, d)
+                out.held.extend(a.size_expr);
+                self.type_operands(a.elem, out, d)
             }
             TypeView::VariableArray { elem, size } => {
                 if t.vla_star_bound != Some(size) {
-                    held.push(size);
+                    out.held.push(size);
                 }
-                self.type_operands(elem, held, d)
+                self.type_operands(elem, out, d)
             }
             TypeView::Vector { elem, size_expr, .. } => {
-                held.extend(size_expr);
-                self.type_operands(elem, held, d)
+                out.held.extend(size_expr);
+                self.type_operands(elem, out, d)
             }
             TypeView::DependentSizedArray { elem, size }
             | TypeView::DependentVector { elem, size, .. }
             | TypeView::DependentAddrSpace { pointee: elem, space: size } => {
-                operand(size, held) && self.type_operands(elem, held, d)
+                operand(size, &mut out.held) && self.type_operands(elem, out, d)
             }
             TypeView::Function(p) => {
-                self.exc_spec_operands(t.exc_spec(&p), held, d)
-                    && self.type_operands(p.ret(), held, d)
-                    && t.params(&p).iter().all(|&x| self.type_operands(x, held, d))
+                self.exc_spec_operands(t.exc_spec(&p), out, d)
+                    && self.type_operands(p.ret(), out, d)
+                    && t.params(&p).iter().all(|&x| self.type_operands(x, out, d))
             }
             TypeView::Elaborated { nns, named, .. } => {
-                nns.is_none_or(|n| self.nns_operands(n, held, d))
-                    && self.type_operands(named, held, d)
+                nns.is_none_or(|n| self.nns_operands(n, out, d)) && self.type_operands(named, out, d)
             }
-            TypeView::DependentName { nns, .. } => self.nns_operands(nns, held, d),
+            TypeView::DependentName { nns, .. } => self.nns_operands(nns, out, d),
             TypeView::DependentTemplateSpecialization { nns, args, .. } => {
-                self.nns_operands(nns, held, d) && self.args_operands(args, held, d)
+                self.nns_operands(nns, out, d) && self.args_operands(args, out, d)
             }
             TypeView::TemplateSpecialization { name, args, .. } => {
-                self.template_name_operands(name, held, d) && self.args_operands(args, held, d)
+                self.template_name_operands(name, out, d) && self.args_operands(args, out, d)
             }
             TypeView::DeducedTemplateSpecialization { name, .. } => {
-                self.template_name_operands(name, held, d)
+                self.template_name_operands(name, out, d)
             }
-            TypeView::Auto { args, .. } => args.is_none_or(|l| self.args_operands(l, held, d)),
+            TypeView::Auto { args, .. } => args.is_none_or(|l| self.args_operands(l, out, d)),
             TypeView::PackIndexing { pattern, index, .. } => {
-                operand(index, held) && self.type_operands(pattern, held, d)
+                operand(index, &mut out.held) && self.type_operands(pattern, out, d)
             }
             TypeView::Decltype { expr, .. }
             | TypeView::TypeOf { operand: TypeOfOperand::Expr(expr), .. } => {
-                held.push(expr);
+                out.held.push(expr);
                 true
             }
-            TypeView::Splice { operand: o, .. } => operand(o, held),
+            TypeView::Splice { operand: o, .. } => operand(o, &mut out.held),
             TypeView::DependentDecltype(_)
             | TypeView::TypeOf { operand: TypeOfOperand::Profile(_), .. } => false,
         }
     }
 
     /// [`Self::arg_operands`] of each argument of list `l`.
-    fn args_operands(&self, l: ArgListId, held: &mut Vec<ExprId>, depth: u32) -> bool {
+    fn args_operands(&self, l: ArgListId, out: &mut ConceptWalkOut, depth: u32) -> bool {
         depth <= MAX_TYPE_DEPTH
-            && self.ast.types.args(l).iter().all(|&a| self.arg_operands(a, held, depth))
+            && self.ast.types.args(l).iter().all(|&a| self.arg_operands(a, out, depth))
     }
 
     /// The expressions written in template argument `a`: an expression
     /// argument itself, those in a type argument, a template name's
     /// qualifier, a pack's elements. A converted value is a leaf; a
     /// canonical profile (no expression) is `false`.
-    fn arg_operands(&self, a: TemplateArg, held: &mut Vec<ExprId>, depth: u32) -> bool {
+    fn arg_operands(&self, a: TemplateArg, out: &mut ConceptWalkOut, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
         }
         let d = depth + 1;
         match a.view() {
             ArgView::Null | ArgView::Value { .. } => true,
-            ArgView::Type(t) => self.type_operands(t, held, d),
+            ArgView::Type(t) => self.type_operands(t, out, d),
             ArgView::Template(n) | ArgView::TemplateExpansion { name: n, .. } => {
-                self.template_name_operands(n, held, d)
+                self.template_name_operands(n, out, d)
             }
             ArgView::Expr { expr, .. } => {
-                held.push(expr);
+                out.held.push(expr);
                 true
             }
-            ArgView::Pack(l) => self.args_operands(l, held, d),
+            ArgView::Pack(l) => self.args_operands(l, out, d),
             ArgView::Profile(_) => false,
         }
     }
 
     /// The expressions written in nested-name-specifier `n`: each prefix's,
     /// a type component's, a splice's operand.
-    fn nns_operands(&self, n: NnsId, held: &mut Vec<ExprId>, depth: u32) -> bool {
+    fn nns_operands(&self, n: NnsId, out: &mut ConceptWalkOut, depth: u32) -> bool {
         if depth > MAX_TYPE_DEPTH {
             return false;
         }
@@ -1202,14 +1241,14 @@ impl Sema<'_, '_> {
             Nns::Namespace { prefix, .. }
             | Nns::NamespaceAlias { prefix, .. }
             | Nns::Identifier { prefix, .. } => {
-                prefix.is_none_or(|p| self.nns_operands(p, held, d))
+                prefix.is_none_or(|p| self.nns_operands(p, out, d))
             }
             Nns::Type { prefix, ty, .. } => {
-                prefix.is_none_or(|p| self.nns_operands(p, held, d))
-                    && self.type_operands(ty, held, d)
+                prefix.is_none_or(|p| self.nns_operands(p, out, d))
+                    && self.type_operands(ty, out, d)
             }
             Nns::Splice(e) => {
-                held.push(e);
+                out.held.push(e);
                 true
             }
         }
@@ -1221,7 +1260,7 @@ impl Sema<'_, '_> {
     fn template_name_operands(
         &self,
         n: TemplateNameId,
-        held: &mut Vec<ExprId>,
+        out: &mut ConceptWalkOut,
         depth: u32,
     ) -> bool {
         if depth > MAX_TYPE_DEPTH {
@@ -1236,15 +1275,15 @@ impl Sema<'_, '_> {
             | TemplateName::SubstTemplateTemplateParmPack { .. }
             | TemplateName::Overloaded(_) => true,
             TemplateName::Qualified { nns, underlying, .. } => {
-                self.nns_operands(nns, held, d) && self.template_name_operands(underlying, held, d)
+                self.nns_operands(nns, out, d) && self.template_name_operands(underlying, out, d)
             }
             TemplateName::DependentIdentifier { nns, .. }
-            | TemplateName::DependentOperator { nns, .. } => self.nns_operands(nns, held, d),
+            | TemplateName::DependentOperator { nns, .. } => self.nns_operands(nns, out, d),
             TemplateName::Using { underlying, .. } => {
-                self.template_name_operands(underlying, held, d)
+                self.template_name_operands(underlying, out, d)
             }
             TemplateName::Splice { expr, .. } => {
-                held.push(expr);
+                out.held.push(expr);
                 true
             }
             TemplateName::SpliceProfile(_) => false,

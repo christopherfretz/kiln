@@ -6994,7 +6994,10 @@ impl Sema<'_, '_> {
 
     /// Enters a non-value-producing `static_assert` inside an open class
     /// extent (WP-5026): charges to that class extent are suppressed while
-    /// nested key scopes and nested classes remain accounted.
+    /// nested key scopes and nested classes remain accounted. Never
+    /// suppresses a `static_assert` inside a lambda closure's body or a
+    /// local class inside a function/lambda (WP-5157): those run as part of
+    /// the enclosing body or satisfaction check.
     pub(crate) fn begin_no_value_assert(&mut self) -> bool {
         if self.extent_holder() == ExtentHolder::Extent
             && let Some(ext) = self.key_scopes.extents.last()
@@ -7002,6 +7005,8 @@ impl Sema<'_, '_> {
                 self.kind_of(ext.entity),
                 DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
             )
+            && self.ast.closure_owner(ext.entity).is_none()
+            && self.enclosing_function(ext.entity).is_none()
         {
             self.key_scopes.no_value_extents.push(self.key_scopes.extents.len() as u32);
             true
@@ -8166,6 +8171,33 @@ impl Sema<'_, '_> {
         self.records_written_refs()
             && self.ast.written_refs.subst_keys_on()
             && !self.no_extent_holder_open()
+    }
+
+    /// Whether the innermost open holder is actively recording charges (not
+    /// `None`, `Blocked`, `Repeat`, or a verifier shadow repeat).
+    pub(crate) fn has_recording_extent_holder(&self) -> bool {
+        if !self.extent_events_recorded() {
+            return false;
+        }
+        let holder = self.extent_holder();
+        matches!(holder, ExtentHolder::Key(_) | ExtentHolder::Extent | ExtentHolder::Attempt)
+            && !self.is_shadow_repeat_holder(holder)
+    }
+
+    /// Probes part-read miss bits (`exc_spec_miss` / `body_miss`, or their
+    /// pending late waits) on a local function or lambda call operator `f`
+    /// into the active constraint extent (WP-5157).
+    pub(crate) fn probe_local_fn_parts(&mut self, f: DeclId) {
+        if !self.extent_events_recorded() {
+            return;
+        }
+        let first = self.ast.first(f);
+        if self.templ.exc_spec_miss.contains(&first) || self.templ.body_miss.contains(&first) {
+            self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+            return;
+        }
+        self.late_read(LateNode::ExcSpec(first));
+        self.late_read(LateNode::Body(first));
     }
 
     /// M3 reuse probe (spec/ast.md §18.14.11, WP-5033): a lazily formed
@@ -12064,7 +12096,7 @@ impl Sema<'_, '_> {
     /// parameter on any redeclaration of its function or of the function
     /// pattern it was instantiated from) missed when parsed
     /// ([`Self::end_part_extent_reads`], WP-5078, WP-5095).
-    fn param_default_read_missed(&self, param: DeclId) -> bool {
+    pub(crate) fn param_default_read_missed(&self, param: DeclId) -> bool {
         if self.no_extent_bits() {
             return false;
         }
@@ -21565,6 +21597,18 @@ impl Sema<'_, '_> {
         let (mut work, mut seen) = (Vec::new(), FxHashSet::default());
         let mut nodes = 0usize;
         let charge = |this: &mut Self| this.note_extent_miss(None, ExtentChargeEvent::NodeKind);
+        let drain_probes =
+            |this: &mut Self, out: &mut crate::concept_operands::ConceptWalkOut| {
+                for p in out.probed.drain(..) {
+                    this.probe_named_extent(p);
+                }
+                for r in out.probed_records.drain(..) {
+                    this.probe_member_extent(r);
+                }
+                for f in out.probed_fns.drain(..) {
+                    this.probe_local_fn_parts(f);
+                }
+            };
         loop {
             while let Some(x) = exprs.pop() {
                 nodes += 1;
@@ -21590,9 +21634,7 @@ impl Sema<'_, '_> {
                         return;
                     }
                     exprs.append(&mut out.held);
-                    for p in out.probed.drain(..) {
-                        self.probe_named_extent(p);
-                    }
+                    drain_probes(self, &mut out);
                     continue;
                 }
                 self.note_key_constexpr_eval(x);
@@ -21610,9 +21652,7 @@ impl Sema<'_, '_> {
                     }
                 }
                 exprs.append(&mut out.held);
-                for p in out.probed.drain(..) {
-                    self.probe_named_extent(p);
-                }
+                drain_probes(self, &mut out);
             }
             let Some(s) = out.stmts.pop() else { break };
             nodes += 1;
@@ -21627,9 +21667,7 @@ impl Sema<'_, '_> {
                 return;
             }
             exprs.append(&mut out.held);
-            for p in out.probed.drain(..) {
-                self.probe_named_extent(p);
-            }
+            drain_probes(self, &mut out);
         }
         if missed(self) {
             return;

@@ -17379,18 +17379,28 @@ Over-reporting is acceptable; under-reporting is a defect.
   `typeof` operand, pack index, splice, `noexcept` operand and template argument expression, through
   qualifiers, template names and the types the type is written of; what a name denotes (a typedef's
   or alias's type, a class, a substituted or deduced type) was formed where it was declared and is not
-  walked. Each non-dependent operand is accounted as the root of a constant evaluation is (the
+  walked; named typedefs, aliases, enumerations and `using`-type targets in a type, as well as the
+  part-read bits (`extent_miss`, `exc_spec_miss`, `body_miss` and pending late waits) on walked
+  parameters (covering unobserved template default arguments), fields, enumerators, local
+  enumerations, local classes, local functions and lambda call operators, are probed into the
+  constraint's extent. Each non-dependent operand is accounted as the root of a constant evaluation is (the
   default-deny root walk and its body closure, H5, WP-4641) under the extent, so a read that raises no
   charge where it is written (an unproved form over a part an earlier read already formed, such as
   `noexcept` over an exception specification already instantiated) charges the extent whether or not
   it was the first read of its part. The root walk does not enter types, so the expressions written
   in the types and names under a non-dependent operand are roots in turn. A dependent operand is
   walked into, down to its non-dependent operands; what depends on the concept's parameters is
-  substituted and evaluated by the satisfaction key that checks it, and charges nothing here, nor does
+  substituted and evaluated by the satisfaction key that checks it, and charges nothing here (during
+  satisfaction, `static_assert` inside a lambda body or local class is not suppressed by
+  `begin_no_value_assert`, and eager default-argument substitution accounts its reads into the
+  enclosing recording holder across `FrameKind::DefaultFunctionArg`), nor does
   an overload set's name (an unresolved lookup, the callee of a call whose arguments depend), which
   reads nothing until that key resolves the call; its explicit template arguments and qualifier are
   walked. Fail closed: the extent is charged at a part the visitor cannot enumerate (a canonical
-  profile standing for an expression, an unparsed or uninstantiated exception specification, an
+  profile standing for an expression, any deferred exception specification `ExcSpec::Deferred` —
+  whether unparsed, uninstantiated, or implicitly computed from base/member subobjects — an
+  implicitly declared or defaulted local-class special member or comparison, a local-class
+  destructor declared without a written exception specification, an
   unparsed default argument or default member initializer, an unresolved member access, a dependent
   default argument or member initializer whose owner was not declared inside the constraint, a
   dependent literal operator call or expansion-statement element, an unnormalized parameter-index

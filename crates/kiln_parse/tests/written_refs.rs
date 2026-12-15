@@ -47614,75 +47614,84 @@ fn wp5157_key_accounts(
     (out, dump)
 }
 
-/// Asserts that `sat:<concept><int>` is clean: either absent (zero rows and
-/// zero misses, so no key row was needed) or present with `unaccounted=0` and
-/// `cert=1`, and no other key in `accounts` has unaccounted misses.
-fn assert_wp5157_clean(
+/// Asserts that `<prefix><arg>` (e.g. `sat:use_cb<int>` or `sat:Cb<int>`) is
+/// PRESENT with `unaccounted=0` and `cert=1`, and that no key in `accounts`
+/// has unaccounted misses. Never accepts an absent key as clean.
+fn assert_wp5157_clean_key(
     accounts: &std::collections::BTreeMap<String, Option<u16>>,
     dump: &str,
-    concept: &str,
+    prefix: &str,
+    arg: &str,
     ctx: &str,
 ) {
-    let key = format!("sat:{concept}<int>");
-    match accounts.get(&key).copied().flatten() {
-        None => {
-            assert!(
-                wp5157_sat_certified(dump, concept).is_none(),
-                "{ctx}: unexpected uncertified {key} entry\n{dump}"
-            );
-        }
-        Some(n) => {
-            assert_eq!(n, 0, "{ctx}: {key} must have unaccounted=0\n{dump}");
-            assert_eq!(
-                wp5157_sat_certified(dump, concept),
-                Some(true),
-                "{ctx}: {key} must certify\n{dump}"
-            );
-        }
-    }
+    let key = format!("{prefix}<{arg}>");
+    assert_eq!(
+        accounts.get(&key).copied().flatten(),
+        Some(0),
+        "{ctx}: {key} must be present with unaccounted=0\n{dump}"
+    );
+    assert_eq!(
+        wp5125_certified(dump, prefix),
+        Some(true),
+        "{ctx}: {key} must be present with cert=1\n{dump}"
+    );
     for (k, &v) in accounts {
         assert_eq!(v, Some(0), "{ctx}: key {k} must have unaccounted=0\n{dump}");
     }
 }
 
-/// Asserts that `sat:<concept><int>` is charged (`unaccounted > 0`, `cert=0`).
+/// Asserts that `<prefix><arg>` is PRESENT and charged (`unaccounted > 0`,
+/// `cert=0`).
+fn assert_wp5157_charged_key(
+    accounts: &std::collections::BTreeMap<String, Option<u16>>,
+    dump: &str,
+    prefix: &str,
+    arg: &str,
+    ctx: &str,
+) {
+    let key = format!("{prefix}<{arg}>");
+    let unacc = accounts.get(&key).copied().flatten();
+    assert!(unacc.is_some_and(|n| n > 0), "{ctx}: {key} must be present and charge\n{dump}");
+    assert_eq!(
+        wp5125_certified(dump, prefix),
+        Some(false),
+        "{ctx}: {key} must not certify\n{dump}"
+    );
+}
+
+/// Asserts that `sat:<concept><int>` is PRESENT and charged (`unaccounted > 0`,
+/// `cert=0`).
 fn assert_wp5157_charged(
     accounts: &std::collections::BTreeMap<String, Option<u16>>,
     dump: &str,
     concept: &str,
     ctx: &str,
 ) {
-    let key = format!("sat:{concept}<int>");
-    let unacc = accounts.get(&key).copied().flatten();
-    assert!(unacc.is_some_and(|n| n > 0), "{ctx}: {key} must charge\n{dump}");
-    assert_eq!(
-        wp5157_sat_certified(dump, concept),
-        Some(false),
-        "{ctx}: {key} must not certify\n{dump}"
-    );
-}
-
-/// Checks `sat:<name><int>` in `dump` for certification (`cert=1`).
-fn wp5157_sat_certified(dump: &str, concept: &str) -> Option<bool> {
     let prefix = format!("sat:{concept}");
-    wp5125_certified(dump, &prefix)
+    assert_wp5157_charged_key(accounts, dump, &prefix, "int", ctx);
 }
 
-const WP5157_FN_CLEAN: &[(&str, &str)] = &[
-    ("minimal_repro", "requires { [] { int bx(); return 0; }; }"),
-    ("minimal_repro_with_call", "requires { [] { int bx(); return bx(); }; }"),
-    ("minimal_repro_with_dep_row", "requires (T t) { t + 1; [] { int bx(); return 0; }; }"),
+const WP5157_FN_CLEAN: &[(&str, &str, bool)] = &[
+    ("minimal_repro", "requires { [] { int bx(); return 0; }; }", false),
+    ("minimal_repro_with_call", "requires { [] { int bx(); return bx(); }; }", false),
+    ("minimal_repro_with_dep_row", "requires (T t) { t + 1; [] { int bx(); return 0; }; }", true),
     (
         "minimal_repro_with_dep_row_and_call",
         "requires (T t) { t + 1; [] { int bx(); return bx(); }; }",
+        true,
     ),
     (
         "local_fn_params_default_noexcept",
         "requires { [] { int bx(int x = 1) noexcept(true); return bx(); }; }",
+        false,
     ),
-    ("local_fn_dependent_default_called", "requires { [] { int bx(T x = T{}); return bx(); }; }"),
-    ("local_fn_array_param_clean", "requires { [] { void bx(char a[4]); return 0; }; }"),
-    ("local_fn_redecl_clean_global", "requires { [] { int clean_bx(); return 0; }; }"),
+    (
+        "local_fn_dependent_default_called",
+        "requires { [] { int bx(T x = T{}); return bx(); }; }",
+        false,
+    ),
+    ("local_fn_array_param_clean", "requires { [] { void bx(char a[4]); return 0; }; }", false),
+    ("local_fn_redecl_clean_global", "requires { [] { int clean_bx(); return 0; }; }", false),
 ];
 
 const WP5157_FN_CHARGE: &[(&str, &str)] = &[
@@ -47710,17 +47719,20 @@ const WP5157_FN_CHARGE: &[(&str, &str)] = &[
 #[test]
 fn wp5157_concept_lambda_local_function_decl() {
     for compat in [19u32, 22u32] {
-        for &(label, expr) in WP5157_FN_CLEAN {
+        for &(label, expr, expect_cb_key) in WP5157_FN_CLEAN {
             let src = format!(
-                "int clean_bx();\ntemplate <class T> concept Cb = {expr};\nstatic_assert(Cb<int>);\n"
+                "int clean_bx();\n\
+                 template <class T> concept Cb = {expr};\n\
+                 static_assert(Cb<int>);\n\
+                 template <class T> requires Cb<T> int use_cb(T) {{ return 0; }}\n\
+                 int use_cb_res = use_cb(0);\n"
             );
             let (accounts, dump) = wp5157_key_accounts("wp5157_clean.cpp", &src, compat);
-            assert_wp5157_clean(
-                &accounts,
-                &dump,
-                "Cb",
-                &format!("{label} compat={compat}:\n{src}"),
-            );
+            let ctx = format!("{label} compat={compat}:\n{src}");
+            assert_wp5157_clean_key(&accounts, &dump, "sat:use_cb", "int", &ctx);
+            if expect_cb_key {
+                assert_wp5157_clean_key(&accounts, &dump, "sat:Cb", "int", &ctx);
+            }
         }
 
         for &(label, expr) in WP5157_FN_CHARGE {
@@ -47823,14 +47835,14 @@ const WP5157_OTHER_CLEAN: &[(&str, &str)] = &[
         "requires { [] { struct L : CleanBase { int x = 1; struct In { int y = 2; }; }; return 0; }; }",
     ),
     (
-        "local_class_with_dtor",
-        "requires { [] { struct L : CleanBase { int x = 1; ~L() {} }; return 0; }; }",
+        "local_class_with_written_noexcept_dtor",
+        "requires { [] { struct L : CleanBase { int x = 1; ~L() noexcept {} }; return 0; }; }",
     ),
     (
         "local_class_with_method",
         "requires { [] { struct L : CleanBase { int x = 1; static int f() { return 1; } }; return 0; }; }",
     ),
-    ("local_class_dependent_nsdmi", "requires { [] { struct L { T x = T{}; }; return L{}; }; }"),
+    ("local_class_dependent_nsdmi", "requires { [] { struct L { T x = T{}; }; return 0; }; }"),
     ("local_extern_var", "requires { [] { extern int clean_ext; return clean_ext; }; }"),
     ("local_using_decl", "requires { [] { using N::clean_n; return clean_n; }; }"),
     ("local_using_directive", "requires { [] { using namespace N; return clean_n; }; }"),
@@ -47911,13 +47923,18 @@ fn wp5157_concept_lambda_other_local_decls() {
     for compat in [19u32, 22u32] {
         for &(label, expr) in WP5157_OTHER_CLEAN {
             let src = format!(
-                "{WP5157_OTHER_PRELUDE}template <class T> concept Cb = {expr};\nstatic_assert(Cb<int>);\n"
+                "{WP5157_OTHER_PRELUDE}\
+                 template <class T> concept Cb = {expr};\n\
+                 static_assert(Cb<int>);\n\
+                 template <class T> requires Cb<T> int use_cb(T) {{ return 0; }}\n\
+                 int use_cb_res = use_cb(0);\n"
             );
             let (accounts, dump) = wp5157_key_accounts("wp5157_other_clean.cpp", &src, compat);
-            assert_wp5157_clean(
+            assert_wp5157_clean_key(
                 &accounts,
                 &dump,
-                "Cb",
+                "sat:use_cb",
+                "int",
                 &format!("{label} compat={compat}:\n{src}"),
             );
         }
@@ -47999,24 +48016,26 @@ template <class U> using XB = IC<bool, Cb<U>>;\n\
 static_assert(!XB<int>::value);\n"
                 );
                 let (accounts, dump) = wp5157_key_accounts("wp5157_nest_clean.cpp", &src, compat);
-                assert!(
-                    !dump.contains("unaccounted-misses="),
-                    "{label} compat={compat} must not charge concept bit:\n{src}\n{dump}"
-                );
-                assert_eq!(
-                    accounts.get("alias:XB<int>").copied().flatten(),
-                    Some(0),
-                    "{label} compat={compat} XB must have unaccounted=0:\n{src}\n{dump}"
+                assert_wp5157_clean_key(
+                    &accounts,
+                    &dump,
+                    "alias:XB",
+                    "int",
+                    &format!("{label} compat={compat}:\n{src}"),
                 );
             } else {
                 let src = format!(
-                    "{prelude}template <class T> concept Cb = {expr};\nstatic_assert(Cb<int>);\n"
+                    "{prelude}template <class T> concept Cb = {expr};\n\
+                     static_assert(Cb<int>);\n\
+                     template <class T> requires Cb<T> int use_cb(T) {{ return 0; }}\n\
+                     int use_cb_res = use_cb(0);\n"
                 );
                 let (accounts, dump) = wp5157_key_accounts("wp5157_nest_clean.cpp", &src, compat);
-                assert_wp5157_clean(
+                assert_wp5157_clean_key(
                     &accounts,
                     &dump,
-                    "Cb",
+                    "sat:use_cb",
+                    "int",
                     &format!("{label} compat={compat}:\n{src}"),
                 );
             }
@@ -48038,6 +48057,288 @@ static_assert(!XB<int>::value);\n"
                     &format!("{label} primer={primer} compat={compat}:\n{src}"),
                 );
             }
+        }
+    }
+}
+
+const WP5157_DEFERRED_EXC_CASES: &[(&str, &str, &str)] = &[
+    (
+        "implicit_ctor_member",
+        "requires { [] { struct L { W<long> w; }; static_assert(noexcept(L())); return 0; }; }",
+        "int",
+    ),
+    (
+        "implicit_ctor_base",
+        "requires { [] { struct L : W<long> {}; static_assert(noexcept(L())); return 0; }; }",
+        "int",
+    ),
+    (
+        "defaulted_ctor_member",
+        "requires { [] { struct L { W<long> w; L() = default; }; static_assert(noexcept(L())); return 0; }; }",
+        "int",
+    ),
+    (
+        "implicit_exc_dtor",
+        "requires { [] { struct L { D<long> d; ~L() {} }; static_assert(noexcept(L())); return 0; }; }",
+        "int",
+    ),
+    (
+        "nested_lambda_implicit_ctor",
+        "requires { [] { return [] { struct L { W<long> w; }; static_assert(noexcept(L())); return 0; }(); }; }",
+        "int",
+    ),
+    (
+        "nested_req_sizeof_lambda",
+        "requires { requires sizeof([] { struct L { W<long> w; }; static_assert(noexcept(L())); return 0; }) > 0; }",
+        "int",
+    ),
+    (
+        "nested_req_sizeof_decltype_lambda",
+        "requires { requires sizeof(decltype([] { struct L { W<long> w; }; static_assert(noexcept(L())); return 0; })) > 0; }",
+        "int",
+    ),
+    (
+        "dependent_member_implicit_ctor",
+        "requires { [] { struct L { W<T> w; }; static_assert(noexcept(L())); return 0; }; }",
+        "long",
+    ),
+    (
+        "dependent_static_assert_in_lambda",
+        "requires { [] { static_assert(noexcept(W<T>())); return 0; }; }",
+        "long",
+    ),
+];
+
+/// WP-5157: local-class implicit or defaulted special members (and destructors
+/// without a written exception specification) with computed exception
+/// specifications, as well as `static_assert` inside lambda bodies, must
+/// charge `sat:Cb`, `sat:g`, and `alias:XB` (never certify) at compat 19 & 22.
+#[test]
+fn wp5157_local_class_computed_exc_spec_charges() {
+    for compat in [19u32, 22u32] {
+        for &(label, expr, arg) in WP5157_DEFERRED_EXC_CASES {
+            for primer in [false, true] {
+                let primer_line =
+                    if primer { "constexpr bool primer = noexcept(W<long>());\n" } else { "" };
+                let src = format!(
+                    "\
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof(long)); }};
+template <class T> struct D {{ ~D() noexcept(sizeof(T) == sizeof(long)); }};
+template <class T, T V> struct IC {{ static constexpr T value = V; }};
+{primer_line}template <class T> concept Cb = {expr};
+static_assert(Cb<{arg}>);
+template <class T> requires Cb<T> int g(T) {{ return 0; }}
+int g_res = g({arg}{{}});
+template <class U> using XB = IC<bool, Cb<U>>;
+static_assert(XB<{arg}>::value);
+"
+                );
+                let (accounts, dump) =
+                    wp5157_key_accounts("wp5157_deferred_exc.cpp", &src, compat);
+                let ctx = format!("{label} arg={arg} primer={primer} compat={compat}:\n{src}");
+                assert_wp5157_charged_key(&accounts, &dump, "sat:Cb", arg, &ctx);
+                assert_eq!(
+                    wp5125_certified(&dump, "sat:g"),
+                    Some(false),
+                    "{ctx}: sat:g must not certify\n{dump}"
+                );
+                assert_eq!(
+                    wp5125_certified(&dump, "alias:XB"),
+                    Some(false),
+                    "{ctx}: alias:XB must not certify\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+const WP5157_DEFAULT_ARG_MISSED_CASES: &[(&str, &str, &str)] = &[
+    (
+        "local_fn_static_cast_missed_t",
+        "requires { [] { void bx(int* = static_cast<MissedT*>(nullptr)); return 0; }; }",
+        "int",
+    ),
+    (
+        "local_fn_sizeof_missed_t",
+        "requires { [] { void bx(int = sizeof(MissedT)); return 0; }; }",
+        "int",
+    ),
+    (
+        "local_class_method_default_arg_missed_t",
+        "requires { [] { struct L { static void f(int* = static_cast<MissedT*>(nullptr)); }; return 0; }; }",
+        "int",
+    ),
+    (
+        "local_fn_dep_param_default_arg_missed_t",
+        "requires { [] { void bx(T* = static_cast<MissedT*>(nullptr)); return 0; }; }",
+        "int",
+    ),
+    (
+        "lambda_own_param_default_arg_missed_t",
+        "requires { [](int* = static_cast<MissedT*>(nullptr)) { return 0; }; }",
+        "int",
+    ),
+    (
+        "nested_lambda_default_arg_missed_t",
+        "requires { [] { return [] { void bx(int* = static_cast<MissedT*>(nullptr)); return 0; }; }; }",
+        "int",
+    ),
+    (
+        "sizeof_decltype_lambda_default_arg_missed_t",
+        "requires { requires sizeof(decltype([] { void bx(int* = static_cast<MissedT*>(nullptr)); return 0; })) > 0; }",
+        "int",
+    ),
+    (
+        "dep_default_arg_missed_alias",
+        "requires { [] { void bx(int* = static_cast<typename MissedAlias<T>::type*>(nullptr)); return 0; }; }",
+        "long",
+    ),
+    (
+        "lambda_own_dep_default_arg_missed_alias",
+        "requires { [](int* = static_cast<typename MissedAlias<T>::type*>(nullptr)) { return 0; }; }",
+        "long",
+    ),
+    (
+        "dep_default_arg_noexcept",
+        "requires { [] { void bx(bool = noexcept(W<T>())); return 0; }; }",
+        "long",
+    ),
+];
+
+/// WP-5157: default arguments naming a missed type through a type operand
+/// (`static_cast<MissedT*>`, `sizeof(MissedT)`) or reading a missed dependent
+/// alias/noexcept on a local function, local class method, or lambda parameter
+/// must charge `sat:Cb` and `sat:g`, while clean twins certify at compat 19 & 22.
+#[test]
+fn wp5157_default_arg_missed_type_charges() {
+    let prelude = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(long)); };
+template <bool B, class A, class C> struct Cond { using type = A; };
+template <class A, class C> struct Cond<false, A, C> { using type = C; };
+using CleanT = int;
+using MissedT = typename Cond<noexcept(W<long>()), int, long>::type;
+template <class T> struct MissedAlias { using type = typename Cond<noexcept(W<T>()), int, long>::type; };
+";
+    for compat in [19u32, 22u32] {
+        for &(label, expr, arg) in WP5157_DEFAULT_ARG_MISSED_CASES {
+            let src = format!(
+                "{prelude}\
+                 template <class T> concept Cb = {expr};\n\
+                 static_assert(Cb<{arg}>);\n\
+                 template <class T> requires Cb<T> int g(T) {{ return 0; }}\n\
+                 int g_res = g({arg}{{}});\n"
+            );
+            let (accounts, dump) = wp5157_key_accounts("wp5157_default_missed.cpp", &src, compat);
+            let ctx = format!("{label} arg={arg} compat={compat}:\n{src}");
+            assert_wp5157_charged_key(&accounts, &dump, "sat:Cb", arg, &ctx);
+            assert_eq!(
+                wp5125_certified(&dump, "sat:g"),
+                Some(false),
+                "{ctx}: sat:g must not certify\n{dump}"
+            );
+        }
+
+        for &(label, expr) in &[
+            (
+                "clean_local_fn_cast_default",
+                "requires { [] { void bx(int* = static_cast<CleanT*>(nullptr)); return 0; }; }",
+            ),
+            (
+                "clean_lambda_own_cast_default",
+                "requires { [](int* = static_cast<CleanT*>(nullptr)) { return 0; }; }",
+            ),
+        ] {
+            let src = format!(
+                "{prelude}\
+                 template <class T> concept Cb = {expr};\n\
+                 static_assert(Cb<int>);\n\
+                 template <class T> requires Cb<T> int use_cb(T) {{ return 0; }}\n\
+                 int use_cb_res = use_cb(0);\n"
+            );
+            let (accounts, dump) = wp5157_key_accounts("wp5157_default_clean.cpp", &src, compat);
+            assert_wp5157_clean_key(
+                &accounts,
+                &dump,
+                "sat:use_cb",
+                "int",
+                &format!("{label} compat={compat}:\n{src}"),
+            );
+        }
+    }
+}
+
+/// WP-5157: function template with its own `requires`-clause holding a lambda
+/// with a local function declaration (`g` + `using XG = decltype(g(U{}))`):
+/// - Clean trivial form matches the no-`bx` control (`sat:g<int>` is trivially
+///   clean and omitted, `alias:XG<int>` charges `Unevaluated` on the
+///   `RequiresExpr` without any `NodeKind` charge).
+/// - Clean non-trivial form (with a dependent requirement `t + 1`) opens both
+///   `sat:g<int>` and `alias:XG<int>` with `unaccounted=0, cert=1`.
+/// - Missed forms (missed default-arg type, missed `noexcept`, or local class
+///   computed exception spec) charge BOTH `sat:g<int>` and `alias:XG<int>`.
+#[test]
+fn wp5157_fn_template_requires_clause_local_fn() {
+    let prelude = "\
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(long)); };
+template <bool B, class A, class C> struct Cond { using type = A; };
+template <class A, class C> struct Cond<false, A, C> { using type = C; };
+using MissedT = typename Cond<noexcept(W<long>()), int, long>::type;
+";
+    for compat in [19u32, 22u32] {
+        // Clean trivial form matches the no-bx control (sat:g<int> omitted,
+        // alias:XG<int> has unaccounted=1 from Unevaluated on RequiresExpr).
+        for &(label, body) in &[
+            ("control_no_bx", "return 0;"),
+            ("clean_local_bx", "void bx(int); return 0;"),
+        ] {
+            let src = format!(
+                "{prelude}\
+                 template <class T> requires requires {{ [] {{ {body} }}; }} int g(T) {{ return 0; }}\n\
+                 template <class U> using XG = decltype(g(U{{}}));\n\
+                 XG<int> xg_ = 0;\n"
+            );
+            let (accounts, dump) = wp5157_key_accounts("wp5157_fn_req_triv.cpp", &src, compat);
+            assert!(
+                !accounts.contains_key("sat:g<int>"),
+                "{label} compat={compat}: trivial sat:g<int> should be omitted\n{dump}"
+            );
+            assert_wp5157_charged_key(
+                &accounts,
+                &dump,
+                "alias:XG",
+                "int",
+                &format!("{label} compat={compat}:\n{src}"),
+            );
+        }
+
+        // Clean non-trivial form: both sat:g<int> and alias:XG<int> certify.
+        let src_dep = format!(
+            "{prelude}\
+             template <class T> requires requires (T t) {{ t + 1; [] {{ void bx(int); return 0; }}; }} int g(T) {{ return 0; }}\n\
+             template <class U> using XG = decltype(g(U{{}}));\n\
+             XG<int> xg_ = 0;\n"
+        );
+        let (accounts, dump) = wp5157_key_accounts("wp5157_fn_req_dep.cpp", &src_dep, compat);
+        let ctx = format!("clean_dep compat={compat}:\n{src_dep}");
+        assert_wp5157_clean_key(&accounts, &dump, "sat:g", "int", &ctx);
+        assert_wp5157_clean_key(&accounts, &dump, "alias:XG", "int", &ctx);
+
+        // Missed forms: BOTH sat:g<int> and alias:XG<int> must be present and charged.
+        for &(label, body) in &[
+            ("missed_default_arg", "void bx(int* = static_cast<MissedT*>(nullptr)); return 0;"),
+            ("missed_noexcept", "int bx() noexcept(noexcept(W<long>())); return 0;"),
+            ("missed_local_class_exc", "struct L { W<long> w; }; static_assert(noexcept(L())); return 0;"),
+        ] {
+            let src = format!(
+                "{prelude}\
+                 template <class T> requires requires {{ [] {{ {body} }}; }} int g(T) {{ return 0; }}\n\
+                 template <class U> using XG = decltype(g(U{{}}));\n\
+                 XG<int> xg_ = 0;\n"
+            );
+            let (accounts, dump) = wp5157_key_accounts("wp5157_fn_req_miss.cpp", &src, compat);
+            let ctx = format!("{label} compat={compat}:\n{src}");
+            assert_wp5157_charged_key(&accounts, &dump, "sat:g", "int", &ctx);
+            assert_wp5157_charged_key(&accounts, &dump, "alias:XG", "int", &ctx);
         }
     }
 }

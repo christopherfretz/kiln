@@ -2292,6 +2292,17 @@ impl Substituter<'_, '_, '_> {
             if let Some(l) = frame_args.filter(|&l| l != kiln_ast::ids::ArgListId::EMPTY) {
                 self.sema.set_frame_args(l);
             }
+            // Account reads made while substituting this default argument onto
+            // `b`'s bit rather than dropping them on the `DefaultFunctionArg`
+            // on-demand frame (`ExtentHolder::Blocked`), then propagate to any
+            // enclosing recording holder once the frame pops (WP-5157).
+            let me = self.sema.begin_member_extent(b, false);
+            if self.sema.param_default_read_missed(a) {
+                self.sema.note_extent_miss(
+                    None,
+                    kiln_ast::written_refs::ExtentChargeEvent::ExtentSummary,
+                );
+            }
             // A closure type created in it is numbered per parameter `b`
             // (clang `SubstDefaultArgument`; a lambda's parameter: the
             // instantiated call operator's `Ed_`), as at a lazy
@@ -2299,7 +2310,11 @@ impl Substituter<'_, '_, '_> {
             let saved = self.sema.lambda_mangle.default_arg.replace(b);
             self.default_arg_one(a, b);
             self.sema.lambda_mangle.default_arg = saved;
+            self.sema.end_member_extent(me, Some(b), crate::written_keys::MemberFact::Declaration);
             self.sema.pop_inst_frame();
+            if self.sema.has_recording_extent_holder() {
+                self.sema.probe_named_extent(b);
+            }
         }
         for a in pp {
             self.locals.remove(&a);
