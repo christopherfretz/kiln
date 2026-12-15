@@ -1,10 +1,11 @@
 //! Closed compiler-call replacements for A5 discovery and A6 neutrality.
 
+use super::pieces::Pieces;
 use kiln_lex::{Interner, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, Read, SkippedMacro};
-use kiln_source::Span;
 use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
+use kiln_source::{Loc, Span};
 
 use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{A6Deps, ArmTargetLookup, CanonTok, CondArmMap, NeutralityIndex, condition_stack};
@@ -183,23 +184,33 @@ fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
 /// Keep the scratch symbols separate from those of the parsed unit.
 #[derive(Default)]
 struct ConditionReach {
+    pieces: Pieces,
+    paste: bool,
     seen: FxHashSet<Symbol>,
     pending: Vec<Symbol>,
 }
 
 impl ConditionReach {
-    fn token(&mut self, syms: &Interner, kind: TokKind, body: bool) -> Option<()> {
-        match kind {
-            TokKind::Punct(Punct::HashHash) if body => return None,
+    fn token(
+        &mut self,
+        index: &NeutralityIndex<'_>,
+        syms: &Interner,
+        t: Token,
+        params: Option<&[Symbol]>,
+    ) -> Option<()> {
+        match t.kind {
+            TokKind::Punct(Punct::HashHash) if params.is_some() => self.paste = true,
             TokKind::Identifier(id) => {
                 let name = syms.as_str(id);
-                if body && name == "defined" {
+                if params.is_some() && name == "defined" {
                     return None;
                 }
-                if self.seen.insert(id) {
+                if !params.is_some_and(|p| p.contains(&id)) && self.seen.insert(id) {
+                    self.pieces.insert(name);
                     self.pending.push(id);
                 }
             }
+            TokKind::PpNumber => self.pieces.insert(index.sm.span_text(t.span)?),
             _ => {}
         }
         Some(())
@@ -225,6 +236,7 @@ impl ConditionReach {
         let mut lexer = Lexer::new_in_range(sm, syms, file, start..end, base, index.opts);
         lexer.set_in_directive(true);
         lexer.set_keep_comments(false);
+        let mut params = Vec::new();
         if definition.is_some_and(SkippedMacro::is_function_like) {
             if lexer.next().kind != TokKind::Punct(Punct::LParen) {
                 return None;
@@ -233,7 +245,9 @@ impl ConditionReach {
                 let token = lexer.next();
                 match token.kind {
                     TokKind::Punct(Punct::RParen) => break,
-                    TokKind::Identifier(_) | TokKind::Punct(Punct::Comma | Punct::Ellipsis) => {}
+                    TokKind::Identifier(id) => params.push(id),
+                    TokKind::Punct(Punct::Ellipsis) => params.push(syms.intern("__VA_ARGS__")),
+                    TokKind::Punct(Punct::Comma) => {}
                     _ => return None,
                 }
             }
@@ -243,46 +257,104 @@ impl ConditionReach {
             if token.is_eof() || token.kind == TokKind::Eod {
                 return (lexer.offset() == end && lexer.diagnostics().is_empty()).then_some(());
             }
-            self.token(syms, token.kind, definition.is_some())?;
+            self.token(index, syms, token, definition.map(|_| params.as_slice()))?;
         }
     }
 }
 
-fn check_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+/// Only prune skipped platform alternatives when a live system definition
+/// precedes this expression. Different TU roots do not establish order.
+fn platform_bound(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    placement: Option<&super::PlacementIndex>,
+    name: &str,
+    at: Loc,
+    rows: &[&SkippedMacro],
+) -> bool {
+    let Some(placement) = placement else { return false };
+    let sm = index.sm;
+    let Some(defs) = index.defs_by_name.get(name) else { return false };
+    let Some((base, _)) = sm.entry_bounds(at) else { return false };
+    let site = super::tu_path(sm, placement, base, at);
+    let platform = |loc| {
+        let (base, _) = sm.entry_bounds(loc)?;
+        pp.incs()
+            .iter()
+            .find(|inc| {
+                inc.outcome == super::IncOutcome::Entered { base }
+                    && super::is_tu_system_header(
+                        sm,
+                        placement,
+                        inc.kind,
+                        inc.hash,
+                        base,
+                        inc.resolved_system,
+                    )
+            })
+            .map(|_| base)
+    };
+    !macro_state_changes(pp, index.syms, name)
+        && rows.iter().all(|r| platform(r.hash).is_some())
+        && defs.iter().all(|d| d.source == DefSource::File && platform(d.hash).is_some())
+        && defs.iter().any(|d| {
+            let Some((base, _)) = sm.entry_bounds(d.hash) else { return false };
+            let path = super::tu_path(sm, placement, base, d.hash);
+            path[0].0 == site[0].0 && super::tu_cmp_paths_order(&[], &path, &site).is_lt()
+        })
+}
+
+fn check_unevaluated(ast: &super::Ast, index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
     let syms = Interner::new();
-    let mut reach = ConditionReach::default();
-    for row in pp.conds() {
-        if matches!(row.outcome(), CondOutcome::Dead | CondOutcome::NotEvaluated)
-            && !matches!(row.kind(), CondKind::Endif | CondKind::Else)
-        {
-            reach.scan(index, &syms, row.condition(), None)?;
-        }
-    }
     let mut skipped = FxHashMap::<_, Vec<_>>::default();
     for row in pp.skipped_macros().iter().filter(|r| r.is_define()) {
         if let Some(name) = row.name() {
             skipped.entry(name).or_default().push(row);
         }
     }
-    while let Some(id) = reach.pending.pop() {
-        let name = syms.as_str(id);
-        if let Some(defs) = index.defs_by_name.get(name) {
-            for def in defs {
-                for token in def.def.body() {
-                    let kind = match token.kind {
-                        TokKind::Identifier(id) => {
-                            TokKind::Identifier(syms.intern(index.syms.as_str(id)))
+    let mut placement = None;
+    for row in pp.conds() {
+        if !matches!(row.outcome(), CondOutcome::Dead | CondOutcome::NotEvaluated)
+            || !matches!(row.kind(), CondKind::If | CondKind::Elif)
+        {
+            continue;
+        }
+        let mut reach = ConditionReach::default();
+        reach.scan(index, &syms, row.condition(), None)?;
+        while let Some(id) = reach.pending.pop() {
+            let name = syms.as_str(id);
+            if let Some(defs) = index.defs_by_name.get(name) {
+                let intern = |id| syms.intern(index.syms.as_str(id));
+                for def in defs {
+                    let params: Vec<_> = def.def.params().iter().copied().map(intern).collect();
+                    for mut token in def.def.body() {
+                        if let TokKind::Identifier(id) = token.kind {
+                            token.kind = TokKind::Identifier(intern(id));
                         }
-                        other => other,
-                    };
-                    reach.token(&syms, kind, true)?;
+                        reach.token(index, &syms, token, Some(&params))?;
+                    }
+                }
+            }
+            if let Some(rows) = skipped.get(name) {
+                let pos = placement.get_or_insert_with(|| {
+                    ast.placement_index(index.sm, std::ptr::from_ref(pp).addr(), || {
+                        super::super::source_instances(index.sm, pp)
+                    })
+                });
+                if !platform_bound(index, pp, *pos, name, row.hash, rows) {
+                    for def in rows {
+                        reach.scan(
+                            index,
+                            &syms,
+                            Span::new(def.name_span.hi, def.end),
+                            Some(def),
+                        )?;
+                    }
                 }
             }
         }
-        if let Some(rows) = skipped.get(name) {
-            for row in rows {
-                reach.scan(index, &syms, Span::new(row.name_span.hi, row.end), Some(row))?;
-            }
+        if reach.paste && reach.pieces.can_form("defined") {
+            return None;
         }
     }
     Some(())
@@ -292,6 +364,7 @@ fn check_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
 /// are all closed compiler calls. Identify each skipped outer arm in the
 /// full preprocessing record so another live inclusion defeats the proof.
 pub(super) fn prove(
+    ast: &super::Ast,
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -325,7 +398,7 @@ pub(super) fn prove(
         return None;
     }
 
-    check_unevaluated(index, pp)?;
+    check_unevaluated(ast, index, pp)?;
 
     let mut deps = A6Deps::None;
     let syms = Interner::new();
