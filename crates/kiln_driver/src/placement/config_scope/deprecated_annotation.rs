@@ -326,7 +326,16 @@ pub(super) fn prove(
         nonempty |= replacement(&syms, p, rest.iter().copied())?;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
+    // A command-line replacement list has no directive in an entered
+    // file. It can still supply an alias for a later invocation.
     if !nonempty
+        || pp.defs().iter().any(|d| {
+            d.source != DefSource::File
+                && !d.def.is_builtin()
+                && d.def.body().any(
+                    |t| matches!(t.kind, TokKind::Identifier(id) if index.syms.as_str(id) == name),
+                )
+        })
         || pp
             .exps()
             .iter()

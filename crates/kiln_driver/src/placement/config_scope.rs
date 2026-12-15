@@ -14067,16 +14067,27 @@ pub(crate) fn external_macro_neutrality_with_options(
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
+                // With no skipped alternatives a direct deprecation
+                // annotation may close without any observed-arm credit.
+                let no_credit = !options.a6_observed_configurations;
                 if !matches!(
                     reason,
                     UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
-                ) || !options.a6_observed_configurations
-                    || !macro_neutrality_record_complete(pp)
+                ) || !macro_neutrality_record_complete(pp)
+                    || no_credit
+                        && (index.skipped_defines.contains_key(name)
+                            || !index.defs_by_name.get(name).is_some_and(|defs| {
+                                defs.iter().any(|d| {
+                                    !d.def.is_builtin()
+                                        && deprecated_annotation::live_candidate(index.syms, &d.def)
+                                })
+                            }))
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
                 let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
                 let proof = match reason {
+                    _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
                         if let Some(deps) = numeric_fallback::prove(&index, pp, &arms, name) {
                             return ExternalMacroNeutralityEvidence {
@@ -14099,6 +14110,9 @@ pub(crate) fn external_macro_neutrality_with_options(
                 else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
+                if no_credit && !deps.is_none() {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
                 fallback = Some((reason, deps));
             }
             ExternalMacroNeutrality::HeadNeutral => {}

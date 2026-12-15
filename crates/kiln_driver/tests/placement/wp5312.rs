@@ -35,7 +35,7 @@ fn check(u: &Unit<'_>, src: &str) {
     let found = u.at_opts(cut, &discover()).unwrap();
     let names = found.assumed_external_macros.known().expect("identified all external names");
     assert!(names.contains("OLD"));
-    let replay = |drop_old| {
+    let replay = |drop_old: bool| {
         u.at_opts(
             cut,
             &PlacementOptions::with_a5_allowlist(
@@ -205,6 +205,38 @@ fn wp5312_standard_and_empty_alternatives_check_even_unexpanded_calls() {
                 assert!(
                     matches!(arms.first(),Some(WaivedArmTarget::ConditionalArm {arm_index, ..}) if *arm_index == u32::from(live))
                 );
+            });
+            with_front_end(&dir, compat, &["-DALIAS=OLD"], &src, PpRecordScope::Full, |u| {
+                refused(&u, &src)
+            });
+            let src = format!("{defs}{USE}#if 0\nOLD(BAD) int no();\n#endif\n{CUT}");
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| refused(&u, &src));
+        }
+    }
+}
+
+#[test]
+fn wp5312_single_direct_declaration_has_no_arm_obligation() {
+    let dir = scratch::scratch("wp5312-single");
+    for body in [GNU, STANDARD] {
+        let defs = format!("#ifndef OLD\n#define OLD(message) {body}\n#endif\n");
+        for compat in COMPATS {
+            let src = format!("{defs}{USE}{CUT}");
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "OLD"),
+                    ExternalMacroNeutrality::HeadNeutral
+                );
+                let opts = PlacementOptions::with_a5_allowlist(["OLD"]);
+                let ev = u.at_opts(before(&src, "int moved"), &opts).unwrap();
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known(["OLD".to_owned()].into())
+                );
+                assert!(ev.assumed_observed_arms.is_none());
+            });
+            with_front_end(&dir, compat, &["-DALIAS=OLD"], &src, PpRecordScope::Full, |u| {
+                refused(&u, &src)
             });
             let src = format!("{defs}{USE}#if 0\nOLD(BAD) int no();\n#endif\n{CUT}");
             with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| refused(&u, &src));

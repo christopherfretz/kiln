@@ -3377,6 +3377,7 @@ The position must satisfy each step in order.
        parameter outside the attribute argument. Check helper names
        and record the outer inactive arm of every skipped definition,
        including any legacy empty GNU attribute shim, as above.
+       With no excluded arms or headers, no A6 credit is necessary.
        The standard syntax also requires this check even though its
        replacement does not start with an identifier.
        Each site must directly invoke the macro with one or more adjacent
