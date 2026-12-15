@@ -559,15 +559,7 @@ impl Substituter<'_, '_, '_> {
                             Some(crate::performer::Performer::unswept(
                                 crate::performer::SiteKind::SpecReplay,
                             )),
-                            |s| {
-                                s.check_trait_operand_named(
-                                    kiln_ast::expr::TraitKind::AlignOf,
-                                    "alignas",
-                                    t,
-                                    node.loc,
-                                    None,
-                                )
-                            },
+                            |s| s.check_alignas_type_operand(t, node.loc),
                         ) {
                             continue;
                         }

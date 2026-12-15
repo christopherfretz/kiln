@@ -2292,6 +2292,9 @@ impl<'a, 'c> View<'a, 'c> {
             }
             return true;
         };
+        if let Some(opening) = self.namespace_opening_before(d, l) {
+            return opening.is_some();
+        }
         let ast = self.ast;
         let home = semantic_namespace(ast, d);
         ast.redecls_of(d).any(|r| self.ordinary_in(r, home) && self.before_limit(r, l))
@@ -2324,6 +2327,9 @@ impl<'a, 'c> View<'a, 'c> {
     /// The re-homed namespaces (primary, sorted) declaration `d` is, or
     /// is inside, lexically or semantically.
     fn rehomed_around(&self, d: DeclId) -> Vec<DeclId> {
+        if self.cf.rehome_ns.is_empty() {
+            return Vec::new();
+        }
         let ast = self.ast;
         let mut out = Vec::new();
         for lexical in [false, true] {
