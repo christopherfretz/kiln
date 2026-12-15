@@ -1,13 +1,13 @@
-//! Per-site closure of user token pastes ([cpp.concat], WP-5310).
+//! Per-site closure of user token pastes ([cpp.concat], [cpp.subst], WP-5315 / WP-5316).
 //! Shape and body reachability depend only on the command. The receipt
 //! depends on the interval examined, and admission on the caller's policy.
 use std::cell::RefCell;
 use std::sync::OnceLock;
 
 use super::super::paste::{
-    A7PasteProductPolicy, AssumedPasteProducts, MacroNamePresence, MacroNamePresenceKind,
-    MacroNameStatus, MacroNameStatusEvidence, PasteClosure, PasteProduct, PasteProductClass,
-    PasteSite, PasteSiteKind, PasteUnclosed,
+    A7PasteProductPolicy, AssumedPasteName, AssumedPasteProducts, MacroNamePresence,
+    MacroNamePresenceKind, MacroNameStatus, MacroNameStatusEvidence, PasteClosure, PasteNameRole,
+    PasteProduct, PasteProductClass, PasteSite, PasteSiteKind, PasteUnclosed,
 };
 use super::derived_tests::{Atom, Definition, Inputs, arguments};
 use super::{
@@ -20,6 +20,10 @@ use super::{
     has_live_never_entered_header, is_fixed_builtin_macro, is_pp_cond_builtin_op, is_scope_keyword,
     is_type_head_keyword, lex_paste, macro_neutrality_record_complete,
 };
+
+const MAX_FORWARD_DEPTH: u8 = 8;
+const MAX_VIRTUAL_CHAINS: usize = 256;
+const MAX_PASTE_OPERANDS: usize = 32;
 
 #[derive(Default)]
 struct Caches {
@@ -47,14 +51,35 @@ fn query<'a>(ast: &'a Ast, sm: &SourceManager, pp: &PpRecord) -> Option<&'a Inde
     (!cs.has_bmi_image).then_some(&cs.a7)
 }
 
-type Names = BTreeSet<String>;
+type Entries = BTreeSet<AssumedPasteName>;
+
+#[derive(Clone, PartialEq, Eq)]
+enum VirtualOperand {
+    Literal { atom: Atom, forwarded: bool },
+    Param { index: usize, forwarded: bool },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct VirtualChain {
+    operands: Vec<VirtualOperand>,
+    root: Symbol,
+    via: Vec<Symbol>,
+    depth: u8,
+}
+
+type ChainGroup = (Symbol, Vec<String>, Vec<VirtualChain>);
+
+enum NodeState {
+    Visiting,
+    Done(Result<Vec<VirtualChain>, PasteUnclosed>),
+}
 
 #[derive(Default)]
 pub(super) struct Index {
     names: FxHashMap<String, MacroNamePresence>,
     taint: bool,
     closures: FxHashMap<String, PasteClosure>,
-    receipts: FxHashMap<Loc, Vec<(Loc, Names)>>,
+    receipts: FxHashMap<Loc, Vec<(Loc, Entries)>>,
 }
 
 struct Body {
@@ -77,15 +102,25 @@ pub(super) struct Proofs {
     // Actual pass-two uses, excluding static Rule P and locally undefined
     // names. The scratch source manager has its own location space.
     used: RefCell<FxHashSet<(bool, Loc)>>,
-    skipped: Vec<(Loc, Loc, Loc, Names)>,
+    skipped: Vec<(Loc, Loc, Loc, Entries)>,
     bodies: Vec<Body>,
-    products: FxHashMap<Symbol, Names>,
+    products: FxHashMap<Symbol, Entries>,
+    chain_groups: FxHashMap<Symbol, Vec<ChainGroup>>,
+    node_errors: FxHashMap<Symbol, PasteUnclosed>,
 }
 
 fn builtin(name: &str) -> bool {
     is_fixed_builtin_macro(name)
         || is_pp_cond_builtin_op(name)
         || matches!(name, "defined" | "__VA_ARGS__" | "__VA_OPT__")
+}
+
+fn is_reserved(name: &str) -> bool {
+    name.starts_with("__")
+        || name
+            .strip_prefix('_')
+            .and_then(|s| s.as_bytes().first())
+            .is_some_and(u8::is_ascii_uppercase)
 }
 
 fn forbidden(name: &str) -> bool {
@@ -136,6 +171,64 @@ fn regular(def: &Definition) -> bool {
         })
 }
 
+fn has_cc_ident(table: &NameTable, tokens: &[Atom]) -> bool {
+    tokens.iter().any(|t| {
+        matches!(t, Atom::Ident(s, _) if table.entries.get(s).is_some_and(|e| e.cc))
+    })
+}
+
+fn direct_chains(sym: Symbol, def: &Definition) -> Result<Vec<VirtualChain>, PasteUnclosed> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < def.body.len() {
+        if def.body.get(i + 1) != Some(&PASTE) {
+            i += 1;
+            continue;
+        }
+        let mut operands = Vec::new();
+        loop {
+            let op = match def.body[i] {
+                Atom::Ident(s, true) if def.params.contains(&s) => {
+                    let index = def.params.iter().position(|&p| p == s).expect("parameter");
+                    VirtualOperand::Param { index, forwarded: false }
+                }
+                other => VirtualOperand::Literal { atom: other, forwarded: false },
+            };
+            operands.push(op);
+            i += 1;
+            if def.body.get(i) != Some(&PASTE) {
+                break;
+            }
+            i += 1;
+        }
+        if operands.len() > MAX_PASTE_OPERANDS {
+            return Err(PasteUnclosed::IrregularDefinition);
+        }
+        out.push(VirtualChain { operands, root: sym, via: Vec::new(), depth: 0 });
+    }
+    Ok(out)
+}
+
+fn group_chains(syms: &Interner, chains: &[VirtualChain]) -> Vec<ChainGroup> {
+    let mut groups: Vec<ChainGroup> = Vec::new();
+    for ch in chains {
+        let via: Vec<String> = ch.via.iter().map(|&s| syms.as_str(s).to_owned()).collect();
+        if let Some((_, _, list)) =
+            groups.iter_mut().find(|(root, gvia, _)| *root == ch.root && *gvia == via)
+        {
+            list.push(ch.clone());
+        } else {
+            groups.push((ch.root, via, vec![ch.clone()]));
+        }
+    }
+    groups
+}
+
+struct BodyLift {
+    lifted: Vec<VirtualChain>,
+    closed: Vec<VirtualChain>,
+}
+
 struct Context<'a> {
     table: &'a NameTable,
     inputs: &'a Inputs,
@@ -143,16 +236,48 @@ struct Context<'a> {
     opts: LexOptions,
 }
 
-impl Context<'_> {
-    fn regular(&self, sym: Symbol) -> bool {
+impl<'a> Context<'a> {
+    fn forward_regular_err(&self, sym: Symbol) -> Result<(), PasteUnclosed> {
         let e = &self.table.entries[&sym];
-        let Some(defs) = self.inputs.definitions.get(&sym) else { return false };
-        e.user_def && e.has_paste && !e.platform_def && !e.defined_in_prefix
-            && !self.table.pragma_pushed_or_popped.contains(&sym)
-            && defs.iter().any(|d| d.body.contains(&PASTE))
-            && defs.iter().all(|d| regular(d) && d.function == defs[0].function
+        if e.platform_def {
+            return Err(PasteUnclosed::PlatformPaste);
+        }
+        if !e.user_def
+            || e.defined_in_prefix
+            || self.table.pragma_pushed_or_popped.contains(&sym)
+        {
+            return Err(PasteUnclosed::IrregularDefinition);
+        }
+        let Some(defs) = self.inputs.definitions.get(&sym) else {
+            return Err(PasteUnclosed::IrregularDefinition);
+        };
+        if defs.is_empty() {
+            return Err(PasteUnclosed::IrregularDefinition);
+        }
+        if defs.iter().any(|d| {
+            d.variadic
+                || d.body.iter().any(|t| {
+                    matches!(
+                        t,
+                        Atom::Ident(s, _)
+                            if matches!(self.syms.as_str(*s), "__VA_ARGS__" | "__VA_OPT__")
+                    )
+                })
+        }) {
+            return Err(PasteUnclosed::VariadicLink);
+        }
+        if e.has_paste && !defs.iter().any(|d| d.body.contains(&PASTE)) {
+            return Err(PasteUnclosed::IrregularDefinition);
+        }
+        if defs.iter().all(|d| {
+            regular(d)
+                && d.function == defs[0].function
                 && d.params.len() == defs[0].params.len()
-                && !d.body.iter().any(|t| matches!(t, Atom::Ident(s,_) if matches!(self.syms.as_str(*s), "__VA_ARGS__" | "__VA_OPT__"))))
+        }) {
+            Ok(())
+        } else {
+            Err(PasteUnclosed::IrregularDefinition)
+        }
     }
 
     fn leaf(&self, sym: Symbol) -> bool {
@@ -224,12 +349,7 @@ impl Context<'_> {
                 Err(PasteUnclosed::ProductHasEntry(p.clone()))
             };
         }
-        if spelling.starts_with("__")
-            || spelling
-                .strip_prefix('_')
-                .and_then(|s| s.as_bytes().first())
-                .is_some_and(u8::is_ascii_uppercase)
-        {
+        if is_reserved(spelling) {
             return Err(PasteUnclosed::ProductReserved);
         }
         if self.table.derived_test_taint {
@@ -238,17 +358,52 @@ impl Context<'_> {
         Ok(PasteProductClass::Plain)
     }
 
-    fn site(
+    fn check_direct_token(
         &self,
         names: &FxHashMap<String, MacroNamePresence>,
-        sym: Symbol,
-        after: &[Atom],
-        outer: &[Symbol],
-    ) -> Result<Vec<PasteProduct>, PasteUnclosed> {
-        if !self.regular(sym) {
-            return Err(PasteUnclosed::IrregularDefinition);
+        atom: Atom,
+    ) -> Result<&'a str, PasteUnclosed> {
+        match atom {
+            Atom::Ident(a, true) => {
+                let n = self.syms.as_str(a);
+                if builtin(n) || names.contains_key(n) {
+                    return Err(PasteUnclosed::ArgumentIsMacro);
+                }
+                Ok(n)
+            }
+            Atom::Number(a) => Ok(self.syms.as_str(a)),
+            _ => Err(PasteUnclosed::ArgumentNotOneToken),
         }
-        let defs = &self.inputs.definitions[&sym];
+    }
+
+    fn check_silent_token(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        atom: Atom,
+    ) -> Result<(&'a str, Option<&'a str>), PasteUnclosed> {
+        match atom {
+            Atom::Ident(a, true) => {
+                let n = self.syms.as_str(a);
+                if builtin(n) || names.contains_key(n) || is_reserved(n) {
+                    return Err(PasteUnclosed::ForwardedEntry);
+                }
+                if self.table.derived_test_taint {
+                    return Err(PasteUnclosed::DerivedTestTaint);
+                }
+                Ok((n, Some(n)))
+            }
+            Atom::Number(a) => Ok((self.syms.as_str(a), None)),
+            _ => Err(PasteUnclosed::ForwardedShape),
+        }
+    }
+
+    fn call_args<'t>(
+        &self,
+        callee: Symbol,
+        after: &'t [Atom],
+        check_cc: bool,
+    ) -> Result<Vec<&'t [Atom]>, PasteUnclosed> {
+        let defs = &self.inputs.definitions[&callee];
         let args = if defs[0].function {
             arguments(after, defs[0].params.len()).ok_or(PasteUnclosed::IrregularSite)?
         } else if after.first() == Some(&Atom::Punct(Punct::LParen)) {
@@ -256,78 +411,303 @@ impl Context<'_> {
         } else {
             Vec::new()
         };
-        let mut products = Vec::new();
-        for d in defs {
-            let mut i = 0;
-            while i < d.body.len() {
-                if d.body.get(i + 1) != Some(&PASTE) {
-                    i += 1;
-                    continue;
-                }
-                let mut pieces = Vec::new();
-                loop {
-                    let atom = match d.body[i] {
-                        Atom::Ident(s, _) if d.params.contains(&s) => {
-                            let pos = d.params.iter().position(|&p| p == s).expect("parameter");
-                            let [arg] = args[pos] else {
-                                return Err(PasteUnclosed::ArgumentNotOneToken);
-                            };
-                            if let Atom::Ident(a, _) = arg {
-                                if outer.contains(a) {
-                                    return Err(PasteUnclosed::ArgumentForwarded);
-                                }
-                                let n = self.syms.as_str(*a);
-                                if builtin(n) || names.contains_key(n) {
-                                    return Err(PasteUnclosed::ArgumentIsMacro);
-                                }
-                            }
-                            *arg
-                        }
-                        other => other,
-                    };
-                    let (Atom::Ident(s, true) | Atom::Number(s)) = atom else {
-                        return Err(PasteUnclosed::ArgumentNotOneToken);
-                    };
-                    pieces.push(self.syms.as_str(s));
-                    i += 1;
-                    if d.body.get(i) != Some(&PASTE) {
-                        break;
+        if check_cc && args.iter().any(|arg| has_cc_ident(self.table, arg)) {
+            return Err(PasteUnclosed::ForwardedShape);
+        }
+        Ok(args)
+    }
+
+    fn lift_body_site(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        caller: Symbol,
+        caller_params: &[Symbol],
+        callee: Symbol,
+        callee_chains: &[VirtualChain],
+        after: &[Atom],
+    ) -> Result<BodyLift, PasteUnclosed> {
+        let args = self.call_args(callee, after, true)?;
+        let mut lifted = Vec::new();
+        let mut closed = Vec::new();
+        for ch in callee_chains {
+            let mut operands = Vec::with_capacity(ch.operands.len());
+            let mut has_caller_param = false;
+            for op in &ch.operands {
+                match *op {
+                    VirtualOperand::Literal { atom, forwarded } => {
+                        operands.push(VirtualOperand::Literal { atom, forwarded });
                     }
-                    i += 1;
-                }
-                if pieces.len() > 32 {
-                    return Err(PasteUnclosed::IrregularDefinition);
-                }
-                let mut text = String::new();
-                for start in 0..pieces.len() - 1 {
-                    text.clear();
-                    text.push_str(pieces[start]);
-                    for end in start + 2..=pieces.len() {
-                        text.push_str(pieces[end - 1]);
-                        let final_token = start == 0 && end == pieces.len();
-                        let class = match lex_paste(self.syms, self.opts, &text) {
-                            Some(TokKind::Identifier(s)) if final_token => {
-                                self.classify(names, s)?
+                    VirtualOperand::Param { index, forwarded } => {
+                        let arg_slice = args[index];
+                        if let [arg] = arg_slice {
+                            if let Atom::Ident(p, true) = *arg
+                                && let Some(caller_idx) =
+                                    caller_params.iter().position(|&cp| cp == p)
+                            {
+                                has_caller_param = true;
+                                operands.push(VirtualOperand::Param {
+                                    index: caller_idx,
+                                    forwarded: true,
+                                });
+                            } else if matches!(
+                                arg,
+                                Atom::Ident(p, false) if caller_params.contains(p)
+                            ) {
+                                return Err(PasteUnclosed::ForwardedShape);
+                            } else if forwarded {
+                                self.check_silent_token(names, *arg)?;
+                                operands.push(VirtualOperand::Literal {
+                                    atom: *arg,
+                                    forwarded: true,
+                                });
+                            } else {
+                                self.check_direct_token(names, *arg)?;
+                                operands.push(VirtualOperand::Literal {
+                                    atom: *arg,
+                                    forwarded: false,
+                                });
                             }
-                            Some(TokKind::Identifier(_)) => continue,
-                            Some(TokKind::PpNumber) => PasteProductClass::Number,
-                            _ => return Err(PasteUnclosed::ProductNotOneToken),
-                        };
-                        if final_token {
-                            products.push(PasteProduct { spelling: text.clone(), class });
+                        } else {
+                            let mentions_param = arg_slice.iter().any(|t| {
+                                matches!(t, Atom::Ident(p, _) if caller_params.contains(p))
+                            });
+                            return Err(if forwarded || mentions_param {
+                                PasteUnclosed::ForwardedShape
+                            } else {
+                                PasteUnclosed::ArgumentNotOneToken
+                            });
                         }
                     }
                 }
             }
+            if has_caller_param {
+                if ch.depth >= MAX_FORWARD_DEPTH {
+                    return Err(PasteUnclosed::ForwardBound);
+                }
+                let mut via = Vec::with_capacity(ch.via.len() + 1);
+                via.push(caller);
+                via.extend_from_slice(&ch.via);
+                lifted.push(VirtualChain {
+                    operands,
+                    root: ch.root,
+                    via,
+                    depth: ch.depth + 1,
+                });
+            } else {
+                closed.push(VirtualChain {
+                    operands,
+                    root: ch.root,
+                    via: ch.via.clone(),
+                    depth: ch.depth,
+                });
+            }
+        }
+        Ok(BodyLift { lifted, closed })
+    }
+
+    fn eval_closed_chains(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        chains: &[VirtualChain],
+    ) -> Result<Vec<PasteProduct>, PasteUnclosed> {
+        let mut products = Vec::new();
+        for ch in chains {
+            let mut pieces = Vec::with_capacity(ch.operands.len());
+            let mut forwarded_toks = BTreeSet::new();
+            for op in &ch.operands {
+                let VirtualOperand::Literal { atom, forwarded } = *op else {
+                    return Err(PasteUnclosed::ArgumentForwarded);
+                };
+                if forwarded {
+                    let (spelling, ident) = self.check_silent_token(names, atom)?;
+                    pieces.push(spelling);
+                    if let Some(id) = ident {
+                        forwarded_toks.insert(id.to_owned());
+                    }
+                } else {
+                    let (Atom::Ident(s, true) | Atom::Number(s)) = atom else {
+                        return Err(PasteUnclosed::ArgumentNotOneToken);
+                    };
+                    pieces.push(self.syms.as_str(s));
+                }
+            }
+            let prod = self.eval_pieces(names, &pieces, forwarded_toks)?;
+            if !products.contains(&prod) {
+                products.push(prod);
+            }
         }
         Ok(products)
     }
+
+    fn eval_site(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        sym: Symbol,
+        chains: &[VirtualChain],
+        after: &[Atom],
+        outer: &[Symbol],
+    ) -> Result<Vec<PasteProduct>, PasteUnclosed> {
+        let check_cc = chains.iter().any(|ch| ch.depth > 0);
+        let args = self.call_args(sym, after, check_cc)?;
+        let mut products = Vec::new();
+        for ch in chains {
+            let mut pieces = Vec::with_capacity(ch.operands.len());
+            let mut forwarded_toks = BTreeSet::new();
+            for op in &ch.operands {
+                match *op {
+                    VirtualOperand::Literal { atom, forwarded } => {
+                        if forwarded {
+                            let (spelling, ident) = self.check_silent_token(names, atom)?;
+                            pieces.push(spelling);
+                            if let Some(id) = ident {
+                                forwarded_toks.insert(id.to_owned());
+                            }
+                        } else {
+                            let (Atom::Ident(s, true) | Atom::Number(s)) = atom else {
+                                return Err(PasteUnclosed::ArgumentNotOneToken);
+                            };
+                            pieces.push(self.syms.as_str(s));
+                        }
+                    }
+                    VirtualOperand::Param { index, forwarded } => {
+                        let [arg] = args[index] else {
+                            return Err(if forwarded {
+                                PasteUnclosed::ForwardedShape
+                            } else {
+                                PasteUnclosed::ArgumentNotOneToken
+                            });
+                        };
+                        if matches!(arg, Atom::Ident(a, _) if outer.contains(a)) {
+                            return Err(PasteUnclosed::ArgumentForwarded);
+                        }
+                        if forwarded {
+                            let (spelling, ident) = self.check_silent_token(names, *arg)?;
+                            pieces.push(spelling);
+                            if let Some(id) = ident {
+                                forwarded_toks.insert(id.to_owned());
+                            }
+                        } else {
+                            pieces.push(self.check_direct_token(names, *arg)?);
+                        }
+                    }
+                }
+            }
+            let prod = self.eval_pieces(names, &pieces, forwarded_toks)?;
+            if !products.contains(&prod) {
+                products.push(prod);
+            }
+        }
+        Ok(products)
+    }
+
+    fn eval_pieces(
+        &self,
+        names: &FxHashMap<String, MacroNamePresence>,
+        pieces: &[&str],
+        forwarded_toks: BTreeSet<String>,
+    ) -> Result<PasteProduct, PasteUnclosed> {
+        if pieces.len() < 2 || pieces.len() > MAX_PASTE_OPERANDS {
+            return Err(PasteUnclosed::IrregularDefinition);
+        }
+        let mut text = String::new();
+        let mut result = None;
+        for start in 0..pieces.len() - 1 {
+            text.clear();
+            text.push_str(pieces[start]);
+            for end in start + 2..=pieces.len() {
+                text.push_str(pieces[end - 1]);
+                let final_token = start == 0 && end == pieces.len();
+                let class = match lex_paste(self.syms, self.opts, &text) {
+                    Some(TokKind::Identifier(s)) if final_token => self.classify(names, s)?,
+                    Some(TokKind::Identifier(_)) => continue,
+                    Some(TokKind::PpNumber) => PasteProductClass::Number,
+                    _ => return Err(PasteUnclosed::ProductNotOneToken),
+                };
+                if final_token {
+                    result = Some(PasteProduct {
+                        spelling: text.clone(),
+                        class,
+                        forwarded: forwarded_toks.iter().cloned().collect(),
+                    });
+                }
+            }
+        }
+        result.ok_or(PasteUnclosed::ProductNotOneToken)
+    }
 }
 
-fn add_plain(names: &mut Names, products: &[PasteProduct]) {
-    names.extend(
-        products.iter().filter(|p| p.class == PasteProductClass::Plain).map(|p| p.spelling.clone()),
-    );
+fn resolve_node(
+    ctx: &Context<'_>,
+    names: &FxHashMap<String, MacroNamePresence>,
+    states: &mut FxHashMap<Symbol, NodeState>,
+    sym: Symbol,
+) -> Result<Vec<VirtualChain>, PasteUnclosed> {
+    if let Some(state) = states.get(&sym) {
+        return match state {
+            NodeState::Visiting => Err(PasteUnclosed::ForwardCycle),
+            NodeState::Done(res) => res.clone(),
+        };
+    }
+    if let Err(err) = ctx.forward_regular_err(sym) {
+        states.insert(sym, NodeState::Done(Err(err.clone())));
+        return Err(err);
+    }
+    states.insert(sym, NodeState::Visiting);
+    let defs = &ctx.inputs.definitions[&sym];
+    let mut chains = Vec::new();
+    let result = (|| -> Result<Vec<VirtualChain>, PasteUnclosed> {
+        for d in defs {
+            if d.body.contains(&PASTE) {
+                for ch in direct_chains(sym, d)? {
+                    if chains.len() >= MAX_VIRTUAL_CHAINS {
+                        return Err(PasteUnclosed::ForwardBound);
+                    }
+                    chains.push(ch);
+                }
+            }
+            for (i, &atom) in d.body.iter().enumerate() {
+                let Atom::Ident(q, _) = atom else { continue };
+                if d.params.contains(&q)
+                    || operand(&d.body, i)
+                    || !ctx.table.entries.get(&q).is_some_and(|qe| qe.paste_star)
+                {
+                    continue;
+                }
+                let q_chains = resolve_node(ctx, names, states, q)?;
+                if q_chains.is_empty() {
+                    continue;
+                }
+                let lift =
+                    ctx.lift_body_site(names, sym, &d.params, q, &q_chains, &d.body[i + 1..])?;
+                for ch in lift.lifted {
+                    if chains.len() >= MAX_VIRTUAL_CHAINS {
+                        return Err(PasteUnclosed::ForwardBound);
+                    }
+                    chains.push(ch);
+                }
+            }
+        }
+        Ok(chains)
+    })();
+    states.insert(sym, NodeState::Done(result.clone()));
+    result
+}
+
+fn add_entries(entries: &mut Entries, products: &[PasteProduct]) {
+    for p in products {
+        if p.class == PasteProductClass::Plain {
+            entries.insert(AssumedPasteName {
+                name: p.spelling.clone(),
+                role: PasteNameRole::Product,
+            });
+        }
+        for tok in &p.forwarded {
+            entries.insert(AssumedPasteName {
+                name: tok.clone(),
+                role: PasteNameRole::Forwarded { product: p.spelling.clone() },
+            });
+        }
+    }
 }
 
 fn group_len(tokens: &[Atom]) -> usize {
@@ -363,9 +743,9 @@ impl Proofs {
             events.retain(|(at, _)| used.contains(&(false, *at)));
         }
         self.index.receipts.retain(|_, events| !events.is_empty());
-        for (base, hash, at, names) in self.skipped {
+        for (base, hash, at, entries) in self.skipped {
             if used.contains(&(true, at)) {
-                self.index.receipts.entry(base).or_default().push((hash, names));
+                self.index.receipts.entry(base).or_default().push((hash, entries));
             }
         }
         self.index.propagate(instances);
@@ -381,7 +761,7 @@ impl Proofs {
         spans: &[Span],
         prov: &MacroA6Provenance<'_>,
     ) {
-        if !tokens.iter().any(|t| matches!(t,Atom::Ident(s,_) if !params.contains(s))) {
+        if !tokens.iter().any(|t| matches!(t, Atom::Ident(s, _) if !params.contains(s))) {
             return;
         }
         let Some((file, _)) = sm.offset_of(spans[0].lo) else { return };
@@ -475,6 +855,7 @@ impl Proofs {
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     pub(super) fn close_bodies(
         &mut self,
         table: &mut NameTable,
@@ -488,16 +869,22 @@ impl Proofs {
         let ctx = Context { table, inputs, syms, opts };
         let mut failed = FxHashSet::default();
         let mut parents: FxHashMap<Symbol, Vec<Symbol>> = FxHashMap::default();
+        let mut paste_nodes = Vec::new();
         let mut user = Vec::new();
         for (&s, e) in &table.entries {
             if !e.paste_star {
                 continue;
             }
+            paste_nodes.push(s);
             if e.has_paste && e.user_def {
-                let regular = ctx.regular(s);
+                let regular = ctx.forward_regular_err(s).is_ok();
                 self.index.closures.insert(
                     syms.as_str(s).to_owned(),
-                    PasteClosure { regular, sites: Vec::new(), products: regular.then(Names::new) },
+                    PasteClosure {
+                        regular,
+                        sites: Vec::new(),
+                        products: regular.then(Entries::new),
+                    },
                 );
                 user.push(s);
                 if !regular {
@@ -513,39 +900,138 @@ impl Proofs {
                 }
             }
         }
+
+        // Phase 1: resolve virtual paste chains across all `paste*` macros.
+        let mut states: FxHashMap<Symbol, NodeState> = FxHashMap::default();
+        for &s in &paste_nodes {
+            match resolve_node(&ctx, &self.index.names, &mut states, s) {
+                Ok(chains) => {
+                    if !chains.is_empty() {
+                        self.chain_groups.insert(s, group_chains(syms, &chains));
+                    }
+                }
+                Err(err) => {
+                    failed.insert(s);
+                    self.node_errors.insert(s, err);
+                }
+            }
+        }
+
+        // Phase 2: evaluate closed body sites and record any failed body sites
+        // against the pasting root closures.
         for body in self.bodies.drain(..) {
+            let caller_err = self.node_errors.get(&body.of).cloned();
             for (i, &atom) in body.tokens.iter().enumerate() {
-                let Atom::Ident(s, _) = atom else { continue };
-                if body.params.contains(&s)
+                let Atom::Ident(q, _) = atom else { continue };
+                if body.params.contains(&q)
                     || operand(&body.tokens, i)
-                    || !self.index.closures.contains_key(syms.as_str(s))
+                    || !table.entries.get(&q).is_some_and(|qe| qe.paste_star)
                 {
                     continue;
                 }
                 let after = &body.tokens[i + 1..];
-                let outcome = ctx.site(&self.index.names, s, after, &body.params);
-                match &outcome {
-                    Ok(p) => add_plain(self.products.entry(body.of).or_default(), p),
-                    Err(_) => {
-                        failed.insert(body.of);
+                let byte_range = (body.ranges[i].0, body.ranges[i + group_len(after)].1);
+                let of = syms.as_str(body.of).to_owned();
+                if let Some(NodeState::Done(Ok(q_chains))) = states.get(&q) {
+                    if q_chains.is_empty() {
+                        continue;
                     }
+                    let q_groups = group_chains(syms, q_chains);
+                    match ctx.lift_body_site(
+                        &self.index.names,
+                        body.of,
+                        &body.params,
+                        q,
+                        q_chains,
+                        after,
+                    ) {
+                        Ok(lift) => {
+                            if let Some(err) = &caller_err {
+                                for (root, via, _) in &q_groups {
+                                    self.index.site(
+                                        syms.as_str(*root),
+                                        PasteSite {
+                                            file: body.file.clone(),
+                                            byte_range,
+                                            kind: PasteSiteKind::Body { of: of.clone() },
+                                            live: body.live,
+                                            via: via.clone(),
+                                            outcome: Err(err.clone()),
+                                        },
+                                    );
+                                }
+                            } else {
+                                for (root, via, closed_chains) in group_chains(syms, &lift.closed) {
+                                    let outcome =
+                                        ctx.eval_closed_chains(&self.index.names, &closed_chains);
+                                    match &outcome {
+                                        Ok(p) => {
+                                            add_entries(
+                                                self.products.entry(body.of).or_default(),
+                                                p,
+                                            );
+                                        }
+                                        Err(_) => {
+                                            failed.insert(body.of);
+                                        }
+                                    }
+                                    self.index.site(
+                                        syms.as_str(root),
+                                        PasteSite {
+                                            file: body.file.clone(),
+                                            byte_range,
+                                            kind: PasteSiteKind::Body { of: of.clone() },
+                                            live: body.live,
+                                            via,
+                                            outcome,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            failed.insert(body.of);
+                            for (root, via, _) in &q_groups {
+                                self.index.site(
+                                    syms.as_str(*root),
+                                    PasteSite {
+                                        file: body.file.clone(),
+                                        byte_range,
+                                        kind: PasteSiteKind::Body { of: of.clone() },
+                                        live: body.live,
+                                        via: via.clone(),
+                                        outcome: Err(err.clone()),
+                                    },
+                                );
+                            }
+                        }
+                    }
+                } else if self.index.closures.contains_key(syms.as_str(q)) {
+                    let err = self
+                        .node_errors
+                        .get(&q)
+                        .cloned()
+                        .unwrap_or(PasteUnclosed::IrregularDefinition);
+                    failed.insert(body.of);
+                    self.index.site(
+                        syms.as_str(q),
+                        PasteSite {
+                            file: body.file.clone(),
+                            byte_range,
+                            kind: PasteSiteKind::Body { of },
+                            live: body.live,
+                            via: Vec::new(),
+                            outcome: Err(err),
+                        },
+                    );
                 }
-                self.index.site(
-                    syms.as_str(s),
-                    PasteSite {
-                        file: body.file.clone(),
-                        byte_range: (body.ranges[i].0, body.ranges[i + group_len(after)].1),
-                        kind: PasteSiteKind::Body { of: syms.as_str(body.of).to_owned() },
-                        live: body.live,
-                        outcome,
-                    },
-                );
             }
         }
-        // Propagate failures and exact unions over reverse edges. Cycles
-        // terminate because only a new name or failure schedules a revisit.
-        let mut pending: Vec<_> =
-            table.entries.iter().filter_map(|(&s, e)| e.paste_star.then_some(s)).collect();
+
+        // Phase 3: propagate failures and exact local-product unions over
+        // reverse edges. Cycles terminate because only a new entry or failure
+        // schedules a revisit.
+        let mut pending = paste_nodes;
         while let Some(s) = pending.pop() {
             let Some(next) = parents.get(&s) else { continue };
             for &parent in next {
@@ -573,10 +1059,10 @@ impl Proofs {
             }
             let e = table.entries.get_mut(&s).expect("body graph node");
             if failed.contains(&s) {
-                // A closed callee must never make a forwarding or bare
-                // reference appear cold in the caller.
+                // A closed callee must never make an unclosed caller appear cold.
                 e.unclosable_paste = true;
                 e.unstable_evidence = true;
+                self.chain_groups.remove(&s);
             } else {
                 e.a7_closed = true;
             }
@@ -620,8 +1106,8 @@ impl Proofs {
                         continue;
                     }
                     if let Some(sites) = summaries.get(key) {
-                        for (at, names) in sites {
-                            self.skipped.push((r.base, *hash, *at, names.clone()));
+                        for (at, entries) in sites {
+                            self.skipped.push((r.base, *hash, *at, entries.clone()));
                         }
                     }
                     if let Some(file) = skipped.files.get(key) {
@@ -638,20 +1124,23 @@ impl Proofs {
             }
         }
         for cl in self.index.closures.values_mut() {
-            cl.sites.sort_by(|a, b| (&a.file, a.byte_range).cmp(&(&b.file, b.byte_range)));
+            cl.sites.sort_by(|a, b| {
+                (&a.file, a.byte_range, &a.via).cmp(&(&b.file, b.byte_range, &b.via))
+            });
             if self.unread {
                 cl.products = None;
             }
         }
     }
 
+    #[allow(clippy::too_many_lines)]
     fn file(
         &mut self,
         ctx: &Context<'_>,
         sm: &SourceManager,
         pp: Option<&PpRecord>,
         events: &[ScanEvent],
-    ) -> Vec<(Loc, Names)> {
+    ) -> Vec<(Loc, Entries)> {
         let mut receipts = Vec::new();
         let mut stack = Vec::new();
         let mut live = pp.is_some();
@@ -681,23 +1170,53 @@ impl Proofs {
             }
             let &ScanEvent::Ident { span, sym } = ev else { continue };
             let Some(e) = ctx.table.entries.get(&sym) else { continue };
-            if !(e.a7_closed || e.user_def && e.has_paste) {
+            let has_chains = self.chain_groups.contains_key(&sym);
+            if !(e.a7_closed || (e.user_def && e.has_paste) || has_chains) {
                 continue;
             }
-            let mut names = self.products.get(&sym).cloned().unwrap_or_default();
-            if e.has_paste {
+            let mut entries = self.products.get(&sym).cloned().unwrap_or_default();
+            if has_chains {
                 let tokens = atoms.get_or_init(|| event_atoms(sm, ctx.syms, events));
                 let after = &tokens[i + 1..];
-                let outcome = ctx.site(&self.index.names, sym, after, &[]);
-                if let Ok(p) = &outcome {
-                    add_plain(&mut names, p);
-                } else {
-                    self.invalid.insert((pp.is_none(), span.lo));
-                }
                 let hi = match &events[i + group_len(after)] {
                     ScanEvent::Punct { hi, .. } => *hi,
                     _ => span.hi,
                 };
+                let groups = self.chain_groups[&sym].clone();
+                for (root, via, group_chains) in groups {
+                    let outcome = ctx.eval_site(&self.index.names, sym, &group_chains, after, &[]);
+                    if let Ok(p) = &outcome {
+                        add_entries(&mut entries, p);
+                    } else {
+                        self.invalid.insert((pp.is_none(), span.lo));
+                    }
+                    self.index.located_site(
+                        sm,
+                        ctx.syms.as_str(root),
+                        span.lo,
+                        hi,
+                        PasteSiteKind::Text,
+                        live,
+                        via,
+                        outcome,
+                    );
+                }
+                if self.invalid.contains(&(pp.is_none(), span.lo)) {
+                    continue;
+                }
+            } else if e.user_def && e.has_paste {
+                let tokens = atoms.get_or_init(|| event_atoms(sm, ctx.syms, events));
+                let after = &tokens[i + 1..];
+                let hi = match &events[i + group_len(after)] {
+                    ScanEvent::Punct { hi, .. } => *hi,
+                    _ => span.hi,
+                };
+                let err = self
+                    .node_errors
+                    .get(&sym)
+                    .cloned()
+                    .unwrap_or(PasteUnclosed::IrregularDefinition);
+                self.invalid.insert((pp.is_none(), span.lo));
                 self.index.located_site(
                     sm,
                     ctx.syms.as_str(sym),
@@ -705,14 +1224,13 @@ impl Proofs {
                     hi,
                     PasteSiteKind::Text,
                     live,
-                    outcome,
+                    Vec::new(),
+                    Err(err),
                 );
-                if self.invalid.contains(&(pp.is_none(), span.lo)) {
-                    continue;
-                }
+                continue;
             }
             if e.a7_closed {
-                receipts.push((span.lo, names));
+                receipts.push((span.lo, entries));
             }
         }
         receipts
@@ -757,16 +1275,32 @@ impl Proofs {
                 {
                     defined_operand = true;
                 }
-                TokKind::Identifier(s) if self.index.closures.contains_key(ctx.syms.as_str(s)) => {
-                    self.index.located_site(
-                        sm,
-                        ctx.syms.as_str(s),
-                        t.span.lo,
-                        t.span.hi,
-                        PasteSiteKind::Directive,
-                        live,
-                        Err(PasteUnclosed::IrregularSite),
-                    );
+                TokKind::Identifier(s) => {
+                    if let Some(groups) = self.chain_groups.get(&s).cloned() {
+                        for (root, via, _) in groups {
+                            self.index.located_site(
+                                sm,
+                                ctx.syms.as_str(root),
+                                t.span.lo,
+                                t.span.hi,
+                                PasteSiteKind::Directive,
+                                live,
+                                via,
+                                Err(PasteUnclosed::IrregularSite),
+                            );
+                        }
+                    } else if self.index.closures.contains_key(ctx.syms.as_str(s)) {
+                        self.index.located_site(
+                            sm,
+                            ctx.syms.as_str(s),
+                            t.span.lo,
+                            t.span.hi,
+                            PasteSiteKind::Directive,
+                            live,
+                            Vec::new(),
+                            Err(PasteUnclosed::IrregularSite),
+                        );
+                    }
                 }
                 _ => {}
             }
@@ -796,8 +1330,8 @@ impl Index {
         let Some(summary) = self.closures.get_mut(name) else { return };
         match &site.outcome {
             Ok(p) => {
-                if let Some(names) = summary.products.as_mut() {
-                    add_plain(names, p);
+                if let Some(entries) = summary.products.as_mut() {
+                    add_entries(entries, p);
                 }
             }
             Err(_) => summary.products = None,
@@ -814,6 +1348,7 @@ impl Index {
         hi: Loc,
         kind: PasteSiteKind,
         live: bool,
+        via: Vec<String>,
         outcome: Result<Vec<PasteProduct>, PasteUnclosed>,
     ) {
         let Some((file, start)) = sm.offset_of(lo) else { return };
@@ -825,6 +1360,7 @@ impl Index {
                 byte_range: (start, end),
                 kind,
                 live,
+                via,
                 outcome,
             },
         );
@@ -839,8 +1375,8 @@ impl Index {
         for base in bases {
             for child in &instances[&base].entered_children {
                 if let Some(events) = self.receipts.get(&child.child_base) {
-                    let names = events.iter().flat_map(|(_, s)| s.iter().cloned()).collect();
-                    self.receipts.entry(base).or_default().push((child.hash, names));
+                    let entries = events.iter().flat_map(|(_, s)| s.iter().cloned()).collect();
+                    self.receipts.entry(base).or_default().push((child.hash, entries));
                 }
             }
             if let Some(events) = self.receipts.get_mut(&base) {
@@ -859,15 +1395,15 @@ impl Index {
     ) -> Result<(), (PlacementReason, HazardCause)> {
         if let Some(events) = self.receipts.get(&base) {
             let first = events.partition_point(|x| x.0 < lo);
-            for (_, names) in events[first..].iter().take_while(|x| x.0 < hi) {
-                if !admits(&options.a7, names) {
+            for (_, entries) in events[first..].iter().take_while(|x| x.0 < hi) {
+                if !admits(&options.a7, entries) {
                     return Err((PlacementReason::UnknownText, HazardCause::UserPaste));
                 }
                 evidence.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
-                if !names.is_empty() {
+                if !entries.is_empty() {
                     evidence
                         .assumed_paste_products
-                        .merge(&AssumedPasteProducts::Known(names.clone()));
+                        .merge(&AssumedPasteProducts::Known(entries.clone()));
                 }
             }
         }
@@ -897,15 +1433,17 @@ impl Index {
         &self,
         name: &str,
         policy: &A7PasteProductPolicy,
-    ) -> Option<&Names> {
-        self.closures.get(name)?.products.as_ref().filter(|names| admits(policy, names))
+    ) -> Option<&Entries> {
+        self.closures.get(name)?.products.as_ref().filter(|entries| admits(policy, entries))
     }
 }
 
-fn admits(policy: &A7PasteProductPolicy, names: &Names) -> bool {
+fn admits(policy: &A7PasteProductPolicy, entries: &Entries) -> bool {
     match policy {
         A7PasteProductPolicy::DiscoverAll => true,
-        A7PasteProductPolicy::Allowlist(allowed) => names.is_subset(allowed),
+        A7PasteProductPolicy::Allowlist(allowed) => {
+            entries.iter().all(|e| allowed.contains(&e.name))
+        }
         A7PasteProductPolicy::Off => false,
     }
 }
@@ -919,8 +1457,8 @@ pub(super) fn enabled<'a>(
     if matches!(options.a7, A7PasteProductPolicy::Off) { None } else { query(ast, sm, pp) }
 }
 
-/// Return the direct paste sites and products for this command. Missing or
-/// incomplete Full records never return a closed set.
+/// Return the direct and forwarded paste sites and assumed names for this
+/// command. Missing or incomplete Full records never return a closed set.
 #[must_use]
 pub fn paste_closure(ast: &Ast, sm: &SourceManager, pp: &PpRecord, name: &str) -> PasteClosure {
     if pp.scope() != PpRecordScope::Full || !macro_neutrality_record_complete(pp) {
@@ -993,6 +1531,10 @@ mod tests {
     use super::super::NameEntry;
     use super::*;
 
+    fn prod(name: &str) -> AssumedPasteName {
+        AssumedPasteName { name: name.to_owned(), role: PasteNameRole::Product }
+    }
+
     #[test]
     fn ascii_product_classifier_matches_the_unit_lexer() {
         let syms = Interner::new();
@@ -1037,21 +1579,21 @@ mod tests {
             },
         );
         let mut inputs = Inputs::default();
-        inputs.definitions.insert(
-            mk,
-            vec![Definition {
-                function: true,
-                irregular: false,
-                params: vec![x],
-                body: vec![
-                    Atom::Number(syms.intern("1.")),
-                    PASTE,
-                    Atom::Ident(x, true),
-                    PASTE,
-                    Atom::Number(syms.intern(".5")),
-                ],
-            }],
-        );
+        let def = Definition {
+            function: true,
+            variadic: false,
+            irregular: false,
+            params: vec![x],
+            body: vec![
+                Atom::Number(syms.intern("1.")),
+                PASTE,
+                Atom::Ident(x, true),
+                PASTE,
+                Atom::Number(syms.intern(".5")),
+            ],
+        };
+        let chains = direct_chains(mk, &def).unwrap();
+        inputs.definitions.insert(mk, vec![def]);
         let opts = LexOptions::new(kiln_lex::Std::Cxx20);
         let ctx = Context { table: &table, inputs: &inputs, syms: &syms, opts };
         let site = [
@@ -1062,7 +1604,7 @@ mod tests {
         // 1.a.5 is a preprocessing number but a.5 is two tokens.
         assert!(matches!(lex_paste(&syms, opts, "1.a.5"), Some(TokKind::PpNumber)));
         assert_eq!(
-            ctx.site(&FxHashMap::default(), mk, &site, &[]),
+            ctx.eval_site(&FxHashMap::default(), mk, &chains, &site, &[]),
             Err(PasteUnclosed::ProductNotOneToken)
         );
     }
@@ -1084,25 +1626,29 @@ mod tests {
             },
         );
         let mut inputs = Inputs::default();
-        inputs.definitions.insert(
-            mk,
-            vec![Definition {
-                function: true,
-                irregular: false,
-                params: vec![x],
-                body: vec![Atom::Ident(syms.intern("P_"), true), PASTE, Atom::Ident(x, true)],
-            }],
-        );
+        let def = Definition {
+            function: true,
+            variadic: false,
+            irregular: false,
+            params: vec![x],
+            body: vec![Atom::Ident(syms.intern("P_"), true), PASTE, Atom::Ident(x, true)],
+        };
+        let chains = direct_chains(mk, &def).unwrap();
+        inputs.definitions.insert(mk, vec![def]);
         let opts = LexOptions::new(kiln_lex::Std::Cxx20);
         let ctx = Context { table: &table, inputs: &inputs, syms: &syms, opts };
         let site = [Atom::Punct(Punct::LParen), Atom::Ident(arg, true), Atom::Punct(Punct::RParen)];
         let names = FxHashMap::default();
-        assert_eq!(ctx.site(&names, mk, &site, &[arg]), Err(PasteUnclosed::ArgumentForwarded));
         assert_eq!(
-            ctx.site(&names, mk, &site, &[]),
+            ctx.eval_site(&names, mk, &chains, &site, &[arg]),
+            Err(PasteUnclosed::ArgumentForwarded)
+        );
+        assert_eq!(
+            ctx.eval_site(&names, mk, &chains, &site, &[]),
             Ok(vec![PasteProduct {
                 spelling: "P_FATAL".to_owned(),
-                class: PasteProductClass::Plain
+                class: PasteProductClass::Plain,
+                forwarded: Vec::new(),
             }])
         );
     }
@@ -1115,8 +1661,8 @@ mod tests {
         let base = sm.loc(file, 0);
         let at = sm.loc(file, 1);
         let hi = sm.loc(file, 2);
-        a7.index.receipts.insert(base, vec![(at, Names::from(["STATIC".to_owned()]))]);
-        a7.skipped.push((base, at, at, Names::from(["FROM_HEADER".to_owned()])));
+        a7.index.receipts.insert(base, vec![(at, Entries::from([prod("STATIC")]))]);
+        a7.skipped.push((base, at, at, Entries::from([prod("FROM_HEADER")])));
         assert!(a7.use_site(true, at));
         let index = a7.finish(&FxHashMap::default());
         let mut ev = Step7Evidence::default();
@@ -1124,7 +1670,7 @@ mod tests {
         index.record(base, base, hi, &opts, &mut ev).unwrap();
         assert_eq!(
             ev.assumed_paste_products,
-            AssumedPasteProducts::Known(Names::from(["FROM_HEADER".to_owned()]))
+            AssumedPasteProducts::Known(Entries::from([prod("FROM_HEADER")]))
         );
     }
 }

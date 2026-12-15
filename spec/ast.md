@@ -3615,18 +3615,53 @@ The position must satisfy each step in order.
    site has exactly one complete group in the same file or replacement
    list, split at top-level commas to the agreed arity. Each argument
    pasted by any read definition must consist of a single identifier or
-   pp-number as written, with no backslash. An identifier must be absent
-   from the read name table and cannot be a builtin, preprocessing
-   operator or parameter of an enclosing definition. Forwarding a paste
-   argument and calling through a bare alias both fail. Directive uses
-   never close. Definition names and unexpanded operands of `defined`,
-   `#ifdef`, `#ifndef` and their `#elif` forms are tests or declarations,
-   outside the set of expansion sites.
+   pp-number as written, with no backslash. For a direct paste site, an
+   identifier argument must be absent from the read name table and cannot
+   be a builtin or preprocessing operator. Calling through a bare alias
+   fails. Directive uses never close. Definition names and unexpanded
+   operands of `defined`, `#ifdef`, `#ifndef` and their `#elif` forms are
+   tests or declarations, outside the set of expansion sites.
 
-   Substitute unexpanded argument spellings as in `[cpp.concat]`. Every
-   contiguous run of two or more operands must lex to a single identifier
-   or pp-number under the unit's lexical options, in every definition.
-   The final token of each chain must be one of the following.
+   **Forwarded paste arguments (`[cpp.subst]`, WP-5316).** A user macro is
+   *forward-regular* when it has no prefix definition or macro-stack
+   operation, its read definitions are all nonvariadic, agree on
+   object-like form or function-like arity, contain no `__VA_ARGS__` or
+   `__VA_OPT__`, and (if any definition has `##`) are paste-regular. A
+   parameter of a forward-regular macro is *feeding* if it is a paste
+   operand in a read definition or is forwarded into a feeding parameter
+   of another forward-regular macro. A regular body site of a
+   forward-regular macro `q` inside a forward-regular macro `r` forms a
+   *forwarding link* whenever a piece bound to a feeding parameter of `q`
+   is a single bare parameter token of `r` (not adjacent to `#` or `##` at
+   the outer level, with no comma-producing macro in the call arguments).
+   `__VA_ARGS__`, named variadic parameters, and variadic callees never
+   form links. Lifting `q`'s chains through the link yields *virtual
+   chains* on `r` whose lifted parameters become *forwarded* parameter
+   operands (and literals bound to an already-forwarded operand become
+   *forwarded literals*). The forwarding graph over macros with virtual
+   chains must be acyclic, at most 8 links deep, and yield at most 256
+   virtual chains per macro; otherwise every site of the macro is unclosed
+   (`PasteUnclosed::ForwardCycle` or `PasteUnclosed::ForwardBound`).
+
+   A forwarded parameter operand or forwarded literal must be either a
+   pp-number (no backslash) or a *silent token*: an identifier with no
+   backslash, no name-table entry (never defined live or skipped, not
+   `-D`/`-U`, not `#undef`'d, not tested, not a platform macro or
+   `push_macro`/`pop_macro` target), not a builtin or preprocessing
+   operator, not reserved (`__x` or `_X`), and with no derived-test taint
+   in the unit. Under `[cpp.subst]/1`, a forwarded argument is expanded
+   before reaching the inner `##`, so every forwarded identifier token
+   must be verified absent across the closed build just like a plain
+   product. A body site with a forwarding link is not judged in isolation;
+   its virtual chains are judged at every site of the enclosing macro. Any
+   virtual chain whose operands all become literals at a body site is
+   judged immediately at that body site.
+
+   Substitute unexpanded argument spellings as in `[cpp.concat]` (and
+   silent forwarded spellings along virtual chains). Every contiguous run
+   of two or more operands must lex to a single identifier or pp-number
+   under the unit's lexical options, in every definition. The final token
+   of each chain must be one of the following.
 
    - A pp-number.
    - A *plain* identifier. There must be no read definition, undefinition,
@@ -3644,29 +3679,43 @@ The position must satisfy each step in order.
 
    All paste sites reachable in replacement lists must close. All sites
    inside the mention's argument groups are checked too. A7 records
-   `A7-paste-products` for each proof used and takes the union of all its
-   plain products in `assumed_paste_products`. This includes sites in every
+   `A7-paste-products` for each proof used and records the union of
+   `AssumedPasteName { name, role }` entries in `assumed_paste_products`:
+   `PasteNameRole::Product` for each plain product, and
+   `PasteNameRole::Forwarded { product }` for each forwarded identifier
+   token (even when `product` is a leaf or pp-number; a forwarded
+   pp-number adds no `Forwarded` entry). This includes sites in every
    examined arm, prefix, entered or certified skipped header, and on the
-   includer path. Numbers and leaves add no names, so the assumption bit
-   can accompany `AssumedPasteProducts::None`. No unknown receipt exists.
-   A6 does not remove entries from the name table or omit alternative
-   definitions when evaluating a site.
+   includer path. Numbers and leaves with no forwarded identifiers add no
+   names, so the assumption bit can accompany `AssumedPasteProducts::None`.
+   No unknown receipt exists. A6 does not remove entries from the name
+   table or omit alternative definitions when evaluating a site. For an
+   A7-closed paste forwarder whose every alias-shaped read definition
+   targets an A7-closed macro, A5 dependency propagation tracks the
+   callee's exact external-macro dependencies rather than degrading to
+   `Unknown`.
 
-   Use `with_a7_discover_all()` to collect names. For every name in the
-   union, the caller must establish absence of external and platform
-   definitions across the entire closed build. Check `macro_name_status`
-   in each command and replay with `with_a7_allowlist(names)`. Replay
-   accepts precisely when the required set is a subset of the allowlist
-   and preserves the receipt. The two full-record queries also have
-   `FrontEnd` methods. `macro_name_status` returns `Absent`, `Present` with
-   a witness, or `Unknown` for incomplete evidence, unexamined headers or
-   derived-test taint. A6 can cover never-entered skipped includes with
-   the same receipt as external neutrality. `paste_closure` reports every
-   direct site in the command and its products or failure. Its product
-   set is unavailable if any site fails. The options-aware external
-   neutrality query can discharge `TokenPaste` only for a regular name
-   closed at every site of the command, with the same A7 evidence.
-   Other neutrality obligations continue to apply.
+   Use `with_a7_discover_all()` to collect assumed entries and
+   `AssumedPasteProducts::names()` to obtain the distinct spellings. For
+   every name in the union (both plain products and forwarded tokens), the
+   caller must establish absence of external and platform definitions
+   across the entire closed build. Check `macro_name_status` in each
+   command and replay with `with_a7_allowlist(names)`. Replay accepts
+   precisely when every required spelling (product or forwarded token) is
+   in the allowlist and preserves the receipt. The two full-record queries
+   also have `FrontEnd` methods. `macro_name_status` returns `Absent`,
+   `Present` with a witness, or `Unknown` for incomplete evidence,
+   unexamined headers or derived-test taint. A6 can cover never-entered
+   skipped includes with the same receipt as external neutrality.
+   `paste_closure` reports every direct and forwarded site (with its
+   outermost-first `via` chain and per-product `forwarded` tokens) in the
+   command and its assumed entries or failure (`ForwardedEntry`,
+   `ForwardedShape`, `VariadicLink`, `ForwardCycle`, `ForwardBound`,
+   etc.). Its product set is unavailable if any site fails. The
+   options-aware external neutrality query can discharge `TokenPaste` only
+   for a regular name closed at every direct and forwarded site of the
+   command, with the same A7 evidence. Other neutrality obligations
+   continue to apply.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,

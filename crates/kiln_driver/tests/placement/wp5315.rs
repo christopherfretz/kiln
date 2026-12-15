@@ -9,8 +9,8 @@ use super::{
     PpRecordScope, Unit, before, external_macro_neutrality_with_options, scratch, with_front_end,
 };
 use kiln_driver::{
-    AssumedPasteProducts, MacroNamePresenceKind, MacroNameStatus, PasteSiteKind, macro_name_status,
-    paste_closure,
+    AssumedPasteName, AssumedPasteProducts, MacroNamePresenceKind, MacroNameStatus, PasteNameRole,
+    PasteSiteKind, macro_name_status, paste_closure,
 };
 
 const OPEN: &str = "#ifndef MK\n#define MK(x) item_##x\n#endif\n";
@@ -19,6 +19,13 @@ const COMPATS: [&str; 2] = ["-fclang-compat=19", "-fclang-compat=22"];
 
 fn names(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| (*s).to_owned()).collect()
+}
+
+fn product_entries(items: &[&str]) -> BTreeSet<AssumedPasteName> {
+    items
+        .iter()
+        .map(|s| AssumedPasteName { name: (*s).to_owned(), role: PasteNameRole::Product })
+        .collect()
 }
 
 fn native(dir: &Path, source: &str, flags: &[&str]) {
@@ -100,9 +107,13 @@ fn replay(u: &Unit<'_>, cut: usize, external: &[&str], products: &[&str]) {
     let expected = if products.is_empty() {
         AssumedPasteProducts::None
     } else {
-        AssumedPasteProducts::Known(names(products))
+        AssumedPasteProducts::Known(product_entries(products))
     };
     assert_eq!(evidence.assumed_paste_products, expected);
+    assert_eq!(
+        evidence.assumed_paste_products.names(),
+        products.iter().copied().collect::<BTreeSet<_>>()
+    );
     let a5 = if external.is_empty() {
         AssumedExternalMacros::None
     } else {
@@ -149,7 +160,7 @@ fn wp5315_exact_products_are_prefix_local_and_replayable() {
                         check_expansions(&u, "MK");
                         let closure = paste_closure(u.ast, u.sm, u.pp, "MK");
                         assert!(closure.regular);
-                        assert_eq!(closure.products, Some(names(&["item_One", "item_2"])));
+                        assert_eq!(closure.products, Some(product_entries(&["item_One", "item_2"])));
                         let def =
                             u.pp.defs()
                                 .iter()
@@ -268,7 +279,10 @@ int end();
                     assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
                     assert_eq!(
                         ev.assumed_paste_products,
-                        AssumedPasteProducts::Known(names(&["GTEST_FATAL", "GTEST_INFO"]))
+                        AssumedPasteProducts::Known(product_entries(&[
+                            "GTEST_FATAL",
+                            "GTEST_INFO",
+                        ]))
                     );
                 }
             });
@@ -307,7 +321,6 @@ fn wp5315_arguments_must_be_one_unbound_written_token() {
         ("tested", "#ifdef Info\n#endif", "MK(Info)"),
         ("platform", "", "MK(__linux__)"),
         ("builtin", "", "MK(__LINE__)"),
-        ("forward", "#define F(x) MK(x)", "F(Info)"),
         ("alias", "#define F MK", "F(Info)"),
         ("indirect", "#define F(m,x) m(x)", "F(MK,Info)"),
         ("bare", "", "MK"),
@@ -555,7 +568,6 @@ fn wp5315_definition_and_site_boundaries() {
         ("split site", "#include \"left.h\"\n(Info);"),
         ("skipped include", "#if 0\n#include UNKNOWN_FILE\n#endif\nint MK(Info);"),
         ("computed include", "#define item_Info \"empty.h\"\n#include MK(Info)"),
-        ("forwarding", "#define INNER(x) MK(x)\n#define OUTER(x) INNER(x)\nint OUTER(Info);"),
     ] {
         let source = format!("{CONDITIONAL}namespace n {{\n{code}\nint end(); }}");
         held(&dir, label, &source, &[]);

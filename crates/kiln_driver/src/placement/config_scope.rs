@@ -29,10 +29,10 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::{
-    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts,
-    ExternalMacroNeutrality, ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance,
-    NonNeutralMacroReason, PlacementAssumptions, PlacementOptions, PlacementReason,
-    UnknownNeutralityReason, WaivedArmTarget, condition_stack,
+    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, AssumedPasteName,
+    AssumedPasteProducts, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
+    NonNeutralMacroProvenance, NonNeutralMacroReason, PlacementAssumptions, PlacementOptions,
+    PlacementReason, UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
 /// Step-7 certification evidence: assumption bitset paired with the complete
@@ -1621,6 +1621,35 @@ impl NameTable {
         }
     }
 
+    /// Clear `has_alias_def` on an A7-closed paste forwarder whose every
+    /// alias-shaped read definition targets an A7-closed macro, so A5
+    /// dependency propagation tracks the exact callee dependencies instead of
+    /// degrading to `Unknown` (WP-5316).
+    fn close_a5_paste_forward_aliases(
+        &mut self,
+        inputs: &derived_tests::Inputs,
+        interner: &Interner,
+    ) {
+        if self.all_unstable {
+            return;
+        }
+        let closed: FxHashSet<Symbol> =
+            self.entries.iter().filter_map(|(&sym, e)| e.a7_closed.then_some(sym)).collect();
+        for (&sym, e) in &mut self.entries {
+            if !e.a7_closed || !e.has_alias_def || e.has_undef {
+                continue;
+            }
+            let Some(defs) = inputs.definitions.get(&sym) else { continue };
+            let all_closed = defs.iter().all(|d| {
+                derived_alias_target(interner, sym, &d.params, &d.body)
+                    .is_none_or(|target| closed.contains(&target))
+            });
+            if all_closed {
+                e.has_alias_def = false;
+            }
+        }
+    }
+
     /// Runs the fixpoint closures for `cc*`, `paste*`, `unclosable_paste`, B3,
     /// Rule P, `hot*`, `unstable*`, `unstable_a6*`, `BoundaryEffect`, and
     /// `fixed_braces`.
@@ -1675,6 +1704,7 @@ impl NameTable {
         inputs.resolve(self, &mut syms, interner, opts);
         if let Some(mut proofs) = self.a7.take() {
             proofs.close_bodies(self, &inputs, interner, opts, sm, pp);
+            self.close_a5_paste_forward_aliases(&inputs, interner);
             self.a7 = Some(proofs);
             self.derived_tests = inputs;
         }
@@ -13226,6 +13256,75 @@ fn is_alias_def(interner: &Interner, name: Symbol, canon: &CanonDef) -> bool {
     false
 }
 
+/// If an `Atom` replacement list is alias-shaped (`OTHER`, `(OTHER)`, or
+/// `OTHER(...)`), returns the referenced target `Symbol`.
+fn derived_alias_target(
+    interner: &Interner,
+    name: Symbol,
+    params: &[Symbol],
+    body: &[derived_tests::Atom],
+) -> Option<Symbol> {
+    use derived_tests::Atom;
+    let mut slice = body;
+    while slice.len() >= 2
+        && slice.first() == Some(&Atom::Punct(Punct::LParen))
+        && slice.last() == Some(&Atom::Punct(Punct::RParen))
+    {
+        let mut depth = 0i32;
+        let mut wraps_all = true;
+        for (idx, tok) in slice.iter().enumerate() {
+            match tok {
+                Atom::Punct(Punct::LParen) => depth += 1,
+                Atom::Punct(Punct::RParen) => {
+                    depth -= 1;
+                    if depth == 0 && idx + 1 < slice.len() {
+                        wraps_all = false;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if wraps_all && depth == 0 {
+            slice = &slice[1..slice.len() - 1];
+        } else {
+            break;
+        }
+    }
+    let Some(Atom::Ident(target, _)) = slice.first() else {
+        return None;
+    };
+    if *target == name || params.contains(target) {
+        return None;
+    }
+    let s = interner.as_str(*target);
+    if is_scope_keyword(s) || is_non_alias_cpp_keyword(s) || is_fixed_builtin_macro(s) {
+        return None;
+    }
+    if slice.len() == 1 {
+        return Some(*target);
+    }
+    if slice.get(1) != Some(&Atom::Punct(Punct::LParen))
+        || slice.last() != Some(&Atom::Punct(Punct::RParen))
+    {
+        return None;
+    }
+    let mut depth = 0i32;
+    for (idx, tok) in slice[1..].iter().enumerate() {
+        match tok {
+            Atom::Punct(Punct::LParen) => depth += 1,
+            Atom::Punct(Punct::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    return (idx + 2 == slice.len()).then_some(*target);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn classify_a5_call_alias(interner: &Interner, def: &CanonDef, is_alias: bool) -> A5CallAlias {
     if !is_alias {
         return A5CallAlias::Ordinary;
@@ -13657,7 +13756,7 @@ struct NeutralityIndex<'a> {
     literal_suffix_helpers: FxHashSet<&'a str>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
     a7: Option<(&'a a7::Index, &'a super::A7PasteProductPolicy)>,
-    assumed_products: Option<BTreeSet<String>>,
+    assumed_products: Option<BTreeSet<AssumedPasteName>>,
 }
 
 impl<'a> NeutralityIndex<'a> {

@@ -34,6 +34,7 @@ impl Atom {
 #[derive(PartialEq, Eq)]
 pub(super) struct Definition {
     pub(super) function: bool,
+    pub(super) variadic: bool,
     pub(super) irregular: bool,
     pub(super) params: Vec<Symbol>,
     pub(super) body: Vec<Atom>,
@@ -61,6 +62,7 @@ impl Inputs {
     ) {
         let def = Definition {
             function: params.func_like,
+            variadic: params.variadic,
             irregular: params.variadic || prefix,
             params: params.params.clone(),
             body,

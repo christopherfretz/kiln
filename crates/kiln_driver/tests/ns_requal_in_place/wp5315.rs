@@ -4,8 +4,9 @@ use std::process::Command;
 
 use kiln_ast::names::DeclName;
 use kiln_driver::{
-    AddedUsingDirective, AssumedExternalMacros, AssumedPasteProducts, OpeningWrapSegment,
-    PlacementAssumptions, PlacementOptions, SplitDirectivePair, SplitGuardedImport, SplitSide,
+    AddedUsingDirective, AssumedExternalMacros, AssumedPasteName, AssumedPasteProducts,
+    OpeningWrapSegment, PasteNameRole, PlacementAssumptions, PlacementOptions, SplitDirectivePair,
+    SplitGuardedImport, SplitSide,
 };
 use kiln_pp::PpRecordScope;
 use kiln_source::Loc;
@@ -66,7 +67,9 @@ fn roundtrip<'a, 'c>(
     assert!(make(&base).is_err());
     assert!(make(&base.clone().with_a7_allowlist(["unrelated"])).is_err());
     assert!(make(&PlacementOptions::off().with_a7_discover_all()).is_err());
-    let products = AssumedPasteProducts::Known(["GTEST_FATAL".to_owned()].into());
+    let products = AssumedPasteProducts::Known(
+        [AssumedPasteName { name: "GTEST_FATAL".to_owned(), role: PasteNameRole::Product }].into(),
+    );
     let group = |applies| if applies { &products } else { &AssumedPasteProducts::None };
     let mut bits = None;
     for options in [

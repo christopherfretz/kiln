@@ -17,35 +17,68 @@ pub enum A7PasteProductPolicy {
     DiscoverAll,
 }
 
-/// Complete set of plain pasted identifiers assumed absent.
+/// How an assumed name enters a paste proof (spec/ast.md §4.3.1, WP-5316).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PasteNameRole {
+    /// A plain product formed by token concatenation.
+    Product,
+    /// A forwarded identifier token bound to a paste operand.
+    Forwarded {
+        /// The complete product token formed from this forwarded piece.
+        product: String,
+    },
+}
+
+/// One assumed name in an A7 receipt and the role that requires its absence.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct AssumedPasteName {
+    /// Identifier spelling whose absence across the build is assumed.
+    pub name: String,
+    /// Why this spelling must be absent.
+    pub role: PasteNameRole,
+}
+
+/// Complete set of assumed paste names (plain products and forwarded tokens).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum AssumedPasteProducts {
-    /// No plain names. The A7 bit can still be set for a number or leaf.
+    /// No assumed names. The A7 bit can still be set for a number or leaf.
     #[default]
     None,
-    /// Names the caller must check with `macro_name_status`.
-    Known(BTreeSet<String>),
+    /// Names and roles the caller must check with `macro_name_status`.
+    Known(BTreeSet<AssumedPasteName>),
 }
 
 impl AssumedPasteProducts {
-    /// Whether no plain names were required.
+    /// Whether no assumed names were required.
     #[must_use]
     pub const fn is_none(&self) -> bool {
         matches!(self, Self::None)
     }
 
-    /// The complete set when a plain name was required.
+    /// The complete entry set when any assumed name was required.
     #[must_use]
-    pub const fn known(&self) -> Option<&BTreeSet<String>> {
+    pub const fn known(&self) -> Option<&BTreeSet<AssumedPasteName>> {
         match self {
             Self::None => None,
             Self::Known(s) => Some(s),
         }
     }
 
+    /// Distinct spellings to check with `macro_name_status` and pass to
+    /// `A7PasteProductPolicy::Allowlist`.
+    #[must_use]
+    pub fn names(&self) -> BTreeSet<&str> {
+        match self {
+            Self::None => BTreeSet::new(),
+            Self::Known(entries) => entries.iter().map(|e| e.name.as_str()).collect(),
+        }
+    }
+
     /// Accumulate a second cut's requirements.
     pub fn merge(&mut self, other: &Self) {
-        if let Self::Known(names) = other {
+        if let Self::Known(names) = other
+            && !names.is_empty()
+        {
             match self {
                 Self::None => *self = other.clone(),
                 Self::Known(s) => s.extend(names.iter().cloned()),
@@ -136,6 +169,9 @@ pub struct PasteProduct {
     pub spelling: String,
     /// Proof used for its rescan.
     pub class: PasteProductClass,
+    /// Distinct sorted forwarded identifier tokens that contributed to this
+    /// product. Empty for direct sites and forwarded `pp-number`s.
+    pub forwarded: Vec<String>,
 }
 
 /// What prevented the proof of a paste site.
@@ -151,6 +187,19 @@ pub enum PasteUnclosed {
     ArgumentIsMacro,
     /// A caller supplied a parameter instead of a literal token.
     ArgumentForwarded,
+    /// A forwarded identifier has a name-table entry, is reserved, or is a
+    /// built-in macro or preprocessing operator.
+    ForwardedEntry,
+    /// A forwarded piece is not one admissible token, uses a non-bare inner
+    /// expression, or has a comma-producing macro in the call arguments.
+    ForwardedShape,
+    /// A forwarding link involves a variadic macro, `__VA_ARGS__`, or
+    /// `__VA_OPT__`.
+    VariadicLink,
+    /// Cyclic forwarding graph across macros with virtual paste chains.
+    ForwardCycle,
+    /// Forwarding depth exceeds 8 links or virtual chain count exceeds 256.
+    ForwardBound,
     /// Some order of concatenation fails.
     ProductNotOneToken,
     /// Scope token or preprocessing operator.
@@ -190,17 +239,21 @@ pub struct PasteSite {
     pub kind: PasteSiteKind,
     /// Whether this site belongs to a live arm.
     pub live: bool,
+    /// Forwarding macro chain from the outermost invoked macro down to the
+    /// immediate caller of the pasting macro. Empty for direct sites.
+    pub via: Vec<String>,
     /// All possible products or the first obstruction.
     pub outcome: Result<Vec<PasteProduct>, PasteUnclosed>,
 }
 
-/// All direct sites of one name in the command, independent of cut position.
+/// All direct and forwarded sites of one pasting name in the command,
+/// independent of cut position.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PasteClosure {
     /// Whether every pasting definition has regular shape.
     pub regular: bool,
     /// Sites including non-live alternatives.
     pub sites: Vec<PasteSite>,
-    /// Complete plain set, absent when any site cannot be closed.
-    pub products: Option<BTreeSet<String>>,
+    /// Complete assumed name set, absent when any site cannot be closed.
+    pub products: Option<BTreeSet<AssumedPasteName>>,
 }

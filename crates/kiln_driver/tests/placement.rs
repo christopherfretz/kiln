@@ -6,6 +6,8 @@ mod scratch;
 mod wp5311;
 #[path = "placement/wp5315.rs"]
 mod wp5315;
+#[path = "placement/wp5316.rs"]
+mod wp5316;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
