@@ -1,0 +1,349 @@
+//! Conditional definition credit on the observed table (WP-5319).
+use super::{
+    AssumedExternalMacros, AssumedObservedArms, PlacementOptions, PpRecordScope, WaivedArmTarget,
+    before, scratch, with_front_end,
+};
+use kiln_driver::{AssumedPasteProducts, SkippedDefinitionKind};
+
+const API: &str = "#ifndef API\n#define API\n#endif\n";
+const FLAG: &str = "#if !defined(FLAG)\n#define FLAG(n) FLAGS_##n\n#endif\n";
+const BAD: &str = "#define DECL(n) namespace changed {";
+const LIVE: &str = "#define DECL(n) namespace t { API extern bool n; }";
+const CALL: &str = "namespace legacy { DECL(one); int moved(); }\n";
+
+fn both() -> PlacementOptions {
+    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
+}
+
+fn source(pre: &str, skipped: &str, live: &str) -> String {
+    format!("{pre}#ifdef ALT\n{skipped}\n#else\n{live}\n#endif\n{CALL}")
+}
+
+fn check_receipt(
+    receipt: &AssumedObservedArms,
+    defs: &[(&str, SkippedDefinitionKind, &str)],
+    source: &str,
+) {
+    let targets = receipt.known().expect("complete definition credit");
+    let mut count = 0;
+    for target in targets {
+        if let WaivedArmTarget::SkippedDefinition {
+            arm_file,
+            chain_id,
+            arm_index,
+            file,
+            byte_range,
+            macro_name,
+            kind,
+        } = target
+        {
+            assert!(targets.iter().any(|arm| matches!(arm,
+                WaivedArmTarget::ConditionalArm{file,chain_id:c, arm_index:i,..}
+                if file == arm_file && c == chain_id && i == arm_index)));
+            let directive = &source[byte_range.0 as usize..byte_range.1 as usize];
+            assert!(file.ends_with("unit.cpp"), "{target:?}");
+            assert!(defs.contains(&(macro_name, *kind, directive)), "{target:?} {directive}");
+            count += 1;
+        }
+    }
+    assert_eq!(count, defs.len(), "{targets:?}");
+}
+
+#[test]
+fn wp5319_observed_table_positive_ladder() {
+    use SkippedDefinitionKind::{Define, Undef};
+    let dir = scratch::scratch("wp5319-ladder");
+    for (label, pre, skipped, live, a5, expected) in [
+        (
+            "fixed",
+            "",
+            BAD,
+            "#define DECL(n) namespace t { extern bool n; }",
+            false,
+            vec![("DECL", Define, BAD)],
+        ),
+        ("fixed helper", "#define API\n", BAD, LIVE, false, vec![("DECL", Define, BAD)]),
+        ("live only", "", "", "#define DECL(n) namespace t { extern bool n; }", false, vec![]),
+        ("open", API, BAD, LIVE, true, vec![("DECL", Define, BAD)]),
+        ("open live only", API, "", LIVE, true, vec![]),
+        ("undef", API, "#undef DECL", LIVE, true, vec![("DECL", Undef, "#undef DECL")]),
+        (
+            "nested",
+            API,
+            "#ifdef DEEP\n#define DECL(n) namespace changed {\n#endif",
+            LIVE,
+            true,
+            vec![("DECL", Define, BAD)],
+        ),
+        (
+            "two",
+            API,
+            "#undef DECL\n#define DECL(n) namespace changed {",
+            LIVE,
+            true,
+            vec![("DECL", Undef, "#undef DECL"), ("DECL", Define, BAD)],
+        ),
+    ] {
+        let src = source(pre, skipped, live);
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+                with_front_end(&dir, compat, &[], &src, scope, |u| {
+                    let cut = before(&src, "int moved();");
+                    let ctx = format!("{label} {compat} {scope:?}\n{src}");
+                    assert!(
+                        u.at_opts(cut, &PlacementOptions::with_a5_discover_all()).is_err(),
+                        "S1 {ctx}"
+                    );
+                    let a6only = u.at_opts(cut, &PlacementOptions::with_a6());
+                    assert_eq!(a6only.is_ok(), !a5, "S2 {ctx} {a6only:?}");
+                    let ev = u.at_opts(cut, &both()).unwrap_or_else(|e| panic!("{ctx} {e:?}"));
+                    let names = if a5 {
+                        AssumedExternalMacros::Known(["API".to_owned()].into())
+                    } else {
+                        AssumedExternalMacros::None
+                    };
+                    assert_eq!(ev.assumed_external_macros, names, "{ctx}");
+                    check_receipt(&ev.assumed_observed_arms, &expected, &src);
+                    assert_eq!(
+                        ev.assumed_observed_arms.known().unwrap().len(),
+                        1 + expected.len(),
+                        "{ctx} {ev:?}"
+                    );
+                    let allow = PlacementOptions::with_a5_allowlist(["API"])
+                        .with_a6_observed_configurations(true);
+                    assert_eq!(u.at_opts(cut, &allow), Ok(ev), "{ctx}");
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn wp5319_composes_with_paste_and_tested_flag() {
+    let dir = scratch::scratch("wp5319-paste");
+    let decl = "#define DECL() namespace t { API extern bool FLAG(one); }";
+    let pre = format!("{FLAG}{API}");
+    let src = source(
+        &pre,
+        "#define USE_OWN 0\n#define DECL() namespace alt {",
+        &format!("#define USE_OWN 1\n{decl}"),
+    )
+    .replace(CALL, "namespace legacy {\n#if USE_OWN\nDECL();\n#endif\nint moved(); }\n");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            with_front_end(&dir, compat, &[], &src, scope, |u| {
+                let cut = before(&src, "int moved();");
+                assert!(u.at_opts(cut, &both()).is_err(), "S13 live paste");
+                let opts = both().with_a7_discover_all();
+                let ev = u
+                    .at_opts(cut, &opts)
+                    .unwrap_or_else(|e| panic!("{compat} {scope:?} {e:?}\n{src}"));
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known(["API".into(), "FLAG".into()].into())
+                );
+                assert_eq!(
+                    ev.assumed_paste_products,
+                    AssumedPasteProducts::Known(["FLAGS_one".into()].into())
+                );
+                check_receipt(
+                    &ev.assumed_observed_arms,
+                    &[
+                        ("DECL", SkippedDefinitionKind::Define, "#define DECL() namespace alt {"),
+                        ("USE_OWN", SkippedDefinitionKind::Define, "#define USE_OWN 0"),
+                    ],
+                    &src,
+                );
+                let allow = PlacementOptions::with_a5_allowlist(["FLAG", "API"])
+                    .with_a6_observed_configurations(true)
+                    .with_a7_allowlist(["FLAGS_one"]);
+                assert_eq!(u.at_opts(cut, &allow), Ok(ev));
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5319_tests_inside_skipped_arms_are_still_open() {
+    let dir = scratch::scratch("wp5319-knob");
+    let src = source(
+        "",
+        &format!("#ifdef KNOB\n#endif\n{BAD}"),
+        "#define DECL(n) namespace t { struct KNOB; extern bool n; }",
+    );
+    for (compat, clang) in
+        [("-fclang-compat=19", "clang++-19"), ("-fclang-compat=22", "clang++-22")]
+    {
+        if std::process::Command::new(clang).arg("--version").output().is_ok() {
+            super::compile_with_clang(
+                clang,
+                &dir,
+                &format!("{src}auto witness = &legacy::moved;"),
+                &[],
+            );
+            super::compile_with_clang(
+                clang,
+                &dir,
+                &format!("{src}auto witness = &shifted::moved;"),
+                &["-DKNOB=q; } } namespace shifted { namespace u { struct r"],
+            );
+        }
+        with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+            let cut = before(&src, "int moved();");
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "S3");
+            let result = u.at_opts(cut, &both()).unwrap();
+            assert_eq!(
+                result.assumed_external_macros,
+                AssumedExternalMacros::Known(["KNOB".into()].into())
+            );
+            check_receipt(
+                &result.assumed_observed_arms,
+                &[("DECL", SkippedDefinitionKind::Define, BAD)],
+                &src,
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5319_live_hazards_and_unreduced_facts_still_refuse() {
+    let dir = scratch::scratch("wp5319-twins");
+    let paste = "#define DECL() namespace t { API extern bool FLAG(one); }";
+    for (label, src) in [
+        ("S4", source("#ifndef API\n#define API namespace nonneutral {}\n#endif\n", BAD, LIVE)),
+        ("S5 undef", source(API, BAD, &format!("#undef DECL\n{LIVE}"))),
+        ("S5 differing", source(&format!("{API}#define DECL(n) int n;\n"), BAD, LIVE)),
+        (
+            "S5 later",
+            format!(
+                "namespace legacy {{ int DECL; int moved(); }}\n#ifdef ALT\n#define DECL namespace other {{\n#else\n#define DECL harmless\n#endif\n"
+            ),
+        ),
+        ("S8 push", source(API, &format!("#pragma push_macro(\"DECL\")\n{BAD}"), LIVE)),
+        ("S8 pop", source(API, &format!("#pragma pop_macro(\"DECL\")\n{BAD}"), LIVE)),
+        ("S9", source(API, &format!("#define D defined\n{BAD}"), LIVE)),
+        (
+            "S11",
+            source(&format!("{FLAG}{API}"), &format!("#define FLAGS_one changed\n{BAD}"), paste)
+                .replace("DECL(one);", "DECL();"),
+        ),
+        (
+            "S13",
+            source(API, BAD, "#define DECL(n) namespace t { API extern bool n;")
+                .replace("int moved(); }", "int moved(); } }"),
+        ),
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                let result =
+                    u.at_opts(before(&src, "int moved();"), &both().with_a7_discover_all());
+                assert!(result.is_err(), "{label} {compat}: {result:?}\n{src}");
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5319_skipped_header_credits_its_own_directive_range() {
+    let dir = scratch::scratch("wp5319-header");
+    let header = format!("// skipped\n{BAD}\n#define UNRELATED 3\n");
+    std::fs::write(dir.join("other.h"), &header).unwrap();
+    let src = source(API, "#include \"other.h\"", LIVE);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+            let ev = u.at_opts(before(&src, "int moved();"), &both()).unwrap();
+            let targets = ev.assumed_observed_arms.known().unwrap();
+            assert_eq!(targets.len(), 3, "{targets:?}");
+            assert!(targets.iter().any(|a| matches!(
+                a,
+                WaivedArmTarget::SkippedInclude { chain_id: 1, arm_index: 0, .. }
+            )));
+            assert!(targets.iter().any(|a| matches!(
+                a,
+                WaivedArmTarget::ConditionalArm { chain_id: 1, arm_index: 0, .. }
+            )));
+            assert!(targets.iter().any(|a|matches!(a,WaivedArmTarget::SkippedDefinition {chain_id:1,arm_index:0,arm_file,file,byte_range,macro_name,..}
+                if file.ends_with("other.h") && arm_file.ends_with("unit.cpp") && macro_name=="DECL" && &header[byte_range.0 as usize..byte_range.1 as usize]==BAD)));
+        });
+    }
+}
+
+#[test]
+fn wp5319_two_commands_list_opposite_arms_and_same_command_conflicts() {
+    let dir = scratch::scratch("wp5319-commands");
+    let alt = "#define DECL(n) namespace alternate { API extern bool n; }";
+    let src = source(API, alt, LIVE);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (arg, arm, other) in [("-UALT", 0, alt), ("-DALT", 1, LIVE)] {
+            with_front_end(&dir, compat, &[arg], &src, PpRecordScope::Full, |u| {
+                let ev = u.at_opts(before(&src, "int moved();"), &both()).unwrap();
+                check_receipt(
+                    &ev.assumed_observed_arms,
+                    &[("DECL", SkippedDefinitionKind::Define, other)],
+                    &src,
+                );
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert!(arms.iter().any(|a| matches!(a,WaivedArmTarget::ConditionalArm {chain_id:1,arm_index,..} if *arm_index==arm)));
+                assert_eq!(arms.len(), 2);
+            });
+        }
+        std::fs::write(dir.join("twice.h"), format!("#ifdef ALT\n{alt}\n#else\n{LIVE}\n#endif\n"))
+            .unwrap();
+        let twice = format!("{API}#include \"twice.h\"\n#define ALT\n#include \"twice.h\"\n{CALL}");
+        with_front_end(&dir, compat, &[], &twice, PpRecordScope::Full, |u| {
+            assert!(u.at_opts(before(&twice, "int moved();"), &both()).is_err(), "S6");
+        });
+    }
+}
+
+#[test]
+fn wp5319_external_query_credits_only_a_skipped_obstacle() {
+    use super::{ExternalMacroNeutrality, external_macro_neutrality_with_options};
+    let dir = scratch::scratch("wp5319-neutral");
+    let skipped = "#define M namespace unbalanced {";
+    let src = format!(
+        "#ifdef ALT\n{skipped}\n#else\n#define M\n#endif\nnamespace legacy {{ M int moved(); }}\n"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+            let opts = PlacementOptions::with_a6();
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "M", &opts);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            check_receipt(
+                &ev.assumed_observed_arms,
+                &[("M", SkippedDefinitionKind::Define, skipped)],
+                &src,
+            );
+            let placed = u.at_opts(before(&src, "int moved();"), &opts).unwrap();
+            assert_eq!(placed.assumed_observed_arms, ev.assumed_observed_arms);
+        });
+    }
+}
+
+#[test]
+fn wp5319_platform_and_ordinary_proof_are_unchanged() {
+    let dir = scratch::scratch("wp5319-platform");
+    let sys = dir.join("sys");
+    std::fs::create_dir_all(&sys).unwrap();
+    std::fs::write(sys.join("api.h"), "#define API\n").unwrap();
+    let src =
+        source("#include <api.h>\n", &format!("#define API namespace changed {{\n{BAD}"), LIVE);
+    let clean = source("", "#define DECL(n) int n", "#define DECL(n) int n");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            &dir,
+            compat,
+            &["-isystem", sys.to_str().unwrap()],
+            &src,
+            PpRecordScope::Full,
+            |u| {
+                let result = u.at_opts(before(&src, "int moved();"), &both());
+                assert!(result.is_err(), "S12: {result:?}");
+            },
+        );
+        with_front_end(&dir, compat, &[], &clean, PpRecordScope::Full, |u| {
+            let result = u.at_opts(before(&clean, "int moved();"), &both()).unwrap();
+            assert_eq!(result.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}

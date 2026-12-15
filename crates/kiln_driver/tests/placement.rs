@@ -6,6 +6,8 @@ mod scratch;
 mod wp5311;
 #[path = "placement/wp5315.rs"]
 mod wp5315;
+#[path = "placement/wp5319.rs"]
+mod wp5319;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -13423,7 +13425,8 @@ fn wp5301_resource_only_integer_fallback_receipt() {
                     WaivedArmTarget::ConditionalArm { file, condition_text, .. } => {
                         Some((file.as_str(), condition_text.as_str()))
                     }
-                    WaivedArmTarget::SkippedInclude { .. } => None,
+                    WaivedArmTarget::SkippedInclude { .. }
+                    | WaivedArmTarget::SkippedDefinition { .. } => None,
                 })
                 .collect();
             let [(wrapper, "#else")] = arm_targets.as_slice() else {
@@ -14447,7 +14450,8 @@ namespace legacy {
                         assert_eq!(*byte_range, (ifdef_lo, ifdef_hi));
                         assert_eq!(condition_text, "#ifdef ALT");
                     }
-                    other @ WaivedArmTarget::SkippedInclude { .. } => {
+                    other @ (WaivedArmTarget::SkippedInclude { .. }
+                    | WaivedArmTarget::SkippedDefinition { .. }) => {
                         panic!("{compat} expected ConditionalArm, got {other:?}")
                     }
                 }
@@ -14486,7 +14490,8 @@ namespace legacy {
                         assert_eq!(*byte_range, (else_lo, else_hi));
                         assert_eq!(condition_text, "#else");
                     }
-                    other @ WaivedArmTarget::SkippedInclude { .. } => {
+                    other @ (WaivedArmTarget::SkippedInclude { .. }
+                    | WaivedArmTarget::SkippedDefinition { .. }) => {
                         panic!("{compat} expected ConditionalArm, got {other:?}")
                     }
                 }
@@ -14633,7 +14638,8 @@ namespace legacy {
                             condition_text,
                             ..
                         } => (*chain_id, *arm_index, condition_text.clone()),
-                        other @ WaivedArmTarget::SkippedInclude { .. } => {
+                        other @ (WaivedArmTarget::SkippedInclude { .. }
+                        | WaivedArmTarget::SkippedDefinition { .. }) => {
                             panic!("unexpected {other:?}")
                         }
                     })
@@ -14806,7 +14812,12 @@ UNWRAP
                     .unwrap_or_else(|e| panic!("{compat} -UALT macro: {e:?}"));
                 assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
                 let arms = ev.assumed_observed_arms.known().unwrap();
-                assert_eq!(arms.len(), 1);
+                assert_eq!(arms.len(), 2);
+                assert!(arms.iter().any(|entry| matches!(entry,
+                    WaivedArmTarget::SkippedDefinition {
+                        chain_id: 0, arm_index: 0, macro_name, byte_range, kind: kiln_driver::SkippedDefinitionKind::Define, ..
+                    } if macro_name == "WRAP" && &cond_macro_src[byte_range.0 as usize..byte_range.1 as usize] == "#define WRAP namespace hidden {"
+                )));
                 assert!(matches!(
                     arms.iter().next().unwrap(),
                     WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 0, condition_text, .. }
@@ -14827,7 +14838,12 @@ UNWRAP
                     .unwrap_or_else(|e| panic!("{compat} -DALT macro: {e:?}"));
                 assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
                 let arms = ev.assumed_observed_arms.known().unwrap();
-                assert_eq!(arms.len(), 1);
+                assert_eq!(arms.len(), 2);
+                assert!(arms.iter().any(|entry| matches!(entry,
+                    WaivedArmTarget::SkippedDefinition {
+                        chain_id: 0, arm_index: 1, macro_name, byte_range, kind: kiln_driver::SkippedDefinitionKind::Define, ..
+                    } if macro_name == "WRAP" && &cond_macro_src[byte_range.0 as usize..byte_range.1 as usize] == "#define WRAP"
+                )));
                 assert!(matches!(
                     arms.iter().next().unwrap(),
                     WaivedArmTarget::ConditionalArm { chain_id: 0, arm_index: 1, condition_text, .. }
@@ -15024,8 +15040,13 @@ namespace legacy {
 
     // 4. Unstable / unidentifiable arm (`<stdin>` buffer without stable file
     //    identity): MUST return `AssumedObservedArms::Unknown` (never partial!).
-    {
-        let stdin_src = "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy {\n  int move();\n  int stay();\n}\n";
+    for stdin_src in [
+        "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy {\n  int move();\n  int stay();\n}\n",
+        // WP-5319 S7 and S10: unnamed directives and uncertified includes
+        // never produce a partial set of otherwise known targets.
+        "#ifdef ALT\n#define M namespace other {\n#else\n#define M\n#endif\nnamespace legacy { M int move(); int stay(); }\n",
+        "#ifdef ALT\n#include UNREAD\n#define M namespace other {\n#else\n#define M\n#endif\nnamespace legacy { M int move(); int stay(); }\n",
+    ] {
         let sm = SourceManager::new();
         let symbols = Arc::new(Interner::new());
         let file = sm.add_virtual("<stdin>", stdin_src.to_owned()).unwrap();

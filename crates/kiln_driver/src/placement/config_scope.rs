@@ -11,6 +11,7 @@ pub use a7::{macro_name_status, paste_closure};
 mod compiler_call;
 mod export_annotation;
 mod numeric_fallback;
+mod observed;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -961,6 +962,10 @@ struct NameEntry {
     user_def: bool,
     /// Defined in live user text (all enclosing conditional arms `Taken`).
     live_user_def: bool,
+    /// Exact sites to which an observed-table proof owes its answer.
+    reduced: Vec<observed::Directive>,
+    /// Include stack and hash of each live definition, to enforce order.
+    executed: Vec<(Loc, Loc)>,
     /// First canonical user `#define` observed in live text (for A6 live-only
     /// stability tracking, WP-5282).
     live_first_canon: Option<CanonDef>,
@@ -1185,6 +1190,8 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    /// Second view of the same names, created only for A6 queries.
+    observed: Option<Box<NameTable>>,
     a7: Option<Box<a7::Proofs>>,
     /// Raw test and replacement tokens kept only up to the paste* fixpoint.
     derived_tests: derived_tests::Inputs,
@@ -1213,6 +1220,7 @@ struct NameTable {
 impl NameTable {
     fn new() -> Self {
         Self {
+            observed: None,
             a7: None,
             derived_tests: derived_tests::Inputs::default(),
             derived_test_taint: false,
@@ -1299,6 +1307,14 @@ impl NameTable {
         witness: Option<CondWitness>,
         a6_prov: &MacroA6Provenance<'_>,
     ) {
+        if let Some(live) = &mut self.observed
+            && matches!(
+                a6_prov,
+                MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
+            )
+        {
+            live.mark_user_undef(sym, witness, a6_prov);
+        }
         let e = self.entries.entry(sym).or_default();
         e.has_undef = true;
         e.unstable_evidence = true;
@@ -1419,6 +1435,21 @@ impl NameTable {
             a6_prov,
             MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
         );
+        if is_live_op && let Some(live) = &mut self.observed {
+            live.record_user_define(
+                interner,
+                name,
+                canon.clone(),
+                parsed.clone(),
+                cmdline,
+                in_prefix,
+                in_prefix || cmdline,
+                None,
+                def_site.clone(),
+                def_phys,
+                a6_prov,
+            );
+        }
         let e = self.entries.entry(name).or_default();
         match (def_phys, e.single_def_site) {
             (Some(site), None) if !e.multiple_def_sites => e.single_def_site = Some(site),
@@ -1429,6 +1460,9 @@ impl NameTable {
             }
         }
         if is_live_op {
+            if let Some((base, hash, _)) = &def_site {
+                e.executed.push((*base, *hash));
+            }
             if e.live_user_def {
                 if e.live_first_canon.as_ref().is_some_and(|first| *first != canon) {
                     e.live_unstable_evidence = true;
@@ -1545,6 +1579,9 @@ impl NameTable {
     }
 
     fn record_platform_define(&mut self, name: Symbol, parsed: ParsedBody) {
+        if let Some(live) = &mut self.observed {
+            live.record_platform_define(name, parsed.clone());
+        }
         if parsed.spelled_defined {
             self.note_defined_in_body(None);
         }
@@ -2049,26 +2086,7 @@ impl NameTable {
             if local_unstable_a6 {
                 e.a6_deps = A6Deps::None;
             } else {
-                let mut deps = A6Deps::None;
-                if e.a6_macro_arm_unknown {
-                    deps = A6Deps::Unknown;
-                } else {
-                    for &(chain, opt_arm) in &e.a6_macro_arms {
-                        match opt_arm {
-                            Some(arm) => {
-                                deps.insert_lookup(cond_arm_map.arm_target(sm, pp, chain, arm));
-                            }
-                            None => {
-                                deps.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, chain));
-                            }
-                        }
-                    }
-                    for &(chain, arm, inc_hash) in &e.a6_macro_skipped_incs {
-                        deps.insert_lookup(
-                            cond_arm_map.skipped_include_target(sm, chain, arm, inc_hash),
-                        );
-                    }
-                }
+                let deps = e.definition_credit(sm, pp, cond_arm_map, interner.as_str(sym));
                 // If `e.unstable_local` is true (e.g. unconfirmed guard def)
                 // yet no admissible non-live arm was recorded (or a candidate
                 // arm was live in another inclusion instance), fail closed to
@@ -2912,6 +2930,7 @@ struct RuleEA5SkippedSite {
 /// Lazily built, cached configuration-scope index for a finished unit.
 pub(crate) struct ConfigScopeIndex {
     a7: a7::Index,
+    definition_credits: FxHashMap<String, A6Deps>,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -3163,8 +3182,11 @@ impl SkippedHeaderCache {
         let Some(raw) = self.files.get(key) else {
             return;
         };
-        for &(sym, _) in &raw.macro_ops {
-            table.record_skipped_include_macro_a6(sym, outer_non_live, site_hash);
+        for event in &raw.events {
+            if let ScanEvent::MacroOp { hash, sym, is_define } = *event {
+                table.record_skipped_include_macro_a6(sym, outer_non_live, site_hash);
+                table.reduced_directive(&self.scratch_sm, hash, sym, is_define, outer_non_live);
+            }
         }
         for edge in &raw.child_edges {
             if let SkippedChildEdge::UserHeader(ckey) = edge {
@@ -3334,6 +3356,13 @@ impl SkippedHeaderCache {
                                             &a6_prov,
                                         );
                                         if let Some(sym) = defined_name {
+                                            table.reduced_directive(
+                                                &self.scratch_sm,
+                                                hash,
+                                                sym,
+                                                true,
+                                                outer_non_live,
+                                            );
                                             macro_ops.push((sym, true));
                                             events.push(ScanEvent::MacroOp {
                                                 hash,
@@ -3361,6 +3390,13 @@ impl SkippedHeaderCache {
                                                 }
                                             };
                                             table.mark_user_undef(sym, witness, &a6_prov);
+                                            table.reduced_directive(
+                                                &self.scratch_sm,
+                                                hash,
+                                                sym,
+                                                false,
+                                                outer_non_live,
+                                            );
                                             macro_ops.push((sym, false));
                                             undef_sym = Some(sym);
                                         }
@@ -5164,10 +5200,12 @@ impl ConfigScopeIndex {
         pp: &PpRecord,
         index: &PlacementIndex,
         enable_a7: bool,
+        enable_observed: bool,
     ) -> Self {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
                 a7: a7::Index::default(),
+                definition_credits: FxHashMap::default(),
                 has_bmi_image: true,
                 defined_in_macro: DefinedInMacro::Absent,
                 cond_arm_map: CondArmMap::default(),
@@ -5244,6 +5282,13 @@ impl ConfigScopeIndex {
         let mut table = NameTable::new();
         if enable_a7 {
             table.a7 = Some(Box::default());
+        }
+        if enable_observed {
+            let mut live = NameTable::new();
+            if enable_a7 {
+                live.a7 = Some(Box::default());
+            }
+            table.observed = Some(Box::new(live));
         }
         let mut deferred = Pass1Deferred::default();
 
@@ -5547,6 +5592,19 @@ impl ConfigScopeIndex {
             proofs.unread = skipped_cache.has_any_unread_include();
         }
         table.finalize(sm, pp, &interner, &cond_arm_map, opts);
+        if let Some(mut live) = table.observed.take() {
+            live.retain_marks(&table);
+            if let Some(proofs) = live.a7.as_mut() {
+                proofs.unread = skipped_cache.has_any_unread_include();
+            }
+            live.finalize(sm, pp, &interner, &cond_arm_map, opts);
+            if let Some(mut proofs) = live.a7.take() {
+                proofs.locations(ast, sm, pp);
+                proofs.scan(&live, &interner, opts, sm, pp, &raw_instances, &skipped_cache);
+                live.a7 = Some(proofs);
+            }
+            table.observed = Some(live);
+        }
         if let Some(mut proofs) = table.a7.take() {
             proofs.locations(ast, sm, pp);
             proofs.scan(&table, &interner, opts, sm, pp, &raw_instances, &skipped_cache);
@@ -5897,9 +5955,14 @@ impl ConfigScopeIndex {
             }
         }
 
-        let a7 = table.a7.map(|a| a.finish(&instances)).unwrap_or_default();
+        let definition_credits = table.definition_credits(sm, pp, &interner, &cond_arm_map);
+        let mut a7 = table.a7.map(|a| a.finish(&instances)).unwrap_or_default();
+        if let Some(proofs) = table.observed.and_then(|live| live.a7) {
+            a7.add_observed(proofs.finish(&instances));
+        }
         Self {
             a7,
+            definition_credits,
             has_bmi_image,
             defined_in_macro: table.defined_in_macro,
             cond_arm_map,
@@ -6010,7 +6073,14 @@ pub(crate) fn check_config_scope_with_exemptions(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    let cs = a7::scope(ast, sm, pp, index, !matches!(options.a7, super::A7PasteProductPolicy::Off));
+    let cs = a7::scope(
+        ast,
+        sm,
+        pp,
+        index,
+        !matches!(options.a7, super::A7PasteProductPolicy::Off),
+        options.a6_observed_configurations,
+    );
     if cs.has_bmi_image {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     }
@@ -7619,6 +7689,7 @@ fn lex_user_instance(
                                     &a6_prov,
                                 );
                                 if let Some(sym) = defined_name {
+                                    table.reduced_directive(sm, hash, sym, true, outer_non_live);
                                     let (guard_only_cond, in_other_cond) =
                                         classify_macro_op_cond(&cond_stack, top_guard_candidate);
                                     macro_ops.push(RawMacroOp {
@@ -7668,6 +7739,7 @@ fn lex_user_instance(
                                 let mut undef_sym = None;
                                 if let TokKind::Identifier(sym) = target.kind {
                                     table.mark_user_undef(sym, ng, &a6_prov);
+                                    table.reduced_directive(sm, hash, sym, false, outer_non_live);
                                     let (guard_only_cond, in_other_cond) =
                                         classify_macro_op_cond(&cond_stack, top_guard_candidate);
                                     macro_ops.push(RawMacroOp {
@@ -8839,6 +8911,7 @@ enum BodyTok {
 
 /// Extracted Rule-B / Rule-P / Rule-1 / A1 facts for a single `#define` body.
 #[allow(clippy::struct_excessive_bools)]
+#[derive(Clone)]
 struct ParsedBody {
     func_like: bool,
     is_empty: bool,
@@ -9305,6 +9378,17 @@ fn parse_user_define_into_table(
     if let Some(proofs) = table.a7.as_mut() {
         proofs.note_body(sm, name, &pparams.params, &derived, &spans, a6_prov);
     }
+    if let Some(live) = &mut table.observed
+        && matches!(
+            a6_prov,
+            MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
+        )
+    {
+        if let Some(proofs) = live.a7.as_mut() {
+            proofs.note_body(sm, name, &pparams.params, &derived, &spans, a6_prov);
+        }
+        live.derived_tests.define(name, &pparams, derived.clone(), in_prefix);
+    }
     table.derived_tests.define(name, &pparams, derived, in_prefix);
     let canon = CanonDef {
         func_like: pparams.func_like,
@@ -9362,6 +9446,9 @@ fn parse_platform_define_into_table(
         pparams.func_like,
         Vec::new(),
     );
+    if let Some(live) = &mut table.observed {
+        live.derived_tests.define(name, &pparams, derived.clone(), false);
+    }
     table.derived_tests.define(name, &pparams, derived, false);
     table.record_platform_define(name, parsed);
 }
@@ -11374,7 +11461,17 @@ fn analyze_instance(
                     if entry.hot && !entry.hot_a5 { entry.a5_deps.clone() } else { A5Deps::None };
                 let mut hot_cause = entry.hot_cause;
                 let mut is_unstable = entry.unstable || table.all_unstable;
-                let mut is_unstable_a6 = entry.unstable_a6 || table.all_unstable;
+                let mut is_unstable_a6 = entry.unstable_a6
+                    || table.all_unstable
+                    || (!entry.a6_deps.is_none()
+                        && !all_defs_precede_use(
+                            sm,
+                            index,
+                            prefix_order,
+                            &entry.executed,
+                            raw.base,
+                            span.lo,
+                        ));
                 let mut mention_a6_deps =
                     if is_unstable_a6 { A6Deps::None } else { entry.a6_deps.clone() };
                 let mut witness = entry.unstable_witness.or(table.all_unstable_witness);
@@ -11750,6 +11847,36 @@ fn analyze_instance(
                     a6_deps: mention_a6_opt,
                 });
 
+                // X5: try the same mention (including all argument groups)
+                // on the observed table only after the ordinary checks fail.
+                let projected = if all_live && is_hot && is_hot_a5 && !arg_stopped && is_unstable_a6
+                {
+                    let site = observed::Use {
+                        sm,
+                        pp,
+                        arms: cond_arm_map,
+                        index,
+                        prefix: prefix_order,
+                        syms: interner,
+                        table,
+                        base: raw.base,
+                        at: span.lo,
+                    };
+                    site.prove(events, i, next_i, &cond_stack, va_opt_sym).and_then(
+                        |(a5, mut arms)| {
+                            if any_uncertified_skipped_include {
+                                if all_non_live_skipped_includes.is_none() {
+                                    return None;
+                                }
+                                arms.merge(all_non_live_skipped_includes);
+                            }
+                            arms.into_waiver().map(|deps| (a5, deps))
+                        },
+                    )
+                } else {
+                    None
+                };
+
                 // R1: check `Hot` mention inside any non-guard conditional arm.
                 let cause = hot_cause.unwrap_or(HazardCause::Other);
                 if is_hot
@@ -11797,6 +11924,9 @@ fn analyze_instance(
                                 if entry.live_user_def && entry.live_breaks_b {
                                     frame.arm_live_brace_delta = true;
                                 }
+                            } else if let Some((a5, arms)) = &projected {
+                                frame.arm_a6_deps.merge(arms);
+                                frame.arm_live_a5_deps.merge(a5);
                             } else if !is_hot_a5 {
                                 frame.arm_live_a5_deps.merge(&mention_a5_deps);
                             } else {
@@ -11855,6 +11985,12 @@ fn analyze_instance(
                             .with_a6(a6_ok.then_some(mention_a6_deps.clone()))
                     } else if a6_ok {
                         Hazard::a6_waivable(span.lo, w, cause, mention_a6_deps.clone())
+                    } else if let Some((a5, arms)) = projected {
+                        if a5.is_none() {
+                            Hazard::a6_waivable(span.lo, w, cause, arms)
+                        } else {
+                            Hazard::a5_and_a6_waivable(span.lo, w, cause, a5, arms)
+                        }
                     } else if a5_via_a6_ok {
                         Hazard::a5_and_a6_waivable(
                             span.lo,
@@ -14057,6 +14193,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                             };
                         }
                         export_annotation::prove(ast, &index, pp, &arms, name)
+                            .or_else(|| observed::neutrality(ast, sm, pp, name, options))
                     }
                     UnknownNeutralityReason::MacroAlias => {
                         compiler_call::prove(&index, pp, &arms, name)
@@ -14343,6 +14480,7 @@ mod tests {
         );
         let cs = ConfigScopeIndex {
             a7: a7::Index::default(),
+            definition_credits: FxHashMap::default(),
             has_bmi_image: false,
             defined_in_macro: DefinedInMacro::Absent,
             cond_arm_map: CondArmMap::default(),

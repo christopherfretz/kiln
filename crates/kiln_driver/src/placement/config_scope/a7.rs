@@ -25,6 +25,8 @@ use super::{
 struct Caches {
     strict: OnceLock<ConfigScopeIndex>,
     paste: OnceLock<ConfigScopeIndex>,
+    observed: OnceLock<ConfigScopeIndex>,
+    observed_paste: OnceLock<ConfigScopeIndex>,
 }
 
 pub(super) fn scope<'a>(
@@ -33,17 +35,23 @@ pub(super) fn scope<'a>(
     pp: &PpRecord,
     index: &'a PlacementIndex,
     enabled: bool,
+    observed: bool,
 ) -> &'a ConfigScopeIndex {
     let cache = index.config_scope(Caches::default);
-    let slot = if enabled { &cache.paste } else { &cache.strict };
-    slot.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, enabled))
+    let slot = match (observed, enabled) {
+        (false, false) => &cache.strict,
+        (false, true) => &cache.paste,
+        (true, false) => &cache.observed,
+        (true, true) => &cache.observed_paste,
+    };
+    slot.get_or_init(|| ConfigScopeIndex::build(ast, sm, pp, index, enabled, observed))
 }
 
 fn query<'a>(ast: &'a Ast, sm: &SourceManager, pp: &PpRecord) -> Option<&'a Index> {
     let index = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
         super::super::source_instances(sm, pp)
     })?;
-    let cs = scope(ast, sm, pp, index, true);
+    let cs = scope(ast, sm, pp, index, true, false);
     (!cs.has_bmi_image).then_some(&cs.a7)
 }
 
@@ -846,6 +854,14 @@ impl Index {
             if let Some(events) = self.receipts.get_mut(&base) {
                 events.sort_by_key(|x| x.0);
             }
+        }
+    }
+
+    pub(super) fn add_observed(&mut self, other: Self) {
+        for (base, events) in other.receipts {
+            let sites = self.receipts.entry(base).or_default();
+            sites.extend(events);
+            sites.sort_by_key(|e| e.0);
         }
     }
 

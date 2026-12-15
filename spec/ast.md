@@ -3383,7 +3383,7 @@ The position must satisfy each step in order.
      Every certified answer records `AssumedObservedArms` (`None`,
      `Known(BTreeSet<WaivedArmTarget>)`, or `Unknown`) alongside
      `PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS` (set if and only if an
-     A6 waiver was relied upon). Each `WaivedArmTarget` is either:
+     A6 waiver was relied upon). Each `WaivedArmTarget` identifies one of these sites:
      - `WaivedArmTarget::ConditionalArm { file, chain_id, arm_index, byte_range, condition_text }`:
        a non-live conditional arm identified by its source file name, 0-based
        file-local conditional chain index in physical source order, 0-based arm
@@ -3398,10 +3398,44 @@ The position must satisfy each step in order.
        the `#include` site's file, enclosing non-live `(chain_id, arm_index)`,
        byte range, and exact directive text.
 
-     If an A6-waived arm or skipped `#include` site cannot be stably identified
+     - `WaivedArmTarget::SkippedDefinition { arm_file, chain_id, arm_index, file, byte_range, macro_name, kind }`
+       identifies a credited macro directive (`SkippedDefinitionKind::Define`
+       or `Undef`). The half-open byte range starts at the hash and ends
+       before the terminating newline of the logical directive. The file
+       can differ from `arm_file` when a skipped header supplies the directive.
+       Each entry has a matching `ConditionalArm` in the same set.
+
+     If a waived arm, skipped include or credited directive cannot be stably identified
      (for example due to an unnamed / `<stdin>` buffer, non-file location, or
      incomplete conditional linkage), kiln returns
      `AssumedObservedArms::Unknown` rather than a partial set.
+
+     **Observed table and definition credit (WP-5319).** An A6 query first
+     checks the ordinary table. A blocked use can then be checked with the
+     same rules and configured A5 and A7 policies on the observed table.
+     In that table each non-guard conditional contributes its live group.
+     A skipped `#define` or `#undef` contributes a bare entry, including
+     when found through a skipped include. It contributes no replacement,
+     body references, instability or paste properties. A live definition
+     keeps its text and position but enclosing conditionals alone do not
+     make it unstable. All names keep their definedness tests (even inside
+     skipped arms), platform and command-line marks and macro-stack effects.
+     A7 still sees bare entries in absence checks. A1 still applies to the
+     whole unit.
+
+     Credit records the directives reduced for the observed closure and
+     argument groups of the blocked mention or its controlling test. Each
+     credited directive lists the outermost non-live arm that contains it,
+     plus the include site for a skipped header. A live definition treated
+     as unconditional requires all non-live siblings of every enclosing
+     non-guard chain, including implicit alternatives and the includer
+     path. No credit is needed for an ordinary proof or an unaffected name.
+     A5 names and A7 products remain separate obligations. In a command
+     that takes none of the listed arms the credited directives do not
+     execute and the required live alternatives remain selected
+     (`[cpp.cond]`). A conflicting live arm in another instance therefore
+     invalidates this proof. External neutrality likewise examines a name
+     before asking for definition credit.
 
      **Live-arm, move-invariance, and A5-composition invariants:**
      - **Live-arm preservation:** A6 NEVER waives hazards in live arms or live
