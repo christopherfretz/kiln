@@ -13108,7 +13108,7 @@ fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
 
 /// [cpp.cond], [cpp.replace]: the shipped hosted dispatch and the user's
 /// fallback are separate dependencies. The freestanding branch defines
-/// UINT64_MAX itself via a paste that this proof does not certify.
+/// `UINT64_MAX` itself via a paste that this proof does not certify.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn wp5296_glibc_uint64_max_keeps_a5_and_resource_arm() {
