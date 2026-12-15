@@ -690,6 +690,11 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         if matches!(kind, ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr) {
             return self.identity_expr(ExprId::try_new(n.a())?, depth + 1);
         }
+        if kind == ExprKind::SubstNonTypeTemplateParmExpr {
+            // Like the canonical type of a substituted type parameter,
+            // the argument's value survives, not its sugar.
+            return self.identity_expr(exprs.subst_replacement(expr), depth + 1);
+        }
         self.out.extend_from_slice(&(kind as u16).to_le_bytes());
         match kind {
             ExprKind::ParenExpr => self.identity_expr(exprs.operand(expr), depth + 1)?,
@@ -756,6 +761,30 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.out.push(exprs.binary_op(expr) as u8);
                 for operand in exprs.operands(expr) {
                     self.identity_expr(operand, depth + 1)?;
+                }
+            }
+            ExprKind::SizeOfPackExpr => {
+                let pack = DeclId::try_new(n.a())?;
+                if let Some(p) = ast.template_parm(pack) {
+                    self.out.push(0);
+                    self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
+                } else {
+                    let p = ast.decls.param(pack)?;
+                    self.out.push(1);
+                    self.identity_parameter(
+                        p.scope_depth(),
+                        p.index.into(),
+                        p.flags & ParamData::PACK != 0,
+                    );
+                }
+            }
+            ExprKind::CXXNoexceptExpr => {
+                self.identity_expr(exprs.noexcept_operand(expr), depth + 1)?;
+            }
+            ExprKind::ConditionalOperator => {
+                self.identity_expr(ExprId::try_new(n.a())?, depth + 1)?;
+                for arm in exprs.cond_arms(expr) {
+                    self.identity_expr(arm, depth + 1)?;
                 }
             }
             _ => self.written_expression(expr, depth + 1)?,

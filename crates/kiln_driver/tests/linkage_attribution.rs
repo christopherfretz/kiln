@@ -313,7 +313,7 @@ void compressed(std::basic_string<char,std::char_traits<char>,std::allocator<cha
 }
 
 #[test]
-fn unresolved_dependent_name_is_not_an_empty_dependency_set() {
+fn bound_dependent_name_uses_the_encoded_argument() {
     let src = r"
 struct P { using type=int; };
 template<class T> typename T::type get(T);
@@ -324,16 +324,14 @@ void known(P);
         let tu = attributed_linkage_names(fe, None);
         let k = key(&tu, "P");
         compare(&tu, &[k]);
-        let DependencyMatches::Partial { dependents, undetermined } = tu.symbols_depending_on(&[k])
-        else {
-            panic!("unresolved name silently dropped");
+        let DependencyMatches::Complete(dependents) = tu.symbols_depending_on(&[k]) else {
+            panic!("bound signature was not attributed: {tu:?}");
         };
-        assert!(dependents.iter().any(|&(e, _)| tu.entities[e].qualified_name.as_ref() == "known"));
-        assert!(
-            undetermined
-                .iter()
-                .any(|u| tu.entities[u.entity].qualified_name.as_ref().contains("get"))
-        );
+        for name in ["known", "get"] {
+            assert!(
+                dependents.iter().any(|&(e, _)| tu.entities[e].qualified_name.as_ref() == name)
+            );
+        }
     });
 }
 
