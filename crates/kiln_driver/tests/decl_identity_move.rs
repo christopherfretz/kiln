@@ -1038,3 +1038,103 @@ mod written;
 
 #[path = "decl_identity_move/block_externs.rs"]
 mod block_externs;
+
+// [temp.friend] The implicit primary introduced by FT<int> owns no written
+// body. Its definition comes from the friend template in the class pattern.
+#[test]
+fn instantiated_friend_template_follows_its_defining_class() {
+    let dir = scratch("identity-instantiated-friend");
+    let path = dir.join("test.cpp");
+    let source = "
+namespace legacy {
+  template<class T> struct FT {
+    template<class U> friend constexpr int fget(FT const&, U) { return 1; }
+  };
+}
+static_assert(fget(legacy::FT<int>{}, 1) == 1);
+";
+    // A visible namespace redeclaration may anchor the entity before
+    // instantiating FT<int> creates the friend primary.
+    let visible =
+        source.replace("  };", "  }; template<class U> constexpr int fget(FT<int> const&, U);");
+    for source in [source, &visible] {
+        for compat in [19, 22] {
+            let expected = parse(&path, &source.replace("legacy", "acme"), compat, |fe| {
+                plain(fe, friend_call(fe.ast))
+            });
+            parse(&path, source, compat, |fe| {
+                let ast = fe.ast;
+                let call = friend_call(ast);
+                let primary = ast.spec_info(call).unwrap().1.template;
+                let instantiated =
+                    ast.redecls_of(primary).find(|&d| ast.instantiated_from(d).is_some()).unwrap();
+                let written = ast.instantiated_from(instantiated).unwrap();
+                let record = ast.decls.lexical_ctx(instantiated).unwrap();
+                let class = lookup(ast, lookup(ast, ast.tu, "legacy"), "FT");
+                assert_eq!(ast.spec_info(record).unwrap().1.template, class);
+                assert_ne!(plain(fe, call), expected);
+                for moved in [&[class, written][..], &[class][..]] {
+                    let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, moved, &[]).unwrap();
+                    assert_eq!(plan.declaration_key(call).unwrap(), expected);
+                }
+                let owners = DeclIdentityMove::owners_of(ast, ast.first(primary)).unwrap();
+                assert!(owners.contains(&record) && owners.contains(&written), "{owners:?}");
+            });
+        }
+    }
+}
+
+fn friend_call(ast: &Ast) -> DeclId {
+    let name = DeclName::ident(ast.symbols().get("fget").unwrap());
+    let mut calls =
+        ast.decls.ids().filter(|&d| ast.decls.get(d).name() == name && ast.spec_info(d).is_some());
+    let call = calls.next().unwrap();
+    assert!(calls.next().is_none());
+    call
+}
+
+// [temp.friend] A declaration inside FT does not move a definition written
+// separately in the enclosing namespace. Only its signature type moves.
+#[test]
+fn instantiated_friend_template_declared_only_keeps_its_namespace() {
+    let dir = scratch("identity-declared-friend");
+    let path = dir.join("test.cpp");
+    let class = "
+template<class T> struct FT {
+  template<class U> friend constexpr int fget(FT const&, U);
+};
+static_assert(sizeof(FT<int>) > 0);
+";
+    let source = format!(
+        "namespace legacy {{ {class}
+template<class U> constexpr int fget(FT<int> const&, U) {{ return 1; }}
+}}
+static_assert(fget(legacy::FT<int>{{}}, 1) == 1);
+"
+    );
+    let after = format!(
+        "namespace acme {{ {class} }}
+namespace legacy {{
+template<class U> constexpr int fget(acme::FT<int> const&, U) {{ return 1; }}
+}}
+static_assert(legacy::fget(acme::FT<int>{{}}, 1) == 1);
+"
+    );
+    for compat in [19, 22] {
+        let expected = parse(&path, &after, compat, |fe| plain(fe, friend_call(fe.ast)));
+        parse(&path, &source, compat, |fe| {
+            let ast = fe.ast;
+            let call = friend_call(ast);
+            let primary = ast.spec_info(call).unwrap().1.template;
+            let instantiated =
+                ast.redecls_of(primary).find(|&d| ast.instantiated_from(d).is_some()).unwrap();
+            let record = ast.decls.lexical_ctx(instantiated).unwrap();
+            let owners = DeclIdentityMove::owners_of(ast, instantiated).unwrap();
+            assert!(!owners.contains(&record), "{owners:?}");
+            let ft = lookup(ast, lookup(ast, ast.tu, "legacy"), "FT");
+            let plan = DeclIdentityMove::new(ast, fe.sm, RENAME, &[ft], &[]).unwrap();
+            assert_ne!(plain(fe, call), expected);
+            assert_eq!(plan.declaration_key(call).unwrap(), expected);
+        });
+    }
+}
