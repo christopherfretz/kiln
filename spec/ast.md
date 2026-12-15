@@ -3879,8 +3879,16 @@ The position must satisfy each step in order.
      (**H1**) no directive lies between `O`'s first token and its `{`;
      (**H2**) every conditional chain with a directive in `G` has all its
      conditional directives before `G`'s end at a declaration boundary
-     (previous running-text token `;`, `{`, `}`, boundary-ending Fixed
-     macro, or none); (**H3**) every mention in `G` not inside a chain
+     (previous running-text token `;`, a certified declaration body edge,
+     a boundary-ending Fixed macro, or none). **WP-5350.** In an entered
+     instance, a running-text `{` or `}` needs the matching file-spelled
+     start or end of a §19 function, class, enum, namespace, linkage or
+     export body. Check each edge at its own source location. A brace in
+     unparsed skipped text has no such evidence. Braced initializers and
+     lambda expressions leave their enclosing declaration unfinished
+     until its terminating `;`, even when that token is conditional.
+     The same boundary state supplies H4's entered-file summary.
+     (**H3**) Every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
      platform and open names), subject to the boundary proofs below; and
