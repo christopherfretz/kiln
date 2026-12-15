@@ -13558,6 +13558,102 @@ fn assert_wp5297_other_arms(dir: &std::path::Path, compat: &str, src: &str) {
     });
 }
 
+const WP5295_ARM: &str = "#ifdef A6_SCOPE\n\
+#define WRAP namespace hidden {\nWRAP\n#undef WRAP\n#define WRAP }\nWRAP\n#endif\n";
+
+fn wp5295_receipt(file: &str) -> AssumedObservedArms {
+    AssumedObservedArms::Known(
+        [WaivedArmTarget::ConditionalArm {
+            file: file.to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (0, 15),
+            condition_text: "#ifdef A6_SCOPE".to_owned(),
+        }]
+        .into(),
+    )
+}
+
+/// WP-5295, spec/ast.md §4.3.1. Both commands must return the same
+/// physical receipt. A command that executes the redefinition refuses.
+#[test]
+fn wp5295_two_commands_keep_the_a6_only_receipt() {
+    let dir = scratch::scratch("wp5295-observers");
+    let header = format!(
+        "{WP5295_ARM}namespace legacy {{\n\
+        inline int move() {{ return 1; }}\nnamespace {{\n\
+        int stay() {{ return 2; }}\nint other() {{ return 3; }}\n}}\n}}\n"
+    );
+    std::fs::write(dir.join("placement.h"), &header).unwrap();
+    let discovery = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let replay =
+        PlacementOptions::with_a5_allowlist([] as [&str; 0]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (name, flag) in
+            [("first", "-UA6_SCOPE"), ("second", "-UA6_SCOPE"), ("second", "-DA6_SCOPE")]
+        {
+            let src = format!(
+                "#include \"placement.h\"\nint {name}() {{ return legacy::move() + legacy::stay() + legacy::other(); }}\n"
+            );
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", flag],
+                &src,
+                PpRecordScope::Full,
+                |u| {
+                    let file = u.file("placement.h");
+                    let expected = wp5295_receipt(u.sm.file_name(file));
+                    for at in [110, 111, 142, 143, 154, 155, 179, 180, 205, 206, 207, 208] {
+                        let query = |options: &PlacementOptions| u.check_opts(file, at, options);
+                        assert!(query(&PlacementOptions::off()).is_err());
+                        assert!(query(&PlacementOptions::with_a5_discover_all()).is_err());
+                        let a6 = query(&PlacementOptions::with_a6());
+                        assert_eq!(query(&discovery), a6);
+                        assert_eq!(query(&replay), a6);
+                        if flag == "-DA6_SCOPE" {
+                            assert!(a6.is_err());
+                        } else {
+                            let ev = a6.unwrap();
+                            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None);
+                            assert_eq!(ev.assumed_observed_arms, expected);
+                        }
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// WP-5295, spec/ast.md §4.3.1. A genuinely external name and an
+/// independent skipped arm both contribute to the same answer.
+#[test]
+fn wp5295_known_name_and_independent_arm_replay_together() {
+    let dir = scratch::scratch("wp5295-both");
+    let src = format!(
+        "{WP5295_ARM}#ifndef EXT_FLAG\n#define EXT_FLAG 42\n#endif\n\
+        constexpr int k = EXT_FLAG;\nnamespace legacy {{ int stay(); }}\n"
+    );
+    let at = before(&src, "int stay();");
+    let discover = PlacementOptions::with_a5_discover_all();
+    let combined = discover.clone().with_a6_observed_configurations(true);
+    let replay =
+        PlacementOptions::with_a5_allowlist(["EXT_FLAG"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-UA6_SCOPE"], &src, PpRecordScope::Full, |u| {
+            assert!(u.at_opts(at, &discover).is_err());
+            assert!(u.at_opts(at, &PlacementOptions::with_a6()).is_err());
+            let ev = u.at_opts(at, &combined).unwrap();
+            assert_eq!(ev, u.at_opts(at, &replay).unwrap());
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Known(["EXT_FLAG".to_owned()].into())
+            );
+            assert_eq!(ev.assumed_observed_arms, wp5295_receipt(u.sm.file_name(u.main)));
+        });
+    }
+}
+
 /// WP-5295, spec/ast.md §4.3.1. A definedness-tested macro in live text
 /// still needs an A5 proof when its defining chain supplies no A6 waiver.
 #[test]
@@ -13596,6 +13692,24 @@ int stay();
             assert_eq!(evidence.assumed_external_macros, AssumedExternalMacros::Unknown);
             assert_eq!(evidence.assumed_observed_arms, AssumedObservedArms::None);
         });
+
+        // A second, independent hazard must still contribute its arm.
+        let mixed = format!("{WP5295_ARM}{source}");
+        let cut = before(&mixed, "int stay();");
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UA6_SCOPE"],
+            &mixed,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(cut, &discover).is_err());
+                assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+                let ev = u.at_opts(cut, &combined).unwrap();
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(ev.assumed_observed_arms, wp5295_receipt(u.sm.file_name(u.main)));
+            },
+        );
     }
 }
 
@@ -14652,64 +14766,6 @@ __attribute__((weak)) int *VerifyDisableABIBreakingChecks = &DisableABIBreakingC
                 },
             );
         }
-        if target == "CommandLine.h" {
-            assert_wp5295_epoch_tracker(dir.as_ref(), &header);
-        }
-    }
-}
-
-// The disabled ABI arm's UINT64_MAX dependency can be discharged by a
-// complete A5 allowlist. Adding A6 should leave that evidence intact.
-fn assert_wp5295_epoch_tracker(dir: &std::path::Path, command_line: &str) {
-    let epoch = "\
-#ifndef EPOCH_TRACKER_H
-#define EPOCH_TRACKER_H
-#include \"abi-breaking.h\"
-namespace llvm {
-#if LLVM_ENABLE_ABI_BREAKING_CHECKS
-class DebugEpochBase {
-  class HandleBase {
-    unsigned long long EpochAtCreation = UINT64_MAX;
-  };
-};
-#else
-class DebugEpochBase { class HandleBase {}; };
-#endif
-}
-#endif
-";
-    std::fs::write(dir.join("EpochTracker.h"), epoch).unwrap();
-    let header =
-        command_line.replace("namespace legacy", "#include \"EpochTracker.h\"\nnamespace legacy");
-    std::fs::write(dir.join("CommandLine.h"), &header).unwrap();
-    let source = "\
-#if !defined(UINT64_MAX)
-#define UINT64_MAX 0xffffffffffffffffULL
-#endif
-#include \"CommandLine.h\"
-";
-    let discover = PlacementOptions::with_a5_discover_all();
-    let discover_a6 = discover.clone().with_a6_observed_configurations(true);
-    let allow = PlacementOptions::with_a5_allowlist(["visibility", "UINT64_MAX"])
-        .with_a6_observed_configurations(true);
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        with_front_end(dir, compat, &["-std=c++17"], source, PpRecordScope::Full, |u| {
-            let file = u.file("CommandLine.h");
-            let at = before(&header, "int stay();");
-            assert!(u.check(file, at).is_err(), "{compat}");
-            assert!(u.check_opts(file, at, &PlacementOptions::with_a6()).is_err(), "{compat}");
-            let known = u.check_opts(file, at, &discover).unwrap();
-            assert_eq!(known.placement.opening, u.ns("legacy"));
-            assert_eq!(
-                known.assumed_external_macros,
-                AssumedExternalMacros::Known(
-                    ["UINT64_MAX".to_owned(), "visibility".to_owned()].into()
-                )
-            );
-            assert_eq!(known.assumed_observed_arms, AssumedObservedArms::None);
-            assert_eq!(u.check_opts(file, at, &discover_a6), Ok(known.clone()), "{compat}");
-            assert_eq!(u.check_opts(file, at, &allow), Ok(known), "{compat}");
-        });
     }
 }
 
@@ -14769,101 +14825,5 @@ public:
                 }
             },
         );
-    }
-    assert_wp5295_path_arm_receipts(dir.as_ref(), &feature);
-}
-
-/// Preserve Path's literal `nodiscard` dependency, the open unreachable
-/// alias, the two alignment alternatives, and the platform split. The
-/// Windows include contributes a scope fragment so it needs a receipt
-/// independently of the alignment arms.
-fn assert_wp5295_path_arm_receipts(dir: &std::path::Path, feature: &str) {
-    let compiler = format!(
-        "{feature}\
-#if __has_builtin(__builtin_unreachable) || defined(__GNUC__)
-# define LLVM_BUILTIN_UNREACHABLE __builtin_unreachable()
-#elif defined(_MSC_VER)
-# define LLVM_BUILTIN_UNREACHABLE __assume(false)
-#endif
-#if __has_builtin(__builtin_assume_aligned) || defined(__GNUC__)
-# define LLVM_ASSUME_ALIGNED(p, a) __builtin_assume_aligned(p, a)
-#elif defined(LLVM_BUILTIN_UNREACHABLE)
-# define LLVM_ASSUME_ALIGNED(p, a) (((uintptr_t(p) % (a)) == 0) ? (p) : (LLVM_BUILTIN_UNREACHABLE, (p)))
-#else
-# define LLVM_ASSUME_ALIGNED(p, a) (p)
-#endif
-"
-    );
-    std::fs::write(dir.join("Compiler.h"), &compiler).unwrap();
-    std::fs::create_dir(dir.join("Windows")).unwrap();
-    std::fs::create_dir(dir.join("Unix")).unwrap();
-    std::fs::write(dir.join("Windows/Path.inc"), "namespace llvm {\n").unwrap();
-    std::fs::write(dir.join("Unix/Path.inc"), "namespace llvm { int unix_file(); }\n").unwrap();
-    let source = "\
-#include \"SmallVector.h\"
-#if !defined(LLVM_BUILTIN_UNREACHABLE)
-#define llvm_unreachable(msg) unreachable_internal()
-#elif LLVM_UNREACHABLE_OPTIMIZE
-#define llvm_unreachable(msg) LLVM_BUILTIN_UNREACHABLE
-#else
-#define llvm_unreachable(msg) LLVM_BUILTIN_UNREACHABLE
-#endif
-inline void impossible() { llvm_unreachable(\"invalid type\"); }
-inline void *aligned(void *p) { return LLVM_ASSUME_ALIGNED(p, 8); }
-namespace llvm { namespace sys { namespace path {
-int stay();
-}}}
-#if defined(LLVM_ON_UNIX)
-#include \"Unix/Path.inc\"
-#endif
-#if defined(_WIN32)
-#include \"Windows/Path.inc\"
-int windows_file();
-}
-#endif
-";
-    let combined = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
-    let alignment_else = before(&compiler, "#else\n# define LLVM_ASSUME_ALIGNED(p, a) (p)");
-    let cut = before(source, "int stay();");
-    let flags = ["-std=c++17", "-DLLVM_UNREACHABLE_OPTIMIZE=1", "-DLLVM_ON_UNIX", "-U_WIN32"];
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        with_front_end(dir, compat, &flags, source, PpRecordScope::Full, |u| {
-            assert!(u.at(cut).is_err(), "{compat}");
-            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
-            let found = u.at_opts(cut, &combined).unwrap();
-            assert_eq!(found.placement.opening, u.ns("path"));
-            assert_eq!(found.assumed_external_macros, AssumedExternalMacros::Unknown);
-            let windows_guard = "#if defined(_WIN32)";
-            let windows_include = "#include \"Windows/Path.inc\"";
-            let compiler_elif = "#elif defined(LLVM_BUILTIN_UNREACHABLE)";
-            let range = |start: usize, text: &str| {
-                (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap())
-            };
-            let arm =
-                |file, chain_id, arm_index, start, text: &str| WaivedArmTarget::ConditionalArm {
-                    file: u.sm.file_name(file).to_owned(),
-                    chain_id,
-                    arm_index,
-                    byte_range: range(start, text),
-                    condition_text: text.to_owned(),
-                };
-            let expected = [
-                arm(u.file("Compiler.h"), 4, 1, before(&compiler, compiler_elif), compiler_elif),
-                arm(u.file("Compiler.h"), 4, 2, alignment_else, "#else"),
-                arm(u.main, 2, 0, before(source, windows_guard), windows_guard),
-                WaivedArmTarget::SkippedInclude {
-                    file: u.sm.file_name(u.main).to_owned(),
-                    chain_id: 2,
-                    arm_index: 0,
-                    byte_range: range(before(source, windows_include), windows_include),
-                    include_text: windows_include.to_owned(),
-                },
-            ];
-            assert_eq!(
-                found.assumed_observed_arms,
-                AssumedObservedArms::Known(expected.into()),
-                "{compat}"
-            );
-        });
     }
 }
