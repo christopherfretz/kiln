@@ -5087,6 +5087,23 @@ impl Sema<'_, '_> {
         })
     }
 
+    /// Recover the class named by the lookup hit, falling back to the
+    /// entity's class when lookup returned the template itself.
+    fn injected_class_origin(
+        &self,
+        hit: DeclId,
+        class_key: Option<DeclId>,
+        scope: Option<DeclId>,
+    ) -> Option<InjectedFind> {
+        let hit_is_class = self.is_injected_found(hit);
+        let class = if hit_is_class { self.ast.first(hit) } else { class_key? };
+        if self.ast.first(scope?) == class {
+            return Some(InjectedFind { base: None });
+        }
+        self.is_strict_base_of_scope(scope, class)
+            .then_some(InjectedFind { base: Some(if hit_is_class { hit } else { class }) })
+    }
+
     /// Whether the name of entry `r` was found as an injected-class-name
     /// (and, for a base's, which base class), and the using-directive it
     /// was found through: the lookup re-run in its provenance form over
@@ -5187,20 +5204,8 @@ impl Sema<'_, '_> {
             // could never supply their legacy using-directive provenance.
             return None;
         }
-        // The class whose injected-class-name was found: the one lookup
-        // found, else the entity's.
-        let hit_class =
-            if self.is_injected_found(hit) { Some(self.ast.first(hit)) } else { class_key };
         let injected = if may_inject && p.in_class {
-            match (hit_class, p.scope) {
-                (Some(c), Some(s)) if self.ast.first(s) == c => Some(InjectedFind { base: None }),
-                (Some(c), Some(_)) if self.is_strict_base_of_scope(p.scope, c) => {
-                    // A base's: `found` is the base lookup found (WP-5069).
-                    let base = if self.is_injected_found(hit) { hit } else { c };
-                    Some(InjectedFind { base: Some(base) })
-                }
-                _ => None,
-            }
+            self.injected_class_origin(hit, class_key, p.scope)
         } else {
             None
         };
