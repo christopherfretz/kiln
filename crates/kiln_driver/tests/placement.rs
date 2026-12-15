@@ -15612,7 +15612,7 @@ fn wp5309_export_annotation_keeps_the_open_name_and_outer_arm() {
             assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
             assert_eq!(
                 external_macro_neutrality(u.ast, u.sm, u.pp, "API"),
-                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
             );
             let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &discovery);
             assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);

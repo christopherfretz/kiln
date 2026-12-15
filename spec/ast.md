@@ -3318,7 +3318,8 @@ The position must satisfy each step in order.
        The queried macro has no undefinition or stack change. Each skipped
        definition contributes its exact outer non-live arm receipt. An
        unidentified arm, or an arm live in another inclusion, refuses.
-       A6 can also close an export annotation's `MacroAlias` (WP-5309).
+       A6 can also close an export annotation's `SkippedDefine` or
+       `MacroAlias` (WP-5309).
        Every live definition must be the object-like file replacement
        `__attribute__((visibility("default")))`. Each skipped definition
        must be empty, that same visibility form, `__declspec(dllimport)`

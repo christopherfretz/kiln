@@ -13880,14 +13880,14 @@ pub(crate) fn external_macro_neutrality_with_options(
                 let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
                 let proof = match reason {
                     UnknownNeutralityReason::SkippedDefine => {
-                        let Some(deps) = numeric_fallback::prove(&index, pp, &arms, name) else {
-                            return plain(ExternalMacroNeutrality::Unknown(reason));
-                        };
-                        return ExternalMacroNeutralityEvidence {
-                            verdict: ExternalMacroNeutrality::HeadNeutral,
-                            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-                            assumed_observed_arms: deps.to_public(),
-                        };
+                        if let Some(deps) = numeric_fallback::prove(&index, pp, &arms, name) {
+                            return ExternalMacroNeutralityEvidence {
+                                verdict: ExternalMacroNeutrality::HeadNeutral,
+                                assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                                assumed_observed_arms: deps.to_public(),
+                            };
+                        }
+                        export_annotation::prove(ast, &index, pp, &arms, name)
                     }
                     UnknownNeutralityReason::MacroAlias => {
                         compiler_call::prove(&index, pp, &arms, name)
