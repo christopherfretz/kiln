@@ -3032,6 +3032,8 @@ impl InstanceScan {
     ) -> Vec<(Loc, Hazard)> {
         let mut hard: Option<&Hazard> = None;
         let mut a5_only: Option<(&Hazard, A5Deps)> = None;
+        let mut a5_unknown_or_both: Option<(&Hazard, A5Deps, A6Deps)> = None;
+        let mut a5_unknown_cause: Option<A5Deps> = None;
         let mut a6_only: Option<(&Hazard, A6Deps)> = None;
         let mut either: Option<(&Hazard, A5Deps, A6Deps)> = None;
         let mut both: Option<(&Hazard, A5Deps, A6Deps)> = None;
@@ -3052,6 +3054,12 @@ impl InstanceScan {
             match (a5_opt, a6_opt, both_opt) {
                 (Some(d5), Some(d6), _) => {
                     let entry = either.get_or_insert((h, A5Deps::None, A6Deps::None));
+                    entry.1.merge(d5);
+                    entry.2.merge(d6);
+                }
+                (Some(unknown @ A5Deps::Unknown(..)), None, Some((d5, d6))) => {
+                    a5_unknown_cause.get_or_insert_with(|| unknown.clone());
+                    let entry = a5_unknown_or_both.get_or_insert((h, A5Deps::None, A6Deps::None));
                     entry.1.merge(d5);
                     entry.2.merge(d6);
                 }
@@ -3091,6 +3099,21 @@ impl InstanceScan {
         }
         if let Some((h, d5)) = a5_only {
             out.push((h.at, Hazard::a5_waivable(h.at, h.witness, h.cause, d5)));
+        }
+        if let Some((h, d5, d6)) = a5_unknown_or_both {
+            out.push((
+                h.at,
+                Hazard::a5_waivable(
+                    h.at,
+                    h.witness,
+                    h.cause,
+                    a5_unknown_cause.take().unwrap_or(A5Deps::Unknown(
+                        ExternalMacroUnknown::MacroAlias,
+                        None,
+                    )),
+                )
+                .with_a5_and_a6(Some((d5, d6))),
+            ));
         }
         if let Some((h, d6)) = a6_only {
             out.push((h.at, Hazard::a6_waivable(h.at, h.witness, h.cause, d6)));
@@ -5334,6 +5357,7 @@ fn eval_skipped_file_local(
                         true,
                         None,
                         any_unread_skipped_include,
+                        None,
                     );
                     next_i = arg_scan.end_i;
                     if num_groups == 1 {
@@ -6329,6 +6353,60 @@ impl ConfigScopeIndex {
                 numeric_fallback_unread_inc_a6 = unread_inc_a6;
             }
         }
+        // Build A5+A6 closure proofs for macros whose only A5-Unknown alias
+        // definitions or `#undef`s lie inside audited non-taken conditional
+        // guards (WP-5317, WP-5325).
+        let mut guarded_alias_proofs: FxHashMap<Symbol, (A5Deps, A6Deps)> = FxHashMap::default();
+        if !table.all_unstable
+            && pp.scope() == PpRecordScope::Full
+            && macro_neutrality_record_complete(pp)
+        {
+            let mut neutrality_index = None;
+            let mut seen: FxHashSet<&str> = FxHashSet::default();
+            for row in pp.skipped_macros() {
+                if !row.is_define() && !row.is_undef() {
+                    continue;
+                }
+                let Some(name) = row.name() else { continue };
+                if !seen.insert(name) {
+                    continue;
+                }
+                let sym = interner.intern(name);
+                let Some(entry) = table.entries.get(&sym) else { continue };
+                if !entry.hot
+                    || entry.hot_a5
+                    || !matches!(entry.a5_deps, A5Deps::Unknown(..))
+                    || (!entry.has_alias_def && !entry.has_undef)
+                    || entry.any_func_like
+                    || entry.unclosable_paste
+                    || table.pragma_pushed_or_popped.contains(&sym)
+                {
+                    continue;
+                }
+                let nidx =
+                    neutrality_index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+                let Some(&macro_name) = nidx.all_macro_names.get(name) else { continue };
+                if !matches!(
+                    nidx.eval_local_root(macro_name),
+                    ExternalMacroNeutrality::HeadNeutral
+                        | ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                ) {
+                    continue;
+                }
+                let Some(mut guard_a6) =
+                    numeric_fallback::prove_definitions(nidx, pp, &cond_arm_map, name)
+                else {
+                    continue;
+                };
+                if any_unread_skipped_include {
+                    guard_a6.merge(&all_non_live_skipped_includes);
+                }
+                if matches!(&guard_a6, A6Deps::Known(known) if !known.is_empty()) {
+                    guarded_alias_proofs.insert(sym, (A5Deps::single(name), guard_a6));
+                }
+            }
+        }
+
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
         let empty_ft_sites: Vec<Loc> = Vec::new();
@@ -6356,6 +6434,7 @@ impl ConfigScopeIndex {
                 any_unread_skipped_include,
                 &all_non_live_skipped_includes,
                 &cond_arm_map,
+                &guarded_alias_proofs,
                 &paired_macro_openers,
                 &paired_macro_closers,
                 &numeric_fallback_candidate_syms,
@@ -12589,6 +12668,7 @@ fn analyze_instance(
     any_uncertified_skipped_include: bool,
     all_non_live_skipped_includes: &A6Deps,
     cond_arm_map: &CondArmMap,
+    guarded_alias_proofs: &FxHashMap<Symbol, (A5Deps, A6Deps)>,
     paired_macro_openers: &FxHashMap<Symbol, PairedMacroSig>,
     paired_macro_closers: &FxHashMap<Symbol, PairedMacroSig>,
     numeric_fallback_candidates: &FxHashSet<Symbol>,
@@ -13545,12 +13625,21 @@ fn analyze_instance(
                                     if ch_h.waived_by_a5.is_none() {
                                         any_non_a5 = true;
                                     }
+                                    let has_complete_both = ch_h
+                                        .waived_by_a5_and_a6
+                                        .as_deref()
+                                        .is_some_and(|(b5, b6)| {
+                                            matches!(b5, A5Deps::Known(..)) && b6.is_admissible()
+                                        });
                                     if let Some(d5) = &ch_h.waived_by_a5
                                         && let Some(frame) =
                                             cond_stack.iter_mut().rev().find(|f| !f.is_guard)
                                     {
                                         frame.arm_a5_deps.merge(d5);
-                                        if ch_h.waived_by_a6.is_none() {
+                                        if ch_h.waived_by_a6.is_none()
+                                            && !(matches!(d5.as_ref(), A5Deps::Unknown(..))
+                                                && has_complete_both)
+                                        {
                                             frame.arm_live_a5_deps.merge(d5);
                                         }
                                     }
@@ -14072,6 +14161,10 @@ fn analyze_instance(
                 let mut arg_unstable = false;
                 let mut arg_stopped = false;
                 let mut arg_scope_kw_or_bracket = false;
+                let mut arg_via_a6_ok = true;
+                let mut arg_used_guarded_alias = false;
+                let mut arg_via_a6_a5 = A5Deps::None;
+                let mut arg_via_a6_a6 = A6Deps::None;
                 while matches!(
                     events.get(next_i),
                     Some(ScanEvent::Punct { punct: Punct::LParen, .. })
@@ -14086,6 +14179,7 @@ fn analyze_instance(
                         false,
                         Some(raw.base),
                         any_uncertified_skipped_include,
+                        Some(guarded_alias_proofs),
                     );
                     next_i = arg_scan.end_i;
                     if let Some(ehi) = arg_scan.end_hi {
@@ -14107,6 +14201,10 @@ fn analyze_instance(
                         is_hot_a5 = true;
                     }
                     mention_a5_deps.merge(&arg_scan.a5_deps);
+                    arg_via_a6_ok &= arg_scan.a5_via_a6_ok;
+                    arg_used_guarded_alias |= arg_scan.used_guarded_alias;
+                    arg_via_a6_a5.merge(&arg_scan.a5_via_a6_a5);
+                    arg_via_a6_a6.merge(&arg_scan.a5_via_a6_a6);
                     if arg_scan.has_unstable {
                         arg_unstable = true;
                         is_unstable = true;
@@ -14396,6 +14494,31 @@ fn analyze_instance(
                     hot_cause = None;
                 }
 
+                let is_hot_a5_before_skipped_inc = is_hot_a5;
+
+                // Combine A5+A6 closure proofs for guarded skipped-alias
+                // macros (WP-5317) across the mention head and argument groups.
+                let mut mention_via_a6_ok =
+                    !is_hot_a5_before_skipped_inc && arg_via_a6_ok && !arg_stopped;
+                let mut mention_used_guarded_alias = arg_used_guarded_alias;
+                let mut mention_via_a6_a5 = arg_via_a6_a5;
+                let mut mention_via_a6_a6 = arg_via_a6_a6;
+                if mention_via_a6_ok && entry.hot && !entry.hot_a5 {
+                    if matches!(entry.a5_deps, A5Deps::Unknown(..)) {
+                        if num_groups == 0
+                            && let Some((closed_a5, guard_a6)) = guarded_alias_proofs.get(&sym)
+                        {
+                            mention_used_guarded_alias = true;
+                            mention_via_a6_a5.merge(closed_a5);
+                            mention_via_a6_a6.merge(guard_a6);
+                        } else {
+                            mention_via_a6_ok = false;
+                        }
+                    } else {
+                        mention_via_a6_a5.merge(&entry.a5_deps);
+                    }
+                }
+
                 // If an uncertified skipped `#include` exists in the unit, fail
                 // closed on unstable user macros rather than assuming all
                 // definitions were observed.
@@ -14415,6 +14538,14 @@ fn analyze_instance(
                 if !is_unstable_a6 && a6_needs_skipped_incs {
                     mention_a6_deps.merge(all_non_live_skipped_includes);
                 }
+                if mention_used_guarded_alias && mention_via_a6_ok && a6_needs_skipped_incs {
+                    mention_via_a6_a6.merge(all_non_live_skipped_includes);
+                }
+                let mention_a5_and_a6: Option<(A5Deps, A6Deps)> = (mention_used_guarded_alias
+                    && mention_via_a6_ok
+                    && matches!(&mention_via_a6_a5, A5Deps::Known(..))
+                    && matches!(&mention_via_a6_a6, A6Deps::Known(known) if !known.is_empty()))
+                .then_some((mention_via_a6_a5, mention_via_a6_a6));
 
                 // Record Rule 1 (`R2_HEAD_NEUTRAL_MACRO`) and Rule 2
                 // (`A3_FEATURE_TEST_OPERAND`) assumptions when a non-platform
@@ -14525,6 +14656,9 @@ fn analyze_instance(
                                 if entry.live_user_def && entry.live_breaks_b {
                                     frame.arm_live_brace_delta = true;
                                 }
+                            } else if let Some((closed_a5, guard_a6)) = &mention_a5_and_a6 {
+                                frame.arm_live_a5_deps.merge(closed_a5);
+                                frame.arm_a6_deps.merge(guard_a6);
                             } else if !is_hot_a5 {
                                 frame.arm_live_a5_deps.merge(&mention_a5_deps);
                             } else {
@@ -14561,7 +14695,9 @@ fn analyze_instance(
                             ) {
                                 eq.tainted = true;
                             }
-                            if is_unstable_a6 || mention_a6_deps.is_none() {
+                            if (is_unstable_a6 || mention_a6_deps.is_none())
+                                && mention_a5_and_a6.is_none()
+                            {
                                 has_opaque_top_hot = true;
                             }
                         }
@@ -14581,8 +14717,11 @@ fn analyze_instance(
                     let h = if a5_ok {
                         Hazard::a5_waivable(span.lo, w, cause, mention_a5_deps)
                             .with_a6(a6_ok.then_some(mention_a6_deps.clone()))
+                            .with_a5_and_a6(mention_a5_and_a6.clone())
                     } else if a6_ok {
                         Hazard::a6_waivable(span.lo, w, cause, mention_a6_deps.clone())
+                    } else if let Some((closed_a5, guard_a6)) = mention_a5_and_a6 {
+                        Hazard::a5_and_a6_waivable(span.lo, w, cause, closed_a5, guard_a6)
                     } else if a5_via_a6_ok {
                         Hazard::a5_and_a6_waivable(
                             span.lo,
@@ -15243,6 +15382,10 @@ struct GroupScanResult {
     hot_cause: Option<HazardCause>,
     hot_a5_cause: Option<HazardCause>,
     a5_deps: A5Deps,
+    a5_via_a6_ok: bool,
+    used_guarded_alias: bool,
+    a5_via_a6_a5: A5Deps,
+    a5_via_a6_a6: A6Deps,
     has_unstable: bool,
     has_unstable_a6: bool,
     a6_deps: A6Deps,
@@ -15272,6 +15415,7 @@ fn scan_macro_group(
     scratch: bool,
     inst_base: Option<Loc>,
     any_unread_skipped_include: bool,
+    guarded_alias_proofs: Option<&FxHashMap<Symbol, (A5Deps, A6Deps)>>,
 ) -> GroupScanResult {
     let mut paren_depth = 1u32;
     let mut stack: Vec<BracketFrame> = vec![BracketFrame::Paren { counted: true }];
@@ -15279,6 +15423,10 @@ fn scan_macro_group(
     let mut hot_cause: Option<HazardCause> = None;
     let mut hot_a5_cause: Option<HazardCause> = None;
     let mut a5_deps = A5Deps::None;
+    let mut a5_via_a6_ok = true;
+    let mut used_guarded_alias = false;
+    let mut a5_via_a6_a5 = A5Deps::None;
+    let mut a5_via_a6_a6 = A6Deps::None;
     let mut has_unstable = false;
     let mut has_unstable_a6 = false;
     let mut a6_deps = A6Deps::None;
@@ -15337,6 +15485,10 @@ fn scan_macro_group(
                     hot_cause,
                     hot_a5_cause,
                     a5_deps,
+                    a5_via_a6_ok: false,
+                    used_guarded_alias: false,
+                    a5_via_a6_a5: A5Deps::None,
+                    a5_via_a6_a6: A6Deps::None,
                     has_unstable: true,
                     has_unstable_a6: true,
                     a6_deps,
@@ -15413,6 +15565,10 @@ fn scan_macro_group(
                             hot_cause,
                             hot_a5_cause,
                             a5_deps,
+                            a5_via_a6_ok: a5_via_a6_ok && hot_a5_cause.is_none(),
+                            used_guarded_alias,
+                            a5_via_a6_a5,
+                            a5_via_a6_a6,
                             has_unstable,
                             has_unstable_a6,
                             a6_deps,
@@ -15534,6 +15690,24 @@ fn scan_macro_group(
                         set_hot(ae.hot_cause.unwrap_or(HazardCause::Other), ae.hot_a5);
                         if !ae.hot_a5 {
                             a5_deps.merge(&ae.a5_deps);
+                            if matches!(ae.a5_deps, A5Deps::Unknown(..)) {
+                                let followed_by_lparen = matches!(
+                                    events.get(j + 1),
+                                    Some(ScanEvent::Punct { punct: Punct::LParen, .. })
+                                );
+                                if !followed_by_lparen
+                                    && let Some((closed_a5, guard_a6)) =
+                                        guarded_alias_proofs.and_then(|m| m.get(&sym))
+                                {
+                                    used_guarded_alias = true;
+                                    a5_via_a6_a5.merge(closed_a5);
+                                    a5_via_a6_a6.merge(guard_a6);
+                                } else {
+                                    a5_via_a6_ok = false;
+                                }
+                            } else {
+                                a5_via_a6_a5.merge(&ae.a5_deps);
+                            }
                         }
                     }
                     if ae.unstable {
@@ -15615,6 +15789,10 @@ fn scan_macro_group(
         hot_cause,
         hot_a5_cause,
         a5_deps,
+        a5_via_a6_ok: false,
+        used_guarded_alias: false,
+        a5_via_a6_a5: A5Deps::None,
+        a5_via_a6_a6: A6Deps::None,
         has_unstable: true,
         has_unstable_a6: true,
         a6_deps,
@@ -17077,6 +17255,48 @@ mod tests {
             assert!(ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
             assert!(ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS));
         }
+
+        // WP-5317: when the A5-only route is Unknown, both discovery and
+        // allowlist replay select a complete combined A5+A6 route under A6 ON,
+        // while A6 OFF and A5 OFF still refuse allowlist replay.
+        let guarded_name = A5Deps::single("PATH_MAX");
+        let guarded_hazard =
+            Hazard::a5_waivable(Loc::from_raw(36), None, HazardCause::OpenByTest, A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None))
+                .with_a5_and_a6(Some((guarded_name.clone(), needed_arms.clone())));
+        let guarded_replay =
+            PlacementOptions::with_a5_allowlist(["PATH_MAX"]).with_a6_observed_configurations(true);
+        for policy in [&options, &guarded_replay] {
+            let mut evidence = Step7Evidence::default();
+            assert!(InstanceScan::try_waive_hazard(
+                &guarded_hazard,
+                at,
+                &[],
+                policy,
+                &mut evidence
+            ));
+            assert_eq!(evidence.assumed_external_macros, guarded_name.to_public());
+            assert_eq!(evidence.assumed_observed_arms, needed_arms.to_public());
+            assert!(evidence.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+            assert!(
+                evidence.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+            );
+        }
+        let mut a6_off_evidence = Step7Evidence::default();
+        assert!(!InstanceScan::try_waive_hazard(
+            &guarded_hazard,
+            at,
+            &[],
+            &PlacementOptions::with_a5_allowlist(["PATH_MAX"]),
+            &mut a6_off_evidence,
+        ));
+        let mut a5_off_evidence = Step7Evidence::default();
+        assert!(!InstanceScan::try_waive_hazard(
+            &guarded_hazard,
+            at,
+            &[],
+            &PlacementOptions::with_a6(),
+            &mut a5_off_evidence,
+        ));
     }
 
     #[test]
