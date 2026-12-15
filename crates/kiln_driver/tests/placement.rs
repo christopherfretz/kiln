@@ -13251,6 +13251,107 @@ fn wp5296_computed_include_receipts_cover_rescanned_tokens() {
     }
 }
 
+/// [cpp.include]: safe is defined in the live arm. Omitting that definition
+/// selects the literal safe.h, even when LIMIT has no fallback of its own.
+fn wp5296_live_operand(in_header: bool, fallback: bool) {
+    let dir = scratch::scratch("wp5296-live-operand");
+    let system = wp5296_system_fixture(dir.as_ref());
+    std::fs::write(system.join("safe.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    let live = "#ifndef X\n#define safe limits-fixture\n#endif";
+    let cfg = format!("#ifndef CFG_H\n#define CFG_H\n{live}\n#endif\n");
+    let operand = if in_header {
+        std::fs::write(system.join("cfg.h"), &cfg).unwrap();
+        "#include <cfg.h>"
+    } else {
+        live
+    };
+    let mut source = format!("#define HDR <safe.h>\n{operand}\n#include HDR\n");
+    if fallback {
+        source.push_str("#if !defined(LIMIT)\n#define LIMIT 0xffffffffffffffffULL\n#endif\n");
+    }
+    source.push_str(
+        "namespace legacy { unsigned long long value() { return LIMIT; } int stay(); }\n",
+    );
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &["-DX"]);
+        with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+            let query = |options: &PlacementOptions| {
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", options)
+            };
+            let answer = query(&PlacementOptions::with_a6());
+            let mut arms = BTreeSet::new();
+            let implicit = |file: &str, chain_id, start: usize| {
+                let end = start + "#endif".len();
+                WaivedArmTarget::ConditionalArm {
+                    file: file.to_owned(),
+                    chain_id,
+                    arm_index: 1,
+                    byte_range: (u32::try_from(start).unwrap(), u32::try_from(end).unwrap()),
+                    condition_text: "implicit #else".to_owned(),
+                }
+            };
+            if in_header {
+                // The outer header guard and the inner X guard close in
+                // reverse order. Chain numbering is local to each file.
+                let file = system.join("cfg.h");
+                let file = file.to_str().unwrap();
+                arms.insert(implicit(file, 1, before(&cfg, "#endif")));
+                arms.insert(implicit(file, 0, cfg.rfind("#endif").unwrap()));
+            } else {
+                arms.insert(implicit(u.sm.file_name(u.main), 0, before(&source, "#endif")));
+            }
+            if fallback {
+                arms.insert(wp5296_fallback_arm(
+                    &u,
+                    &source,
+                    u32::from(!in_header),
+                    "#if !defined(LIMIT)",
+                ));
+            }
+            assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} {source}");
+            assert_eq!(
+                answer.assumed_observed_arms,
+                AssumedObservedArms::Known(arms),
+                "{compat} {source}"
+            );
+            assert_eq!(answer.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+
+            let off = query(&PlacementOptions::off());
+            let why = if fallback {
+                UnknownNeutralityReason::SkippedDefine
+            } else {
+                UnknownNeutralityReason::NeverEnteredHeader
+            };
+            assert_eq!(off.verdict, ExternalMacroNeutrality::Unknown(why), "{compat} {source}");
+            assert_eq!(off.assumptions, PlacementAssumptions::NONE);
+            assert_eq!(off.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
+
+#[test]
+fn wp5296_live_operand_main() {
+    wp5296_live_operand(false, false);
+}
+
+#[test]
+fn wp5296_live_operand_main_with_fallback() {
+    wp5296_live_operand(false, true);
+}
+
+#[test]
+fn wp5296_live_operand_header() {
+    wp5296_live_operand(true, false);
+}
+
+#[test]
+fn wp5296_live_operand_header_with_fallback() {
+    wp5296_live_operand(true, true);
+}
+
 /// The unexpanded name can occur only in the written argument, outside
 /// all replacement lists. A synthesized spelling is not a closed operand.
 #[test]
