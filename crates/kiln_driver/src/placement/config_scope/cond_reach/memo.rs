@@ -178,6 +178,8 @@ impl Memo {
     }
 
     fn sources(basis: &Basis, seeds: &[PieceId], cx: &Context<'_>) -> Vec<PieceSet> {
+        #[cfg(test)]
+        super::counts::IMPLICATIONS.with(|c| c.set(c.get() + 1));
         let graph = cx.graph();
         let fixed = |p| basis.initial.contains(p) && !seeds.contains(&p);
         // A two-piece split with one invariant side proves a sufficient

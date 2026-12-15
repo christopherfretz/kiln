@@ -3434,6 +3434,12 @@ The position must satisfy each step in order.
        more of its pieces concatenate to that identifier, allowing reuse.
        Add those names to reach and follow their replacements as above,
        repeating until neither names nor pieces grow. Keep sites separate.
+       Step 7 needs the shared product graph only after it follows a paste.
+       Reuse across tests requires the same token shape, stable bindings
+       dominating both sites, and evidence that each seed set recovers
+       the other. A number absent from every candidate product can be
+       excluded from that proof only if its spelling remains available
+       to later paste queries at that site alone.
        For example, `#define MKA(x) HA##x` with `#if MKA(VE_Y)` reaches
        `HAVE_Y`. If `HAVE_Y` expands to `HAVE_Z`, it reaches `HAVE_Z` too.
        A backslash in a piece, a reached dynamic builtin or feature-test

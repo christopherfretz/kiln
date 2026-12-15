@@ -261,6 +261,8 @@ impl<'a> Builder<'a> {
     }
 
     pub(super) fn finish(self) -> MacroClosure {
+        #[cfg(test)]
+        super::cond_reach::counts::GRAPHS.with(|c| c.set(c.get() + 1));
         let (names, mut nodes): (Vec<_>, Vec<_>) = self.nodes.into_iter().unzip();
         let mut spellers = vec![Vec::new(); self.vocab.spellings.len()];
         let mut all_flags = Flags::empty();
@@ -534,6 +536,8 @@ impl MacroClosure {
         seen: &mut Seen,
         mut f: impl FnMut(MacroId),
     ) {
+        #[cfg(test)]
+        super::cond_reach::counts::TRAVERSALS.with(|c| c.set(c.get() + 1));
         let mut pending = FxHashSet::default();
         for p in set.ids() {
             pending.extend(self.names_containing(p).iter().copied());

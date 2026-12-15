@@ -1,6 +1,8 @@
 //! Step 7. Follow replacement lists from written value tests, then check
 //! binding separately at each site. An inactive or later definition alone
 //! cannot close an externally supplied name.
+#[cfg(test)]
+pub(super) mod counts;
 mod memo;
 mod platform;
 mod project;
@@ -465,22 +467,10 @@ impl Inputs {
     }
 
     fn walk(&self, table: &mut NameTable, cx: &Context<'_>) -> Option<bool> {
-        let instances = cx.instances();
-        let project = cx.graph.map(|_| project::Project::new(self, table, cx));
-        let mut bindings = FxHashMap::default();
-        // Only sites which actually follow ## need the spelling index. Later
-        // mark_tested calls add no new definitions or running identifiers.
+        let mut lists = Lists::new(self, table, cx);
+        // Later mark_tested calls add no new definitions or running identifiers.
         let mut candidates: Option<Vec<_>> = None;
-        // Site-dependent dominance selects the lists. Their individual
-        // frontiers depend only on the first-argument proof and the
-        // current wrapper policy, which is fixed throughout this pass.
-        let mut summaries = FxHashMap::default();
         table.paste_sites.clear();
-        let errors: FxHashSet<_> = self
-            .errors
-            .iter()
-            .filter_map(|&loc| cx.position(loc, None).arms.last().copied())
-            .collect();
         let mut memo = memo::Cache::default();
         for site in &self.sites {
             let own = site.witness.filter(|_| !site.skipped).map(|w| w.0);
@@ -509,40 +499,10 @@ impl Inputs {
             };
             loop {
                 while let Some(sym) = reach.pending.pop() {
-                    let defs = self.defs.get(&sym).map_or(&[][..], Vec::as_slice);
-                    let origins = bindings
-                        .entry(sym)
-                        .or_insert_with(|| self.bindings(cx, sym, defs, &instances, &errors));
-                    let stable = !self.invalid.contains(&sym)
-                        && !table.pragma_pushed_or_popped.contains(&sym)
-                        && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);
-                    let depth = origins.iter().filter_map(|b| b.user_depth(cx, &at)).min();
-                    let user = stable && depth.is_some();
-                    required = required.max(depth.unwrap_or_default());
-                    let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, &at));
-                    if !user && !platform_only {
-                        table.mark_tested_opt(sym, site.witness);
-                    }
-                    reusable &= user || defs.is_empty();
-                    if defs.is_empty()
-                        || project.as_ref().is_some_and(|p| p.include(cx, &mut reach, sym))
-                    {
-                        continue;
-                    }
-                    reusable = false;
-                    for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
-                        if !platform_only || origin.at(cx, &at) {
-                            let numeric = def
-                                .params
-                                .first()
-                                .copied()
-                                .filter(|_| reach.numeric_first.contains(&sym));
-                            let summary =
-                                summaries.entry((sym, index, numeric)).or_insert_with(|| {
-                                    Summary::read(cx, &def.body, &def.params, numeric)
-                                });
-                            reach.include(cx, summary);
-                        }
+                    if let Some(depth) = lists.follow(sym, site, &at, table, &mut reach, cx) {
+                        required = required.max(depth);
+                    } else {
+                        reusable = false;
                     }
                 }
                 // Prescan can start outside any written call group. A
@@ -555,7 +515,7 @@ impl Inputs {
                 if !reach.flags.contains(Flags::PASTE) {
                     break;
                 }
-                let project = project.as_ref()?;
+                let project = lists.project.as_ref()?;
                 if reach.opaque
                     || (!reach.products_closed && !project.products(cx, &mut reach, defined))
                 {
@@ -588,6 +548,80 @@ impl Inputs {
             }
         }
         Some(true)
+    }
+}
+
+// The site decides which lists bind. Their local frontiers depend
+// only on the first-argument proof and this pass's wrapper policy.
+struct Lists<'a> {
+    inputs: &'a Inputs,
+    project: Option<project::Project<'a>>,
+    instances: FxHashMap<FileId, Vec<Loc>>,
+    errors: FxHashSet<CondIx>,
+    bindings: FxHashMap<Symbol, Vec<Binding>>,
+    summaries: FxHashMap<(Symbol, usize, Option<Symbol>), Summary>,
+}
+
+impl<'a> Lists<'a> {
+    fn new(inputs: &'a Inputs, table: &NameTable, cx: &Context<'a>) -> Self {
+        let errors = inputs
+            .errors
+            .iter()
+            .filter_map(|&loc| cx.position(loc, None).arms.last().copied())
+            .collect();
+        Self {
+            inputs,
+            project: cx.graph.map(|_| project::Project::new(inputs, table, cx)),
+            instances: cx.instances(),
+            errors,
+            bindings: FxHashMap::default(),
+            summaries: FxHashMap::default(),
+        }
+    }
+
+    // Some(n) means reuse is sound under the first n enclosing arms.
+    // Projected, mutable and platform-dependent lists must be revisited.
+    fn follow(
+        &mut self,
+        sym: Symbol,
+        site: &Site,
+        at: &Position,
+        table: &mut NameTable,
+        reach: &mut Reach,
+        cx: &Context<'_>,
+    ) -> Option<usize> {
+        let defs = self.inputs.defs.get(&sym).map_or(&[][..], Vec::as_slice);
+        let origins = self
+            .bindings
+            .entry(sym)
+            .or_insert_with(|| self.inputs.bindings(cx, sym, defs, &self.instances, &self.errors));
+        let stable = !self.inputs.invalid.contains(&sym)
+            && !table.pragma_pushed_or_popped.contains(&sym)
+            && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);
+        let depth = origins.iter().filter_map(|b| b.user_depth(cx, at)).min();
+        let user = stable && depth.is_some();
+        let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, at));
+        if !user && !platform_only {
+            table.mark_tested_opt(sym, site.witness);
+        }
+        if defs.is_empty() {
+            return Some(0);
+        }
+        if self.project.as_ref().is_some_and(|p| p.include(cx, reach, sym)) {
+            return depth.filter(|_| stable);
+        }
+        for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
+            if !platform_only || origin.at(cx, at) {
+                let numeric =
+                    def.params.first().copied().filter(|_| reach.numeric_first.contains(&sym));
+                let summary = self
+                    .summaries
+                    .entry((sym, index, numeric))
+                    .or_insert_with(|| Summary::read(cx, &def.body, &def.params, numeric));
+                reach.include(cx, summary);
+            }
+        }
+        None
     }
 }
 

@@ -356,3 +356,19 @@ fn wp5333_numeric_memo_rejects_a_new_spelling() {
     table.push_str("#if INC(0xff) > DEC(1)\n#endif\n");
     check_open_name(&table, "INC_0xff");
 }
+
+#[test]
+fn wp5333_new_numeric_pieces_stay_local_to_their_site() {
+    // No definition or written identifier spells these products. A memo
+    // still has to preserve the new site's pieces for late paste queries.
+    let src = format!(
+        "{CAT}#define STEP(x) CAT(INC_,x)\n\
+               #define MAKE(x) INC_0##x\n\
+               #define JOIN(x,y) INC_0##x##y\n\
+               #if STEP(0xaa)\n#endif\n\
+               #if STEP(0xbb)\n#endif\n"
+    );
+    check("old numeric piece", &src, "MAKE(xaa)", false);
+    check("new numeric piece", &src, "MAKE(xbb)", false);
+    check("pieces from different sites", &src, "JOIN(xaa0,xbb)", true);
+}
