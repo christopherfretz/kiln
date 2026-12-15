@@ -70,7 +70,7 @@ pub use carry::RecordCarry;
 pub use fates::{DeliveredBefore, Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
-pub(crate) use stage3::SavedScopes;
+pub(crate) use stage3::{DirectiveRead, SavedScopes};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
 use stage3::{SCOPE_NONE, ScopedProv};
 pub use written::{NoWritten, Place, Written};
@@ -1398,6 +1398,9 @@ pub struct PpRecord {
     /// as new arguments append; not carried by a snapshot.
     #[snap(skip)]
     arg_pos: OnceLock<ArgPosIndex>,
+    /// Query-only driver evidence for finished conditional and definition tables.
+    #[snap(skip)]
+    condition_reach: OnceLock<Box<dyn std::any::Any + Send + Sync>>,
     /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
     /// include verification (WP-5271); not carried by a snapshot.
     #[snap(skip)]
@@ -1577,8 +1580,19 @@ record_methods! {
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
             arg_pos: OnceLock::new(),
+            condition_reach: OnceLock::new(),
             skipped_lookup: None,
         }
+    }
+
+    /// Shares the driver's private condition-reach summary across queries.
+    /// The caller checks its concrete type, source manager and lex mode.
+    #[doc(hidden)]
+    pub fn cached_condition_reach(
+        &self,
+        build: impl FnOnce() -> Box<dyn std::any::Any + Send + Sync>,
+    ) -> &(dyn std::any::Any + Send + Sync) {
+        self.condition_reach.get_or_init(build).as_ref()
     }
 
     /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
@@ -1657,6 +1671,7 @@ record_methods! {
         };
         let (k, o) = cond_bits(kind, outcome);
         self.s3.cond_index_reset();
+        self.condition_reach.take();
         self.conds.push(Conditional { hash, cond, end, opener: opener | k, next: IX_MASK | o });
         c
     }
@@ -1965,6 +1980,7 @@ record_methods! {
             self.pending_params.clear();
             self.params.extend(std::iter::repeat_n(Loc::INVALID, n));
         }
+        self.condition_reach.take();
         self.defs.push(Definition {
             def: Arc::clone(def),
             source,
@@ -2424,6 +2440,7 @@ record_methods! {
             self.set_flag(RecordFlags::TRUNCATED);
             return;
         }
+        self.condition_reach.take();
         self.skipped_macros.push(SkippedMacro {
             hash,
             end,

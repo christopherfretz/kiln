@@ -432,7 +432,7 @@ impl<'a, 'c> ProofContext<'a, 'c> {
                             self.lookup
                                 .prove_no_local_shadow(enclosing, head.at, *name, *kind)
                                 .map_err(|_| ())?,
-                            LocalScopeOutcome::Clear
+                            LocalScopeOutcome::Clear(_)
                         ) {
                             return Err(());
                         }

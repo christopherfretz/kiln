@@ -3340,6 +3340,9 @@ impl Sema<'_, '_> {
         } else {
             self.contract_constify(d, ty, flags == ExprFlags::REFERS_TO_ENCLOSING)
         };
+        if let Some(targs) = extra.and_then(|r| r.template_args) {
+            self.note_folded_template_args(targs, loc);
+        }
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, flags);
         if (flags == ExprFlags::REFERS_TO_ENCLOSING
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar)
@@ -8513,19 +8516,23 @@ impl Sema<'_, '_> {
     ) -> bool {
         // The layout read is a variable initialization's read (WP-5058).
         self.note_var_init_type_read(ty);
-        self.check_trait_operand_named(kind, Self::trait_name(kind), ty, loc, range)
+        self.check_trait_operand_named(kind, Self::trait_name(kind), ty, loc, range, false)
     }
 
-    /// [`Self::check_trait_operand`] with the operator spelled `name` in
-    /// the diagnostics (`alignas(type-id)`, [dcl.align]/3: as
-    /// `alignas(alignof(type-id))`; clang `CheckAlignasTypeArgument`).
-    pub(crate) fn check_trait_operand_named(
+    /// [dcl.align]/3: `alignas(type-id)` uses the type's alignment after
+    /// validating it as an alignof operand (clang `CheckAlignasTypeArgument`).
+    pub(crate) fn check_alignas_type_operand(&mut self, ty: QualType, loc: Loc) -> bool {
+        self.check_trait_operand_named(TraitKind::AlignOf, "alignas", ty, loc, None, true)
+    }
+
+    fn check_trait_operand_named(
         &mut self,
         kind: TraitKind,
         name: &'static str,
         ty: QualType,
         loc: Loc,
         range: Option<kiln_source::Span>,
+        reads_alignment: bool,
     ) -> bool {
         if self.is_error_type(ty) {
             return false;
@@ -8586,7 +8593,11 @@ impl Sema<'_, '_> {
             self.emit(Self::with_range(msg, range));
             return false;
         }
-        let _ = self.query_type_size_align(check);
+        if reads_alignment {
+            let _ = self.query_type_size_align(check);
+        } else {
+            self.record_trait_operand_layout(check);
+        }
         true
     }
 
@@ -9595,6 +9606,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        conv::note_enum_cast_fact_reads(self, ck, self.ety(sub), to);
         let vk = ValueCategory::PRValue;
         let flags = ExprFlags::NONE;
         if style == CastStyle::Functional {

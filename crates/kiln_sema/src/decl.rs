@@ -20482,15 +20482,7 @@ impl Sema<'_, '_> {
                     Some(crate::performer::Performer::unswept(
                         crate::performer::SiteKind::TypeHead,
                     )),
-                    |s| {
-                        s.check_trait_operand_named(
-                            kiln_ast::expr::TraitKind::AlignOf,
-                            "alignas",
-                            t,
-                            begin,
-                            None,
-                        )
-                    },
+                    |s| s.check_alignas_type_operand(t, begin),
                 )
                 .then_some(arg)
             }
