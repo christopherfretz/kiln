@@ -7,34 +7,11 @@ pub(super) use platform::Platform;
 
 use super::{
     Ast, CondIx, CondKind, CondWitness, FileId, FxHashMap, FxHashSet, Interner, Loc, NameTable,
-    ParsedParams, PlacementIndex, PpRecord, Punct, SourceManager, Symbol, TokKind, Token,
-    condition_stack, is_pp_cond_builtin_op, is_pp_cond_keyword, tu_cmp_paths_order, tu_path,
+    ParsedParams, PlacementIndex, PpRecord, Punct, SourceManager, Symbol, TokKind, condition_stack,
+    is_pp_cond_builtin_op, is_pp_cond_keyword, tu_cmp_paths_order, tu_path,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Atom {
-    Ident(Symbol, bool),
-    Number(Symbol),
-    EscapedNumber,
-    Punct(Punct),
-    Other,
-}
-
-impl Atom {
-    pub(super) fn read(sm: &SourceManager, interner: &Interner, t: Token) -> Self {
-        match t.kind {
-            TokKind::Identifier(id) => {
-                Self::Ident(id, sm.span_text(t.span).is_some_and(|s| !s.contains('\\')))
-            }
-            TokKind::PpNumber => sm
-                .span_text(t.span)
-                .filter(|s| !s.contains('\\'))
-                .map_or(Self::EscapedNumber, |s| Self::Number(interner.intern(s))),
-            TokKind::Punct(p) => Self::Punct(p),
-            _ => Self::Other,
-        }
-    }
-}
+pub(super) use super::macro_closure::Atom;
 
 type Path = Vec<(Loc, Loc)>;
 
