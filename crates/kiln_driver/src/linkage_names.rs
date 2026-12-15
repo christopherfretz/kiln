@@ -46,6 +46,8 @@ pub enum LinkageKind {
     Variable,
     /// A class-scope static data member, including out-of-line definitions.
     StaticMember,
+    /// An enumeration whose type descriptor is required.
+    Enum,
     /// A class's virtual tables and RTTI.
     Class,
 }
@@ -77,6 +79,10 @@ pub enum LinkageVariant {
     TypeInfo,
     /// Type information name.
     TypeInfoName,
+    /// Type information for a pointer to this entity.
+    PointerTypeInfo,
+    /// Type information name for a pointer to this entity.
+    PointerTypeInfoName,
     /// A function's externally visible inline static local.
     StaticLocal,
     /// Dynamic initialization guard.
@@ -98,6 +104,8 @@ pub enum LinkageUnknown {
     Mangling,
     /// The initializer or destruction fact was unavailable.
     Initialization,
+    /// A descriptor cannot be assigned to this entity in isolation.
+    Descriptor,
     /// An unsupported adjustment or construction layout.
     Layout,
 }
@@ -186,7 +194,7 @@ struct Record<'a> {
     anon: AnonIds,
     tables: VTableSession<'a>,
     rtti: bool,
-    descriptors: kiln_source::fx::FxHashSet<DeclId>,
+    descriptors: rtti::Demands,
     main: Option<FileId>,
     files: FxHashMap<FileId, Arc<str>>,
     locals: FxHashMap<DeclId, Vec<DeclId>>,
@@ -209,7 +217,7 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         tables: VTableSession::new(ast, fe.target),
         anon: AnonIds::new().with_clang_compat(opts.clang_compat),
         rtti: opts.rtti,
-        descriptors: kiln_source::fx::FxHashSet::default(),
+        descriptors: rtti::Demands::default(),
         main: fe.main_file,
         files: FxHashMap::default(),
         locals: FxHashMap::default(),
@@ -232,6 +240,7 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
                     LinkageKind::Variable
                 }
             }
+            DeclKind::Enum => LinkageKind::Enum,
             DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => LinkageKind::Class,
             k if k.is_function() && k != DeclKind::CXXDeductionGuide => LinkageKind::Function,
             _ => continue,
@@ -253,6 +262,11 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         opts.rtti,
         decls.iter().filter_map(|&(d, k, _)| (k == LinkageKind::Class).then_some(d)),
     );
+    decls.retain(|&(d, k, _)| {
+        k != LinkageKind::Enum
+            || record.descriptors.descriptors.contains_key(&d)
+            || record.descriptors.unsupported.contains(&d)
+    });
     let main_file = fe.main_file.map(|f| record.path(f));
     let entities = decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
     TuLinkage { main_file, entities }
@@ -283,12 +297,15 @@ impl Record<'_> {
                     f.body.is_some() || f.spec.defaulted() != Defaulted::No || f.spec.is_deleted()
                 })
             }),
-            LinkageKind::Class => ast.definition(d),
+            LinkageKind::Class | LinkageKind::Enum => ast.definition(d),
             _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
         };
         let emission = match kind {
+            LinkageKind::Enum => Emission::OnUse(OnUse::Inline),
             LinkageKind::Class => match self.emit.class(d) {
-                Emission::NoSymbol(NoSymbol::NotDynamic) if self.descriptors.contains(&d) => {
+                Emission::NoSymbol(NoSymbol::NotDynamic)
+                    if self.descriptors.classes.contains(&d) =>
+                {
                     Emission::OnUse(OnUse::Inline)
                 }
                 other => other,
@@ -322,7 +339,7 @@ impl Record<'_> {
         });
         let inline_odr = match kind {
             LinkageKind::Function => self.emit.fn_is_inline(d),
-            LinkageKind::Class => matches!(emission, Emission::OnUse(_)),
+            LinkageKind::Class | LinkageKind::Enum => matches!(emission, Emission::OnUse(_)),
             _ => {
                 ast.is_inline_variable(d)
                     || self.emit.var_instantiation_linkage(d)
@@ -332,12 +349,14 @@ impl Record<'_> {
         let reflections = self.anon.reflection_literals();
         let mut symbols = if key.is_none() {
             Err(LinkageUnknown::Identity)
+        } else if self.descriptors.unsupported.contains(&d) {
+            Err(LinkageUnknown::Descriptor)
         } else {
             match emission {
                 Emission::Unknown(why) => Err(LinkageUnknown::Emission(why)),
                 Emission::NoSymbol(_) => Ok(Vec::new()),
                 _ => match kind {
-                    LinkageKind::Class => self.class_names(d, emission),
+                    LinkageKind::Class | LinkageKind::Enum => self.class_names(d, emission),
                     LinkageKind::Function => self.function_names(d, emission),
                     _ => self.variable_names(d, def, emission),
                 },
@@ -475,7 +494,7 @@ impl Record<'_> {
         if dynamic {
             push(V::VTable, "_ZTV");
         }
-        if self.descriptors.contains(&d) {
+        if self.descriptors.classes.contains(&d) {
             push(V::TypeInfo, "_ZTI");
             push(V::TypeInfoName, "_ZTS");
         }
@@ -495,6 +514,19 @@ impl Record<'_> {
             }
         }
 
+        if let Some(types) = self.descriptors.descriptors.get(&d) {
+            for &q in types {
+                let pair = if ast.types.as_enum(q).is_some() {
+                    [V::TypeInfo, V::TypeInfoName]
+                } else {
+                    [V::PointerTypeInfo, V::PointerTypeInfoName]
+                };
+                for (kind, prefix) in pair.into_iter().zip(["_ZTI", "_ZTS"]) {
+                    let name = mangle::mangle_rtti(ast, &mut self.anon, q, prefix);
+                    out.push(symbol(kind, name, Emission::OnUse(OnUse::Inline)));
+                }
+            }
+        }
         Ok(out)
     }
 }

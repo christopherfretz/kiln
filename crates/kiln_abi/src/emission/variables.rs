@@ -11,9 +11,9 @@ use crate::mangle;
 /// template declaration or an imported owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VariableInstantiation {
-    /// An explicit instantiation definition (weak_odr).
+    /// An explicit instantiation definition (`weak_odr`).
     Explicit,
-    /// An implicit instantiation (linkonce_odr).
+    /// An implicit instantiation (`linkonce_odr`).
     Implicit,
 }
 
