@@ -3700,6 +3700,55 @@ The position must satisfy each step in order.
        entries with identical payloads collapse to their first `raising_site`
        while entries with different payloads from the same chain stay separate
        with their distinct `raising_site`s.
+     - **Command provenance for unresolved macros (WP-5354).** Each hazard
+       with `a5_macros = Unknown` owns its `a5_unknown_provenance`. A
+       per-command `external_macro_neutrality_with_options` result with
+       verdict `Unknown` owns `unknown_provenance`, even if that command
+       had no placement hazard. These arrays are empty for resolved answers.
+       The original `a5_unknown_macro` and `a5_unknown_reason` identify
+       the first contributor. The arrays retain the other names when an
+       include summary combines several unresolved dependencies. The
+       summary's chain opener can belong to a different child hazard.
+       Consumers must read the directive sites to attribute the result.
+
+       The report uses the following field names for each provenance entry
+       and for its JSON representation in database consumers.
+
+       * `origin_tu` holds `main_file`, `working_directory` and
+         `command_tag`. An unavailable field is null. The first two fields
+         describe the command as parsed. The caller may supply the opaque
+         `PlacementOptions::command_tag` to distinguish multiple commands
+         for the same input, for example `"7:1"` for zero-based database
+         entry 7 and configuration 1. This tag does not affect admission.
+       * `names` lists the unresolved identifiers in sorted order. If no
+         local name resolved, use the identifiers tested by the opener
+         when available. A neutrality query names the queried identifier.
+       * `cause` preserves the originating placement or neutrality reason.
+         A caller must preserve this reason when importing the entry.
+       * `directives` lists each relevant `Define` or `Undef` operation,
+         including skipped alternatives. `PushPopMacro` records the pragma
+         acting on the name. For `NeverEnteredHeader`, `Include` records
+         the blocking inclusion sites and names the queried macro. Live
+         unentered targets take priority. With A6 off, include the skipped
+         unentered sites. With A6 on, report skips also live in another
+         instance. When the failure is the joint check of live computed
+         operands, list the computed sites participating in that check.
+         Each row has `name`, `kind`,
+         `skipped` and `site`. A site records `file`, the half-open decoded
+         `byte_range` of the trimmed directive beginning at the hash, and
+         the one-based physical `line`. A macro-expanded `_Pragma` may have
+         an empty range at the start of its outermost macro invocation. An
+         empty list means no such directive was identified. These are
+         diagnostic sites, never A6 waivers.
+
+       A database caller combines answers for the same queried name with
+       `with_imported_unknown`. A local non-neutral witness takes priority.
+       Otherwise an imported unknown prevents certification and clears any
+       local certification assumptions. Preserve all contributing entries,
+       sorted by origin and then directive site, with exact duplicates
+       removed. The receiving command cannot replace a contributor's
+       identity. There is no cross-command state in the local query.
+
      - **First `Unknown` A5 contributor (`first_unknown_a5: Option<A5UnknownContributor>`):**
        records the first unmerged leaf/per-chain hazard that contributes an
        unclosable `AssumedExternalMacros::Unknown` dependency (typed `reason`,
