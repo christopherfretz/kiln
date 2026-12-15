@@ -3220,6 +3220,16 @@ The position must satisfy each step in order.
      waives an open attribute operand under A6 nor establishes per-command
      neutrality for an uninspected skipped definition.
 
+     An object-like export annotation (WP-5309) can likewise retain its
+     own A5 name when A6 is enabled and the full-record proof below
+     succeeds. Placement carries every required arm together with the
+     name. A5 alone still reports an unknown name set in discovery and
+     refuses under an allowlist. The caller may supply the name before
+     a file's `#ifndef`, so excluding skipped alternative definitions
+     does not by itself close the name.
+     Ordinary transitive dependencies and the remaining head-neutrality
+     checks still apply.
+
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
      `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
@@ -3308,6 +3318,23 @@ The position must satisfy each step in order.
        The queried macro has no undefinition or stack change. Each skipped
        definition contributes its exact outer non-live arm receipt. An
        unidentified arm, or an arm live in another inclusion, refuses.
+       A6 can also close an export annotation's `MacroAlias` (WP-5309).
+       Every live definition must be the object-like file replacement
+       `__attribute__((visibility("default")))`. Each skipped definition
+       must be empty, that same visibility form, `__declspec(dllimport)`
+       or `__declspec(dllexport)`, including at least one DLL alternative.
+       Check the exact outer non-live arm of each skipped definition,
+       including an empty fallback. One inactive parent arm covers all
+       nested definitions it excludes. Changes to the macro or annotation
+       identifiers, replacements manufacturing a definedness test, and
+       missing or conflicting arm evidence block this proof. The only
+       accepted helper definition is a skipped empty one-argument
+       `__attribute__` shim with its own exact exclusion receipt.
+       Uses must occupy declaration prefixes or class-head attribute
+       positions. Inspect entered files including skipped text, checking
+       unexpanded operands and replacement-list occurrences as well as
+       parsed declarations. Calls, stringification, paste, ordinary
+       aliases and expression uses cannot establish this proof.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

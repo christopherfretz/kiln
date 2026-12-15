@@ -15559,3 +15559,153 @@ int windows_file();
         });
     }
 }
+
+const WP5309_EXPORT: &str = r#"#ifndef API
+#ifdef _MSC_VER
+#if LINK_SHARED
+#define API __declspec(dllimport)
+#elif CREATE_SHARED
+#define API __declspec(dllexport)
+#endif
+#elif __has_attribute(visibility)
+#define API __attribute__((visibility("default")))
+#endif
+#endif
+#ifndef API
+#define API
+#endif
+"#;
+
+#[test]
+fn wp5309_export_annotation_keeps_the_open_name_and_outer_arm() {
+    let dir = scratch::scratch("wp5309-export");
+    let header =
+        format!("#ifndef DEP_H\n#define DEP_H\n{WP5309_EXPORT}\nAPI int annotate();\n#endif\n");
+    std::fs::write(dir.join("dep.h"), &header).unwrap();
+    let src = "#include \"dep.h\"\nnamespace legacy {\nint moved();\n}\n";
+    let cut = before(src, "int moved()");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+            let discovery =
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+            assert!(u.at(cut).is_err());
+            assert_eq!(
+                u.at_opts(cut, &PlacementOptions::with_a5_discover_all())
+                    .unwrap()
+                    .assumed_external_macros,
+                AssumedExternalMacros::Unknown
+            );
+            let found = u.at_opts(cut, &discovery).unwrap();
+            let names = found.assumed_external_macros.known().expect("complete external names");
+            assert!(names.contains("API"));
+            assert!(
+                u.at_opts(cut, &PlacementOptions::with_a5_allowlist(names.iter().cloned()))
+                    .is_err()
+            );
+            let replay = PlacementOptions::with_a5_allowlist(names.iter().cloned())
+                .with_a6_observed_configurations(true);
+            assert_eq!(u.at_opts(cut, &replay), Ok(found.clone()));
+            let dropped =
+                PlacementOptions::with_a5_allowlist(["LINK_SHARED", "CREATE_SHARED", "visibility"])
+                    .with_a6_observed_configurations(true);
+            assert!(u.at_opts(cut, &dropped).is_err());
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "API"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
+            );
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &discovery);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            let ms = "#ifdef _MSC_VER";
+            let fallback = "#ifndef API";
+            let last = u32::try_from(header.rfind(fallback).unwrap()).unwrap();
+            let expected = [
+                (2, ms, wp5296_directive_range(&header, ms)),
+                (4, fallback, (last, last + u32::try_from(fallback.len()).unwrap())),
+            ]
+            .map(|(chain_id, condition, byte_range)| WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(u.file("dep.h")).to_owned(),
+                chain_id,
+                arm_index: 0,
+                byte_range,
+                condition_text: condition.to_owned(),
+            });
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(expected.into()));
+            assert_eq!(found.assumed_observed_arms, ev.assumed_observed_arms);
+        });
+    }
+}
+
+#[test]
+fn wp5309_export_annotation_refuses_other_bodies_and_positions() {
+    let dir = scratch::scratch("wp5309-negative");
+    let source =
+        format!("{WP5309_EXPORT}API int annotate();\nnamespace legacy {{ int moved(); }}\n");
+    let mut variants = Vec::new();
+    for body in [
+        "namespace x {",
+        "}",
+        "extern \"C\" {",
+        "int extra;",
+        "A ## B",
+        "# a",
+        "__declspec(dllexport) x",
+        "__declspec(alias)",
+        "OPENX",
+    ] {
+        variants.push(source.replace("__declspec(dllexport)", body));
+    }
+    for extra in [
+        "#if 0\nint n = API value;\n#endif",
+        "#if 0\nvoid f(API);\n#endif",
+        "#define WRAP API",
+        "#define CHK defined(dllimport)",
+        "#if 0\n#define dllimport namespace\n#endif",
+        "#if 0\n#undef API\n#endif",
+        "#define QUOTE(x) #x\nconst char *s = QUOTE(API);",
+    ] {
+        variants.push(format!("{source}{extra}\n"));
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for src in &variants {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "API",
+                    &PlacementOptions::with_a6(),
+                );
+                assert!(matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)), "{src} {ev:?}");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                let replay = PlacementOptions::with_a5_allowlist([
+                    "API",
+                    "LINK_SHARED",
+                    "CREATE_SHARED",
+                    "visibility",
+                ])
+                .with_a6_observed_configurations(true);
+                assert!(u.at_opts(before(src, "int moved()"), &replay).is_err(), "{src}");
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5309_live_log_paste_stays_held() {
+    let dir = scratch::scratch("wp5309-log");
+    let src = "#if !defined(LOG)\n#define LOG(severity) sink(GTEST_##severity)\n#endif\nenum { GTEST_Info }; inline int sink(int s) { return s; } inline int log() { return LOG(Info); }\nnamespace legacy { int moved(); }\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+            let discover =
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+            assert!(u.at_opts(before(src, "int moved()"), &discover).is_err());
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LOG", &discover);
+            assert_eq!(
+                ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste)
+            );
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
