@@ -58,7 +58,7 @@ pub(crate) enum LateNode {
     /// mark (`TemplState::selection_miss`, first declaration; rule S,
     /// WP-5142).
     Selection(DeclId),
-    /// A namespace variable's initializer value bit (WP-5081).
+    /// A namespace or instantiated variable's initializer value bit (WP-5081).
     InitializerValue(DeclId),
 }
 
@@ -273,7 +273,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Whether no namespace initializer value bit is set or pending.
+    /// Whether no initializer value bit is set or pending.
     pub(super) fn no_value_init_bits(&self) -> bool {
         if !self.templ.value_init_miss.is_empty() {
             return false;

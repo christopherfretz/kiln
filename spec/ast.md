@@ -17198,9 +17198,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   which is not `constexpr`, since no constant expression reads its value. For an ordinary `const` or
   `constexpr` variable of complete written type, an initializer-only miss and its late waits belong
   to the initializer's value part (WP-5081). Variable-template patterns and specializations retain
-  declaration accounting. A potentially evaluated lvalue-to-rvalue conversion, an
-  implicit copy or move that reads the object, or a constant evaluation that loads its stored value
-  reads that part. A constant evaluation follows the object through pointers and subobjects. Merely
+  declaration accounting. When evaluating a static data member or variable template specialization,
+  the constant evaluator also records the initializer value parts it loads through pointers and
+  references. A missed load or pending wait follows the concrete object's value even when the
+  instantiation blocks events from reaching an enclosing reader. A potentially evaluated
+  lvalue-to-rvalue conversion, an implicit copy or move that reads the object, or a constant
+  evaluation that loads its stored value reads that part. A constant evaluation follows the object through pointers and subobjects. Merely
   naming it for its type or address leaves that part unread, including `decltype(v)`, `decltype((v))`,
   and `&v` as a non-type template argument. An initializer that determines a deduced type, an omitted
   bound, or a reference's designator still contributes to the declaration extent. PCH snapshots and

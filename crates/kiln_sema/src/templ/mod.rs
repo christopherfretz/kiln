@@ -479,7 +479,8 @@ pub struct TemplState {
     /// WP-5026). Carried in PCH snapshots and module images.
     pub(crate) extent_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Namespace-scope variables of written type whose initializer alone
-    /// missed. A use of the stored value charges its reader (WP-5081).
+    /// missed, and instantiated variables that loaded a missed value.
+    /// A use of the stored value charges its reader (WP-5081).
     /// Carried in PCH snapshots and module images by first declaration.
     pub(crate) value_init_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Rule S (spec/ast.md §18.14.11, WP-5142), keyed by first declaration:

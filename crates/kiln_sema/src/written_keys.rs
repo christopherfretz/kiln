@@ -912,8 +912,10 @@ pub(crate) enum OnDemandPart {
     Body,
     /// Function body reached to deduce a placeholder return type.
     ReturnTypeDeduction,
-    /// Variable or static data member initializer reached by evaluation or instantiation.
+    /// Variable or static data member initializer reached by instantiation.
     Initializer,
+    /// Evaluation of the initialization itself, which reads its value part.
+    InitializerEvaluation,
     /// Variable or static data member initializer reached to deduce a placeholder/unknown-bound type.
     VarTypeDeduction,
     /// Function default argument expression.
@@ -11114,7 +11116,9 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        if kind == OnDemandPart::Initializer {
+        // Instantiating an initializer can be a side effect of taking
+        // its object's address. Only evaluation needs the stored value.
+        if kind == OnDemandPart::InitializerEvaluation {
             self.probe_initializer_value(entity);
         }
         let mut teed = false;
@@ -11126,7 +11130,9 @@ impl Sema<'_, '_> {
             OnDemandPart::ReturnTypeDeduction | OnDemandPart::VarTypeDeduction => {
                 ExtentChargeEvent::DeducedType
             }
-            OnDemandPart::Initializer | OnDemandPart::Enum => ExtentChargeEvent::VarInit,
+            OnDemandPart::Initializer
+            | OnDemandPart::InitializerEvaluation
+            | OnDemandPart::Enum => ExtentChargeEvent::VarInit,
             OnDemandPart::DefaultArg
             | OnDemandPart::DefaultMemberInit
             | OnDemandPart::ExceptionSpec => ExtentChargeEvent::MemberPart,
@@ -11272,7 +11278,9 @@ impl Sema<'_, '_> {
                 }
                 false
             }
-            OnDemandPart::Initializer | OnDemandPart::VarTypeDeduction => {
+            OnDemandPart::Initializer
+            | OnDemandPart::InitializerEvaluation
+            | OnDemandPart::VarTypeDeduction => {
                 if self.var_partial_selection_charges(entity, holder) {
                     return false;
                 }
@@ -11321,7 +11329,8 @@ impl Sema<'_, '_> {
                 {
                     return true;
                 }
-                (kind == OnDemandPart::Initializer && self.reevaluate_trait_initializer(entity))
+                (kind != OnDemandPart::VarTypeDeduction
+                    && self.reevaluate_trait_initializer(entity))
                     || var_init.is_some_and(|d| self.delegate_on_extent(holder, entity, d))
             }
             OnDemandPart::DefaultArg => self.default_arg_is_proved(entity),
@@ -21757,6 +21766,34 @@ impl Sema<'_, '_> {
     /// evidence. The Oven traces reads only for such evaluations.
     pub(crate) fn observes_initializer_values(&self) -> bool {
         !self.no_value_init_bits() && self.extent_events_recorded()
+    }
+
+    /// An instantiated initializer may be evaluated under a blocked holder.
+    /// Its value still has later readers, including ones in another unit.
+    pub(crate) fn traces_instantiated_initializer(&self, v: DeclId) -> bool {
+        self.records_written_refs()
+            && self.ast.written_refs.subst_keys_on()
+            && !self.no_value_init_bits()
+            && self.kind_of(v) == DeclKind::Var
+            && !self.ast.decls.get(v).ctx().is_some_and(|c| self.kind_of(c).is_function())
+            && (self.ast.spec_info(v).is_some() || self.ast.instantiated_from(v).is_some())
+    }
+
+    /// Keep actual global loads on the concrete initializer, separately from
+    /// any declaration evidence. A load through a pointer or reference may
+    /// name no missed variable in the substituted expression (WP-5081).
+    pub(crate) fn record_instantiated_initializer_reads(&mut self, v: DeclId, reads: &[DeclId]) {
+        let owner = self.ast.first(v);
+        for &d in reads {
+            let source = self.ast.first(d);
+            if self.templ.value_init_miss.contains(&source) {
+                self.insert_initializer_value_miss(owner);
+                return;
+            }
+            if let Some(edge) = self.late_node_edge(LateNode::InitializerValue(source)) {
+                self.late_publish(LateNode::InitializerValue(owner), &[edge]);
+            }
+        }
     }
 
     /// Reads the initializer's value part (WP-5081). Declaration and

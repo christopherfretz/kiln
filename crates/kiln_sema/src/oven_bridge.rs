@@ -241,9 +241,9 @@ impl EvalAnswer for PreparedStub {
 enum EvalRoot {
     /// Expression root not yet passed to [`Sema::note_key_constexpr_eval`].
     Expr(ExprId),
-    /// Expression root already noted before a cache lookup (`eval_const`,
-    /// `eval_const_at`).
-    Noted,
+    /// Expression root already noted by the caller, with its destination
+    /// object for an initializer.
+    Noted(Option<DeclId>),
     /// Variable initializer / destruction evaluation root.
     Var(DeclId),
     /// Function call evaluation root.
@@ -655,9 +655,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     ) -> R {
         match root {
             EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
-            EvalRoot::Noted | EvalRoot::Continuation => {}
+            EvalRoot::Noted(_) | EvalRoot::Continuation => {}
             EvalRoot::Var(v) => self.with_body_extents_hidden(|this| {
-                this.reach_part(crate::written_keys::OnDemandPart::Initializer, v);
+                this.reach_part(crate::written_keys::OnDemandPart::InitializerEvaluation, v);
             }),
             EvalRoot::Call(func) => self.with_body_extents_hidden(|this| {
                 this.reach_part(crate::written_keys::OnDemandPart::Body, func);
@@ -673,7 +673,11 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         let year = Bridge { sema: self, run: None }.cxx_year();
         oven.set_cxx_year(year);
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
-        let observe = self.observes_initializer_values();
+        let owner = match root {
+            EvalRoot::Noted(Some(v)) if self.traces_instantiated_initializer(v) => Some(v),
+            _ => None,
+        };
+        let observe = owner.is_some() || self.observes_initializer_values();
         let (r, reads) = self.with_sub_engine_frame(|s| {
             let eval = |o: &mut Oven| f(o, &mut Bridge { sema: s, run: None });
             if observe { oven.with_global_value_reads(eval) } else { (eval(&mut oven), Vec::new()) }
@@ -681,6 +685,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.inst.eval_loc = saved;
         self.oven = Some(oven);
         if !reads.is_empty() {
+            if let Some(v) = owner {
+                self.record_instantiated_initializer_reads(v, &reads);
+            }
             self.with_body_extents_hidden(|s| {
                 for d in reads {
                     s.probe_initializer_value(d);
@@ -811,6 +818,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // it read through pointers. Active value readers replay that
         // evaluation, as the source capsule allows.
         if !self.observes_initializer_values()
+            && !ctx.object.is_some_and(|v| self.traces_instantiated_initializer(v))
             && let Some(v) = self.carried_lookup(e, &ctx)
         {
             if self.clang_compat < 22 && self.ast.has_eval_rejected() {
@@ -837,7 +845,9 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // No local lives across the evaluation for this: `eval_const`
         // recurses with instantiation, a frame per level (WP-2410).
         self.clear_host_call_failed();
-        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| oven.evaluate(b, e, ctx));
+        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted(ctx.object), |oven, b| {
+            oven.evaluate(b, e, ctx)
+        });
         if let Some(p) = probe {
             self.carried_record(&p, e, &r);
         }
@@ -868,7 +878,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_pending_deleted_in(&[e]);
         self.note_key_constexpr_eval(e);
         self.clear_host_call_failed();
-        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| {
+        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted(ctx.object), |oven, b| {
             oven.evaluate_in(b, e, ctx, Some(at))
         });
         if r.is_err() && self.host_call_failed() {
@@ -1020,7 +1030,12 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         if !self.eval_stack_ok(e) {
             return None;
         }
-        self.with_oven(None, EvalRoot::Expr(e), |oven, b| oven.fold_constant_init(b, e, var))
+        // A static const integral initializer is cached by fix_const_int_init
+        // even without constexpr. Retain its loads just as eval_const does.
+        self.note_key_constexpr_eval(e);
+        self.with_oven(None, EvalRoot::Noted(Some(var)), |oven, b| {
+            oven.fold_constant_init(b, e, var)
+        })
     }
 
     /// How the initializer `e` of variable `var` of static or thread

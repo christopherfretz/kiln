@@ -14998,22 +14998,11 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
 #[test]
 fn wp5081_namespace_initializer_value_evidence_carries() {
     let dir = scratch("wp5081-value-carry");
-    let header = "\
-template <class T, T V> struct IC { static constexpr T value = V; };
-template <class T> struct W { W() noexcept(sizeof(T) == sizeof(WORLD)); };
-inline constexpr bool value = noexcept(W<long>());
-inline constexpr const bool *pointer = &value;
-constexpr bool read_ptr(const bool *p) { return *p; }
-";
-    let consumer = "\
-template <class T> using Type = decltype((T{}, value));
-template <class T> using Address = IC<const bool *, sizeof(T) ? &value : nullptr>;
-template <class T> using Value = IC<bool, sizeof(T) ? value : false>;
-template <class T> using Indirect = IC<bool, read_ptr(sizeof(T) ? pointer : nullptr)>;
-static_assert(__is_same(Type<int>, const bool &) && Address<int>::value == &value);
-static_assert(Value<int>::value == __is_same(WORLD, long));
-static_assert(Indirect<int>::value == Value<int>::value);
-";
+    let (header, consumer) = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/wp5081-instantiated-values.hpp"
+    )
+    .split_once("// Consumer\n")
+    .unwrap();
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for world in ["-DWORLD=int", "-DWORLD=long"] {
             check_wp5081_value_carry(&dir, header, consumer, compat, world);
@@ -15035,7 +15024,27 @@ fn check_wp5081_value_carry(dir: &Path, header: &str, consumer: &str, compat: &s
     };
     let dump = ["-fsyntax-only", "-fkiln-dump-written-refs"];
     let (direct, _) = run(&[&dump[..], &["-include", "h.hpp", "use.cpp"]].concat());
-    for (name, expected) in [("Type", 0), ("Address", 0), ("Value", 1), ("Indirect", 1)] {
+    for (name, expected) in [
+        ("Type", 0),
+        ("Address", 0),
+        ("MemberType", 0),
+        ("MemberAddress", 0),
+        ("ColdAddress", 0),
+        ("Dead", 0),
+        ("Later", 1),
+        ("Value", 1),
+        ("Indirect", 1),
+        ("Ptr", 1),
+        ("Ref", 1),
+        ("PtrArg", 1),
+        ("RefArg", 1),
+        ("Var", 1),
+        ("VarRef", 1),
+        ("ConstPtr", 1),
+        ("ConstRef", 1),
+        ("Chain", 1),
+        ("Warm", 1),
+    ] {
         let label = format!("{name}<int>");
         assert!(
             direct.get(&label).is_some_and(|s| s.ends_with(&format!("unaccounted={expected}"))),

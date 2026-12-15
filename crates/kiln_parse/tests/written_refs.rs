@@ -41047,6 +41047,40 @@ static_assert(__is_same(AutoType<int>, const bool &) && __is_same(AutoRef<int>, 
     }
 }
 
+/// WP-5081: loads during a template initializer belong to the concrete
+/// object even under an instantiation barrier. The clean twin computes
+/// exactly the same values with a fully accounted initializer.
+#[test]
+fn wp5081_instantiated_initializer_value_reads() {
+    let src = include_str!(
+        "../../../tests/conformance/written_refs/Inputs/wp5081-instantiated-values.hpp"
+    );
+    let clean = src.replace("noexcept(W<long>())", "__is_same(WORLD, long)");
+    assert_ne!(clean, src);
+    let loads = [
+        "Value", "Indirect", "Ptr", "Ref", "PtrArg", "RefArg", "Var", "VarRef", "ConstPtr",
+        "ConstRef", "Chain", "Warm", "Later",
+    ];
+    let queries = ["Type", "Address", "MemberType", "MemberAddress", "ColdAddress", "Dead"];
+    for compat in [19, 22] {
+        for world in ["int", "long"] {
+            for (source, charged) in [(src, true), (clean.as_str(), false)] {
+                let (accounts, dump) =
+                    key_accounts("instantiated_init.cpp", &source.replace("WORLD", world), compat);
+                for label in loads.iter().chain(&queries) {
+                    let key = format!("alias:{label}<int>");
+                    let miss = u16::from(charged && loads.contains(label));
+                    assert_eq!(
+                        accounts.get(&key),
+                        Some(&Some(miss)),
+                        "{key}: {world}, compat {compat}, charged={charged}\n{dump}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The keys of `extent-namespace-read-coverage.cpp` charged under both
 /// values: a typedef or alias named in a nested-name-specifier, a call
 /// through a `constexpr` variable holding a closure (conservative, a clean
