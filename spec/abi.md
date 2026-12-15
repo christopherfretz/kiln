@@ -2851,8 +2851,10 @@ Only spellings in a matching position contribute. For example, the
 return type of a static member does not supply a class prefix site.
 A parameter excludes its default argument. An explicit instantiation
 supplies written and deduced template argument sites in its own
-signature even when it inherits an earlier definition. A repeated
-spelling can have several sites even when the ABI compresses later
+signature even when it inherits an earlier definition. When a
+specialization encodes a dependent result such as `T::type`, its
+concrete return type can enter only through the tag trial. Its site is
+the written return type of the directive. A repeated spelling can have several sites even when the ABI compresses later
 mentions into substitutions. An implicit prefix or type can have only a
 declaration location, or no source site for a synthesized name. The
 written-reference table supplies locations. The mangler supplies the

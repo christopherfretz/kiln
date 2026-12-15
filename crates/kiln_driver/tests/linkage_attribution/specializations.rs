@@ -284,3 +284,23 @@ int use() { return wrap(old::Item{}); }
         },
     );
 }
+
+#[test]
+fn bound_signature_distinguishes_a_tag_trial_from_written_template_arguments() {
+    let source = "namespace old { struct R {}; struct Item { using type=R; }; }
+template<class T> typename T::type get(T) { return {}; }
+template old::R get<old::Item>(old::Item);";
+    parse(source, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let result = key(&tu, "old::R");
+        let item = key(&tu, "old::Item");
+        let symbol = first(&tu, "get");
+        let trial = super::dependency(symbol, result);
+        assert!(trial.tag_conditional, "{trial:?}");
+        assert_eq!(trial.occurrences.len(), 1);
+        assert_eq!(trial.occurrences[0].offset as usize, source.find("R get<").unwrap());
+        assert_eq!(super::offsets(symbol, item), [144, 155]);
+        compare(&tu, &[item]);
+        compare(&tu, &[result]);
+    });
+}
