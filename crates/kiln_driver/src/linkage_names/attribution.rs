@@ -45,7 +45,7 @@ pub enum DependencySites {
 pub enum SiteCause {
     /// Expansion locations do not separate the signature from other operands.
     MacroExpansion,
-    /// The conversion-type-id supplies a deduced template argument.
+    /// A written conversion-type-id supplies a deduced template argument.
     ConversionTemplate,
     /// A concrete result spelling could not be paired with its specialization.
     SpecializationResult,
@@ -165,12 +165,20 @@ impl TuLinkage {
 
 type Files = FxHashMap<FileId, Arc<str>>;
 
+// Retain the target and position of a reference hidden by a collapsed
+// expansion, but never offer its ambiguous location as a spelling.
+#[derive(Clone, Copy)]
+enum Candidate {
+    Written(Loc),
+    Collapsed,
+}
+
 /// Signature sites are indexed by enclosing declaration and resolved
 /// target. A reference to the same target in a different function must
 /// not be charged to this one.
 pub(super) struct Attributor {
     enabled: bool,
-    refs: FxHashMap<(DeclId, DeclId), Vec<(NamePosition, Loc)>>,
+    refs: FxHashMap<(DeclId, DeclId), Vec<(NamePosition, Candidate)>>,
     keys: FxHashMap<DeclId, Option<Arc<[u8]>>>,
 }
 
@@ -211,10 +219,20 @@ impl Attributor {
             let Some(target) = r.entity else { continue };
             let Some(mut owner) = ast.written_refs.declared(id).or(r.enclosing) else { continue };
             let loc = r.range.lo;
+            let mut candidate = Candidate::Written(loc);
+            let mut excluded = |start| {
+                if fe.sm.is_macro_loc(loc) && fe.sm.expansion_loc(loc) == fe.sm.expansion_loc(start)
+                {
+                    candidate = Candidate::Collapsed;
+                    false
+                } else {
+                    same_file_at_or_after(fe.sm, loc, start)
+                }
+            };
             let parameter = ast.decls.get(owner).kind() == DeclKind::ParmVar;
             if parameter {
                 if let Some(arg) = ast.decls.param(owner).and_then(|p| p.default_arg)
-                    && same_file_at_or_after(fe.sm, loc, ast.begin_loc(arg))
+                    && excluded(ast.begin_loc(arg))
                 {
                     continue;
                 }
@@ -230,7 +248,7 @@ impl Attributor {
             let directive = ast.explicit_inst_qualifiers(owner).next().is_some();
             if !directive
                 && let Some(body) = ast.decls.function(owner).and_then(|f| f.body)
-                && same_file_at_or_after(fe.sm, loc, ast.stmts.get(body).loc())
+                && excluded(ast.stmts.get(body).loc())
             {
                 continue;
             }
@@ -270,7 +288,7 @@ impl Attributor {
                 }
             } else if ast.decls.get(owner).kind() == DeclKind::Var {
                 if let Some(init) = ast.decls.var(owner).and_then(|v| v.init)
-                    && same_file_at_or_after(fe.sm, loc, ast.begin_loc(init))
+                    && excluded(ast.begin_loc(init))
                 {
                     continue;
                 }
@@ -280,7 +298,7 @@ impl Attributor {
             };
             refs.entry((ast.entity_key(owner), ast.entity_key(target)))
                 .or_default()
-                .push((position, loc));
+                .push((position, candidate));
         }
         Self { enabled: fe.parse_options.written_refs, refs, keys: FxHashMap::default() }
     }
@@ -338,7 +356,12 @@ impl Attributor {
             };
             let mut locations = dep.occurrences.to_vec();
             let mut matched = false;
-            self.sites(ast, owner, d, position, |loc| {
+            let mut collapsed = false;
+            self.sites(ast, owner, d, position, |candidate| {
+                let Candidate::Written(loc) = candidate else {
+                    collapsed = true;
+                    return;
+                };
                 if let Some(site) = location(sm, files, loc) {
                     matched = true;
                     if !locations.contains(&site) {
@@ -348,7 +371,8 @@ impl Attributor {
             });
             dep.occurrences = locations.into();
             if !matched && dep.sites == DependencySites::Exact {
-                dep.sites = DependencySites::Incomplete(missing_site(ast, sm, owner, position));
+                dep.sites =
+                    DependencySites::Incomplete(missing_site(ast, owner, position, collapsed));
             }
         }
         Ok(out.into_boxed_slice())
@@ -360,7 +384,7 @@ impl Attributor {
         owner: DeclId,
         d: DeclId,
         position: NamePosition,
-        mut add: impl FnMut(Loc),
+        mut add: impl FnMut(Candidate),
     ) {
         let target = ast.entity_key(d);
         for source in
@@ -369,13 +393,13 @@ impl Attributor {
                 .flatten()
         {
             if let Some(occurrences) = self.refs.get(&(ast.entity_key(source), target)) {
-                for &(written, loc) in occurrences {
+                for &(written, candidate) in occurrences {
                     if written == position
                         || (written == NamePosition::Result && position == NamePosition::ResultTags)
                         || (written == NamePosition::TemplateArgument
                             && matches!(position, NamePosition::Result | NamePosition::Parameter))
                     {
-                        add(loc);
+                        add(candidate);
                     }
                 }
             }
@@ -383,17 +407,31 @@ impl Attributor {
     }
 }
 
-fn missing_site(ast: &Ast, sm: &SourceManager, owner: DeclId, position: NamePosition) -> SiteCause {
-    let decl = ast.decls.get(owner);
-    if sm.is_macro_loc(decl.loc()) {
+fn missing_site(ast: &Ast, owner: DeclId, position: NamePosition, collapsed: bool) -> SiteCause {
+    if collapsed {
         return SiteCause::MacroExpansion;
     }
-    if ast.spec_info(owner).is_some() {
-        if decl.kind() == DeclKind::CXXConversion {
-            return SiteCause::ConversionTemplate;
-        }
-        if matches!(position, NamePosition::Result | NamePosition::ResultTags) {
-            return SiteCause::SpecializationResult;
+    // An implicit instantiation has no written specialization signature.
+    // Neither its owner's location nor its pattern supplies that evidence.
+    let written = ast.spec_info(owner).is_some_and(|(_, info)| {
+        matches!(
+            info.kind,
+            SpecKind::ExplicitSpecialization
+                | SpecKind::ExplicitInstantiationDeclaration
+                | SpecKind::ExplicitInstantiationDefinition
+        )
+    });
+    if written {
+        match position {
+            NamePosition::TemplateArgument
+                if ast.decls.get(owner).kind() == DeclKind::CXXConversion =>
+            {
+                return SiteCause::ConversionTemplate;
+            }
+            NamePosition::Result | NamePosition::ResultTags => {
+                return SiteCause::SpecializationResult;
+            }
+            _ => {}
         }
     }
     SiteCause::NotWritten
