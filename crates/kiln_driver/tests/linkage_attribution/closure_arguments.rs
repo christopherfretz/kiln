@@ -228,3 +228,99 @@ fn named_namespace_template_defaults_remain_undetermined() {
         }
     });
 }
+
+/// [dcl.fct.default], [temp.over.link]. Numbering restarts for each
+/// parameter of each function. In particular, two instantiations of the
+/// same member template use the same written default.
+#[test]
+fn equal_default_argument_closures_include_the_enclosing_function() {
+    let src = "
+struct S {
+  S(int a = k([](auto){return 1;}), int b = k([](auto){return 2;})) {}
+  int operator()(int a = k([](auto){return 3;})) const {return a;}
+  int m(int a = k([](auto){return 5;})) const {return a;}
+  template<class U> static int t(U, int a = k([](auto){return 4;})){return a;}
+  virtual int v(int a = k([](auto){return 6;})) const {return a;}
+  friend int fr(S const&, int a = k([](auto){return 7;})){return a;}
+};
+int use() { S s; return s()+s.m()+S::t(1)+S::t(1.0)+s.v()+fr(s); }
+";
+    parse(&format!("{K}{src}"), true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let mut functions = BTreeSet::new();
+        let mut arguments = BTreeSet::new();
+        let mut symbols = BTreeSet::new();
+        for entity in tu.entities.iter().filter(|e| e.qualified_name.as_ref() == "k") {
+            let [symbol] = entity.symbols.as_deref().unwrap() else { panic!("{entity:?}") };
+            let (_, spec) = fe.ast.spec_info(entity.decl).unwrap();
+            let ArgView::Type(ty) = fe.ast.types.args(spec.args)[0].view() else { panic!() };
+            let closure = fe.ast.types.as_record(ty).unwrap();
+            let arg = decl_identity_key(fe.ast, fe.sm, closure, None).unwrap();
+            functions.insert(entity.key.as_deref().unwrap());
+            arguments.insert(arg);
+            symbols.insert(symbol.name.as_ref());
+        }
+        assert_eq!(symbols.len(), 8);
+        assert_eq!(functions.len(), 8, "default argument specializations");
+        assert_eq!(arguments.len(), 8, "closure argument keys");
+    });
+}
+
+/// [temp.param], [expr.prim.lambda.closure]. A type-only class or an
+/// alias supplies no symbols to stand in for its default argument's call
+/// operator. A variable's own unknown must not mask a missing operator.
+#[test]
+fn template_default_operators_are_visible_to_namespace_queries() {
+    for (declaration, call, variable) in [
+        (
+            "template<class F = decltype([](int x){return x;})> struct B { using type = F; };",
+            "n::B<>::type{}(1)",
+            None,
+        ),
+        ("template<class F = decltype([](int x){return x;})> using Al = F;", "n::Al<>{}(3)", None),
+        (
+            "template<auto F = [](int x){return x;}> struct B { static constexpr auto g = F; };",
+            "n::B<>::g(1)",
+            Some("n::B<>::g"),
+        ),
+        (
+            "template<auto F = [](int x){return x;}> inline constexpr auto vf = F;",
+            "n::vf<>(1)",
+            Some("n::vf"),
+        ),
+    ] {
+        let src = format!(
+            "namespace n {{ {declaration} }}
+             inline int u() {{ return {call}; }}
+             int use() {{ return u(); }}"
+        );
+        parse(&src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let name = DeclName::ident(fe.ast.symbols().get("n").unwrap());
+            let ns = fe.ast.lookup_local(fe.ast.tu, name).single().unwrap();
+            let ns_key = decl_identity_key(fe.ast, fe.sm, ns, None).unwrap();
+            compare(&tu, &[&ns_key]);
+            let DependencyMatches::Partial { undetermined, .. } =
+                tu.symbols_depending_on(&[&ns_key])
+            else {
+                panic!("omitted closure for {declaration}")
+            };
+            for expected in std::iter::once("n::(anonymous class)::operator()").chain(variable) {
+                let entity = tu
+                    .entities
+                    .iter()
+                    .position(|e| e.qualified_name.as_ref() == expected)
+                    .unwrap_or_else(|| panic!("missing {expected} for {declaration}"));
+                assert!(tu.entities[entity].key.is_none());
+                assert!(
+                    undetermined.contains(&Undetermined {
+                        entity,
+                        symbol: None,
+                        cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity)
+                    }),
+                    "{expected} for {declaration}"
+                );
+            }
+        });
+    }
+}
