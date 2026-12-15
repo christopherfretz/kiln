@@ -14167,9 +14167,26 @@ qualifier and explicit template arguments, plus the object and access form
 for a member. The key also preserves pack expansions, the operand and kind
 of a unary type or expression trait, and value initialization. A deduction
 guide identifies its class template and keeps its function signature.
-Unsupported expressions still make the key unavailable. An unconstrained
-namespace friend instantiated from a
-class template uses its instantiated signature, which also identifies its
+Dependent signatures preserve the parameter depth, position and kind of
+a pack in `sizeof...`, the operand of `noexcept`, and the condition and
+both arms of a conditional expression. A substituted non-type parameter
+encodes its replacement. Unsupported expressions still make the key
+unavailable.
+
+A specialization key (WP-5342) contains its kind, its primary template's
+identity and canonical arguments. Type aliases transparently name the
+same type. Each named entity in an argument uses its own semantic
+identity, recursively. A partial specialization retains its template
+head and canonical argument pattern. An instantiated member also identifies
+the owning specialization and the member pattern. Externally numbered
+closures use their semantic owner, call-operator template head and
+signature without a deduced result, and the discriminator among equal
+signatures. The template head records whether each parameter was
+written or invented for an `auto` parameter, distinguishing `[](auto) {}`
+from `[]<class T>(T) {}`. An unnumbered closure has no such identity.
+
+An unconstrained namespace friend instantiated from a class template
+uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
 identifies the introducer actually found, including its scope, nominated
@@ -24448,8 +24465,19 @@ without an initializer, unless that declaration itself carries GNU
 not a variable is not. Helpers: `Ast::is_in_class_static`,
 `Ast::is_static_local`, `Ast::is_function_local`.
 
-The finished-unit answer is complete: every input is a declaration's own
-specifiers, initializer, attributes and contexts.
+A specialization of a static member variable template may be listed
+in the class while its definition was instantiated from a pattern at
+namespace scope ([temp.inst]/7). In that case
+`Ast::out_of_line_var_instantiation` returns the defining pattern and the
+concrete variable counts as a definition. An explicit instantiation
+declaration and a reference that has yet to instantiate the pattern's
+initializer (for example, a use only in `sizeof` or `decltype`) do not
+supply such a definition. An out-of-class primary or partial specialization
+can define zero-initialized storage without an initializer ([basic.def]/2,
+[class.static.data]). The initializer requirement in [temp.expl.spec]/14
+applies only to explicit specializations. For an odr-used
+`template<class T> int Partial::n<T*>;`, Kiln and GCC provide storage.
+Clang 19 and 22 leave the reference undefined.
 
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 
