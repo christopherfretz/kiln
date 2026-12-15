@@ -61,6 +61,7 @@ pub(super) struct Inputs {
     sites: Vec<Site>,
     defs: FxHashMap<Symbol, Vec<Definition>>,
     invalid: FxHashSet<Symbol>,
+    removals: FxHashMap<Symbol, Vec<Loc>>,
     errors: Vec<Loc>,
 }
 
@@ -186,6 +187,57 @@ impl Inputs {
     pub(super) fn error(&mut self, hash: Loc) {
         self.errors.push(hash);
     }
+    pub(super) fn platform_undef(&mut self, sym: Symbol, hash: Loc) {
+        self.removals.entry(sym).or_default().push(hash);
+    }
+
+    /// A system reset disqualifies user dominance. For a platform-only
+    /// name, retain just live definitions after every recorded removal.
+    fn after_removals(
+        &self,
+        cx: &Context<'_>,
+        sym: Symbol,
+        defs: &[Definition],
+        origins: &mut [Binding],
+        instances: &FxHashMap<FileId, Vec<Loc>>,
+    ) {
+        if !defs.iter().all(|d| matches!(d.origin, Origin::Platform(_))) {
+            for binding in origins.iter_mut() {
+                if !matches!(binding, Binding::User(_)) || self.removals.contains_key(&sym) {
+                    *binding = Binding::None;
+                }
+            }
+            return;
+        }
+        let Some(removals) = self.removals.get(&sym) else {
+            return;
+        };
+        for &hash in removals {
+            let Some((file, off)) = cx.sm.offset_of(hash) else {
+                origins.fill_with(|| Binding::None);
+                return;
+            };
+            let Some(bases) = instances.get(&file) else {
+                origins.fill_with(|| Binding::None);
+                return;
+            };
+            for &base in bases {
+                let Some(at) = cx.sm.loc_in_range_of(base, off) else {
+                    origins.fill_with(|| Binding::None);
+                    return;
+                };
+                let removal = tu_path(cx.sm, cx.index, base, at);
+                for origin in origins.iter_mut() {
+                    if let Binding::Platform(paths) = origin {
+                        paths.retain(|p| cx.precedes(&removal, p));
+                    } else {
+                        *origin = Binding::None;
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn invalidate(&mut self, sym: Symbol) {
         self.invalid.insert(sym);
     }
@@ -245,7 +297,12 @@ impl Inputs {
                             covered.insert(c);
                         }
                     }
-                    defs.iter().map(|d| d.binding(cx, &instances, &covered)).collect::<Vec<_>>()
+                    let mut origins = defs
+                        .iter()
+                        .map(|d| d.binding(cx, &instances, &covered))
+                        .collect::<Vec<_>>();
+                    self.after_removals(cx, sym, defs, &mut origins, &instances);
+                    origins
                 });
                 let stable = !self.invalid.contains(&sym)
                     && !table.pragma_pushed_or_popped.contains(&sym)

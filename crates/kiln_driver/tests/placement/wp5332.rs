@@ -260,6 +260,7 @@ fn wp5332_binding_uses_includer_arms_and_instance_order() {
     std::fs::write(dir.join("test.h"), "#if HAVE_Z\n#endif\n").unwrap();
     std::fs::write(dir.join("sys/maybe.h"), "#ifdef READY\n#define HAVE_Z 1\n#endif\n").unwrap();
     std::fs::write(dir.join("sys/reset.h"), "#undef HAVE_Z\n").unwrap();
+    std::fs::write(dir.join("sys/redefine.h"), "#undef HAVE_Z\n#define HAVE_Z 1\n").unwrap();
     for (label, prefix, admits) in [
         ("same_arm", "#ifdef A\n#include \"def.h\"\n#include \"test.h\"\n#endif\n", true),
         ("sibling", "#ifdef A\n#include \"def.h\"\n#else\n#include \"test.h\"\n#endif\n", false),
@@ -280,6 +281,13 @@ fn wp5332_binding_uses_includer_arms_and_instance_order() {
             "#include <maybe.h>\n#if HAVE_Z\n#endif\n#define READY 1\n#include <maybe.h>\n",
             false,
         ),
+        ("reset_then_define", "#include <redefine.h>\n#if HAVE_Z\n#endif\n", true),
+        (
+            "late_redefinition",
+            "#include <late.h>\n#include <reset.h>\n#if HAVE_Z\n#endif\n#include <late.h>\n",
+            false,
+        ),
+        ("user_undef", "#undef HAVE_Z\n#include <late.h>\n#if HAVE_Z\n#endif\n", false),
         ("platform_undef", "#include <late.h>\n#include <reset.h>\n#if HAVE_Z\n#endif\n", false),
     ] {
         let frame = if matches!(label, "skipped_does_not_bind" | "platform_undef") {

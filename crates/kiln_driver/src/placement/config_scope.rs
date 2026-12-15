@@ -7406,7 +7406,7 @@ fn lex_system_header_into_table(
                     "undef" => {
                         let target = lexer.next();
                         if let TokKind::Identifier(sym) = target.kind {
-                            table.reach.invalidate(sym);
+                            table.reach.platform_undef(sym, tok.span.lo);
                         }
                         consume_to_eod(&mut lexer, target.kind);
                     }

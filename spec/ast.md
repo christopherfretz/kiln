@@ -3377,10 +3377,47 @@ The position must satisfy each step in order.
    - *open*: named by this run's `-D`/`-U` command line or in **E** (regardless
      of platform definitions), where **E** consists of the operands of `#ifdef`,
      `#ifndef`, `#elifdef`, `#elifndef`, and `defined` in non-guard
-     conditionals of user text (live or skipped), every identifier in a
-     non-guard `#if`/`#elif` expression of user text that has no read
-     definition anywhere in the unit, and the controlling macro of any
-     unconfirmed include guard. Tests in platform text are not evidence.
+     conditionals of user text (live or skipped), every unbound name
+     reached by a value test, and the controlling macro of any unconfirmed
+     include guard. Tests in platform text are not evidence. In A3', a
+     name tested for definedness is a member of **E**.
+     - A *test site* is a non-guard `#if` or `#elif` expression in user
+       text, including skipped text and unconfirmed guards. Its arm path
+       lists the enclosing non-guard arms, outermost first, including the
+       arms enclosing each include on the way to the site. A site in a
+       certified skipped inclusion has the position of its include and
+       inherits that directive's arm path before its own arms.
+     - A name is *bound* at a site only if read text contains no
+       `push_macro` or `pop_macro` of that name, the command line contains
+       no `-D` or `-U` of it, and at least one of these rules applies.
+       Both (b1) and (b2) require no `#undef` of the name in read text.
+       (b1) A user definition precedes the test in translation order and
+       its arm path is a prefix of the site's. Definitions in prefix files
+       and skipped inclusions do not bind. (b2) A conditional with an
+       `#else` ends before the test, its enclosing arm path is a prefix of
+       the site's, and every arm directly contains a definition of the name
+       or an `#error`. (b3) The last macro-state event before the site in
+       translation order is a live platform definition, including a
+       predefine in `<built-in>`. Every platform `#undef` of the name
+       precedes that definition, and there is no user definition,
+       undefinition, push or pop of the name, or command-line `-D` or `-U`.
+       For example, the platform reset and redefinition of `CHAR_BIT`
+       in `<limits.h>` precede its value test after `<climits>`.
+     - Reach starts with the identifiers in the expression, excluding
+       written `defined` and its operand, operator keywords and feature
+       tests with their operand groups as specified below. Repeatedly
+       add the non-parameter identifiers in each reached name's replacement
+       lists with the same exclusions. For a name bound only by (b3), use
+       the live platform definitions preceding the site. Otherwise use all
+       read user and platform definitions, live and skipped. External
+       replacements supplied only by a command line do not add names.
+       A value test of a bound name alone does not open that name, even
+       when another configuration's platform leaves it undefined.
+     - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves
+       `int v = HAVE_Z;` closed. With `#define HAVE_Z stable`, rescanning
+       reaches `stable`. If unbound it can change the scope of
+       `int HAVE_Z;` under `-Dstable`. A preceding `#define stable stable`
+       binds the second name too.
      **Feature-test operand exemption (`A3'-feature-test-operand`, WP-5274):**
      identifiers appearing inside the balanced parenthesized operand `(...)` of
      a preprocessor feature-test operator (`__has_cpp_attribute`,
