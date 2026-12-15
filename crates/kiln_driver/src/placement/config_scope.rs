@@ -28,10 +28,12 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::{
-    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
-    ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason,
-    PlacementAssumptions, PlacementOptions, PlacementReason, UnknownNeutralityReason,
-    WaivedArmTarget, condition_stack,
+    A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
+    AssumedObservedArms, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
+    ExternalMacroUnknown, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
+    PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
+    PlacementHazardReport, PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite,
+    UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
 /// Step-7 certification evidence: assumption bitset paired with the complete
@@ -444,6 +446,115 @@ impl CondArmMap {
         }
         deps
     }
+
+    /// Builds diagnostic [`PlacementHazardArm`] entries for every explicit arm
+    /// (and implicit `#else` arm, when present) of conditional chain `chain`
+    /// (WP-5294).
+    fn chain_arm_diagnostics(
+        &self,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        chain: CondIx,
+    ) -> Vec<PlacementHazardArm> {
+        let Some(&cid) = self.chain_id.get(&chain) else {
+            return Vec::new();
+        };
+        let Some(list) = self.chain_arms.get(&chain) else {
+            return Vec::new();
+        };
+        let mut out = Vec::with_capacity(list.explicit_arms.len() + usize::from(!list.has_else));
+        let mut any_explicit_taken = false;
+        let arm_span_and_text = |arm: CondIx| -> (String, (u32, u32), String) {
+            let crow = pp.cond(arm);
+            if crow.hash.is_file()
+                && crow.end.is_file()
+                && let Some((fid, start)) = sm.offset_of(crow.hash)
+                && let Some((efid, end)) = sm.offset_of(crow.end)
+                && fid == efid
+                && start <= end
+            {
+                let file_name = sm.file_name(fid).to_owned();
+                let text = sm.text(fid);
+                if let Some(slice) = text.get(start as usize..end as usize) {
+                    let trimmed = slice.trim_end_matches(['\r', '\n']);
+                    let trimmed_end = u32::try_from(trimmed.len())
+                        .ok()
+                        .and_then(|len| start.checked_add(len))
+                        .unwrap_or(end);
+                    let condition_text = if crow.kind() == CondKind::Endif {
+                        "implicit #else".to_owned()
+                    } else {
+                        trimmed.to_owned()
+                    };
+                    return (file_name, (start, trimmed_end), condition_text);
+                }
+                let fallback = if crow.kind() == CondKind::Endif {
+                    "implicit #else".to_owned()
+                } else {
+                    String::new()
+                };
+                return (file_name, (start, end), fallback);
+            }
+            let fallback = if crow.kind() == CondKind::Endif {
+                "implicit #else".to_owned()
+            } else {
+                String::new()
+            };
+            ("<unknown>".to_owned(), (0, 0), fallback)
+        };
+        for &arm in &list.explicit_arms {
+            let crow = pp.cond(arm);
+            let aidx = self.arm_index.get(&arm).copied().unwrap_or(0);
+            let liveness = match crow.outcome() {
+                CondOutcome::Taken => {
+                    any_explicit_taken = true;
+                    ArmLiveness::Taken
+                }
+                CondOutcome::NotTaken | CondOutcome::NotEvaluated => ArmLiveness::NotTaken,
+                CondOutcome::Dead => ArmLiveness::Skipped,
+                CondOutcome::Closes => ArmLiveness::Unknown,
+            };
+            let (file, byte_range, condition_text) = arm_span_and_text(arm);
+            out.push(PlacementHazardArm {
+                file,
+                chain_id: cid,
+                arm_index: aidx,
+                byte_range,
+                condition_text,
+                liveness,
+            });
+        }
+        if !list.has_else
+            && let Some(endif) = list.endif
+        {
+            let aidx = self
+                .arm_index
+                .get(&endif)
+                .copied()
+                .unwrap_or_else(|| u32::try_from(list.explicit_arms.len()).unwrap_or(0));
+            let liveness = match pp.cond(endif).outcome() {
+                CondOutcome::Dead => ArmLiveness::Skipped,
+                CondOutcome::Closes => {
+                    if any_explicit_taken {
+                        ArmLiveness::NotTaken
+                    } else {
+                        ArmLiveness::Taken
+                    }
+                }
+                _ => ArmLiveness::Unknown,
+            };
+            let (file, byte_range, condition_text) = arm_span_and_text(endif);
+            out.push(PlacementHazardArm {
+                file,
+                chain_id: cid,
+                arm_index: aidx,
+                byte_range,
+                condition_text,
+                liveness,
+            });
+        }
+        out
+    }
 }
 
 /// Finds the byte end (before any terminating `\r`/`\n`) of a logical
@@ -502,7 +613,7 @@ enum A5Deps {
     #[default]
     None,
     Known(BTreeSet<String>),
-    Unknown,
+    Unknown(ExternalMacroUnknown, Option<String>),
 }
 
 impl A5Deps {
@@ -516,12 +627,26 @@ impl A5Deps {
         matches!(self, Self::None)
     }
 
+    const fn unknown_reason(&self) -> Option<ExternalMacroUnknown> {
+        match self {
+            Self::Unknown(reason, _) => Some(*reason),
+            Self::None | Self::Known(_) => None,
+        }
+    }
+
+    fn unknown_macro(&self) -> Option<&str> {
+        match self {
+            Self::Unknown(_, name) => name.as_deref(),
+            Self::None | Self::Known(_) => None,
+        }
+    }
+
     fn merge(&mut self, other: &Self) {
         match (&mut *self, other) {
-            (_, Self::None) | (Self::Unknown, _) => {}
+            (_, Self::None) | (Self::Unknown(_, _), _) => {}
             (Self::None, Self::Known(b)) if b.is_empty() => {}
             (Self::None, _) => *self = other.clone(),
-            (_, Self::Unknown) => *self = Self::Unknown,
+            (_, Self::Unknown(r, name)) => *self = Self::Unknown(*r, name.clone()),
             (Self::Known(a), Self::Known(b)) => a.extend(b.iter().cloned()),
         }
     }
@@ -531,7 +656,7 @@ impl A5Deps {
             Self::None => AssumedExternalMacros::None,
             Self::Known(set) if set.is_empty() => AssumedExternalMacros::None,
             Self::Known(set) => AssumedExternalMacros::Known(set.clone()),
-            Self::Unknown => AssumedExternalMacros::Unknown,
+            Self::Unknown(_, _) => AssumedExternalMacros::Unknown,
         }
     }
 }
@@ -543,7 +668,7 @@ fn a5_policy_admits(policy: &A5ExternalMacroPolicy, deps: &A5Deps) -> bool {
     match (policy, deps) {
         (_, A5Deps::None) | (A5ExternalMacroPolicy::DiscoverAll, _) => true,
         (A5ExternalMacroPolicy::Off, _)
-        | (A5ExternalMacroPolicy::Allowlist(_), A5Deps::Unknown) => false,
+        | (A5ExternalMacroPolicy::Allowlist(_), A5Deps::Unknown(_, _)) => false,
         (A5ExternalMacroPolicy::Allowlist(allowed), A5Deps::Known(needed)) => {
             needed.iter().all(|name| allowed.contains(name))
         }
@@ -564,7 +689,7 @@ fn reason_for(witness: Option<CondWitness>) -> PlacementReason {
 
 /// Primary cause category of a configuration-scope hazard (for diagnostics and
 /// measurement).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[allow(dead_code)]
 pub(crate) enum HazardCause {
     OpenByTest,
@@ -588,6 +713,15 @@ struct Hazard {
     witness: Option<CondWitness>,
     #[allow(dead_code)]
     cause: HazardCause,
+    /// True iff an A6 waiver for this hazard was rejected solely because a
+    /// candidate waived arm or `#include` site was live in another inclusion
+    /// instance of this compile command (diagnostic classification, WP-5294).
+    a6_live_conflict: bool,
+    /// True ONLY for summarized child-header entries pushed from
+    /// `summarize_uncancelled_hazards` at an entered `#include` site (distinct
+    /// from parent-owned hazards at the same `#include` `hash`, such as an R3
+    /// unstable macro-form `#include CFG_HDR` operand).
+    from_child_summary: bool,
     /// When `Some(deps)`, this hazard arises solely from external-definition
     /// openness under A3' on head-neutral macros, so caller opt-in A5 waives it
     /// iff `a5_policy_admits(policy, deps)` and records `deps` in the answer's
@@ -617,6 +751,8 @@ impl Hazard {
             at,
             witness,
             cause,
+            a6_live_conflict: false,
+            from_child_summary: false,
             waived_by_a5: None,
             waived_by_a6: None,
             waived_by_a5_and_a6: None,
@@ -632,11 +768,18 @@ impl Hazard {
         deps: A5Deps,
     ) -> Self {
         debug_assert!(!deps.is_none(), "A5-waivable hazard must carry non-empty A5Deps or Unknown");
+        let deps = if deps.is_none() {
+            A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+        } else {
+            deps
+        };
         Self {
             at,
             witness,
             cause,
-            waived_by_a5: Some(Box::new(if deps.is_none() { A5Deps::Unknown } else { deps })),
+            a6_live_conflict: false,
+            from_child_summary: false,
+            waived_by_a5: Some(Box::new(deps)),
             waived_by_a6: None,
             waived_by_a5_and_a6: None,
             cancelled_after: None,
@@ -650,7 +793,8 @@ impl Hazard {
         cause: HazardCause,
         deps: A6Deps,
     ) -> Self {
-        let waived_by_a6 = if deps.is_live_conflict() {
+        let a6_live_conflict = deps.is_live_conflict();
+        let waived_by_a6 = if a6_live_conflict {
             None
         } else {
             debug_assert!(
@@ -663,6 +807,8 @@ impl Hazard {
             at,
             witness,
             cause,
+            a6_live_conflict,
+            from_child_summary: false,
             waived_by_a5: None,
             waived_by_a6,
             waived_by_a5_and_a6: None,
@@ -678,10 +824,15 @@ impl Hazard {
         a5: A5Deps,
         a6: A6Deps,
     ) -> Self {
-        let waived_by_a5_and_a6 = if a6.is_live_conflict() {
+        let a6_live_conflict = a6.is_live_conflict();
+        let waived_by_a5_and_a6 = if a6_live_conflict {
             None
         } else {
-            let a5 = if a5.is_none() { A5Deps::Unknown } else { a5 };
+            let a5 = if a5.is_none() {
+                A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+            } else {
+                a5
+            };
             let a6 = if a6.is_none() { A6Deps::Unknown } else { a6 };
             Some(Box::new((a5, a6)))
         };
@@ -689,6 +840,8 @@ impl Hazard {
             at,
             witness,
             cause,
+            a6_live_conflict,
+            from_child_summary: false,
             waived_by_a5: None,
             waived_by_a6: None,
             waived_by_a5_and_a6,
@@ -698,22 +851,35 @@ impl Hazard {
     }
 
     fn with_a6(mut self, deps: Option<A6Deps>) -> Self {
-        if let Some(d) = deps
-            && !d.is_live_conflict()
-        {
-            self.waived_by_a6 = Some(Box::new(if d.is_none() { A6Deps::Unknown } else { d }));
+        if let Some(d) = deps {
+            if d.is_live_conflict() {
+                self.a6_live_conflict = true;
+            } else {
+                self.waived_by_a6 = Some(Box::new(if d.is_none() { A6Deps::Unknown } else { d }));
+            }
         }
         self
     }
 
     fn with_a5_and_a6(mut self, pair: Option<(A5Deps, A6Deps)>) -> Self {
-        if let Some((a5, a6)) = pair
-            && !a6.is_live_conflict()
-        {
-            let a5 = if a5.is_none() { A5Deps::Unknown } else { a5 };
-            let a6 = if a6.is_none() { A6Deps::Unknown } else { a6 };
-            self.waived_by_a5_and_a6 = Some(Box::new((a5, a6)));
+        if let Some((a5, a6)) = pair {
+            if a6.is_live_conflict() {
+                self.a6_live_conflict = true;
+            } else {
+                let a5 = if a5.is_none() {
+                    A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+                } else {
+                    a5
+                };
+                let a6 = if a6.is_none() { A6Deps::Unknown } else { a6 };
+                self.waived_by_a5_and_a6 = Some(Box::new((a5, a6)));
+            }
         }
+        self
+    }
+
+    const fn with_a6_live_conflict(mut self, conflict: bool) -> Self {
+        self.a6_live_conflict |= conflict;
         self
     }
 }
@@ -1803,8 +1969,16 @@ impl NameTable {
                 e.hot_a5 = fails_hn || pragma_tainted;
                 e.a5_deps = if e.hot_a5 {
                     A5Deps::None
-                } else if e.has_alias_def || e.has_undef {
-                    A5Deps::Unknown
+                } else if e.has_alias_def {
+                    A5Deps::Unknown(
+                        ExternalMacroUnknown::MacroAlias,
+                        Some(interner.as_str(sym).to_owned()),
+                    )
+                } else if e.has_undef {
+                    A5Deps::Unknown(
+                        ExternalMacroUnknown::UndefRedefChain,
+                        Some(interner.as_str(sym).to_owned()),
+                    )
                 } else {
                     A5Deps::single(interner.as_str(sym))
                 };
@@ -1863,7 +2037,10 @@ impl NameTable {
                             add_hot_a5 = true;
                         } else if re.hot {
                             if self_is_alias {
-                                add_a5_deps = A5Deps::Unknown;
+                                add_a5_deps = A5Deps::Unknown(
+                                    ExternalMacroUnknown::MacroAlias,
+                                    Some(interner.as_str(sym).to_owned()),
+                                );
                             } else {
                                 add_a5_deps.merge(&re.a5_deps);
                             }
@@ -1928,8 +2105,16 @@ impl NameTable {
                 if !e.hot_a5 && !add_a5_deps.is_none() {
                     let prev = e.a5_deps.clone();
                     e.a5_deps.merge(&add_a5_deps);
-                    if e.has_alias_def || (e.is_open() && e.has_undef) {
-                        e.a5_deps = A5Deps::Unknown;
+                    if e.has_alias_def {
+                        e.a5_deps = A5Deps::Unknown(
+                            ExternalMacroUnknown::MacroAlias,
+                            Some(interner.as_str(sym).to_owned()),
+                        );
+                    } else if e.is_open() && e.has_undef {
+                        e.a5_deps = A5Deps::Unknown(
+                            ExternalMacroUnknown::UndefRedefChain,
+                            Some(interner.as_str(sym).to_owned()),
+                        );
                     }
                     if e.a5_deps != prev {
                         changed = true;
@@ -2728,7 +2913,18 @@ impl InstanceScan {
 
         let mut out: Vec<(Loc, Hazard)> = Vec::new();
         if let Some(h) = hard {
-            out.push((h.at, Hazard::new(h.at, h.witness, h.cause)));
+            let any_live_conflict = self.hazards.iter().any(|x| {
+                x.cancelled_after.is_none()
+                    && x.waived_by_a5.is_none()
+                    && x.waived_by_a6.is_none()
+                    && x.waived_by_a5_and_a6.is_none()
+                    && x.a6_live_conflict
+            });
+            out.push((
+                h.at,
+                Hazard::new(h.at, h.witness, h.cause)
+                    .with_a6_live_conflict(h.a6_live_conflict || any_live_conflict),
+            ));
         }
         if let Some((h, d5)) = a5_only {
             out.push((h.at, Hazard::a5_waivable(h.at, h.witness, h.cause, d5)));
@@ -2870,6 +3066,9 @@ pub(crate) struct ConfigScopeIndex {
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
+    /// True when any uncertified skipped `#include` prevents standalone A5
+    /// waiving inside entered child headers (matching `summarize_uncancelled_hazards`).
+    any_unread_skipped_include: bool,
     /// Assumption A1: if any read `#define` body spells `defined`, every query
     /// refuses with this witness.
     defined_in_macro: DefinedInMacro,
@@ -5147,6 +5346,7 @@ impl ConfigScopeIndex {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
                 has_bmi_image: true,
+                any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
                 cond_arm_map: CondArmMap::default(),
                 instances: FxHashMap::default(),
@@ -5895,6 +6095,7 @@ impl ConfigScopeIndex {
         );
         Self {
             has_bmi_image,
+            any_unread_skipped_include,
             defined_in_macro: table.defined_in_macro,
             cond_arm_map,
             instances,
@@ -5970,6 +6171,100 @@ fn split_macro_pair_is_matched(
     seen_closer_arms.len() == opener_by_arm.len()
 }
 
+/// Diagnostic-only collector threaded through the unified step-7 checker when
+/// running [`super::placement_hazards`] / [`super::placement_hazards_in`]
+/// (WP-5294).
+///
+/// When `None` is passed to [`check_config_scope`], the checker runs in
+/// `FirstRefusal` mode and early-exits on the first refusal with zero
+/// diagnostic overhead.
+struct HazardSink<'a> {
+    sm: &'a SourceManager,
+    pp: &'a PpRecord,
+    hazards: Vec<PlacementHazard>,
+    /// First blocking refusal in exact `FirstRefusal` evaluation order.
+    first_refusal: Option<PlacementReason>,
+    /// First unmerged leaf/per-chain contributor of `A5Deps::Unknown`,
+    /// recorded before category merging and separately from `first_refusal`.
+    first_unknown_a5: Option<A5UnknownContributor>,
+    /// Entered child instances already expanded into `hazards` in this pass.
+    visited_children: FxHashSet<Loc>,
+}
+
+impl<'a> HazardSink<'a> {
+    fn new(sm: &'a SourceManager, pp: &'a PpRecord) -> Self {
+        Self {
+            sm,
+            pp,
+            hazards: Vec::new(),
+            first_refusal: None,
+            first_unknown_a5: None,
+            visited_children: FxHashSet::default(),
+        }
+    }
+
+    fn record_refusal(&mut self, reason: PlacementReason) {
+        if self.first_refusal.is_none() {
+            self.first_refusal = Some(reason);
+        }
+    }
+
+    fn record_unknown_a5_deps(
+        &mut self,
+        deps: &A5Deps,
+        chain_opener: Option<PlacementSite>,
+        raising_site: Option<PlacementSite>,
+    ) {
+        if self.first_unknown_a5.is_none()
+            && let A5Deps::Unknown(reason, macro_name) = deps
+        {
+            self.first_unknown_a5 = Some(A5UnknownContributor {
+                reason: *reason,
+                macro_name: macro_name.clone(),
+                chain_opener,
+                raising_site,
+            });
+        }
+    }
+
+    fn push_hazard(&mut self, h: PlacementHazard) {
+        if self.first_unknown_a5.is_none() && matches!(h.a5_macros, AssumedExternalMacros::Unknown)
+        {
+            self.first_unknown_a5 = Some(A5UnknownContributor {
+                reason: h.a5_unknown_reason.unwrap_or(ExternalMacroUnknown::IncompleteOrOpaque),
+                macro_name: h.a5_unknown_macro.clone(),
+                chain_opener: h.chain_opener.clone(),
+                raising_site: h.raising_site.clone(),
+            });
+        }
+        self.hazards.push(h);
+    }
+
+    fn push_blocking(&mut self, h: PlacementHazard) {
+        self.record_refusal(h.reason);
+        self.push_hazard(h);
+    }
+}
+
+fn simple_hazard(
+    reason: PlacementReason,
+    rule: PlacementHazardRule,
+    site: Option<PlacementSite>,
+) -> PlacementHazard {
+    PlacementHazard {
+        reason,
+        rule,
+        chain_opener: site.clone(),
+        raising_site: site,
+        arms: Vec::new(),
+        a5_macros: AssumedExternalMacros::None,
+        a5_unknown_reason: None,
+        a5_unknown_macro: None,
+        a6_receipt: AssumedObservedArms::None,
+        waived_by: PlacementAssumptions::NONE,
+    }
+}
+
 /// Entry point called from `placement` after `check_gap`.
 ///
 /// When `outer_first` is `None` (`outer == ast.tu`), enforces R1–R4 and Rule E
@@ -6018,7 +6313,64 @@ pub(crate) fn check_config_scope_with_exemptions(
         exempt_pairs,
         options,
         true,
+        None,
     )
+}
+
+/// Diagnostic-only single-pass collector for step 7 (spec/ast.md §4.3.1,
+/// WP-5294).
+///
+/// Runs the exact same [`check_config_scope`] implementation with a
+/// [`HazardSink`] attached so every blocking and waived hazard is recorded in
+/// one pass while preserving exact verdict equality with
+/// [`check_config_scope_with_exemptions`].
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn collect_config_scope_hazards(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    placement: Placement,
+    at_gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    outer_first: Option<DeclId>,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+) -> PlacementHazardReport {
+    let mut sink = HazardSink::new(sm, pp);
+    let ev = check_config_scope(
+        ast,
+        sm,
+        pp,
+        index,
+        placement.opening,
+        at_gap_lo,
+        base,
+        at,
+        outer_first,
+        exempt_pairs,
+        options,
+        true,
+        Some(&mut sink),
+    )
+    .unwrap_or_default();
+    dedup_hazards_in_place(&mut sink.hazards);
+    let verdict = if let Some(reason) = sink.first_refusal {
+        Err(reason)
+    } else {
+        Ok(PlacementEvidence {
+            placement,
+            assumptions: ev.assumptions,
+            assumed_external_macros: ev.assumed_external_macros,
+            assumed_observed_arms: ev.assumed_observed_arms,
+        })
+    };
+    PlacementHazardReport {
+        verdict,
+        hazards: sink.hazards,
+        first_unknown_a5: sink.first_unknown_a5,
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
@@ -6035,16 +6387,60 @@ fn check_config_scope(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
     allow_conditional_last_member: bool,
+    mut sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
     if cs.has_bmi_image {
-        return Err((PlacementReason::UnknownText, HazardCause::Other));
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.push_blocking(simple_hazard(
+                PlacementReason::UnknownText,
+                PlacementHazardRule::Step7Precheck,
+                site_of_loc(sm, at),
+            ));
+        } else {
+            return Err((PlacementReason::UnknownText, HazardCause::Other));
+        }
     }
     if let DefinedInMacro::Present(witness) = cs.defined_in_macro {
-        return Err((reason_for(witness), HazardCause::Other));
+        if let Some(sink) = sink.as_deref_mut() {
+            let (chain_opener, raising_site, arms) = if let Some((chain, arm)) = witness {
+                (
+                    site_of_cond(sm, pp, chain),
+                    site_of_cond(sm, pp, arm),
+                    cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                )
+            } else {
+                (None, site_of_loc(sm, at), Vec::new())
+            };
+            sink.push_blocking(PlacementHazard {
+                reason: reason_for(witness),
+                rule: PlacementHazardRule::Step7Precheck,
+                chain_opener,
+                raising_site,
+                arms,
+                a5_macros: AssumedExternalMacros::None,
+                a5_unknown_reason: None,
+                a5_unknown_macro: None,
+                a6_receipt: AssumedObservedArms::None,
+                waived_by: PlacementAssumptions::NONE,
+            });
+        } else {
+            return Err((reason_for(witness), HazardCause::Other));
+        }
     }
     if cs.system_includes_user.contains(&base) {
-        return Err((PlacementReason::SystemIncludesUserText, HazardCause::SystemIncludesUserText));
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.push_blocking(simple_hazard(
+                PlacementReason::SystemIncludesUserText,
+                PlacementHazardRule::Step7Precheck,
+                site_of_loc(sm, base),
+            ));
+        } else {
+            return Err((
+                PlacementReason::SystemIncludesUserText,
+                HazardCause::SystemIncludesUserText,
+            ));
+        }
     }
     let exempt_locs: Vec<Loc> = exempt_pairs
         .iter()
@@ -6062,14 +6458,39 @@ fn check_config_scope(
     // gap `G` before `outer`'s outermost shared declaration.
     let floor = if let Some(first_decl) = outer_first {
         let Some(first_def) = ast.decl_extents.namespace_def(ast, first_decl) else {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(PlacementHazard::gap_or_boundary(
+                    PlacementReason::OuterNotEnclosing,
+                    site_of_loc(sm, at),
+                ));
+                return Ok(Step7Evidence::default());
+            }
             return Err((PlacementReason::OuterNotEnclosing, HazardCause::Other));
         };
         let Some(ext) = ast.decl_extents.get(first_decl) else {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(PlacementHazard::gap_or_boundary(
+                    PlacementReason::UnknownText,
+                    site_of_loc(sm, at),
+                ));
+                return Ok(Step7Evidence::default());
+            }
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         };
         let head_lo = opening_edge(sm, ext.full.lo, false);
-        let g_lo = opening_gap_lo(index, first_decl, first_def.parent, base, head_lo)?;
-        Some(g_lo)
+        match opening_gap_lo(index, first_decl, first_def.parent, base, head_lo) {
+            Ok(g_lo) => Some(g_lo),
+            Err((r, cause)) => {
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.push_blocking(PlacementHazard::gap_or_boundary(
+                        r,
+                        site_of_loc(sm, head_lo),
+                    ));
+                    return Ok(Step7Evidence::default());
+                }
+                return Err((r, cause));
+            }
+        }
     } else {
         None
     };
@@ -6077,7 +6498,15 @@ fn check_config_scope(
     let mut evidence = Step7Evidence::default();
 
     // R1 + R2 + R3 for `[floor.unwrap_or(base), at)` in the queried instance.
-    evidence.merge(&check_instance_in_span_exempt(cs, base, floor, at, &exempt_locs, options)?);
+    evidence.merge(&check_instance_in_span_exempt(
+        cs,
+        base,
+        floor,
+        at,
+        &exempt_locs,
+        options,
+        sink.as_deref_mut(),
+    )?);
 
     // R4 for `at` itself: gap `G = [at_gap_lo, at)`.
     let conditional_member = (allow_conditional_last_member && !cs.conditional_members.is_empty())
@@ -6110,6 +6539,7 @@ fn check_config_scope(
                 exempt_pairs,
                 options,
                 false,
+                None,
             )
             .ok()?;
             Some((start, evidence))
@@ -6126,6 +6556,7 @@ fn check_config_scope(
         &exempt_locs,
         options,
         conditional_member.as_ref(),
+        sink.as_deref_mut(),
     )?);
 
     // R4 for every enclosing namespace opening `O` of `at` (from `outer`
@@ -6140,6 +6571,7 @@ fn check_config_scope(
         outer_first,
         &exempt_locs,
         options,
+        sink.as_deref_mut(),
     )?);
 
     if outer_first.is_some() {
@@ -6147,7 +6579,15 @@ fn check_config_scope(
     }
 
     // Rule E (entry uniqueness) for every file on `at`'s includer path.
-    evidence.merge(&check_rule_e_on_includer_path(sm, pp, index, cs, base, options)?);
+    evidence.merge(&check_rule_e_on_includer_path(
+        sm,
+        pp,
+        index,
+        cs,
+        base,
+        options,
+        sink.as_deref_mut(),
+    )?);
 
     // Walk up the includer chain to the translation-unit root.
     let mut cur_base = base;
@@ -6163,12 +6603,27 @@ fn check_config_scope(
             break;
         }
         if cs.system_includes_user.contains(&parent_base) {
-            return Err((
-                PlacementReason::SystemIncludesUserText,
-                HazardCause::SystemIncludesUserText,
-            ));
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(simple_hazard(
+                    PlacementReason::SystemIncludesUserText,
+                    PlacementHazardRule::Step7Precheck,
+                    site_of_loc(sm, parent_base),
+                ));
+            } else {
+                return Err((
+                    PlacementReason::SystemIncludesUserText,
+                    HazardCause::SystemIncludesUserText,
+                ));
+            }
+        } else {
+            evidence.merge(&check_instance_before(
+                cs,
+                parent_base,
+                hash,
+                options,
+                sink.as_deref_mut(),
+            )?);
         }
-        evidence.merge(&check_instance_before(cs, parent_base, hash, options)?);
         // R4 for the `#include` site on the includer path.
         let prev_sib = index.neighbours(ast.tu, parent_base, hash).0;
         let g_lo = prev_sib.map_or(parent_base, |m| m.span.hi);
@@ -6183,6 +6638,7 @@ fn check_config_scope(
             &[],
             options,
             None,
+            sink.as_deref_mut(),
         )?);
         cur_base = parent_base;
     }
@@ -6197,6 +6653,14 @@ fn check_config_scope(
             continue;
         }
         if cs.system_includes_user.contains(&pbase) {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(simple_hazard(
+                    PlacementReason::SystemIncludesUserText,
+                    PlacementHazardRule::Step7Precheck,
+                    site_of_loc(sm, pbase),
+                ));
+                continue;
+            }
             return Err((
                 PlacementReason::SystemIncludesUserText,
                 HazardCause::SystemIncludesUserText,
@@ -6205,7 +6669,13 @@ fn check_config_scope(
         if cs.tu_system_instances.contains(&pbase) {
             continue;
         }
-        evidence.merge(&check_prefix_instance(cs, pbase, pbase.with_offset(len), options)?);
+        evidence.merge(&check_prefix_instance(
+            cs,
+            pbase,
+            pbase.with_offset(len),
+            options,
+            sink.as_deref_mut(),
+        )?);
     }
     for inc in pp.incs() {
         if inc.kind != IncKind::CommandLine {
@@ -6219,6 +6689,14 @@ fn check_config_scope(
             break;
         }
         if cs.system_includes_user.contains(&cmd_base) {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(simple_hazard(
+                    PlacementReason::SystemIncludesUserText,
+                    PlacementHazardRule::Step7Precheck,
+                    site_of_loc(sm, cmd_base),
+                ));
+                continue;
+            }
             return Err((
                 PlacementReason::SystemIncludesUserText,
                 HazardCause::SystemIncludesUserText,
@@ -6228,10 +6706,397 @@ fn check_config_scope(
             continue;
         }
         let Some(len) = sm.file_len(cmd_file) else { continue };
-        evidence.merge(&check_prefix_instance(cs, cmd_base, cmd_base.with_offset(len), options)?);
+        evidence.merge(&check_prefix_instance(
+            cs,
+            cmd_base,
+            cmd_base.with_offset(len),
+            options,
+            sink.as_deref_mut(),
+        )?);
     }
 
     Ok(evidence)
+}
+
+/// Builds a [`PlacementSite`] from a file `Loc` (with zero-length byte range).
+fn site_of_loc(sm: &SourceManager, loc: Loc) -> Option<PlacementSite> {
+    if !loc.is_valid() {
+        return None;
+    }
+    let phys = if loc.is_file() { loc } else { sm.expansion_loc(loc) };
+    let (fid, start) = sm.offset_of(phys)?;
+    let line = sm.line_col(phys).map_or(0, |lc| lc.line);
+    Some(PlacementSite { file: sm.file_name(fid).to_owned(), byte_range: (start, start), line })
+}
+
+/// Builds a [`PlacementSite`] from a file `Span` `[lo, hi)`.
+fn site_of_span(sm: &SourceManager, lo: Loc, hi: Loc) -> Option<PlacementSite> {
+    if !lo.is_valid() {
+        return None;
+    }
+    let plo = if lo.is_file() { lo } else { sm.expansion_loc(lo) };
+    let (fid, start) = sm.offset_of(plo)?;
+    let end = if hi.is_valid() {
+        let phi = if hi.is_file() { hi } else { sm.expansion_loc(hi) };
+        sm.offset_of(phi).filter(|&(efid, e)| efid == fid && e >= start).map_or(start, |(_, e)| e)
+    } else {
+        start
+    };
+    let line = sm.line_col(plo).map_or(0, |lc| lc.line);
+    Some(PlacementSite { file: sm.file_name(fid).to_owned(), byte_range: (start, end), line })
+}
+
+/// Builds a [`PlacementSite`] covering the trimmed directive line of conditional
+/// directive `cix`.
+fn site_of_cond(sm: &SourceManager, pp: &PpRecord, cix: CondIx) -> Option<PlacementSite> {
+    let crow = pp.cond(cix);
+    if !crow.hash.is_file() {
+        return site_of_loc(sm, crow.hash);
+    }
+    let (fid, start) = sm.offset_of(crow.hash)?;
+    let end = if crow.end.is_file()
+        && let Some((efid, raw_end)) = sm.offset_of(crow.end)
+        && efid == fid
+        && raw_end >= start
+    {
+        let text = sm.text(fid);
+        text.get(start as usize..raw_end as usize).map_or(raw_end, |slice| {
+            let trimmed = slice.trim_end_matches(['\r', '\n']);
+            u32::try_from(trimmed.len())
+                .ok()
+                .and_then(|len| start.checked_add(len))
+                .unwrap_or(raw_end)
+        })
+    } else {
+        start
+    };
+    let line = sm.line_col(crow.hash).map_or(0, |lc| lc.line);
+    Some(PlacementSite { file: sm.file_name(fid).to_owned(), byte_range: (start, end), line })
+}
+
+/// Builds a [`PlacementSite`] covering a directive line starting at `hash`.
+fn site_of_directive_line(sm: &SourceManager, hash: Loc) -> Option<PlacementSite> {
+    if !hash.is_file() {
+        return site_of_loc(sm, hash);
+    }
+    let (fid, start) = sm.offset_of(hash)?;
+    let text = sm.text(fid);
+    let end = directive_line_trimmed_end(text, start as usize).map_or(start, |raw_end| {
+        text.get(start as usize..raw_end).map_or(start, |raw| {
+            let trimmed = raw.trim_end();
+            u32::try_from(trimmed.len())
+                .ok()
+                .and_then(|len| start.checked_add(len))
+                .unwrap_or(start)
+        })
+    });
+    let line = sm.line_col(hash).map_or(0, |lc| lc.line);
+    Some(PlacementSite { file: sm.file_name(fid).to_owned(), byte_range: (start, end), line })
+}
+
+/// Builds a [`PlacementSite`] for a hazard's raising location `loc`: trimmed
+/// directive line when `loc` starts at `#`, identifier token span when `loc`
+/// starts at an identifier (e.g. a macro mention), or zero-length offset
+/// otherwise.
+fn site_of_raising_loc(sm: &SourceManager, loc: Loc) -> Option<PlacementSite> {
+    if !loc.is_valid() {
+        return None;
+    }
+    let phys = if loc.is_file() { loc } else { sm.expansion_loc(loc) };
+    let (fid, start) = sm.offset_of(phys)?;
+    let text = sm.text(fid);
+    let bytes = text.as_bytes();
+    let start_usize = start as usize;
+    let end = match bytes.get(start_usize) {
+        Some(&b'#') => directive_line_trimmed_end(text, start_usize).map_or(start, |raw_end| {
+            text.get(start_usize..raw_end).map_or(start, |raw| {
+                let trimmed = raw.trim_end();
+                u32::try_from(trimmed.len())
+                    .ok()
+                    .and_then(|len| start.checked_add(len))
+                    .unwrap_or(start)
+            })
+        }),
+        Some(&b) if b.is_ascii_alphabetic() || b == b'_' => {
+            let mut i = start_usize + 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            u32::try_from(i).unwrap_or(start)
+        }
+        _ => start,
+    };
+    let line = sm.line_col(phys).map_or(0, |lc| lc.line);
+    Some(PlacementSite { file: sm.file_name(fid).to_owned(), byte_range: (start, end), line })
+}
+
+/// Looks up the entered child instance base at `#include` directive location
+/// `hash` in `inst` (`entered_children` is sorted by ascending `hash`).
+fn entered_child_at(inst: &InstanceScan, hash: Loc) -> Option<Loc> {
+    inst.entered_children
+        .binary_search_by_key(&hash, |ch| ch.hash)
+        .ok()
+        .map(|idx| inst.entered_children[idx].child_base)
+}
+
+/// Returns `Some(child)` when `child_base` is a finalized user child instance
+/// whose raw per-chain hazards can be expanded directly in place of the
+/// parent's merged `summarize_uncancelled_hazards` entries.
+fn expandable_child(cs: &ConfigScopeIndex, child_base: Loc) -> Option<&InstanceScan> {
+    if cs.tu_system_instances.contains(&child_base) {
+        return None;
+    }
+    let child = cs.instances.get(&child_base)?;
+    (!child.row_mismatch).then_some(child)
+}
+
+/// Classifies a single `Hazard` from `InstanceScan` into a diagnostic
+/// [`PlacementHazard`] and updates `evidence` identically to
+/// `InstanceScan::try_waive_hazard` (WP-5294).
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn evaluate_instance_hazard(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    cs: &ConfigScopeIndex,
+    h: &Hazard,
+    is_unterminated: bool,
+    at: Option<Loc>,
+    exempt_locs: &[Loc],
+    options: &PlacementOptions,
+    evidence: &mut Step7Evidence,
+) -> Option<PlacementHazard> {
+    if exempt_locs.contains(&h.at)
+        || h.cancelled_after.is_some_and(|until| at.is_none_or(|a| until < a))
+    {
+        return None;
+    }
+    // Inside an entered child header, standalone A5 waivers are suppressed when
+    // the TU contains any uncertified skipped `#include`, matching
+    // `summarize_uncancelled_hazards(any_unread_skipped_include)`.
+    let suppress_a5_only = at.is_none() && cs.any_unread_skipped_include;
+
+    let mut waived_by = PlacementAssumptions::NONE;
+    if !suppress_a5_only
+        && let Some((until, deps)) = &h.cancelled_after_a5
+        && at.is_none_or(|a| *until < a)
+        && a5_policy_admits(&options.a5, deps)
+    {
+        evidence.record_a5(deps);
+        waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+        waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+    } else if !suppress_a5_only
+        && let Some(deps) = &h.waived_by_a5
+        && a5_policy_admits(&options.a5, deps)
+    {
+        evidence.record_a5(deps);
+        waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+    } else if options.a6_observed_configurations {
+        if let Some(deps) = &h.waived_by_a6
+            && deps.is_admissible()
+        {
+            evidence.record_a6(deps);
+            waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        } else if let Some(pair) = &h.waived_by_a5_and_a6 {
+            let (a5_deps, a6_deps) = pair.as_ref();
+            if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
+                evidence.record_a5(a5_deps);
+                evidence.record_a6(a6_deps);
+                waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+                waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            }
+        }
+    }
+
+    let reason = if h.cause == HazardCause::SystemIncludesUserText {
+        PlacementReason::SystemIncludesUserText
+    } else {
+        reason_for(h.witness)
+    };
+
+    // Extract A5 macro requirements (even when currently blocking so callers see
+    // what A5 allowlist entries or unknown causes are needed).
+    let a5_deps_opt: Option<&A5Deps> = if suppress_a5_only {
+        h.waived_by_a5_and_a6.as_deref().map(|(a5, _)| a5)
+    } else {
+        h.waived_by_a5
+            .as_deref()
+            .or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(a5, _)| a5))
+            .or_else(|| {
+                h.cancelled_after_a5
+                    .as_ref()
+                    .and_then(|(until, d)| at.is_none_or(|a| *until < a).then_some(d.as_ref()))
+            })
+    };
+    let a5_macros = a5_deps_opt.map_or(AssumedExternalMacros::None, A5Deps::to_public);
+    let a5_unknown_reason = a5_deps_opt.and_then(A5Deps::unknown_reason);
+    let a5_unknown_macro = a5_deps_opt.and_then(A5Deps::unknown_macro).map(str::to_owned);
+
+    // Extract A6 receipt requirements (even when A6 is OFF).
+    let a6_deps_opt: Option<&A6Deps> =
+        h.waived_by_a6.as_deref().or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6));
+    let a6_receipt = a6_deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public);
+    let a6_is_unknown = matches!(a6_deps_opt, Some(A6Deps::Unknown));
+
+    let rule = if is_unterminated {
+        PlacementHazardRule::R1CrossesChain
+    } else if h.a6_live_conflict {
+        PlacementHazardRule::A6LiveConflict
+    } else if a6_is_unknown {
+        PlacementHazardRule::A6UnidentifiableArm
+    } else {
+        match h.cause {
+            HazardCause::OpenByTest | HazardCause::OpenByCmdline => {
+                if a5_deps_opt.is_some() {
+                    PlacementHazardRule::A5ExternalMacro
+                } else {
+                    PlacementHazardRule::R2UnstableMacro
+                }
+            }
+            HazardCause::SkippedInclude => PlacementHazardRule::R1SkippedInclude,
+            HazardCause::ConditionalEntry => PlacementHazardRule::RuleEConditionalEntry,
+            HazardCause::SystemIncludesUserText => PlacementHazardRule::Step7Precheck,
+            HazardCause::UserPaste
+            | HazardCause::PlatformPaste
+            | HazardCause::RuleB2
+            | HazardCause::RuleB3 => PlacementHazardRule::R2UnstableMacro,
+            HazardCause::RuleB1 => {
+                if h.witness.is_some() {
+                    PlacementHazardRule::R1InactiveBranch
+                } else {
+                    PlacementHazardRule::R2UnstableMacro
+                }
+            }
+            HazardCause::Other => {
+                if h.witness.is_some() {
+                    PlacementHazardRule::R1InactiveBranch
+                } else {
+                    PlacementHazardRule::R3LiveDirectiveOrText
+                }
+            }
+        }
+    };
+
+    let raising_site = site_of_raising_loc(sm, h.at);
+    let (chain_opener, arms) = if let Some((chain, _)) = h.witness {
+        (site_of_cond(sm, pp, chain), cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain))
+    } else {
+        (raising_site.clone(), Vec::new())
+    };
+
+    Some(PlacementHazard {
+        reason,
+        rule,
+        chain_opener,
+        raising_site,
+        arms,
+        a5_macros,
+        a5_unknown_reason,
+        a5_unknown_macro,
+        a6_receipt,
+        waived_by,
+    })
+}
+
+/// Recursively expands raw per-chain hazards inside an entered child header
+/// without emitting intermediate `summarize_uncancelled_hazards` merges, so
+/// every distinct chain appears with only its own A5 names, `Unknown`
+/// attribution, raising site, and A6 receipt (WP-5294).
+fn expand_child_instance_hazards(
+    sink: &mut HazardSink<'_>,
+    cs: &ConfigScopeIndex,
+    child_base: Loc,
+    options: &PlacementOptions,
+) {
+    if !sink.visited_children.insert(child_base) {
+        return;
+    }
+    let Some(child) = expandable_child(cs, child_base) else {
+        return;
+    };
+    let sm = sink.sm;
+    let pp = sink.pp;
+    let slice = child.hazards.as_slice();
+    let mut i = 0usize;
+    while i < slice.len() {
+        let h = &slice[i];
+        i += 1;
+        let cur_at = h.at;
+        if h.from_child_summary
+            && let Some(nested_base) = entered_child_at(child, cur_at)
+        {
+            let batch_start = i - 1;
+            while i < slice.len() && slice[i].at == cur_at && slice[i].from_child_summary {
+                i += 1;
+            }
+            let batch = &slice[batch_start..i];
+            let any_active = batch.iter().any(|entry| entry.cancelled_after.is_none());
+            if !any_active {
+                continue;
+            }
+            if expandable_child(cs, nested_base).is_some() {
+                expand_child_instance_hazards(sink, cs, nested_base, options);
+            } else {
+                for entry in batch {
+                    let mut scratch = Step7Evidence::default();
+                    if let Some(diag) = evaluate_instance_hazard(
+                        sm,
+                        pp,
+                        cs,
+                        entry,
+                        false,
+                        None,
+                        &[],
+                        options,
+                        &mut scratch,
+                    ) {
+                        sink.push_hazard(diag);
+                    }
+                }
+            }
+            continue;
+        }
+        let mut scratch = Step7Evidence::default();
+        if let Some(diag) =
+            evaluate_instance_hazard(sm, pp, cs, h, false, None, &[], options, &mut scratch)
+        {
+            sink.push_hazard(diag);
+        }
+    }
+}
+
+/// Returns true iff `a` and `b` carry the exact same hazard payload ignoring
+/// `raising_site`, so repeated identical call sites of one macro collapse to
+/// their first raising site while distinct payloads (e.g. different A5 sets
+/// from the same conditional chain) remain separate with their own raising
+/// sites.
+fn same_hazard_payload(a: &PlacementHazard, b: &PlacementHazard) -> bool {
+    a.reason == b.reason
+        && a.rule == b.rule
+        && a.chain_opener == b.chain_opener
+        && a.arms == b.arms
+        && a.a5_macros == b.a5_macros
+        && a.a5_unknown_reason == b.a5_unknown_reason
+        && a.a5_unknown_macro == b.a5_unknown_macro
+        && a.a6_receipt == b.a6_receipt
+        && a.waived_by == b.waived_by
+}
+
+/// Removes duplicate [`PlacementHazard`] entries with identical payloads while
+/// preserving first-occurrence order and the first entry's `raising_site`.
+fn dedup_hazards_in_place(hazards: &mut Vec<PlacementHazard>) {
+    let mut by_key: FxHashMap<(PlacementHazardRule, Option<PlacementSite>), Vec<usize>> =
+        FxHashMap::default();
+    let mut keep = Vec::with_capacity(hazards.len());
+    for h in hazards.drain(..) {
+        let key = (h.rule, h.chain_opener.clone());
+        let bucket = by_key.entry(key).or_default();
+        if bucket.iter().any(|&idx| same_hazard_payload(&keep[idx], &h)) {
+            continue;
+        }
+        bucket.push(keep.len());
+        keep.push(h);
+    }
+    *hazards = keep;
 }
 
 /// Detects a recursive re-entry of `file` while an outer instance of `file` on
@@ -6658,16 +7523,36 @@ fn check_rule_e_on_includer_path(
     cs: &ConfigScopeIndex,
     base: Loc,
     options: &PlacementOptions,
+    mut sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     let path = build_includer_path(sm, index, base);
 
     // E0: every path directive is a known site.
     for step in &path {
         if step.entry.is_some() && !cs.known_entered_bases.contains(&step.base) {
-            return Err((
-                PlacementReason::ConditionalEntry { file: step.file },
-                HazardCause::ConditionalEntry,
-            ));
+            if let Some(sink) = sink.as_deref_mut() {
+                let site = step
+                    .entry
+                    .and_then(|(_, hash, _)| site_of_directive_line(sm, hash))
+                    .or_else(|| site_of_loc(sm, step.base));
+                sink.push_blocking(PlacementHazard {
+                    reason: PlacementReason::ConditionalEntry { file: step.file },
+                    rule: PlacementHazardRule::RuleEConditionalEntry,
+                    chain_opener: site.clone(),
+                    raising_site: site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: AssumedObservedArms::None,
+                    waived_by: PlacementAssumptions::NONE,
+                });
+            } else {
+                return Err((
+                    PlacementReason::ConditionalEntry { file: step.file },
+                    HazardCause::ConditionalEntry,
+                ));
+            }
         }
     }
 
@@ -6675,6 +7560,13 @@ fn check_rule_e_on_includer_path(
     let mut horizon: Option<Vec<(Loc, Loc)>> = None;
     let mut evidence = Step7Evidence::default();
     for (idx, step) in path.iter().enumerate() {
+        let step_site = if sink.is_some() {
+            step.entry
+                .and_then(|(_, hash, _)| site_of_directive_line(sm, hash))
+                .or_else(|| site_of_loc(sm, step.base))
+        } else {
+            None
+        };
         for &(p_base, hash, a) in &cs.rule_e_skipped_assumptions {
             if let Some(hp) = &horizon {
                 let sp = tu_path(sm, index, p_base, hash);
@@ -6686,6 +7578,11 @@ fn check_rule_e_on_includer_path(
         }
         let mut live_k_paths: Vec<Vec<(Loc, Loc)>> = Vec::new();
         let mut a6_k_sites: Vec<(Vec<(Loc, Loc)>, &A6Deps)> = Vec::new();
+        let mut any_live_conflict = false;
+        let mut a6_candidate_when_off = A6Deps::None;
+        let mut all_sites_a6_waivable_if_on = true;
+        let mut first_k_site: Option<PlacementSite> = None;
+
         for site in &cs.inc_sites {
             if site.entered_base == Some(step.base) {
                 continue;
@@ -6706,6 +7603,23 @@ fn check_rule_e_on_includer_path(
             {
                 continue;
             }
+            if sink.is_some() {
+                if first_k_site.is_none() {
+                    first_k_site = site_of_directive_line(sm, site.hash);
+                }
+                if let Some(a6_deps) = site.skipped_in_non_live_a6.as_deref() {
+                    if a6_deps.is_live_conflict() {
+                        any_live_conflict = true;
+                        all_sites_a6_waivable_if_on = false;
+                    } else if a6_deps.is_admissible() {
+                        a6_candidate_when_off.merge(a6_deps);
+                    } else {
+                        all_sites_a6_waivable_if_on = false;
+                    }
+                } else {
+                    all_sites_a6_waivable_if_on = false;
+                }
+            }
             if options.a6_observed_configurations
                 && let Some(a6_deps) = site.skipped_in_non_live_a6.as_deref()
                 && a6_deps.is_admissible()
@@ -6725,17 +7639,52 @@ fn check_rule_e_on_includer_path(
             if a5_policy_admits(&options.a5, &site.a5_deps) {
                 evidence.insert_assumptions(site.assumptions);
                 evidence.record_a5(&site.a5_deps);
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.record_unknown_a5_deps(
+                        &site.a5_deps,
+                        step_site.clone(),
+                        site_of_directive_line(sm, site.hash),
+                    );
+                }
                 if site.sm_files.contains(&step.file) {
+                    if sink.is_some() {
+                        if first_k_site.is_none() {
+                            first_k_site = site_of_directive_line(sm, site.hash);
+                        }
+                        if site.a6_deps.is_live_conflict() {
+                            any_live_conflict = true;
+                            all_sites_a6_waivable_if_on = false;
+                        } else if site.a6_deps.is_admissible() {
+                            a6_candidate_when_off.merge(&site.a6_deps);
+                        } else {
+                            all_sites_a6_waivable_if_on = false;
+                        }
+                    }
                     if options.a6_observed_configurations && site.a6_deps.is_admissible() {
                         a6_k_sites.push((sp, &site.a6_deps));
                     } else {
                         live_k_paths.push(sp);
                     }
                 }
-            } else if options.a6_observed_configurations && site.a6_deps.is_admissible() {
-                a6_k_sites.push((sp, &site.a6_deps));
             } else {
-                live_k_paths.push(sp);
+                if sink.is_some() {
+                    if first_k_site.is_none() {
+                        first_k_site = site_of_directive_line(sm, site.hash);
+                    }
+                    if site.a6_deps.is_live_conflict() {
+                        any_live_conflict = true;
+                        all_sites_a6_waivable_if_on = false;
+                    } else if site.a6_deps.is_admissible() {
+                        a6_candidate_when_off.merge(&site.a6_deps);
+                    } else {
+                        all_sites_a6_waivable_if_on = false;
+                    }
+                }
+                if options.a6_observed_configurations && site.a6_deps.is_admissible() {
+                    a6_k_sites.push((sp, &site.a6_deps));
+                } else {
+                    live_k_paths.push(sp);
+                }
             }
         }
         if live_k_paths.is_empty() && a6_k_sites.is_empty() {
@@ -6756,7 +7705,34 @@ fn check_rule_e_on_includer_path(
                 continue;
             }
         }
+        let raising_site = first_k_site.or_else(|| step_site.clone());
         if !options.a6_observed_configurations {
+            if let Some(sink) = sink.as_deref_mut() {
+                let a6_receipt =
+                    if all_sites_a6_waivable_if_on && a6_candidate_when_off.is_admissible() {
+                        a6_candidate_when_off.to_public()
+                    } else {
+                        AssumedObservedArms::None
+                    };
+                let rule = if any_live_conflict {
+                    PlacementHazardRule::A6LiveConflict
+                } else {
+                    PlacementHazardRule::RuleEConditionalEntry
+                };
+                sink.push_blocking(PlacementHazard {
+                    reason: PlacementReason::ConditionalEntry { file: step.file },
+                    rule,
+                    chain_opener: step_site,
+                    raising_site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt,
+                    waived_by: PlacementAssumptions::NONE,
+                });
+                continue;
+            }
             return Err((
                 PlacementReason::ConditionalEntry { file: step.file },
                 HazardCause::ConditionalEntry,
@@ -6765,8 +7741,26 @@ fn check_rule_e_on_includer_path(
         // Under A6: waive non-live skipped `#include` sites in `a6_k_sites`
         // (recording ONLY the ones actually needed to clear `K(f)`).
         if live_k_paths.is_empty() {
+            let mut merged_a6 = A6Deps::None;
             for (_, deps) in &a6_k_sites {
                 evidence.record_a6(deps);
+                if sink.is_some() {
+                    merged_a6.merge(deps);
+                }
+            }
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_hazard(PlacementHazard {
+                    reason: PlacementReason::ConditionalEntry { file: step.file },
+                    rule: PlacementHazardRule::RuleEConditionalEntry,
+                    chain_opener: step_site,
+                    raising_site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: merged_a6.to_public(),
+                    waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                });
             }
             continue;
         }
@@ -6779,6 +7773,26 @@ fn check_rule_e_on_includer_path(
             path_entry_a6_waiver(sm, pp, cs, &path, idx)
         };
         let (Some(e1_deps), Some(sigma_loc)) = (e1_a6, sigma_loc_opt) else {
+            if let Some(sink) = sink.as_deref_mut() {
+                let rule = if any_live_conflict {
+                    PlacementHazardRule::A6LiveConflict
+                } else {
+                    PlacementHazardRule::RuleEConditionalEntry
+                };
+                sink.push_blocking(PlacementHazard {
+                    reason: PlacementReason::ConditionalEntry { file: step.file },
+                    rule,
+                    chain_opener: step_site,
+                    raising_site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: AssumedObservedArms::None,
+                    waived_by: PlacementAssumptions::NONE,
+                });
+                continue;
+            }
             return Err((
                 PlacementReason::ConditionalEntry { file: step.file },
                 HazardCause::ConditionalEntry,
@@ -6789,16 +7803,56 @@ fn check_rule_e_on_includer_path(
             .iter()
             .all(|sp| tu_cmp_paths(cs, sp, &sigma_path) == std::cmp::Ordering::Greater)
         {
+            if let Some(sink) = sink.as_deref_mut() {
+                let rule = if any_live_conflict {
+                    PlacementHazardRule::A6LiveConflict
+                } else {
+                    PlacementHazardRule::RuleEConditionalEntry
+                };
+                sink.push_blocking(PlacementHazard {
+                    reason: PlacementReason::ConditionalEntry { file: step.file },
+                    rule,
+                    chain_opener: step_site,
+                    raising_site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: AssumedObservedArms::None,
+                    waived_by: PlacementAssumptions::NONE,
+                });
+                continue;
+            }
             return Err((
                 PlacementReason::ConditionalEntry { file: step.file },
                 HazardCause::ConditionalEntry,
             ));
         }
         evidence.record_a6(&e1_deps);
+        let mut used_a6 = if sink.is_some() { e1_deps } else { A6Deps::None };
         for (sp, deps) in &a6_k_sites {
             if tu_cmp_paths(cs, sp, &sigma_path) != std::cmp::Ordering::Greater {
                 evidence.record_a6(deps);
+                if sink.is_some() {
+                    used_a6.merge(deps);
+                }
             }
+        }
+        if let Some(sink) = sink.as_deref_mut()
+            && used_a6.is_admissible()
+        {
+            sink.push_hazard(PlacementHazard {
+                reason: PlacementReason::ConditionalEntry { file: step.file },
+                rule: PlacementHazardRule::RuleEConditionalEntry,
+                chain_opener: step_site,
+                raising_site,
+                arms: Vec::new(),
+                a5_macros: AssumedExternalMacros::None,
+                a5_unknown_reason: None,
+                a5_unknown_macro: None,
+                a6_receipt: used_a6.to_public(),
+                waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+            });
         }
         horizon = Some(sigma_path);
     }
@@ -6810,17 +7864,52 @@ fn check_prefix_instance(
     base: Loc,
     end: Loc,
     options: &PlacementOptions,
+    mut sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    let mut evidence = check_instance_before(cs, base, end, options)?;
+    let mut evidence = check_instance_before(cs, base, end, options, sink.as_deref_mut())?;
     if !cs.tu_system_instances.contains(&base)
         && let Some(inst) = cs.instances.get(&base)
         && !inst.ends_at_boundary
     {
-        if options.a6_observed_configurations
+        let waived = options.a6_observed_configurations
             && inst.live_ends_at_boundary
-            && !inst.live_boundary_a6_deps.is_live_conflict()
-        {
+            && !inst.live_boundary_a6_deps.is_live_conflict();
+        if waived {
             evidence.record_a6(&inst.live_boundary_a6_deps);
+            if let Some(sink) = sink {
+                let site = site_of_loc(sink.sm, base);
+                sink.push_hazard(PlacementHazard {
+                    reason: PlacementReason::UnknownText,
+                    rule: PlacementHazardRule::PrefixBoundary,
+                    chain_opener: site.clone(),
+                    raising_site: site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: inst.live_boundary_a6_deps.to_public(),
+                    waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                });
+            }
+        } else if let Some(sink) = sink {
+            let site = site_of_loc(sink.sm, base);
+            let rule = if inst.live_boundary_a6_deps.is_live_conflict() {
+                PlacementHazardRule::A6LiveConflict
+            } else {
+                PlacementHazardRule::PrefixBoundary
+            };
+            sink.push_blocking(PlacementHazard {
+                reason: PlacementReason::UnknownText,
+                rule,
+                chain_opener: site.clone(),
+                raising_site: site,
+                arms: Vec::new(),
+                a5_macros: AssumedExternalMacros::None,
+                a5_unknown_reason: None,
+                a5_unknown_macro: None,
+                a6_receipt: inst.live_boundary_a6_deps.to_public(),
+                waived_by: PlacementAssumptions::NONE,
+            });
         } else {
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         }
@@ -6833,10 +7922,12 @@ fn check_instance_before(
     base: Loc,
     at: Loc,
     options: &PlacementOptions,
+    sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    check_instance_in_span_exempt(cs, base, None, at, &[], options)
+    check_instance_in_span_exempt(cs, base, None, at, &[], options, sink)
 }
 
+#[allow(clippy::too_many_lines)]
 fn check_instance_in_span_exempt(
     cs: &ConfigScopeIndex,
     base: Loc,
@@ -6844,28 +7935,228 @@ fn check_instance_in_span_exempt(
     at: Loc,
     exempt_locs: &[Loc],
     options: &PlacementOptions,
+    sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     if cs.system_includes_user.contains(&base) {
+        if let Some(sink) = sink {
+            sink.push_blocking(simple_hazard(
+                PlacementReason::SystemIncludesUserText,
+                PlacementHazardRule::Step7Precheck,
+                site_of_loc(sink.sm, base),
+            ));
+            return Ok(Step7Evidence::default());
+        }
         return Err((PlacementReason::SystemIncludesUserText, HazardCause::SystemIncludesUserText));
     }
     if cs.tu_system_instances.contains(&base) {
         return Ok(Step7Evidence::default());
     }
     let Some(inst) = cs.instances.get(&base) else {
+        if let Some(sink) = sink {
+            sink.push_blocking(simple_hazard(
+                PlacementReason::UnknownText,
+                PlacementHazardRule::Step7Precheck,
+                site_of_loc(sink.sm, base),
+            ));
+            return Ok(Step7Evidence::default());
+        }
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     };
     let lo = floor.unwrap_or(base).max(base);
-    let mut extra = match inst.check_hazards_in_exempt(lo, at, exempt_locs, options) {
-        Ok(ev) => ev,
-        Err(h) => {
-            let reason = if h.cause == HazardCause::SystemIncludesUserText {
-                PlacementReason::SystemIncludesUserText
-            } else {
-                reason_for(h.witness)
-            };
-            return Err((reason, h.cause));
-        }
+    let Some(sink) = sink else {
+        // Fast `FirstRefusal` path: zero diagnostic overhead, exact early exit.
+        let mut extra = match inst.check_hazards_in_exempt(lo, at, exempt_locs, options) {
+            Ok(ev) => ev,
+            Err(h) => {
+                let reason = if h.cause == HazardCause::SystemIncludesUserText {
+                    PlacementReason::SystemIncludesUserText
+                } else {
+                    reason_for(h.witness)
+                };
+                return Err((reason, h.cause));
+            }
+        };
+        extra.insert_assumptions(inst.assumptions_in(lo, at));
+        return Ok(extra);
     };
+
+    if inst.row_mismatch {
+        let site = site_of_loc(sink.sm, base);
+        sink.push_blocking(PlacementHazard {
+            reason: PlacementReason::UnknownText,
+            rule: PlacementHazardRule::Step7Precheck,
+            chain_opener: site.clone(),
+            raising_site: site,
+            arms: Vec::new(),
+            a5_macros: AssumedExternalMacros::None,
+            a5_unknown_reason: None,
+            a5_unknown_macro: None,
+            a6_receipt: AssumedObservedArms::None,
+            waived_by: PlacementAssumptions::NONE,
+        });
+        return Ok(Step7Evidence::default());
+    }
+
+    let sm = sink.sm;
+    let pp = sink.pp;
+    let mut extra = Step7Evidence::default();
+    let unterm_end = inst.unterminated.partition_point(|h| h.at < at);
+    let unterm_slice = &inst.unterminated[..unterm_end];
+    let ord_start = inst.hazards.partition_point(|h| h.at < lo);
+    let ord_end = inst.hazards[ord_start..].partition_point(|h| h.at < at) + ord_start;
+    let ord_slice = &inst.hazards[ord_start..ord_end];
+
+    // Two-pointer merge in ascending `h.at` order (ordinary before unterminated
+    // on tie `o.at <= u.at`, matching `InstanceScan::check_hazards_in_exempt`).
+    let mut ui = 0usize;
+    let mut oi = 0usize;
+    while ui < unterm_slice.len() || oi < ord_slice.len() {
+        let take_ord = match (ord_slice.get(oi), unterm_slice.get(ui)) {
+            (Some(o), Some(u)) => o.at <= u.at,
+            (Some(_), None) => true,
+            (None, Some(_)) => false,
+            (None, None) => break,
+        };
+        if take_ord {
+            let h = &ord_slice[oi];
+            oi += 1;
+            let cur_at = h.at;
+            if h.from_child_summary
+                && let Some(child_base) = entered_child_at(inst, cur_at)
+            {
+                let batch_start = oi - 1;
+                while oi < ord_slice.len()
+                    && ord_slice[oi].at == cur_at
+                    && ord_slice[oi].from_child_summary
+                {
+                    oi += 1;
+                }
+                let batch = &ord_slice[batch_start..oi];
+                // Step A: evaluate the parent summary batch identically to
+                // `FirstRefusal` so `extra` and `sink.first_refusal` match the
+                // normal path bit-for-bit.
+                let mut first_batch_refusal: Option<(&Hazard, PlacementReason)> = None;
+                for entry in batch {
+                    if !InstanceScan::try_waive_hazard(entry, at, exempt_locs, options, &mut extra)
+                    {
+                        let reason = if entry.cause == HazardCause::SystemIncludesUserText {
+                            PlacementReason::SystemIncludesUserText
+                        } else {
+                            reason_for(entry.witness)
+                        };
+                        sink.record_refusal(reason);
+                        if first_batch_refusal.is_none() {
+                            first_batch_refusal = Some((entry, reason));
+                        }
+                    }
+                }
+                // Step B: emit per-chain child diagnostics (and first-leaf
+                // `A5Deps::Unknown` attribution) without cross-chain summary
+                // merging.
+                let any_active = batch.iter().any(|entry| {
+                    !exempt_locs.contains(&entry.at)
+                        && entry.cancelled_after.is_none_or(|until| until >= at)
+                });
+                if any_active {
+                    let start_len = sink.hazards.len();
+                    if expandable_child(cs, child_base).is_some() {
+                        expand_child_instance_hazards(sink, cs, child_base, options);
+                        // If this entered header's summary batch refused, ensure
+                        // the first blocking hazard in this child's slice has
+                        // exact `reason == summary_reason`. When per-chain
+                        // expansion already yields that exact witness first, keep
+                        // only the clean per-chain entries; otherwise prepend the
+                        // refusing summary hazard right before the per-chain
+                        // entries so `first_blocking.reason == verdict_err` holds
+                        // unconditionally under every policy.
+                        if let Some((refusing_entry, summary_reason)) = first_batch_refusal {
+                            let first_child_blocking = sink.hazards[start_len..]
+                                .iter()
+                                .find(|h| h.waived_by.is_empty())
+                                .map(|h| h.reason);
+                            if first_child_blocking != Some(summary_reason) {
+                                let mut scratch = Step7Evidence::default();
+                                if let Some(mut summary_diag) = evaluate_instance_hazard(
+                                    sm,
+                                    pp,
+                                    cs,
+                                    refusing_entry,
+                                    false,
+                                    Some(at),
+                                    exempt_locs,
+                                    options,
+                                    &mut scratch,
+                                ) {
+                                    summary_diag.waived_by = PlacementAssumptions::NONE;
+                                    sink.hazards.insert(start_len, summary_diag);
+                                }
+                            }
+                        }
+                    } else {
+                        for entry in batch {
+                            let mut scratch = Step7Evidence::default();
+                            if let Some(diag) = evaluate_instance_hazard(
+                                sm,
+                                pp,
+                                cs,
+                                entry,
+                                false,
+                                Some(at),
+                                exempt_locs,
+                                options,
+                                &mut scratch,
+                            ) {
+                                sink.push_hazard(diag);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if exempt_locs.contains(&h.at) {
+                continue;
+            }
+            if let Some(diag) = evaluate_instance_hazard(
+                sm,
+                pp,
+                cs,
+                h,
+                false,
+                Some(at),
+                exempt_locs,
+                options,
+                &mut extra,
+            ) {
+                if diag.waived_by.is_empty() {
+                    sink.record_refusal(diag.reason);
+                }
+                sink.push_hazard(diag);
+            }
+        } else {
+            let h = &unterm_slice[ui];
+            ui += 1;
+            if exempt_locs.contains(&h.at) {
+                continue;
+            }
+            if let Some(diag) = evaluate_instance_hazard(
+                sm,
+                pp,
+                cs,
+                h,
+                true,
+                Some(at),
+                exempt_locs,
+                options,
+                &mut extra,
+            ) {
+                if diag.waived_by.is_empty() {
+                    sink.record_refusal(diag.reason);
+                }
+                sink.push_hazard(diag);
+            }
+        }
+    }
+
     extra.insert_assumptions(inst.assumptions_in(lo, at));
     Ok(extra)
 }
@@ -6899,7 +8190,7 @@ fn opening_gap_lo(
 
 /// R4 (H1–H4) for every enclosing namespace opening `O` of `at` (stopping after
 /// `stop_at_outer` when `placement_admissible_in` targets a namespace opening).
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn check_enclosing_openings_r4(
     ast: &Ast,
     sm: &SourceManager,
@@ -6910,6 +8201,7 @@ fn check_enclosing_openings_r4(
     stop_at_outer: Option<DeclId>,
     exempt_locs: &[Loc],
     options: &PlacementOptions,
+    mut sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     let mut evidence = Step7Evidence::default();
     let mut cur = opening;
@@ -6922,34 +8214,134 @@ fn check_enclosing_openings_r4(
             continue;
         }
         let Some(ext) = ast.decl_extents.get(cur) else {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(PlacementHazard::gap_or_boundary(
+                    PlacementReason::UnknownText,
+                    None,
+                ));
+                if stop_at_outer == Some(cur) {
+                    break;
+                }
+                cur = def.parent;
+                continue;
+            }
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         };
         let head_lo = opening_edge(sm, ext.full.lo, false);
         let lbrace_lo = opening_edge(sm, def.lbrace, false);
         let lbrace_hi = opening_edge(sm, def.lbrace, true);
         let Some((o_base, _)) = sm.entry_bounds(head_lo) else {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(PlacementHazard::gap_or_boundary(
+                    PlacementReason::UnknownText,
+                    site_of_loc(sm, head_lo),
+                ));
+                if stop_at_outer == Some(cur) {
+                    break;
+                }
+                cur = def.parent;
+                continue;
+            }
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         };
         if sm.same_entry_distance(head_lo, lbrace_lo).is_none() {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(PlacementHazard::gap_or_boundary(
+                    PlacementReason::OpeningSpansFiles,
+                    site_of_loc(sm, head_lo),
+                ));
+                if stop_at_outer == Some(cur) {
+                    break;
+                }
+                cur = def.parent;
+                continue;
+            }
             return Err((PlacementReason::OpeningSpansFiles, HazardCause::Other));
         }
         let Some(inst) = cs.instances.get(&o_base) else {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(simple_hazard(
+                    PlacementReason::UnknownText,
+                    PlacementHazardRule::Step7Precheck,
+                    site_of_loc(sm, o_base),
+                ));
+                if stop_at_outer == Some(cur) {
+                    break;
+                }
+                cur = def.parent;
+                continue;
+            }
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         };
         if inst.row_mismatch {
+            if let Some(sink) = sink.as_deref_mut() {
+                sink.push_blocking(simple_hazard(
+                    PlacementReason::UnknownText,
+                    PlacementHazardRule::Step7Precheck,
+                    site_of_loc(sm, o_base),
+                ));
+                if stop_at_outer == Some(cur) {
+                    break;
+                }
+                cur = def.parent;
+                continue;
+            }
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         }
 
         // H1: no directive between `O`'s first token and its `{`.
         let d_start = inst.dirs.partition_point(|d| d.hash < head_lo);
-        if let Some(d) = inst.dirs.get(d_start)
+        if let Some(sink) = sink.as_deref_mut() {
+            for d in &inst.dirs[d_start..] {
+                if d.hash >= lbrace_lo {
+                    break;
+                }
+                let raising_site = site_of_directive_line(sm, d.hash);
+                let (chain_opener, arms) = if let Some((chain, _)) = d.witness {
+                    (
+                        site_of_cond(sm, pp, chain),
+                        cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                    )
+                } else {
+                    (raising_site.clone(), Vec::new())
+                };
+                sink.push_blocking(PlacementHazard {
+                    reason: reason_for(d.witness),
+                    rule: PlacementHazardRule::R4H1OpeningDirective,
+                    chain_opener,
+                    raising_site,
+                    arms,
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: AssumedObservedArms::None,
+                    waived_by: PlacementAssumptions::NONE,
+                });
+            }
+        } else if let Some(d) = inst.dirs.get(d_start)
             && d.hash < lbrace_lo
         {
             return Err((reason_for(d.witness), HazardCause::Other));
         }
 
         // Compute `G = [g_lo, g_hi)` for opening `O`.
-        let g_lo = opening_gap_lo(index, cur, def.parent, o_base, head_lo)?;
+        let g_lo = match opening_gap_lo(index, cur, def.parent, o_base, head_lo) {
+            Ok(g_lo) => g_lo,
+            Err((r, cause)) => {
+                if let Some(sink) = sink.as_deref_mut() {
+                    sink.push_blocking(PlacementHazard::gap_or_boundary(
+                        r,
+                        site_of_loc(sm, head_lo),
+                    ));
+                    if stop_at_outer == Some(cur) {
+                        break;
+                    }
+                    cur = def.parent;
+                    continue;
+                }
+                return Err((r, cause));
+            }
+        };
         // When `{` itself came from a macro invocation (e.g. `BEGIN_V`),
         // extend `g_hi` past the invocation so H3 inspects that mention too.
         let g_hi = if def.lbrace.is_macro() { lbrace_hi } else { lbrace_lo };
@@ -6964,6 +8356,7 @@ fn check_enclosing_openings_r4(
             exempt_locs,
             options,
             None,
+            sink.as_deref_mut(),
         )?);
 
         if stop_at_outer == Some(cur) {
@@ -7073,14 +8466,31 @@ fn check_gap_r4(
     exempt_locs: &[Loc],
     options: &PlacementOptions,
     conditional_member: Option<&(Loc, Step7Evidence)>,
+    mut sink: Option<&mut HazardSink<'_>>,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     if cs.tu_system_instances.contains(&base) {
         return Ok(Step7Evidence::default());
     }
     let Some(inst) = cs.instances.get(&base) else {
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.push_blocking(simple_hazard(
+                PlacementReason::UnknownText,
+                PlacementHazardRule::Step7Precheck,
+                site_of_loc(sm, base),
+            ));
+            return Ok(Step7Evidence::default());
+        }
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     };
     if inst.row_mismatch {
+        if let Some(sink) = sink.as_deref_mut() {
+            sink.push_blocking(simple_hazard(
+                PlacementReason::UnknownText,
+                PlacementHazardRule::Step7Precheck,
+                site_of_loc(sm, base),
+            ));
+            return Ok(Step7Evidence::default());
+        }
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     }
     if g_hi < g_lo {
@@ -7104,26 +8514,102 @@ fn check_gap_r4(
             if a5_policy_admits(&options.a5, deps) {
                 evidence.insert_assumptions(PlacementAssumptions::R1_PAIRED_CHAINS);
                 evidence.record_a5(deps);
+                if let Some(sink) = sink.as_deref_mut() {
+                    let raising_site = site_of_span(sm, m.lo, m.hi);
+                    let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                        (
+                            site_of_cond(sm, pp, chain),
+                            cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        )
+                    } else {
+                        (raising_site.clone(), Vec::new())
+                    };
+                    sink.push_hazard(PlacementHazard {
+                        reason: reason_for(m.witness),
+                        rule: PlacementHazardRule::R4H3GapMacro,
+                        chain_opener,
+                        raising_site,
+                        arms,
+                        a5_macros: deps.to_public(),
+                        a5_unknown_reason: deps.unknown_reason(),
+                        a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
+                        a6_receipt: AssumedObservedArms::None,
+                        waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                            .union(PlacementAssumptions::R1_PAIRED_CHAINS),
+                    });
+                }
                 continue;
             }
-            if !exempt_locs.contains(&m.lo) && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
-                return Err((reason_for(m.witness), HazardCause::Other));
+            if exempt_locs.contains(&m.lo) {
+                continue;
+            }
+            if !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
+                if let Some(sink) = sink.as_deref_mut() {
+                    let raising_site = site_of_span(sm, m.lo, m.hi);
+                    let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                        (
+                            site_of_cond(sm, pp, chain),
+                            cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        )
+                    } else {
+                        (raising_site.clone(), Vec::new())
+                    };
+                    sink.push_blocking(PlacementHazard {
+                        reason: reason_for(m.witness),
+                        rule: PlacementHazardRule::R4H3GapMacro,
+                        chain_opener,
+                        raising_site,
+                        arms,
+                        a5_macros: deps.to_public(),
+                        a5_unknown_reason: deps.unknown_reason(),
+                        a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
+                        a6_receipt: AssumedObservedArms::None,
+                        waived_by: PlacementAssumptions::NONE,
+                    });
+                } else {
+                    return Err((reason_for(m.witness), HazardCause::Other));
+                }
             }
             continue;
         }
         if m.guaranteed_boundary {
             continue;
         }
-        if m.unstable
-            && !exempt_locs.contains(&m.lo)
-            && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi)
-        {
+        if m.unstable && !inst.is_inside_closed_chain_in(m.lo, g_lo, g_hi) {
+            if exempt_locs.contains(&m.lo) {
+                continue;
+            }
             if let Some((start, prefix_evidence)) = conditional_member
                 && m.lo == *start
                 && m.hi == g_lo
             {
                 evidence.merge(prefix_evidence);
                 evidence.insert_assumptions(PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER);
+                if let Some(sink) = sink.as_deref_mut() {
+                    let raising_site = site_of_span(sm, m.lo, m.hi);
+                    let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                        (
+                            site_of_cond(sm, pp, chain),
+                            cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        )
+                    } else {
+                        (raising_site.clone(), Vec::new())
+                    };
+                    let a6_receipt =
+                        m.a6_deps.as_deref().map_or(AssumedObservedArms::None, A6Deps::to_public);
+                    sink.push_hazard(PlacementHazard {
+                        reason: reason_for(m.witness),
+                        rule: PlacementHazardRule::R4H3GapMacro,
+                        chain_opener,
+                        raising_site,
+                        arms,
+                        a5_macros: AssumedExternalMacros::None,
+                        a5_unknown_reason: None,
+                        a5_unknown_macro: None,
+                        a6_receipt,
+                        waived_by: PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER,
+                    });
+                }
                 continue;
             }
             if options.a6_observed_configurations
@@ -7131,9 +8617,72 @@ fn check_gap_r4(
                 && deps.is_admissible()
             {
                 evidence.record_a6(deps);
+                if let Some(sink) = sink.as_deref_mut() {
+                    let raising_site = site_of_span(sm, m.lo, m.hi);
+                    let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                        (
+                            site_of_cond(sm, pp, chain),
+                            cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        )
+                    } else {
+                        (raising_site.clone(), Vec::new())
+                    };
+                    let rule = if matches!(deps.as_ref(), A6Deps::Unknown) {
+                        PlacementHazardRule::A6UnidentifiableArm
+                    } else {
+                        PlacementHazardRule::R4H3GapMacro
+                    };
+                    sink.push_hazard(PlacementHazard {
+                        reason: reason_for(m.witness),
+                        rule,
+                        chain_opener,
+                        raising_site,
+                        arms,
+                        a5_macros: AssumedExternalMacros::None,
+                        a5_unknown_reason: None,
+                        a5_unknown_macro: None,
+                        a6_receipt: deps.to_public(),
+                        waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    });
+                }
                 continue;
             }
-            return Err((reason_for(m.witness), HazardCause::Other));
+            if let Some(sink) = sink.as_deref_mut() {
+                let raising_site = site_of_span(sm, m.lo, m.hi);
+                let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
+                    (
+                        site_of_cond(sm, pp, chain),
+                        cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                    )
+                } else {
+                    (raising_site.clone(), Vec::new())
+                };
+                let is_conflict = m.a6_deps.as_deref().is_some_and(A6Deps::is_live_conflict);
+                let is_unknown = matches!(m.a6_deps.as_deref(), Some(A6Deps::Unknown));
+                let rule = if is_conflict {
+                    PlacementHazardRule::A6LiveConflict
+                } else if is_unknown {
+                    PlacementHazardRule::A6UnidentifiableArm
+                } else {
+                    PlacementHazardRule::R4H3GapMacro
+                };
+                let a6_receipt =
+                    m.a6_deps.as_deref().map_or(AssumedObservedArms::None, A6Deps::to_public);
+                sink.push_blocking(PlacementHazard {
+                    reason: reason_for(m.witness),
+                    rule,
+                    chain_opener,
+                    raising_site,
+                    arms,
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt,
+                    waived_by: PlacementAssumptions::NONE,
+                });
+            } else {
+                return Err((reason_for(m.witness), HazardCause::Other));
+            }
         }
     }
 
@@ -7160,11 +8709,47 @@ fn check_gap_r4(
                 break;
             }
             if !inst.cond_boundary.get(&c).copied().unwrap_or(false) {
-                if options.a6_observed_configurations
-                    && let Some(deps) = inst.cond_boundary_a6.get(&c)
-                    && !deps.is_live_conflict()
-                {
-                    evidence.record_a6(deps);
+                let deps_opt = inst.cond_boundary_a6.get(&c);
+                let waived = options.a6_observed_configurations
+                    && deps_opt.is_some_and(|d| !d.is_live_conflict());
+                if waived {
+                    if let Some(deps) = deps_opt {
+                        evidence.record_a6(deps);
+                    }
+                    if let Some(sink) = sink.as_deref_mut() {
+                        sink.push_hazard(PlacementHazard {
+                            reason: PlacementReason::ConditionalArmChangesScope { chain, arm: c },
+                            rule: PlacementHazardRule::R4H2Chain,
+                            chain_opener: site_of_cond(sm, pp, chain),
+                            raising_site: site_of_cond(sm, pp, c),
+                            arms: cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                            a5_macros: AssumedExternalMacros::None,
+                            a5_unknown_reason: None,
+                            a5_unknown_macro: None,
+                            a6_receipt: deps_opt
+                                .map_or(AssumedObservedArms::None, A6Deps::to_public),
+                            waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                        });
+                    }
+                } else if let Some(sink) = sink.as_deref_mut() {
+                    let is_conflict = deps_opt.is_some_and(A6Deps::is_live_conflict);
+                    let rule = if is_conflict {
+                        PlacementHazardRule::A6LiveConflict
+                    } else {
+                        PlacementHazardRule::R4H2Chain
+                    };
+                    sink.push_blocking(PlacementHazard {
+                        reason: PlacementReason::ConditionalArmChangesScope { chain, arm: c },
+                        rule,
+                        chain_opener: site_of_cond(sm, pp, chain),
+                        raising_site: site_of_cond(sm, pp, c),
+                        arms: cs.cond_arm_map.chain_arm_diagnostics(sm, pp, chain),
+                        a5_macros: AssumedExternalMacros::None,
+                        a5_unknown_reason: None,
+                        a5_unknown_macro: None,
+                        a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
+                        waived_by: PlacementAssumptions::NONE,
+                    });
                 } else {
                     return Err((
                         PlacementReason::ConditionalArmChangesScope { chain, arm: c },
@@ -7187,14 +8772,64 @@ fn check_gap_r4(
             continue;
         }
         let Some(child) = cs.instances.get(&ch.child_base) else {
+            if let Some(sink) = sink.as_deref_mut() {
+                let site = site_of_directive_line(sm, ch.hash);
+                sink.push_blocking(PlacementHazard {
+                    reason: PlacementReason::UnknownText,
+                    rule: PlacementHazardRule::R4H4GapInclude,
+                    chain_opener: site.clone(),
+                    raising_site: site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: AssumedObservedArms::None,
+                    waived_by: PlacementAssumptions::NONE,
+                });
+                continue;
+            }
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         };
         if !child.ends_at_boundary {
-            if options.a6_observed_configurations
+            let waived = options.a6_observed_configurations
                 && child.live_ends_at_boundary
-                && !child.live_boundary_a6_deps.is_live_conflict()
-            {
+                && !child.live_boundary_a6_deps.is_live_conflict();
+            if waived {
                 evidence.record_a6(&child.live_boundary_a6_deps);
+                if let Some(sink) = sink.as_deref_mut() {
+                    let site = site_of_directive_line(sm, ch.hash);
+                    sink.push_hazard(PlacementHazard {
+                        reason: PlacementReason::UnknownText,
+                        rule: PlacementHazardRule::R4H4GapInclude,
+                        chain_opener: site.clone(),
+                        raising_site: site,
+                        arms: Vec::new(),
+                        a5_macros: AssumedExternalMacros::None,
+                        a5_unknown_reason: None,
+                        a5_unknown_macro: None,
+                        a6_receipt: child.live_boundary_a6_deps.to_public(),
+                        waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    });
+                }
+            } else if let Some(sink) = sink.as_deref_mut() {
+                let site = site_of_directive_line(sm, ch.hash);
+                let rule = if child.live_boundary_a6_deps.is_live_conflict() {
+                    PlacementHazardRule::A6LiveConflict
+                } else {
+                    PlacementHazardRule::R4H4GapInclude
+                };
+                sink.push_blocking(PlacementHazard {
+                    reason: PlacementReason::UnknownText,
+                    rule,
+                    chain_opener: site.clone(),
+                    raising_site: site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: child.live_boundary_a6_deps.to_public(),
+                    waived_by: PlacementAssumptions::NONE,
+                });
             } else {
                 return Err((PlacementReason::UnknownText, HazardCause::Other));
             }
@@ -7234,12 +8869,49 @@ fn check_gap_r4(
             && cs.file_live_ends_at_boundary.get(&f).copied().unwrap_or(false)
             && cs.file_live_boundary_a6_deps.get(&f).is_none_or(|d| !d.is_live_conflict())
         {
-            if let Some(deps) = cs.file_live_boundary_a6_deps.get(&f) {
+            let deps_opt = cs.file_live_boundary_a6_deps.get(&f);
+            if let Some(deps) = deps_opt {
                 evidence.record_a6(deps);
             }
             if let Some(&a) = cs.file_assumptions.get(&f) {
                 evidence.insert_assumptions(a);
             }
+            if let Some(sink) = sink.as_deref_mut() {
+                let site = site_of_directive_line(sm, hash);
+                sink.push_hazard(PlacementHazard {
+                    reason: PlacementReason::UnknownText,
+                    rule: PlacementHazardRule::R4H4GapInclude,
+                    chain_opener: site.clone(),
+                    raising_site: site,
+                    arms: Vec::new(),
+                    a5_macros: AssumedExternalMacros::None,
+                    a5_unknown_reason: None,
+                    a5_unknown_macro: None,
+                    a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
+                    waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                });
+            }
+        } else if let Some(sink) = sink.as_deref_mut() {
+            let deps_opt = opt_file.and_then(|f| cs.file_live_boundary_a6_deps.get(&f));
+            let is_conflict = deps_opt.is_some_and(A6Deps::is_live_conflict);
+            let rule = if is_conflict {
+                PlacementHazardRule::A6LiveConflict
+            } else {
+                PlacementHazardRule::R4H4GapInclude
+            };
+            let site = site_of_directive_line(sm, hash);
+            sink.push_blocking(PlacementHazard {
+                reason: PlacementReason::UnknownText,
+                rule,
+                chain_opener: site.clone(),
+                raising_site: site,
+                arms: Vec::new(),
+                a5_macros: AssumedExternalMacros::None,
+                a5_unknown_reason: None,
+                a5_unknown_macro: None,
+                a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
+                waived_by: PlacementAssumptions::NONE,
+            });
         } else {
             return Err((PlacementReason::UnknownText, HazardCause::Other));
         }
@@ -10215,9 +11887,7 @@ fn analyze_instance(
                             .map_or_else(|| top_known_undef.clone(), |f| f.known_undef.clone());
                         cond_boundary.insert(cond_ix, at_boundary);
                         if !at_boundary && all_live && live_at_boundary {
-                            if !live_boundary_a6_deps.is_live_conflict() {
-                                cond_boundary_a6.insert(cond_ix, live_boundary_a6_deps.clone());
-                            }
+                            cond_boundary_a6.insert(cond_ix, live_boundary_a6_deps.clone());
                         } else if !at_boundary && !all_live {
                             let mut deps = A6Deps::None;
                             if let Some(f) = cond_stack.iter().find(|f| !f.arm_is_live) {
@@ -10227,9 +11897,7 @@ fn analyze_instance(
                             } else {
                                 deps = A6Deps::Unknown;
                             }
-                            if !deps.is_live_conflict() {
-                                cond_boundary_a6.insert(cond_ix, deps);
-                            }
+                            cond_boundary_a6.insert(cond_ix, deps);
                         }
                         let is_guard = confirmed_guards.contains(&cond_ix);
                         let arm_is_live = crow.outcome() == CondOutcome::Taken;
@@ -10440,8 +12108,8 @@ fn analyze_instance(
                                 outer.arm_has_non_block_head_kw = true;
                             }
                             // Compute A6 waiver for this closed non-guard chain.
-                            let chain_a6_waiver: Option<A6Deps> = if frame.is_guard {
-                                None
+                            let chain_a6_raw: A6Deps = if frame.is_guard {
+                                A6Deps::None
                             } else if !outer_live {
                                 let mut deps = frame.chain_a6_deps.clone();
                                 if let Some((wchain, warm)) = outer_non_live {
@@ -10451,9 +12119,9 @@ fn analyze_instance(
                                 } else {
                                     deps.insert_lookup(ArmTargetLookup::Unidentifiable);
                                 }
-                                deps.into_waiver()
+                                deps
                             } else if frame.chain_live_hard_hazard {
-                                None
+                                A6Deps::None
                             } else {
                                 let mut deps = frame.chain_a6_deps.clone();
                                 if frame.chain_live_needs_all_non_live {
@@ -10463,14 +12131,17 @@ fn analyze_instance(
                                         frame.chain,
                                     ));
                                 }
-                                deps.into_waiver()
+                                deps
                             };
+                            let chain_a6_live_conflict = chain_a6_raw.is_live_conflict();
+                            let chain_a6_waiver: Option<A6Deps> = chain_a6_raw.into_waiver();
                             let chain_pure_a6: Option<A6Deps> =
                                 if frame.chain_live_a5_deps.is_none() {
                                     chain_a6_waiver.clone()
                                 } else {
                                     None
                                 };
+                            let mut chain_a5_and_a6_live_conflict = chain_a6_live_conflict;
                             let chain_a5_and_a6: Option<(A5Deps, A6Deps)> =
                                 if frame.chain_live_a5_deps.is_none() {
                                     None
@@ -10479,6 +12150,9 @@ fn analyze_instance(
                                         let mut a6 = d6.clone();
                                         if any_uncertified_skipped_include {
                                             a6.merge(all_non_live_skipped_includes);
+                                        }
+                                        if a6.is_live_conflict() {
+                                            chain_a5_and_a6_live_conflict = true;
                                         }
                                         a6.into_waiver()
                                             .map(|valid| (frame.chain_live_a5_deps.clone(), valid))
@@ -10530,7 +12204,10 @@ fn analyze_instance(
                                         hazards.push(
                                             Hazard::new(hash, Some(w), HazardCause::RuleB1)
                                                 .with_a6(chain_pure_a6.clone())
-                                                .with_a5_and_a6(chain_a5_and_a6.clone()),
+                                                .with_a5_and_a6(chain_a5_and_a6.clone())
+                                                .with_a6_live_conflict(
+                                                    chain_a5_and_a6_live_conflict,
+                                                ),
                                         );
                                         Some(hidx)
                                     } else {
@@ -10575,7 +12252,8 @@ fn analyze_instance(
                                     hazards.push(
                                         Hazard::new(hash, Some(w), HazardCause::RuleB1)
                                             .with_a6(chain_pure_a6.clone())
-                                            .with_a5_and_a6(chain_a5_and_a6.clone()),
+                                            .with_a5_and_a6(chain_a5_and_a6.clone())
+                                            .with_a6_live_conflict(chain_a5_and_a6_live_conflict),
                                     );
                                     parent_pending.push(PendingPair::Chain {
                                         hazard_idx: Some(hidx),
@@ -10619,7 +12297,8 @@ fn analyze_instance(
                                                 frame.chain_a5_deps.clone(),
                                             )
                                             .with_a6(chain_pure_a6.clone())
-                                            .with_a5_and_a6(chain_a5_and_a6.clone()),
+                                            .with_a5_and_a6(chain_a5_and_a6.clone())
+                                            .with_a6_live_conflict(chain_a5_and_a6_live_conflict),
                                         );
                                     } else {
                                         for eq in current_pending_equal_deltas(
@@ -10631,7 +12310,10 @@ fn analyze_instance(
                                         hazards.push(
                                             Hazard::new(hash, Some(w), cause)
                                                 .with_a6(chain_pure_a6.clone())
-                                                .with_a5_and_a6(chain_a5_and_a6.clone()),
+                                                .with_a5_and_a6(chain_a5_and_a6.clone())
+                                                .with_a6_live_conflict(
+                                                    chain_a5_and_a6_live_conflict,
+                                                ),
                                         );
                                     }
                                     if let Some(outer) =
@@ -11032,6 +12714,7 @@ fn analyze_instance(
                                 let mut first_cause = None;
                                 for (_, mut ch_h) in child_summaries {
                                     ch_h.at = tok_hash;
+                                    ch_h.from_child_summary = true;
                                     first_cause.get_or_insert(ch_h.cause);
                                     if ch_h.waived_by_a5.is_none() {
                                         any_non_a5 = true;
@@ -14355,7 +16038,9 @@ mod tests {
             HazardCause::OpenByTest,
             needed_arms.clone(),
         );
-        for deps in [A5Deps::single("visibility"), A5Deps::Unknown] {
+        for deps in
+            [A5Deps::single("visibility"), A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None)]
+        {
             let either =
                 Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, deps.clone())
                     .with_a6(Some(unnecessary_arms.clone()));
@@ -14487,6 +16172,7 @@ mod tests {
         );
         let cs = ConfigScopeIndex {
             has_bmi_image: false,
+            any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
             cond_arm_map: CondArmMap::default(),
             instances,
@@ -14511,11 +16197,17 @@ mod tests {
         };
         let default_opts = PlacementOptions::off();
         assert!(matches!(
-            check_instance_before(&cs, base, base, &default_opts),
+            check_instance_before(&cs, base, base, &default_opts, None),
             Err((PlacementReason::UnknownText, HazardCause::Other))
         ));
         assert!(matches!(
-            check_instance_before(&cs, base, base.with_offset(src.len() as u32), &default_opts),
+            check_instance_before(
+                &cs,
+                base,
+                base.with_offset(src.len() as u32),
+                &default_opts,
+                None,
+            ),
             Err((PlacementReason::UnknownText, HazardCause::Other))
         ));
     }
