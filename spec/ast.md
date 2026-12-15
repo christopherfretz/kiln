@@ -4788,19 +4788,30 @@ as separately editable when the class comes from the moved primary.
 A kept class redeclaration, class specialization, or explicit instantiation
 still blocks the class move. Member friend declarations require separate
 evidence.
-In a split session a retained static data member or member function of a
-namespace-scope explicit class specialization can respell the namespace
-components of its out-of-line declarator (`[temp.expl.spec]`,
-`[basic.lookup.qual]`, WP-5273). The written template-id and any nested
-class components stay intact. The original qualifier type must identify
-the concrete specialization, projected lookup must find its same primary
-template, and both the member's template arguments and the specialization's
-definition head must keep their bindings. The specialization and its primary
-must stay in their original namespace. The parenthesized rooted form leaves
-plain pointer or reference operators before the new parentheses.
-An unrooted ambiguity still gives `QualifierUnstable`. An alias or
-dependent class qualifier and an owner instantiated from a partial
-specialization cannot supply this proof.
+In a split session, an out-of-line member function or static data member
+of a namespace-scope explicit class specialization can respell the namespace
+prefix of its declarator. The specialization and primary template must
+project to the same namespace. They may both stay or both move
+(`[temp.expl.spec]`, `[basic.lookup.qual]`, WP-5273, WP-5366). The
+parenthesized rooted form leaves plain pointer or reference operators
+before the new parentheses. A nested class definition of a moved explicit
+specialization can use the unrooted form (`[class.nest]`).
+
+The written template-id and any nested class components stay intact.
+The qualifier type must identify the semantic owner and projected lookup
+must find the same primary. The specialization definition head and the
+template arguments in both spellings must keep their bindings. When the
+owner moves, recheck unqualified names in the out-of-line body in the
+projected scope. Splitting a specialization from its primary or creating
+an unrooted ambiguity gives `QualifierUnstable`.
+
+A moved partial specialization with an unconstrained, non-pack type
+parameter list can also supply the owner of an out-of-line member
+(`[temp.spec.partial.member]`). The declaration must belong to the
+partial itself and the written template-id must match its canonical
+arguments. Its type parameters bind in the template-head. An alias,
+an arbitrary dependent qualifier or an instantiation selected from a
+partial specialization cannot supply this proof.
 The caller checks other names in the retained signature and body
 independently (WP-4671).
 

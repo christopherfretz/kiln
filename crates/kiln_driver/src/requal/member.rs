@@ -9,7 +9,7 @@ use kiln_ast::linkage::LanguageLinkageRecord;
 use kiln_ast::lookup::LookupKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::ns_lookup::NsRef;
-use kiln_ast::templates::{SpecInfo, SpecKind};
+use kiln_ast::templates::SpecKind;
 use kiln_ast::types::{Nns, TypeView};
 use kiln_ast::written_refs::{
     QualLink, REF_BUILTIN, REF_DEPENDENT, REF_INEXACT, REF_UNRESOLVED, REF_WOULD_BE_DEPENDENT,
@@ -192,7 +192,14 @@ impl<'a> MemberDeclarator<'a> {
             return Err(R::DeclarativeRow);
         }
         let owner = member_decl.ctx().ok_or(R::DeclaratorId)?;
-        if !is_member_declarator_kind(member_decl.kind()) || ast.decls.record(owner).is_none() {
+        let nested = session.opening_split
+            && member_decl.kind() == DeclKind::CXXRecord
+            && ast.definition(member) == Some(member)
+            && ast.first(member) != member
+            && ast.spec_info(owner).is_some();
+        if !(nested || is_member_declarator_kind(member_decl.kind()))
+            || ast.decls.record(owner).is_none()
+        {
             return Err(R::DeclaratorId);
         }
         let class = member_declarator_class(session, id, row)?.ok_or(R::DeclaratorId)?;
@@ -214,34 +221,71 @@ impl<'a> MemberDeclarator<'a> {
     }
 }
 
+/// The semantic parent selects the actual owner, including the matched
+/// template-head of an out-of-line member of a partial specialization.
+/// Only plain type parameters have no additional dependent head bindings.
+fn specialized_primary(
+    session: &RequalSession<'_, '_>,
+    specialization: DeclId,
+    member: DeclId,
+    moved: bool,
+) -> Option<DeclId> {
+    let ast = session.ast;
+    let kind = ast.decls.get(member).kind();
+    let ordinary = matches!(kind, DeclKind::Var | DeclKind::CXXMethod);
+    if ast.spec_info(member).is_some()
+        || ast.partial_spec_info(member).is_some()
+        || ast.member_spec_info(member).is_some()
+        || ast.described_template(member).is_some()
+    {
+        return None;
+    }
+    if let Some((_, spec)) = ast.spec_info(specialization) {
+        let nested = moved
+            && kind == DeclKind::CXXRecord
+            && ast.definition(member) == Some(member)
+            && ast.first(member) != member;
+        return (spec.kind == SpecKind::ExplicitSpecialization
+            && spec.from_args.is_none()
+            && (ordinary || nested))
+            .then(|| ast.first(spec.template));
+    }
+    let (_, partial) = ast.partial_spec_info(specialization)?;
+    let params = ast.templates.param_list(partial.params);
+    (moved
+        && ordinary
+        && !partial.has_pack
+        && params.requires.is_none()
+        && ast.lists.iter::<DeclId>(params.params).all(|p| {
+            ast.decls.get(p).kind() == DeclKind::TemplateTypeParm
+                && ast.template_parm(p).is_some_and(|info| info.constraint.is_none())
+        }))
+    .then(|| ast.first(partial.template))
+}
+
 /// The namespace query replays lookup of the first class name, whose row
 /// names the primary template. The written qualifier's type separately
-/// proves which concrete specialization that template-id selects.
-pub(super) fn check_retained_specialized_owner(
+/// proves which specialization that template-id selects.
+pub(super) fn check_specialized_owner(
     session: &RequalSession<'_, '_>,
     (member, class): (DeclId, WrittenRefId),
     specialization: DeclId,
-    spec: &SpecInfo,
+    moved: bool,
 ) -> Result<(), RequalReason> {
     use RequalReason as R;
     let ast = session.ast;
     let refs = &ast.written_refs;
     let node = ast.decls.get(member);
-    if spec.kind != SpecKind::ExplicitSpecialization
-        || spec.from_args.is_some()
-        || !matches!(node.kind(), DeclKind::Var | DeclKind::CXXMethod)
-        || ast.spec_info(member).is_some()
-        || ast.member_spec_info(member).is_some()
-        || ast.described_template(member).is_some()
-    {
-        return Err(R::MemberSpecialization);
-    }
-
+    let primary = specialized_primary(session, specialization, member, moved)
+        .ok_or(R::MemberSpecialization)?;
     let terminal = session.written_terminal(class);
     if refs.declared(terminal) != Some(member) {
         return Err(R::MemberSpecialization);
     }
     let member_row = refs.get(terminal);
+    if moved && member_row.entity.map(|d| ast.first(d)) != Some(ast.first(member)) {
+        return Err(R::MemberSpecialization);
+    }
     let mut written = member_row.qualifier.link();
     let mut qualifier = ast.decl_qualifier(member).ok_or(R::MemberSpecialization)?;
     let mut owner = node.ctx().ok_or(R::MemberSpecialization)?;
@@ -258,19 +302,25 @@ pub(super) fn check_retained_specialized_owner(
         let Nns::Type { ty, prefix, template_kw: false } = ast.types.nns_view(qualifier) else {
             return Err(R::MemberSpecialization);
         };
-        if ast.types.as_record(ty).map(|d| ast.first(d)) != Some(ast.first(owner)) {
-            return Err(R::MemberSpecialization);
-        }
+        let record = ast.types.as_record(ty).map(|d| ast.first(d));
         let ty = match ast.types.view(ty.ty()) {
             TypeView::Elaborated { named, .. } => ast.types.view(named.ty()),
             ty => ty,
         };
         if step == class {
-            let TypeView::TemplateSpecialization { name, alias: false, .. } = ty else {
+            let TypeView::TemplateSpecialization { name, args, alias: false, .. } = ty else {
                 return Err(R::MemberSpecialization);
             };
-            let primary = ast.first(spec.template);
-            if ast.first(owner) != specialization
+            // A dependent current instantiation may have no concrete record.
+            // Its canonical arguments must match the semantic partial exactly.
+            let matches = if let Some((_, partial)) = ast.partial_spec_info(specialization) {
+                record.is_none_or(|d| d == specialization)
+                    && ast.types.canonical_args(args) == partial.canonical
+            } else {
+                record == Some(specialization)
+            };
+            if !matches
+                || ast.first(owner) != specialization
                 || ast.types.template_decl(name).map(|d| ast.first(d)) != Some(primary)
                 || row.entity.map(|d| ast.first(d)) != Some(primary)
             {
@@ -278,7 +328,8 @@ pub(super) fn check_retained_specialized_owner(
             }
             break;
         }
-        if !matches!(ty, TypeView::Record(_))
+        if record != Some(ast.first(owner))
+            || !matches!(ty, TypeView::Record(_))
             || row.entity.map(|d| ast.first(d)) != Some(ast.first(owner))
         {
             return Err(R::MemberSpecialization);
@@ -344,6 +395,16 @@ fn check_retained_argument_bindings(
             && !class_steps.contains(&id)
             && ast.written_refs.get(id).flags & REF_BUILTIN == 0
         {
+            let row = ast.written_refs.get(id);
+            // An unqualified template type parameter is bound by the
+            // enclosing head, independent of the namespace prefix.
+            if row.role == RefRole::Type
+                && row.qualifier.link() == QualLink::None
+                && row.flags & (REF_UNRESOLVED | REF_INEXACT) == 0
+                && row.entity.is_some_and(|d| ast.decls.get(d).kind() == DeclKind::TemplateTypeParm)
+            {
+                continue;
+            }
             respell_admissible(session, id, 0, tu, false)?;
         }
     }
