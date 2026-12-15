@@ -265,7 +265,7 @@ impl Inputs {
         self.defs.entry(name).or_default().push(Definition { origin, params, body });
     }
 
-    pub(super) fn resolve(self, table: &mut NameTable, cx: &Context<'_>) {
+    pub(super) fn resolve(&self, table: &mut NameTable, cx: &Context<'_>) {
         let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
         for &base in cx.systems {
             if let Some((file, _)) = cx.sm.offset_of(base) {
@@ -374,10 +374,18 @@ fn numeric_actual(tail: &[Atom], numeric: Option<Symbol>) -> bool {
 
 /// A paste consumes the spelling itself. With an empty argument on
 /// the other side, a placemarker can leave that very spelling to rescan.
-fn consumed(tokens: &[Atom], i: usize, params: &[Symbol], numeric: Option<Symbol>) -> bool {
+fn consumed(
+    syms: &Interner,
+    tokens: &[Atom],
+    i: usize,
+    params: &[Symbol],
+    numeric: Option<Symbol>,
+) -> bool {
     let present = |other: &Atom| match other {
         Atom::Number(_) => true,
-        Atom::Ident(id, _) => !params.contains(id) || Some(*id) == numeric,
+        Atom::Ident(id, _) => {
+            (!params.contains(id) && syms.as_str(*id) != "__VA_OPT__") || Some(*id) == numeric
+        }
         _ => false,
     };
     matches!(&tokens[..i],[..,other,Atom::Punct(Punct::HashHash)] if present(other))
@@ -393,13 +401,14 @@ impl Reach {
         numeric: Option<Symbol>,
     ) {
         let mut i = 0;
+        let mut outer_call_end = 0;
         while i < tokens.len() {
             let t = tokens[i];
             i += 1;
 
             let Atom::Ident(id, _) = t else { continue };
             let word = cx.syms.as_str(id);
-            if params.contains(&id) || consumed(tokens, i - 1, params, numeric) {
+            if params.contains(&id) || consumed(cx.syms, tokens, i - 1, params, numeric) {
                 continue;
             }
             let builtin = is_pp_cond_builtin_op(word);
@@ -423,7 +432,9 @@ impl Reach {
                 i += 1;
             } else if (builtin || word == "defined" || cx.wrappers.contains_key(&id))
                 && let Some((len, arity)) = group(&tokens[i..])
-                && (builtin || word == "defined" || cx.wrappers.get(&id) == Some(&arity))
+                && (builtin
+                    || word == "defined"
+                    || (i > outer_call_end && cx.wrappers.get(&id) == Some(&arity)))
             {
                 for tok in &tokens[i..i + len] {
                     if let Atom::Ident(arg, _) = tok {
@@ -431,6 +442,12 @@ impl Reach {
                     }
                 }
                 i += len;
+            } else if i > outer_call_end
+                && let Some((len, _)) = group(&tokens[i..])
+            {
+                // A nested call in an ordinary argument list did not
+                // qualify for the direct wrapper exemption.
+                outer_call_end = i + len;
             }
         }
     }

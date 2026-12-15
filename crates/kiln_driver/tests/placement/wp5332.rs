@@ -367,3 +367,19 @@ fn wp5332_paste_consumption_requires_a_nonempty_neighbour() {
     let src = format!("#define MK HA ## VE_Z\n#if 1\n#elif MK\n#endif\n{FRAME}");
     check(&dir, "product-gap", &src, &[], true);
 }
+
+#[test]
+fn wp5332_exemptions_do_not_hide_unbound_operands() {
+    let dir = scratch::scratch("wp5332-exemptions");
+    for (label, config) in [
+        ("late_wrapper", "#if 1\n#elif W(HAVE_Z)\n#endif\n#define W(x) __has_cpp_attribute(x)\n"),
+        (
+            "nested_wrapper",
+            "#define W(x) __has_cpp_attribute(x)\n#define ID(x) x\n#if 1\n#elif ID(W(HAVE_Z))\n#endif\n",
+        ),
+        ("separate_use", "#define W(x) __has_cpp_attribute(x)\n#if W(HAVE_Z) || HAVE_Z\n#endif\n"),
+        ("va_opt", "#define F(...) HAVE_Z ## __VA_OPT__(extra)\n#if 1\n#elif F()\n#endif\n"),
+    ] {
+        check(&dir, label, &format!("{config}{FRAME}"), &[], false);
+    }
+}

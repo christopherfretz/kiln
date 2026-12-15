@@ -2724,14 +2724,10 @@ struct Pass1Deferred {
     /// Definitions / undefs inside a candidate guard without an enclosing
     /// non-guard conditional `(sym, guard_opener)`.
     defs_in_candidate_guard: Vec<(Symbol, CondIx)>,
-    /// Bare identifiers in non-guard `#if`/`#elif` expressions (joined to E if
-    /// the identifier has no read definition anywhere in the unit).
+    /// Written identifiers retained for the debug subset oracle only:
+    /// non-guards, skipped headers, and as-yet unconfirmed guards.
     bare_if_idents: Vec<(Symbol, CondWitness)>,
-    /// Bare identifiers in `#if`/`#elif` expressions inside skipped `#include`
-    /// closures (joined to E if the identifier has no read definition).
     skipped_bare_if_idents: Vec<(Symbol, Option<CondWitness>)>,
-    /// Bare identifiers in a candidate guard's `#if` expression (joined to E
-    /// only if the guard fails confirmation and the identifier has no def).
     guard_if_idents: Vec<(CondIx, Symbol, CondWitness)>,
     /// Deferred `W(...)` calls in `#if`/`#elif` expressions (Rule 2 feature-test
     /// wrapper exemption, WP-5274).
@@ -5395,41 +5391,50 @@ impl ConfigScopeIndex {
                 }
             }
         }
+        // A wrapper reached before its definition is itself open. Invalidate
+        // its operand exemption and continue until no wrapper is removed.
+        let reach = std::mem::take(&mut table.reach);
+        loop {
+            let previous = ft_wrappers.len();
+            reach.resolve(
+                &mut table,
+                &cond_reach::Context {
+                    sm,
+                    index,
+                    pp,
+                    ast,
+                    syms: &interner,
+                    guards: &confirmed_guards,
+                    prefix: &prefix_order,
+                    wrappers: &ft_wrappers,
+                    systems: &tu_system_instances,
+                },
+            );
+            ft_wrappers.retain(|id, _| !table.entries[id].is_open());
+            if previous == ft_wrappers.len() {
+                break;
+            }
+        }
+        drop(reach);
         let mut ft_assumption_sites: FxHashMap<Loc, Vec<Loc>> = FxHashMap::default();
         for &(base, hash) in &deferred.direct_ft_sites {
             ft_assumption_sites.entry(base).or_default().push(hash);
         }
         for call in &deferred.wrapper_calls {
             let exempted = ft_wrappers.get(&call.wrapper) == Some(&call.arity);
-            if exempted {
-                if !call.arg_idents.is_empty() {
-                    for &sym in &call.arg_idents {
-                        table.feature_test_exempted.insert(sym);
-                    }
-                    if let Some((base, hash)) = call.live_site {
-                        ft_assumption_sites.entry(base).or_default().push(hash);
-                    }
-                    if let Some(ref skey) = call.skipped_key {
-                        deferred.skipped_ft_keys.insert(skey.clone());
-                    }
+            if exempted && !call.arg_idents.is_empty() {
+                for &sym in &call.arg_idents {
+                    table.feature_test_exempted.insert(sym);
+                }
+                if let Some((base, hash)) = call.live_site {
+                    ft_assumption_sites.entry(base).or_default().push(hash);
+                }
+                if let Some(ref skey) = call.skipped_key {
+                    deferred.skipped_ft_keys.insert(skey.clone());
                 }
             }
         }
 
-        std::mem::take(&mut table.reach).resolve(
-            &mut table,
-            &cond_reach::Context {
-                sm,
-                index,
-                pp,
-                ast,
-                syms: &interner,
-                guards: &confirmed_guards,
-                prefix: &prefix_order,
-                wrappers: &ft_wrappers,
-                systems: &tu_system_instances,
-            },
-        );
         // The old written-test rule must remain a subset of this closure.
         if cfg!(debug_assertions) {
             let old_open =
