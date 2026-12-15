@@ -141,6 +141,7 @@ pub struct Read {
 }
 
 /// Reads made directly by the directive evaluator, apart from expansions.
+#[derive(Clone, Copy)]
 pub(crate) enum DirectiveRead {
     Left,
     Tested,
