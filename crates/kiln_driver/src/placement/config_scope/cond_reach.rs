@@ -285,7 +285,7 @@ impl Inputs {
             }
             let at = cx.position(site.at, own);
             let mut reach = Reach::default();
-            reach.follow(cx, &site.expression, &[]);
+            reach.follow(cx, &site.expression, &[], None);
             while let Some(sym) = reach.pending.pop() {
                 let defs = self.defs.get(&sym).map_or(&[][..], Vec::as_slice);
                 let origins = bindings.entry(sym).or_insert_with(|| {
@@ -315,7 +315,12 @@ impl Inputs {
                 }
                 for (def, origin) in defs.iter().zip(origins.iter()) {
                     if !platform_only || origin.at(cx, &at) {
-                        reach.follow(cx, &def.body, &def.params);
+                        let numeric = def
+                            .params
+                            .first()
+                            .copied()
+                            .filter(|_| reach.numeric_first.contains(&sym));
+                        reach.follow(cx, &def.body, &def.params, numeric);
                     }
                 }
             }
@@ -327,6 +332,9 @@ impl Inputs {
 #[derive(Default)]
 struct Reach {
     seen: FxHashSet<Symbol>,
+    // A second call without the proof invalidates it permanently at
+    // this site. Revisit the body so its paste operands become reachable.
+    numeric_first: FxHashSet<Symbol>,
     pending: Vec<Symbol>,
     exempt: FxHashSet<Symbol>,
 }
@@ -353,8 +361,37 @@ fn group(tokens: &[Atom]) -> Option<(usize, usize)> {
     None
 }
 
+/// A literal first argument cannot disappear on rescan. Carry only
+/// that proof through a direct forwarding call with the same argument.
+fn numeric_actual(tail: &[Atom], numeric: Option<Symbol>) -> bool {
+    match tail {
+        [Atom::Punct(Punct::LParen), arg, Atom::Punct(Punct::Comma | Punct::RParen), ..] => {
+            matches!(arg, Atom::Number(_)) || matches!(arg,Atom::Ident(id,_) if Some(*id)==numeric)
+        }
+        _ => false,
+    }
+}
+
+/// A paste consumes the spelling itself. With an empty argument on
+/// the other side, a placemarker can leave that very spelling to rescan.
+fn consumed(tokens: &[Atom], i: usize, params: &[Symbol], numeric: Option<Symbol>) -> bool {
+    let present = |other: &Atom| match other {
+        Atom::Number(_) => true,
+        Atom::Ident(id, _) => !params.contains(id) || Some(*id) == numeric,
+        _ => false,
+    };
+    matches!(&tokens[..i],[..,other,Atom::Punct(Punct::HashHash)] if present(other))
+        || matches!(&tokens[i+1..],[Atom::Punct(Punct::HashHash),other,..] if present(other))
+}
+
 impl Reach {
-    fn follow(&mut self, cx: &Context<'_>, tokens: &[Atom], params: &[Symbol]) {
+    fn follow(
+        &mut self,
+        cx: &Context<'_>,
+        tokens: &[Atom],
+        params: &[Symbol],
+        numeric: Option<Symbol>,
+    ) {
         let mut i = 0;
         while i < tokens.len() {
             let t = tokens[i];
@@ -362,14 +399,22 @@ impl Reach {
 
             let Atom::Ident(id, _) = t else { continue };
             let word = cx.syms.as_str(id);
-            if params.contains(&id) {
+            if params.contains(&id) || consumed(tokens, i - 1, params, numeric) {
                 continue;
             }
             let builtin = is_pp_cond_builtin_op(word);
             if builtin || word == "defined" || is_pp_cond_keyword(word) {
                 self.exempt.insert(id);
-            } else if self.seen.insert(id) {
-                self.pending.push(id);
+            } else {
+                let proven = numeric_actual(&tokens[i..], numeric);
+                if self.seen.insert(id) {
+                    if proven {
+                        self.numeric_first.insert(id);
+                    }
+                    self.pending.push(id);
+                } else if !proven && self.numeric_first.remove(&id) {
+                    self.pending.push(id);
+                }
             }
             if word == "defined"
                 && let Some(Atom::Ident(arg, _)) = tokens.get(i)

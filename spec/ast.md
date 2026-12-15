@@ -3411,6 +3411,13 @@ The position must satisfy each step in order.
        the live platform definitions preceding the site. Otherwise use all
        read user and platform definitions, live and skipped. External
        replacements supplied only by a command line do not add names.
+       In a replacement list, `##` (including `%:%:`) consumes an operand
+       without looking up its spelling only when its neighbour cannot
+       disappear. This holds for a literal identifier or number and for
+       the first parameter when every reached use passes one preprocessing
+       number, directly or by forwarding that parameter. Otherwise keep
+       the operand in reach. With `#define F(x) x ## U`, `F(1)` consumes
+       `U`, but `F()` leaves `U` to rescan after a placemarker paste.
        A value test of a bound name alone does not open that name, even
        when another configuration's platform leaves it undefined.
      - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves

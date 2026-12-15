@@ -332,3 +332,38 @@ fn wp5332_live_header_name_expansion_stays_unknown() {
         }
     }
 }
+
+#[test]
+fn wp5332_paste_consumption_requires_a_nonempty_neighbour() {
+    let dir = scratch::scratch("wp5332-paste");
+    for (label, defs, expr, admit) in [
+        ("suffix", "#define F(x) x ## U\n", "F(42)", true),
+        ("digraph", "#define F(x) x %:%: U\n", "F(42)", true),
+        ("prefix", "#define F(x) U ## x\n", "F(42)", true),
+        ("forward", "#define F(x) G(x, 0)\n#define G(v, s) v ## U\n", "F(42)", true),
+        ("empty", "#define F(x) x ## U\n", "F()", false),
+        ("two_calls", "#define F(x) x ## U\n", "F(42) || F()", false),
+        (
+            "late_empty",
+            "#define F(x) G(x)\n#define G(v) v ## U\n#define OTHER F()\n",
+            "OTHER || F(42)",
+            false,
+        ),
+        (
+            "forward_empty",
+            "#define F(x) G(x)\n#define G(v) v ## U\n#define GONE\n",
+            "F(GONE)",
+            false,
+        ),
+        ("ordinary_use", "#define F(x) x ## U + U\n", "F(42)", false),
+    ] {
+        let src = format!(
+            "{defs}#if 1\n#elif {expr}\n#endif\nnamespace legacy {{ int U; int moved(); }}\n"
+        );
+        check(&dir, label, &src, &[], admit);
+    }
+    // WP-5333 must open the product HAVE_Z formed from these pieces.
+    // Neither HA nor VE_Z alone is a use of the product.
+    let src = format!("#define MK HA ## VE_Z\n#if 1\n#elif MK\n#endif\n{FRAME}");
+    check(&dir, "product-gap", &src, &[], true);
+}
