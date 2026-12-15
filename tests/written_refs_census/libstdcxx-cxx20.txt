@@ -7,8 +7,8 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 548  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=82
-extent-charges: a=23 b=329 c=472 d=132 e=49 f=1 g=2435 h=56 i=401 j=42
-extent-drops: none=4365 blocked=3649 repeat=790  by-decl: ns=107 class=122 class-tmpl=19 fn=5390 fn-tmpl=2652 var=287 var-tmpl=0 alias=218 enum=0 field=9 param=0 concept=0 other=0
+extent-charges: a=24 b=445 c=478 d=132 e=43 f=1 g=2413 h=56 i=355 j=42
+extent-drops: none=4366 blocked=3685 repeat=790  by-decl: ns=107 class=123 class-tmpl=19 fn=5426 fn-tmpl=2652 var=287 var-tmpl=0 alias=218 enum=0 field=9 param=0 concept=0 other=0
 nested-place: construct=2755 reason=1122 cycle=0 dead=0
 operand-rows: made=3135 unkeyed=36 unattributed=0
 discarded-only: keys=1077 roots=5072 more=151 unplaced=88
