@@ -47549,3 +47549,408 @@ static_assert(__is_same(u_ct_hft, int) && __is_same(u_ct_hfp, int) && __is_same(
 "
     );
 }
+
+const WP5096_EVAL_VAR_PROBE_SRC: &str = r#"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(__SIZE__)); };
+struct PtrBox { const bool *p; };
+
+// Forward-declared namespace-scope variable bound before its bit exists.
+extern const bool eb;
+constexpr const bool *peb = &eb;
+constexpr const bool &reb = eb;
+constexpr PtrBox h_eb{&eb};
+template <class T> using FwdDirect = IC<bool, eb && sizeof(T)>;
+constexpr bool fn_peb() { return *peb; }
+constexpr bool fn_outer_peb() { return fn_peb(); }
+constexpr bool fn_bind_peb() { auto [p] = h_eb; return *p; }
+constexpr bool eb = noexcept(W<long>());
+// Warm `Oven::memo` outside any key scope or declaration extent.
+void primer_eb() {
+    static_assert(fn_peb() || !fn_peb());
+    static_assert(fn_outer_peb() || !fn_outer_peb());
+}
+constexpr bool fn_loc_peb() { constexpr bool loc = *peb; return loc; }
+
+using k_direct = FwdDirect<int>;
+template <class T> using FwdPtr1 = IC<bool, *peb && sizeof(T)>;
+using k_ptr1 = FwdPtr1<int>;
+template <class T> using FwdPtr2 = IC<bool, *peb && sizeof(T)>;
+using k_ptr2 = FwdPtr2<int>;
+template <class T> using FwdRef1 = IC<bool, reb && sizeof(T)>;
+using k_ref1 = FwdRef1<int>;
+template <class T> using FwdRef2 = IC<bool, reb && sizeof(T)>;
+using k_ref2 = FwdRef2<int>;
+template <class T> using FwdAgg = IC<bool, *h_eb.p && sizeof(T)>;
+using k_agg = FwdAgg<int>;
+template <class T> using FwdBind = IC<bool, fn_bind_peb() && sizeof(T)>;
+using k_bind = FwdBind<int>;
+template <class T> using FwdFn = IC<bool, fn_peb() && sizeof(T)>;
+using k_fn = FwdFn<int>;
+template <class T> using FwdOuterFn = IC<bool, fn_outer_peb() && sizeof(T)>;
+using k_outer_fn = FwdOuterFn<int>;
+template <class T> using FwdLocFn = IC<bool, fn_loc_peb() && sizeof(T)>;
+using k_loc_fn = FwdLocFn<int>;
+template <class T> using FwdAddrOnly = IC<bool, (peb != nullptr) && sizeof(T)>;
+using c_addr_only = FwdAddrOnly<int>;
+
+// Static data member defined out-of-line after name binding.
+struct SE { static const bool eb; };
+constexpr const bool *pse = &SE::eb;
+constexpr const bool &rse = SE::eb;
+template <class T> using StaticMemDirect = IC<bool, SE::eb && sizeof(T)>;
+const bool SE::eb = noexcept(W<long>());
+using k_sdirect = StaticMemDirect<int>;
+template <class T> using StaticMemPtr = IC<bool, *pse && sizeof(T)>;
+using k_sptr = StaticMemPtr<int>;
+template <class T> using StaticMemRef = IC<bool, rse && sizeof(T)>;
+using k_sref = StaticMemRef<int>;
+
+// Explicit specialization of a class-template static data member bound before its definition.
+template <class U> struct ST { static const bool eb; };
+template <> const bool ST<int>::eb;
+constexpr const bool *pst = &ST<int>::eb;
+template <class T> using StaticSpecDirect = IC<bool, ST<int>::eb && sizeof(T)>;
+constexpr bool fn_static_spec() { return ST<int>::eb; }
+template <> const bool ST<int>::eb = noexcept(W<long>());
+using k_sspec_direct = StaticSpecDirect<int>;
+template <class T> using StaticSpecPtr = IC<bool, *pst && sizeof(T)>;
+using k_sspec_ptr = StaticSpecPtr<int>;
+template <class T> using StaticSpecFn = IC<bool, fn_static_spec() && sizeof(T)>;
+using k_sspec_fn = StaticSpecFn<int>;
+
+// Explicit specialization of a variable template bound before its definition.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wexplicit-specialization-storage-class"
+template <class U> extern const bool ev;
+template <> extern const bool ev<int>;
+#pragma clang diagnostic pop
+constexpr const bool *pev = &ev<int>;
+template <class T> using VarSpecDirect = IC<bool, ev<int> && sizeof(T)>;
+constexpr bool fn_spec_direct() { return ev<int>; }
+template <> const bool ev<int> = noexcept(W<long>());
+using k_spec_direct = VarSpecDirect<int>;
+template <class T> using VarSpecPtr = IC<bool, *pev && sizeof(T)>;
+using k_spec_ptr = VarSpecPtr<int>;
+template <class T> using VarSpecFn = IC<bool, fn_spec_direct() && sizeof(T)>;
+using k_spec_fn = VarSpecFn<int>;
+
+// Clean twins (fully recorded): must stay complete (`unaccounted=0`).
+extern const bool ec;
+constexpr const bool *pec = &ec;
+constexpr const bool &rec = ec;
+constexpr PtrBox h_ec{&ec};
+template <class T> using CleanFwdDirect = IC<bool, ec && sizeof(T)>;
+constexpr bool fn_pec() { return *pec; }
+constexpr bool fn_outer_pec() { return fn_pec(); }
+constexpr bool fn_bind_pec() { auto [p] = h_ec; return *p; }
+constexpr bool ec = __is_same(long, long);
+void primer_ec() {
+    static_assert(fn_pec());
+    static_assert(fn_outer_pec());
+}
+constexpr bool fn_loc_pec() { constexpr bool loc = *pec; return loc; }
+
+using c_direct = CleanFwdDirect<int>;
+template <class T> using CleanFwdPtr = IC<bool, *pec && sizeof(T)>;
+using c_ptr = CleanFwdPtr<int>;
+template <class T> using CleanFwdRef = IC<bool, rec && sizeof(T)>;
+using c_ref = CleanFwdRef<int>;
+template <class T> using CleanFwdAgg = IC<bool, *h_ec.p && sizeof(T)>;
+using c_agg = CleanFwdAgg<int>;
+template <class T> using CleanFwdBind = IC<bool, fn_bind_pec() && sizeof(T)>;
+using c_bind = CleanFwdBind<int>;
+template <class T> using CleanFwdFn = IC<bool, fn_pec() && sizeof(T)>;
+using c_fn = CleanFwdFn<int>;
+template <class T> using CleanFwdOuterFn = IC<bool, fn_outer_pec() && sizeof(T)>;
+using c_outer_fn = CleanFwdOuterFn<int>;
+template <class T> using CleanFwdLocFn = IC<bool, fn_loc_pec() && sizeof(T)>;
+using c_loc_fn = CleanFwdLocFn<int>;
+
+struct SEC { static const bool ec; };
+constexpr const bool *psec = &SEC::ec;
+constexpr const bool &rsec = SEC::ec;
+template <class T> using CleanStaticMemDirect = IC<bool, SEC::ec && sizeof(T)>;
+const bool SEC::ec = __is_same(long, long);
+using c_sdirect = CleanStaticMemDirect<int>;
+template <class T> using CleanStaticMemPtr = IC<bool, *psec && sizeof(T)>;
+using c_sptr = CleanStaticMemPtr<int>;
+template <class T> using CleanStaticMemRef = IC<bool, rsec && sizeof(T)>;
+using c_sref = CleanStaticMemRef<int>;
+
+template <class U> struct STC { static const bool ec; };
+template <> const bool STC<int>::ec;
+constexpr const bool *pstc = &STC<int>::ec;
+template <class T> using CleanStaticSpecDirect = IC<bool, STC<int>::ec && sizeof(T)>;
+constexpr bool fn_static_spec_clean() { return STC<int>::ec; }
+template <> const bool STC<int>::ec = __is_same(long, long);
+using c_sspec_direct = CleanStaticSpecDirect<int>;
+template <class T> using CleanStaticSpecPtr = IC<bool, *pstc && sizeof(T)>;
+using c_sspec_ptr = CleanStaticSpecPtr<int>;
+template <class T> using CleanStaticSpecFn = IC<bool, fn_static_spec_clean() && sizeof(T)>;
+using c_sspec_fn = CleanStaticSpecFn<int>;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wexplicit-specialization-storage-class"
+template <class U> extern const bool evc;
+template <> extern const bool evc<int>;
+#pragma clang diagnostic pop
+constexpr const bool *pevc = &evc<int>;
+template <class T> using CleanVarSpecDirect = IC<bool, evc<int> && sizeof(T)>;
+constexpr bool fn_spec_clean() { return evc<int>; }
+template <> const bool evc<int> = __is_same(long, long);
+using c_spec_direct = CleanVarSpecDirect<int>;
+template <class T> using CleanVarSpecPtr = IC<bool, *pevc && sizeof(T)>;
+using c_spec_ptr = CleanVarSpecPtr<int>;
+template <class T> using CleanVarSpecFn = IC<bool, fn_spec_clean() && sizeof(T)>;
+using c_spec_fn = CleanVarSpecFn<int>;
+
+template <class T> constexpr bool vt_clean = __is_same(long, long);
+template <class T> using CleanVarTmpl = IC<bool, vt_clean<T>>;
+using c_vt = CleanVarTmpl<int>;
+
+static_assert(k_direct::value == __YES__ && k_ptr1::value == __YES__ && k_ptr2::value == __YES__);
+static_assert(k_ref1::value == __YES__ && k_ref2::value == __YES__ && k_agg::value == __YES__);
+static_assert(k_bind::value == __YES__ && k_fn::value == __YES__ && k_outer_fn::value == __YES__);
+static_assert(k_loc_fn::value == __YES__ && c_addr_only::value);
+static_assert(k_sdirect::value == __YES__ && k_sptr::value == __YES__ && k_sref::value == __YES__);
+static_assert(k_sspec_direct::value == __YES__ && k_sspec_ptr::value == __YES__ && k_sspec_fn::value == __YES__);
+static_assert(k_spec_direct::value == __YES__ && k_spec_ptr::value == __YES__ && k_spec_fn::value == __YES__);
+static_assert(c_direct::value && c_ptr::value && c_ref::value && c_agg::value && c_bind::value);
+static_assert(c_fn::value && c_outer_fn::value && c_loc_fn::value);
+static_assert(c_sdirect::value && c_sptr::value && c_sref::value);
+static_assert(c_sspec_direct::value && c_sspec_ptr::value && c_sspec_fn::value);
+static_assert(c_spec_direct::value && c_spec_ptr::value && c_spec_fn::value && c_vt::value);
+"#;
+
+/// WP-5096 (spec/ast.md §18.14.11): probing a variable's declaration-extent
+/// bit where constant evaluation reads its value catches variables whose name
+/// was bound before the bit existed — forward-declared namespace-scope
+/// variables, out-of-line static data members, explicit specializations of
+/// variable templates, and indirect reads via pointers, references,
+/// aggregates, structured bindings and `constexpr` functions (including warm
+/// `Oven::memo` hits and local `constexpr` variables), at compat 19 and 22
+/// under both value-flip worlds, while clean twins and address-only non-reads
+/// stay complete (`unaccounted=0`).
+#[test]
+fn wp5096_eval_time_var_extent_probe_twins() {
+    const CHARGED: &[&str] = &[
+        "alias:FwdDirect<int>",
+        "alias:FwdPtr1<int>",
+        "alias:FwdPtr2<int>",
+        "alias:FwdRef1<int>",
+        "alias:FwdRef2<int>",
+        "alias:FwdAgg<int>",
+        "alias:FwdBind<int>",
+        "alias:FwdFn<int>",
+        "alias:FwdOuterFn<int>",
+        "alias:FwdLocFn<int>",
+        "alias:StaticMemDirect<int>",
+        "alias:StaticMemPtr<int>",
+        "alias:StaticMemRef<int>",
+        "alias:StaticSpecDirect<int>",
+        "alias:StaticSpecPtr<int>",
+        "alias:StaticSpecFn<int>",
+        "alias:VarSpecDirect<int>",
+        "alias:VarSpecPtr<int>",
+        "alias:VarSpecFn<int>",
+    ];
+    const COMPLETE: &[&str] = &[
+        "alias:FwdAddrOnly<int>",
+        "alias:CleanFwdDirect<int>",
+        "alias:CleanFwdPtr<int>",
+        "alias:CleanFwdRef<int>",
+        "alias:CleanFwdAgg<int>",
+        "alias:CleanFwdBind<int>",
+        "alias:CleanFwdFn<int>",
+        "alias:CleanFwdOuterFn<int>",
+        "alias:CleanFwdLocFn<int>",
+        "alias:CleanStaticMemDirect<int>",
+        "alias:CleanStaticMemPtr<int>",
+        "alias:CleanStaticMemRef<int>",
+        "alias:CleanStaticSpecDirect<int>",
+        "alias:CleanStaticSpecPtr<int>",
+        "alias:CleanStaticSpecFn<int>",
+        "alias:CleanVarSpecDirect<int>",
+        "alias:CleanVarSpecPtr<int>",
+        "alias:CleanVarSpecFn<int>",
+        "alias:CleanVarTmpl<int>",
+    ];
+
+    for compat in [19u32, 22u32] {
+        for (size, yes) in [("int", "false"), ("long", "true")] {
+            let src = WP5096_EVAL_VAR_PROBE_SRC.replace("__SIZE__", size).replace("__YES__", yes);
+            let (accounts, dump) = key_accounts("eval_var_extent_probe.cpp", &src, compat);
+            for label in CHARGED {
+                assert!(
+                    accounts.get(*label).and_then(|v| *v).is_some_and(|n| n >= 1),
+                    "{label} sizeof({size}) compat {compat} expected unaccounted>=1, got {:?}:\n{dump}",
+                    accounts.get(*label),
+                );
+            }
+            for label in COMPLETE {
+                assert_eq!(
+                    accounts.get(*label),
+                    Some(&Some(0)),
+                    "{label} sizeof({size}) compat {compat} expected unaccounted=0:\n{dump}",
+                );
+            }
+        }
+    }
+}
+
+/// WP-5096 (spec/ast.md §18.14.11): keeping a lazily-evaluated variable's
+/// resolution provisional when its initializer reads a tracked variable must
+/// not bump `Oven::impure_count` (which sema consults for immediate-invocation
+/// point dependence). At compat 19 and 22 under both value-flip worlds, the
+/// AST dump (including the folded `ConstantExpr` value) and `impure_count`
+/// must stay identical with `-fkiln-written-ref-keys` off vs on.
+#[test]
+fn wp5096_eval_var_init_provisional_preserves_ast_and_impure_count() {
+    let run = |src: &str, compat: u32, keys: bool| -> (String, u64) {
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("eval_var_init_impure.cpp", src.to_owned()).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat: compat,
+            written_refs: keys,
+            written_ref_keys: keys,
+            verify_written_refs: keys,
+            ..ParseOptions::default()
+        };
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, ConstexprLimits::default());
+        let diags = sink.take();
+        assert!(diags.is_empty(), "compat={compat} keys={keys} diags: {diags:?}");
+        let ast_dump =
+            kiln_ast::dump::dump_to_string(&tu.ast, &kiln_ast::dump::DumpOptions::default());
+        (ast_dump, tu.oven.impure_count())
+    };
+
+    for compat in [19u32, 22u32] {
+        for (size, want_val) in [("int", "false"), ("long", "true")] {
+            let src = format!(
+                r"
+template <class T> struct W {{ W() noexcept(sizeof(T) == sizeof({size})); }};
+extern const bool eb;
+constexpr const bool *peb = &eb;
+constexpr bool eb = noexcept(W<long>());
+consteval bool id(bool x) {{ return x; }}
+template <class T> bool tf() {{ const bool l = *peb; return id(l); }}
+"
+            );
+            let (dump_off, impure_off) = run(&src, compat, false);
+            let (dump_on, impure_on) = run(&src, compat, true);
+            let expected_ce = format!("ConstantExpr 'bool' value={want_val}");
+            assert!(
+                dump_off.contains(&expected_ce),
+                "compat={compat} size={size}: expected `{expected_ce}` in AST dump:\n{dump_off}"
+            );
+            assert_eq!(
+                impure_on, impure_off,
+                "compat={compat} size={size}: impure_count changed under written-ref keys"
+            );
+            assert_eq!(
+                dump_on, dump_off,
+                "compat={compat} size={size}: AST dump diverged under written-ref keys"
+            );
+        }
+    }
+}
+
+/// WP-5096 (spec/ast.md §18.14.11): deep recursive constant evaluation
+/// reading alternating clean globals (`A[i] + B[i]`) while an unrelated
+/// declaration carries an extent bit (so variable-read tracking is active)
+/// queries `SemaBridge::var_extent_tracked` only O(distinct variables) times
+/// (constant across recursion depths `DEPTH = 200` and `400`, rather than
+/// quadratic in depth x reads) and leaves the clean reader key complete
+/// (`unaccounted=0`) at compat 19 and 22.
+#[test]
+fn wp5096_alternating_clean_globals_deep_recursion_scales_linearly() {
+    const SRC: &str = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof(int)); };
+constexpr bool eb = noexcept(W<long>());
+constexpr int A[256] = {1, 2, 3, 4, 5, 6, 7, 8};
+constexpr int B[256] = {8, 7, 6, 5, 4, 3, 2, 1};
+constexpr int walk(int d) {
+    if (d == 0) return 0;
+    int s = 0;
+    for (int i = 0; i < 256; ++i) s += A[i] + B[i];
+    return s + walk(d - 1);
+}
+template <class T> using Sum = IC<int, walk(__DEPTH__) + 0 * sizeof(T)>;
+using k = Sum<int>;
+static_assert(k::value == __DEPTH__ * 72);
+";
+
+    let run = |compat: u32, depth: u32| -> u64 {
+        let src = SRC.replace("__DEPTH__", &depth.to_string());
+        let sm = SourceManager::new();
+        let file = sm.add_virtual("alt_clean_globals.cpp", src).expect("loc");
+        let interner = Arc::new(Interner::new());
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            clang_compat: compat,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            ..ParseOptions::default()
+        };
+        let mut limits = ConstexprLimits::default();
+        limits.budget.steps = 10_000_000;
+        let target = Target::for_arch(Arch::X86_64);
+        let tu = parse_tu(&sm, &interner, file, &engine, target, &opts, limits);
+        drop(engine);
+        let diags = sink.take();
+        let dump = tu.ast.written_refs.dump(&tu.ast, &sm, Some(file));
+        assert!(diags.is_empty(), "compat={compat} depth={depth} diags: {diags:?}\n{dump}");
+        assert!(
+            tu.shadow_failed_repeat_mismatches.is_empty(),
+            "compat={compat} depth={depth} shadow mismatches: {:?}",
+            tu.shadow_failed_repeat_mismatches,
+        );
+        let sum_unaccounted = tu
+            .ast
+            .written_refs
+            .subst_keys()
+            .find(|(_, key)| {
+                tu.ast
+                    .decls
+                    .get(key.template)
+                    .name()
+                    .as_ident()
+                    .is_some_and(|n| tu.ast.symbols().as_str(n) == "Sum")
+            })
+            .map(|(_, key)| key.unaccounted());
+        assert_eq!(
+            sum_unaccounted,
+            Some(Some(0)),
+            "compat={compat} depth={depth} expected Sum<int> unaccounted=0:\n{dump}",
+        );
+        tu.var_extent_tracked_calls
+    };
+
+    for compat in [19u32, 22u32] {
+        let calls_200 = run(compat, 200);
+        let calls_400 = run(compat, 400);
+        assert!(
+            (2..=16).contains(&calls_200),
+            "compat={compat} depth=200: expected 2..=16 var_extent_tracked calls, got {calls_200}",
+        );
+        assert!(
+            (2..=16).contains(&calls_400),
+            "compat={compat} depth=400: expected 2..=16 var_extent_tracked calls, got {calls_400}",
+        );
+        assert_eq!(
+            calls_400, calls_200,
+            "compat={compat}: var_extent_tracked calls grew with recursion depth \
+             ({calls_200} at depth=200 vs {calls_400} at depth=400)",
+        );
+    }
+}

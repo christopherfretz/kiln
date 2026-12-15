@@ -406,6 +406,12 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.query_ensure_layout(record)
     }
 
+    fn var_extent_tracked(&self, d: DeclId) -> bool {
+        let calls = &self.sema.key_scopes.var_extent_tracked_calls;
+        calls.set(calls.get() + 1);
+        self.sema.eval_var_extent_tracked(d)
+    }
+
     fn member_layout(
         &mut self,
         s1: QualType,
@@ -631,6 +637,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             std::mem::swap(oven, &mut *o);
             self.spare_oven = Some(o);
         }
+        // Re-sync variable-read tracking and drop cached per-eval clean/tracked
+        // classifications in case nested sema work introduced new extent bits
+        // or selection facts while the Oven was lent out (WP-5096).
+        if self.records_written_refs()
+            && self.ast.written_refs.subst_keys_on()
+            && !(self.no_extent_bits() && self.no_selection_facts())
+        {
+            oven.set_track_var_reads(true);
+            oven.invalidate_var_read_cache();
+        }
         r
     }
 
@@ -673,10 +689,20 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // As is the language mode, for codegen's folds (WP-407).
         let year = Bridge { sema: self, run: None }.cxx_year();
         oven.set_cxx_year(year);
+        let track_reads = self.records_written_refs()
+            && self.ast.written_refs.subst_keys_on()
+            && !(self.no_extent_bits() && self.no_selection_facts());
+        let saved_track = oven.set_track_var_reads(track_reads);
+        let saved_var_reads = oven.take_var_reads();
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
         let r = self.with_sub_engine_frame(|s| f(&mut oven, &mut Bridge { sema: s, run: None }));
+        let read_vars = oven.finish_var_reads(saved_var_reads);
+        oven.set_track_var_reads(saved_track);
         self.inst.eval_loc = saved;
         self.oven = Some(oven);
+        if !read_vars.is_empty() {
+            self.probe_eval_read_vars(&read_vars);
+        }
         self.record_eval_answer(&r);
         r
     }

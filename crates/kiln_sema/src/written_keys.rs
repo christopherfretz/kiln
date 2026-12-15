@@ -1820,6 +1820,10 @@ pub(crate) struct KeyScopes {
     /// The number of open read scopes (trait evaluations and variable
     /// initializations): the gates' one test.
     class_read_depth: std::cell::Cell<u32>,
+    /// Cumulative number of `SemaBridge::var_extent_tracked` boundary calls
+    /// received from `Oven` during this TU (transient; not snapshotted;
+    /// WP-5096).
+    pub(crate) var_extent_tracked_calls: std::cell::Cell<u64>,
     /// The open variable initialization read scopes (WP-5058), innermost
     /// last: whether each was charged outright ([`VarInitTraitRead::Charge`]).
     /// A trait scope closing inside one hands its reads on to it.
@@ -2563,6 +2567,14 @@ impl Sema<'_, '_> {
     /// Takes the recorded shadow-comparison mismatches for the finished TU.
     pub fn take_shadow_failed_repeat_mismatches(&mut self) -> Vec<ShadowFailedRepeat> {
         std::mem::take(&mut self.key_scopes.shadow_failed_repeats)
+    }
+
+    /// Total number of `SemaBridge::var_extent_tracked` boundary queries
+    /// received from `Oven` across this translation unit (WP-5096).
+    #[inline]
+    #[must_use]
+    pub fn var_extent_tracked_calls(&self) -> u64 {
+        self.key_scopes.var_extent_tracked_calls.get()
     }
 
     /// Records a verifier-only non-attempt `SpecMiss` location so Check 3 does not
@@ -13073,8 +13085,15 @@ impl Sema<'_, '_> {
     fn var_template_init_account(&self, e: ExprId, key_args: Option<ArgListId>) -> VarInitAccount {
         let var = self.ast.exprs.decl(e);
         if let Some((_, info)) = self.ast.spec_info(var) {
-            if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
+            if self.kind_of(var) != DeclKind::Var {
                 return VarInitAccount::Complete;
+            }
+            if info.kind == SpecKind::ExplicitSpecialization {
+                return if self.var_init_read_missed(var) {
+                    VarInitAccount::Charge
+                } else {
+                    VarInitAccount::Complete
+                };
             }
             let pattern = self.var_pattern_def(var).unwrap_or(info.from);
             let source = self.written_var_initializer(pattern);
@@ -21914,6 +21933,183 @@ impl Sema<'_, '_> {
         self.note_naming_audit_probe(d);
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+        }
+    }
+
+    /// Read-only check (no late-read queuing) whether entity `first` has a set
+    /// extent bit, an open missed/late-waiting extent, or a pending late node.
+    fn extent_bit_or_pending(&self, first: DeclId) -> bool {
+        self.key_scopes
+            .extents
+            .iter()
+            .any(|e| e.entity == first && (e.missed || !e.late.is_empty()))
+            || self.templ.extent_miss.contains(&first)
+            || self.late_pending(LateNode::Extent(first))
+    }
+
+    /// Read-only check (no late-read queuing) whether selection fact `first`
+    /// is set or pending.
+    fn selection_fact_or_pending(&self, first: DeclId) -> bool {
+        self.templ.selection_miss.contains(&first) || self.late_pending(LateNode::Selection(first))
+    }
+
+    /// Read-only twin of [`Self::class_selection_missed`] (no late-read
+    /// queuing) that reports whether any enclosing class selection fact is set
+    /// or pending.
+    fn class_selection_tracked(&self, c: Option<DeclId>) -> bool {
+        if self.no_selection_facts() {
+            return false;
+        }
+        let mut cur = c;
+        for _ in 0..16 {
+            let Some(p) = cur else { return false };
+            if self.kind_of(p) == DeclKind::Enum {
+                cur = self.ast.semantic_parent(p);
+                continue;
+            }
+            if !matches!(
+                self.kind_of(p),
+                DeclKind::CXXRecord
+                    | DeclKind::ClassTemplateSpecialization
+                    | DeclKind::ClassTemplatePartialSpecialization
+            ) {
+                return false;
+            }
+            if self.selection_fact_or_pending(self.ast.first(p)) {
+                return true;
+            }
+            if let Some((_, info)) = self.ast.spec_info(p) {
+                let mut t = Some(self.ast.first(info.template));
+                for _ in 0..16 {
+                    let Some(d) = t else { break };
+                    if self.selection_fact_or_pending(d) {
+                        return true;
+                    }
+                    t = self
+                        .ast
+                        .instantiated_from(d)
+                        .map(|f| self.ast.first(f))
+                        .filter(|&f| f != d);
+                }
+            }
+            cur = self.ast.semantic_parent(p);
+        }
+        false
+    }
+
+    /// Whether variable `d` read during constant evaluation has a missed or
+    /// pending extent bit (or enclosing class selection fact), so `Oven::memo`
+    /// and lazy `eval_var_init` must not hide future reads of `d` from later
+    /// holders (spec/ast.md §18.14.11, WP-5096).
+    pub(crate) fn eval_var_extent_tracked(&self, d: DeclId) -> bool {
+        if self.no_extent_bits() && self.no_selection_facts() {
+            return false;
+        }
+        let first = self.ast.first(d);
+        if self.extent_bit_or_pending(first) {
+            return true;
+        }
+        if self.kind_of(d) == DeclKind::Binding
+            && let Some(v) = self.ast.decls.binding_decomp(d)
+            && self.extent_bit_or_pending(self.ast.first(v))
+        {
+            return true;
+        }
+        if let Some((_, info)) = self.ast.spec_info(d)
+            && info.kind != SpecKind::ExplicitSpecialization
+            && (self.extent_bit_or_pending(self.ast.first(info.template))
+                || self.extent_bit_or_pending(self.ast.first(info.from))
+                || self
+                    .var_pattern_def(d)
+                    .is_some_and(|p| self.extent_bit_or_pending(self.ast.first(p))))
+        {
+            return true;
+        }
+        let mut cur = d;
+        for _ in 0..16 {
+            let Some(pattern) = self.ast.instantiated_from(cur).filter(|&p| p != cur) else {
+                break;
+            };
+            if self.extent_bit_or_pending(self.ast.first(pattern)) {
+                return true;
+            }
+            cur = pattern;
+        }
+        self.class_selection_tracked(self.ast.semantic_parent(d))
+    }
+
+    /// Probes the declaration-extent bits of variables whose values constant
+    /// evaluation read (spec/ast.md §18.14.11, WP-5096): catches variables
+    /// whose name was bound before their declaration got a bit (forward
+    /// declarations, out-of-line static data members, explicit
+    /// specializations, and pointers, references, aggregates or structured
+    /// bindings initialized before the definition).
+    pub(crate) fn probe_eval_read_vars(&mut self, vars: &[DeclId]) {
+        if (self.no_extent_bits() && self.no_selection_facts()) || !self.extent_events_recorded() {
+            return;
+        }
+        let holder = self.extent_holder();
+        let mut seen = FxHashSet::default();
+        for &d in vars {
+            let first = self.ast.first(d);
+            if vars.len() > 1 && !seen.insert(first) {
+                continue;
+            }
+            if self.class_selection_missed(self.ast.semantic_parent(d), true) {
+                self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                continue;
+            }
+            let mut missed = self.named_extent_missed(first);
+            if !missed
+                && self.kind_of(d) == DeclKind::Binding
+                && let Some(v) = self.ast.decls.binding_decomp(d)
+            {
+                missed = self.named_extent_missed(self.ast.first(v));
+            }
+            if !missed
+                && let Some((_, info)) = self.ast.spec_info(d)
+                && info.kind != SpecKind::ExplicitSpecialization
+            {
+                missed = self.named_extent_missed(self.ast.first(info.template))
+                    || self.named_extent_missed(self.ast.first(info.from))
+                    || self
+                        .var_pattern_def(d)
+                        .is_some_and(|p| self.named_extent_missed(self.ast.first(p)));
+            }
+            if !missed {
+                let mut cur = d;
+                for _ in 0..16 {
+                    let Some(pattern) = self.ast.instantiated_from(cur).filter(|&p| p != cur)
+                    else {
+                        break;
+                    };
+                    if self.named_extent_missed(self.ast.first(pattern)) {
+                        missed = true;
+                        break;
+                    }
+                    cur = pattern;
+                }
+            }
+            if !missed {
+                continue;
+            }
+            // Preserve delegation to an already-charged committed `VarInit`
+            // key when one accounts this variable, instead of duplicating a
+            // direct charge onto its reader.
+            let mut delegated = false;
+            if let Some(deleg) = self.collect_var_init_delegation(d)
+                && self
+                    .ast
+                    .written_refs
+                    .subst_key_of(deleg.kind, deleg.template, deleg.args, deleg.extra)
+                    .and_then(|k| self.ast.written_refs.subst_key(k).unaccounted())
+                    .is_some_and(|u| u > 0)
+                && (self.record_read_delegation(holder, deleg, &mut delegated)
+                    || self.delegate_on_extent(holder, d, deleg))
+            {
+                continue;
+            }
+            self.note_extent_miss_with(None, ExtentChargeEvent::ExtentSummary, !delegated, None);
         }
     }
 

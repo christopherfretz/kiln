@@ -17473,9 +17473,26 @@ Over-reporting is acceptable; under-reporting is a defect.
   whose rank depends on promotion.
   A variable's initializer publishes its miss
   under the first declaration (WP-5058), so a value read bound before the definition sees the bit
-  after the definition, including for an out-of-line static data member. Rule H above accounts
-  for missed explicit and partial specialization heads where the key reads their selection.
-  `extent-namespace-read-coverage.cpp` pins these readers and their clean and order cases (WP-5111).
+  after the definition, including for an out-of-line static data member. **Evaluation-time variable
+  probes** (WP-5096): a naming-time probe still misses a variable whose name was bound before its
+  declaration got its bit (a forward-declared variable, an out-of-line static data member, an
+  explicit specialization of a variable template, or a pointer, reference, aggregate or structured
+  binding initialized before the definition). Whenever written-ref keys are active and at least one
+  extent bit or selection fact exists or is pending in the unit, constant evaluation tracks every
+  static or global variable whose value is read (through memory reads and object freezes, with zero
+  overhead otherwise and no PCH or module image format change) and probes each read variable's
+  extent bit (its own, its template's or pattern's, its decomposition variable's, and its enclosing
+  classes' selection facts) under the active holder when the evaluation finishes
+  (`Sema::probe_eval_read_vars`). Delegation to an already-charged committed `VarInit` key is
+  preserved where one accounts the variable; a `constexpr` call whose execution read a variable with
+  a set or pending bit is not cached in `Oven::memo` (and a lazy `eval_var_init` of an unmarked
+  variable that read one stays provisional), so later callers observe the read under their own
+  holder regardless of evaluation order. The constant-evaluation root walk and body closure likewise
+  check `var_init_read_missed` on explicit specializations of variable templates. Clean variables
+  carry no bit and take no charge, and taking a pointer without reading the pointee's value does not
+  charge. Rule H above accounts for missed explicit and partial specialization heads where the key
+  reads their selection. `extent-namespace-read-coverage.cpp` pins these readers and their clean and
+  order cases (WP-5111).
   An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a read whose bit is

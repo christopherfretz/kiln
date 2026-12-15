@@ -26,7 +26,7 @@
 //! | `active_memo` | transient | a lookup hint, restored as none |
 //! | `limit` | configuration | the consumer's `Budget::bytes` |
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, VecDeque};
 
 use kiln_snap::{Desc, Reader, Schema, SchemaHash, Snap, SnapError, Writer};
@@ -87,6 +87,8 @@ impl Memory {
             lax,
             check_mask: _,
             rejected_hit: _,
+            track_var_reads: _,
+            var_reads: _,
             unconstructed,
             trial,
         } = self;
@@ -161,6 +163,8 @@ impl Memory {
             lax: _,
             check_mask: _,
             rejected_hit: _,
+            track_var_reads: _,
+            var_reads: _,
             unconstructed: _,
             trial: _,
         } = self;
@@ -268,6 +272,8 @@ impl Memory {
             lax: false,
             check_mask: super::flags::EXTERNAL,
             rejected_hit: Cell::new(0),
+            track_var_reads: false,
+            var_reads: RefCell::new(super::VarReadState::default()),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         })
