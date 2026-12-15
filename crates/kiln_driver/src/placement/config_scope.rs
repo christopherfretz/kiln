@@ -6082,7 +6082,7 @@ fn split_macro_pair_is_matched(
 /// `pop_macro`-tainted, and their read `#define` sites form a 1-to-1 bijection
 /// by `(instance_base, cond_arm_path)` with equal brace counts strictly before
 /// `opener_loc` in TU order.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_config_scope_with_exemptions(
     ast: &Ast,
     sm: &SourceManager,
@@ -6096,14 +6096,47 @@ pub(crate) fn check_config_scope_with_exemptions(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    let cs = a7::scope(
-        ast,
-        sm,
-        pp,
-        index,
-        !matches!(options.a7, super::A7PasteProductPolicy::Off),
-        options.a6_observed_configurations,
-    );
+    // The full table already supports ordinary A6 credit, including the
+    // skipped-definition targets. Only a refusal can require the observed
+    // table. Repeat the entire check with fresh evidence and the same A5,
+    // A6 and A7 policies so the two attempts cannot leak receipts.
+    let paste = !matches!(options.a7, super::A7PasteProductPolicy::Off);
+    let check = |observed| {
+        let cs = a7::scope(ast, sm, pp, index, paste, observed);
+        check_index(
+            ast,
+            sm,
+            pp,
+            index,
+            cs,
+            opening,
+            at_gap_lo,
+            base,
+            at,
+            outer_first,
+            exempt_pairs,
+            options,
+        )
+    };
+    let full = check(false);
+    if full.is_err() && options.a6_observed_configurations { check(true) } else { full }
+}
+
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn check_index(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    index: &PlacementIndex,
+    cs: &ConfigScopeIndex,
+    opening: DeclId,
+    at_gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    outer_first: Option<DeclId>,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
     if cs.has_bmi_image {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     }
