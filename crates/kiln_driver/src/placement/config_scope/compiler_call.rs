@@ -13,7 +13,7 @@ use super::{A6Deps, ArmTargetLookup, CanonTok, CondArmMap, NeutralityIndex, cond
 fn body(
     syms: &Interner,
     mut tokens: impl Iterator<Item = Option<TokKind>>,
-    unbound: impl Fn(Symbol) -> bool,
+    mut closed_identifier: impl FnMut(Symbol) -> bool,
 ) -> bool {
     let Some(Some(TokKind::Identifier(callee))) = tokens.next() else { return false };
     if tokens.next() != Some(Some(TokKind::Punct(Punct::LParen))) {
@@ -23,12 +23,12 @@ fn body(
         "__builtin_unreachable" => tokens.next() == Some(Some(TokKind::Punct(Punct::RParen))),
         "__assume" => {
             matches!(tokens.next(), Some(Some(TokKind::Identifier(arg)))
-                if syms.as_str(arg) == "false" && unbound(arg))
+                if syms.as_str(arg) == "false" && closed_identifier(arg))
                 && tokens.next() == Some(Some(TokKind::Punct(Punct::RParen)))
         }
         _ => false,
     };
-    closed && tokens.next().is_none() && unbound(callee)
+    closed && tokens.next().is_none() && closed_identifier(callee)
 }
 
 pub(super) fn canon_body(syms: &Interner, tokens: &[CanonTok]) -> bool {
@@ -360,6 +360,67 @@ fn check_unevaluated(ast: &super::Ast, index: &NeutralityIndex<'_>, pp: &PpRecor
     Some(())
 }
 
+fn skipped_target(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    row: &SkippedMacro,
+) -> Option<ArmTargetLookup> {
+    let (base, _) = index.sm.entry_bounds(row.hash)?;
+    let arm = condition_stack(index.sm, pp, base, row.hash)
+        .filter(|&arm| pp.cond(arm).outcome() != CondOutcome::Taken)
+        .last()?;
+    let chain = pp.cond(arm).opener().unwrap_or(arm);
+    match arms.arm_target(index.sm, pp, chain, arm) {
+        target @ ArmTargetLookup::Target(_) => Some(target),
+        _ => None,
+    }
+}
+
+/// A C boolean macro can supply the argument of `__assume(false)`. Require
+/// a literal in every live definition. A skipped self-definition (as in
+/// stdbool.h) must also be tied to an exact arm that was never live.
+fn prove_boolean_argument(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+) -> Option<()> {
+    let name = "false";
+    let literal = |t: &Token| {
+        t.kind == TokKind::PpNumber && matches!(index.sm.span_text(t.span), Some("0" | "1"))
+    };
+    // C++ and C23 have a keyword even when stdbool.h supplies no live
+    // macro. Earlier C modes still need the live literal as evidence.
+    let live = index.defs_by_name.get(name);
+    if live.is_none() && index.opts.c.is_some_and(|std| std < kiln_lex::CStd::C23) {
+        return None;
+    }
+    for d in live.into_iter().flatten() {
+        let mut tokens = d.def.body();
+        if d.source != DefSource::File
+            || d.def.is_function_like()
+            || d.def.is_builtin()
+            || !tokens.next().as_ref().is_some_and(literal)
+            || tokens.next().is_some()
+        {
+            return None;
+        }
+    }
+    let syms = Interner::new();
+    for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
+        let tokens = skipped_define_tokens(index, &syms, row, name)?;
+        let [value] = &tokens[3..] else { return None };
+        if row.is_function_like()
+            || !(literal(value) || value.kind == TokKind::Identifier(syms.intern(name)))
+        {
+            return None;
+        }
+        deps.insert_lookup(skipped_target(index, pp, arms, row)?);
+    }
+    Some(())
+}
+
 /// Reopen only a bare alias whose live and exactly relexed skipped definitions
 /// are all closed compiler calls. Identify each skipped outer arm in the
 /// full preprocessing record so another live inclusion defeats the proof.
@@ -371,10 +432,15 @@ pub(super) fn prove(
     name: &str,
 ) -> Option<A6Deps> {
     let live_definitions = index.defs_by_name.get(name)?;
-    let available = |spelling: &str| {
-        !index.all_macro_names.contains(spelling)
-            && !macro_state_changes(pp, index.syms, spelling)
-            && untested(index, pp, spelling)
+    let mut bound_boolean = false;
+    let mut available = |spelling: &str| {
+        if index.all_macro_names.contains(spelling) {
+            if spelling != "false" {
+                return false;
+            }
+            bound_boolean = true;
+        }
+        !macro_state_changes(pp, index.syms, spelling) && untested(index, pp, spelling)
     };
     if macro_state_changes(pp, index.syms, name)
         || live_definitions.iter().any(|d| {
@@ -410,15 +476,10 @@ pub(super) fn prove(
         if !body(&syms, tokens[3..].iter().map(|t| Some(t.kind)), |id| available(syms.as_str(id))) {
             return None;
         }
-        let (base, _) = index.sm.entry_bounds(row.hash)?;
-        let arm = condition_stack(index.sm, pp, base, row.hash)
-            .filter(|&arm| pp.cond(arm).outcome() != CondOutcome::Taken)
-            .last()?;
-        let chain = pp.cond(arm).opener().unwrap_or(arm);
-        let target @ ArmTargetLookup::Target(_) = arms.arm_target(index.sm, pp, chain, arm) else {
-            return None;
-        };
-        deps.insert_lookup(target);
+        deps.insert_lookup(skipped_target(index, pp, arms, row)?);
+    }
+    if bound_boolean {
+        prove_boolean_argument(index, pp, arms, &mut deps)?;
     }
     Some(deps)
 }
