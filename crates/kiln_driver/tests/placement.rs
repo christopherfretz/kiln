@@ -12876,6 +12876,7 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
                 "NUMBER",
                 "NUMBER_ALIAS",
                 "DIRECT_NUMBER",
+                "R_TWICE",
                 "DIGRAPH_NUMBER",
                 "REDEFINED_NUMBER",
                 "SAFE_ALTERNATE_CALL",
@@ -12903,6 +12904,13 @@ fn wp5290_external_macro_neutrality_proves_literal_suffix_at_the_call() {
                 assert_eq!(
                     verdict(name),
                     ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
+                    "{compat} {name}"
+                );
+            }
+            for name in ["B", "A", "C"] {
+                assert_eq!(
+                    verdict(name),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
                     "{compat} {name}"
                 );
             }
