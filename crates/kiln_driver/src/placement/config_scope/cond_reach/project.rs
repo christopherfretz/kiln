@@ -36,7 +36,7 @@ fn special(def: &Definition, cx: &Context<'_>) -> bool {
 
 impl<'a> Project<'a> {
     pub(super) fn new(inputs: &Inputs, table: &NameTable, cx: &Context<'a>) -> Self {
-        let graph = cx.graph;
+        let graph = cx.graph();
         let mut pending = Vec::new();
         for &sym in inputs
             .defs

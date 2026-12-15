@@ -34,8 +34,15 @@ impl Site {
     /// In ID(FWD)(defined(X)) even a paste-free first call can supply
     /// the callee for the next group. The regular direct-call scan does
     /// not see an identifier immediately before this opening paren.
-    fn written_defined(&self, cx: &Context<'_>) -> WrittenDefined {
+    fn written_defined(&self, cx: &Context<'_>, inputs: &Inputs) -> WrittenDefined {
         let syms = cx.syms;
+        if !self
+            .expression
+            .iter()
+            .any(|atom| matches!(atom, Atom::Ident(id, _) if syms.as_str(*id)=="defined"))
+        {
+            return WrittenDefined::Absent;
+        }
         let mut depth = 0usize;
         let mut run = 0usize;
         let mut indirection = false;
@@ -66,10 +73,7 @@ impl Site {
             }
             if let Atom::Ident(id, _) = token {
                 run += 1;
-                indirection |= cx
-                    .graph
-                    .id(syms.as_str(id))
-                    .is_none_or(|m| cx.graph.reach(m).intersects(Flags::EMPTY | Flags::TAIL_IDENT));
+                indirection |= inputs.indirect(id);
             } else {
                 run = 0;
                 indirection = false;
@@ -104,7 +108,7 @@ pub(super) struct Inputs {
 }
 
 pub(super) struct Context<'a> {
-    pub graph: &'a MacroClosure,
+    pub graph: Option<&'a MacroClosure>,
     pub sm: &'a SourceManager,
     pub index: &'a PlacementIndex,
     pub pp: &'a PpRecord,
@@ -121,7 +125,11 @@ struct Position {
     arms: Vec<CondIx>,
 }
 
-impl Context<'_> {
+impl<'a> Context<'a> {
+    fn graph(&self) -> &'a MacroClosure {
+        self.graph.expect("product expansion requires a paste")
+    }
+
     fn instances(&self) -> FxHashMap<FileId, Vec<Loc>> {
         let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
         for &base in self.systems {
@@ -179,6 +187,15 @@ enum Binding {
 }
 
 impl Binding {
+    fn user_depth(&self, cx: &Context<'_>, site: &Position) -> Option<usize> {
+        let Self::User(positions) = self else { return None };
+        positions
+            .iter()
+            .filter(|p| site.arms.starts_with(&p.arms) && cx.precedes(&p.path, &site.path))
+            .map(|p| p.arms.len())
+            .min()
+    }
+
     fn at(&self, cx: &Context<'_>, site: &Position) -> bool {
         match self {
             Self::User(positions) => positions
@@ -220,6 +237,36 @@ impl Definition {
 }
 
 impl Inputs {
+    // A sequence of identifiers before a written defined operand can
+    // supply a callee without a paste. Only inspect the reachable lists
+    // for the two relevant flags, without constructing the product graph.
+    fn indirect(&self, id: Symbol) -> bool {
+        let mut pending = vec![id];
+        let mut seen = FxHashSet::default();
+        while let Some(sym) = pending.pop() {
+            if !seen.insert(sym) {
+                continue;
+            }
+            let Some(defs) = self.defs.get(&sym) else {
+                return sym == id;
+            };
+            for d in defs {
+                if matches!(d.body.last(), None | Some(Atom::Ident(..))) {
+                    return true;
+                }
+                for tok in &d.body {
+                    if let Atom::Ident(next, _) = tok
+                        && !d.params.contains(next)
+                        && self.defs.contains_key(next)
+                    {
+                        pending.push(*next);
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub(super) fn site(&mut self, at: Loc, witness: Option<CondWitness>, expression: Vec<Atom>) {
         self.sites.push(Site { at, witness, expression, skipped: false });
     }
@@ -373,7 +420,7 @@ impl Inputs {
             .chain(table.entries.keys())
             .chain(&table.used_in_body_or_running)
             .map(|&id| (cx.syms.as_str(id), id))
-            .filter(|&(s, _)| cx.graph.id(s).is_none())
+            .filter(|&(s, _)| cx.graph().id(s).is_none())
             .collect::<Vec<_>>();
         names.sort_unstable_by_key(|&(s, _)| s);
         names.dedup();
@@ -402,13 +449,28 @@ impl Inputs {
         origins
     }
 
-    pub(super) fn resolve(&self, table: &mut NameTable, cx: &Context<'_>) -> bool {
+    pub(super) fn resolve(&self, table: &mut NameTable, cx: &mut Context<'_>) -> bool {
+        // The ordinary binding walk needs only the lists already collected
+        // by Step 7. Its first reachable paste switches this pass to the
+        // indexed graph. Replaying marks is idempotent (first witness wins).
+        if let Some(done) = self.walk(table, cx) {
+            return done;
+        }
+        cx.graph = Some(if cx.pp.scope() == super::PpRecordScope::Full {
+            super::macro_record::get(cx.index, cx.ast, cx.sm, cx.pp)
+        } else {
+            cx.index.macro_closure(|| self.structure_graph(cx.syms, cx.sm, cx.pp, table))
+        });
+        self.walk(table, cx).expect("graph initialized")
+    }
+
+    fn walk(&self, table: &mut NameTable, cx: &Context<'_>) -> Option<bool> {
         let instances = cx.instances();
-        let project = project::Project::new(self, table, cx);
+        let project = cx.graph.map(|_| project::Project::new(self, table, cx));
         let mut bindings = FxHashMap::default();
         // Only sites which actually follow ## need the spelling index. Later
         // mark_tested calls add no new definitions or running identifiers.
-        let mut candidates = None;
+        let mut candidates: Option<Vec<_>> = None;
         // Site-dependent dominance selects the lists. Their individual
         // frontiers depend only on the first-argument proof and the
         // current wrapper policy, which is fixed throughout this pass.
@@ -419,27 +481,30 @@ impl Inputs {
             .iter()
             .filter_map(|&loc| cx.position(loc, None).arms.last().copied())
             .collect();
-        let mut memo: Option<memo::Memo<'_>> = None;
+        let mut memo = memo::Cache::default();
         for site in &self.sites {
             let own = site.witness.filter(|_| !site.skipped).map(|w| w.0);
             if own.is_some_and(|op| cx.guards.contains(&op)) {
                 continue;
             }
             let at = cx.position(site.at, own);
-            if memo.as_ref().is_some_and(|m| m.covers(site, &at, cx)) {
+            if let Some(names) = &candidates
+                && memo.covers(site, &at, cx, names, table)
+            {
                 continue;
             }
             let mut reusable = !site.skipped && site.witness.is_some();
+            let mut required = 0;
             let mut reach = Reach::default();
 
             let written = Summary::read(cx, &site.expression, &[], None);
             reach.include(cx, &written);
-            let defined = match site.written_defined(cx) {
+            let defined = match site.written_defined(cx, self) {
                 WrittenDefined::Absent => false,
                 WrittenDefined::Present => true,
                 WrittenDefined::ReturnedCallee => {
                     table.note_defined_in_body(site.witness);
-                    return false;
+                    return Some(false);
                 }
             };
             loop {
@@ -451,14 +516,17 @@ impl Inputs {
                     let stable = !self.invalid.contains(&sym)
                         && !table.pragma_pushed_or_popped.contains(&sym)
                         && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);
-                    let user = stable
-                        && origins.iter().any(|b| matches!(b, Binding::User(_)) && b.at(cx, &at));
+                    let depth = origins.iter().filter_map(|b| b.user_depth(cx, &at)).min();
+                    let user = stable && depth.is_some();
+                    required = required.max(depth.unwrap_or_default());
                     let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, &at));
                     if !user && !platform_only {
                         table.mark_tested_opt(sym, site.witness);
                     }
                     reusable &= user || defs.is_empty();
-                    if defs.is_empty() || project.include(cx, &mut reach, sym) {
+                    if defs.is_empty()
+                        || project.as_ref().is_some_and(|p| p.include(cx, &mut reach, sym))
+                    {
                         continue;
                     }
                     reusable = false;
@@ -482,16 +550,17 @@ impl Inputs {
                 // may synthesize the callee before a written group.
                 if defined && reach.flags.intersects(Flags::OPENS_PAREN | Flags::DERIVED_CALLEE) {
                     table.note_defined_in_body(site.witness);
-                    return false;
+                    return Some(false);
                 }
                 if !reach.flags.contains(Flags::PASTE) {
                     break;
                 }
+                let project = project.as_ref()?;
                 if reach.opaque
                     || (!reach.products_closed && !project.products(cx, &mut reach, defined))
                 {
                     table.note_defined_in_body(site.witness);
-                    return false;
+                    return Some(false);
                 }
                 if !reach.pending.is_empty() {
                     continue;
@@ -499,7 +568,7 @@ impl Inputs {
                 let names = candidates.get_or_insert_with(|| self.candidates(table, cx));
                 let Some(pieces) = reach.running(cx, names, defined) else {
                     table.note_defined_in_body(site.witness);
-                    return false;
+                    return Some(false);
                 };
                 if reach.pending.is_empty() {
                     table.paste_sites.push(pieces);
@@ -507,11 +576,18 @@ impl Inputs {
                 }
             }
             reach.check_reads(cx, site);
-            if reusable && reach.basis.is_some() {
-                memo = memo::Memo::new(site, at, reach, cx);
+            if reusable && reach.flags.contains(Flags::PASTE) {
+                memo.store(
+                    site,
+                    at,
+                    required,
+                    reach,
+                    cx,
+                    candidates.as_deref().unwrap_or_default(),
+                );
             }
         }
-        true
+        Some(true)
     }
 }
 
@@ -718,12 +794,14 @@ impl Reach {
         self.flags |= summary.flags;
         self.opaque |= summary.opaque;
         self.exempt.extend(&summary.exempt);
-        for &id in &summary.parts {
-            let s = cx.syms.as_str(id);
-            if let Some(p) = cx.graph.piece_id(s) {
-                self.pieces.insert(p);
-            } else {
-                self.extra.insert(s);
+        if let Some(graph) = cx.graph {
+            for &id in &summary.parts {
+                let s = cx.syms.as_str(id);
+                if let Some(p) = graph.piece_id(s) {
+                    self.pieces.insert(p);
+                } else {
+                    self.extra.insert(s);
+                }
             }
         }
         for &(id, proven) in &summary.edges {
@@ -740,7 +818,7 @@ impl Reach {
         defined: bool,
     ) -> Option<Pieces> {
         let mut pieces = Pieces::default();
-        for s in self.extra.iter().chain(self.pieces.ids().map(|id| cx.graph.piece(id))) {
+        for s in self.extra.iter().chain(self.pieces.ids().map(|id| cx.graph().piece(id))) {
             pieces.insert(s);
         }
         for part in pieces.iter() {

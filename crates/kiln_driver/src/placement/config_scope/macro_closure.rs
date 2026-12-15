@@ -8,7 +8,7 @@ use super::{
     FxHashMap, FxHashSet, Interner, Punct, SourceManager, Symbol, TokKind, Token, pieces::Pieces,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Atom {
     Ident(Symbol, bool),
     Number(Symbol),
@@ -392,6 +392,10 @@ impl MacroClosure {
 
     pub(super) fn id(&self, name: &str) -> Option<MacroId> {
         self.names.binary_search_by(|s| s.as_ref().cmp(name)).ok().map(|i| MacroId(i as u32))
+    }
+
+    pub(super) fn names(&self) -> impl Iterator<Item = &str> {
+        self.names.iter().map(AsRef::as_ref)
     }
 
     pub(super) fn name(&self, m: MacroId) -> &str {
