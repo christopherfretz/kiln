@@ -7,8 +7,10 @@
 //! [`PlacementIndex`].
 
 mod compiler_call;
+mod enum_alias;
 mod numeric_fallback;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
@@ -13470,7 +13472,9 @@ fn analyze_pp_def_neutrality<'a>(
 /// - If every referenced macro closes to `HeadNeutral` and the body itself is
 ///   balanced and head-neutral, the referring macro closes to `HeadNeutral`.
 struct NeutralityIndex<'a> {
+    ast: &'a Ast,
     sm: &'a SourceManager,
+    pp: &'a PpRecord,
     syms: &'a Interner,
     opts: LexOptions,
     defs_by_name: FxHashMap<&'a str, Vec<&'a kiln_pp::Definition>>,
@@ -13478,6 +13482,7 @@ struct NeutralityIndex<'a> {
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
+    enumerator_locs: OnceCell<FxHashMap<Symbol, Vec<Loc>>>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
 }
 
@@ -13528,7 +13533,9 @@ impl<'a> NeutralityIndex<'a> {
             literal_suffix_helpers.remove(ename);
         }
         Self {
+            ast,
             sm,
+            pp,
             syms,
             opts,
             defs_by_name,
@@ -13536,6 +13543,7 @@ impl<'a> NeutralityIndex<'a> {
             push_pop_names,
             all_macro_names,
             literal_suffix_helpers,
+            enumerator_locs: OnceCell::new(),
             memo: FxHashMap::default(),
         }
     }
@@ -13596,7 +13604,7 @@ impl<'a> NeutralityIndex<'a> {
                         any_obj = true;
                     }
                 }
-                let (nn, unk, refs) = analyze_pp_def_neutrality(
+                let (nn, mut unk, refs) = analyze_pp_def_neutrality(
                     self.sm,
                     self.syms,
                     self.opts,
@@ -13605,6 +13613,12 @@ impl<'a> NeutralityIndex<'a> {
                     &self.all_macro_names,
                     &self.literal_suffix_helpers,
                 );
+                if nn.is_none()
+                    && unk == Some(UnknownNeutralityReason::MacroAlias)
+                    && enum_alias::prove_def(self, name, d)
+                {
+                    unk = None;
+                }
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
