@@ -9011,6 +9011,31 @@ impl Sema<'_, '_> {
         }
     }
 
+    fn enum_fact_missed(&self, decl: DeclId) -> bool {
+        if self.no_extent_bits() {
+            return false;
+        }
+        let definition = self.ast.definition(decl).unwrap_or(decl);
+        self.part_read_missed(decl)
+            || (!self.ast.decls.enumeration(definition).is_some_and(EnumData::is_fixed)
+                && self.enum_values_read_missed(decl))
+    }
+
+    /// Read an enumeration's underlying or promoted type.
+    pub(crate) fn note_enum_fact_read(&mut self, ty: QualType) {
+        if !self.no_extent_bits()
+            && let Some(decl) = self.ast.types.as_enum(self.ast.types.canonical(ty))
+            && self.enum_fact_missed(decl)
+        {
+            self.charge_type_fact_read();
+        }
+    }
+
+    fn charge_type_fact_read(&mut self) {
+        self.charge_var_init_reads();
+        self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+    }
+
     /// Notes the class type `q` names for the open trait evaluations
     /// (WP-5055 §3.4, addendum N1): cv, references and arrays are peeled;
     /// a pointer, member pointer or function type names no class read (a

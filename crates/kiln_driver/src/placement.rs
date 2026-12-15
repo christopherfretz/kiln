@@ -82,6 +82,9 @@ impl PlacementAssumptions {
     /// without being observed by another compile command in the caller's
     /// closed world (WP-5282).
     pub const A6_OBSERVED_CONFIGURATIONS: Self = Self(1 << 9);
+    /// **`R4-conditional-last-member`**: every arm supplies a complete
+    /// declaration at the preceding member's macro invocation (WP-5277).
+    pub const R4_CONDITIONAL_LAST_MEMBER: Self = Self(1 << 10);
 
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
@@ -139,6 +142,9 @@ impl PlacementAssumptions {
         }
         if self.contains(Self::A6_OBSERVED_CONFIGURATIONS) {
             out.push("A6-observed-configurations");
+        }
+        if self.contains(Self::R4_CONDITIONAL_LAST_MEMBER) {
+            out.push("R4-conditional-last-member");
         }
         out
     }

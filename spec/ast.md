@@ -3016,8 +3016,8 @@ pairing `Placement` with `PlacementAssumptions` recording which step-7 assumptio
 (`A1/A3'-unresolvable`, `A2'-platform`, `R1-transitive-lex`,
 `A4-guard-reentry`, `R2-head-neutral-macro`, `A3'-feature-test-operand`,
 `R1-paired-chains`, `A5-external-defs-neutral`, `R1-equal-delta-chain`,
-`A6-observed-configurations`) were relied upon (WP-5271, WP-5274, WP-5275,
-WP-5282), `AssumedExternalMacros` recording the complete set of canonical
+`A6-observed-configurations`, `R4-conditional-last-member`) were relied upon (WP-5271,
+WP-5274, WP-5275, WP-5277, WP-5282), `AssumedExternalMacros` recording the complete set of canonical
 external-macro names assumed head-neutral under A5 (WP-5278), and
 `AssumedObservedArms` recording the complete set of non-live conditional arms
 and skipped `#include` sites assumed not taken under A6 (WP-5282).
@@ -3687,7 +3687,8 @@ The position must satisfy each step in order.
      macro, or none); (**H3**) every mention in `G` not inside a chain
      closed within `G`, as well as any mention supplying the last token of
      the previous lexical sibling, is stable (`!Unstable(m)`, which excludes
-     platform and open names); and (**H4**) every entered user `#include` in
+     platform and open names), subject to the boundary proofs below; and
+     (**H4**) every entered user `#include` in
      `G` (and any PCH / `-include` prefix) ends at a declaration boundary or
      is empty, and every guard- or once-skipped `#include` of file `f` in `G`
      either has every entered instance of `f` ending at a declaration
@@ -3700,6 +3701,27 @@ The position must satisfy each step in order.
      `#undef`'d or conditionally defined, whole file wrapped by the guard)
      or an effective unconditional `#pragma once` (`A4-guard-reentry`,
      WP-5271).
+
+     **Conditional last member (WP-5277).** In the paste point's H3 gap,
+     admit a direct object-like macro invocation that occupies the entire
+     preceding lexical member and ends at the start of the gap, including a
+     zero-length gap. The position immediately before the invocation must
+     certify in the same opening under the existing placement rules with
+     this exception disabled. The macro's only read definitions must be in
+     one preceding closed conditional in the same instance, outside other
+     conditionals except a shared strict A4 guard. That chain must have an
+     explicit `#else` and exactly one direct definition plus trivia in every
+     arm, including skipped arms. Each replacement must be one declaration
+     `T id;` or `T id();` with a literal final semicolon, closed names and
+     an ordinary non-reserved ASCII identifier. Supported types are `int`,
+     `bool`, `char`, `short`, `long`, `float` and `double`, plus `void`
+     with `()`. Open names (including `-D`), platform or prefix definitions,
+     unread includes, `#undef`/redefinition, macro-stack taint and token
+     paste fail the proof. A5 gives no credit toward the arm or replacement
+     checks. Record `R4-conditional-last-member` and the assumptions of the
+     prefix certification. Other mentions retain their H3 checks, including
+     mentions preceding namespace opening heads. The proof leaves H2's
+     directive-boundary test in force.
    - **Rule E (single entry):** The *path* of `at` is the chain of file
      instances from the main file to `at`'s file. A path file `f` has an
      *entry* `e(f)`: the start of the translation unit for the main file,
@@ -3892,8 +3914,8 @@ The position must satisfy each step in order.
      `#include`s directly preceding `outer` without a separating declaration),
      **H3** requires every mention in `G(outer)` outside a closed chain (and
      any mention supplying the last token of the previous lexical sibling) to
-     be stable (catching unstable prefix macros such as
-     `PFX namespace legacy {`), and **H4** requires every entered user
+     be stable subject to the same boundary proofs (catching unstable prefix
+     macros such as `PFX namespace legacy {`), and **H4** requires every entered user
      `#include` in `G(outer)` to end at a declaration boundary or be empty,
      and every guard- or once-skipped `#include` in `G(outer)` to either end
      at a declaration boundary or be dominated by an earlier non-prefix live
@@ -17323,11 +17345,30 @@ Over-reporting is acceptable; under-reporting is a defect.
   conjunction whose first is false) still sets the bit.
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
-  charges. Open besides, outside the rule (WP-5111; each pinned by a test): an
-  enumeration passed as a template argument (but one whose enum-base read a missed part, which the
-  enum-base's extent puts in `extent_miss`, WP-5078) and a name bound before its declaration's bit
-  exists. (An explicit or partial specialization declared by a missed argument sets its primary
-  template's head bit, below, WP-5106.) Planned: pattern bits for the
+  charges. A layout read such as `sizeof(U)` consults the extent of the class or enumeration
+  substituted for `U`, including a miss in a written enum-base (WP-5078). The
+  contextual size and alignment query also accounts for an enumeration's layout
+  when a trait reads an enum field's size or a `__builtin_bit_cast` compares
+  operand sizes. This includes failed substitutions and the library spelling
+  `std::has_unique_object_representations_v`. The underlying-type query accounts
+  for the reads made by `__underlying_type(U)`, `__make_signed(U)` and
+  `__make_unsigned(U)`. Numeric value conversions to and from an enumeration
+  account for the representation at the conversion.
+  These reads charge for a missed enum-base or, for a non-fixed underlying type, a missed
+  enumerator initializer. A library alias such as `std::underlying_type_t<U>` or libc++'s
+  `std::make_unsigned_t<U>` can delegate the charge to the key for the transform or read it through
+  a member extent. A query such as `std::is_convertible_v<U, int>` or
+  `std::convertible_to<U, int>` only checks the viability of converting an unscoped enumeration
+  to a fixed arithmetic type. That check and a use of the enumeration's type identity can keep
+  their certificates. An unevaluated use still reads the representation if it checks
+  narrowing, computes a promoted type, or compares competing arithmetic conversion sequences
+  whose rank depends on promotion.
+  A variable's initializer publishes its miss
+  under the first declaration (WP-5058), so a value read bound before the definition sees the bit
+  after the definition, including for an out-of-line static data member. Rule H above accounts
+  for missed explicit and partial specialization heads where the key reads their selection.
+  `extent-namespace-read-coverage.cpp` pins these readers and their clean and order cases (WP-5111).
+  Planned: pattern bits for the
   remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
   non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
@@ -20472,10 +20513,10 @@ performs lookup or instantiates a declaration.
   ordinary definition-time candidates for dependent operators
   (§18.13.6). If a namespace lookup stored multiple routes to one
   candidate, the query reports that candidate once for each raw origin,
-  including distinct using-shadows. The query uses the routes captured at
-  the definition, so a using-declaration added later cannot supply an
-  origin. A candidate with unavailable evidence has an explicit error
-  of its own. An open lookup can report no definition-time candidates.
+  including distinct using-shadows. The query starts with the routes
+  captured at the definition, so a using-declaration added later cannot
+  supply an origin. A candidate with unavailable evidence has an explicit
+  error of its own. An open lookup can report no definition-time candidates.
   An empty closed set does not give a binding.
 - `Unknown` means there is no usable binding, the origin is missing
   or ambiguous, or a declaration cannot be keyed. An empty chain on a
@@ -20496,6 +20537,19 @@ origins. A raw template candidate can match the specialization it produced.
 Two distinct concrete specializations do not match. Exact macro-spelled
 tokens use their written-reference IDs and the same evidence as file
 tokens. Inexact or unresolved entries answer `Unknown`.
+
+For an ordinary or qualified function route through a namespace
+using-shadow, earlier using-declarations in that same lexical namespace
+opening can contribute independent chains even if their shadows were
+replaced in lookup ([namespace.udecl], §4.2). The member walk includes
+language-linkage specifications and export declarations and stops at
+the recorded introducer. Each earlier declaration must bring the same
+entity and have the same module ownership as the recorded introducer
+and shadow. Recovery applies to the first shadow only. Intermediate
+links follow the individual `shadow_named` edges already recorded.
+Other namespace openings and class or block using-declarations
+contribute only their captured routes. ADL also uses only its captured
+routes ([basic.lookup.argdep]).
 
 On a `WrittenRef` to a member brought in by a class-scope using-declaration,
 a class-qualified expression or explicit member access can establish the
