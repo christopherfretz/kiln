@@ -1,7 +1,7 @@
 // Stage 5 (spec/ast.md §18.10.3): a precompiled header made with the
 // table off carries no table; the consumer records its own names and
-// lists the prefix as unrecorded, the dump's first line, so a client
-// never mistakes the prefix for a file without names.
+// lists the prefix as unrecorded on the first line of the dump.
+//@ pch-no-ref-verifier: keep the producer unrecorded when the ambient verifier is on
 //@ pch: Inputs/refs_pch.h
 //@ written-refs: pch-off.refs
 //@ std: c++20

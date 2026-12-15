@@ -75,6 +75,199 @@ fn without_discard_marks(dump: &str) -> String {
     out
 }
 
+const WP5084_HEADER: &str = r"
+template<bool V> struct Bit { static constexpr bool value = V; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(VT)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+inline auto lam = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+constexpr bool dirtyfn() { using A = Reads<long>::type; return __is_same(A, int); }
+constexpr bool clean() { return true; }
+template<class U> requires (EXPR) constexpr bool h() { return true; }
+template<class U> constexpr bool h() { return false; }
+struct M {
+    template<class U> static constexpr bool h() requires (EXPR) { return true; }
+    template<class U> static constexpr bool h() { return false; }
+};
+template<class U> concept C = EXPR;
+template<class U> concept D = EXPR;
+PRECHECK
+constexpr bool f() { return h<int>(); }
+constexpr bool m() { return M::h<int>(); }
+constexpr bool g() { return C<int>; }
+constexpr bool i() { if constexpr (D<int>) return true; else return false; }
+template<class U> constexpr bool a() { static_assert(EXPR); return true; }
+WARM
+";
+
+const WP5084_CONSUMER: &str = r"
+template<class T> using KF = Bit<f() && sizeof(T)>;
+template<class T> using KM = Bit<m() && sizeof(T)>;
+template<class T> using KG = Bit<g() && sizeof(T)>;
+template<class T> using KI = Bit<i() && sizeof(T)>;
+template<class T> using KA = Bit<a<T>() && sizeof(T)>;
+static_assert(KF<int>::value == EXPECTED);
+static_assert(KM<int>::value == EXPECTED);
+static_assert(KG<int>::value == EXPECTED);
+static_assert(KI<int>::value == EXPECTED);
+ASSERT
+";
+
+/// WP-5084 (§18.14.11, [temp.constr.atomic]/3 and [dcl.pre]): an evaluated
+/// caller must account for the criteria that chose its callee or made its
+/// body well-formed, even after substitution erased those expressions.
+#[test]
+fn wp5084_required_body_checks_carry_through_pch() {
+    let dir = scratch("wp5084-required-body");
+    for expr in ["decltype(lam){}()", "(+decltype(lam){})()", "dirtyfn()", "clean()"] {
+        for ty in ["int", "long"] {
+            let expected = ty == "long" || expr == "clean()";
+            let verdict =
+                if expr == "clean()" { "unaccounted=0 cert=1" } else { "unaccounted=1 cert=0" };
+            let uses = WP5084_CONSUMER
+                .replace("EXPECTED", &expected.to_string())
+                .replace("ASSERT", if expected { "static_assert(KA<int>::value);" } else { "" });
+            std::fs::write(dir.join("use.cpp"), uses).unwrap();
+            for warm in [false, true] {
+                let pre = "constexpr bool pre[] = {h<int>(), M::h<int>(), C<int>, D<int>};";
+                let init = "constexpr bool warm[] = {f(), m(), g(), i()};";
+                let mut h = WP5084_HEADER
+                    .replace("VT", ty)
+                    .replace("EXPR", expr)
+                    .replace("PRECHECK", if warm { pre } else { "" })
+                    .replace("WARM", if warm { init } else { "" });
+                if warm && expected {
+                    h.push_str("constexpr bool warmed = a<int>();\n");
+                }
+                std::fs::write(dir.join("h.h"), h).unwrap();
+                for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                    let flags = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+                    let run = |args: &[&str]| kiln(&dir, &[&flags[..], args].concat());
+                    let build = run(&[
+                        "-fkiln-pch-snapshot=write",
+                        "-x",
+                        "c++-header",
+                        "h.h",
+                        "-o",
+                        "h.pch",
+                    ]);
+                    assert_eq!(build.code, 0, "{}", build.stderr);
+                    for pch in [false, true] {
+                        let prefix = if pch {
+                            &["-fkiln-pch-snapshot=load", "-include-pch", "h.pch"][..]
+                        } else {
+                            &["-include", "h.h"][..]
+                        };
+                        let res = run(&[
+                            prefix,
+                            &["-fsyntax-only", "-fkiln-dump-written-refs", "use.cpp"],
+                        ]
+                        .concat());
+                        assert_eq!(res.code, 0, "{}", res.stderr);
+                        assert!(
+                            !pch || res.stderr.contains("snapshot-timing: restore"),
+                            "{}",
+                            res.stderr
+                        );
+                        for key in ["KF", "KM", "KG", "KI", "KA"] {
+                            if !expected && key == "KA" {
+                                continue;
+                            }
+                            let start = format!("keys  key=alias:{key}@");
+                            assert!(
+                                res.stdout
+                                    .lines()
+                                    .any(|l| l.starts_with(&start) && l.ends_with(verdict)),
+                                "{expr} {ty} {compat} warm={warm} pch={pch} {key} {verdict}\n{}",
+                                res.stdout
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// WP-5084 (spec/ast.md §18.14.11, spec/modules.md §11, Part 2a): an older image
+/// can lack a constexpr body's miss after a local evaluation is folded.
+/// Its capsule must replay the body and charge the consumer's key.
+#[test]
+fn wp5084_older_body_evidence_replays_the_capsule() {
+    use kiln_pp::bmi;
+
+    let d = scratch("wp5084-older-body-evidence");
+    let module = "
+export module m;
+export template <class T> struct W { W() noexcept(sizeof(T) == sizeof(VALUE_TYPE)); };
+export template <bool V> struct Bit { static constexpr bool value = V; };
+export inline auto lam = []() -> bool { return noexcept(W<long>()); };
+export constexpr bool nested_arg() { return Bit<decltype(lam){}()>::value; }
+export constexpr bool nested_if() {
+    if constexpr ((+decltype(lam){})()) return true;
+    else return false;
+}
+export constexpr bool clean() { return true; }
+";
+    let consumer = "
+import m;
+template <class T> using Arg = Bit<nested_arg() && sizeof(T)>;
+template <class T> using Cond = Bit<nested_if() && sizeof(T)>;
+template <class T> using Clean = Bit<clean() && sizeof(T)>;
+static_assert(Arg<int>::value == __is_same(VALUE_TYPE, long));
+static_assert(Cond<int>::value == Arg<int>::value && Clean<int>::value);
+";
+    std::fs::write(d.join("m.cppm"), module).unwrap();
+    std::fs::write(d.join("use.cpp"), consumer).unwrap();
+    let version = kiln_sema::MODULE_IMAGE_VERSION;
+    let old_version = version - 1;
+    let replay =
+        format!("replayed 'm': its declaration image version is {old_version}, expected {version}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for world in ["-DVALUE_TYPE=int", "-DVALUE_TYPE=long"] {
+            let flags =
+                ["-std=c++20", compat, world, "-fkiln-written-ref-keys", "-fkiln-bmi-image", "-v"];
+            let built =
+                kiln(&d, &[flags.as_slice(), &["--precompile", "m.cppm", "-o", "m.pcm"]].concat());
+            assert_eq!(built.code, 0, "{}", built.stderr);
+            let mut capsule = bmi::read_file(&d.join("m.pcm")).unwrap();
+            let image = capsule.sections.iter_mut().find(|s| s.tag == bmi::SECTION_IMAGE).unwrap();
+            image.bytes[..4].copy_from_slice(&old_version.to_le_bytes());
+            std::fs::write(d.join("older.pcm"), bmi::write(&capsule)).unwrap();
+
+            for (image_arg, note) in [
+                ("-fmodule-file=m=m.pcm", "imported 'm' from its declaration image"),
+                ("-fmodule-file=m=older.pcm", replay.as_str()),
+            ] {
+                let used = kiln(
+                    &d,
+                    &[
+                        flags.as_slice(),
+                        &["-fsyntax-only", "-fkiln-dump-written-refs", image_arg, "use.cpp"],
+                    ]
+                    .concat(),
+                );
+                assert_eq!(used.code, 0, "{}", used.stderr);
+                assert!(used.stderr.contains(note), "{}", used.stderr);
+                for (name, verdict) in [
+                    ("Arg", "unaccounted=1 cert=0"),
+                    ("Cond", "unaccounted=1 cert=0"),
+                    ("Clean", "unaccounted=0 cert=1"),
+                ] {
+                    let prefix = format!("keys  key=alias:{name}@");
+                    assert!(
+                        used.stdout.lines().any(|l| l.starts_with(&prefix) && l.ends_with(verdict)),
+                        "{compat} {world} {image_arg}: expected {name} {verdict}\n{}",
+                        used.stdout
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn substitution_keys_use_the_same_header_identity_across_working_directories() {
     let d = scratch("written-ref-key-header-path");
@@ -123,6 +316,177 @@ fn substitution_keys_use_the_same_header_identity_across_working_directories() {
         let relative = headers(&d, "./inc", "first.cpp");
         let absolute = headers(&other, include.to_str().unwrap(), "second.cpp");
         assert_eq!(relative, absolute);
+    }
+}
+
+#[test]
+fn libcxx_enum_fact_keys_distinguish_representation_from_convertibility() {
+    let d = scratch("libcxx-enum-fact-keys");
+    let src = include_str!("fixtures/wp5111-enum-facts-libcxx.cpp");
+    std::fs::write(d.join("t.cpp"), src).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for size in ["int", "long"] {
+            let out = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-stdlib=libc++",
+                    &format!("-DSZ={size}"),
+                    compat,
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "t.cpp",
+                ],
+            );
+            if out.stderr.contains("'type_traits' file not found") {
+                eprintln!("Skipping {compat}: libc++ headers are unavailable");
+                continue;
+            }
+            assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);
+            for (alias, args, own, cert) in [
+                ("std::make_unsigned_t", "E9", 1, 0),
+                ("std::make_unsigned_t", "CE9", 0, 1),
+                ("StdUnsigned", "E9", 0, 0),
+                ("StdUnsigned", "CE9", 0, 1),
+                ("Q1", "E9", 0, 1),
+                ("Q2", "E9", 0, 1),
+                ("Q3", "E9", 0, 1),
+                ("R5s", "E9", 1, 0),
+                ("R5s", "CE9", 0, 1),
+            ] {
+                let prefix = format!("keys  key=alias:{alias}@");
+                let argument = format!("<{args}> rows=");
+                let verdict = format!(" unaccounted={own} cert={cert}");
+                assert!(
+                    out.stdout.lines().any(|l| {
+                        l.starts_with(&prefix) && l.contains(&argument) && l.ends_with(&verdict)
+                    }),
+                    "{compat} {size}: {prefix} {verdict}\n{}",
+                    out.stdout
+                );
+            }
+        }
+    }
+}
+
+fn assert_enum_fact_keys(out: &Out, cases: &[(&str, &str, &str)], compat: u8, size: &str) {
+    assert_eq!(out.code, 0, "{compat} {size}: {}", out.stderr);
+    for (key, args, evidence) in cases {
+        let prefix = format!("keys  key={key}@");
+        let args = format!("<{args}> rows=");
+        assert!(
+            out.stdout.lines().any(|line| {
+                line.starts_with(&prefix) && line.contains(&args) && line.ends_with(evidence)
+            }),
+            "{compat} {size}: {key}{args} {evidence}\n{}",
+            out.stdout
+        );
+    }
+}
+
+#[test]
+fn enum_completeness_and_comparison_keys_distinguish_validity_and_value() {
+    const COMPLETE: &str = " unaccounted=0 cert=1";
+    const CHARGED: &str = " unaccounted=1 cert=0";
+    let d = scratch("wp5292-enum-fact-keys");
+    std::fs::write(d.join("t.cpp"), include_str!("fixtures/wp5292-enum-facts.cpp")).unwrap();
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let args = [
+                "-std=c++20",
+                &format!("-fclang-compat={compat}"),
+                &format!("-DSZ={size}"),
+                "-fsyntax-only",
+                "-fkiln-written-ref-keys",
+                "-fkiln-dump-written-refs",
+                "t.cpp",
+            ];
+            let out = kiln(&d, &args);
+            let bit_cast = if size == "long" { " unaccounted=1 failed cert=0" } else { CHARGED };
+            assert_enum_fact_keys(
+                &out,
+                &[
+                    ("alias:K4", "E9", COMPLETE),
+                    ("alias:AX", "E9", COMPLETE),
+                    ("partial:HasSz", "E9, void", COMPLETE),
+                    ("partial:HasAlign", "E9, void", COMPLETE),
+                    ("alias:EQd", "E9", COMPLETE),
+                    ("alias:LTd", "E9", COMPLETE),
+                    ("alias:Size", "E9", CHARGED),
+                    ("alias:Alignment", "E9", CHARGED),
+                    ("alias:Add", "EP", CHARGED),
+                    ("alias:BC", "E9", CHARGED),
+                    ("partial:BitCastable", "E9, void", bit_cast),
+                    ("alias:ValueCmp", "EP", CHARGED),
+                    ("alias:NestedCmp", "EP", CHARGED),
+                    ("sat:NestedReq", "EP", CHARGED),
+                    ("alias:ReqCmp", "EP", " unaccounted=0 cert=0"),
+                    ("alias:K4", "CE9", COMPLETE),
+                    ("alias:AX", "CE9", COMPLETE),
+                    ("alias:EQd", "CE9", COMPLETE),
+                    ("alias:LTd", "CE9", COMPLETE),
+                    ("alias:Size", "CE9", COMPLETE),
+                    ("alias:Alignment", "CE9", COMPLETE),
+                    ("alias:Add", "CEP", COMPLETE),
+                    ("alias:BC", "CE9", COMPLETE),
+                    ("alias:ValueCmp", "CEP", COMPLETE),
+                    ("alias:NestedCmp", "CEP", COMPLETE),
+                    ("alias:ReqCmp", "CEP", COMPLETE),
+                ],
+                compat,
+                size,
+            );
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn libstdcxx_enum_completeness_and_comparison_keys_stay_certified() {
+    let d = scratch("wp5292-libstdcxx-enum-fact-keys");
+    std::fs::write(d.join("t.cpp"), include_str!("fixtures/wp5292-enum-facts.cpp")).unwrap();
+    for compat in [19, 22] {
+        for size in ["int", "long"] {
+            let out = kiln(
+                &d,
+                &[
+                    "-std=c++20",
+                    "-stdlib=libstdc++",
+                    "-DWP5292_LIBSTDCXX",
+                    &format!("-fclang-compat={compat}"),
+                    &format!("-DSZ={size}"),
+                    "-fsyntax-only",
+                    "-fkiln-written-ref-keys",
+                    "-fkiln-dump-written-refs",
+                    "t.cpp",
+                ],
+            );
+            if out.stderr.contains("'concepts' file not found")
+                && std::env::var_os("KILN_REQUIRE_GCC").is_none()
+            {
+                eprintln!("Skipping {compat}: libstdc++ headers are unavailable");
+                continue;
+            }
+            let mut cases = Vec::new();
+            for which in ["E9", "CE9"] {
+                for key in [
+                    "alias:S9",
+                    "alias:S4",
+                    "alias:L8",
+                    "alias:L9",
+                    "alias:Hash",
+                    "base-clause:std::optional",
+                ] {
+                    cases.push((key, which, " unaccounted=0 cert=1"));
+                }
+            }
+            cases.extend([
+                ("sat:std::__detail::__weakly_eq_cmp_with", "E9, E9", " unaccounted=0 cert=1"),
+                ("sat:std::__detail::__partially_ordered_with", "E9, E9", " unaccounted=0 cert=1"),
+            ]);
+            assert_enum_fact_keys(&out, &cases, compat, size);
+        }
     }
 }
 
@@ -14858,14 +15222,17 @@ template <class T> using CLZ = IC<bool, lamz() && sizeof(T)>;
 template <class T> using CLZC = IC<bool, lamzc() && sizeof(T)>;
 template <class T> using CLP = IC<bool, decltype(lamv){}() && sizeof(T)>;
 template <class T> using CLPC = IC<bool, decltype(lamvc){}() && sizeof(T)>;
+template <class T> using CLF = IC<bool, (+decltype(lamv){})() && sizeof(T)>;
 struct ULV { decltype(lamv) f() const; };
 using k10 = CLZ<int>;
 using c10 = CLZC<int>;
 using k11 = CLP<int>;
 using c11 = CLPC<int>;
 using c12 = Ret<ULV>;
+using c13 = Call<decltype(lamv)>;
+using k13 = CLF<int>;
 static_assert(!k10::value && c10::value && !k11::value && c11::value);
-static_assert(__is_same(c12, decltype(lamv)));
+static_assert(__is_same(c12, decltype(lamv)) && __is_same(c13, bool) && !k13::value);
 static_assert(__is_same(k1, Meta) && __is_same(c1, Meta) && __is_same(k2, Meta));
 static_assert(__is_same(c2, Meta) && __is_same(k3, Meta) && __is_same(c3, Meta));
 static_assert(__is_same(k4, Meta) && __is_same(c4, Meta) && __is_same(k5, Meta));
@@ -14899,7 +15266,7 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
     };
     for k in [
         "AdlG<Tg>", "Ret<UG>", "NG<int>", "FT<int>", "VB<int>", "EN<int>", "CN<int>", "DB<int>",
-        "CLZ<int>", "CLP<int>",
+        "CLZ<int>", "CLP<int>", "CLF<int>",
     ] {
         assert_eq!(charged(k).as_deref(), Some("1"), "{k}: {one:?}");
     }
@@ -14923,6 +15290,7 @@ static_assert(!k6::value && c6::value && k7::value == 0 && k8::value);
     };
     assert_eq!(lambda("lam").as_deref(), Some("1"), "{one:?}");
     assert_eq!(lambda("lamc").as_deref(), Some("0"), "{one:?}");
+    assert_eq!(lambda("lamv").as_deref(), Some("0"), "{one:?}");
     let included = trait_key_accounts(&run(&[&dump[..], &["-include", "h.h", "use.cpp"]].concat()));
     assert_eq!(included, one, "-include");
     let _ = run(&[std, keys, "-x", "c++-header", "h.h", "-o", "h.pch"]);
@@ -16081,7 +16449,10 @@ void use() {
         for line in unused_census.lines() {
             assert!(
                 no_cert(line).ends_with(" 0")
-                    || line.split_whitespace().skip(1).all(|w| w.ends_with("=0")),
+                    || line
+                        .split_whitespace()
+                        .skip(1)
+                        .all(|w| w == "by-decl:" || w.ends_with("=0")),
                 "unused default census non-zero ({compat}): {line}\n{unused_census}"
             );
         }
