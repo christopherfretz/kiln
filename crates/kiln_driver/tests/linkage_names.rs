@@ -215,13 +215,13 @@ fn symbol_sets_match_objects() {
 fn named_module_owner_is_not_the_importer() {
     let dir = scratch::scratch("abi-owner");
     let interface = dir.join("m.cppm");
-    let importer = dir.join("client.cpp");
+    let client_path = dir.join("client.cpp");
     std::fs::write(
         &interface,
         "export module m;\nexport int provide(){return 42;}\nexport int state=1;\n",
     )
     .unwrap();
-    std::fs::write(&importer, "import m;\nint user(){return provide()+state;}\n").unwrap();
+    std::fs::write(&client_path, "import m;\nint user(){return provide()+state;}\n").unwrap();
     for compat in [19, 22] {
         run(Command::new(env!("CARGO_BIN_EXE_kiln"))
             .current_dir(&dir)
@@ -229,7 +229,7 @@ fn named_module_owner_is_not_the_importer() {
             .arg(format!("-fclang-compat={compat}")));
         let module = parse(&interface, compat, None, &[], |fe| linkage_names(fe, None));
         let arg = format!("-fprebuilt-module-path={}", dir.display());
-        let client = parse(&importer, compat, None, &[arg], |fe| linkage_names(fe, None));
+        let client = parse(&client_path, compat, None, &[arg], |fe| linkage_names(fe, None));
         for (item, spelling) in [("provide", "_ZW1m7providev"), ("state", "_ZW1m5state")] {
             let original = row(&module, item);
             let imported = row(&client, item);
