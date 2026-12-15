@@ -1870,7 +1870,11 @@ has `kind()`, `name`, `at` and `def()`, the definition bound at that point
 - `Tested`: a macro name tested by `defined X` / `defined(X)` (a
   short-circuited operand too: `0 && defined(X)` reads `X`), or by
   `#ifdef`, `#ifndef`, `#elifdef`, `#elifndef`; `at` is the identifier
-  token (a macro location when a macro body produced the `defined`).
+  token. `is_expanded_defined()` reports whether expansion produced the
+  `defined` operator, independently of the operand's location or whether
+  the expansion warning is enabled. For example, given `#define D defined`,
+  `#if D(X)` sets this flag even though `X` is a file token. All other
+  reads, including the `#ifdef` forms, report false.
   Each `#ifdef` form has exactly one `Tested` read, or none and the
   partial flag when its name is missing.
 - `Expanded(e)`: an expansion entered while the directive was evaluated;

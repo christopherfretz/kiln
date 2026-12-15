@@ -12982,6 +12982,496 @@ fn wp5290_external_macro_neutrality_requires_a_full_record() {
     }
 }
 
+fn wp5296_system_fixture(dir: &std::path::Path) -> std::path::PathBuf {
+    let system = dir.join("system");
+    std::fs::create_dir(&system).unwrap();
+    std::fs::write(
+        system.join("limits-fixture.h"),
+        "#define LIMIT_SUFFIX(n) n ## UL\n#define LIMIT (LIMIT_SUFFIX(18446744073709551615))\n",
+    )
+    .unwrap();
+    system
+}
+
+fn wp5296_directive_range(source: &str, text: &str) -> (u32, u32) {
+    let start = before(source, text);
+    (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap())
+}
+
+fn wp5296_fallback_arm(u: &Unit<'_>, source: &str, chain_id: u32, guard: &str) -> WaivedArmTarget {
+    WaivedArmTarget::ConditionalArm {
+        file: u.sm.file_name(u.main).to_owned(),
+        chain_id,
+        arm_index: 0,
+        byte_range: wp5296_directive_range(source, guard),
+        condition_text: guard.to_owned(),
+    }
+}
+
+fn wp5296_a5_a6_placement(u: &Unit<'_>, source: &str, name: &str) {
+    let cut = before(source, "int stay();");
+    for options in [
+        PlacementOptions::off(),
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_allowlist([] as [&str; 0]).with_a6_observed_configurations(true),
+    ] {
+        let placement = u.at_opts(cut, &options);
+        assert!(placement.is_err(), "open {name} under {options:?}: {placement:?}\n{source}");
+    }
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow = PlacementOptions::with_a5_allowlist([name]).with_a6_observed_configurations(true);
+    let found = u.at_opts(cut, &discover).unwrap_or_else(|e| panic!("{name}: {e:?}\n{source}"));
+    assert_eq!(found.placement.opening, u.ns("legacy"));
+    assert_eq!(
+        found.assumed_external_macros,
+        AssumedExternalMacros::Known([name.to_owned()].into())
+    );
+    assert!(found.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+    assert_eq!(u.at_opts(cut, &allow), Ok(found));
+}
+
+/// [cpp.cond], [cpp.replace]: the single-definition fallback establishes
+/// per-command neutrality under A6 and leaves the open name under A5.
+#[test]
+fn wp5296_integer_fallback_a6_receipts() {
+    let dir = scratch::scratch("wp5296-integer-fallback");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let fixture = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let parenthesized = "#if !defined(LIMIT)";
+    for guard in [parenthesized, "#if !defined LIMIT", "#ifndef LIMIT"] {
+        let source = fixture.replace(parenthesized, guard);
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                wp5296_a5_a6_placement(&u, &source, "LIMIT");
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(
+                    neutrality.assumptions,
+                    PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                );
+                assert_eq!(
+                    neutrality.assumed_observed_arms,
+                    AssumedObservedArms::Known([wp5296_fallback_arm(&u, &source, 0, guard)].into()),
+                );
+            });
+        }
+    }
+}
+
+/// [cpp.cond], [cpp.include]: the numeric guard staying dead leaves the
+/// skipped include free to introduce a different definition.
+#[test]
+fn wp5296_skipped_include_is_part_of_fallback_neutrality() {
+    let dir = scratch::scratch("wp5296-skipped-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let evil = "0;}}namespace evil{unsigned long long w(){return 0";
+    std::fs::write(system.join("alt.h"), format!("#define LIMIT {evil}\n")).unwrap();
+    let fixture = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let include = "#include <alt.h>";
+    let source = fixture.replace(
+        "#include <limits-fixture.h>",
+        "#ifdef OTHER\n#include <alt.h>\n#else\n#include <limits-fixture.h>\n#endif",
+    );
+    let args = ["-isystem", system.to_str().unwrap()];
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &["-DOTHER"]);
+        with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+            wp5296_a5_a6_placement(&u, &source, "LIMIT");
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            match neutrality.verdict {
+                ExternalMacroNeutrality::HeadNeutral => {
+                    assert_eq!(
+                        neutrality.assumptions,
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                    );
+                    let fallback = wp5296_fallback_arm(&u, &source, 1, "#if !defined(LIMIT)");
+                    let skipped = WaivedArmTarget::SkippedInclude {
+                        file: u.sm.file_name(u.main).to_owned(),
+                        chain_id: 0,
+                        arm_index: 0,
+                        byte_range: wp5296_directive_range(&source, include),
+                        include_text: include.to_owned(),
+                    };
+                    assert_eq!(
+                        neutrality.assumed_observed_arms,
+                        AssumedObservedArms::Known([fallback, skipped].into())
+                    );
+                }
+                ExternalMacroNeutrality::Unknown(
+                    UnknownNeutralityReason::NeverEnteredHeader
+                    | UnknownNeutralityReason::SkippedDefine,
+                ) => {
+                    assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+                }
+                other => panic!("{compat}: unexpected neutrality {other:?}"),
+            }
+        });
+    }
+}
+
+fn wp5296_native_namespaces(
+    clang: &str,
+    dir: &std::path::Path,
+    source: &str,
+    args: &[&str],
+    alternate: &[&str],
+) {
+    // Other configurations can change the namespace without activating the fallback.
+    let observed = format!("{source}\nint check_namespace() {{ return legacy::stay(); }}\n");
+    let changed = format!("{source}\nint check_namespace() {{ return evil::stay(); }}\n");
+    compile_with_clang(clang, dir, &observed, args);
+    compile_with_clang(clang, dir, &changed, &[args, alternate].concat());
+}
+
+/// [cpp.cond], [cpp.replace]: a guard on the live definition can be bypassed
+/// by an incoming macro, even when the numeric fallback is still unused.
+#[test]
+fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
+    let dir = scratch::scratch("wp5296-guarded-live");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let live = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
+    let malicious = "-DLIMIT=0;}}namespace evil{unsigned long long w(){return 0";
+    let fixture = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let args = ["-isystem", system.to_str().unwrap(), "-D__linux__"];
+    for (header, guard, alternate) in [
+        ("limits-guarded.h", "#ifndef LIMIT", vec![malicious]),
+        ("limits-platform.h", "#ifdef __linux__", vec!["-U__linux__", malicious]),
+    ] {
+        std::fs::write(system.join(header), format!("{guard}\n{live}#endif\n")).unwrap();
+        let source = fixture.replace("limits-fixture.h", header);
+        for (clang, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &alternate);
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                wp5296_a5_a6_placement(&u, &source, "LIMIT");
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    neutrality.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} {guard}"
+                );
+                assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+            });
+        }
+    }
+}
+
+/// [cpp.cond], [cpp.replace]: the shipped hosted dispatch and the user's
+/// fallback are separate dependencies. The freestanding branch defines
+/// `UINT64_MAX` itself via a paste that this proof does not certify.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5296_glibc_uint64_max_keeps_a5_and_resource_arm() {
+    let dir = scratch::scratch("wp5296-glibc-uint64-max");
+    let source = include_str!("fixtures/wp5296-uint64-max.cpp");
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        compile_with_clang(clang, dir.as_ref(), source, &[]);
+        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+            wp5296_a5_a6_placement(&u, source, "UINT64_MAX");
+            let guard = wp5296_fallback_arm(&u, source, 0, "#if !defined(UINT64_MAX)");
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(neutrality.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            let receipts = neutrality.assumed_observed_arms.known().expect("complete A6 receipts");
+            let resource_text = include_str!("../../../resource/include/stdint.h");
+            let resource =
+                u.sm.file_ids()
+                    .find(|&id| u.sm.text(id) == resource_text)
+                    .expect("shipped stdint.h");
+            let else_at =
+                wp5296_directive_range(resource_text, "#else\n\n/* C99 7.18.1.1 Exact-width").0;
+            assert!(
+                receipts.contains(&WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(resource).to_owned(),
+                    chain_id: 3,
+                    arm_index: 1,
+                    byte_range: (else_at, else_at + 5),
+                    condition_text: "#else".to_owned(),
+                }),
+                "{compat}: {receipts:?}"
+            );
+            assert!(receipts.contains(&guard), "{compat}: {receipts:?}");
+            assert_eq!(
+                receipts
+                    .iter()
+                    .filter(|arm| matches!(arm, WaivedArmTarget::ConditionalArm { .. }))
+                    .count(),
+                2
+            );
+        });
+        let freestanding = ["-ffreestanding"];
+        compile_with_clang(clang, dir.as_ref(), source, &freestanding);
+        with_front_end(dir.as_ref(), compat, &freestanding, source, PpRecordScope::Full, |u| {
+            let options = PlacementOptions::with_a6();
+            assert!(u.at_opts(before(source, "int stay();"), &options).is_err(), "{compat}");
+            let neutrality =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "UINT64_MAX", &options);
+            assert_eq!(
+                neutrality.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
+                "{compat}"
+            );
+            assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
+            assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
+
+/// [cpp.cond], [cpp.include], [cpp.replace]: only the audited guard and
+/// a single numeric definition qualify for the fallback receipts.
+#[test]
+fn wp5296_integer_fallback_refuses_unproved_alternatives() {
+    let dir = scratch::scratch("wp5296-unproved-fallback");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (source, placement_refuses) in [
+            (positive.replace("0xffffffffffffffffULL", "1ULL"), true),
+            (positive.replace("0xffffffffffffffffULL", "1.0"), true),
+            (positive.replace("0xffffffffffffffffULL", "namespace injected {"), true),
+            (positive.replace("#endif", "namespace injected {\n#endif"), true),
+            (positive.replace("#endif", "#define OTHER 1\n#endif"), true),
+            (positive.replace("#endif", "#else\n#endif"), true),
+            (positive.replace("#endif", "#elif defined(OTHER)\n#endif"), true),
+            (positive.replace("#if !defined(LIMIT)", "#define OTHER 1\n#ifndef OTHER"), false),
+            (positive.replace("#if !defined(LIMIT)", "#if 0\n#if !defined(LIMIT)").replace("#endif", "#endif\n#endif"), false),
+            (positive.replace("#endif", "#endif\n#if defined(OTHER)\n#define LIMIT 0xffffffffffffffffULL\n#endif"), true),
+            (positive.replace("int stay();", "int stay();\n#if defined(OTHER)\n#define LIMIT 0xffffffffffffffffULL\n#endif"), true),
+            (positive.replace("#endif", "#include <limits-fixture.h>\n#endif"), true),
+            (positive.replace("#endif", "#pragma once\n#endif"), true),
+            (positive.replace("!defined(LIMIT)", "defined(OTHER)"), false),
+            (positive.replace("int stay();", "#undef LIMIT\nint stay();"), false),
+            (positive.replace(
+                "#include <limits-fixture.h>",
+                "#include <limits-fixture.h>\n#undef LIMIT_SUFFIX\n#define LIMIT_SUFFIX(n) n ## ULL",
+            ), false),
+        ] {
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                let cut = source.find("int stay").unwrap();
+                if placement_refuses {
+                    assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{source}");
+                }
+                for options in [
+                    PlacementOptions::with_a6(),
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+                ] {
+                    if let Ok(placement) = u.at_opts(cut, &options)
+                        && placement.assumed_observed_arms != AssumedObservedArms::None
+                    {
+                        // The existing combined A5+A6 path can waive a
+                        // scope-changing arm only with the explicit A5 assumption.
+                        assert_eq!(
+                            placement.assumed_external_macros,
+                            AssumedExternalMacros::Known(BTreeSet::from(["LIMIT".to_owned()])),
+                            "{source}"
+                        );
+                    }
+                    let ev =
+                        external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &options);
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                        "{compat}\n{source}",
+                    );
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{source}");
+                }
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5301_entered_header_integer_fallback_receipts() {
+    let dir = scratch::scratch("wp5301-integer-fallback-header");
+    let header = dir.join("fallback.h");
+    let arm = "#if !defined(LIMIT)";
+    let positive = "#if !defined(LIMIT)\n#define LIMIT 0xffffffffffffffffULL\n#endif\n";
+    let main = "#define SUFFIX(n) n ## UL\n#define LIMIT (SUFFIX(18446744073709551615))\n\
+                #include \"fallback.h\"\nnamespace N { auto read() { return LIMIT; } }";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        std::fs::write(&header, positive).unwrap();
+        with_front_end(dir.as_ref(), compat, &[], main, PpRecordScope::Full, |u| {
+            let row = u.pp.skipped_macros().iter().find(|d| d.name() == Some("LIMIT")).unwrap();
+            let (file, _) = u.sm.offset_of(row.hash).unwrap();
+            let target = WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(file).to_owned(),
+                chain_id: 0,
+                arm_index: 0,
+                byte_range: (0, u32::try_from(arm.len()).unwrap()),
+                condition_text: arm.to_owned(),
+            };
+            assert!(row.parent().is_some());
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+            for options in [
+                PlacementOptions::with_a6(),
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+            ] {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &options);
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(
+                    ev.assumed_observed_arms,
+                    AssumedObservedArms::Known(BTreeSet::from([target.clone()]))
+                );
+            }
+        });
+        for (body, source) in [
+            (positive.replace("0xffffffffffffffffULL", "1ULL"), main),
+            (positive.replace("0xffffffffffffffffULL", "1.0"), main),
+            (positive.replace("0xffffffffffffffffULL", "{"), main),
+            (positive.replace("#endif", "namespace alternate {\n#endif"), main),
+            (positive.replace("#endif", "#define OTHER 1\n#endif"), main),
+            (
+                format!("{positive}int prevent_include_guard();\n"),
+                "#include \"fallback.h\"\n#include \"fallback.h\"\n",
+            ),
+        ] {
+            std::fs::write(&header, &body).unwrap();
+            with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat}\n{body}\n{source}",
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5301_resource_only_integer_fallback_receipt() {
+    let dir = scratch::scratch("wp5301-resource-only-integer-fallback");
+    let system = dir.join("system");
+    std::fs::create_dir(&system).unwrap();
+    std::fs::write(system.join("stdint.h"), "#define UINT64_MAX 18446744073709551615UL\n").unwrap();
+    let resource = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource/include");
+    let args =
+        ["-nostdinc", "-isystem", resource.to_str().unwrap(), "-isystem", system.to_str().unwrap()];
+    let hostile = dir.join("hostile");
+    std::fs::create_dir(&hostile).unwrap();
+    let wrapper = std::fs::read_to_string(resource.join("stdint.h")).unwrap();
+    let altered = wrapper.replace("UINT64_C(18446744073709551615)", "namespace injected {");
+    assert_ne!(altered, wrapper);
+    std::fs::write(hostile.join("stdint.h"), altered).unwrap();
+    let mut hostile_args = args;
+    hostile_args[2] = hostile.to_str().unwrap();
+    let mut freestanding_args = args.to_vec();
+    freestanding_args.push("-ffreestanding");
+    let main = "#include <stdint.h>\nunsigned long long read() { return UINT64_MAX; }";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &args, main, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "UINT64_MAX"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            let AssumedObservedArms::Known(arms) = ev.assumed_observed_arms else {
+                panic!("expected a known arm receipt");
+            };
+            let arm_targets: Vec<_> = arms
+                .iter()
+                .filter_map(|arm| match arm {
+                    WaivedArmTarget::ConditionalArm { file, condition_text, .. } => {
+                        Some((file.as_str(), condition_text.as_str()))
+                    }
+                    WaivedArmTarget::SkippedInclude { .. } => None,
+                })
+                .collect();
+            let [(wrapper, "#else")] = arm_targets.as_slice() else {
+                panic!("expected only the resource header arm: {arm_targets:?}");
+            };
+            assert!(wrapper.ends_with("/resource/include/stdint.h"), "{wrapper}");
+        });
+        for args in [hostile_args.as_slice(), freestanding_args.as_slice()] {
+            with_front_end(dir.as_ref(), compat, args, main, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "UINT64_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert!(matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)), "{args:?}");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{args:?}");
+            });
+        }
+    }
+}
+
+/// A fallback appearing after the cut must still leave the open name under A5.
+#[test]
+fn wp5296_fallback_after_cut_keeps_a5() {
+    let dir = scratch::scratch("wp5296-fallback-after-cut");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let guard_start = before(positive, "#if !defined(LIMIT)");
+    let guard_end = before(positive, "namespace legacy");
+    let guard = &positive[guard_start..guard_end];
+    let source =
+        positive.replace(guard, "").replace("int stay();\n", &format!("int stay();\n{guard}"));
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+            wp5296_a5_a6_placement(&u, &source, "LIMIT");
+        });
+    }
+}
+
 /// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
 /// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
 /// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
@@ -13550,6 +14040,317 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
                 assert!(u.at_opts(at_stay, &allow_second).is_err());
             });
         }
+    }
+}
+
+/// The skipped declaration creates one hazard. Each policy alone can
+/// discharge it, so equality in combined mode exercises proof selection.
+#[test]
+fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
+    let dir = scratch::scratch("wp5301-dual-route");
+    let src =
+        "#ifdef EXT\n#endif\n#if defined(ALT)\nint v = EXT;\n#endif\nnamespace N { int stay(); }";
+    let cut = before(src, "int stay");
+    let a5 = PlacementOptions::with_a5_discover_all();
+    let both = a5.clone().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+            assert!(matches!(
+                u.at_opts(cut, &PlacementOptions::off()),
+                Err(R::ConditionalArmChangesScope { .. })
+            ));
+            let named = u.at_opts(cut, &a5).unwrap();
+            assert_eq!(
+                named.assumed_external_macros,
+                AssumedExternalMacros::Known(["EXT".to_owned()].into())
+            );
+            assert_eq!(named.assumed_observed_arms, AssumedObservedArms::None);
+            let observed = u.at_opts(cut, &PlacementOptions::with_a6()).unwrap();
+            assert_eq!(observed.assumed_external_macros, AssumedExternalMacros::None);
+            assert_eq!(
+                observed.assumed_observed_arms,
+                AssumedObservedArms::Known(
+                    [wp5296_fallback_arm(&u, src, 1, "#if defined(ALT)")].into()
+                )
+            );
+            let found = u.at_opts(cut, &both).unwrap();
+            let replay = PlacementOptions::with_a5_allowlist(
+                named.assumed_external_macros.known().unwrap().iter().cloned(),
+            )
+            .with_a6_observed_configurations(true);
+            assert_eq!(u.at_opts(cut, &replay), Ok(found.clone()), "{compat}");
+            assert_eq!(found, named, "{compat}");
+        });
+    }
+}
+
+const WP5301_COMPILER_CALL: &str = "\
+#ifndef __has_builtin
+#define __has_builtin(x) 0
+#endif
+#if __has_builtin(__builtin_unreachable)
+#define TERMINAL __builtin_unreachable()
+#elif defined(ALT_COMPILER)
+#define TERMINAL __assume(false)
+#endif
+";
+
+#[test]
+fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
+    let dir = scratch::scratch("wp5301-compiler-call");
+    let source = WP5301_COMPILER_CALL;
+    let variants = [
+        ("other_call", source.replace("__assume(false)", "unresolved(false)")),
+        ("scope_tokens", source.replace("__assume(false)", "namespace moved {")),
+        ("extra_tokens", source.replace("__assume(false)", "__assume(false) + 1")),
+        ("open_head", format!("#if defined(__builtin_unreachable)\n#endif\n{source}")),
+        (
+            "expanded_defined",
+            format!("#define CHK defined(__builtin_unreachable)\n#if CHK\n#endif\n{source}"),
+        ),
+        ("skipped_defined", format!("#if 0\n#define CHK defined(__assume)\n#endif\n{source}")),
+        (
+            "nested_defined_op",
+            format!(
+                "#define D defined\n#define CHK D(__builtin_unreachable)\n#if CHK\n#endif\n{source}"
+            ),
+        ),
+        (
+            "nested_fn",
+            format!("#define P(x) defined(x)\n#define CHK P(__assume)\n#if CHK\n#endif\n{source}"),
+        ),
+        (
+            "paste_cond",
+            format!(
+                "#define P(x) defined(x)\n#define CAT(a,b) a##b\n#if P(CAT(__builtin_,unreachable))\n#endif\n{source}"
+            ),
+        ),
+        ("rewritten_feature_test", source.replace("__has_builtin(x) 0", "__has_builtin(x) x")),
+        ("changed_arg", format!("#if 0\n#define false 1\n#endif\n{source}")),
+        ("modified_head", format!("#if 0\n#undef __assume\n#endif\n{source}")),
+    ];
+    let options = [
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+    ];
+    let unused = format!("#define D defined\n{source}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for src in [source, unused.as_str()] {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "TERMINAL"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
+                );
+                for policy in &options {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast, u.sm, u.pp, "TERMINAL", policy,
+                    );
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::HeadNeutral,
+                        "{compat} {policy:?} {src}"
+                    );
+                    let arms = ev.assumed_observed_arms.known().unwrap();
+                    assert_eq!(arms.len(), 1);
+                    assert!(arms.iter().any(|arm| matches!(arm,
+                        WaivedArmTarget::ConditionalArm { condition_text, .. }
+                            if condition_text == "#elif defined(ALT_COMPILER)"
+                    )));
+                }
+            });
+        }
+        for (label, src) in &variants {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                for policy in &options {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast, u.sm, u.pp, "TERMINAL", policy,
+                    );
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                        "{label} {compat} {policy:?}"
+                    );
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                }
+            });
+        }
+    }
+}
+
+/// Dead groups and unevaluated elifs have no expansion reads. Check all
+/// reachable replacements, including definitions in skipped text.
+#[test]
+fn wp5301_compiler_call_unevaluated_conditions() {
+    let dir = scratch::scratch("wp5301-unevaluated");
+    let refused = [
+        (
+            "skipped_group",
+            "#define D defined\n#define CHK D(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        (
+            "skipped_all",
+            "#ifdef OTHER\n#define D defined\n#define CHK D(__builtin_unreachable)\n#if CHK\n#endif\n#endif\n",
+        ),
+        (
+            "skipped_paste",
+            "#define P(x) defined(x)\n#define CAT(a,b) a##b\n#ifdef OTHER\n#if P(CAT(__builtin_,unreachable))\n#endif\n#endif\n",
+        ),
+        (
+            "elif_uneval",
+            "#define D defined\n#define CHK D(__builtin_unreachable)\n#if !defined(OTHER)\n#elif CHK\n#endif\n",
+        ),
+        // The live leaf is safe. Its skipped replacement is two edges
+        // from CHK and must participate in the same traversal.
+        (
+            "transitive_skipped_body",
+            "#define CHK MID\n#define MID D(__builtin_unreachable)\n#define D(x) 0\n#ifdef OTHER\n#undef D\n#define D defined\n#if CHK\n#endif\n#endif\n",
+        ),
+        // No replacement spells the operator. The paste manufactures it.
+        (
+            "paste_operator",
+            "#define CAT(a,b) a##b\n#define CHK CAT(def,ined)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        (
+            "digraph_operator",
+            "#define CAT(a,b) a%:%:b\n#define CHK CAT(def,ined)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        ("spelled_group", "#ifdef OTHER\n#if defined(__builtin_unreachable)\n#endif\n#endif\n"),
+        ("spelled_elif", "#if !defined(OTHER)\n#elif defined(__builtin_unreachable)\n#endif\n"),
+    ];
+    let safe = [
+        (
+            "unrelated",
+            "#define D defined\n#define CAT(a,b) a##b\n#define CHK 1\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+        ),
+        ("cycle", "#define CHK MID\n#define MID CHK\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n"),
+    ];
+    for (cases, neutral) in [(&refused[..], false), (&safe[..], true)] {
+        for (label, prefix) in cases {
+            wp5301_check_unevaluated(&dir, label, prefix, &[], neutral);
+        }
+    }
+}
+
+fn wp5301_check_unevaluated(
+    dir: &std::path::Path,
+    label: &str,
+    prefix: &str,
+    flags: &[&str],
+    neutral: bool,
+) {
+    let options = [
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+    ];
+    let src = format!(
+        "{prefix}{WP5301_COMPILER_CALL}namespace N {{ void f() {{ TERMINAL; }} int stay(); }}\n"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir, compat, flags, &src, PpRecordScope::Full, |u| {
+            for policy in &options {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "TERMINAL", policy);
+                let why = format!("{label} {compat} {policy:?}");
+                if neutral {
+                    assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{why}");
+                    let arms = ev.assumed_observed_arms.known().unwrap();
+                    assert_eq!(arms.len(), 1, "{why}");
+                    assert!(
+                        arms.iter().any(|arm| matches!(arm,
+                            WaivedArmTarget::ConditionalArm { condition_text, .. }
+                                if condition_text == "#elif defined(ALT_COMPILER)"
+                        )),
+                        "{why}"
+                    );
+                } else {
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                        "{why}"
+                    );
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{why}");
+                }
+            }
+        });
+    }
+}
+
+#[test]
+fn wp5301_compiler_call_paste_pieces_belong_to_one_condition() {
+    let dir = scratch::scratch("wp5301-pieces");
+    for (label, prefix, neutral) in [
+        (
+            "integer_suffix",
+            "#define SIGNED_C(c) c##LL\n#ifdef OTHER\n#if SIGNED_C(1) > 0\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "written_operator_alone_is_not_a_paste",
+            "#define CAT(a,b) a##b\n#ifdef OTHER\n#if defined(SAFE) && CAT(0,U)\n#endif\n#endif\n",
+            true,
+        ),
+        // Both rows reach CAT. Combining their operands would spuriously
+        // assemble the operator from def in one and ined in the other.
+        (
+            "disjoint_rows",
+            "#define CAT(a,b) a##b\n#ifdef OTHER\n#if CAT(def,0)\n#elif CAT(ined,1)\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "three_pieces",
+            "#define JOIN(a,b,c) a##b##c\n#define CHK JOIN(de,fin,ed)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+            false,
+        ),
+        // The formal def cannot contribute a piece. A same-spelled
+        // argument in the caller's body can.
+        (
+            "formal_only",
+            "#define CAT(def,b) def##b\n#ifdef OTHER\n#if CAT(word,ined)\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "actual_argument",
+            "#define CAT(def,b) def##b\n#define CHK CAT(def,ined)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+            false,
+        ),
+        (
+            "live_parameter_shadows_macro",
+            "#define D defined\n#define ID(D) D\n#ifdef OTHER\n#if ID(1)\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "skipped_parameter_shadows_macro",
+            "#ifdef OTHER\n#define D defined\n#define ID(D) D\n#if ID(1)\n#endif\n#endif\n",
+            true,
+        ),
+    ] {
+        wp5301_check_unevaluated(&dir, label, prefix, &[], neutral);
+    }
+}
+
+#[test]
+fn wp5301_compiler_call_platform_binding_is_ordered() {
+    let dir = scratch::scratch("wp5301-platform");
+    let sys = dir.join("sys");
+    std::fs::create_dir_all(&sys).unwrap();
+    let header = "#ifdef ALTERNATE\n#define D defined\n#else\n#define D(x) 0\n#endif\n";
+    std::fs::write(sys.join("feature.h"), header).unwrap();
+    std::fs::write(dir.join("user.h"), header).unwrap();
+    let isystem = format!("-isystem{}", sys.display());
+    let include = "#include <feature.h>\n";
+    let test = "#define CHK D(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n";
+    for (label, prefix, neutral) in [
+        ("platform_before", format!("{include}{test}"), true),
+        ("platform_after", format!("{test}{include}"), false),
+        ("user_before", format!("#include \"user.h\"\n{test}"), false),
+        ("undef", format!("{include}#undef D\n{test}"), false),
+        (
+            "stack_change",
+            format!("{include}#pragma push_macro(\"D\")\n#pragma pop_macro(\"D\")\n{test}"),
+            false,
+        ),
+    ] {
+        wp5301_check_unevaluated(&dir, label, &prefix, &[&isystem], neutral);
     }
 }
 

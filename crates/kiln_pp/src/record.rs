@@ -70,7 +70,7 @@ pub use carry::RecordCarry;
 pub use fates::{DeliveredBefore, Fate, FateCheck};
 pub(crate) use shadow::{DIV_DIRECT, DIV_INDIRECT, ROW_CDIV, ROW_INFL, RecShadow};
 pub use shadow::{Divergence, ShadowInfo, ShadowStats};
-pub(crate) use stage3::SavedScopes;
+pub(crate) use stage3::{DirectiveRead, SavedScopes};
 pub use stage3::{Made, Query, Read, ReadKind, ReadOwner, StackEvent, StackKind};
 use stage3::{SCOPE_NONE, ScopedProv};
 pub use written::{NoWritten, Place, Written};

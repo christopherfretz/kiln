@@ -6,6 +6,10 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod compiler_call;
+mod numeric_fallback;
+mod pieces;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, after_leading_splices};
@@ -13208,23 +13212,10 @@ fn classify_a5_call_alias(interner: &Interner, def: &CanonDef, is_alias: bool) -
     if !is_alias {
         return A5CallAlias::Ordinary;
     }
+    if !def.func_like && compiler_call::canon_body(interner, &def.tokens) {
+        return A5CallAlias::Terminal;
+    }
     match def.tokens.as_slice() {
-        [CanonTok::Ident(id), CanonTok::Punct(Punct::LParen), CanonTok::Punct(Punct::RParen)]
-            if !def.func_like && interner.as_str(*id) == "__builtin_unreachable" =>
-        {
-            A5CallAlias::Terminal
-        }
-        [
-            CanonTok::Ident(id),
-            CanonTok::Punct(Punct::LParen),
-            CanonTok::Ident(arg),
-            CanonTok::Punct(Punct::RParen),
-        ] if !def.func_like
-            && interner.as_str(*id) == "__assume"
-            && interner.as_str(*arg) == "false" =>
-        {
-            A5CallAlias::Terminal
-        }
         [CanonTok::Ident(target)] if def.func_like && !def.variadic => {
             A5CallAlias::Forward(*target)
         }
@@ -13925,13 +13916,7 @@ fn check_skipped_inclusions_for_neutrality(
         return Ok(A6Deps::None);
     }
 
-    let mut conds_by_base: FxHashMap<Loc, Vec<CondIx>> = FxHashMap::default();
-    for (i, row) in pp.conds().iter().enumerate() {
-        if let Some((b, _)) = sm.entry_bounds(row.hash) {
-            conds_by_base.entry(b).or_default().push(CondIx::from_index(i));
-        }
-    }
-    let cond_arm_map = CondArmMap::build(sm, pp, &conds_by_base);
+    let cond_arm_map = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
 
     let mut deps = A6Deps::None;
     for sinc in unentered {
@@ -13957,6 +13942,25 @@ fn check_skipped_inclusions_for_neutrality(
     } else {
         Ok(deps)
     }
+}
+
+fn cond_rows_by_instance(sm: &SourceManager, pp: &PpRecord) -> FxHashMap<Loc, Vec<CondIx>> {
+    let mut rows: FxHashMap<Loc, Vec<CondIx>> = FxHashMap::default();
+    for (i, row) in pp.conds().iter().enumerate() {
+        if let Some((base, _)) = sm.entry_bounds(row.hash) {
+            rows.entry(base).or_default().push(CondIx::from_index(i));
+        }
+    }
+    rows
+}
+
+fn macro_neutrality_record_complete(pp: &PpRecord) -> bool {
+    !pp.gaps().contains(RecordFlags::TRUNCATED)
+        && !pp.gaps().contains(RecordFlags::LOC_SPACE_EXHAUSTED)
+        && !pp.gaps().contains(RecordFlags::IMPORTED)
+        && !pp.gaps().contains(RecordFlags::RESTORED)
+        && pp.images().is_empty()
+        && !pp.incs().iter().any(|inc| inc.outcome == IncOutcome::Imported)
 }
 
 /// Per-command external-macro head-neutrality query with default options
@@ -13989,24 +13993,47 @@ pub(crate) fn external_macro_neutrality_with_options(
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);
+    let mut fallback = None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
-                return plain(ExternalMacroNeutrality::Unknown(reason));
+                if !matches!(
+                    reason,
+                    UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
+                ) || !options.a6_observed_configurations
+                    || !macro_neutrality_record_complete(pp)
+                {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
+                let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
+                let proof = match reason {
+                    UnknownNeutralityReason::SkippedDefine => {
+                        let Some(deps) = numeric_fallback::prove(&index, pp, &arms, name) else {
+                            return plain(ExternalMacroNeutrality::Unknown(reason));
+                        };
+                        return ExternalMacroNeutralityEvidence {
+                            verdict: ExternalMacroNeutrality::HeadNeutral,
+                            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                            assumed_observed_arms: deps.to_public(),
+                        };
+                    }
+                    UnknownNeutralityReason::MacroAlias => {
+                        compiler_call::prove(ast, &index, pp, &arms, name)
+                    }
+                    _ => unreachable!("checked fallback reason"),
+                };
+                let Some(deps) = proof else {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                };
+                fallback = Some((reason, deps));
             }
             ExternalMacroNeutrality::HeadNeutral => {}
         }
     }
-    let record_incomplete = pp.gaps().contains(RecordFlags::TRUNCATED)
-        || pp.gaps().contains(RecordFlags::LOC_SPACE_EXHAUSTED)
-        || pp.gaps().contains(RecordFlags::IMPORTED)
-        || pp.gaps().contains(RecordFlags::RESTORED)
-        || !pp.images().is_empty()
-        || pp.incs().iter().any(|inc| inc.outcome == IncOutcome::Imported);
-    if record_incomplete {
+    if !macro_neutrality_record_complete(pp) {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let entered_files = collect_entered_files(pp);
@@ -14019,12 +14046,22 @@ pub(crate) fn external_macro_neutrality_with_options(
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }
-        Ok(deps) if deps.is_none() => plain(ExternalMacroNeutrality::HeadNeutral),
-        Ok(deps) => ExternalMacroNeutralityEvidence {
-            verdict: ExternalMacroNeutrality::HeadNeutral,
-            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-            assumed_observed_arms: deps.to_public(),
-        },
+        Ok(mut deps) => {
+            if let Some((reason, fallback_deps)) = fallback {
+                deps.merge(&fallback_deps);
+                if matches!(deps, A6Deps::Unknown | A6Deps::LiveConflict) {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
+            }
+            match deps {
+                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
+                deps => ExternalMacroNeutralityEvidence {
+                    verdict: ExternalMacroNeutrality::HeadNeutral,
+                    assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    assumed_observed_arms: deps.to_public(),
+                },
+            }
+        }
     }
 }
 
