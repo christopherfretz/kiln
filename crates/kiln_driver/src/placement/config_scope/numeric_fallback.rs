@@ -1,5 +1,7 @@
 //! Evidence for a skipped, single-definition integer fallback.
 
+mod provider;
+
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
 use kiln_pp::{
@@ -258,22 +260,8 @@ pub(super) fn prove(
     if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
         return None;
     }
-    let (base, _) = sm.entry_bounds(live.hash)?;
-    let syms = Interner::new();
-    let name_kind = TokKind::Identifier(syms.intern(name));
-    for arm in condition_stack(sm, pp, base, live.hash) {
-        let cond = pp.cond(arm);
-        // A conditional provider can be displaced by an external definition,
-        // including a file whose include guard uses the queried name itself.
-        if cond.outcome() != CondOutcome::Taken
-            || !cond.is_guard()
-            || range_tokens(sm, &syms, index.opts, cond.cond, cond.end, true)?
-                .iter()
-                .any(|token| token.kind == name_kind)
-        {
-            return None;
-        }
-    }
+    let entered = collect_entered_files(pp);
+    provider::certain(index, pp, live.hash, name, &entered)?;
     let body: Vec<_> = live.def.body().collect();
     let value = live_integer(index, pp, &body)?;
     let mut deps = A6Deps::None;
@@ -300,7 +288,6 @@ pub(super) fn prove(
     if deps.is_none() {
         return None;
     }
-    let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
