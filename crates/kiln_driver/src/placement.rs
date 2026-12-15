@@ -533,7 +533,7 @@ pub enum MacroDirectiveKind {
     Undef,
     /// An inclusion whose target or operand needs a neutrality proof.
     Include,
-    /// A push_macro or pop_macro pragma for this name.
+    /// A `push_macro` or `pop_macro` pragma for this name.
     PushPopMacro,
 }
 
