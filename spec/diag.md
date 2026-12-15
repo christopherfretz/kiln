@@ -957,6 +957,9 @@ line, in emission order:
 - `file`/`line`/`col` are as the text header (presumed file and line, raw
   byte column) and all `null` for locationless diagnostics.
 - `group` is the display group, `option` the bracketed suffix, or `null`.
+- `using_decl_id`, when present on an overload candidate note, is the
+  AST index of the using-declaration that introduced the candidate's
+  shadow. It names a declaration in this translation unit only.
 - `spans` lists only labeled ranges (`.span()`, including `.range()`'s
   empty label), mapped as in §8; ends are exclusive.
 - `fixits` lists fix-its whose ends are both file locations (as clang's
@@ -993,8 +996,8 @@ own the boxed sink directly.
 `DiagRecord`s, one per record, with exactly the content of the §10.1
 object `-fdiagnostics-format=json` prints for it under `opts`' macro
 backtrace limit and clang level (the same `layout` computes both): `id`
-(`Option<DiagId>`), `level`, `message`, `group`, `option`, `location`
-and `notes` (the entries after the head: attached notes and the derived
+(`Option<DiagId>`), `level`, `message`, `group`, `option`, `location`,
+`using_decl_id` and `notes` (the entries after the head: attached notes and the derived
 macro-expansion notes, each a `DiagRecord` without notes of its own).
 `location` (`RecordLocation`, `None` for a locationless one) is the
 caret's file location (clang's `getFileLoc`) as the buffer's `FileId`
