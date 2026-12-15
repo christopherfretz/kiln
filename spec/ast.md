@@ -3341,7 +3341,13 @@ The position must satisfy each step in order.
        or `__declspec(dllexport)`, including at least one DLL alternative.
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
-       nested definitions it excludes. Changes to the macro or annotation
+       nested definitions it excludes. Cover all other choices of each
+       live defining chain, including its implicit final arm. An immediately
+       following `#ifndef` of the same name and fallback definition may
+       supply that last receipt when only the enclosing guard closes in
+       between. A later fallback after an intervening use cannot do so.
+       Charge skipped definitions of helpers called by the selector as
+       well. Changes to the macro or annotation
        identifiers, replacements manufacturing a definedness test, and
        missing or conflicting arm evidence block this proof. The only
        accepted helper definition is a skipped empty one-argument
@@ -3349,8 +3355,31 @@ The position must satisfy each step in order.
        Uses must occupy declaration prefixes or class-head attribute
        positions. Inspect entered files including skipped text, checking
        unexpanded operands and replacement-list occurrences as well as
-       parsed declarations. Calls, stringification, paste, ordinary
-       aliases and expression uses cannot establish this proof.
+       parsed declarations. Check each inclusion separately. Match live
+       spelling locations and counts against the expansion record. Exclude
+       collected macro arguments even when a replacement supplies the opening
+       parenthesis. Stringification, discarded operands and paste-generated
+       uses cannot substitute for a checked spelling. In entered text, also
+       reject a reachable skipped paste or stringification path whose
+       identifier and preprocessing-number pieces can form the name.
+       A namespace declaration wrapper may spell the annotation once in
+       declaration position after the opening brace. Require one live file
+       definition, no macro-state changes and receipts for all skipped
+       alternatives. Match each indirect expansion to that body location
+       and to one direct invocation of the wrapper outside arguments at
+       a declaration boundary.
+       A directive ends the declaration fragment. Check each arm from
+       its incoming context. Carry a declaration boundary across the
+       chain only if every arm, including an implicit final arm, ends at
+       depth zero after a semicolon or brace or preserves a prior boundary.
+       A bare closing parenthesis cannot supply a boundary. A recorded
+       invocation of a unique file macro ending in a literal closing brace
+       with balanced delimiters and no alternative can close a declaration.
+       An empty file macro call with zero arguments or one numeric argument
+       can preserve a boundary if all alternatives of that signature are
+       empty or the corresponding warning pop or push/disable pragmas.
+       In skipped text the numeric prefix before a class head needs an
+       earlier recorded empty call of that same stable macro.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

@@ -4,15 +4,16 @@
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
 use kiln_lex::{Interner, LexSeverity, Lexer, Punct, TokFlags, TokKind, Token};
-use kiln_pp::{CondOutcome, DefSource, PpRecord, PpRecordScope};
-use kiln_source::SourceManager;
-use kiln_source::fx::FxHashSet;
+use kiln_pp::{CondKind, CondOutcome, Conditional, DefSource, IncOutcome, PpRecord, PpRecordScope};
+use kiln_source::fx::{FxHashMap, FxHashSet};
+use kiln_source::{Loc, SourceManager};
 
+use super::annotation_uses::Uses;
 use super::compiler_call::{definition_tests_operand, may_spell, skipped_define_tokens};
-use super::numeric_fallback::macro_state_changes;
+use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{
     A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameTable, NeutralityIndex,
-    collect_entered_files, condition_stack, macro_neutrality_record_complete,
+    condition_stack, macro_neutrality_record_complete,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,7 +77,7 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     if let [prev @ .., Id(key)] = before
         && matches!(syms.as_str(*key), "class" | "struct")
     {
-        return (boundary(prev) || matches!(prev.last(), Some(P(Greater | Punct::RParen))))
+        return (boundary(prev) || matches!(prev.last(), Some(P(Greater))))
             && matches!(after, [Id(_), P(LBrace | Semi | Colon | Less), ..]);
     }
     // A friend function can have a class return type. Its declaration
@@ -125,59 +126,206 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
     matches!(rest, [Id(_), P(LParen | Semi | LSquare | Equal), ..])
 }
 
-/// An annotation expansion that begins a parsed declaration is already
-/// in a decl-specifier position. Use the source spelling for other tokens:
-/// skipped declarations and macro operands may have no expansion at all.
-fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
-    use TokKind::{Identifier as Id, Punct as P};
-    let sm = index.sm;
-    let syms = Interner::new();
-    let operand = Id(syms.intern(name));
-    let mut expanded: FxHashSet<_> = pp
-        .exps()
-        .iter()
-        .filter(|e| index.syms.as_str(pp.def(e.def).def.name()) == name && e.name.is_file())
-        .map(|e| e.name)
-        .collect();
-    let mut prefixes = FxHashSet::default();
-    for (decl, ext) in ast.decl_extents.iter() {
-        let kind = ast.decls.get(decl).kind();
-        if !kind.is_function() && kind != DeclKind::Var {
-            continue;
+/// A directive ends the current declaration fragment. Only the fact that
+/// we are at a boundary and the enclosing parentheses survive it.
+#[derive(Clone, Copy)]
+struct Context {
+    parens: Option<usize>,
+    boundary: bool,
+}
+
+impl Context {
+    fn token(&mut self, kind: TokKind) {
+        use TokKind::Punct as P;
+        match kind {
+            P(Punct::LParen) => self.parens = self.parens.map(|n| n + 1),
+            P(Punct::RParen) => self.parens = self.parens.and_then(|n| n.checked_sub(1)),
+            _ => {}
         }
-        let start = sm.expansion_loc(ext.full.lo);
-        if expanded.remove(&start)
-            && let Some(site) = sm.offset_of(start)
-        {
-            prefixes.insert(site);
+        self.boundary = matches!(kind, P(Punct::Semi | Punct::LBrace | Punct::RBrace));
+    }
+}
+
+/// Inspect skipped operands too, but never splice their tokens or
+/// parenthesis depth into the live stream. Each sibling starts with the
+/// opener's context. Only a taken sibling can change the state at #endif.
+struct Branch {
+    incoming: Context,
+    taken: Option<Context>,
+    active: bool,
+    all_boundaries: bool,
+    has_else: bool,
+}
+
+fn switch_arm(stack: &mut Vec<Branch>, context: &mut Context, row: &Conditional) -> bool {
+    let active = row.outcome() == CondOutcome::Taken;
+    if row.kind().is_opener() {
+        stack.push(Branch {
+            incoming: *context,
+            taken: None,
+            active,
+            all_boundaries: true,
+            has_else: false,
+        });
+    } else {
+        let Some(branch) = stack.last_mut() else { return false };
+        branch.all_boundaries &= context.boundary && context.parens == Some(0);
+        if branch.active {
+            branch.taken = Some(*context);
+        }
+        *context = branch.incoming;
+        if row.kind() == CondKind::Endif {
+            *context = branch.taken.unwrap_or(*context);
+            context.boundary = branch.all_boundaries
+                && (branch.has_else
+                    || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
+            stack.pop();
+        } else {
+            branch.has_else = row.kind() == CondKind::Else;
+            branch.active = active;
         }
     }
-    let mut used = false;
-    for file in collect_entered_files(pp) {
-        if !may_spell(index, sm.text(file), name) {
-            continue;
+    true
+}
+
+fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let mut context = Context { parens: Some(0), boundary: true };
+    for (i, &kind) in directive.iter().enumerate() {
+        if kind == operand {
+            match directive {
+                [Id(d), _] if i == 1 && syms.as_str(*d) == "ifndef" => {}
+                [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
+                [Id(d), ..]
+                    if syms.as_str(*d) == "define"
+                        && context.parens == Some(0)
+                        && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
+                        && declaration(syms, &directive[..i], &directive[i + 1..]) => {}
+                _ => return false,
+            }
         }
-        let mut lexer = Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts);
+        context.token(kind);
+    }
+    true
+}
+
+struct Sites<'a> {
+    syms: &'a Interner,
+    sm: &'a SourceManager,
+    operand: TokKind,
+    prefixes: FxHashSet<Loc>,
+    empty_calls: FxHashSet<Loc>,
+    empty_zero: FxHashSet<Loc>,
+    closed_calls: FxHashSet<Loc>,
+    empty_controls: FxHashMap<TokKind, Loc>,
+    conditions: FxHashMap<Loc, &'a Conditional>,
+    uses: Uses,
+    used: bool,
+}
+
+impl Sites<'_> {
+    /// A skipped arm has no expansion rows. Recognize a class prefix only
+    /// after an earlier empty expansion of that same stable control macro.
+    /// Its invocation must itself start at a declaration boundary.
+    fn skipped_prefix<'t>(&self, before: &'t [TokKind], at: Loc) -> &'t [TokKind] {
+        use TokKind::{Identifier as Id, Punct as P};
+        if let [
+            prev @ ..,
+            control @ Id(_),
+            P(Punct::LParen),
+            TokKind::PpNumber,
+            P(Punct::RParen),
+            Id(key),
+        ] = before
+            && matches!(self.syms.as_str(*key), "class" | "struct")
+            && matches!(prev.last(), None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace)))
+            && let Some(&earlier) = self.empty_controls.get(control)
+            && kiln_ast::decl_order::tu_cmp(self.sm, earlier, at).is_lt()
+        {
+            return &before[before.len() - 1..];
+        }
+        before
+    }
+
+    /// Only empty warning controls preserve a boundary. A complete
+    /// braced declaration may also provide one before a directive.
+    fn endpoint(&self, end: Loc, code: &mut Vec<TokKind>, context: &mut Context) {
+        use TokKind::{Identifier as Id, Punct as P};
+        let count = match code.as_slice() {
+            _ if self.closed_calls.contains(&end) => {
+                context.boundary = true;
+                return;
+            }
+            [.., Id(_), P(Punct::LParen), P(Punct::RParen)] if self.empty_zero.contains(&end) => 3,
+            [.., id @ Id(_), P(Punct::LParen), TokKind::PpNumber, P(Punct::RParen)]
+                if *id != self.operand && self.empty_calls.contains(&end) =>
+            {
+                4
+            }
+            _ => return,
+        };
+        code.truncate(code.len() - count);
+        context.boundary =
+            matches!(code.last(), None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace)));
+    }
+
+    fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
+        use TokKind::Punct as P;
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
+        let mut context = Context { parens: Some(0), boundary: true };
+        let mut stack: Vec<Branch> = Vec::new();
         let mut code = Vec::new();
         let mut candidates = Vec::new();
         loop {
             let tok = lexer.next();
-            if tok.is_eof() {
-                break;
-            }
-            if tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE) {
-                if tok.kind == operand {
-                    let Some(site) = sm.offset_of(tok.span.lo) else { return false };
-                    if prefixes.contains(&site) {
-                        used = true;
-                    } else {
-                        candidates.push(code.len());
-                    }
+            if !tok.is_eof()
+                && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
+            {
+                if self.uses.wrappers.contains(&tok.kind)
+                    && (context.parens != Some(0)
+                        || !context.boundary
+                        || !self.uses.calls.remove(&tok.span.lo))
+                {
+                    return false;
                 }
+                if tok.kind == self.operand {
+                    if context.parens != Some(0) {
+                        return false;
+                    }
+                    let skipped = stack.iter().any(|arm| !arm.active).then_some(tok.span.lo);
+                    if skipped.is_none() && !self.uses.direct.remove(&tok.span.lo) {
+                        return false;
+                    }
+                    if code.as_slice() == [TokKind::Eod] {
+                        return false;
+                    }
+                    candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
+                    self.used = true;
+                }
+                context.token(tok.kind);
                 code.push(tok.kind);
+                if tok.kind == P(Punct::RParen) && context.parens == Some(0) {
+                    self.endpoint(tok.span.lo, &mut code, &mut context);
+                }
                 continue;
+            }
+            for (i, parsed, skipped) in candidates.drain(..) {
+                let after = &code[i + 1..];
+                if parsed && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace))) {
+                    continue;
+                }
+                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+                if !declaration(self.syms, before, after) {
+                    return false;
+                }
+            }
+            if tok.is_eof() {
+                return stack.is_empty()
+                    && !lexer
+                        .diagnostics()
+                        .iter()
+                        .any(|d| d.kind.severity() == LexSeverity::Error);
             }
             lexer.set_in_directive(true);
             let mut directive = Vec::new();
@@ -186,42 +334,118 @@ fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) 
                 if token.is_eof() || token.kind == TokKind::Eod {
                     break;
                 }
+                if token.kind == self.operand {
+                    self.uses.bodies.remove(&token.span.lo);
+                }
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
-            for (i, &kind) in directive.iter().enumerate() {
-                if kind != operand {
-                    continue;
-                }
-                match directive.as_slice() {
-                    [Id(d), _] if i == 1 && syms.as_str(*d) == "ifndef" => {}
-                    [Id(d), _, ..] if i == 1 && syms.as_str(*d) == "define" => {}
-                    [Id(d), ..]
-                        if syms.as_str(*d) == "define"
-                            && matches!(&directive[..i], [.., Id(ns), Id(_), P(Punct::LBrace)] if syms.as_str(*ns) == "namespace")
-                            && declaration(&syms, &directive[..i], &directive[i + 1..]) => {}
-                    _ => return false,
-                }
-            }
-        }
-        if lexer.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error) {
-            return false;
-        }
-        for i in candidates {
-            if !declaration(&syms, &code[..i], &code[i + 1..]) {
+            if !directive_positions(self.syms, &directive, self.operand) {
                 return false;
             }
-            used = true;
+            if let Some(row) = self.conditions.get(&tok.span.lo) {
+                if !switch_arm(&mut stack, &mut context, row) {
+                    return false;
+                }
+            } else if let [TokKind::Identifier(word), ..] = directive.as_slice()
+                && matches!(
+                    self.syms.as_str(*word),
+                    "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
+                )
+            {
+                return false;
+            }
+            code.clear();
+            if !context.boundary {
+                code.push(TokKind::Eod);
+            }
         }
     }
-    used
 }
 
-fn receipt(
+pub(super) fn positions(
+    ast: &Ast,
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+) -> bool {
+    let sm = index.sm;
+    let syms = Interner::new();
+    let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps) else { return false };
+    let mut sites = Sites {
+        uses,
+        syms: &syms,
+        sm,
+        operand: TokKind::Identifier(syms.intern(name)),
+        prefixes: FxHashSet::default(),
+        empty_calls: FxHashSet::default(),
+        empty_zero: FxHashSet::default(),
+        closed_calls: FxHashSet::default(),
+        empty_controls: FxHashMap::default(),
+        conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
+        used: false,
+    };
+    for e in pp.exps() {
+        if !e.name.is_file() {
+            continue;
+        }
+        let def = &pp.def(e.def).def;
+        if super::annotation_uses::closes_declaration(index, pp.def(e.def)) {
+            sites.closed_calls.insert(e.end);
+        }
+        if def.is_function_like() && def.body().next().is_none() && !e.entry.is_valid() {
+            let control = index.syms.as_str(def.name());
+            if pp.def(e.def).source == DefSource::File
+                && !def.is_variadic()
+                && def.params().is_empty()
+                && super::annotation_uses::empty_control(index, pp, control, false)
+            {
+                sites.empty_zero.insert(e.end);
+            }
+            if pp.def(e.def).source == DefSource::File
+                && !def.is_variadic()
+                && def.params().len() == 1
+                && super::annotation_uses::empty_control(index, pp, control, true)
+            {
+                sites.empty_calls.insert(e.end);
+                sites
+                    .empty_controls
+                    .entry(TokKind::Identifier(syms.intern(control)))
+                    .or_insert(e.name);
+            }
+        }
+    }
+    for (decl, ext) in ast.decl_extents.iter() {
+        let kind = ast.decls.get(decl).kind();
+        if kind.is_function() || kind == DeclKind::Var {
+            let start = sm.expansion_loc(ext.full.lo);
+            if sites.uses.direct.contains(&start) {
+                sites.prefixes.insert(start);
+            }
+        }
+    }
+    let roots = pp.main_file().into_iter().chain(pp.prefix_main_files().iter().copied());
+    let includes = pp.incs().iter().filter_map(|inc| match inc.outcome {
+        IncOutcome::Entered { base } => Some((inc.file?, base)),
+        _ => None,
+    });
+    for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
+        if (sites.uses.bases.contains(&base) || may_spell(index, sm.text(file), name))
+            && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts))
+        {
+            return false;
+        }
+    }
+    sites.used && sites.uses.complete() && !super::annotation_paste::may_form(index, pp, name)
+}
+
+pub(super) fn receipt(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
-    hash: kiln_source::Loc,
+    hash: Loc,
     deps: &mut A6Deps,
 ) -> Option<()> {
     let (base, _) = index.sm.entry_bounds(hash)?;
@@ -234,6 +458,95 @@ fn receipt(
     };
     deps.insert_lookup(target);
     Some(())
+}
+
+/// The excluded guard can stand in for a missing final arm only when
+/// nothing can observe the name between the selector and its fallback.
+/// Permit the enclosing name guard's closing directive as well.
+fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end: Loc) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let syms = Interner::new();
+    pp.skipped_macros().iter().any(|row| {
+        if row.name() != Some(name) || !row.is_define() {
+            return false;
+        }
+        let Some(arm) = row.cond().map(|ix| pp.cond(ix)) else { return false };
+        if arm.kind() != CondKind::Ifndef || arm.outcome() != CondOutcome::NotTaken {
+            return false;
+        }
+        let Some(tokens) = range_tokens(index.sm, &syms, index.opts, end, row.hash, false) else {
+            return false;
+        };
+        let kinds: Vec<_> = tokens.iter().map(|t| t.kind).collect();
+        let prefix =
+            kinds.strip_prefix(&[P(Punct::Hash), Id(syms.intern("endif"))]).unwrap_or(&kinds);
+        prefix == [P(Punct::Hash), Id(syms.intern("ifndef")), Id(syms.intern(name))]
+    })
+}
+
+/// Definitions alone do not cover a selection in which no arm defines
+/// the name. Charge the untaken alternatives of the live provider too.
+fn selector_receipts(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+    hash: Loc,
+    deps: &mut A6Deps,
+) -> Option<()> {
+    let sm = index.sm;
+    let (base, _) = sm.entry_bounds(hash)?;
+    let syms = Interner::new();
+    let mut helpers = FxHashSet::default();
+    for active in condition_stack(sm, pp, base, hash) {
+        let chain = pp.cond(active).opener()?;
+        let opener = pp.cond(chain);
+        let list = arms.chain_arms.get(&chain)?;
+        let end = pp.cond(list.endif?);
+        // The export name itself remains in A5. A guarded override
+        // of that name is not a separate platform choice.
+        if opener.is_guard()
+            || (opener.kind() == CondKind::Ifndef
+                && list.explicit_arms.len() == 1
+                && matches!(range_tokens(sm, &syms, index.opts, opener.cond, opener.end, true)?.as_slice(),
+                    [t] if t.kind == TokKind::Identifier(syms.intern(name))))
+        {
+            continue;
+        }
+        if !list.has_else && adjacent_fallback(index, pp, name, end.end) {
+            for &arm in &list.explicit_arms {
+                if arm != active {
+                    deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
+                }
+            }
+        } else {
+            deps.merge(&arms.non_live_arms_of_chain(sm, pp, chain));
+        }
+        for &ix in &list.explicit_arms {
+            let row = pp.cond(ix);
+            if !matches!(row.kind(), CondKind::If | CondKind::Elif) {
+                continue;
+            }
+            let tokens = range_tokens(sm, &syms, index.opts, row.cond, row.end, true)?;
+            for pair in tokens.windows(2) {
+                if let TokKind::Identifier(id) = pair[0].kind
+                    && pair[1].kind == TokKind::Punct(Punct::LParen)
+                    && syms.as_str(id) != "defined"
+                {
+                    helpers.insert(syms.as_str(id));
+                }
+            }
+        }
+    }
+    for helper in helpers {
+        if macro_state_changes(pp, index.syms, helper) {
+            return None;
+        }
+        for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(helper)) {
+            receipt(index, pp, arms, row.hash, deps)?;
+        }
+    }
+    matches!(deps, A6Deps::Known(_)).then_some(())
 }
 
 pub(super) fn prove(
@@ -264,8 +577,11 @@ pub(super) fn prove(
         dll |= replacement(index.sm, &syms, tokens.into_iter().skip(3))? == Annotation::Dll;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !dll || !positions(ast, index, pp, name) {
+    if !dll || !positions(ast, index, pp, name, arms, &mut deps) {
         return None;
+    }
+    for d in definitions {
+        selector_receipts(index, pp, arms, name, d.hash, &mut deps)?;
     }
     for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
         if index.defs_by_name.contains_key(part)
