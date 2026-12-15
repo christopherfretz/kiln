@@ -596,3 +596,66 @@ fn wp5315_static_closure_still_needs_no_assumptions() {
         }
     }
 }
+
+#[test]
+fn wp5315_fixed_include_operands_are_still_directive_sites() {
+    let dir = scratch::scratch("wp5315-computed-include");
+    std::fs::write(dir.join("empty.h"), "").unwrap();
+    let source = "#define MK(x) item_##x\n#define item_Info \"empty.h\"\nnamespace n {\n#include MK(Info)\nint end(); }";
+    held(&dir, "fixed include operand", source, &[]);
+    for compat in COMPATS {
+        with_front_end(&dir, compat, &[], source, PpRecordScope::Full, |u| {
+            let closure = paste_closure(u.ast, u.sm, u.pp, "MK");
+            assert!(closure.regular);
+            assert_eq!(closure.products, None);
+            assert!(
+                closure
+                    .sites
+                    .iter()
+                    .any(|s| matches!(s.kind, PasteSiteKind::Directive) && s.outcome.is_err())
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5315_name_absence_is_verified_in_each_command() {
+    let dir = scratch::scratch("wp5315-db");
+    for (flags, test, expected) in [
+        (&[][..], "", "absent"),
+        (&["-Ditem_Info=renamed"][..], "", "present"),
+        (&["-Uitem_Info"][..], "", "present"),
+        (
+            &[][..],
+            "#define INNER(x) item_##x\n#define OUTER(x) INNER(x)\n#if OUTER(Info)\n#endif",
+            "tainted",
+        ),
+    ] {
+        let source = format!("{test}\nint unrelated;");
+        native(&dir, &source, flags);
+        for compat in COMPATS {
+            with_front_end(&dir, compat, flags, &source, PpRecordScope::Full, |u| {
+                let result = macro_name_status(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    &["item_Info", "item_Info"],
+                    &PlacementOptions::off(),
+                );
+                assert_eq!(result.len(), 2);
+                assert_eq!(result[0], result[1]);
+                let actual = match &result[0].verdict {
+                    MacroNameStatus::Absent => "absent",
+                    MacroNameStatus::Present(p) if p.kind == MacroNamePresenceKind::CommandLine => {
+                        "present"
+                    }
+                    MacroNameStatus::Unknown(super::UnknownNeutralityReason::DerivedTest) => {
+                        "tainted"
+                    }
+                    other => panic!("{flags:?} {test}: {other:?}"),
+                };
+                assert_eq!(actual, expected);
+            });
+        }
+    }
+}
