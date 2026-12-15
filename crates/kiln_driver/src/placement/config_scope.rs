@@ -10153,7 +10153,7 @@ fn detect_local_undef_brackets(
                             raw.events.get(ev_idx + 1..),
                             Some([
                                 ScanEvent::Punct { punct: Punct::LParen, .. },
-                                ScanEvent::StringTok { pragma_inert: true },
+                                ScanEvent::StringTok { pragma_inert: true, .. },
                                 ScanEvent::Punct { punct: Punct::RParen, .. },
                                 ..,
                             ])
