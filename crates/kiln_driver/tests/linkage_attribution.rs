@@ -64,7 +64,7 @@ fn compare(tu: &TuLinkage, keys: &[&[u8]]) {
                 for (i, s) in symbols.iter().enumerate() {
                     match &s.attribution {
                         Err(why) => {
-                            unknown.push(Undetermined { entity, symbol: Some(i), cause: *why })
+                            unknown.push(Undetermined { entity, symbol: Some(i), cause: *why });
                         }
                         Ok(deps) => {
                             if deps.iter().any(|dep| keys.contains(&dep.key.as_ref())) {
@@ -275,5 +275,64 @@ extern "C" int alternate() __attribute__((alias("original")));
         assert!(undetermined.iter().any(|r| matches!(r.cause, AttributionUnknown::SymbolSet(_))
             && &*tu.entities[r.entity].qualified_name == "alternate"));
         compare(&tu, &[t]);
+    });
+}
+
+#[test]
+fn standard_substitution_keeps_the_implicit_namespace_and_template_arguments() {
+    let src = r#"
+namespace std {
+template<class> struct allocator {};
+template<class> struct char_traits {};
+template<class, class, class> struct basic_string {};
+}
+void compressed(std::basic_string<char,std::char_traits<char>,std::allocator<char>>);
+"#;
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let s = first(&tu, "compressed");
+        assert!(s.name.ends_with("Ss"), "{s:?}");
+        let lookup = |ctx, name| {
+            fe.ast
+                .lookup_local(ctx, DeclName::ident(fe.ast.symbols().get(name).unwrap()))
+                .single()
+                .unwrap()
+        };
+        let std_ns = lookup(fe.ast.tu, "std");
+        for dep in [
+            std_ns,
+            lookup(std_ns, "basic_string"),
+            lookup(std_ns, "char_traits"),
+            lookup(std_ns, "allocator"),
+        ] {
+            let key = decl_identity_key(fe.ast, fe.sm, dep, None).unwrap();
+            assert!(meets(s, &key));
+            compare(&tu, &[&key]);
+        }
+    });
+}
+
+#[test]
+fn unresolved_dependent_name_is_not_an_empty_dependency_set() {
+    let src = r#"
+struct P { using type=int; };
+template<class T> typename T::type get(T);
+extern template int get<P>(P);
+void known(P);
+"#;
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let k = key(&tu, "P");
+        compare(&tu, &[k]);
+        let DependencyMatches::Partial { dependents, undetermined } = tu.symbols_depending_on(&[k])
+        else {
+            panic!("unresolved name silently dropped");
+        };
+        assert!(dependents.iter().any(|&(e, _)| tu.entities[e].qualified_name.as_ref() == "known"));
+        assert!(
+            undetermined
+                .iter()
+                .any(|u| tu.entities[u.entity].qualified_name.as_ref().contains("get"))
+        );
     });
 }
