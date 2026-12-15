@@ -4,8 +4,8 @@
 //! gets a closure type of its own. The lambda is replayed through the
 //! actions the parser calls: the explicit captures (init-capture
 //! initializers substituted), the call operator's signature with
-//! substituted parameter and trailing return types, then the body, whose
-//! rebuilt uses capture implicitly again.
+//! substituted parameter and trailing return types, then the body and the
+//! function contract specifiers, whose rebuilt uses capture implicitly again.
 
 use kiln_ast::ExprId;
 use kiln_ast::decl::{ConstexprKind, DeclKind, FnStorage, InitStyle};
@@ -228,6 +228,18 @@ impl Substituter<'_, '_, '_> {
         let outer_return_failed = std::mem::take(&mut self.lambda_return_failed);
         self.lambda_bodies += 1;
         let b = self.body(body);
+        // A named result needs the type deduced by the body. Keep the
+        // operator's parameters, captures, and instantiation frame active
+        // while rebuilding its predicates, including those of a generic
+        // operator that will be instantiated again when called.
+        // [temp.decls.general]/3 treats the contracts as separate
+        // definitions. [temp.inst]/13 instantiates them with the
+        // declaration of a non-generic call operator, and
+        // [temp.deduct.general] excludes them from the immediate context.
+        // The hard frame therefore also covers a predicate in a requirement.
+        let contract_failed = !self.lambda_return_failed
+            && !self.probe_done()
+            && self.function_contracts(new_op, call_op);
         self.lambda_bodies -= 1;
         let return_failed = std::mem::replace(&mut self.lambda_return_failed, outer_return_failed);
         self.sema.pop_inst_frame();
@@ -247,7 +259,10 @@ impl Substituter<'_, '_, '_> {
         // So does a `return` that failed without an error of its own in a
         // call operator with a placeholder return type (clang marks it
         // invalid; `Substituter::lambda_return_failed`).
-        if self.sema.diags.error_count().saturating_sub(errors) > nested || return_failed {
+        if self.sema.diags.error_count().saturating_sub(errors) > nested
+            || return_failed
+            || contract_failed
+        {
             self.sema.act_on_lambda_error(lambda);
             return Err(SubstFail);
         }
