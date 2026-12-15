@@ -15531,6 +15531,7 @@ struct NeutralityIndex<'a> {
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
     enumerator_locs: OnceCell<FxHashMap<Symbol, Vec<Loc>>>,
+    enum_alias_untested: OnceCell<enum_alias::UntestedCache>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
 }
 
@@ -15592,6 +15593,7 @@ impl<'a> NeutralityIndex<'a> {
             all_macro_names,
             literal_suffix_helpers,
             enumerator_locs: OnceCell::new(),
+            enum_alias_untested: OnceCell::new(),
             memo: FxHashMap::default(),
         }
     }

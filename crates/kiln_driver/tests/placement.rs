@@ -19507,8 +19507,9 @@ fn wp5306_c_boolean_in_an_assume_argument() {
 }
 
 /// WP-5318: An object-like file macro aliasing a preceding file-scope unscoped
-/// enumerator in the same inclusion instance proves `HeadNeutral` in
-/// `external_macro_neutrality` / `external_macro_neutrality_with_options`,
+/// enumerator (`[dcl.enum]`) in the same inclusion instance proves
+/// `HeadNeutral` in `external_macro_neutrality` /
+/// `external_macro_neutrality_with_options` when untested in `[cpp.cond]`,
 /// agreeing with A5+A6 placement for system headers while preserving A6-off
 /// never-entered-header checks and conservative user-alias placement.
 #[test]
@@ -19723,7 +19724,9 @@ int x = RLIMIT_RSS;
     }
 }
 
-/// WP-5318: Fail-closed twins for enumerator-alias external-macro neutrality.
+/// WP-5318: Fail-closed twins for enumerator-alias external-macro neutrality
+/// covering `[cpp.cond]` conditional tests (direct, expanded, pasted, and
+/// unevaluated) and `[dcl.enum]` scoping and ordering constraints.
 #[test]
 #[allow(clippy::too_many_lines)]
 fn wp5318_enumerator_alias_fail_closed_twins() {
@@ -19835,6 +19838,24 @@ fn wp5318_enumerator_alias_fail_closed_twins() {
             "pasted-defined-skipped-group",
             &[],
             "enum { __R = 5 };\n#define RLIMIT_RSS __R\n#define CAT(a, b) a##b\n#define ARG __R\n#if 0\n#if CAT(def, ined)(ARG)\n#endif\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-value-if-target",
+            &[],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#define X __R\n#if X\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-value-eq-zero-target",
+            &[],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#define X __R\n#if X == 0\n#endif\n",
+            unknown_alias.clone(),
+        ),
+        (
+            "expanded-value-func-arg-target",
+            &[],
+            "enum E { __R = 5 };\n#define RLIMIT_RSS __R\n#define V(x) (x + 1)\n#define ARG __R\n#if V(ARG)\n#endif\n",
             unknown_alias.clone(),
         ),
         (
@@ -19987,8 +20008,9 @@ fn wp5318_enumerator_alias_fail_closed_twins() {
     }
 }
 
-/// WP-5318: Real hosted glibc `<sys/resource.h>` (`#define RLIMIT_RSS __RLIMIT_RSS`)
-/// agrees across A5+A6 placement and `external_macro_neutrality_with_options`.
+/// WP-5318: Real hosted glibc `<sys/resource.h>` (`#define RLIMIT_RSS __RLIMIT_RSS`,
+/// an unscoped `[dcl.enum]` enumerator alias tested in `[cpp.cond]`) agrees
+/// across A5+A6 placement and `external_macro_neutrality_with_options`.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 #[test]
 fn wp5318_glibc_rlimit_rss_neutrality_and_placement() {

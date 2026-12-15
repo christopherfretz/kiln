@@ -4,16 +4,189 @@ use kiln_ast::decl::{DeclFlags, DeclKind, EnumData};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, Definition};
-use kiln_source::fx::FxHashMap;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 use kiln_source::{Loc, SourceManager};
 
 use super::compiler_call::check_expanded_defined;
-use super::numeric_fallback::macro_state_changes;
 use super::{
     NeutralityIndex, condition_stack, is_fixed_builtin_macro, is_non_alias_cpp_keyword,
     is_scope_keyword, macro_neutrality_record_complete,
 };
+
+/// Per-`NeutralityIndex` summary of file-scope unscoped enumerators that are
+/// disqualified by macro-state changes or `[cpp.cond]` tests, built lazily
+/// once the first candidate enumerator alias is encountered.
+pub(super) struct UntestedCache {
+    blocked_all: bool,
+    disqualified: FxHashSet<Symbol>,
+}
+
+impl UntestedCache {
+    fn blocked() -> Self {
+        Self { blocked_all: true, disqualified: FxHashSet::default() }
+    }
+
+    fn is_untested(&self, target_sym: Symbol) -> bool {
+        !self.blocked_all && !self.disqualified.contains(&target_sym)
+    }
+
+    fn build(index: &NeutralityIndex<'_>, enumerators: &FxHashMap<Symbol, Vec<Loc>>) -> Self {
+        // Reject if any evaluated condition obtained `defined` from macro
+        // expansion, or any unevaluated `#if` / `#elif` can reach `defined`
+        // (directly or by pasting) through live or skipped definitions.
+        if check_expanded_defined(index, index.pp).is_none() {
+            return Self::blocked();
+        }
+
+        let enum_by_name: FxHashMap<&str, Symbol> =
+            enumerators.keys().map(|&sym| (index.syms.as_str(sym), sym)).collect();
+        let mut disqualified: FxHashSet<Symbol> = FxHashSet::default();
+
+        Self::collect_live_disqualifications(index, enumerators, &enum_by_name, &mut disqualified);
+        if !Self::collect_directive_disqualifications(index, &enum_by_name, &mut disqualified) {
+            return Self::blocked();
+        }
+
+        Self { blocked_all: false, disqualified }
+    }
+
+    fn collect_live_disqualifications(
+        index: &NeutralityIndex<'_>,
+        enumerators: &FxHashMap<Symbol, Vec<Loc>>,
+        enum_by_name: &FxHashMap<&str, Symbol>,
+        disqualified: &mut FxHashSet<Symbol>,
+    ) {
+        // Macro-state changes (`#undef`, push/pop macro, skipped `#undef`).
+        for row in index.pp.undefs() {
+            if enumerators.contains_key(&row.name) {
+                disqualified.insert(row.name);
+            }
+        }
+        for ev in index.pp.stack_events() {
+            if enumerators.contains_key(&ev.name) {
+                disqualified.insert(ev.name);
+            }
+        }
+        for row in index.pp.skipped_macros() {
+            if row.is_undef()
+                && let Some(name) = row.name()
+                && let Some(&sym) = enum_by_name.get(name)
+            {
+                disqualified.insert(sym);
+            }
+        }
+
+        // Evaluated condition reads (including reads produced by macro
+        // expansion or token pasting).
+        for i in 0..index.pp.conds().len() {
+            for r in index.pp.reads(CondIx::from_index(i)) {
+                if enumerators.contains_key(&r.name) {
+                    disqualified.insert(r.name);
+                }
+            }
+        }
+
+        // Live macro definitions pairing `defined` with an enumerator.
+        for d in index.pp.defs() {
+            if d.def.body().any(
+                |t| matches!(t.kind, TokKind::Identifier(id) if index.syms.as_str(id) == "defined"),
+            ) {
+                for t in d.def.body() {
+                    if let TokKind::Identifier(id) = t.kind
+                        && enumerators.contains_key(&id)
+                    {
+                        disqualified.insert(id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn collect_directive_disqualifications(
+        index: &NeutralityIndex<'_>,
+        enum_by_name: &FxHashMap<&str, Symbol>,
+        disqualified: &mut FxHashSet<Symbol>,
+    ) -> bool {
+        let syms = Interner::new();
+        let scratch_defined = TokKind::Identifier(syms.intern("defined"));
+
+        // Skipped `#define` directives pairing `defined` with an enumerator.
+        for row in index.pp.skipped_macros().iter().filter(|row| row.is_define()) {
+            let Some(text) = index.sm.span_text(row.directive()) else {
+                return false;
+            };
+            if !may_spell(index.opts, text, "defined") {
+                continue;
+            }
+            let Some(tokens) = lex_directive_range(index.sm, &syms, index.opts, row.hash, row.end)
+            else {
+                return false;
+            };
+            if tokens.iter().skip(3).any(|t| t.kind == scratch_defined) {
+                for t in tokens.iter().skip(3) {
+                    if let TokKind::Identifier(id) = t.kind
+                        && let Some(&sym) = enum_by_name.get(syms.as_str(id))
+                    {
+                        disqualified.insert(sym);
+                    }
+                }
+            }
+        }
+
+        // Direct conditional-directive mentions (`#if`, `#elif`, `#ifdef`,
+        // `#ifndef`), including line-spliced or UCN spellings.
+        for row in index.pp.conds() {
+            if matches!(row.kind(), CondKind::Else | CondKind::Endif) {
+                continue;
+            }
+            let Some(text) = index.sm.span_text(row.condition()) else {
+                return false;
+            };
+            let needs_lex = text.contains('\\')
+                || (index.opts.trigraphs && text.contains("??"))
+                || !text.is_ascii()
+                || ascii_ident_matches(text, enum_by_name);
+            if !needs_lex {
+                continue;
+            }
+            let Some(tokens) = lex_directive_range(index.sm, &syms, index.opts, row.cond, row.end)
+            else {
+                return false;
+            };
+            for t in tokens {
+                if let TokKind::Identifier(id) = t.kind
+                    && let Some(&sym) = enum_by_name.get(syms.as_str(id))
+                {
+                    disqualified.insert(sym);
+                }
+            }
+        }
+
+        true
+    }
+}
+
+fn ascii_ident_matches(text: &str, names: &FxHashMap<&str, Symbol>) -> bool {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            if names.contains_key(&text[start..i]) {
+                return true;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
 
 /// Returns the sole identifier token in `body` after stripping any balanced
 /// outer parentheses that wrap the entire replacement list.
@@ -155,87 +328,6 @@ fn lex_directive_range(
     }
 }
 
-/// Ensures `target` is never tested in any conditional directive (directly or
-/// through macro expansion / token pasting) or paired with `defined` inside
-/// any live or skipped macro definition ([cpp.cond]).
-fn target_untested(index: &NeutralityIndex<'_>, target_sym: Symbol, target: &str) -> bool {
-    // Reject any evaluated condition that read `target` (including through
-    // macro expansion or token pasting), any evaluated condition that obtained
-    // `defined` from macro expansion, and any unevaluated `#if` / `#elif` that
-    // can reach `defined` (directly or by pasting) through live or skipped
-    // definitions.
-    if (0..index.pp.conds().len())
-        .any(|i| index.pp.reads(CondIx::from_index(i)).iter().any(|r| r.name == target_sym))
-        || check_expanded_defined(index, index.pp).is_none()
-    {
-        return false;
-    }
-
-    if index.pp.defs().iter().any(|d| {
-        let mut seen_defined = false;
-        let mut seen_target = false;
-        d.def.body().any(|t| {
-            if let TokKind::Identifier(id) = t.kind {
-                if id == target_sym {
-                    seen_target = true;
-                } else if index.syms.as_str(id) == "defined" {
-                    seen_defined = true;
-                }
-            }
-            seen_defined && seen_target
-        })
-    }) {
-        return false;
-    }
-
-    let syms = Interner::new();
-    let scratch_defined = TokKind::Identifier(syms.intern("defined"));
-    let scratch_target = TokKind::Identifier(syms.intern(target));
-
-    for row in index.pp.skipped_macros().iter().filter(|row| row.is_define()) {
-        let Some(text) = index.sm.span_text(row.directive()) else {
-            return false;
-        };
-        if !may_spell(index.opts, text, target) || !may_spell(index.opts, text, "defined") {
-            continue;
-        }
-        let Some(tokens) = lex_directive_range(index.sm, &syms, index.opts, row.hash, row.end)
-        else {
-            return false;
-        };
-        let mut seen_defined = false;
-        let mut seen_target = false;
-        if tokens.iter().skip(3).any(|t| {
-            seen_defined |= t.kind == scratch_defined;
-            seen_target |= t.kind == scratch_target;
-            seen_defined && seen_target
-        }) {
-            return false;
-        }
-    }
-
-    for row in index.pp.conds() {
-        if matches!(row.kind(), CondKind::Else | CondKind::Endif) {
-            continue;
-        }
-        let Some(text) = index.sm.span_text(row.condition()) else {
-            return false;
-        };
-        if !may_spell(index.opts, text, target) {
-            continue;
-        }
-        let Some(tokens) = lex_directive_range(index.sm, &syms, index.opts, row.cond, row.end)
-        else {
-            return false;
-        };
-        if tokens.iter().any(|t| t.kind == scratch_target) {
-            return false;
-        }
-    }
-
-    true
-}
-
 /// Proves that a live file-defined object-like macro `name` whose replacement
 /// list is a single identifier `I` (or balanced `(I)`) terminates in a
 /// non-macro enumerator of a complete file-scope unscoped `enum` declared
@@ -263,8 +355,6 @@ pub(super) fn prove_def(index: &NeutralityIndex<'_>, name: &str, d: &Definition)
         || is_fixed_builtin_macro(target)
         || matches!(target, "defined" | "_Pragma")
         || index.all_macro_names.contains(target)
-        || macro_state_changes(index.pp, index.syms, target)
-        || !target_untested(index, target_sym, target)
     {
         return false;
     }
@@ -279,12 +369,18 @@ pub(super) fn prove_def(index: &NeutralityIndex<'_>, name: &str, d: &Definition)
     };
 
     let def_stack: Vec<CondIx> = condition_stack(index.sm, index.pp, base, d.hash).collect();
-    locs.iter().any(|&enum_loc| {
+    let has_preceding_enum = locs.iter().any(|&enum_loc| {
         if index.sm.same_entry_distance(enum_loc, d.hash).is_none_or(|dist| dist == 0) {
             return false;
         }
         let enum_stack: Vec<CondIx> = condition_stack(index.sm, index.pp, base, enum_loc).collect();
         enum_stack.iter().all(|&c| index.pp.cond(c).outcome() == CondOutcome::Taken)
             && def_stack.ends_with(&enum_stack)
-    })
+    });
+    if !has_preceding_enum {
+        return false;
+    }
+
+    let cache = index.enum_alias_untested.get_or_init(|| UntestedCache::build(index, enumerators));
+    cache.is_untested(target_sym)
 }
