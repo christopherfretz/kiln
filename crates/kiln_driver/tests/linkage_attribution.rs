@@ -582,3 +582,6 @@ X::operator a::Box<a::S>() { return a::Box<a::S>{}; }";
         compare(&tu, &[s]);
     });
 }
+
+#[path = "linkage_attribution/signatures.rs"]
+mod signatures;

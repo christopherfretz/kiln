@@ -489,3 +489,51 @@ fn check_instantiations(tu: &TuLinkage) {
         );
     }
 }
+
+/// WP-5357, [temp.inst], [temp.constr.decl] and Itanium ABI §5.1.
+/// The unsatisfied member still has a candidate name. Only the called
+/// constrained members and function specializations occur in the object.
+#[test]
+fn expression_dependent_signatures_match_objects() {
+    let dir = scratch::scratch("dependent-signatures");
+    let path = dir.join("fixture.cpp");
+    let obj = dir.join("fixture.o");
+    std::fs::write(&path, include_str!("linkage_attribution/signatures.cpp")).unwrap();
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["-std=c++20", "-O0", "-c"])
+            .arg(format!("-fclang-compat={compat}"))
+            .arg(&path)
+            .arg("-o")
+            .arg(&obj));
+        let actual = nm(&obj);
+        let clang = format!("clang++-{compat}");
+        let reference = Command::new(&clang).arg("--version").output().ok().map(|_| {
+            run(Command::new(&clang)
+                .args(["-std=c++20", "-O0", "-c"])
+                .arg(&path)
+                .arg("-o")
+                .arg(&obj));
+            nm(&obj)
+        });
+        let mut checked = 0;
+        for e in &tu.entities {
+            let name = e.qualified_name.as_ref();
+            if !matches!(name, "construct" | "eq") && !name.ends_with(">::f") {
+                continue;
+            }
+            assert!(e.key.is_some(), "{name}");
+            let syms = e.symbols.as_ref().unwrap();
+            assert_eq!(syms.len(), 1);
+            let symbol = syms[0].name.as_ref();
+            let expected = if name == "W<int>::f" { None } else { Some(&'W') };
+            assert_eq!(actual.get(symbol), expected, "{name}: {symbol}");
+            if let Some(external) = &reference {
+                assert_eq!(external.get(symbol), expected, "{name}: {symbol}");
+            }
+            checked += 1;
+        }
+        assert_eq!(checked, 5);
+    }
+}

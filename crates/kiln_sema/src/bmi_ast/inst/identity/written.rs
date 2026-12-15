@@ -3,8 +3,8 @@
 use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::expr::ExprKind;
 use kiln_ast::ids::{ArgListId, ListId};
-use kiln_ast::names::DeclNameView;
-use kiln_ast::{DeclId, ExprId};
+use kiln_ast::names::{DeclName, DeclNameView};
+use kiln_ast::{DeclId, ExprId, QualType};
 use kiln_source::FileId;
 
 use super::{KeyCx, put_u32};
@@ -69,6 +69,18 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
+    fn lookup_name(&mut self, name: DeclName, depth: u32) -> Option<()> {
+        // Unlike a named function declaration, a dependent lookup has no
+        // separate function signature to encode the conversion target.
+        self.identity_name(name)?;
+        match self.ast.names.view(name) {
+            DeclNameView::Conversion(target) => self.ty(target, depth),
+            DeclNameView::Destructor(t) => self.ty(QualType::unqual(t), depth),
+            DeclNameView::Constructor(_) => None,
+            _ => Some(()),
+        }
+    }
+
     // Dependent names describe a lookup, not its transient set of
     // candidates. Follow the canonical expression profile ([temp.over.link]).
     fn written_lookup(&mut self, expr: ExprId, depth: u32) -> Option<()> {
@@ -85,13 +97,13 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
             } else {
                 self.out.push(0);
-                self.identity_name(ast.unresolved_name(expr))?;
+                self.lookup_name(ast.unresolved_name(expr), depth)?;
             }
         } else {
             let base = ExprId::try_new(n.a());
             self.out.push(if base.is_some() { n.aux() & 1 } else { 0 });
             self.identity_optional_expr(base, depth)?;
-            self.identity_name(ast.dependent_member_name(expr))?;
+            self.lookup_name(ast.dependent_member_name(expr), depth)?;
         }
         let qualifier = ast.templates.expr_nns.get(expr).copied();
         self.out.push(u8::from(qualifier.is_some()));
