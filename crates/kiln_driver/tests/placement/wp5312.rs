@@ -243,3 +243,186 @@ fn wp5312_single_direct_declaration_has_no_arm_obligation() {
         }
     }
 }
+
+const WRAP: &str = "\
+#define STR(x) #x
+#define XSTR(x) STR(x)
+#define WRAP(x) static const char wrapped[] = XSTR(x);
+";
+const PASTE: &str = "#define CAT(a,b) a##b\n";
+
+/// Query independently of placement. An unrelated placement hazard can
+/// hide an unsound query, and A6 can waive an entire skipped arm.
+fn query_refused(u: &Unit<'_>, src: &str) {
+    for opts in [PlacementOptions::with_a6(), discover()] {
+        let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "OLD", &opts);
+        assert!(matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)), "{src}\n{ev:?}");
+        assert_eq!(ev.assumptions, PlacementAssumptions::NONE, "{src}");
+        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{src}");
+    }
+}
+
+fn check_extra(dir: &std::path::Path, extra: &str, neutral: bool) {
+    let src = format!("{DEFS}{USE}{extra}\n{CUT}");
+    for compat in COMPATS {
+        with_front_end(dir, compat, &[], &src, PpRecordScope::Full, |u| {
+            if neutral {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "OLD", &discover());
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{src}");
+                assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 2);
+            } else {
+                query_refused(&u, &src);
+            }
+        });
+    }
+}
+
+#[test]
+fn wp5312_argument_depth_and_expansion_openers() {
+    let dir = scratch::scratch("wp5312-openers");
+    for (defs, call) in [
+        ("", "WRAP(; OLD(\"m\") int f(); )"),
+        ("#define BEGIN WRAP(\n", "BEGIN ; OLD(\"m\") int f(); )"),
+    ] {
+        check_extra(&dir, &format!("{WRAP}{defs}{call}"), false);
+        check_extra(&dir, &format!("{WRAP}{defs}#if 0\n{call}\n#endif"), false);
+    }
+    // Isolate the replacement-list check from the use and EOF checks.
+    for extra in [
+        "#define BEGIN WRAP(",
+        "#if 0\n#define BEGIN WRAP(\n#endif",
+        "#if 0\n#define OPEN [\n#endif",
+        "#if 0\n#define CLOSE ]\n#endif",
+        "#if 0\n(\n#endif",
+        "#if 0\n[\n#endif",
+    ] {
+        check_extra(&dir, extra, false);
+    }
+    check_extra(&dir, &format!("{WRAP}WRAP(int ok;);\nOLD(\"m\") int f();"), true);
+}
+
+#[test]
+fn wp5312_sibling_context_and_declaration_boundaries() {
+    let dir = scratch::scratch("wp5312-siblings");
+    for extra in [
+        // A semicolon inside an invocation cannot start a declaration.
+        "WRAP(; OLD(\"x\") int f();)",
+        // All exits must be boundaries, even if the last one is clean.
+        "#if 1\nint n =\n#else\n;\n#endif\nOLD(\"x\") int f();",
+        // Neither the closing parenthesis nor the semicolon in a sibling
+        // belongs to the arm containing OLD.
+        "WRAP(\n#if 1\n);\n#else\nOLD(\"x\") int f();\n#endif",
+        "int n =\n#if 1\n0;\n#else\nOLD(\"x\") int f();\n#endif",
+        "int n =\n#if 1\n0;\n#elif ALT\nOLD(\"x\") int f();\n#endif",
+        "return class OLD(\"x\") Foo;",
+        "using X = struct OLD(\"x\") Foo;",
+        // Recovery can leave a semicolon before the otherwise valid call.
+        "int q = 'x;\nOLD(\"x\") int f();",
+    ] {
+        check_extra(&dir, &format!("#if 0\n{extra}\n#endif"), false);
+    }
+    let safe = "#if 0\n#if 1\nint n;\n#else\n;\n#endif\nclass OLD(\"x\") Foo;\n#endif";
+    check_extra(&dir, safe, true);
+}
+
+#[test]
+fn wp5312_plain_string_spellings_only() {
+    let dir = scratch::scratch("wp5312-spelling");
+    for arg in [r#"u8"x""#, r#"L"x""#, r#"R"(x)""#, r#""x"_msg"#, r#""ok" u8"x""#] {
+        check_extra(&dir, &format!("#if 0\nOLD({arg}) int f();\n#endif"), false);
+    }
+    check_extra(&dir, r#"OLD("x" "y") int f();"#, true);
+}
+
+#[test]
+fn wp5312_refuses_indirect_and_pasted_sites() {
+    let dir = scratch::scratch("wp5312-indirect");
+    // This live use looks like a valid declaration after expansion. The
+    // invocation name itself must still have a physical source location.
+    check_extra(&dir, &format!("{PASTE}CAT(OL,D)(\"m\") int g();"), false);
+    for extra in [
+        format!("{PASTE}#if 0\nint k = CAT(OL,D)(\"m\") 1;\n#endif"),
+        format!("{PASTE}{WRAP}#if 0\nWRAP(; CAT(OL,D)(\"m\") int g();)\n#endif"),
+        format!("#if 0\n{PASTE}int k = CAT(OL,D)(\"m\") 1;\n#endif"),
+        "#define CAT(a,b) a%:%:b\n#if 0\nint k = CAT(O,LD)(\"m\") 1;\n#endif".into(),
+        "#define CAT(a,b,c) a##b##c\n#if 0\nint k = CAT(O,L,D)(\"m\") 1;\n#endif".into(),
+        format!("{PASTE}#define JOIN(a,b) CAT(a,b)\n#if 0\nint k = JOIN(OL,D)(\"m\") 1;\n#endif"),
+    ] {
+        check_extra(&dir, &extra, false);
+    }
+    check_extra(&dir, &format!("{PASTE}#if 0\nint CAT(ot,her);\n#endif"), true);
+}
+
+#[test]
+fn wp5312_requires_a_use_and_credit_for_a_skipped_helper() {
+    let dir = scratch::scratch("wp5312-no-credit");
+    for compat in COMPATS {
+        let unused = format!("{DEFS}{CUT}");
+        with_front_end(&dir, compat, &[], &unused, PpRecordScope::Full, |u| {
+            query_refused(&u, &unused);
+        });
+        // OLD itself has just one definition, so the direct proof runs
+        // even without A6. Only the empty helper shim requires a receipt.
+        let src = format!(
+            "#if 0\n#define __attribute__(x)\n#endif\n#ifndef OLD\n#define OLD(message) {GNU}\n#endif\n{USE}{CUT}"
+        );
+        with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+            for opts in [PlacementOptions::off(), PlacementOptions::with_a5_discover_all()] {
+                let strict =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "OLD", &opts);
+                assert!(matches!(strict.verdict, ExternalMacroNeutrality::Unknown(_)));
+                assert_eq!(strict.assumed_observed_arms, AssumedObservedArms::None);
+                assert_eq!(strict.assumptions, PlacementAssumptions::NONE);
+            }
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "OLD", &discover());
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            let arms = ev.assumed_observed_arms.known().unwrap();
+            assert_eq!(arms.len(), 1);
+            assert!(
+                matches!(arms.first(), Some(WaivedArmTarget::ConditionalArm { condition_text, .. }) if condition_text == "#if 0")
+            );
+        });
+    }
+}
+
+#[test]
+fn wp5312_skipped_header_sites_agree_with_placement() {
+    let dir = scratch::scratch("wp5312-skipped-headers");
+    std::fs::write(dir.join("bad.h"), "int k = OLD(\"m\") 1;\n").unwrap();
+    std::fs::write(dir.join("good.h"), "OLD(\"m\") int gg();\n").unwrap();
+    for header in ["bad.h", "good.h"] {
+        std::fs::write(dir.join("wrapper.h"), format!("#include \"{header}\"\n")).unwrap();
+        for target in [header, "wrapper.h"] {
+            let src = format!("{DEFS}{USE}#if 0\n#include \"{target}\"\n#endif\n{CUT}");
+            for compat in COMPATS {
+                with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                    let cut = before(&src, "int moved");
+                    let allow = PlacementOptions::with_a5_allowlist(["OLD"])
+                        .with_a6_observed_configurations(true);
+                    let verdict = u.at_opts(cut, &allow);
+                    if header == "bad.h" {
+                        query_refused(&u, &src);
+                        assert!(verdict.is_err(), "{src}\n{verdict:?}");
+                    } else {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            "OLD",
+                            &discover(),
+                        );
+                        assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{src}");
+                        let placed = verdict.unwrap_or_else(|e| panic!("{src}\n{e:?}"));
+                        assert_eq!(
+                            placed.assumed_external_macros,
+                            AssumedExternalMacros::Known(["OLD".into()].into())
+                        );
+                        assert_eq!(u.at_opts(cut, &discover()), Ok(placed));
+                        assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+                    }
+                });
+            }
+        }
+    }
+}
