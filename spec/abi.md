@@ -2684,9 +2684,11 @@ external or module linkage, inline/ODR flag, source sites, provider and
 module information. Physical locations pair a file spelling with a
 zero-based byte offset, following macro expansion to the caller. Nested
 symbol rows inherit the group's metadata, with their own ABI variant,
-spelling and emission state. Internal and no-linkage declarations have
-no independent group. The ABI can still give an enclosing inline or
-instantiated entity externally visible names. Collect those names using
+spelling and emission state. Internal declarations have no independent
+group. Declarations without linkage normally belong to their enclosing
+ABI group, with the template-default exception below. The ABI can give
+an enclosing inline or instantiated entity externally visible names.
+Collect those names using
 the object generator's visibility rules and the semantic owner chain.
 This includes closure call operators in inline variable initializers,
 local class members, structors, virtual tables, RTTI, static locals and
@@ -2815,13 +2817,24 @@ The reverse index uses the resulting group positions.
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
 
-A specialization whose argument is a numbered closure from a member
-function's default argument has its own group when externally visible
-(WP-5353, spec/ast.md §29.4). Its local-name encoding includes the
+A specialization taking a numbered closure from a function's default
+argument has its own group when externally visible (WP-5353,
+spec/ast.md §29.4). This includes member functions, in-class friend
+definitions and lambda call operators. The local name includes the
 enclosing function and the default-argument discriminator. A reverse
-query on the function or its enclosing class therefore includes that
+query on the function or its enclosing class therefore includes the
 specialization. An unavailable identity, including an unsupported
 constraint expression, keeps the group explicitly undetermined.
+
+A closure in a default template argument can have externally visible
+members even when the template is an alias or its class emits no
+symbols. A template parameter has no ABI group. When the closure's
+semantic context is an externally linked namespace, the record gives
+each externally visible member its own group using that namespace's
+linkage. The code generator's visibility test still excludes internal
+members. When the template parameter prevents identity encoding, the
+member contributes an explicit `Identity` unknown to the reverse query,
+independently of any variable or class using the closure.
 
 ### Symbol dependencies (WP-5336)
 

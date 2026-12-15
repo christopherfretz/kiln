@@ -245,24 +245,47 @@ struct S {
 };
 int use() { S s; return s()+s.m()+S::t(1)+S::t(1.0)+s.v()+fr(s); }
 ";
+    check_function_defaults(src, 8, 8);
+}
+
+/// [temp.friend], [dcl.fct.default]. Every closure here is in slot zero.
+/// ADL needs the explicit argument to fr, so its default forms a keyed
+/// specialization without requiring a symbol for the unused function.
+#[test]
+fn equal_default_argument_closures_in_slot_zero() {
+    let src = "
+struct S {
+  S(int a = k([](auto){return 1;})) {}
+  int operator()(int a = k([](auto){return 3;})) const {return a;}
+  int m(int a = k([](auto){return 5;})) const {return a;}
+  template<class U> static int t(int a = k([](auto){return 4;})){return a;}
+  virtual int v(int a = k([](auto){return 6;})) const {return a;}
+  friend int fr(S* a = (k([](auto){return 7;}), nullptr)){return a != nullptr;}
+};
+int use() { S s; return s()+s.m()+S::t<int>()+S::t<double>()+s.v()+fr(&s); }
+";
+    check_function_defaults(src, 7, 6);
+}
+
+fn check_function_defaults(src: &str, count: usize, named: usize) {
     parse(&format!("{K}{src}"), true, |fe| {
         let tu = attributed_linkage_names(fe, None);
         let mut functions = BTreeSet::new();
         let mut arguments = BTreeSet::new();
         let mut symbols = BTreeSet::new();
         for entity in tu.entities.iter().filter(|e| e.qualified_name.as_ref() == "k") {
-            let [symbol] = entity.symbols.as_deref().unwrap() else { panic!("{entity:?}") };
+            let names = entity.symbols.as_deref().unwrap();
             let (_, spec) = fe.ast.spec_info(entity.decl).unwrap();
             let ArgView::Type(ty) = fe.ast.types.args(spec.args)[0].view() else { panic!() };
             let closure = fe.ast.types.as_record(ty).unwrap();
             let arg = decl_identity_key(fe.ast, fe.sm, closure, None).unwrap();
             functions.insert(entity.key.as_deref().unwrap());
             arguments.insert(arg);
-            symbols.insert(symbol.name.as_ref());
+            symbols.extend(names.iter().map(|s| s.name.as_ref()));
         }
-        assert_eq!(symbols.len(), 8);
-        assert_eq!(functions.len(), 8, "default argument specializations");
-        assert_eq!(arguments.len(), 8, "closure argument keys");
+        assert_eq!(symbols.len(), named);
+        assert_eq!(functions.len(), count, "default argument specializations");
+        assert_eq!(arguments.len(), count, "closure argument keys");
     });
 }
 
@@ -321,6 +344,23 @@ fn template_default_operators_are_visible_to_namespace_queries() {
                     "{expected} for {declaration}"
                 );
             }
+        });
+    }
+}
+
+/// [basic.link]. The same alias in the global namespace or a nested
+/// anonymous namespace emits an internal call operator.
+#[test]
+fn template_defaults_with_internal_operators_stay_local() {
+    let alias = "template<class F = decltype([](int x){return x;})> using Al = F;";
+    for (declaration, call) in [
+        (alias.to_owned(), "Al<>{}(1)"),
+        (format!("namespace {{ namespace n {{ {alias} }} }}"), "n::Al<>{}(1)"),
+    ] {
+        parse(&format!("{declaration} int use() {{ return {call}; }}"), true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            assert!(fe.ast.decls.ids().any(|d| fe.ast.call_op_lambda(d).is_some()));
+            assert!(!tu.entities.iter().any(|e| fe.ast.call_op_lambda(e.decl).is_some()));
         });
     }
 }
