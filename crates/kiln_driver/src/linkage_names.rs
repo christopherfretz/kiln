@@ -348,18 +348,12 @@ fn collect(
         {
             continue;
         }
-        let linkage = ast.linkage(d);
-        if matches!(linkage, Linkage::External | Linkage::Module) {
-            decls.push((d, kind, linkage));
-        } else if let Some(owner) = record.nested_owner(d, kind) {
-            match owner {
-                nested::Group::Nested(parent) => {
-                    record.nested.entry(parent).or_default().push((d, kind));
-                }
-                nested::Group::TemplateDefault => decls.push((d, kind, Linkage::External)),
+        match record.symbol_group(d, kind) {
+            Some(nested::Group::Standalone(linkage)) => decls.push((d, kind, linkage)),
+            Some(nested::Group::Nested(owner)) => {
+                record.nested.entry(owner).or_default().push((d, kind));
             }
-        } else {
-            continue;
+            None => continue,
         }
         if kind == LinkageKind::Class {
             classes.push(d);

@@ -6,12 +6,16 @@ use super::{
 
 pub(super) enum Group {
     Nested(DeclId),
-    TemplateDefault,
+    Standalone(Linkage),
 }
 
 impl Record<'_> {
-    pub(super) fn nested_owner(&self, d: DeclId, kind: K) -> Option<Group> {
+    pub(super) fn symbol_group(&self, d: DeclId, kind: K) -> Option<Group> {
         let ast = self.ast;
+        let linkage = ast.linkage(d);
+        if matches!(linkage, Linkage::External | Linkage::Module) {
+            return Some(Group::Standalone(linkage));
+        }
         // Follow the semantic owner, including lambdas in initializers
         // (whose declaration context can be the translation unit).
         if !matches!(kind, K::Class | K::Enum | K::Function) {
@@ -30,7 +34,9 @@ impl Record<'_> {
                 && ast.decls.get(ns).kind() == DeclKind::Namespace
                 && ast.linkage(ns) == Linkage::External
             {
-                return self.externally_visible(d, kind).then_some(Group::TemplateDefault);
+                return self
+                    .externally_visible(d, kind)
+                    .then_some(Group::Standalone(Linkage::External));
             }
             current = ast.first(owner);
             let k = ast.decls.get(current).kind();
