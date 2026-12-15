@@ -2812,6 +2812,12 @@ attempt. An absent key cannot establish equality. Never discard an
 unknown symbol set or independent nested names as a failed attempt.
 The reverse index uses the resulting group positions.
 
+For an expression-dependent signature with a known identity (WP-5357),
+a constrained member can have a candidate linkage name even if no call
+satisfies its constraints. Recording that name under
+`OnUse(ImplicitInstantiation)` does not imply emission. An unsatisfied
+constraint alone does not prove a failed substitution.
+
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
 

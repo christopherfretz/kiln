@@ -184,7 +184,12 @@ impl<'a> DeclIdentityMove<'a> {
     }
 
     fn mode(&self) -> IdentityMode<'_> {
-        IdentityMode { rename: None, movement: Some(self), unknown_placement: None }
+        IdentityMode {
+            rename: None,
+            movement: Some(self),
+            unknown_placement: None,
+            requirements: Vec::new(),
+        }
     }
 
     fn selection(&self, d: DeclId) -> Option<DeclId> {

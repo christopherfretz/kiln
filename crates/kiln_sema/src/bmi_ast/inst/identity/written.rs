@@ -60,7 +60,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
-    fn written_arguments(&mut self, list: ListId, depth: u32) -> Option<()> {
+    pub(super) fn written_arguments(&mut self, list: ListId, depth: u32) -> Option<()> {
         let args = self.ast.lists.iter::<ExprId>(list);
         put_u32(&mut self.out, u32::try_from(args.len()).ok()?);
         for arg in args {
@@ -116,6 +116,15 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.identity_expr(exprs.callee(expr), depth)?;
                 self.written_arguments(exprs.call_args(expr), depth)?;
             }
+            K::CXXNewExpr => self.new_expression(expr, depth)?,
+            K::RequiresExpr => self.requires_expression(expr, depth)?,
+            K::CXXFoldExpr => self.fold_expression(expr, depth)?,
+            K::CStyleCastExpr => {
+                self.out.push(n.value_category() as u8);
+                self.ty(exprs.cast_written_type(expr).unwrap_or_else(|| n.ty()), depth)?;
+                self.identity_expr(exprs.operand(expr), depth)?;
+            }
+            K::ParenListExpr => self.written_arguments(ListId::try_new(n.a())?, depth)?,
             K::PackExpansionExpr => self.identity_expr(exprs.operand(expr), depth)?,
             K::UnaryExprOrTypeTraitExpr => {
                 self.out.push(n.aux());

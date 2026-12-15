@@ -12,6 +12,7 @@ use kiln_source::{FileId, SourceManager};
 
 use super::{KeyCx, MAX_DEPTH, put_bytes, put_u32};
 
+mod expressions;
 mod movement;
 mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
@@ -48,6 +49,8 @@ pub(super) struct IdentityMode<'a> {
     movement: Option<&'a DeclIdentityMove<'a>>,
     /// The entity whose placement prevents a signature comparison.
     unknown_placement: Option<DeclId>,
+    /// Local requires-expression binders, from outermost to innermost.
+    requirements: Vec<kiln_ast::ids::ListId>,
 }
 
 /// Encode the identity of a declaration for comparison across parses of
@@ -71,7 +74,12 @@ pub fn decl_identity_key(
     if rename.is_some_and(|r| !valid_rename(r)) {
         return None;
     }
-    encode(ast, sm, d, IdentityMode { rename, movement: None, unknown_placement: None })
+    encode(
+        ast,
+        sm,
+        d,
+        IdentityMode { rename, movement: None, unknown_placement: None, requirements: Vec::new() },
+    )
 }
 
 fn valid_rename(r: NamespaceRename<'_>) -> bool {
@@ -764,6 +772,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
                     self.ty(node.ty()?, depth + 1)?;
                 } else if node.kind() == DeclKind::ParmVar {
+                    if self.requirement_parameter(decl)? {
+                        return Some(());
+                    }
                     let p = ast.decls.param(decl)?;
                     self.out.push(2);
                     self.identity_parameter(

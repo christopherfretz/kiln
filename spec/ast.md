@@ -14195,6 +14195,20 @@ signatures. The template head records whether each parameter was
 written or invented for an `auto` parameter, distinguishing `[](auto) {}`
 from `[]<class T>(T) {}`. An unnumbered closure has no such identity.
 
+Expression-dependent signatures (WP-5357, [temp.over.link]) retain the
+structure of the return type and associated constraints. A new-expression
+includes the allocated type, global and array forms, optional bound,
+placement arguments and initializer form and operands. A fold records its
+operator, direction and operands. A requires-expression records its
+parameter types and pack flags, followed by its ordered simple, type,
+compound and nested requirements. A compound requirement includes its
+`noexcept` marker and return constraint when present. A reference to a
+local requirement parameter identifies the enclosing requires-expression
+by nesting depth and the parameter by position, independently of its name
+and distinctly from an ordinary function parameter. Named entities in
+these expressions follow the same namespace projection as other signature
+components. An unsupported operand makes the key unavailable.
+
 An unconstrained namespace friend instantiated from a class template
 uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
