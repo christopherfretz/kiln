@@ -201,7 +201,12 @@ fn skipped_integer(
     integer(sm, opts, *number, "")
 }
 
-/// The shipped resource wrapper has its own alternative `UINT64_MAX` definition.
+const RESOURCE_MAXIMA: &[(&str, u128, &str)] = &[
+    ("UINT64_MAX", u64::MAX as u128, "UINT64_C(18446744073709551615)"),
+    ("UINT32_MAX", u32::MAX as u128, "UINT32_C(4294967295)"),
+];
+
+/// The shipped resource wrapper has its own alternative integer definitions.
 /// Bind this exception to the audited header contents and the inactive hosted
 /// dispatch arm. A system search path or basename alone cannot establish it.
 fn resource_stdint_alternative(
@@ -211,20 +216,14 @@ fn resource_stdint_alternative(
     name: &str,
     value: u128,
 ) -> Option<(CondIx, CondIx)> {
-    if name != "UINT64_MAX" || value != u128::from(u64::MAX) {
-        return None;
-    }
+    let &(_, _, replacement) =
+        RESOURCE_MAXIMA.iter().find(|&&(n, v, _)| n == name && v == value)?;
     let inc = pp.inc(row.parent()?);
     let file = inc.file?;
     if !inc.resolved_system
         || file != sm.offset_of(row.hash)?.0
         || sm.text(file) != include_str!("../../../../../resource/include/stdint.h")
-        || !sm.span_text(row.directive())?.split_whitespace().eq([
-            "#",
-            "define",
-            "UINT64_MAX",
-            "UINT64_C(18446744073709551615)",
-        ])
+        || !sm.span_text(row.directive())?.split_whitespace().eq(["#", "define", name, replacement])
     {
         return None;
     }
@@ -308,4 +307,69 @@ pub(super) fn prove<'a>(
         deps.insert_lookup(target);
     }
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
+}
+
+/// A direct mention can ignore the paste reached through the resource arm
+/// only after accounting for every definition. Keep this evidence out of
+/// the name closure: a caller or alias of the macro has no such proof.
+pub(super) fn index_mentions(
+    ast: &super::Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    interner: &Interner,
+    skipped: &super::SkippedHeaderCache,
+    table: &mut super::NameTable,
+) {
+    if table.all_unstable
+        || pp.scope() != kiln_pp::PpRecordScope::Full
+        || !super::macro_neutrality_record_complete(pp)
+    {
+        return;
+    }
+    let index = std::cell::LazyCell::new(|| NeutralityIndex::new(ast, sm, pp));
+    for &(name, _, _) in RESOURCE_MAXIMA {
+        let sym = interner.intern(name);
+        let Some(entry) = table.entries.get(&sym) else { continue };
+        if !entry.is_effective_open()
+            || !entry.hot_a5
+            || !entry.paste_star
+            || entry.any_func_like
+            || entry.has_paste
+            || entry.has_non_inert_pragma
+            || entry.defined_in_prefix
+            || entry.has_undef
+            || entry.cmdline
+            || table.pragma_pushed_or_popped.contains(&sym)
+            || skipped.files.values().any(|file| file.macro_ops.iter().any(|&(n, _)| n == sym))
+        {
+            continue;
+        }
+        let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else { continue };
+        // The command query also admits suffix helpers. Here the live body
+        // must be a literal, and no prefix may supply even a system row.
+        let body: Vec<_> = live.def.body().collect();
+        let [number] = unparenthesized(&body) else { continue };
+        if integer(sm, index.opts, *number, "").is_none()
+            || !ordinary_file(sm, pp, live.hash)
+            || pp
+                .skipped_macros()
+                .iter()
+                .any(|row| row.name() == Some(name) && !ordinary_file(sm, pp, row.hash))
+        {
+            continue;
+        }
+        if let Some(arms) = prove(&index, pp, || arms, name) {
+            table.numeric_mentions.insert(sym, arms);
+        }
+    }
+}
+
+fn ordinary_file(sm: &SourceManager, pp: &PpRecord, at: Loc) -> bool {
+    match pp.inclusion_of(sm, at) {
+        IncContext::Main => true,
+        IncContext::Inclusion(i) => std::iter::successors(Some(i), |&j| pp.inc(j).parent())
+            .all(|j| matches!(pp.inc(j).kind, IncKind::Include | IncKind::IncludeNext)),
+        _ => false,
+    }
 }
