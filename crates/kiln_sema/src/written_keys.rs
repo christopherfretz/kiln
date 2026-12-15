@@ -9227,6 +9227,34 @@ impl Sema<'_, '_> {
                 && self.enum_values_read_missed(decl))
     }
 
+    /// A constant evaluation can use the value of a comparison formed in
+    /// an unevaluated context, such as a nested requirement. Account for
+    /// the common enum promotion even when forming the expression did not.
+    fn note_enum_comparison_value(&mut self, expr: ExprId) {
+        let ex = &self.ast.exprs;
+        if !matches!(
+            ex.binary_op(expr),
+            BinaryOp::EQ | BinaryOp::NE | BinaryOp::LT | BinaryOp::GT | BinaryOp::LE | BinaryOp::GE
+        ) {
+            return;
+        }
+        let promoted_enum = |e| {
+            if ex.get(e).kind() != ExprKind::ImplicitCastExpr
+                || ex.cast_kind(e) != CastKind::IntegralCast
+            {
+                return None;
+            }
+            let q = ex.get(ex.operand(e)).ty();
+            self.ast.types.as_enum(q).map(|_| q)
+        };
+        let [lhs, rhs] = ex.operands(expr);
+        if let (Some(lhs), Some(rhs)) = (promoted_enum(lhs), promoted_enum(rhs))
+            && self.ast.types.same_unqualified(lhs, rhs)
+        {
+            self.note_enum_fact_read(lhs);
+        }
+    }
+
     /// Read an enumeration's underlying or promoted type.
     pub(crate) fn note_enum_fact_read(&mut self, ty: QualType) {
         if !self.no_extent_bits()
@@ -13179,6 +13207,7 @@ impl Sema<'_, '_> {
                         closure_exprs.extend(self.ast.default_init_expr(e));
                     }
                 }
+                ExprKind::BinaryOperator => self.note_enum_comparison_value(e),
                 // Closed transparent whitelist (descended without charge, H5).
                 k if is_transparent_eval_kind(k) => {}
                 // (f) Everything else charges (default-deny).

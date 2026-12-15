@@ -17485,7 +17485,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   contextual size and alignment query also accounts for an enumeration's layout
   when a trait reads an enum field's size or a `__builtin_bit_cast` compares
   operand sizes. This includes failed substitutions and the library spelling
-  `std::has_unique_object_representations_v`. The underlying-type query accounts
+  `std::has_unique_object_representations_v`. Forming a `sizeof` or `alignof` expression
+  checks operand validity without reading a complete enumeration's representation.
+  Consuming the resulting size or alignment still reads its layout.
+  The underlying-type query accounts
   for the reads made by `__underlying_type(U)`, `__make_signed(U)` and
   `__make_unsigned(U)`. Numeric value conversions to and from an enumeration
   account for the representation at the conversion.
@@ -17497,7 +17500,9 @@ Over-reporting is acceptable; under-reporting is a defect.
   to a fixed arithmetic type. That check and a use of the enumeration's type identity can keep
   their certificates. An unevaluated use still reads the representation if it checks
   narrowing, computes a promoted type, or compares competing arithmetic conversion sequences
-  whose rank depends on promotion.
+  whose rank depends on promotion. Built-in equality and relational comparisons of two operands
+  of the same enumeration type can check validity and yield the type `bool` without charging
+  for their common promotion. Computing the comparison value still accounts for the promotion.
   A variable's initializer publishes its miss
   under the first declaration (WP-5058), so a value read bound before the definition sees the bit
   after the definition, including for an out-of-line static data member. Rule H above accounts
