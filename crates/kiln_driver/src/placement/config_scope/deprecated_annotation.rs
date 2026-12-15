@@ -123,6 +123,74 @@ fn site(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
         && declaration(syms, before, &args[n + 1..])
 }
 
+/// Each arm starts from the same lexical context. A closing parenthesis
+/// in one skipped sibling cannot balance an opening one in its neighbour.
+/// A directive itself never establishes a declaration boundary.
+#[derive(Clone, Copy)]
+struct Prefix {
+    boundary: bool,
+    depth: Option<u32>,
+}
+
+impl Prefix {
+    fn merge(&mut self, other: Self) {
+        self.boundary &= other.boundary;
+        if self.depth != other.depth {
+            self.depth = None;
+        }
+    }
+
+    fn token(&mut self, kind: TokKind) {
+        use Punct::{LBrace, LParen, LSquare, RBrace, RParen, RSquare, Semi};
+        self.boundary = matches!(kind, TokKind::Punct(Semi | LBrace | RBrace));
+        self.depth = self.depth.and_then(|depth| match kind {
+            TokKind::Punct(LParen | LSquare) => depth.checked_add(1),
+            TokKind::Punct(RParen | RSquare) => depth.checked_sub(1),
+            _ => Some(depth),
+        });
+    }
+}
+
+struct Chain {
+    entry: Prefix,
+    exits: Option<Prefix>,
+    has_else: bool,
+}
+
+fn transition(
+    syms: &Interner,
+    directive: &[TokKind],
+    prefix: &mut Prefix,
+    stack: &mut Vec<Chain>,
+) -> Option<()> {
+    let Some(TokKind::Identifier(head)) = directive.first() else { return Some(()) };
+    match syms.as_str(*head) {
+        "if" | "ifdef" | "ifndef" => {
+            stack.push(Chain { entry: *prefix, exits: None, has_else: false });
+        }
+        arm @ ("else" | "elif" | "elifdef" | "elifndef") => {
+            let chain = stack.last_mut()?;
+            if chain.has_else {
+                return None;
+            }
+            chain.has_else = arm == "else";
+            chain.exits.get_or_insert(*prefix).merge(*prefix);
+            *prefix = chain.entry;
+        }
+        "endif" => {
+            let chain = stack.pop()?;
+            if let Some(exits) = chain.exits {
+                prefix.merge(exits);
+            }
+            if !chain.has_else {
+                prefix.merge(chain.entry);
+            }
+        }
+        _ => {}
+    }
+    Some(())
+}
+
 /// Directives interrupt an invocation. Check every source occurrence,
 /// including unexpanded names, with no AST shortcut over macro arguments.
 fn file_sites(
@@ -141,7 +209,8 @@ fn file_sites(
     lexer.set_record_comments(false);
     let mut code = Vec::new();
     let mut used = false;
-    let mut depth = 0u32;
+    let mut prefix = Prefix { boundary: true, depth: Some(0) };
+    let mut stack = Vec::new();
     let mut positions = Vec::new();
     loop {
         let tok = lexer.next();
@@ -171,28 +240,30 @@ fn file_sites(
             if !directive_ok(&syms, operand, &directive) {
                 return None;
             }
+            transition(&syms, &directive, &mut prefix, &mut stack)?;
+            if !prefix.boundary {
+                code.push(TokKind::Unknown);
+            }
             continue;
         }
         if tok.kind == operand {
-            if depth != 0 {
+            if prefix.depth != Some(0) {
                 return None;
             }
             positions.push(code.len());
         }
-        match tok.kind {
-            TokKind::Punct(Punct::LParen | Punct::LSquare) => depth += 1,
-            TokKind::Punct(Punct::RParen | Punct::RSquare) => depth = depth.saturating_sub(1),
-            TokKind::StringLit(_) => {
-                if !sm.span_text(tok.span).is_some_and(|v| v.starts_with('"') && v.ends_with('"')) {
-                    code.push(TokKind::Unknown);
-                    continue;
-                }
-            }
-            _ => {}
+        prefix.token(tok.kind);
+        if matches!(tok.kind, TokKind::StringLit(_))
+            && !sm.span_text(tok.span).is_some_and(|v| v.starts_with('"') && v.ends_with('"'))
+        {
+            code.push(TokKind::Unknown);
+        } else {
+            code.push(tok.kind);
         }
-        code.push(tok.kind);
     }
-    (!lexer.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error)).then_some(used)
+    (stack.is_empty()
+        && !lexer.diagnostics().iter().any(|d| d.kind.severity() == LexSeverity::Error))
+    .then_some(used)
 }
 
 pub(super) fn prove(
