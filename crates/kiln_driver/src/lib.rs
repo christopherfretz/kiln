@@ -42,8 +42,10 @@ mod host_test;
 pub mod link;
 pub mod linkage_names;
 pub use linkage_names::{
-    LinkageEntity, LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant,
-    TuLinkage, linkage_names, linkage_names_after_move,
+    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, LinkageEntity,
+    LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant, SiteCause,
+    TuLinkage, Undetermined, attributed_linkage_names, attributed_linkage_names_after_move,
+    linkage_names, linkage_names_after_move,
 };
 pub mod llvm;
 mod mason_meta;
@@ -59,8 +61,9 @@ mod placement;
 pub use placement::{
     A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
     AssumedObservedArms, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
-    ExternalMacroUnknown, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
-    PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
+    ExternalMacroUnknown, MacroCommandOrigin, MacroDirectiveKind, MacroDirectiveSite,
+    MacroUnknownCause, MacroUnknownProvenance, NonNeutralMacroProvenance, NonNeutralMacroReason,
+    Placement, PlacementAssumptions, PlacementEvidence, PlacementHazard, PlacementHazardArm,
     PlacementHazardReport, PlacementHazardRule, PlacementOptions, PlacementReason, PlacementSite,
     UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
     external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,

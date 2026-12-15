@@ -6,10 +6,16 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod annotation_uses;
 mod compiler_call;
+mod deprecated_annotation;
+mod export_annotation;
 mod include_operand;
 mod numeric_fallback;
 mod pieces;
+pub(super) mod provenance;
+mod skipped_definition;
+mod text_shape;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,6 +42,18 @@ use super::{
     UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
+// Both indexes follow the same PpRecord mutation and restore lifetime.
+// Building diagnostic evidence must not trigger conditional reach (or vice versa).
+#[derive(Default)]
+struct RecordFacts {
+    reach: std::sync::OnceLock<compiler_call::ResultForUnit>,
+    directives: std::sync::OnceLock<provenance::RecordSites>,
+}
+
+fn record_facts(pp: &PpRecord) -> Option<&RecordFacts> {
+    pp.cached_condition_reach(|| Box::<RecordFacts>::default()).downcast_ref()
+}
+
 /// Step-7 certification evidence: assumption bitset paired with the complete
 /// assumed external-macro name set (A5, WP-5278) and complete assumed
 /// non-live conditional arm set (A6, WP-5282).
@@ -57,9 +75,16 @@ impl Step7Evidence {
         self.assumptions.insert(a);
     }
 
-    fn record_a5(&mut self, deps: &A5Deps) {
+    fn record_a5(&mut self, deps: &A5Deps, options: &PlacementOptions) {
         if !deps.is_none() {
             self.assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+            if let A5Deps::Known(_, Some(arms)) = deps {
+                if !options.a6_observed_configurations {
+                    self.assumed_external_macros = AssumedExternalMacros::Unknown;
+                    return;
+                }
+                self.record_a6(arms);
+            }
             self.assumed_external_macros.merge(&deps.to_public());
         }
     }
@@ -612,15 +637,17 @@ fn directive_line_trimmed_end(text: &str, start: usize) -> Option<usize> {
 enum A5Deps {
     #[default]
     None,
-    Known(BTreeSet<String>),
-    Unknown(ExternalMacroUnknown, Option<String>),
+    /// The optional A6 exclusion is part of the proof that this name
+    /// set is complete. Without A6 the same dependency is Unknown.
+    Known(BTreeSet<String>, Option<Box<A6Deps>>),
+    Unknown(ExternalMacroUnknown, Vec<String>),
 }
 
 impl A5Deps {
     fn single(name: &str) -> Self {
         let mut set = BTreeSet::new();
         set.insert(name.to_owned());
-        Self::Known(set)
+        Self::Known(set, None)
     }
 
     const fn is_none(&self) -> bool {
@@ -630,32 +657,45 @@ impl A5Deps {
     const fn unknown_reason(&self) -> Option<ExternalMacroUnknown> {
         match self {
             Self::Unknown(reason, _) => Some(*reason),
-            Self::None | Self::Known(_) => None,
+            Self::None | Self::Known(..) => None,
         }
     }
 
     fn unknown_macro(&self) -> Option<&str> {
         match self {
-            Self::Unknown(_, name) => name.as_deref(),
-            Self::None | Self::Known(_) => None,
+            Self::Unknown(_, names) => names.first().map(String::as_str),
+            Self::None | Self::Known(..) => None,
         }
     }
 
     fn merge(&mut self, other: &Self) {
         match (&mut *self, other) {
+            (Self::Unknown(_, names), Self::Unknown(_, more)) => {
+                // Preserve the first contributor for the legacy diagnostic.
+                for name in more {
+                    if !names.contains(name) {
+                        names.push(name.clone());
+                    }
+                }
+            }
             (_, Self::None) | (Self::Unknown(_, _), _) => {}
-            (Self::None, Self::Known(b)) if b.is_empty() => {}
+            (Self::None, Self::Known(b, _)) if b.is_empty() => {}
             (Self::None, _) => *self = other.clone(),
             (_, Self::Unknown(r, name)) => *self = Self::Unknown(*r, name.clone()),
-            (Self::Known(a), Self::Known(b)) => a.extend(b.iter().cloned()),
+            (Self::Known(a, arms), Self::Known(b, more)) => {
+                a.extend(b.iter().cloned());
+                if let Some(more) = more {
+                    arms.get_or_insert_with(Box::default).merge(more);
+                }
+            }
         }
     }
 
     fn to_public(&self) -> AssumedExternalMacros {
         match self {
             Self::None => AssumedExternalMacros::None,
-            Self::Known(set) if set.is_empty() => AssumedExternalMacros::None,
-            Self::Known(set) => AssumedExternalMacros::Known(set.clone()),
+            Self::Known(set, _) if set.is_empty() => AssumedExternalMacros::None,
+            Self::Known(set, _) => AssumedExternalMacros::Known(set.clone()),
             Self::Unknown(_, _) => AssumedExternalMacros::Unknown,
         }
     }
@@ -664,13 +704,14 @@ impl A5Deps {
 /// Returns true iff `policy` authorizes assuming every external macro in `deps`
 /// head-neutral. Under [`A5ExternalMacroPolicy::Allowlist`], [`A5Deps::Unknown`]
 /// ALWAYS returns `false` (fail-closed).
-fn a5_policy_admits(policy: &A5ExternalMacroPolicy, deps: &A5Deps) -> bool {
-    match (policy, deps) {
+fn a5_policy_admits(options: &PlacementOptions, deps: &A5Deps) -> bool {
+    match (&options.a5, deps) {
         (_, A5Deps::None) | (A5ExternalMacroPolicy::DiscoverAll, _) => true,
         (A5ExternalMacroPolicy::Off, _)
         | (A5ExternalMacroPolicy::Allowlist(_), A5Deps::Unknown(_, _)) => false,
-        (A5ExternalMacroPolicy::Allowlist(allowed), A5Deps::Known(needed)) => {
-            needed.iter().all(|name| allowed.contains(name))
+        (A5ExternalMacroPolicy::Allowlist(allowed), A5Deps::Known(needed, arms)) => {
+            (arms.is_none() || options.a6_observed_configurations)
+                && needed.iter().all(|name| allowed.contains(name))
         }
     }
 }
@@ -769,7 +810,7 @@ impl Hazard {
     ) -> Self {
         debug_assert!(!deps.is_none(), "A5-waivable hazard must carry non-empty A5Deps or Unknown");
         let deps = if deps.is_none() {
-            A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+            A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())
         } else {
             deps
         };
@@ -829,7 +870,7 @@ impl Hazard {
             None
         } else {
             let a5 = if a5.is_none() {
-                A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+                A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())
             } else {
                 a5
             };
@@ -867,7 +908,7 @@ impl Hazard {
                 self.a6_live_conflict = true;
             } else {
                 let a5 = if a5.is_none() {
-                    A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, None)
+                    A5Deps::Unknown(ExternalMacroUnknown::IncompleteOrOpaque, Vec::new())
                 } else {
                     a5
                 };
@@ -1229,7 +1270,11 @@ struct NameEntry {
     /// (`#define A B` or `#define A(x) B(x)`, optionally parenthesized) whose
     /// expansion target cannot be closed locally for A5 name tracking (WP-5278).
     has_alias_def: bool,
+    non_annotation_def: bool,
+    annotation_deps: Option<Box<A5Deps>>,
     a5_call_alias: A5CallAlias,
+    /// Some read replacement is outside the closed specifier grammar (WP-5303).
+    non_specifier_def: bool,
     /// Complete set of canonical external-macro names assumed head-neutral
     /// under A5 for this symbol's transitive closure (computed in `finalize`,
     /// WP-5278). Non-`None` whenever `hot && !hot_a5`.
@@ -1291,6 +1336,29 @@ struct NameEntry {
     /// via `-D`, skipped `#include`, etc.), violating strict A4 ("defined only
     /// by its own `#define`").
     multiple_def_sites: bool,
+    /// True if two read user `#define`s of this name (including `-D`) had
+    /// differing canonical definitions (`[cpp.replace]/2-3`).
+    has_differing_defs: bool,
+    /// True if this name saw a non-bracket macro event outside live user
+    /// instances (skipped `#include`, `<built-in>` `#undef`, prefix `#define`,
+    /// or malformed `#define`).
+    disqualified_for_local_bracket: bool,
+    /// Structural eligibility for local define/`#undef` bracket closure
+    /// (WP-5314): one or more disjoint live `#define`/`#undef` brackets of `n`
+    /// (each at the same conditional nesting in one non-prefix live user
+    /// instance, with no intervening `#include`, conditional, non-inert
+    /// directive, non-inert `_Pragma`, or lex error), with no other
+    /// definition/undef/test/pragma-stack/body/conditional/`#include`-operand
+    /// occurrence anywhere in the TU (and when named on `-D`/`-U`, a single
+    /// canonically identical bracket with zero mentions outside it).
+    local_bracket_candidate: bool,
+    /// Disjoint live `(instance_base, define_hash, undef_hash)` ranges of `n`'s
+    /// closed local brackets (populated when `local_bracket_candidate` holds).
+    local_bracket_ranges: Vec<(Loc, Loc, Loc)>,
+    /// Finalized local define/`#undef` bracket closure: `local_bracket_candidate`
+    /// plus Rule-B, paren/bracket balance, inert-pragma cleanliness, and
+    /// consistent object-/function-like kind.
+    local_bracket_closed: bool,
 }
 
 impl NameEntry {
@@ -1304,6 +1372,31 @@ impl NameEntry {
 
     fn is_open(&self) -> bool {
         self.cmdline || self.tested
+    }
+
+    fn is_effective_open(&self) -> bool {
+        self.is_open() && !self.local_bracket_closed
+    }
+
+    /// True iff `self` is provably undefined as a macro at `(inst_base, at)` in
+    /// every configuration `C'` because all of its definitions in the TU are
+    /// closed local `#define`/`#undef` brackets, it is not open on `-D`/`-U`,
+    /// there is no unread skipped `#include`, and `(inst_base, at)` lies
+    /// strictly outside every bracket range (WP-5314).
+    fn is_provably_undef_at(
+        &self,
+        inst_base: Option<Loc>,
+        at: Loc,
+        any_unread_skipped_include: bool,
+    ) -> bool {
+        if !self.local_bracket_closed || self.cmdline || any_unread_skipped_include {
+            return false;
+        }
+        !inst_base.is_some_and(|base| {
+            self.local_bracket_ranges
+                .iter()
+                .any(|&(b, def_hash, undef_hash)| b == base && def_hash < at && at < undef_hash)
+        })
     }
 
     fn breaks_b(&self) -> bool {
@@ -1325,7 +1418,7 @@ impl NameEntry {
     }
 }
 
-/// Assumption A1: whether any read `#define` body in the unit spells `defined`.
+/// A1 refusal for macro-produced `defined` or an opaque conditional paste.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum DefinedInMacro {
     #[default]
@@ -1335,12 +1428,15 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    macro_sites: provenance::Sites,
     reach: cond_reach::Inputs,
+    /// One independent vocabulary per test site that reaches a paste.
+    /// Keep these even for products not interned until running text is checked.
+    paste_sites: Vec<pieces::Pieces>,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
-    /// Assumption A1: if any read `#define` body spells `defined`, every query
-    /// refuses with this witness (or `UnknownText`).
+    /// A1 failures refuse every query with this witness (or `UnknownText`).
     defined_in_macro: DefinedInMacro,
     /// Names that have at least one non-empty or function-like `#define`
     /// (cannot be confirmed include guards).
@@ -1354,14 +1450,24 @@ struct NameTable {
     /// Identifiers exempted from A3' definedness tests because they appeared
     /// inside a feature-test operator or certified wrapper operand (WP-5274).
     feature_test_exempted: FxHashSet<Symbol>,
+    /// Conditional chains testing compiler support for attributes or features.
+    specifier_chains: FxHashSet<CondIx>,
+    /// A platform definition of `__attribute__` may do more than erase its argument.
+    opaque_platform_attribute: bool,
 }
 
 mod cond_reach;
+#[allow(dead_code, reason = "Shared API consumed by the subsequent placement passes")]
+mod macro_closure;
+#[allow(dead_code, reason = "Used by Step 7 and the following annotation proof")]
+mod macro_record;
 
 impl NameTable {
     fn new() -> Self {
         Self {
+            macro_sites: provenance::Sites::default(),
             reach: cond_reach::Inputs::default(),
+            paste_sites: Vec::new(),
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -1370,7 +1476,13 @@ impl NameTable {
             used_in_body_or_running: FxHashSet::default(),
             pragma_pushed_or_popped: FxHashSet::default(),
             feature_test_exempted: FxHashSet::default(),
+            specifier_chains: FxHashSet::default(),
+            opaque_platform_attribute: false,
         }
+    }
+
+    fn possibly_derived(&self, spelling: &str) -> bool {
+        self.paste_sites.iter().any(|pieces| pieces.can_form(spelling))
     }
 
     fn mark_all_unstable(&mut self, witness: Option<CondWitness>) {
@@ -1450,6 +1562,12 @@ impl NameTable {
         e.unstable_evidence = true;
         if e.unstable_witness.is_none() {
             e.unstable_witness = witness;
+        }
+        if matches!(
+            a6_prov,
+            MacroA6Provenance::SkippedInclude { .. } | MacroA6Provenance::Unmapped { .. }
+        ) {
+            e.disqualified_for_local_bracket = true;
         }
         if matches!(
             a6_prov,
@@ -1558,13 +1676,17 @@ impl NameTable {
         let pure_paired_closer = parse_paired_closer_def(interner, &canon);
         let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
-        let is_alias = is_alias_def(interner, name, &canon);
+        let is_alias = is_alias_def(interner, name, &canon)
+            || deprecated_annotation::candidate(interner, &canon);
+        let annotation = export_annotation::recognized(interner, &canon)
+            || deprecated_annotation::recognized(interner, &canon);
         let a5_call_alias = classify_a5_call_alias(interner, &canon, is_alias);
         let is_live_op = matches!(
             a6_prov,
             MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
         );
         let e = self.entries.entry(name).or_default();
+        e.non_specifier_def |= !compiler_call::specifier_body(interner, &canon);
         if !e.user_def || e.conditional_member_defs.is_some() {
             e.conditional_member_defs =
                 conditional_last_member::Definition::read(interner, &canon, def_site.as_ref()).map(
@@ -1607,6 +1729,7 @@ impl NameTable {
         Self::record_a6_macro_prov(e, a6_prov);
         if e.user_def {
             if e.first_canon.as_ref().is_some_and(|first| *first != canon) {
+                e.has_differing_defs = true;
                 e.unstable_evidence = true;
                 if e.unstable_witness.is_none() {
                     e.unstable_witness = witness;
@@ -1615,6 +1738,9 @@ impl NameTable {
         } else {
             e.user_def = true;
             e.first_canon = Some(canon);
+        }
+        if in_prefix || (!cmdline && def_site.is_none()) {
+            e.disqualified_for_local_bracket = true;
         }
         e.cmdline |= cmdline;
         e.defined_in_prefix |= in_prefix;
@@ -1664,6 +1790,7 @@ impl NameTable {
         e.has_type_head_keyword |= parsed.has_type_head_keyword;
         e.has_non_inert_pragma |= has_non_inert_pragma;
         e.has_alias_def |= is_alias;
+        e.non_annotation_def |= !annotation;
         e.a5_call_alias.record(a5_call_alias);
         e.cc |= parsed.cc;
         e.has_paste |= parsed.has_paste;
@@ -1939,14 +2066,25 @@ impl NameTable {
             let e = self.entries.get_mut(&sym).expect("key exists");
             e.breaks_b3 |= b3;
             e.uses_ft_exempted = ft_hit;
-            let is_open = e.is_open();
+            let mixed_kind = e.any_obj_like && e.any_func_like;
+            let local_bracket_closed = e.local_bracket_candidate
+                && !e.breaks_b()
+                && !e.paren_unbalanced
+                && !e.bracket_unbalanced
+                && !e.has_non_inert_pragma
+                && !mixed_kind;
+            e.local_bracket_closed = local_bracket_closed;
+            if local_bracket_closed {
+                e.unstable_witness = None;
+            }
+            let is_open = e.is_effective_open();
 
             // Base `unstable(n)`.
             e.unstable_local = is_open
                 || e.platform_def
                 || e.paren_unbalanced
                 || (!is_platform && e.has_paste)
-                || e.unstable_evidence
+                || (e.unstable_evidence && !local_bracket_closed)
                 || self.all_unstable;
             e.unstable = e.unstable_local;
             if is_open && e.unstable_witness.is_none() {
@@ -1972,13 +2110,15 @@ impl NameTable {
                 } else if e.has_alias_def {
                     A5Deps::Unknown(
                         ExternalMacroUnknown::MacroAlias,
-                        Some(interner.as_str(sym).to_owned()),
+                        vec![interner.as_str(sym).to_owned()],
                     )
                 } else if e.has_undef {
                     A5Deps::Unknown(
                         ExternalMacroUnknown::UndefRedefChain,
-                        Some(interner.as_str(sym).to_owned()),
+                        vec![interner.as_str(sym).to_owned()],
                     )
+                } else if let Some(deps) = e.annotation_deps.take() {
+                    *deps
                 } else {
                     A5Deps::single(interner.as_str(sym))
                 };
@@ -2039,7 +2179,7 @@ impl NameTable {
                             if self_is_alias {
                                 add_a5_deps = A5Deps::Unknown(
                                     ExternalMacroUnknown::MacroAlias,
-                                    Some(interner.as_str(sym).to_owned()),
+                                    vec![interner.as_str(sym).to_owned()],
                                 );
                             } else {
                                 add_a5_deps.merge(&re.a5_deps);
@@ -2108,12 +2248,12 @@ impl NameTable {
                     if e.has_alias_def {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::MacroAlias,
-                            Some(interner.as_str(sym).to_owned()),
+                            vec![interner.as_str(sym).to_owned()],
                         );
-                    } else if e.is_open() && e.has_undef {
+                    } else if e.is_effective_open() && e.has_undef {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::UndefRedefChain,
-                            Some(interner.as_str(sym).to_owned()),
+                            vec![interner.as_str(sym).to_owned()],
                         );
                     }
                     if e.a5_deps != prev {
@@ -2171,11 +2311,12 @@ impl NameTable {
                 let e = &self.entries[&sym];
                 e.has_paste
                     && e.first_canon.as_ref().is_some_and(|c| !c.variadic)
-                    && !e.is_open()
+                    && !e.has_differing_defs
+                    && !e.is_effective_open()
                     && !e.platform_def
                     && !e.paren_unbalanced
                     && !e.breaks_b()
-                    && !e.unstable_evidence
+                    && (!e.unstable_evidence || e.local_bracket_closed)
                     && !self.all_unstable
                     && e.pragma_targets.is_empty()
                     && e.body_refs.iter().all(|r| {
@@ -2197,14 +2338,14 @@ impl NameTable {
         for &sym in &syms {
             let pragma_tainted = self.all_unstable || self.pragma_pushed_or_popped.contains(&sym);
             let e = self.entries.get_mut(&sym).expect("key exists");
-            let local_unstable_a6 = e.is_open()
+            let local_unstable_a6 = e.is_effective_open()
                 || e.platform_def
                 || pragma_tainted
-                || e.live_unstable_evidence
+                || (e.live_unstable_evidence && !e.local_bracket_closed)
                 || e.live_paren_unbalanced
                 || e.live_has_paste;
             e.unstable_a6 = local_unstable_a6;
-            if local_unstable_a6 {
+            if local_unstable_a6 || e.local_bracket_closed {
                 e.a6_deps = A6Deps::None;
             } else {
                 let mut deps = A6Deps::None;
@@ -2301,6 +2442,7 @@ impl NameTable {
             return BoundaryEffect::NonBoundary;
         };
         if !e.user_def
+            || e.has_differing_defs
             || e.unstable_local
             || e.paste_star
             || e.breaks_b()
@@ -2420,7 +2562,13 @@ impl NameTable {
         let Some(e) = self.entries.get(&sym) else {
             return BoundaryEffect::NonBoundary;
         };
-        if !e.user_def || e.platform_def || e.cmdline || e.unstable || e.paste_star {
+        if !e.user_def
+            || e.has_differing_defs
+            || e.platform_def
+            || e.is_effective_open()
+            || e.unstable
+            || e.paste_star
+        {
             return BoundaryEffect::NonBoundary;
         }
         let Some(def) = &e.first_canon else {
@@ -2497,8 +2645,9 @@ impl NameTable {
     ) -> Option<(i32, i32)> {
         let e = self.entries.get(&sym)?;
         if !e.user_def
+            || e.has_differing_defs
             || e.platform_def
-            || e.cmdline
+            || e.is_effective_open()
             || e.any_func_like
             || e.unstable
             || e.paste_star
@@ -2680,6 +2829,7 @@ enum WholeFileDeadGuard {
 /// Temporary Pass-1 scan output for one user file instance.
 struct RawInstance {
     base: Loc,
+    in_prefix: bool,
     row_mismatch: bool,
     /// Top-level (`cond_stack` empty) candidate include guard `(opener, macro)`.
     top_guard_candidate: Option<(CondIx, Symbol)>,
@@ -2791,7 +2941,7 @@ impl InstanceScan {
         // An admitted A5 route already covers this hazard, except that when A6
         // is enabled and the standalone A5 route is `Unknown`, a complete
         // combined A5+A6 proof (`Known` names + non-empty `Known` arms admitted
-        // by `options.a5`) closes it without leaving A5 `Unknown` (WP-5295,
+        // by `options`) closes it without leaving A5 `Unknown` (WP-5295,
         // WP-5317, WP-5325).
         let cancellation = h
             .cancelled_after_a5
@@ -2801,7 +2951,7 @@ impl InstanceScan {
         let a5_route = cancellation
             .into_iter()
             .chain(h.waived_by_a5.as_deref())
-            .filter(|deps| a5_policy_admits(&options.a5, deps))
+            .filter(|deps| a5_policy_admits(options, deps))
             .min_by_key(|deps| {
                 options.a6_observed_configurations && matches!(deps, A5Deps::Unknown(_, _))
             });
@@ -2810,17 +2960,21 @@ impl InstanceScan {
             && let Some(pair) = &h.waived_by_a5_and_a6
         {
             let (a5_deps, a6_deps) = pair.as_ref();
-            if matches!(a5_deps, A5Deps::Known(_))
+            if matches!(a5_deps, A5Deps::Known(..))
+                && !matches!(
+                    a5_deps,
+                    A5Deps::Known(_, Some(arms)) if !matches!(arms.as_ref(), A6Deps::Known(k) if !k.is_empty())
+                )
                 && matches!(a6_deps, A6Deps::Known(known) if !known.is_empty())
-                && a5_policy_admits(&options.a5, a5_deps)
+                && a5_policy_admits(options, a5_deps)
             {
-                ev.record_a5(a5_deps);
+                ev.record_a5(a5_deps, options);
                 ev.record_a6(a6_deps);
                 return true;
             }
         }
         if let Some(deps) = a5_route {
-            ev.record_a5(deps);
+            ev.record_a5(deps, options);
             return true;
         }
         if options.a6_observed_configurations {
@@ -2832,8 +2986,8 @@ impl InstanceScan {
             }
             if let Some(pair) = &h.waived_by_a5_and_a6 {
                 let (a5_deps, a6_deps) = pair.as_ref();
-                if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
-                    ev.record_a5(a5_deps);
+                if a6_deps.is_admissible() && a5_policy_admits(options, a5_deps) {
+                    ev.record_a5(a5_deps, options);
                     ev.record_a6(a6_deps);
                     return true;
                 }
@@ -2914,7 +3068,11 @@ impl InstanceScan {
                     entry.2.merge(d6);
                 }
                 (Some(d5_unk @ A5Deps::Unknown(_, _)), None, Some((d5, d6)))
-                    if matches!(d5, A5Deps::Known(_))
+                    if matches!(d5, A5Deps::Known(..))
+                        && !matches!(
+                            d5,
+                            A5Deps::Known(_, Some(arms)) if !matches!(arms.as_ref(), A6Deps::Known(k) if !k.is_empty())
+                        )
                         && matches!(d6, A6Deps::Known(arms) if !arms.is_empty()) =>
                 {
                     let entry = a5_unknown_or_both.get_or_insert((
@@ -3056,6 +3214,11 @@ struct Pass1Deferred {
     /// Skipped `#include` sites queued during Pass 1 for discovery once all
     /// live user instances have recorded their candidate include guards.
     skipped_inc_to_discover: Vec<PendingSkippedInc>,
+    /// Every non-`defined` identifier appearing in any conditional directive
+    /// (`#if`/`#ifdef`/`#ifndef`/`#elif`/`#elifdef`/`#elifndef`, live or
+    /// skipped, guard or non-guard), used to disqualify local define/`#undef`
+    /// brackets (WP-5314).
+    cond_mentioned: FxHashSet<Symbol>,
 }
 
 /// Classification of an inclusion site for Rule E (single entry).
@@ -3105,6 +3268,10 @@ struct RuleEA5SkippedSite {
 
 /// Lazily built, cached configuration-scope index for a finished unit.
 pub(crate) struct ConfigScopeIndex {
+    macro_sites: provenance::Index,
+    /// Keep the exact snapshot of transitive skipped user headers. The
+    /// per-command annotation check must see the same text as placement.
+    skipped_sources: Option<Box<SourceManager>>,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -3500,6 +3667,9 @@ impl SkippedHeaderCache {
                                     opts,
                                     ck,
                                 );
+                                for &sym in &cond_scan.all_idents {
+                                    deferred.cond_mentioned.insert(sym);
+                                }
                                 let is_own_guard_opener =
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
                                 if !is_own_guard_opener {
@@ -3566,6 +3736,12 @@ impl SkippedHeaderCache {
                                             &a6_prov,
                                         );
                                         if let Some(sym) = defined_name {
+                                            table.macro_sites.skipped(
+                                                sym,
+                                                &self.scratch_sm,
+                                                hash,
+                                                true,
+                                            );
                                             macro_ops.push((sym, true));
                                             events.push(ScanEvent::MacroOp {
                                                 hash,
@@ -3593,6 +3769,12 @@ impl SkippedHeaderCache {
                                                 }
                                             };
                                             table.mark_user_undef(sym, witness, &a6_prov);
+                                            table.macro_sites.skipped(
+                                                sym,
+                                                &self.scratch_sm,
+                                                hash,
+                                                false,
+                                            );
                                             macro_ops.push((sym, false));
                                             undef_sym = Some(sym);
                                         }
@@ -3894,6 +4076,7 @@ impl SkippedHeaderCache {
 
         // Step 2b: evaluate each unique skipped file locally (ONCE per file)
         // against the finalized `NameTable`.
+        let any_unread = self.has_any_unread_include();
         let mut local_eval: FxHashMap<&SkippedTargetKey, SkippedFileLocal> = FxHashMap::default();
         for (key, raw) in &self.files {
             local_eval.insert(
@@ -3903,6 +4086,7 @@ impl SkippedHeaderCache {
                     interner,
                     opts,
                     table,
+                    any_unread,
                     skipped_ft_keys.contains(key),
                     pragma_op_sym,
                     va_opt_sym,
@@ -4299,6 +4483,7 @@ fn eval_skipped_file_local(
     interner: &Interner,
     opts: LexOptions,
     table: &NameTable,
+    any_unread_skipped_include: bool,
     has_ft_exemption: bool,
     pragma_op_sym: Symbol,
     va_opt_sym: Symbol,
@@ -5049,11 +5234,16 @@ fn eval_skipped_file_local(
 
                 // If `sym` is locally provably `#undef`'d (unconditional `#undef`
                 // or `#ifdef M / #undef M / #endif` with no intervening `#define`
-                // or `#include`), it cannot expand as a macro in any `C'`.
+                // or `#include`), or all its TU definitions are closed local
+                // `#define`/`#undef` brackets outside this skipped header, it
+                // cannot expand as a macro in any `C'`.
                 let locally_undef = !table.all_unstable
                     && !table.pragma_pushed_or_popped.contains(&sym)
                     && stack.last().map_or(&top_known_undef, |f| &f.known_undef).contains(&sym);
-                if locally_undef {
+                let outside_closed_bracket = table.entries.get(&sym).is_some_and(|e| {
+                    e.is_provably_undef_at(None, Loc::INVALID, any_unread_skipped_include)
+                });
+                if locally_undef || outside_closed_bracket {
                     if let Some(frame) = stack.last_mut() {
                         frame.arm_ends_boundary = false;
                     }
@@ -5113,8 +5303,16 @@ fn eval_skipped_file_local(
                     Some(ScanEvent::Punct { punct: Punct::LParen, .. })
                 ) {
                     num_groups += 1;
-                    let arg_scan =
-                        scan_macro_group(events, next_i, interner, table, va_opt_sym, None);
+                    let arg_scan = scan_macro_group(
+                        events,
+                        next_i,
+                        interner,
+                        table,
+                        va_opt_sym,
+                        None,
+                        None,
+                        any_unread_skipped_include,
+                    );
                     next_i = arg_scan.end_i;
                     if num_groups == 1 {
                         first_group_pp_mask = arg_scan.piece_pp_mask;
@@ -5198,7 +5396,7 @@ fn eval_skipped_file_local(
                     && is_unstable
                     && entry.any_func_like
                     && (num_groups == 0 || arg_stopped || arg_scope_kw_or_bracket))
-                    || (entry.is_open()
+                    || (entry.is_effective_open()
                         && num_groups > 0
                         && (arg_stopped || arg_scope_kw_or_bracket))
                 {
@@ -5251,6 +5449,15 @@ fn eval_skipped_file_local(
 
                 let beff = if !is_unstable && !entry.paste_star {
                     entry.boundary_effect
+                } else if static_paste_closed
+                    && entry.first_canon.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.tokens.last(),
+                            Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
+                        )
+                    })
+                {
+                    BoundaryEffect::EndsAtBoundary
                 } else if !is_hot
                     && !arg_hot
                     && !arg_stopped
@@ -5388,6 +5595,8 @@ impl ConfigScopeIndex {
     fn build(ast: &Ast, sm: &SourceManager, pp: &PpRecord, index: &PlacementIndex) -> Self {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
+                macro_sites: provenance::Index::default(),
+                skipped_sources: None,
                 has_bmi_image: true,
                 any_unread_skipped_include: false,
                 defined_in_macro: DefinedInMacro::Absent,
@@ -5710,11 +5919,12 @@ impl ConfigScopeIndex {
         // A wrapper reached before its definition is itself open. Invalidate
         // its operand exemption and continue until no wrapper is removed.
         let reach = std::mem::take(&mut table.reach);
-        loop {
+        let complete = loop {
             let previous = ft_wrappers.len();
-            reach.resolve(
+            let complete = reach.resolve(
                 &mut table,
-                &cond_reach::Context {
+                &mut cond_reach::Context {
+                    graph: None,
                     sm,
                     index,
                     pp,
@@ -5724,13 +5934,14 @@ impl ConfigScopeIndex {
                     prefix: &prefix_order,
                     wrappers: &ft_wrappers,
                     systems: &tu_system_instances,
+                    scratch: Some(&skipped_cache.scratch_sm),
                 },
             );
             ft_wrappers.retain(|id, _| !table.entries[id].is_open());
-            if previous == ft_wrappers.len() {
-                break;
+            if !complete || previous == ft_wrappers.len() {
+                break complete;
             }
-        }
+        };
         drop(reach);
         let mut ft_assumption_sites: FxHashMap<Loc, Vec<Loc>> = FxHashMap::default();
         for &(base, hash) in &deferred.direct_ft_sites {
@@ -5751,8 +5962,9 @@ impl ConfigScopeIndex {
             }
         }
 
-        // The old written-test rule must remain a subset of this closure.
-        if cfg!(debug_assertions) {
+        // The old written-test rule must remain a subset of a completed
+        // closure. A1 aborts the traversal and refuses the whole unit.
+        if cfg!(debug_assertions) && complete {
             let old_open =
                 |sym: &Symbol| table.entries.get(sym).is_some_and(|e| e.has_def() || e.tested);
             for &(opener, sym, _) in &deferred.guard_if_idents {
@@ -5775,13 +5987,35 @@ impl ConfigScopeIndex {
         // `push_macro`/`pop_macro` strings when mentioned inside a conditional arm.
         attach_pragma_macro_witnesses(pp, &confirmed_guards, &raw_instances, &mut table);
 
-        // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
-        // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
-        table.finalize(sm, pp, &interner, &cond_arm_map);
-
         let pragma_op_sym = interner.intern("_Pragma");
         let va_opt_sym = interner.intern("__VA_OPT__");
         let defined_sym = interner.intern("defined");
+
+        // Certify local define/`#undef` brackets (WP-5314) before fixpoint
+        // closures run so their `#undef` does not taint mentions strictly
+        // inside `[define, undef)` and static paste closure can cover them.
+        detect_local_undef_brackets(
+            pp,
+            &interner,
+            pragma_op_sym,
+            &raw_instances,
+            &skipped_cache,
+            &deferred.cond_mentioned,
+            &mut table,
+        );
+
+        // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
+        // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
+        export_annotation::close_aliases(
+            ast,
+            sm,
+            pp,
+            &cond_arm_map,
+            &interner,
+            &mut table,
+            &skipped_cache.scratch_sm,
+        );
+        table.finalize(sm, pp, &interner, &cond_arm_map);
 
         // Evaluate all discovered skipped `#include` sites against the finalized
         // `NameTable` (memoized per canonical target key, cycle-safe, bounded).
@@ -6192,8 +6426,11 @@ impl ConfigScopeIndex {
                     .any(|&(_, hash, _)| !skipped_cache.sites.contains_key(&hash)),
         );
         Self {
+            skipped_sources: (!skipped_cache.files.is_empty())
+                .then(|| Box::new(skipped_cache.scratch_sm)),
             has_bmi_image,
             any_unread_skipped_include,
+            macro_sites: table.macro_sites.finish(&interner),
             defined_in_macro: table.defined_in_macro,
             cond_arm_map,
             instances,
@@ -6318,7 +6555,7 @@ impl<'a> HazardSink<'a> {
         {
             self.first_unknown_a5 = Some(A5UnknownContributor {
                 reason: *reason,
-                macro_name: macro_name.clone(),
+                macro_name: macro_name.first().cloned(),
                 chain_opener,
                 raising_site,
             });
@@ -6358,6 +6595,7 @@ fn simple_hazard(
         a5_macros: AssumedExternalMacros::None,
         a5_unknown_reason: None,
         a5_unknown_macro: None,
+        a5_unknown_provenance: Vec::new(),
         a6_receipt: AssumedObservedArms::None,
         waived_by: PlacementAssumptions::NONE,
     }
@@ -6454,6 +6692,7 @@ pub(crate) fn collect_config_scope_hazards(
     )
     .unwrap_or_default();
     dedup_hazards_in_place(&mut sink.hazards);
+    provenance::complete_report(ast, sm, pp, &mut sink.hazards);
     let verdict = if let Some(reason) = sink.first_refusal {
         Err(reason)
     } else {
@@ -6519,6 +6758,7 @@ fn check_config_scope(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: AssumedObservedArms::None,
                 waived_by: PlacementAssumptions::NONE,
             });
@@ -6979,7 +7219,7 @@ fn evaluate_instance_hazard(
             h.cancelled_after_a5
                 .as_ref()
                 .filter(|(until, deps)| {
-                    at.is_none_or(|a| *until < a) && a5_policy_admits(&options.a5, deps)
+                    at.is_none_or(|a| *until < a) && a5_policy_admits(options, deps)
                 })
                 .map(|(_, deps)| (deps.as_ref(), true))
         })
@@ -6988,7 +7228,7 @@ fn evaluate_instance_hazard(
         .then(|| {
             h.waived_by_a5
                 .as_deref()
-                .filter(|deps| a5_policy_admits(&options.a5, deps))
+                .filter(|deps| a5_policy_admits(options, deps))
                 .map(|deps| (deps, false))
         })
         .flatten();
@@ -6999,17 +7239,21 @@ fn evaluate_instance_hazard(
     if options.a6_observed_configurations
         && matches!(a5_route, Some((A5Deps::Unknown(_, _), _)))
         && let Some(pair) = &h.waived_by_a5_and_a6
-        && matches!(pair.0, A5Deps::Known(_))
+        && matches!(pair.0, A5Deps::Known(..))
+        && !matches!(
+            &pair.0,
+            A5Deps::Known(_, Some(arms)) if !matches!(arms.as_ref(), A6Deps::Known(k) if !k.is_empty())
+        )
         && matches!(&pair.1, A6Deps::Known(known) if !known.is_empty())
-        && a5_policy_admits(&options.a5, &pair.0)
+        && a5_policy_admits(options, &pair.0)
     {
-        evidence.record_a5(&pair.0);
+        evidence.record_a5(&pair.0, options);
         evidence.record_a6(&pair.1);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
         waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
         used_a5_and_a6 = true;
     } else if let Some((deps, is_paired)) = a5_route {
-        evidence.record_a5(deps);
+        evidence.record_a5(deps, options);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
         if is_paired {
             waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
@@ -7022,8 +7266,8 @@ fn evaluate_instance_hazard(
             waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
         } else if let Some(pair) = &h.waived_by_a5_and_a6 {
             let (a5_deps, a6_deps) = pair.as_ref();
-            if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
-                evidence.record_a5(a5_deps);
+            if a6_deps.is_admissible() && a5_policy_admits(options, a5_deps) {
+                evidence.record_a5(a5_deps, options);
                 evidence.record_a6(a6_deps);
                 waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
                 waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
@@ -7122,6 +7366,8 @@ fn evaluate_instance_hazard(
         a5_macros,
         a5_unknown_reason,
         a5_unknown_macro,
+        a5_unknown_provenance: a5_deps_opt
+            .map_or_else(Vec::new, |deps| provenance::placement(deps, sm, pp, cs, options)),
         a6_receipt,
         waived_by,
     })
@@ -7207,6 +7453,7 @@ fn same_hazard_payload(a: &PlacementHazard, b: &PlacementHazard) -> bool {
         && a.a5_macros == b.a5_macros
         && a.a5_unknown_reason == b.a5_unknown_reason
         && a.a5_unknown_macro == b.a5_unknown_macro
+        && a.a5_unknown_provenance == b.a5_unknown_provenance
         && a.a6_receipt == b.a6_receipt
         && a.waived_by == b.waived_by
 }
@@ -7561,7 +7808,7 @@ fn is_site_provably_dead(
         if tu_cmp_paths(cs, &other_sp, site_path) != std::cmp::Ordering::Less {
             continue;
         }
-        if !a5_policy_admits(&options.a5, &other.a5_deps) {
+        if !a5_policy_admits(options, &other.a5_deps) {
             return false;
         }
         for step in &p_path {
@@ -7674,6 +7921,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7766,9 +8014,9 @@ fn check_rule_e_on_includer_path(
             {
                 continue;
             }
-            if a5_policy_admits(&options.a5, &site.a5_deps) {
+            if a5_policy_admits(options, &site.a5_deps) {
                 evidence.insert_assumptions(site.assumptions);
-                evidence.record_a5(&site.a5_deps);
+                evidence.record_a5(&site.a5_deps, options);
                 if let Some(sink) = sink.as_deref_mut() {
                     sink.record_unknown_a5_deps(
                         &site.a5_deps,
@@ -7858,6 +8106,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7888,6 +8137,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: merged_a6.to_public(),
                     waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                 });
@@ -7918,6 +8168,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7948,6 +8199,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7980,6 +8232,7 @@ fn check_rule_e_on_includer_path(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: used_a6.to_public(),
                 waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
             });
@@ -8017,6 +8270,7 @@ fn check_prefix_instance(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: inst.live_boundary_a6_deps.to_public(),
                     waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                 });
@@ -8037,6 +8291,7 @@ fn check_prefix_instance(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: inst.live_boundary_a6_deps.to_public(),
                 waived_by: PlacementAssumptions::NONE,
             });
@@ -8121,6 +8376,7 @@ fn check_instance_in_span_exempt(
             a5_macros: AssumedExternalMacros::None,
             a5_unknown_reason: None,
             a5_unknown_macro: None,
+            a5_unknown_provenance: Vec::new(),
             a6_receipt: AssumedObservedArms::None,
             waived_by: PlacementAssumptions::NONE,
         });
@@ -8444,6 +8700,7 @@ fn check_enclosing_openings_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -8641,9 +8898,9 @@ fn check_gap_r4(
             continue;
         }
         if let Some(deps) = &m.matched_paired_closer_a5 {
-            if a5_policy_admits(&options.a5, deps) {
+            if a5_policy_admits(options, deps) {
                 evidence.insert_assumptions(PlacementAssumptions::R1_PAIRED_CHAINS);
-                evidence.record_a5(deps);
+                evidence.record_a5(deps, options);
                 if let Some(sink) = sink.as_deref_mut() {
                     let raising_site = site_of_span(sm, m.lo, m.hi);
                     let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
@@ -8663,6 +8920,7 @@ fn check_gap_r4(
                         a5_macros: deps.to_public(),
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
+                        a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
                         a6_receipt: AssumedObservedArms::None,
                         waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
                             .union(PlacementAssumptions::R1_PAIRED_CHAINS),
@@ -8693,6 +8951,7 @@ fn check_gap_r4(
                         a5_macros: deps.to_public(),
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
+                        a5_unknown_provenance: provenance::placement(deps, sm, pp, cs, options),
                         a6_receipt: AssumedObservedArms::None,
                         waived_by: PlacementAssumptions::NONE,
                     });
@@ -8736,6 +8995,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt,
                         waived_by: PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER,
                     });
@@ -8771,6 +9031,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: deps.to_public(),
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                     });
@@ -8807,6 +9068,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -8856,6 +9118,7 @@ fn check_gap_r4(
                             a5_macros: AssumedExternalMacros::None,
                             a5_unknown_reason: None,
                             a5_unknown_macro: None,
+                            a5_unknown_provenance: Vec::new(),
                             a6_receipt: deps_opt
                                 .map_or(AssumedObservedArms::None, A6Deps::to_public),
                             waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
@@ -8877,6 +9140,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                         waived_by: PlacementAssumptions::NONE,
                     });
@@ -8913,6 +9177,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -8937,6 +9202,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: child.live_boundary_a6_deps.to_public(),
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                     });
@@ -8957,6 +9223,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: child.live_boundary_a6_deps.to_public(),
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -9017,6 +9284,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                     waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                 });
@@ -9039,6 +9307,7 @@ fn check_gap_r4(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                 waived_by: PlacementAssumptions::NONE,
             });
@@ -9233,6 +9502,11 @@ fn lex_builtin_buffer(
                                 table.mark_cmdline_undef(sym);
                             } else {
                                 table.mark_unstable(sym, None);
+                                table
+                                    .entries
+                                    .entry(sym)
+                                    .or_default()
+                                    .disqualified_for_local_bracket = true;
                             }
                         }
                         consume_to_eod(&mut lexer, target.kind);
@@ -9373,6 +9647,7 @@ fn lex_user_instance(
     let Some(len) = sm.file_len(file) else {
         return RawInstance {
             base,
+            in_prefix,
             row_mismatch: true,
             top_guard_candidate: None,
             direct_guard_define_hash: None,
@@ -9431,6 +9706,9 @@ fn lex_user_instance(
                     let kw = interner.as_str(id);
                     if let Some(ck) = parse_cond_kind(kw) {
                         let cond_scan = scan_cond_directive(sm, &mut lexer, interner, opts, ck);
+                        for &sym in &cond_scan.all_idents {
+                            deferred.cond_mentioned.insert(sym);
+                        }
                         if let Some(&cix) = expected_conds.get(cond_cursor)
                             && pp.cond(cix).hash == hash
                             && pp.cond(cix).kind() == ck
@@ -9485,6 +9763,12 @@ fn lex_user_instance(
                                 if !cond_scan.direct_ft_idents.is_empty() {
                                     for sym in cond_scan.direct_ft_idents {
                                         table.feature_test_exempted.insert(sym);
+                                    }
+                                    if compiler_call::specifier_test(
+                                        interner,
+                                        cond_scan.norm.as_ref(),
+                                    ) {
+                                        table.specifier_chains.insert(opener);
                                     }
                                     deferred.direct_ft_sites.push((base, hash));
                                 }
@@ -9559,6 +9843,12 @@ fn lex_user_instance(
                                 if let Some(sym) = defined_name {
                                     let (guard_only_cond, in_other_cond) =
                                         classify_macro_op_cond(&cond_stack, top_guard_candidate);
+                                    table.macro_sites.entered(
+                                        sym,
+                                        hash,
+                                        true,
+                                        outer_non_live.is_some(),
+                                    );
                                     macro_ops.push(RawMacroOp {
                                         hash,
                                         sym,
@@ -9608,6 +9898,12 @@ fn lex_user_instance(
                                     table.mark_user_undef(sym, ng, &a6_prov);
                                     let (guard_only_cond, in_other_cond) =
                                         classify_macro_op_cond(&cond_stack, top_guard_candidate);
+                                    table.macro_sites.entered(
+                                        sym,
+                                        hash,
+                                        false,
+                                        outer_non_live.is_some(),
+                                    );
                                     macro_ops.push(RawMacroOp {
                                         hash,
                                         sym,
@@ -9769,6 +10065,7 @@ fn lex_user_instance(
 
     RawInstance {
         base,
+        in_prefix,
         row_mismatch,
         top_guard_candidate,
         direct_guard_define_hash,
@@ -9852,6 +10149,275 @@ fn attach_pragma_macro_witnesses(
                 }
                 _ => {}
             }
+        }
+    }
+}
+
+/// Detects macros whose sole local instability is one or more disjoint closed
+/// `#define` / `#undef` brackets in live user file instances (spec/ast.md
+/// §4.3.1, WP-5314):
+/// - every `#define` of `n` in the TU is a live `#define` in a non-prefix live
+///   user instance paired with a live `#undef` in the same instance at the
+///   exact same conditional nesting, with no intervening `#include`,
+///   conditional directive, non-inert directive, non-inert `_Pragma`, or lex
+///   error;
+/// - no other `#define`, `#undef`, platform definition, prefix-file definition,
+///   definedness/conditional-expression mention, `#include`-operand mention,
+///   `#define`-body reference, or `push_macro`/`pop_macro` for `n` anywhere in
+///   the TU (live or skipped);
+/// - when `n` is named on the command line (`-D`/`-U`), requires a single
+///   canonically identical bracket (`!has_differing_defs`) and zero running-text
+///   occurrences of `n` outside `[define, undef)` anywhere in the TU;
+/// - when `n` is NOT named on the command line (`!cmdline`), ordinary
+///   running-text identifiers spelling `n` outside every bracket range are
+///   provably undefined in every configuration `C'` (assuming no unread skipped
+///   `#include`) and do not poison or invalidate the brackets.
+#[allow(clippy::too_many_lines)]
+fn detect_local_undef_brackets(
+    pp: &PpRecord,
+    interner: &Interner,
+    pragma_op_sym: Symbol,
+    raw_instances: &[RawInstance],
+    skipped_cache: &SkippedHeaderCache,
+    cond_mentioned: &FxHashSet<Symbol>,
+    table: &mut NameTable,
+) {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BracketState {
+        Unseen,
+        Open(usize, Loc),
+        Closed,
+        Invalid,
+    }
+
+    struct CandidateBracket {
+        state: BracketState,
+        ranges: Vec<(Loc, Loc, Loc)>,
+        has_outside_ident: bool,
+    }
+
+    if table.all_unstable {
+        return;
+    }
+
+    let mut candidates: FxHashSet<Symbol> = table
+        .entries
+        .iter()
+        .filter_map(|(&sym, e)| {
+            let name = interner.as_str(sym);
+            let cmdline_differing = e.cmdline && e.has_differing_defs;
+            (e.user_def
+                && e.has_undef
+                && !e.platform_def
+                && !e.defined_in_prefix
+                && !e.tested
+                && !cmdline_differing
+                && !e.disqualified_for_local_bracket
+                && !table.pragma_pushed_or_popped.contains(&sym)
+                && e.pragma_targets.is_empty()
+                && !cond_mentioned.contains(&sym)
+                && name != "defined"
+                && !is_fixed_builtin_macro(name))
+            .then_some(sym)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+
+    // Disqualify any candidate referenced inside ANY `#define` replacement body
+    // (live or skipped, user or platform, command-line or prefix), because
+    // another macro could expand it outside `[define, undef)`.
+    for e in table.entries.values() {
+        for r in &e.body_refs {
+            candidates.remove(r);
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+
+    // Disqualify any candidate `#define`d/`#undef`d or used in a `#include`
+    // operand inside a skipped `#include` file; record ordinary running-text
+    // identifiers in skipped headers as outside occurrences.
+    let mut skipped_outside_idents: FxHashSet<Symbol> = FxHashSet::default();
+    for raw in skipped_cache.files.values() {
+        for ev in &raw.events {
+            match ev {
+                ScanEvent::MacroOp { sym, .. } => {
+                    candidates.remove(sym);
+                }
+                ScanEvent::Ident { sym, .. } => {
+                    if candidates.contains(sym) {
+                        skipped_outside_idents.insert(*sym);
+                    }
+                }
+                ScanEvent::Include { operand_idents, .. } => {
+                    for sym in operand_idents {
+                        candidates.remove(sym);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+
+    let mut states: FxHashMap<Symbol, CandidateBracket> = candidates
+        .into_iter()
+        .map(|sym| {
+            let has_outside_ident = skipped_outside_idents.contains(&sym);
+            (
+                sym,
+                CandidateBracket {
+                    state: BracketState::Unseen,
+                    ranges: Vec::new(),
+                    has_outside_ident,
+                },
+            )
+        })
+        .collect();
+    let mut currently_open: Vec<Symbol> = Vec::new();
+
+    for (inst_idx, raw) in raw_instances.iter().enumerate() {
+        let valid_inst = !raw.row_mismatch && !raw.in_prefix;
+        let mut cond_live_stack: Vec<bool> = Vec::new();
+        for (ev_idx, ev) in raw.events.iter().enumerate() {
+            let all_live = cond_live_stack.iter().all(|&b| b);
+            match ev {
+                &ScanEvent::Cond { cond_ix, .. } => {
+                    for open_sym in currently_open.drain(..) {
+                        if let Some(cb) = states.get_mut(&open_sym) {
+                            cb.state = BracketState::Invalid;
+                        }
+                    }
+                    let crow = pp.cond(cond_ix);
+                    let is_taken = crow.outcome() == CondOutcome::Taken;
+                    match crow.kind() {
+                        CondKind::If | CondKind::Ifdef | CondKind::Ifndef => {
+                            cond_live_stack.push(is_taken);
+                        }
+                        CondKind::Elif
+                        | CondKind::Elifdef
+                        | CondKind::Elifndef
+                        | CondKind::Else => {
+                            if let Some(top) = cond_live_stack.last_mut() {
+                                *top = is_taken;
+                            }
+                        }
+                        CondKind::Endif => {
+                            let _ = cond_live_stack.pop();
+                        }
+                    }
+                }
+                ScanEvent::Include { operand_idents, .. } => {
+                    for open_sym in currently_open.drain(..) {
+                        if let Some(cb) = states.get_mut(&open_sym) {
+                            cb.state = BracketState::Invalid;
+                        }
+                    }
+                    for sym in operand_idents {
+                        if let Some(cb) = states.get_mut(sym) {
+                            cb.state = BracketState::Invalid;
+                        }
+                    }
+                }
+                ScanEvent::NonInertDir { .. } | ScanEvent::LexError { .. } => {
+                    for open_sym in currently_open.drain(..) {
+                        if let Some(cb) = states.get_mut(&open_sym) {
+                            cb.state = BracketState::Invalid;
+                        }
+                    }
+                }
+                &ScanEvent::MacroOp { hash, sym, is_define } => {
+                    if let Some(cb) = states.get_mut(&sym) {
+                        if is_define {
+                            if matches!(cb.state, BracketState::Unseen | BracketState::Closed)
+                                && all_live
+                                && valid_inst
+                            {
+                                cb.state = BracketState::Open(inst_idx, hash);
+                                currently_open.push(sym);
+                            } else {
+                                if matches!(cb.state, BracketState::Open(..)) {
+                                    currently_open.retain(|&s| s != sym);
+                                }
+                                cb.state = BracketState::Invalid;
+                            }
+                        } else if let BracketState::Open(open_inst, def_hash) = cb.state
+                            && open_inst == inst_idx
+                            && all_live
+                            && valid_inst
+                        {
+                            cb.state = BracketState::Closed;
+                            cb.ranges.push((raw.base, def_hash, hash));
+                            currently_open.retain(|&s| s != sym);
+                        } else {
+                            if matches!(cb.state, BracketState::Open(..)) {
+                                currently_open.retain(|&s| s != sym);
+                            }
+                            cb.state = BracketState::Invalid;
+                        }
+                    }
+                }
+                &ScanEvent::Ident { sym, .. } => {
+                    if sym == pragma_op_sym && !currently_open.is_empty() {
+                        let is_inert_pragma = matches!(
+                            raw.events.get(ev_idx + 1..),
+                            Some([
+                                ScanEvent::Punct { punct: Punct::LParen, .. },
+                                ScanEvent::StringTok { pragma_inert: true },
+                                ScanEvent::Punct { punct: Punct::RParen, .. },
+                                ..,
+                            ])
+                        );
+                        if !is_inert_pragma {
+                            for open_sym in currently_open.drain(..) {
+                                if let Some(cb) = states.get_mut(&open_sym) {
+                                    cb.state = BracketState::Invalid;
+                                }
+                            }
+                        }
+                    }
+                    if let Some(cb) = states.get_mut(&sym)
+                        && !(matches!(cb.state, BracketState::Open(open_inst, _) if open_inst == inst_idx)
+                            && all_live
+                            && valid_inst)
+                    {
+                        cb.has_outside_ident = true;
+                    }
+                }
+                ScanEvent::InertDir { .. }
+                | ScanEvent::Punct { .. }
+                | ScanEvent::StringTok { .. }
+                | ScanEvent::PpNumber(_)
+                | ScanEvent::CharLit
+                | ScanEvent::OtherTok => {}
+            }
+        }
+        // Any bracket still open at EOF of this file instance is unclosed.
+        for open_sym in currently_open.drain(..) {
+            if let Some(cb) = states.get_mut(&open_sym) {
+                cb.state = BracketState::Invalid;
+            }
+        }
+    }
+
+    for (sym, cb) in states {
+        if cb.state == BracketState::Closed
+            && !cb.ranges.is_empty()
+            && let Some(e) = table.entries.get_mut(&sym)
+        {
+            // When named on the command line (`-D`/`-U`), require a single
+            // canonically identical bracket with zero outside mentions so a
+            // counterfactual `-D` cannot expand outside `[define, undef)`.
+            if e.cmdline && (cb.ranges.len() != 1 || e.has_differing_defs || cb.has_outside_ident) {
+                continue;
+            }
+            e.local_bracket_candidate = true;
+            e.local_bracket_ranges = cb.ranges;
         }
     }
 }
@@ -10364,6 +10930,7 @@ struct CondDirectiveScan {
     expression: Vec<cond_reach::Atom>,
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
+    all_idents: Vec<Symbol>,
     not_defined_guard: Option<Symbol>,
     direct_ft_idents: Vec<Symbol>,
     wrapper_calls: Vec<(Symbol, usize, Vec<Symbol>)>,
@@ -10375,6 +10942,7 @@ struct CondDirectiveScan {
 /// - `expression`: the raw tokens of a value test, before expansion,
 /// - `tested`: macro names explicitly tested for definedness,
 /// - `bare_if`: other identifiers in `#if`/`#elif` expressions,
+/// - `all_idents`: every non-`defined` identifier on the condition line,
 /// - `not_defined_guard`: `Some(G)` for bare `#ifndef G` / `#if !defined(G)`,
 /// - `direct_ft_idents`: identifiers inside direct feature-test operator operands,
 /// - `wrapper_calls`: `W(...)` calls deferred for Rule 2 feature-test wrappers,
@@ -10389,6 +10957,7 @@ fn scan_cond_directive(
 ) -> CondDirectiveScan {
     let mut tested = Vec::new();
     let mut bare_if = Vec::new();
+    let mut all_idents = Vec::new();
     let mut not_defined_guard = None;
     let mut direct_ft_idents = Vec::new();
     let mut wrapper_calls = Vec::new();
@@ -10401,6 +10970,7 @@ fn scan_cond_directive(
             let t = lexer.next();
             if let TokKind::Identifier(sym) = t.kind {
                 tested.push(sym);
+                all_idents.push(sym);
                 let after = lexer.next();
                 let clean = matches!(after.kind, TokKind::Eod | TokKind::Eof);
                 if clean {
@@ -10422,7 +10992,15 @@ fn scan_cond_directive(
                         has_context_sensitive: is_context_sensitive_builtin(interner.as_str(sym)),
                     });
                 } else {
-                    consume_to_eod(lexer, after.kind);
+                    let mut cur = after;
+                    while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+                        if let TokKind::Identifier(extra) = cur.kind
+                            && !all_idents.contains(&extra)
+                        {
+                            all_idents.push(extra);
+                        }
+                        cur = lexer.next();
+                    }
                 }
             } else {
                 consume_to_eod(lexer, t.kind);
@@ -10445,6 +11023,14 @@ fn scan_cond_directive(
             // `defined ( X )` so `#ifdef X`, `#if defined(X)`, and `#if defined X`
             // all compare equal).
             let defined_sym = interner.intern("defined");
+            for tok in &raw_toks {
+                if let TokKind::Identifier(id) = tok.kind
+                    && id != defined_sym
+                    && !all_idents.contains(&id)
+                {
+                    all_idents.push(id);
+                }
+            }
             let mut norm_toks: Vec<NormTok> = Vec::with_capacity(raw_toks.len());
             let mut deps: Vec<Symbol> = Vec::new();
             let mut has_context_sensitive = false;
@@ -10660,6 +11246,7 @@ fn scan_cond_directive(
         expression,
         tested,
         bare_if,
+        all_idents,
         not_defined_guard,
         direct_ft_idents,
         wrapper_calls,
@@ -11183,7 +11770,11 @@ fn parse_user_define_into_table(
         consume_to_eod(lexer, name_tok.kind);
         return None;
     };
-    let pparams = parse_define_params(lexer, interner)?;
+    let Some(pparams) = parse_define_params(lexer, interner) else {
+        table.mark_unstable(name, witness);
+        table.entries.entry(name).or_default().disqualified_for_local_bracket = true;
+        return None;
+    };
 
     let mut tokens: Vec<CanonTok> = Vec::new();
     let mut body: Vec<BodyTok> = Vec::new();
@@ -11309,6 +11900,11 @@ fn parse_platform_define_into_table(
         pparams.func_like,
         Vec::new(),
     );
+    if interner.as_str(name) == "__attribute__"
+        && !(pparams.func_like && !pparams.variadic && pparams.params.len() == 1 && parsed.is_empty)
+    {
+        table.opaque_platform_attribute = true;
+    }
     table.reach.platform(name, &pparams, atoms, origin);
     table.record_platform_define(name, parsed);
 }
@@ -12854,7 +13450,7 @@ fn analyze_instance(
                                         .waived_by_a5_and_a6
                                         .as_deref()
                                         .is_some_and(|(b5, b6)| {
-                                            matches!(b5, A5Deps::Known(_)) && b6.is_admissible()
+                                            matches!(b5, A5Deps::Known(..)) && b6.is_admissible()
                                         });
                                     if let Some(d5) = &ch_h.waived_by_a5
                                         && let Some(frame) =
@@ -13319,14 +13915,19 @@ fn analyze_instance(
                     frame.arm_has_non_block_head_kw = true;
                 }
 
-                // Locally provably `#undef`'d identifier cannot expand as a macro.
+                // Locally provably `#undef`'d identifier (or identifier outside
+                // every closed local `#define`/`#undef` bracket) cannot expand
+                // as a macro in any `C'`.
                 let locally_undef = !table.all_unstable
                     && !table.pragma_pushed_or_popped.contains(&sym)
                     && cond_stack
                         .last()
                         .map_or(&top_known_undef, |f| &f.known_undef)
                         .contains(&sym);
-                if locally_undef {
+                let outside_closed_bracket = table.entries.get(&sym).is_some_and(|e| {
+                    e.is_provably_undef_at(Some(raw.base), span.lo, any_uncertified_skipped_include)
+                });
+                if locally_undef || outside_closed_bracket {
                     at_boundary = false;
                     if all_live {
                         live_at_boundary = false;
@@ -13397,6 +13998,8 @@ fn analyze_instance(
                         table,
                         va_opt_sym,
                         Some(guarded_alias_proofs),
+                        Some(raw.base),
+                        any_uncertified_skipped_include,
                     );
                     next_i = arg_scan.end_i;
                     if let Some(ehi) = arg_scan.end_hi {
@@ -13672,7 +14275,7 @@ fn analyze_instance(
                     && is_unstable
                     && entry.any_func_like
                     && (num_groups == 0 || arg_stopped || arg_scope_kw_or_bracket))
-                    || (entry.is_open()
+                    || (entry.is_effective_open()
                         && num_groups > 0
                         && (arg_stopped || arg_scope_kw_or_bracket))
                 {
@@ -13681,6 +14284,24 @@ fn analyze_instance(
                     if hot_cause.is_none() {
                         hot_cause = Some(HazardCause::Other);
                     }
+                }
+
+                if is_hot
+                    && entry.has_scope_keyword
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && compiler_call::specifier_mention(
+                        interner,
+                        table,
+                        entry,
+                        events,
+                        i,
+                        at_boundary,
+                    )
+                {
+                    is_hot = false;
+                    is_hot_a5 = false;
+                    mention_a5_deps = A5Deps::None;
+                    hot_cause = None;
                 }
 
                 let is_hot_a5_before_skipped_inc = is_hot_a5;
@@ -13732,7 +14353,7 @@ fn analyze_instance(
                 }
                 let mention_a5_and_a6: Option<(A5Deps, A6Deps)> = (mention_used_guarded_alias
                     && mention_via_a6_ok
-                    && matches!(&mention_via_a6_a5, A5Deps::Known(_))
+                    && matches!(&mention_via_a6_a5, A5Deps::Known(..))
                     && matches!(&mention_via_a6_a6, A6Deps::Known(known) if !known.is_empty()))
                 .then_some((mention_via_a6_a5, mention_via_a6_a6));
 
@@ -13925,6 +14546,19 @@ fn analyze_instance(
                                 live_boundary_a6_deps = A6Deps::None;
                             }
                         }
+                    }
+                } else if static_paste_closed
+                    && entry.first_canon.as_ref().is_some_and(|c| {
+                        matches!(
+                            c.tokens.last(),
+                            Some(CanonTok::Punct(Punct::Semi | Punct::RBrace | Punct::LBrace))
+                        )
+                    })
+                {
+                    at_boundary = true;
+                    if all_live {
+                        live_at_boundary = true;
+                        live_boundary_a6_deps = A6Deps::None;
                     }
                 } else {
                     at_boundary = guaranteed_boundary;
@@ -14317,7 +14951,7 @@ fn pasted_result_is_closed(
             // Reject ANY identifier known to the unit's macro table (live or
             // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
             // or targeted by `push_macro`/`pop_macro`).
-            !table.entries.contains_key(&psym)
+            !table.entries.contains_key(&psym) && !table.possibly_derived(p_str)
         }
         _ => false,
     }
@@ -14535,7 +15169,7 @@ struct GroupScanResult {
 /// argument scanning), while Rule B's single bracket stack checks B1–B3 and
 /// Rule P checks `paste*` references throughout the entire group (including
 /// inside shielded groups). Never consumes a directive or conditional event.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn scan_macro_group(
     events: &[ScanEvent],
     lparen_i: usize,
@@ -14543,6 +15177,8 @@ fn scan_macro_group(
     table: &NameTable,
     va_opt_sym: Symbol,
     guarded_alias_proofs: Option<&FxHashMap<Symbol, (A5Deps, A6Deps)>>,
+    inst_base: Option<Loc>,
+    any_unread_skipped_include: bool,
 ) -> GroupScanResult {
     let mut paren_depth = 1u32;
     let mut stack: Vec<BracketFrame> = vec![BracketFrame::Paren { counted: true }];
@@ -14792,7 +15428,7 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
             },
-            &ScanEvent::Ident { sym, .. } => {
+            &ScanEvent::Ident { span, sym } => {
                 literal_only = false;
                 cur_piece_last_pp = false;
                 at_piece_start = false;
@@ -14804,7 +15440,9 @@ fn scan_macro_group(
                 if is_non_block_head_keyword(sym_str) {
                     has_non_block_head_kw = true;
                 }
-                if let Some(ae) = table.entries.get(&sym) {
+                if let Some(ae) = table.entries.get(&sym)
+                    && !ae.is_provably_undef_at(inst_base, span.lo, any_unread_skipped_include)
+                {
                     if ae.has_scope_keyword {
                         has_scope_keyword = true;
                     }
@@ -15482,15 +16120,10 @@ fn is_skipped_literal_suffix_helper(
 /// `NonNeutral` always takes precedence over `Unknown`, and the third element
 /// lists all distinct known macro names referenced in the replacement list for
 /// transitive closure.
-#[allow(clippy::too_many_lines)]
 fn analyze_pp_def_neutrality<'a>(
-    sm: &SourceManager,
-    syms: &'a Interner,
-    opts: LexOptions,
+    index: &NeutralityIndex<'a>,
     name: &str,
     d: &kiln_pp::Definition,
-    all_macro_names: &FxHashSet<&'a str>,
-    literal_suffix_helpers: &FxHashSet<&'a str>,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     if d.def.is_builtin() {
         return if is_fixed_builtin_macro(name) {
@@ -15503,6 +16136,24 @@ fn analyze_pp_def_neutrality<'a>(
     let params = d.def.params();
     let variadic_param = if d.def.is_variadic() { params.last().copied() } else { None };
 
+    analyze_replacement(index, index.syms, name, params, variadic_param, &body)
+}
+
+/// Share the structural checks between live bodies and exact relexes. A skipped
+/// body uses a private interner, so its identifiers never escape this check.
+#[allow(clippy::too_many_lines)]
+fn analyze_replacement<'a>(
+    index: &NeutralityIndex<'_>,
+    syms: &'a Interner,
+    name: &str,
+    params: &[Symbol],
+    variadic_param: Option<Symbol>,
+    body: &[Token],
+) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
+    let sm = index.sm;
+    let opts = index.opts;
+    let all_macro_names = &index.all_macro_names;
+    let literal_suffix_helpers = &index.literal_suffix_helpers;
     let mut stack: Vec<BracketFrame> = Vec::new();
     let mut bracket_depths: Vec<usize> = Vec::new();
     let mut paren_only_depth = 0u32;
@@ -15658,7 +16309,7 @@ fn analyze_pp_def_neutrality<'a>(
         return (non_neutral, None, Vec::new());
     }
 
-    let unresolved_bare_alias = token_body_bare_alias_target(syms, name, params, &body)
+    let unresolved_bare_alias = token_body_bare_alias_target(syms, name, params, body)
         .is_some_and(|target| !all_macro_names.contains(target));
     let unknown = if has_paste {
         Some(UnknownNeutralityReason::TokenPaste)
@@ -15687,7 +16338,8 @@ struct NeutralityIndex<'a> {
     syms: &'a Interner,
     opts: LexOptions,
     defs_by_name: FxHashMap<&'a str, Vec<&'a kiln_pp::Definition>>,
-    skipped_define_names: FxHashSet<&'a str>,
+    pp: &'a PpRecord,
+    skipped_defines: FxHashMap<&'a str, Vec<&'a SkippedMacro>>,
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
@@ -15713,14 +16365,14 @@ impl<'a> NeutralityIndex<'a> {
                 defs.iter().all(|d| is_literal_suffix_helper(&d.def, syms)).then_some(name)
             })
             .collect();
-        let mut skipped_define_names = FxHashSet::default();
+        let mut skipped_defines: FxHashMap<&str, Vec<&SkippedMacro>> = FxHashMap::default();
         let mut scratch_syms = None;
         for row in pp.skipped_macros() {
             if row.is_define()
                 && let Some(name) = row.name()
             {
                 all_macro_names.insert(name);
-                skipped_define_names.insert(name);
+                skipped_defines.entry(name).or_default().push(row);
                 if literal_suffix_helpers.contains(name)
                     && !is_skipped_literal_suffix_helper(
                         sm,
@@ -15745,7 +16397,8 @@ impl<'a> NeutralityIndex<'a> {
             syms,
             opts,
             defs_by_name,
-            skipped_define_names,
+            pp,
+            skipped_defines,
             push_pop_names,
             all_macro_names,
             literal_suffix_helpers,
@@ -15790,6 +16443,9 @@ impl<'a> NeutralityIndex<'a> {
             for &d in defs {
                 if !d.def.is_builtin() {
                     if d.def.is_function_like() {
+                        if deprecated_annotation::live_candidate(self.syms, &d.def) {
+                            first_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
+                        }
                         if any_obj && mixed_prov.is_none() {
                             mixed_prov = Some(def_provenance(
                                 self.sm,
@@ -15809,15 +16465,7 @@ impl<'a> NeutralityIndex<'a> {
                         any_obj = true;
                     }
                 }
-                let (nn, unk, refs) = analyze_pp_def_neutrality(
-                    self.sm,
-                    self.syms,
-                    self.opts,
-                    name,
-                    d,
-                    &self.all_macro_names,
-                    &self.literal_suffix_helpers,
-                );
+                let (nn, unk, refs) = analyze_pp_def_neutrality(self, name, d);
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
@@ -15881,7 +16529,9 @@ impl<'a> NeutralityIndex<'a> {
         };
         let verdict = if let Some(u) = unknown {
             ExternalMacroNeutrality::Unknown(u)
-        } else if self.skipped_define_names.contains(name) {
+        } else if let Some(rows) = self.skipped_defines.get(name)
+            && !skipped_definition::prove(self, name, rows)
+        {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
         } else if self.push_pop_names.contains(name) {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro)
@@ -15914,26 +16564,31 @@ fn collect_entered_files(pp: &PpRecord) -> FxHashSet<FileId> {
     entered_files
 }
 
-fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId>) -> bool {
-    for inc in pp.incs() {
-        if inc.kind == IncKind::Embed {
-            continue;
-        }
-        match inc.outcome {
-            IncOutcome::Entered { .. } | IncOutcome::Embedded => {}
-            IncOutcome::SkippedOnce | IncOutcome::SkippedGuard { .. } => {
-                if !inc.file.is_some_and(|f| entered_files.contains(&f)) {
-                    return true;
-                }
-            }
-            IncOutcome::NotFound
-            | IncOutcome::DepthLimit
-            | IncOutcome::AfterDepthLimit
-            | IncOutcome::Malformed
-            | IncOutcome::Imported => return true,
-        }
+fn live_unentered(inc: &kiln_pp::Inclusion, entered_files: &FxHashSet<FileId>) -> bool {
+    if inc.kind == IncKind::Embed {
+        return false;
     }
-    false
+    match inc.outcome {
+        IncOutcome::Entered { .. } | IncOutcome::Embedded => false,
+        IncOutcome::SkippedOnce | IncOutcome::SkippedGuard { .. } => {
+            !inc.file.is_some_and(|f| entered_files.contains(&f))
+        }
+        IncOutcome::NotFound
+        | IncOutcome::DepthLimit
+        | IncOutcome::AfterDepthLimit
+        | IncOutcome::Malformed
+        | IncOutcome::Imported => true,
+    }
+}
+
+fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId>) -> bool {
+    pp.incs().iter().any(|inc| live_unentered(inc, entered_files))
+}
+
+fn skipped_unentered(inc: &kiln_pp::SkippedInclusion, entered_files: &FxHashSet<FileId>) -> bool {
+    inc.kind != IncKind::Embed
+        && !(inc.operand_kind == SkippedIncOperandKind::HeaderName
+            && matches!(inc.resolution, SkippedIncResolution::Found(f) if entered_files.contains(&f)))
 }
 
 fn short_range_tokens(
@@ -15995,15 +16650,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     let sm = index.sm;
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
     for sinc in pp.skipped_inclusions() {
-        if sinc.kind == IncKind::Embed {
-            continue;
-        }
-        let entered = sinc.operand_kind == SkippedIncOperandKind::HeaderName
-            && matches!(
-                sinc.resolution,
-                SkippedIncResolution::Found(f) if entered_files.contains(&f)
-            );
-        if !entered {
+        if skipped_unentered(sinc, entered_files) {
             if !options.a6_observed_configurations {
                 return Err(());
             }
@@ -16036,19 +16683,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
 
     let cond_arm_map = *map;
     for sinc in unentered {
-        let Some((base, _)) = sm.entry_bounds(sinc.hash) else {
-            deps.insert_lookup(ArmTargetLookup::Unidentifiable);
-            continue;
-        };
-        let stack: Vec<CondIx> = condition_stack(sm, pp, base, sinc.hash).collect();
-        let outer_non_live =
-            stack.into_iter().rev().find(|&c| pp.cond(c).outcome() != CondOutcome::Taken);
-        let Some(arm) = outer_non_live else {
-            deps.insert_lookup(ArmTargetLookup::Unidentifiable);
-            continue;
-        };
-        let chain = pp.cond(arm).opener().unwrap_or(arm);
-        deps.insert_lookup(cond_arm_map.skipped_include_target(sm, chain, arm, sinc.hash));
+        deps.insert_lookup(skipped_inclusion_lookup(sm, pp, cond_arm_map, sinc.hash));
     }
 
     if deps.is_live_conflict() {
@@ -16058,6 +16693,26 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     } else {
         Ok(deps)
     }
+}
+
+/// One exclusion rule for a missing header and for a possible change
+/// to the declaration boundary at an otherwise read header.
+fn skipped_inclusion_lookup(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    hash: Loc,
+) -> ArmTargetLookup {
+    let Some((base, _)) = sm.entry_bounds(hash) else {
+        return ArmTargetLookup::Unidentifiable;
+    };
+    let stack: Vec<_> = condition_stack(sm, pp, base, hash).collect();
+    let Some(arm) = stack.into_iter().rev().find(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
+    else {
+        return ArmTargetLookup::Unidentifiable;
+    };
+    let chain = pp.cond(arm).opener().unwrap_or(arm);
+    arms.skipped_include_target(sm, chain, arm, hash)
 }
 
 fn cond_rows_by_instance(sm: &SourceManager, pp: &PpRecord) -> FxHashMap<Loc, Vec<CondIx>> {
@@ -16101,6 +16756,7 @@ pub(crate) fn external_macro_neutrality_with_options(
     options: &PlacementOptions,
 ) -> ExternalMacroNeutralityEvidence {
     let plain = |verdict| ExternalMacroNeutralityEvidence {
+        unknown_provenance: provenance::neutrality(ast, sm, Some(pp), name, options, &verdict),
         verdict,
         assumptions: PlacementAssumptions::NONE,
         assumed_observed_arms: AssumedObservedArms::None,
@@ -16114,39 +16770,62 @@ pub(crate) fn external_macro_neutrality_with_options(
         std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
     let mut index = NeutralityIndex::new(ast, sm, pp);
     let mut fallback = None;
+    let mut external = A5Deps::None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
+                let no_credit = !options.a6_observed_configurations;
                 if !matches!(
                     reason,
                     UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
-                ) || !options.a6_observed_configurations
-                    || !macro_neutrality_record_complete(pp)
+                ) || !macro_neutrality_record_complete(pp)
+                    || no_credit && !deprecated_annotation::direct_candidate(&index, name)
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
                 let proof = match reason {
+                    _ if no_credit => None,
                     UnknownNeutralityReason::SkippedDefine => {
-                        let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) else {
-                            return plain(ExternalMacroNeutrality::Unknown(reason));
-                        };
-                        return ExternalMacroNeutralityEvidence {
-                            verdict: ExternalMacroNeutrality::HeadNeutral,
-                            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-                            assumed_observed_arms: deps.to_public(),
-                        };
+                        if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
+                            return ExternalMacroNeutralityEvidence {
+                                unknown_provenance: Vec::new(),
+                                verdict: ExternalMacroNeutrality::HeadNeutral,
+                                assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                                assumed_observed_arms: deps.to_public(),
+                            };
+                        }
+                        export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name)
+                        compiler_call::prove(&index, pp, &arms, name).or_else(|| {
+                            export_annotation::prove(
+                                ast,
+                                &index,
+                                pp,
+                                &arms,
+                                name,
+                                None,
+                                &mut external,
+                            )
+                        })
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
-                let Some(deps) = proof else {
+                let Some(deps) = proof.or_else(|| {
+                    deprecated_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
+                }) else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
+                if no_credit && !deps.is_none()
+                    || !external.is_none()
+                        && (!matches!(options.a5, A5ExternalMacroPolicy::Allowlist(_))
+                            || !a5_policy_admits(options, &external))
+                {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
                 fallback = Some((reason, deps));
             }
             ExternalMacroNeutrality::HeadNeutral => {}
@@ -16172,15 +16851,24 @@ pub(crate) fn external_macro_neutrality_with_options(
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            match deps {
-                A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
-                deps => ExternalMacroNeutralityEvidence {
-                    verdict: ExternalMacroNeutrality::HeadNeutral,
-                    assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-                    assumed_observed_arms: deps.to_public(),
-                },
-            }
+            neutral_evidence(&external, &deps)
         }
+    }
+}
+
+fn neutral_evidence(external: &A5Deps, deps: &A6Deps) -> ExternalMacroNeutralityEvidence {
+    let mut assumptions = PlacementAssumptions::NONE;
+    if !external.is_none() {
+        assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+    }
+    if !deps.is_none() {
+        assumptions.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    }
+    ExternalMacroNeutralityEvidence {
+        unknown_provenance: Vec::new(),
+        verdict: ExternalMacroNeutrality::HeadNeutral,
+        assumptions,
+        assumed_observed_arms: deps.to_public(),
     }
 }
 
@@ -16252,6 +16940,59 @@ mod tests {
     use kiln_lex::Std;
     use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
 
+    /// WP-5354. A summary without a resolved name falls back to its opener.
+    #[test]
+    fn wp5354_opener_names_when_the_dependency_is_opaque() {
+        use crate::placement::{MacroCommandOrigin, MacroUnknownCause, MacroUnknownProvenance};
+        let sm = SourceManager::new();
+        let ast =
+            Ast::new(std::sync::Arc::new(Interner::new()), kiln_ast::types::TypeContext::default());
+        let main =
+            sm.add_virtual("test.cpp", "#if defined(FLAG) || OTHER\n#endif\n".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, ast.symbols(), opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+        let mut hazard = PlacementHazard::gap_or_boundary(
+            PlacementReason::UnknownText,
+            site_of_directive_line(&sm, sm.loc(main, 0)),
+        );
+        hazard.a5_unknown_provenance.push(MacroUnknownProvenance {
+            origin_tu: MacroCommandOrigin {
+                main_file: Some("test.cpp".into()),
+                working_directory: None,
+                command_tag: None,
+            },
+            cause: MacroUnknownCause::Placement(ExternalMacroUnknown::IncompleteOrOpaque),
+            names: BTreeSet::new(),
+            directives: Vec::new(),
+        });
+        provenance::complete_report(&ast, &sm, &rec, std::slice::from_mut(&mut hazard));
+        assert_eq!(
+            hazard.a5_unknown_provenance[0].names,
+            ["FLAG".to_owned(), "OTHER".to_owned()].into()
+        );
+    }
+
+    /// WP-5354. Include summaries preserve every unresolved name even
+    /// when an unrelated known child supplies the summary's first site.
+    #[test]
+    fn wp5354_summary_keeps_distinct_unknown_names() {
+        let mut summary = A5Deps::single("nodiscard");
+        let reason = ExternalMacroUnknown::UndefRedefChain;
+        for name in ["INT64_MIN", "INT64_MAX", "INT64_MIN"] {
+            summary.merge(&A5Deps::Unknown(reason, vec![name.to_owned()]));
+        }
+        assert_eq!(summary.unknown_macro(), Some("INT64_MIN"));
+        assert_eq!(
+            summary,
+            A5Deps::Unknown(reason, vec!["INT64_MIN".to_owned(), "INT64_MAX".to_owned()])
+        );
+    }
+
     /// WP-5295, spec/ast.md §4.3.1. Report the route used for each hazard.
     #[test]
     fn combined_macro_discovery_omits_only_redundant_arms() {
@@ -16273,9 +17014,10 @@ mod tests {
             HazardCause::OpenByTest,
             needed_arms.clone(),
         );
-        for deps in
-            [A5Deps::single("visibility"), A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, None)]
-        {
+        for deps in [
+            A5Deps::single("visibility"),
+            A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, Vec::new()),
+        ] {
             let either =
                 Hazard::a5_waivable(Loc::from_raw(16), None, HazardCause::OpenByTest, deps.clone())
                     .with_a6(Some(unnecessary_arms.clone()));
@@ -16298,7 +17040,7 @@ mod tests {
             Loc::from_raw(36),
             None,
             HazardCause::OpenByTest,
-            A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, Some("PATH_MAX".to_owned())),
+            A5Deps::Unknown(ExternalMacroUnknown::MacroAlias, vec!["PATH_MAX".to_owned()]),
         )
         .with_a5_and_a6(Some((guarded_name.clone(), needed_arms.clone())));
         let guarded_replay =
@@ -16452,6 +17194,8 @@ mod tests {
             },
         );
         let cs = ConfigScopeIndex {
+            macro_sites: provenance::Index::default(),
+            skipped_sources: None,
             has_bmi_image: false,
             any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
@@ -16584,6 +17328,8 @@ mod tests {
         let query_at = base.with_offset(10);
 
         let cs = ConfigScopeIndex {
+            macro_sites: provenance::Index::default(),
+            skipped_sources: None,
             has_bmi_image: false,
             any_unread_skipped_include: false,
             defined_in_macro: DefinedInMacro::Absent,
@@ -16627,7 +17373,7 @@ mod tests {
         let other_a6 = A6Deps::Known([other_arm].into());
         let known_limit = A5Deps::single("LIMIT_MAX");
         let unknown_a5 =
-            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, Some("LIMIT_MAX".to_owned()));
+            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, vec!["LIMIT_MAX".to_owned()]);
 
         let discover_a6 =
             PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
@@ -16812,9 +17558,9 @@ mod tests {
         let exact_a6 = A6Deps::Known([pair_arm].into());
         let other_a5 = A5Deps::single("OTHER");
         let unk_exact =
-            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, Some("INT64_MAX".to_owned()));
+            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, vec!["INT64_MAX".to_owned()]);
         let unk_other =
-            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, Some("OTHER".to_owned()));
+            A5Deps::Unknown(ExternalMacroUnknown::UndefRedefChain, vec!["OTHER".to_owned()]);
 
         let make_scan = |hazards: Vec<Hazard>| InstanceScan {
             row_mismatch: false,
