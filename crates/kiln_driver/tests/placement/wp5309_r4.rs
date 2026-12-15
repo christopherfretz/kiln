@@ -11,6 +11,11 @@ enum Headers {
     User,
     Resolved,
     System,
+    DefinitionPath,
+}
+
+fn path_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
+    check_case(label, headers, body, accepts, Headers::DefinitionPath);
 }
 
 fn system(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
@@ -61,6 +66,47 @@ fn with_resolution(
 
 const WAIVED_INCLUDE: &str = "#include \"boundary.h\"";
 
+fn expected_receipts(u: &super::Unit<'_>, source: &str, mode: Headers) -> AssumedObservedArms {
+    let arms = [(1, "#ifdef _MSC_VER"), (3, "#ifndef API")].map(|(id, text)| {
+        let start = WP5309_EXPORT.rfind(text).unwrap();
+        WaivedArmTarget::ConditionalArm {
+            file: u.sm.file_name(u.file("port.h")).to_owned(),
+            chain_id: id,
+            arm_index: 0,
+            byte_range: (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap()),
+            condition_text: text.to_owned(),
+        }
+    });
+    let mut expected = std::collections::BTreeSet::from(arms);
+    if matches!(mode, Headers::Resolved) {
+        let start = source.find(WAIVED_INCLUDE).unwrap();
+        expected.insert(WaivedArmTarget::SkippedInclude {
+            file: u.sm.file_name(u.main).to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (
+                u32::try_from(start).unwrap(),
+                u32::try_from(start + WAIVED_INCLUDE.len()).unwrap(),
+            ),
+            include_text: WAIVED_INCLUDE.to_owned(),
+        });
+    }
+    if matches!(mode, Headers::DefinitionPath) {
+        // The live definition needs both the local arm and its includer's selection.
+        for file in [u.main, u.file("defs.h")] {
+            let offset = u32::try_from(u.sm.text(file).find("#else").unwrap()).unwrap();
+            expected.insert(WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(file).to_owned(),
+                chain_id: 0,
+                arm_index: 1,
+                byte_range: (offset, offset + 5),
+                condition_text: "#else".to_owned(),
+            });
+        }
+    }
+    AssumedObservedArms::Known(expected)
+}
+
 fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, mode: Headers) {
     let dir = scratch::scratch("wp5309-text-shape");
     std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
@@ -96,36 +142,9 @@ fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, 
                 let ctx = format!("{label} {compat} {opts:?}\n{source}\n{headers:?}");
                 if accepts && opts.a6_observed_configurations {
                     assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{ctx}");
-                    let arms = [(1, "#ifdef _MSC_VER"), (3, "#ifndef API")].map(|(id, text)| {
-                        let start = WP5309_EXPORT.rfind(text).unwrap();
-                        WaivedArmTarget::ConditionalArm {
-                            file: u.sm.file_name(u.file("port.h")).to_owned(),
-                            chain_id: id,
-                            arm_index: 0,
-                            byte_range: (
-                                u32::try_from(start).unwrap(),
-                                u32::try_from(start + text.len()).unwrap(),
-                            ),
-                            condition_text: text.to_owned(),
-                        }
-                    });
-                    let mut expected = std::collections::BTreeSet::from(arms);
-                    if matches!(mode, Headers::Resolved) {
-                        let start = source.find(WAIVED_INCLUDE).unwrap();
-                        expected.insert(WaivedArmTarget::SkippedInclude {
-                            file: u.sm.file_name(u.main).to_owned(),
-                            chain_id: 0,
-                            arm_index: 0,
-                            byte_range: (
-                                u32::try_from(start).unwrap(),
-                                u32::try_from(start + WAIVED_INCLUDE.len()).unwrap(),
-                            ),
-                            include_text: WAIVED_INCLUDE.to_owned(),
-                        });
-                    }
                     assert_eq!(
                         answer.assumed_observed_arms,
-                        AssumedObservedArms::Known(expected),
+                        expected_receipts(&u, &source, mode),
                         "{ctx}"
                     );
                     assert_eq!(
@@ -470,22 +489,23 @@ fn wp5309_read_target_skipped_entry() {
     );
 }
 
-/// An ordinary guard skip still uses the prior exit.
+/// With HIDE, the guard is cleared and the second include can re-enter after
+/// the reset. Without HIDE, the guard skip must still use the prior exit.
 #[test]
 fn wp5309_prior_guard_exit() {
     case(
         "U4 ordinary guard skip dirty",
         &[("prior.h", "#ifndef PRIOR_H\n#define PRIOR_H\n#if HIDE\nstatic\n#endif\n#endif\n")],
-        "#include \"prior.h\"\nint reset;\n#include \"prior.h\"\nAPI int hidden();",
+        "#include \"prior.h\"\nint reset;\n#if HIDE\n#undef PRIOR_H\n#endif\n#include \"prior.h\"\nAPI int hidden();",
         false,
     );
     case(
         "U4 ordinary guard skip clean",
         &[(
             "prior.h",
-            "#ifndef PRIOR_H\n#define PRIOR_H\n#if HIDE\nstatic int x;\n#endif\n#endif\n",
+            "#ifndef PRIOR_H\n#define PRIOR_H\n#if HIDE\nstatic int f();\n#endif\n#endif\n",
         )],
-        "#include \"prior.h\"\nint reset;\n#include \"prior.h\"\nAPI int visible();",
+        "#include \"prior.h\"\nint reset;\n#if HIDE\n#undef PRIOR_H\n#endif\n#include \"prior.h\"\nAPI int visible();",
         true,
     );
 }
@@ -600,6 +620,42 @@ fn wp5309_platform_object_header_exit() {
             "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END static\n#endif\nBEGIN\nint platform();\nEND\n",
         )],
         "#include <end.h>\nAPI int hidden();",
+        false,
+    );
+}
+
+/// A skipped raw occurrence has no expansion record. The unique stable definition
+/// must precede it in translation-unit order, including across header boundaries.
+#[test]
+fn wp5309_skipped_object_path() {
+    case(
+        "raw earlier definition",
+        &[("use.h", "#if HIDE\nEND\n#endif\n")],
+        "#define END\n#include \"use.h\"\nAPI int visible();",
+        true,
+    );
+    case(
+        "raw later definition",
+        &[("use.h", "#if HIDE\nEND\n#endif\n")],
+        "#include \"use.h\"\n#define END\nAPI int hidden();",
+        false,
+    );
+    path_case(
+        "raw conditional include",
+        &[
+            ("defs.h", "#ifdef ENABLE_END\n#define END\n#else\n#endif\n"),
+            ("use.h", "#if HIDE\nEND\n#endif\n"),
+        ],
+        "#define ENABLE_END 1\n#ifdef ENABLE_END\n#include \"defs.h\"\n#else\n#endif\n#include \"use.h\"\nAPI int visible();",
+        true,
+    );
+    path_case(
+        "raw later conditional include",
+        &[
+            ("defs.h", "#ifdef ENABLE_END\n#define END\n#else\n#endif\n"),
+            ("use.h", "#if HIDE\nEND\n#endif\n"),
+        ],
+        "#include \"use.h\"\n#define ENABLE_END 1\n#ifdef ENABLE_END\n#include \"defs.h\"\n#else\n#endif\nAPI int hidden();",
         false,
     );
 }
