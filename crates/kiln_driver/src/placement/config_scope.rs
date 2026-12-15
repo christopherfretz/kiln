@@ -2889,6 +2889,7 @@ struct SkippedFileRaw {
     cond_kinds: Vec<CondKind>,
     cond_norms: Vec<Option<NormArmCond>>,
     child_edges: Vec<SkippedChildEdge>,
+    expressions: Vec<Vec<cond_reach::Atom>>,
     macro_ops: Vec<(Symbol, bool)>,
 }
 
@@ -3024,6 +3025,7 @@ impl SkippedHeaderCache {
                     deferred,
                     0,
                 ) {
+                    self.record_skipped_sites(&root, site_hash, witness, table);
                     SkippedIncSiteResolution::UserHeader { root }
                 } else {
                     SkippedIncSiteResolution::Opaque
@@ -3031,6 +3033,34 @@ impl SkippedHeaderCache {
             }
         };
         self.sites.insert(site_hash, res);
+    }
+
+    /// Cache expressions by physical header, but bind them at each outer
+    /// include site. Walk the completed graph once per site so shared children
+    /// and cycles do not duplicate tests within the same arm path.
+    fn record_skipped_sites(
+        &self,
+        root: &SkippedTargetKey,
+        site_hash: Loc,
+        witness: Option<CondWitness>,
+        table: &mut NameTable,
+    ) {
+        let mut pending = vec![root];
+        let mut seen = FxHashSet::default();
+        while let Some(key) = pending.pop() {
+            if !seen.insert(key) {
+                continue;
+            }
+            let Some(raw) = self.files.get(key) else { continue };
+            for expression in &raw.expressions {
+                table.reach.skipped_site(site_hash, witness, expression.clone());
+            }
+            for edge in &raw.child_edges {
+                if let SkippedChildEdge::UserHeader(child) = edge {
+                    pending.push(child);
+                }
+            }
+        }
     }
 
     fn record_cached_macro_ops_a6(
@@ -3104,6 +3134,7 @@ impl SkippedHeaderCache {
         let mut cond_kinds = Vec::new();
         let mut cond_norms = Vec::new();
         let mut child_edges = Vec::new();
+        let mut expressions = Vec::new();
         let mut macro_ops = Vec::new();
         let mut budget_exceeded = false;
         let mut has_lex_error = false;
@@ -3159,6 +3190,9 @@ impl SkippedHeaderCache {
                                 let is_own_guard_opener =
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
                                 if !is_own_guard_opener {
+                                    if matches!(ck, CondKind::If | CondKind::Elif) {
+                                        expressions.push(cond_scan.expression);
+                                    }
                                     for sym in cond_scan.tested {
                                         table.mark_tested_opt(sym, witness);
                                     }
@@ -3434,6 +3468,7 @@ impl SkippedHeaderCache {
                 cond_kinds,
                 cond_norms,
                 child_edges,
+                expressions,
                 macro_ops,
             },
         );
@@ -7539,6 +7574,9 @@ fn lex_user_instance(
                                 }
                             }
                             let opener = pp.cond(cix).opener().unwrap_or(cix);
+                            if matches!(ck, CondKind::If | CondKind::Elif) {
+                                table.reach.site(hash, Some((opener, cix)), cond_scan.expression);
+                            }
                             let is_guard_cand = pp.cond(opener).is_guard();
                             if is_guard_cand && cix == opener && cond_scan.tested.len() == 1 {
                                 deferred.guard_candidates.push((opener, cond_scan.tested[0]));
@@ -7751,6 +7789,9 @@ fn lex_user_instance(
                                 }
                             }
                             "error" | "warning" => {
+                                if kw == "error" {
+                                    table.reach.error(hash);
+                                }
                                 consume_to_eod(&mut lexer, dir_tok.kind);
                                 // Discard lex diagnostics produced by free-form
                                 // `#error`/`#warning` prose (e.g. apostrophes).
@@ -8432,6 +8473,7 @@ fn build_paired_macro_tables(
 
 /// Output of scanning one conditional directive's condition line.
 struct CondDirectiveScan {
+    expression: Vec<cond_reach::Atom>,
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
     not_defined_guard: Option<Symbol>,
@@ -8442,6 +8484,7 @@ struct CondDirectiveScan {
 }
 
 /// Scans a conditional directive's condition tokens to EOD, collecting:
+/// - `expression`: the raw tokens of a value test, before expansion,
 /// - `tested`: macro names explicitly tested for definedness,
 /// - `bare_if`: other identifiers in `#if`/`#elif` expressions,
 /// - `not_defined_guard`: `Some(G)` for bare `#ifndef G` / `#if !defined(G)`,
@@ -8463,6 +8506,7 @@ fn scan_cond_directive(
     let mut wrapper_calls = Vec::new();
     let mut norm = None;
     let mut clean_endif = false;
+    let mut expression = Vec::new();
 
     match ck {
         CondKind::Ifdef | CondKind::Ifndef | CondKind::Elifdef | CondKind::Elifndef => {
@@ -8505,6 +8549,9 @@ fn scan_cond_directive(
                 }
                 raw_toks.push(t);
             }
+
+            expression =
+                raw_toks.iter().map(|&t| cond_reach::Atom::read(sm, interner, t)).collect();
 
             // Build canonical normalized condition (normalizing `defined X` ->
             // `defined ( X )` so `#ifdef X`, `#if defined(X)`, and `#if defined X`
@@ -8722,6 +8769,7 @@ fn scan_cond_directive(
 
     let clean = clean_endif || norm.is_some();
     CondDirectiveScan {
+        expression,
         tested,
         bare_if,
         not_defined_guard,
