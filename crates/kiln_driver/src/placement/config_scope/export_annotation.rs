@@ -79,6 +79,14 @@ fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
         return (boundary(prev) || matches!(prev.last(), Some(P(Greater | Punct::RParen))))
             && matches!(after, [Id(_), P(LBrace | Semi | Colon | Less), ..]);
     }
+    // A friend function can have a class return type. Its declaration
+    // starts at `friend`, so the annotation is inside the specifiers.
+    if let [prev @ .., Id(key)] = before
+        && syms.as_str(*key) == "friend"
+    {
+        return boundary(prev)
+            && matches!(after, [Id(_), Id(_), P(LParen), P(Punct::RParen), P(Semi), ..]);
+    }
     if !boundary(before) {
         return false;
     }
@@ -235,8 +243,8 @@ pub(super) fn prove(
     arms: &CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
-    let defs = index.defs_by_name.get(name)?;
-    if defs.iter().any(|d| {
+    let definitions = index.defs_by_name.get(name)?;
+    if definitions.iter().any(|d| {
         d.source != DefSource::File
             || d.def.is_function_like()
             || d.def.is_builtin()
