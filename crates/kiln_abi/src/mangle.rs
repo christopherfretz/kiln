@@ -70,7 +70,10 @@ impl NamePosition {
 pub struct NameTrace {
     /// Named declarations in walk order, possibly repeated.
     pub declarations: Vec<(DeclId, NamePosition)>,
-    position: NamePosition,
+    // An explicit Name (a class prefix or conversion-type-id) must
+    // protect its nested template arguments just as a parameter does.
+    // None means a top-level specialization can start its own role.
+    position: Option<NamePosition>,
     /// Some source name had no resolved declaration.
     pub unresolved: bool,
 }
@@ -138,7 +141,7 @@ impl AnonIds {
 
     fn visit(&mut self, d: DeclId) {
         if let Some(trace) = &mut self.trace {
-            trace.declarations.push((d, trace.position));
+            trace.declarations.push((d, trace.position.unwrap_or_default()));
         }
     }
 
@@ -2996,12 +2999,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     fn at_position(&mut self, position: NamePosition, encode: impl FnOnce(&mut Self)) {
         if let Some(trace) = &mut self.anon.trace
-            && trace.position == NamePosition::Name
+            && trace.position.is_none()
         {
-            trace.position = position;
+            trace.position = Some(position);
             encode(self);
             if let Some(trace) = &mut self.anon.trace {
-                trace.position = NamePosition::Name;
+                trace.position = None;
             }
         } else {
             encode(self);
@@ -3259,7 +3262,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // A variable template specialization: <template-prefix>
             // <template-args> (clang `mangleClosurePrefix`).
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args_of(t, args);
+            self.at_position(NamePosition::Name, |m| m.template_args_of(t, args));
         } else {
             if let Some(p) = self.parent(c) {
                 self.prefix(p, stop);
@@ -3395,7 +3398,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         if let Some((t, args)) = self.spec_or_partial_of(dc) {
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args_of(t, args);
+            self.at_position(NamePosition::Name, |m| m.template_args_of(t, args));
         } else {
             if let Some(c) = self.closure_prefix_decl(dc) {
                 self.closure_prefix(c, stop);
@@ -3663,7 +3666,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }),
             DeclNameView::Conversion(q) => {
                 self.out.push_str("cv");
-                self.ty(q);
+                self.at_position(NamePosition::Name, |m| m.ty(q));
             }
             DeclNameView::LiteralOperator(s) => {
                 self.out.push_str("li");
