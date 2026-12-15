@@ -13867,9 +13867,10 @@ fn certify_numeric_fallback_hazards(
             numeric_fallback::prove(index, pp, arms, name).filter(|proof| {
                 // Placement waives only main-file hazards. The per-command
                 // neutrality query can separately certify entered headers.
-                proof.guards.iter().all(|&arm| {
-                    matches!(pp.inclusion_of(sm, pp.cond(arm).hash), kiln_pp::IncContext::Main)
-                })
+                !proof.guards.is_empty()
+                    && proof.guards.iter().all(|&arm| {
+                        matches!(pp.inclusion_of(sm, pp.cond(arm).hash), kiln_pp::IncContext::Main)
+                    })
             })
         }) else {
             continue;

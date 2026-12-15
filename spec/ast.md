@@ -3265,8 +3265,9 @@ The position must satisfy each step in order.
        parentheses are transparent to the proof. The shipped resource
        `<stdint.h>` has a separate inactive freestanding arm for
        `UINT64_MAX`. The proof checks the wrapper contents and reports the
-       observed exclusion of that arm as a separate dependency. Every
-       skipped definition must be accounted for and its arm must be
+       observed exclusion of that arm as a separate dependency, including
+       when it is the only skipped alternative. Every skipped definition must
+       be accounted for and its arm must be
        identifiable and non-live throughout the command. The receipts
        describe observed configurations and must be discharged for the fleet.
        Equal literal values do not establish equal C++ expression types.

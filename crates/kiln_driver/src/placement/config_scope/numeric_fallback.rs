@@ -284,5 +284,5 @@ pub(super) fn prove(
         };
         deps.insert_lookup(target);
     }
-    (!guards.is_empty()).then_some(NumericFallback { deps, guards })
+    (!deps.is_none()).then_some(NumericFallback { deps, guards })
 }

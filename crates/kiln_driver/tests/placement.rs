@@ -13082,6 +13082,73 @@ fn wp5301_entered_header_integer_fallback_receipts() {
     }
 }
 
+#[test]
+fn wp5301_resource_only_integer_fallback_receipt() {
+    let dir = scratch::scratch("wp5301-resource-only-integer-fallback");
+    let system = dir.join("system");
+    std::fs::create_dir(&system).unwrap();
+    std::fs::write(system.join("stdint.h"), "#define UINT64_MAX 18446744073709551615UL\n").unwrap();
+    let resource = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../resource/include");
+    let args =
+        ["-nostdinc", "-isystem", resource.to_str().unwrap(), "-isystem", system.to_str().unwrap()];
+    let hostile = dir.join("hostile");
+    std::fs::create_dir(&hostile).unwrap();
+    let wrapper = std::fs::read_to_string(resource.join("stdint.h")).unwrap();
+    let altered = wrapper.replace("UINT64_C(18446744073709551615)", "namespace injected {");
+    assert_ne!(altered, wrapper);
+    std::fs::write(hostile.join("stdint.h"), altered).unwrap();
+    let mut hostile_args = args;
+    hostile_args[2] = hostile.to_str().unwrap();
+    let mut freestanding_args = args.to_vec();
+    freestanding_args.push("-ffreestanding");
+    let main = "#include <stdint.h>\nunsigned long long read() { return UINT64_MAX; }";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &args, main, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "UINT64_MAX"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+            );
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            let AssumedObservedArms::Known(arms) = ev.assumed_observed_arms else {
+                panic!("expected a known arm receipt");
+            };
+            let arm_targets: Vec<_> = arms
+                .iter()
+                .filter_map(|arm| match arm {
+                    WaivedArmTarget::ConditionalArm { file, condition_text, .. } => {
+                        Some((file.as_str(), condition_text.as_str()))
+                    }
+                    WaivedArmTarget::SkippedInclude { .. } => None,
+                })
+                .collect();
+            let [(wrapper, "#else")] = arm_targets.as_slice() else {
+                panic!("expected only the resource header arm: {arm_targets:?}");
+            };
+            assert!(wrapper.ends_with("/resource/include/stdint.h"), "{wrapper}");
+        });
+        for args in [hostile_args.as_slice(), freestanding_args.as_slice()] {
+            with_front_end(dir.as_ref(), compat, args, main, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "UINT64_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert!(matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)), "{args:?}");
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{args:?}");
+            });
+        }
+    }
+}
+
 /// WP-5278: Per-command `external_macro_neutrality` verdicts covering proven
 /// absence (`HeadNeutral`), neutral `#define`/`-D`, non-neutral `#define`/`-D`
 /// (with `file:line` provenance & reason), macro alias (`Unknown`), token paste
