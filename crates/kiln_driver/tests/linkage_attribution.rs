@@ -460,3 +460,15 @@ fn explicit_instantiations_have_their_own_written_and_deduced_argument_sites() {
         },
     );
 }
+
+#[test]
+fn a_tag_trial_keeps_only_the_result_site_outside_the_exception_operand() {
+    let src = "namespace a { struct S {}; } a::S h() noexcept(sizeof(a::S) > 0);";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let dep = dependency(first(&tu, "h"), key(&tu, "a::S"));
+        assert!(dep.tag_conditional);
+        let sites = dep.occurrences.iter().map(|site| site.offset as usize).collect::<Vec<_>>();
+        assert_eq!(sites, [src.find("S h(").unwrap()]);
+    });
+}

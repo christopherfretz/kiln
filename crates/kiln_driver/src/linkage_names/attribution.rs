@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use kiln_abi::mangle::{NamePosition, NameTrace};
 use kiln_ast::decl::DeclKind;
+use kiln_ast::types::ExcSpec;
 use kiln_ast::written_refs::{QualLink, RefRole};
 use kiln_source::{Loc, fx::FxHashSet};
 
@@ -192,6 +193,12 @@ impl Attributor {
             {
                 continue;
             }
+            if !parameter
+                && ast.decls.get(owner).kind().is_function()
+                && in_exception_operand(ast, fe.sm, owner, loc)
+            {
+                continue;
+            }
             let position = if declarators.contains(&id) {
                 NamePosition::Name
             } else if directive {
@@ -320,6 +327,24 @@ impl Attributor {
             }
         }
     }
+}
+
+// The outer exception specification is not part of a function name.
+// Restrict this exclusion to its operand: a trailing result can be
+// written after noexcept, and nested function types do encode exceptions.
+fn in_exception_operand(ast: &Ast, sm: &SourceManager, owner: DeclId, loc: Loc) -> bool {
+    ast.decls
+        .written_decl_type(owner)
+        .into_iter()
+        .chain(ast.decls.get(owner).ty())
+        .filter_map(|ty| ast.types.proto_of(ast.types.desugar_top(ty).ty()))
+        .any(|proto| {
+            let ExcSpec::NoexceptExpr { expr, .. } = ast.types.exc_spec(proto) else {
+                return false;
+            };
+            same_file_at_or_after(sm, loc, ast.begin_loc(expr))
+                && same_file_at_or_after(sm, ast.end_loc(expr), loc)
+        })
 }
 
 fn same_file_at_or_after(sm: &SourceManager, loc: Loc, start: Loc) -> bool {

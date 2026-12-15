@@ -2797,9 +2797,15 @@ split move.
 
 The Itanium mangler records declarations as it encodes the name. This
 includes scope prefixes, the selected declaration, encoded parameter
-and return types, template names and arguments, and the types supplying
-derived ABI tags. An untagged ordinary return type does not contribute a
-name. Discarded tag trials leave no visits when they supply no tag.
+and return types, template names and arguments, and the types searched
+for derived ABI tags. An ordinary function result or a variable type
+can acquire a tag when a declaration moves into a tagged namespace.
+The attributed walk keeps these type visits even when the original TU
+has no tags or the original variable has a plain global name. A key
+reached only by such a visit has `LinkageDependency::tag_conditional`
+set. The reverse query includes these keys. A direct visit to the same
+key takes precedence and supplies the spelling sites. A trial for
+attribution alone leaves ordinary mangling state unchanged.
 Substitutions share a table within one symbol. A back-reference uses the
 original candidate, whose constituent names have already been visited.
 The standard short forms also record their implicit namespace and fixed
@@ -2809,8 +2815,14 @@ declaration-derived spelling.
 
 A dependency groups the physical spelling starts of references to that
 key within the contributing declaration, across its redeclarations and
-the originating pattern where available. A repeated spelling can
-therefore have several sites even when the ABI compresses the later
+the originating pattern where available. The walk distinguishes name
+prefixes, template arguments, parameters, encoded results and tag trials.
+Only spellings in a matching position contribute. For example, the
+return type of a static member does not supply a class prefix site.
+A parameter excludes its default argument. An explicit instantiation
+supplies written and deduced template argument sites in its own
+signature even when it inherits an earlier definition. A repeated
+spelling can have several sites even when the ABI compresses later
 mentions into substitutions. An implicit prefix or type can have only a
 declaration location, or no source site for a synthesized name. The
 written-reference table supplies locations. The mangler supplies the
