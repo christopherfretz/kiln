@@ -3378,14 +3378,18 @@ The position must satisfy each step in order.
        guaranteed to equal `placement_admissible[_in]_with_options` (identical
        `Ok(PlacementEvidence)` including `assumptions`,
        `assumed_external_macros`, and `assumed_observed_arms`, or identical
-       `Err(PlacementReason)`), and `report.verdict.is_ok()` holds if and only
-       if `report.blocking_hazards()` is empty. For every non-partial-allowlist
-       refusal (and every main-file, R4, or Rule E refusal), the first blocking
-       hazard's `reason` equals `r`; when a partial A5 allowlist waives an
-       earlier chain inside an entered child header, `report.verdict` preserves
-       the normal `FirstRefusal` header-summary witness while per-chain
-       expansion waives the allowlisted chain and marks the first un-allowlisted
-       child chain blocking (same `ConditionalArmChangesScope` discriminant).
+       `Err(PlacementReason)`). `report.verdict.is_ok()` holds if and only if
+       `report.blocking_hazards()` is empty, and whenever `report.verdict` is
+       `Err(r)`, the first blocking hazard's `reason` equals `r` (exact
+       `PlacementReason` equality, including chain/site witness) under every
+       `PlacementOptions` policy. When an entered child header's summary batch
+       refuses and per-chain expansion already yields that exact witness as the
+       child's first blocking entry, only the per-chain entries are emitted;
+       otherwise (for instance when a partial allowlist waives an earlier child
+       chain or when per-chain entries are individually waived while the header
+       summary merges their A5 dependencies), the refusing summary hazard is
+       prepended right before the child's per-chain entries with its merged
+       A5/A6 payload so the first blocking hazard always matches `r`.
      - **Single-pass per-hazard payload (`PlacementHazard`):** continues past
        every step-7 early return (prechecks, R1/R2/R3 across instances and
        recursively expanded entered child headers—emitting each distinct child

@@ -12,9 +12,9 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::{
-    A5ExternalMacroPolicy, A5UnknownContributor, ArmLiveness, AssumedExternalMacros,
-    AssumedObservedArms, ExternalMacroNeutrality, ExternalMacroUnknown, NonNeutralMacroReason,
-    Placement, PlacementAssumptions, PlacementEvidence, PlacementHazardReport, PlacementHazardRule,
+    A5UnknownContributor, ArmLiveness, AssumedExternalMacros, AssumedObservedArms,
+    ExternalMacroNeutrality, ExternalMacroUnknown, NonNeutralMacroReason, Placement,
+    PlacementAssumptions, PlacementEvidence, PlacementHazardReport, PlacementHazardRule,
     PlacementOptions, PlacementReason as R, UnknownNeutralityReason, WaivedArmTarget,
     external_macro_neutrality, external_macro_neutrality_with_options, non_neutral_external_macros,
     placement_admissible, placement_admissible_in, placement_admissible_in_with_evidence,
@@ -74,7 +74,7 @@ impl Unit<'_> {
         let res = placement_admissible_with_evidence(self.ast, self.sm, self.pp, file, off);
         let opts = PlacementOptions::off();
         let report = placement_hazards(self.ast, self.sm, self.pp, file, off, &opts);
-        assert_hazards_verdict_equal("Unit::check_ev", res.clone(), &report, &opts);
+        assert_hazards_verdict_equal("Unit::check_ev", res.clone(), &report);
         res
     }
 
@@ -84,7 +84,7 @@ impl Unit<'_> {
             placement_admissible_in_with_evidence(self.ast, self.sm, self.pp, file, off, outer);
         let opts = PlacementOptions::off();
         let report = placement_hazards_in(self.ast, self.sm, self.pp, file, off, outer, &opts);
-        assert_hazards_verdict_equal("Unit::check_in_ev", res.clone(), &report, &opts);
+        assert_hazards_verdict_equal("Unit::check_in_ev", res.clone(), &report);
         res
     }
 
@@ -133,7 +133,7 @@ impl Unit<'_> {
         let off = u32::try_from(at).unwrap();
         let res = placement_admissible_with_options(self.ast, self.sm, self.pp, file, off, options);
         let report = placement_hazards(self.ast, self.sm, self.pp, file, off, options);
-        assert_hazards_verdict_equal("Unit::check_opts", res.clone(), &report, options);
+        assert_hazards_verdict_equal("Unit::check_opts", res.clone(), &report);
         res
     }
 
@@ -149,7 +149,7 @@ impl Unit<'_> {
             self.ast, self.sm, self.pp, file, off, outer, options,
         );
         let report = placement_hazards_in(self.ast, self.sm, self.pp, file, off, outer, options);
-        assert_hazards_verdict_equal("Unit::check_in_opts", res.clone(), &report, options);
+        assert_hazards_verdict_equal("Unit::check_in_opts", res.clone(), &report);
         res
     }
 
@@ -14691,7 +14691,6 @@ fn assert_hazards_verdict_equal(
     label: &str,
     normal: Result<PlacementEvidence, R>,
     report: &PlacementHazardReport,
-    options: &PlacementOptions,
 ) {
     assert_eq!(
         report.verdict, normal,
@@ -14709,19 +14708,10 @@ fn assert_hazards_verdict_equal(
             let first_blocking = report.blocking_hazards().next().unwrap_or_else(|| {
                 panic!("{label}: Err({expected_reason:?}) must have a blocking hazard\n{report}")
             });
-            if matches!(options.a5, A5ExternalMacroPolicy::Allowlist(_))
-                && matches!(expected_reason, R::ConditionalArmChangesScope { .. })
-            {
-                assert!(
-                    matches!(first_blocking.reason, R::ConditionalArmChangesScope { .. }),
-                    "{label}: first blocking hazard reason discriminant must match normal Err\nreport:\n{report}"
-                );
-            } else {
-                assert_eq!(
-                    first_blocking.reason, *expected_reason,
-                    "{label}: first blocking hazard reason must match normal Err\nreport:\n{report}"
-                );
-            }
+            assert_eq!(
+                first_blocking.reason, *expected_reason,
+                "{label}: first blocking hazard reason must match normal Err\nreport:\n{report}"
+            );
         }
     }
 }
@@ -14800,7 +14790,7 @@ namespace legacy {
             |u| {
                 // Off: collects EVERY hazard (not just the first!).
                 let rep_off = u.hazards(at_stay, &off);
-                assert_hazards_verdict_equal("multi off", u.at_opts(at_stay, &off), &rep_off, &off);
+                assert_hazards_verdict_equal("multi off", u.at_opts(at_stay, &off), &rep_off);
                 assert!(
                     rep_off.blocking_hazards().count() >= 5,
                     "{compat} expected >= 5 blocking hazards in one pass, got {}:\n{rep_off}",
@@ -14847,23 +14837,13 @@ namespace legacy {
 
                 // A5-only: still blocked (skipped include + non-live arms block A5 too).
                 let rep_a5 = u.hazards(at_stay, &a5_all);
-                assert_hazards_verdict_equal(
-                    "multi a5",
-                    u.at_opts(at_stay, &a5_all),
-                    &rep_a5,
-                    &a5_all,
-                );
+                assert_hazards_verdict_equal("multi a5", u.at_opts(at_stay, &a5_all), &rep_a5);
                 assert!(rep_a5.verdict.is_err());
 
                 // A6-only: non-live arms / skipped include / H2 / H3 flip to WAIVED by A6,
                 // while A5 external-macro hazards stay BLOCKING!
                 let rep_a6 = u.hazards(at_stay, &a6_only);
-                assert_hazards_verdict_equal(
-                    "multi a6",
-                    u.at_opts(at_stay, &a6_only),
-                    &rep_a6,
-                    &a6_only,
-                );
+                assert_hazards_verdict_equal("multi a6", u.at_opts(at_stay, &a6_only), &rep_a6);
                 assert!(rep_a6.verdict.is_err(), "{compat} A6 alone must not waive A5 macros");
                 assert!(
                     rep_a6.waived_hazards().any(|h| h
@@ -14885,7 +14865,6 @@ namespace legacy {
                     "multi a5+a6",
                     u.at_opts(at_stay, &a5_and_a6),
                     &rep_both,
-                    &a5_and_a6,
                 );
                 assert!(rep_both.verdict.is_ok(), "{compat} A5+A6 must certify:\n{rep_both}");
                 assert_eq!(rep_both.blocking_hazards().count(), 0);
@@ -14922,12 +14901,7 @@ namespace legacy { int stay(); }
             PpRecordScope::Full,
             |u| {
                 let rep = u.hazards(at_alias, &allow_both);
-                assert_hazards_verdict_equal(
-                    "a5 unknown",
-                    u.at_opts(at_alias, &allow_both),
-                    &rep,
-                    &allow_both,
-                );
+                assert_hazards_verdict_equal("a5 unknown", u.at_opts(at_alias, &allow_both), &rep);
                 assert!(
                     rep.blocking_hazards().any(|h| h.a5_macros == AssumedExternalMacros::Unknown
                         && h.a5_unknown_reason == Some(ExternalMacroUnknown::MacroAlias)),
@@ -14956,12 +14930,7 @@ namespace legacy { int stay(); }
             PpRecordScope::Full,
             |u| {
                 let rep = u.hazards(at_tail, &a6_only);
-                assert_hazards_verdict_equal(
-                    "live conflict",
-                    u.at_opts(at_tail, &a6_only),
-                    &rep,
-                    &a6_only,
-                );
+                assert_hazards_verdict_equal("live conflict", u.at_opts(at_tail, &a6_only), &rep);
                 assert!(
                     rep.blocking_hazards().any(|h| h.rule == PlacementHazardRule::A6LiveConflict),
                     "{compat} expected A6LiveConflict in:\n{rep}"
@@ -14998,14 +14967,14 @@ namespace legacy { int stay(); }
         let at_s = u32::try_from(before(stdin_src, "int stay();")).unwrap();
         let rep_off = placement_hazards(&tu.ast, &sm, rec, file, at_s, &off);
         let norm_off = placement_admissible_with_options(&tu.ast, &sm, rec, file, at_s, &off);
-        assert_hazards_verdict_equal("stdin off", norm_off, &rep_off, &off);
+        assert_hazards_verdict_equal("stdin off", norm_off, &rep_off);
         assert!(rep_off.blocking_hazards().any(|h| {
             h.rule == PlacementHazardRule::A6UnidentifiableArm
                 && h.a6_receipt == AssumedObservedArms::Unknown
         }));
         let rep_on = placement_hazards(&tu.ast, &sm, rec, file, at_s, &a6_only);
         let norm_on = placement_admissible_with_options(&tu.ast, &sm, rec, file, at_s, &a6_only);
-        assert_hazards_verdict_equal("stdin a6", norm_on, &rep_on, &a6_only);
+        assert_hazards_verdict_equal("stdin a6", norm_on, &rep_on);
         assert!(rep_on.waived_hazards().any(|h| {
             h.rule == PlacementHazardRule::A6UnidentifiableArm
                 && h.a6_receipt == AssumedObservedArms::Unknown
@@ -15046,7 +15015,6 @@ namespace c2 {
                     "child multi off",
                     u.at_opts(at_parent_stay, &off),
                     &rep_off,
-                    &off,
                 );
                 assert!(
                     rep_off.blocking_hazards().count() >= 3,
@@ -15069,7 +15037,6 @@ namespace c2 {
                     "child multi a5+a6",
                     u.at_opts(at_parent_stay, &a5_and_a6),
                     &rep_both,
-                    &a5_and_a6,
                 );
                 assert!(rep_both.verdict.is_ok());
             },
@@ -15197,7 +15164,6 @@ fn wp5294_verdict_equality_across_corpus_and_options() {
                                 &format!("{name} {compat} {scope:?} {opt_name} leaf"),
                                 normal,
                                 &report,
-                                opts,
                             );
                         }
                         return;
@@ -15223,7 +15189,6 @@ fn wp5294_verdict_equality_across_corpus_and_options() {
                                 &format!("{name} {compat} {scope:?} {opt_name} off={off}"),
                                 normal,
                                 &report,
-                                opts,
                             );
                             for &outer in &ns_decls {
                                 let normal_in = u.at_in_opts(off, outer, opts);
@@ -15234,7 +15199,6 @@ fn wp5294_verdict_equality_across_corpus_and_options() {
                                     ),
                                     normal_in,
                                     &report_in,
-                                    opts,
                                 );
                             }
                         }
@@ -15279,7 +15243,7 @@ namespace c2 {
     let at_inlined_two = before(&inlined_two, "int stay();");
 
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for opts in [&off, &a6_on] {
+        for opts in [&off, &a6_on, &a5_ext1, &a5_all] {
             let mut inc_receipts: Vec<(String, Vec<String>)> = Vec::new();
             with_front_end(
                 dir.as_ref(),
@@ -15289,7 +15253,7 @@ namespace c2 {
                 PpRecordScope::Full,
                 |u| {
                     let rep = u.hazards(at_unit_two, opts);
-                    assert_hazards_verdict_equal("two.h", u.at_opts(at_unit_two, opts), &rep, opts);
+                    assert_hazards_verdict_equal("two.h", u.at_opts(at_unit_two, opts), &rep);
                     assert_eq!(
                         rep.hazards.len(),
                         2,
@@ -15362,9 +15326,13 @@ namespace c2 {
         }
     }
 
-    // 2. `ext.h`: under `with_a5_allowlist(["EXT1"])`, EXT1 carries ONLY
-    //    `{EXT1}` (waived!) and EXT2 carries ONLY `{EXT2}` (blocking!), with
-    //    no merged `{EXT1, EXT2}` and no duplicates.
+    // 2. `ext.h`: under `with_a5_allowlist(["EXT1"])`, the entered header's
+    //    summary batch refuses on `#ifndef EXT1` (merging `{EXT1, EXT2}`), so
+    //    the report prepends that refusing summary hazard first (matching the
+    //    exact verdict witness!) followed by the per-chain entries: EXT1
+    //    carrying ONLY `{EXT1}` (waived) and EXT2 carrying ONLY `{EXT2}`
+    //    (blocking). Under `DiscoverAll`, no summary hazard is prepended and
+    //    only the 2 per-chain entries appear.
     let ext_h = "\
 #ifndef EXT1
 #define EXT1 1
@@ -15380,45 +15348,51 @@ int e2 = EXT2;
     let at_unit_ext = before(unit_ext, "int stay();");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(dir.as_ref(), compat, &["-std=c++17"], unit_ext, PpRecordScope::Full, |u| {
+            let norm = u.at_opts(at_unit_ext, &a5_ext1);
             let rep = u.hazards(at_unit_ext, &a5_ext1);
-            assert_hazards_verdict_equal(
-                "ext.h allow EXT1",
-                u.at_opts(at_unit_ext, &a5_ext1),
-                &rep,
-                &a5_ext1,
-            );
+            assert_hazards_verdict_equal("ext.h allow EXT1", norm.clone(), &rep);
+            let expected_err = norm.unwrap_err();
             assert_eq!(
                 rep.hazards.len(),
-                2,
-                "{compat} ext.h must report exactly 2 hazards (no duplicates):\n{rep}"
+                3,
+                "{compat} ext.h allow EXT1 must report summary + 2 per-chain entries:\n{rep}"
+            );
+            assert_eq!(rep.hazards[0].reason, expected_err);
+            assert!(
+                rep.hazards[0].waived_by.is_empty(),
+                "{compat} prepended summary hazard must be blocking:\n{rep}"
             );
             assert_eq!(
                 rep.hazards[0].a5_macros,
-                AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()])),
-                "{compat} EXT1 must not merge EXT2:\n{rep}"
-            );
-            assert!(
-                rep.hazards[0].waived_by.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL),
-                "{compat} EXT1 must be waived:\n{rep}"
+                AssumedExternalMacros::Known(BTreeSet::from([
+                    "EXT1".to_owned(),
+                    "EXT2".to_owned(),
+                ])),
+                "{compat} summary hazard carries merged header deps:\n{rep}"
             );
             assert_eq!(
                 rep.hazards[1].a5_macros,
-                AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()])),
-                "{compat} EXT2 must not merge EXT1:\n{rep}"
+                AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()])),
+                "{compat} per-chain EXT1 must not merge EXT2:\n{rep}"
             );
             assert!(
-                rep.hazards[1].waived_by.is_empty(),
-                "{compat} EXT2 must remain blocking:\n{rep}"
+                rep.hazards[1].waived_by.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL),
+                "{compat} per-chain EXT1 must be waived:\n{rep}"
+            );
+            assert_eq!(
+                rep.hazards[2].a5_macros,
+                AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()])),
+                "{compat} per-chain EXT2 must not merge EXT1:\n{rep}"
+            );
+            assert!(
+                rep.hazards[2].waived_by.is_empty(),
+                "{compat} per-chain EXT2 must remain blocking:\n{rep}"
             );
 
-            // DiscoverAll waives both and reports `{EXT1, EXT2}` on verdict.
+            // DiscoverAll waives both and reports `{EXT1, EXT2}` on verdict
+            // with only the 2 clean per-chain entries.
             let rep_all = u.hazards(at_unit_ext, &a5_all);
-            assert_hazards_verdict_equal(
-                "ext.h all",
-                u.at_opts(at_unit_ext, &a5_all),
-                &rep_all,
-                &a5_all,
-            );
+            assert_hazards_verdict_equal("ext.h all", u.at_opts(at_unit_ext, &a5_all), &rep_all);
             assert_eq!(rep_all.hazards.len(), 2);
             assert!(rep_all.verdict.is_ok());
         });
@@ -15476,25 +15450,39 @@ namespace outer_only {
                         &format!("nested {compat} {tag}"),
                         u.at_opts(at_unit_nest, opts),
                         &rep,
-                        opts,
                     );
+                    let per_chain = if tag == "a5_ext1" {
+                        // Partial allowlist without A6 refuses on the summary
+                        // `#ifdef E_C1` while per-chain expansion waives E_C1,
+                        // so the refusing summary hazard is prepended first.
+                        assert_eq!(
+                            rep.hazards.len(),
+                            4,
+                            "{compat} {tag}: expected summary + 3 leaf chains:\n{rep}"
+                        );
+                        assert!(rep.hazards[0].waived_by.is_empty());
+                        assert_eq!(rep.hazards[0].arms[0].condition_text, "#ifdef E_C1");
+                        &rep.hazards[1..]
+                    } else {
+                        assert_eq!(
+                            rep.hazards.len(),
+                            3,
+                            "{compat} {tag}: outer->inner must emit exactly 3 distinct leaf chains:\n{rep}"
+                        );
+                        &rep.hazards[..]
+                    };
+                    assert_eq!(per_chain[0].arms[0].condition_text, "#ifdef E_C1");
                     assert_eq!(
-                        rep.hazards.len(),
-                        3,
-                        "{compat} {tag}: outer->inner must emit exactly 3 distinct leaf chains:\n{rep}"
-                    );
-                    assert_eq!(rep.hazards[0].arms[0].condition_text, "#ifdef E_C1");
-                    assert_eq!(
-                        rep.hazards[0].a5_macros,
+                        per_chain[0].a5_macros,
                         AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()]))
                     );
-                    assert_eq!(rep.hazards[1].arms[0].condition_text, "#ifdef E_C2");
+                    assert_eq!(per_chain[1].arms[0].condition_text, "#ifdef E_C2");
                     assert_eq!(
-                        rep.hazards[1].a5_macros,
+                        per_chain[1].a5_macros,
                         AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()]))
                     );
-                    assert_eq!(rep.hazards[2].arms[0].condition_text, "#ifdef OUTER_C");
-                    assert!(rep.hazards[2].a5_macros.is_none());
+                    assert_eq!(per_chain[2].arms[0].condition_text, "#ifdef OUTER_C");
+                    assert!(per_chain[2].a5_macros.is_none());
                 }
                 // Under partial allowlist + A6, the normal verdict uses the
                 // header summary's A6 waiver (`a5=None, a6={E_C1, E_C2, OUTER_C}`),
@@ -15574,7 +15562,6 @@ int redef_v = REDEF_EXT;
                     &format!("mixed_unk {compat} {tag}"),
                     u.at_opts(at_unit_unk, opts),
                     &rep,
-                    opts,
                 );
                 assert_eq!(rep.hazards.len(), 3, "{compat} {tag}:\n{rep}");
                 assert_eq!(
@@ -15620,7 +15607,6 @@ int redef_v = REDEF_EXT;
                         &format!("dedup {compat} {tag}"),
                         u.at_opts(at_unit_dedup, opts),
                         &rep,
-                        opts,
                     );
                     assert_eq!(
                         rep.hazards.len(),
@@ -15714,6 +15700,34 @@ EXT2 int n2;
     let unit_multi = "#include \"h_use.h\"\nnamespace legacy { int stay(); }\n";
     let at_multi = before(unit_multi, "int stay();");
 
+    // 4. `h_mxmy.h`: header summary merges `MX` + `MY` into a blocking A5-only
+    //    entry under `allow[MX] + A6`, while every raw per-chain entry is
+    //    individually waived (`MX` by A5, `#if defined(SEL)` by A5+A6).
+    //    Diagnostic mode MUST prepend the refusing summary hazard so
+    //    `blocking_hazards()` is non-empty and its first reason equals the
+    //    exact `verdict` witness (`#ifndef MX` with merged `{MX, MY}`), while
+    //    the inlined control certifies `Ok` with `a5={MX}` and `a6={SEL}`.
+    let h_mxmy = "\
+#ifndef MX
+#define MX __attribute__((visibility(\"hidden\")))
+#endif
+#ifndef MY
+#define MY __attribute__((visibility(\"default\")))
+#endif
+#if defined(SEL)
+MY int a;
+#else
+MX int a;
+#endif
+";
+    std::fs::write(dir.join("h_mxmy.h"), h_mxmy).unwrap();
+    let unit_mxmy = "#include \"h_mxmy.h\"\nnamespace legacy { int stay(); }\n";
+    let inlined_mxmy = format!("{h_mxmy}namespace legacy {{ int stay(); }}\n");
+    let at_mxmy = before(unit_mxmy, "int stay();");
+    let at_inlined_mxmy = before(&inlined_mxmy, "int stay();");
+    let allow_mx_a6 =
+        PlacementOptions::with_a5_allowlist(["MX"]).with_a6_observed_configurations(true);
+
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         // Check `ext.h` witness parity.
         with_front_end(dir.as_ref(), compat, &["-std=c++17"], unit_ext, PpRecordScope::Full, |u| {
@@ -15729,12 +15743,26 @@ EXT2 int n2;
                 "{compat} normal FirstRefusal witness must stay on earliest summary chain #ifndef EXT1"
             );
             let rep = u.hazards(at_ext, &allow_ext1);
-            assert_eq!(rep.verdict, norm);
-            assert_eq!(rep.hazards.len(), 2);
-            assert!(!rep.hazards[0].waived_by.is_empty());
-            assert!(rep.hazards[1].waived_by.is_empty());
+            assert_hazards_verdict_equal("ext.h parity", norm.clone(), &rep);
+            let expected_err = norm.unwrap_err();
+            assert_eq!(rep.hazards.len(), 3, "{compat} ext.h summary + 2 per-chain:\n{rep}");
+            assert!(rep.hazards[0].waived_by.is_empty());
+            assert_eq!(rep.hazards[0].reason, expected_err);
+            assert_eq!(
+                rep.hazards[0].a5_macros,
+                AssumedExternalMacros::Known(BTreeSet::from([
+                    "EXT1".to_owned(),
+                    "EXT2".to_owned(),
+                ]))
+            );
+            assert!(!rep.hazards[1].waived_by.is_empty());
             assert_eq!(
                 rep.hazards[1].a5_macros,
+                AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()]))
+            );
+            assert!(rep.hazards[2].waived_by.is_empty());
+            assert_eq!(
+                rep.hazards[2].a5_macros,
                 AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()]))
             );
         });
@@ -15797,23 +15825,99 @@ EXT2 int n2;
             PpRecordScope::Full,
             |u| {
                 let policies = [
-                    ("off", PlacementOptions::off()),
-                    ("a", PlacementOptions::with_a5_allowlist(["ND_A"])),
-                    ("ab", PlacementOptions::with_a5_allowlist(["ND_A", "ND_B"])),
-                    ("abc", PlacementOptions::with_a5_allowlist(["ND_A", "ND_B", "ND_C"])),
-                    ("all", PlacementOptions::with_a5_discover_all()),
+                    ("off", PlacementOptions::off(), 3usize),
+                    ("a", PlacementOptions::with_a5_allowlist(["ND_A"]), 4usize),
+                    ("ab", PlacementOptions::with_a5_allowlist(["ND_A", "ND_B"]), 4usize),
+                    ("abc", PlacementOptions::with_a5_allowlist(["ND_A", "ND_B", "ND_C"]), 3usize),
+                    ("all", PlacementOptions::with_a5_discover_all(), 3usize),
                 ];
-                for (tag, opts) in &policies {
+                for (tag, opts, expected_len) in &policies {
                     let norm = u.at_opts(at_multi, opts);
                     let rep = u.hazards(at_multi, opts);
-                    assert_hazards_verdict_equal(
-                        &format!("multi_hdr {compat} {tag}"),
-                        norm,
-                        &rep,
-                        opts,
-                    );
-                    assert_eq!(rep.hazards.len(), 3, "{compat} {tag}:\n{rep}");
+                    assert_hazards_verdict_equal(&format!("multi_hdr {compat} {tag}"), norm, &rep);
+                    assert_eq!(rep.hazards.len(), *expected_len, "{compat} {tag}:\n{rep}");
                 }
+            },
+        );
+
+        // Check `h_mxmy.h` summary refusal vs inlined control under `allow[MX] + A6`.
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-fkiln-pp-record-resolve-skipped"],
+            unit_mxmy,
+            PpRecordScope::Full,
+            |u| {
+                let norm = u.at_opts(at_mxmy, &allow_mx_a6);
+                let Err(R::ConditionalArmChangesScope { chain, arm }) = norm else {
+                    panic!("{compat} h_mxmy.h allow[MX]+A6 must refuse: {norm:?}");
+                };
+                assert_eq!(chain, arm);
+                let hdr_fid = u.file("h_mxmy.h");
+                assert_eq!(
+                    u.sm.offset_of(u.pp.cond(chain).hash),
+                    Some((hdr_fid, u32::try_from(before(h_mxmy, "#ifndef MX")).unwrap())),
+                    "{compat} h_mxmy.h summary witness must be #ifndef MX"
+                );
+                let rep = u.hazards(at_mxmy, &allow_mx_a6);
+                assert_hazards_verdict_equal("h_mxmy allow[MX]+A6", norm.clone(), &rep);
+                let expected_err = norm.unwrap_err();
+                assert_eq!(
+                    rep.blocking_hazards().count(),
+                    1,
+                    "{compat} h_mxmy.h must expose the refusing summary as blocking:\n{rep}"
+                );
+                assert_eq!(rep.hazards[0].reason, expected_err);
+                assert!(rep.hazards[0].waived_by.is_empty());
+                assert_eq!(
+                    rep.hazards[0].a5_macros,
+                    AssumedExternalMacros::Known(BTreeSet::from([
+                        "MX".to_owned(),
+                        "MY".to_owned(),
+                    ]))
+                );
+                assert!(
+                    rep.hazards.len() >= 2
+                        && rep.hazards[1..].iter().all(|h| !h.waived_by.is_empty()),
+                    "{compat} h_mxmy.h per-chain entries follow the blocking summary:\n{rep}"
+                );
+            },
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-fkiln-pp-record-resolve-skipped"],
+            &inlined_mxmy,
+            PpRecordScope::Full,
+            |u| {
+                let norm = u
+                    .at_opts(at_inlined_mxmy, &allow_mx_a6)
+                    .expect("inlined MX/MY must certify under allow[MX]+A6");
+                assert_eq!(
+                    norm.assumed_external_macros,
+                    AssumedExternalMacros::Known(BTreeSet::from(["MX".to_owned()]))
+                );
+                assert!(norm.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+                assert!(
+                    norm.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                );
+                let waived_conds: BTreeSet<String> = norm
+                    .assumed_observed_arms
+                    .known()
+                    .expect("Known A6 receipt")
+                    .iter()
+                    .map(|t| match t {
+                        WaivedArmTarget::ConditionalArm { condition_text, .. } => {
+                            condition_text.clone()
+                        }
+                        WaivedArmTarget::SkippedInclude { include_text, .. } => {
+                            include_text.clone()
+                        }
+                    })
+                    .collect();
+                assert_eq!(waived_conds, BTreeSet::from(["#if defined(SEL)".to_owned()]));
+                let rep = u.hazards(at_inlined_mxmy, &allow_mx_a6);
+                assert_hazards_verdict_equal("inlined MX/MY allow[MX]+A6", Ok(norm), &rep);
             },
         );
     }
@@ -15847,7 +15951,7 @@ int third_use = USE_A;
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
             let rep = u.hazards(at_stay, &off);
-            assert_hazards_verdict_equal("raising_site", u.at_opts(at_stay, &off), &rep, &off);
+            assert_hazards_verdict_equal("raising_site", u.at_opts(at_stay, &off), &rep);
             assert_eq!(
                 rep.hazards.len(),
                 2,
@@ -15948,7 +16052,6 @@ int alias_v = ALIAS_FIRST;
                         &format!("unk_order {compat} {tag}"),
                         u.at_opts(at_undef, opts),
                         &rep,
-                        opts,
                     );
                     assert_eq!(rep.verdict.is_ok(), expect_ok);
                     if let Err(R::ConditionalArmChangesScope { chain, .. }) = rep.verdict {
@@ -15991,7 +16094,7 @@ int alias_v = ALIAS_FIRST;
             PpRecordScope::Full,
             |u| {
                 let rep = u.hazards(at_alias, &off);
-                assert_hazards_verdict_equal("alias_first", u.at_opts(at_alias, &off), &rep, &off);
+                assert_hazards_verdict_equal("alias_first", u.at_opts(at_alias, &off), &rep);
                 let contrib = rep.first_unknown_a5.as_ref().expect("first_unknown_a5");
                 assert_eq!(contrib.reason, ExternalMacroUnknown::MacroAlias);
                 assert_eq!(contrib.macro_name.as_deref(), Some("ALIAS_FIRST"));
@@ -16028,7 +16131,6 @@ namespace ns { int x; DECL /*edge*/ }
                     &format!("wp5277 {compat} {flag}"),
                     u.at_opts(at_edge, &off),
                     &rep,
-                    &off,
                 );
                 let ev = rep.verdict.as_ref().expect("WP-5277 must certify");
                 assert!(ev.assumptions.contains(PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER));
@@ -16047,7 +16149,6 @@ namespace ns { int x; DECL /*edge*/ }
                     &format!("wp5277 scoped {compat} {flag}"),
                     u.at_in_opts(at_edge, ns, &off),
                     &rep_in,
-                    &off,
                 );
             });
         }

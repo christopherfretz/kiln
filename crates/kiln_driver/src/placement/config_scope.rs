@@ -6049,27 +6049,6 @@ fn split_macro_pair_is_matched(
     seen_closer_arms.len() == opener_by_arm.len()
 }
 
-/// Entry point called from `placement` after `check_gap`.
-///
-/// When `outer_first` is `None` (`outer == ast.tu`), enforces R1–R4 and Rule E
-/// over the entire file instance, entered inclusions, includer chain, and
-/// PCH/`-include`/`-imacros` prefixes (WP-5217). When `outer_first` is
-/// `Some(first_decl)`, certifies a cut relative to `outer` (WP-5224): floors
-/// R1–R3 at the start of R4's gap `G` before `outer`'s declaration, enforces
-/// R4 (`H1`–`H4`) on `at` and on every enclosing namespace opening from `outer`
-/// inwards (including `outer` itself), and omits the Rule E, includer-chain,
-/// and PCH/`-include`-prefix walks above `outer`'s file.
-///
-/// `exempt_pairs` holds `(opener_loc, opener_name, closer_name)` tuples for
-/// paired macro openers proved by `validate_reopen_chain` (empty for public
-/// `placement_admissible` and `placement_admissible_in`). An opener is exempted
-/// only if every read definition (live and skipped) of `opener_name` is empty
-/// or a pure `[inline] namespace ... {` opener and every read definition of
-/// `closer_name` is empty or pure `}+`, neither is open, platform,
-/// prefix-defined, `#undef`'d, `##`-bearing, or `push_macro` /
-/// `pop_macro`-tainted, and their read `#define` sites form a 1-to-1 bijection
-/// by `(instance_base, cond_arm_path)` with equal brace counts strictly before
-/// `opener_loc` in TU order.
 /// Diagnostic-only collector threaded through the unified step-7 checker when
 /// running [`super::placement_hazards`] / [`super::placement_hazards_in`]
 /// (WP-5294).
@@ -6164,6 +6143,27 @@ fn simple_hazard(
     }
 }
 
+/// Entry point called from `placement` after `check_gap`.
+///
+/// When `outer_first` is `None` (`outer == ast.tu`), enforces R1–R4 and Rule E
+/// over the entire file instance, entered inclusions, includer chain, and
+/// PCH/`-include`/`-imacros` prefixes (WP-5217). When `outer_first` is
+/// `Some(first_decl)`, certifies a cut relative to `outer` (WP-5224): floors
+/// R1–R3 at the start of R4's gap `G` before `outer`'s declaration, enforces
+/// R4 (`H1`–`H4`) on `at` and on every enclosing namespace opening from `outer`
+/// inwards (including `outer` itself), and omits the Rule E, includer-chain,
+/// and PCH/`-include`-prefix walks above `outer`'s file.
+///
+/// `exempt_pairs` holds `(opener_loc, opener_name, closer_name)` tuples for
+/// paired macro openers proved by `validate_reopen_chain` (empty for public
+/// `placement_admissible` and `placement_admissible_in`). An opener is exempted
+/// only if every read definition (live and skipped) of `opener_name` is empty
+/// or a pure `[inline] namespace ... {` opener and every read definition of
+/// `closer_name` is empty or pure `}+`, neither is open, platform,
+/// prefix-defined, `#undef`'d, `##`-bearing, or `push_macro` /
+/// `pop_macro`-tainted, and their read `#define` sites form a 1-to-1 bijection
+/// by `(instance_base, cond_arm_path)` with equal brace counts strictly before
+/// `opener_loc` in TU order.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn check_config_scope_with_exemptions(
     ast: &Ast,
@@ -7913,6 +7913,7 @@ fn check_instance_in_span_exempt(
                 // Step A: evaluate the parent summary batch identically to
                 // `FirstRefusal` so `extra` and `sink.first_refusal` match the
                 // normal path bit-for-bit.
+                let mut first_batch_refusal: Option<(&Hazard, PlacementReason)> = None;
                 for entry in batch {
                     if !InstanceScan::try_waive_hazard(entry, at, exempt_locs, options, &mut extra)
                     {
@@ -7922,6 +7923,9 @@ fn check_instance_in_span_exempt(
                             reason_for(entry.witness)
                         };
                         sink.record_refusal(reason);
+                        if first_batch_refusal.is_none() {
+                            first_batch_refusal = Some((entry, reason));
+                        }
                     }
                 }
                 // Step B: emit per-chain child diagnostics (and first-leaf
@@ -7932,8 +7936,40 @@ fn check_instance_in_span_exempt(
                         && entry.cancelled_after.is_none_or(|until| until >= at)
                 });
                 if any_active {
+                    let start_len = sink.hazards.len();
                     if expandable_child(cs, child_base).is_some() {
                         expand_child_instance_hazards(sink, cs, child_base, options);
+                        // If this entered header's summary batch refused, ensure
+                        // the first blocking hazard in this child's slice has
+                        // exact `reason == summary_reason`. When per-chain
+                        // expansion already yields that exact witness first, keep
+                        // only the clean per-chain entries; otherwise prepend the
+                        // refusing summary hazard right before the per-chain
+                        // entries so `first_blocking.reason == verdict_err` holds
+                        // unconditionally under every policy.
+                        if let Some((refusing_entry, summary_reason)) = first_batch_refusal {
+                            let first_child_blocking = sink.hazards[start_len..]
+                                .iter()
+                                .find(|h| h.waived_by.is_empty())
+                                .map(|h| h.reason);
+                            if first_child_blocking != Some(summary_reason) {
+                                let mut scratch = Step7Evidence::default();
+                                if let Some(mut summary_diag) = evaluate_instance_hazard(
+                                    sm,
+                                    pp,
+                                    cs,
+                                    refusing_entry,
+                                    false,
+                                    Some(at),
+                                    exempt_locs,
+                                    options,
+                                    &mut scratch,
+                                ) {
+                                    summary_diag.waived_by = PlacementAssumptions::NONE;
+                                    sink.hazards.insert(start_len, summary_diag);
+                                }
+                            }
+                        }
                     } else {
                         for entry in batch {
                             let mut scratch = Step7Evidence::default();
