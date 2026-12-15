@@ -2882,6 +2882,23 @@ unsupported qualifier remains undetermined. A numbered
 closure contributes its own identity and the declarations in its encoded
 signature.
 
+In a concrete method or constructor instantiated directly from a class
+template (WP-5357), the singleton lookup rule also covers a variable
+template with explicit arguments. The declaring class pattern must match
+both the primary and the specialization's selected origin. Walk the class,
+primary, member pattern and the unique variable template. This rule does
+not turn an unresolved function overload into a direct dependency.
+
+For a zero-argument dot call in a bound function specialization, an
+ordinary parameter of the function pattern can identify the concrete
+object class. Match the parameter by declaration and slot, reject packs,
+and require a unique direct method of the same name in the class and in
+its selected primary pattern. Visit the class and primary, the method
+pattern and the concrete method. A parameter introduced by a nested
+requires-expression does not map to a function argument. Inherited,
+overloaded, qualified and indirect access cannot use this rule. Any
+remaining unresolved visit still prevents a dependency certificate.
+
 A dependency groups the physical spelling starts of references to that
 key within the contributing declaration, across its redeclarations and
 the originating pattern where available. The walk distinguishes name

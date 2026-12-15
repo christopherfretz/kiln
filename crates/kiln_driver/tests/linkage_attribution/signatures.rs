@@ -150,3 +150,72 @@ fn nested_requirement_parameter_depth_is_part_of_the_key() {
     assert_eq!(keys[2], keys[3]);
     assert_ne!(keys[0], keys[2]);
 }
+
+/// [temp.dep.expr], [class.member.lookup] and [temp.inst]. A class
+/// specialization does not resolve an inherited or overloaded lookup, or
+/// turn a requirement-local parameter into an ordinary argument.
+#[test]
+fn member_constraints_need_concrete_origins() {
+    use super::{first, key, meets, row};
+    use kiln_driver::{AttributionUnknown, DependencyBound};
+
+    parse(include_str!("bound_members.cpp"), true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let ast = fe.ast;
+        let primary = |name| {
+            let symbol = ast.symbols().get(name).unwrap();
+            let id = ast
+                .lookup_local(ast.tu, kiln_ast::names::DeclName::ident(symbol))
+                .single()
+                .unwrap();
+            decl_identity_key(ast, fe.sm, id, None).unwrap()
+        };
+        let enabled = primary("enabled");
+        let holder = primary("Holder");
+        for member in ["Holder<int>::function", "Holder<int>::Holder"] {
+            let entity = row(&tu, member);
+            let pattern = ast.instantiated_from(entity.decl).unwrap();
+            let origin = decl_identity_key(ast, fe.sm, pattern, None).unwrap();
+            let symbols = entity.symbols.as_ref().unwrap();
+            assert!(!symbols.is_empty());
+            for symbol in symbols {
+                for required in [&*enabled, &*holder, &*origin, key(&tu, "Holder<int>")] {
+                    assert!(meets(symbol, required), "{member}: {}", symbol.name);
+                }
+            }
+        }
+        let target = key(&tu, "Good<int>::base");
+        let mut seen = BTreeSet::new();
+        for entity in tu.entities.iter().filter(|e| &*e.qualified_name == "inspect") {
+            let symbol = &entity.symbols.as_ref().unwrap()[0];
+            if symbol.name.contains("4Good") {
+                assert!(meets(symbol, target));
+                assert!(meets(symbol, &primary("Good")));
+                seen.insert("good");
+            } else {
+                assert_eq!(
+                    symbol.attribution.as_ref().unwrap_err(),
+                    &AttributionUnknown::Unresolved
+                );
+                if symbol.name.contains("5Child") {
+                    seen.insert("inherited");
+                } else {
+                    assert!(symbol.name.contains("5Ambig"));
+                    seen.insert("overload");
+                }
+            }
+        }
+        assert_eq!(seen, BTreeSet::from(["good", "inherited", "overload"]));
+        let local = first(&tu, "Local<Good<int>>::f");
+        assert_eq!(local.attribution.as_ref().unwrap_err(), &AttributionUnknown::Unresolved);
+        let mut held = 0;
+        for u in tu.undetermined() {
+            if matches!(&*tu.entities[u.entity].qualified_name, "inspect" | "Local<Good<int>>::f") {
+                assert_eq!(u.original_keys, DependencyBound::Uncertified);
+                assert_eq!(u.projected_keys, DependencyBound::Uncertified);
+                held += 1;
+            }
+        }
+        assert_eq!(held, 3);
+    });
+}
