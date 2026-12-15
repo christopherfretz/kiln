@@ -168,3 +168,55 @@ fn wp5350_inherited_boundary_reaches_the_next_chain() {
         Edge::NoReceipt,
     );
 }
+
+#[test]
+fn wp5363_macro_rbrace_edges_live_skipped_and_unstable_head() {
+    // Live macro-spelled `}`: clean only when all `n` braces close stable
+    // namespace/linkage/export/function bodies.
+    for (body, expected) in [
+        ("#define END }\nnamespace inner { int x; END\n", Edge::Clean),
+        ("#define END }\nvoid f() { int x = 0; END\n", Edge::Clean),
+        ("#define END }\nextern \"C\" { int x; END\n", Edge::Clean),
+        ("#define END2 } }\nnamespace a { namespace b { int x; END2\n", Edge::Clean),
+        ("#define END }\nstruct S { int x; END", Edge::Dirty),
+        ("#define END }\nstruct S { void f() {} END", Edge::Dirty),
+        ("#define END }\nauto l = [] { return 0; END", Edge::Dirty),
+        ("#define END }\nenum E { a END", Edge::Dirty),
+        ("#define END2 } }\nstruct S { void f() { int x = 0; END2", Edge::Dirty),
+        (
+            "#define END }\n#ifndef ALT\n#define HEAD namespace inner {\n#else\n#define HEAD struct S {\n#endif\nHEAD int x; END",
+            Edge::Dirty,
+        ),
+    ] {
+        let suffix = if matches!(expected, Edge::Dirty) {
+            "\n#ifdef PROBE // EDGE\n#endif\n;\n"
+        } else {
+            "#ifdef PROBE // EDGE\n#endif\n"
+        };
+        inspect(&format!("{body}{suffix}"), "", expected);
+    }
+
+    // Skipped-arm macro-spelled `}`: clean iff every brace pops a
+    // `skipped_scope_close` (namespace or linkage opener), never a struct,
+    // lambda, or mixed nested struct.
+    for (arm_body, expected) in [
+        ("namespace inner { int x; END", Edge::Clean),
+        ("extern \"C\" { int x; END", Edge::Clean),
+        ("namespace a { namespace b { int x; END2", Edge::Clean),
+        ("struct S { int x; END", Edge::Dirty),
+        ("struct S { void f() {} END", Edge::Dirty),
+        ("auto l = [] { return 0; END", Edge::Dirty),
+        ("struct S { void f() { int x = 0; END2", Edge::Dirty),
+    ] {
+        let src = if matches!(expected, Edge::Dirty) {
+            format!(
+                "#define END }}\n#define END2 }} }}\n#ifdef ALT\n{arm_body}\n#endif // EDGE\n#ifdef ALT\n;\n#endif\n"
+            )
+        } else {
+            format!(
+                "#define END }}\n#define END2 }} }}\n#ifdef ALT\n{arm_body}\n#endif // EDGE\n"
+            )
+        };
+        inspect(&src, "", expected);
+    }
+}

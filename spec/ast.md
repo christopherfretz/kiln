@@ -3725,8 +3725,11 @@ The position must satisfy each step in order.
      `noexcept` / `-> return-type`. An unmatched top-level `}` never establishes
      a declaration boundary on its own (`#define CLOSE_INIT 3 }` and
      `#define SEMI_END ; }` fail closed as `NonBoundary`; a pure Fixed
-     object-like closing-brace macro such as `#define END }` preserves caller
-     boundary state without creating one and taints any outer macro head).
+     object-like closing-brace macro such as `#define END }` or
+     `#define END2 } }` records its closing-brace count `n` and taints any
+     outer macro head, so its boundary effect is decided at each mention site
+     under the WP-5363 rule below rather than preserving the caller's prior
+     boundary state).
      Braced-initialized variables (`decltype(0) n {}`, `int (n) {}`,
      `const int (n) {}`, `int (*n)() {}`, `int x = {}`,
      `int n alignas(8) {}`, `int n asm("s") {}`,
@@ -4022,6 +4025,19 @@ The position must satisfy each step in order.
      It matches the close by nesting within the same arm or through
      the single-arm paired-chain proof above. The same boundary state
      supplies H4's entered-file summary.
+     **WP-5363 (Macro-spelled closing braces).** A Fixed object-like pure-`}`
+     macro expanding to `n >= 1` unmatched closing braces establishes a
+     declaration boundary at a mention site if and only if every one of its `n`
+     braces closes a namespace, linkage, export, or function body with a
+     configuration-invariant head; the caller's prior boundary state is
+     irrelevant. In live text, `DeclarationBraces` counts distinct
+     macro-spelled closing edges `body.hi` (excluding record and enum bodies,
+     and rejecting any unstable raw identifier at or before the opening brace,
+     including a macro-spelled opener) by outermost expansion location, and the
+     mention establishes a boundary iff that count equals `n`. In a skipped
+     conditional arm, all `n` closes must match `skipped_scope_close`. In
+     skipped headers and function-like wrappers, unmatched closing-brace macros
+     always yield `NonBoundary`.
      When an inactive arm is impossible under A1 and A3′ because a
      literal include is unresolvable, its closing edge inherits the
      chain's entry boundary. At a live parent, if only the live entry is

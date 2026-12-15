@@ -939,10 +939,18 @@ enum BoundaryEffect {
     /// preserves the preceding boundary state and is transparent inside outer
     /// macro heads.
     Transparent,
-    /// Unmatched closing brace(s) only (e.g. Fixed object-like `#define END }`):
-    /// never creates a declaration boundary on its own, preserves caller
-    /// `at_boundary`, and taints any outer macro head.
-    PreservesBoundary,
+    /// Unmatched closing brace(s) only (e.g. Fixed object-like `#define END }`
+    /// or `#define END2 } }`): at a mention site, completes a declaration
+    /// boundary iff every one of its `n` braces closes a namespace, linkage,
+    /// export, or function body with a configuration-invariant head (WP-5363).
+    ClosesBraces(u32),
+    /// A single pure balanced `{ ... }` block whose body contains no
+    /// brace-unbalancing or unstable macro calls (e.g. `#define BODY { ... }`,
+    /// `#define INIT {}`): at a live mention site, completes a declaration
+    /// boundary iff the block is the body of a namespace, linkage, export, or
+    /// function declaration whose head started before the invocation and is
+    /// configuration-invariant; `NonBoundary` in skipped text (WP-5363).
+    BalancedBlock,
     /// Ends at a complete declaration boundary (`;` or complete block `}`).
     EndsAtBoundary,
     /// Any other expansion (clears the declaration-boundary state).
@@ -2378,17 +2386,23 @@ impl NameTable {
             }
         }
 
-        // 4. Compute `BoundaryEffect`, `guaranteed_boundary_effect`, and
-        //    `fixed_braces` for fixed / locally-fixed user macros.
+        // 4. Compute `fixed_braces` first so `classify_tokens_boundary_effect`
+        //    can check brace-neutral callees inside balanced `{ ... }` bodies,
+        //    then compute `BoundaryEffect` and `guaranteed_boundary_effect` for
+        //    fixed / locally-fixed user macros.
+        for &sym in &syms {
+            let fb = self.compute_fixed_braces(sym, &mut FxHashSet::default());
+            if let Some(e) = self.entries.get_mut(&sym) {
+                e.fixed_braces = fb;
+            }
+        }
         for &sym in &syms {
             let eff = self.compute_boundary_effect(interner, sym, &mut FxHashSet::default());
             let geff =
                 self.compute_guaranteed_boundary_effect(interner, sym, &mut FxHashSet::default());
-            let fb = self.compute_fixed_braces(sym, &mut FxHashSet::default());
             if let Some(e) = self.entries.get_mut(&sym) {
                 e.boundary_effect = eff;
                 e.guaranteed_boundary_effect = geff;
-                e.fixed_braces = fb;
             }
         }
     }
@@ -2631,7 +2645,9 @@ impl NameTable {
         }
 
         let mut saw_non_transparent = false;
-        let mut saw_unmatched_rbrace = false;
+        let mut unmatched_rbraces: u32 = 0;
+        let mut saw_balanced_block = false;
+        let mut balanced_block_clean = false;
         let mut at_boundary = false;
         let mut brace_depth = 0u32;
         let mut paren_depth = 0u32;
@@ -2676,7 +2692,36 @@ impl NameTable {
                                 at_boundary = false;
                                 st.taint();
                                 st.top_block_completes_decl = false;
+                                if balanced_block_clean && paren_depth == 0 && angle_depth == 0 {
+                                    saw_balanced_block = true;
+                                }
                             }
+                        }
+                    }
+                    CanonTok::Punct(Punct::HashHash) => {
+                        balanced_block_clean = false;
+                    }
+                    CanonTok::Ident(id) if balanced_block_clean && !def.params.contains(id) => {
+                        let s = interner.as_str(*id);
+                        let is_known_macro = is_fixed_builtin_macro(s)
+                            || is_context_sensitive_builtin(s)
+                            || self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.has_def() || ce.cmdline || ce.tested);
+                        if is_known_macro
+                            && !is_fixed_builtin_macro(s)
+                            && !self.entries.get(id).is_some_and(|ce| {
+                                ce.user_def
+                                    && !ce.has_differing_defs
+                                    && !ce.platform_def
+                                    && !ce.is_effective_open()
+                                    && !ce.unstable
+                                    && !ce.paste_star
+                                    && ce.fixed_braces == Some((0, 0))
+                            })
+                        {
+                            balanced_block_clean = false;
                         }
                     }
                     _ => {}
@@ -2738,6 +2783,8 @@ impl NameTable {
             }
 
             // Top-level token (`brace_depth == 0`, `paren_depth == 0`, `angle_depth == 0`).
+            let prev_balanced_block = saw_balanced_block;
+            saw_balanced_block = false;
             match &toks[k] {
                 CanonTok::Punct(Punct::Semi) => {
                     saw_non_transparent = true;
@@ -2754,6 +2801,7 @@ impl NameTable {
                                 st.fn_stage,
                                 FnHeadStage::AfterParams | FnHeadStage::AfterTrailingArrow
                             ));
+                    balanced_block_clean = allow_unbalanced && !saw_non_transparent;
                     st.top_block_completes_decl = valid_block_head;
                     brace_depth = 1;
                     saw_non_transparent = true;
@@ -2761,13 +2809,18 @@ impl NameTable {
                     k += 1;
                 }
                 CanonTok::Punct(Punct::RBrace) => {
-                    // An unmatched closing `}` at top level never creates a
-                    // declaration boundary on its own (for example `#define
-                    // CLOSE_INIT 3 }` closes an initializer list). Pure Fixed
-                    // object-like closing-brace macros (`#define END }`)
-                    // preserve the caller's boundary state without creating one.
-                    if allow_unbalanced && !def.func_like && !def.variadic && !saw_non_transparent {
-                        saw_unmatched_rbrace = true;
+                    // Pure Fixed object-like closing-brace macros (`#define END }`,
+                    // `#define END2 } }`) record their brace count so mention sites
+                    // can verify each closed declaration body via `DeclarationBraces`
+                    // or `skipped_scope_close` (WP-5363). All other unmatched `}`
+                    // expansions fail closed (`NonBoundary`).
+                    if allow_unbalanced
+                        && !def.func_like
+                        && !def.variadic
+                        && !saw_non_transparent
+                        && let Some(total) = unmatched_rbraces.checked_add(1)
+                    {
+                        unmatched_rbraces = total;
                         st.reset();
                     } else {
                         saw_non_transparent = true;
@@ -3023,7 +3076,24 @@ impl NameTable {
                             };
                             if is_call && args_clean {
                                 match ceff {
-                                    BoundaryEffect::Transparent => {}
+                                    BoundaryEffect::Transparent => {
+                                        saw_balanced_block = prev_balanced_block;
+                                    }
+                                    BoundaryEffect::BalancedBlock => {
+                                        if allow_unbalanced && !is_func_like && !saw_non_transparent
+                                        {
+                                            saw_non_transparent = true;
+                                            saw_balanced_block = true;
+                                            balanced_block_clean = true;
+                                            at_boundary = false;
+                                            st.taint();
+                                        } else {
+                                            saw_non_transparent = true;
+                                            balanced_block_clean = false;
+                                            at_boundary = false;
+                                            st.taint();
+                                        }
+                                    }
                                     BoundaryEffect::EndsAtBoundary => {
                                         saw_non_transparent = true;
                                         let clean_start = st.fn_stage == FnHeadStage::Start
@@ -3040,8 +3110,23 @@ impl NameTable {
                                             st.taint();
                                         }
                                     }
-                                    BoundaryEffect::PreservesBoundary
-                                    | BoundaryEffect::NonBoundary => {
+                                    BoundaryEffect::ClosesBraces(m) => {
+                                        if allow_unbalanced
+                                            && !def.func_like
+                                            && !def.variadic
+                                            && !is_func_like
+                                            && !saw_non_transparent
+                                            && let Some(total) = unmatched_rbraces.checked_add(m)
+                                        {
+                                            unmatched_rbraces = total;
+                                            st.reset();
+                                        } else {
+                                            saw_non_transparent = true;
+                                            at_boundary = false;
+                                            st.taint();
+                                        }
+                                    }
+                                    BoundaryEffect::NonBoundary => {
                                         saw_non_transparent = true;
                                         at_boundary = false;
                                         st.taint();
@@ -3283,8 +3368,8 @@ impl NameTable {
         }
 
         if !saw_non_transparent {
-            if saw_unmatched_rbrace {
-                BoundaryEffect::PreservesBoundary
+            if unmatched_rbraces > 0 {
+                BoundaryEffect::ClosesBraces(unmatched_rbraces)
             } else {
                 BoundaryEffect::Transparent
             }
@@ -3294,6 +3379,13 @@ impl NameTable {
             && angle_depth == 0
         {
             BoundaryEffect::EndsAtBoundary
+        } else if saw_balanced_block
+            && balanced_block_clean
+            && brace_depth == 0
+            && paren_depth == 0
+            && angle_depth == 0
+        {
+            BoundaryEffect::BalancedBlock
         } else {
             BoundaryEffect::NonBoundary
         }
@@ -4780,25 +4872,38 @@ impl SkippedHeaderCache {
 
 fn boundary_rank(b: BoundaryEffect) -> u8 {
     match b {
-        BoundaryEffect::NonBoundary => 0,
-        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => 1,
+        BoundaryEffect::NonBoundary
+        | BoundaryEffect::ClosesBraces(_)
+        | BoundaryEffect::BalancedBlock => 0,
+        BoundaryEffect::Transparent => 1,
         BoundaryEffect::EndsAtBoundary => 2,
     }
 }
 
 fn seq_boundary(a: BoundaryEffect, b: BoundaryEffect) -> BoundaryEffect {
     match b {
-        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => a,
+        BoundaryEffect::Transparent => a,
         BoundaryEffect::EndsAtBoundary => BoundaryEffect::EndsAtBoundary,
-        BoundaryEffect::NonBoundary => BoundaryEffect::NonBoundary,
+        BoundaryEffect::NonBoundary
+        | BoundaryEffect::ClosesBraces(_)
+        | BoundaryEffect::BalancedBlock => BoundaryEffect::NonBoundary,
     }
 }
 
 fn join_boundary(a: BoundaryEffect, b: BoundaryEffect) -> BoundaryEffect {
     match (a, b) {
-        (BoundaryEffect::NonBoundary, _) | (_, BoundaryEffect::NonBoundary) => {
+        (
             BoundaryEffect::NonBoundary
-        }
+            | BoundaryEffect::ClosesBraces(_)
+            | BoundaryEffect::BalancedBlock,
+            _,
+        )
+        | (
+            _,
+            BoundaryEffect::NonBoundary
+            | BoundaryEffect::ClosesBraces(_)
+            | BoundaryEffect::BalancedBlock,
+        ) => BoundaryEffect::NonBoundary,
         (BoundaryEffect::EndsAtBoundary, BoundaryEffect::EndsAtBoundary) => {
             BoundaryEffect::EndsAtBoundary
         }
@@ -6057,12 +6162,12 @@ fn eval_skipped_file_local(
                     && !arg_macro_mention
                     && !arg_boundary_hazard;
                 let beff = if !is_unstable && !entry.paste_star {
-                    if entry.any_func_like
+                    if matches!(
+                        entry.boundary_effect,
+                        BoundaryEffect::ClosesBraces(_) | BoundaryEffect::BalancedBlock
+                    ) || (entry.any_func_like
                         && (!arg_boundary_clean || num_groups != 1)
-                        && matches!(
-                            entry.boundary_effect,
-                            BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
-                        )
+                        && matches!(entry.boundary_effect, BoundaryEffect::EndsAtBoundary))
                     {
                         BoundaryEffect::NonBoundary
                     } else {
@@ -6084,20 +6189,32 @@ fn eval_skipped_file_local(
                     && !entry.breaks_b()
                     && (!entry.any_func_like || num_groups == 1)
                 {
-                    entry.guaranteed_boundary_effect
+                    match entry.guaranteed_boundary_effect {
+                        BoundaryEffect::ClosesBraces(_) | BoundaryEffect::BalancedBlock => {
+                            BoundaryEffect::NonBoundary
+                        }
+                        other => other,
+                    }
                 } else {
                     BoundaryEffect::NonBoundary
                 };
                 if let Some(frame) = stack.last_mut() {
                     match beff {
-                        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {}
+                        BoundaryEffect::Transparent => {}
                         BoundaryEffect::EndsAtBoundary => frame.arm_ends_boundary = true,
-                        BoundaryEffect::NonBoundary => frame.arm_ends_boundary = false,
+                        BoundaryEffect::NonBoundary
+                        | BoundaryEffect::ClosesBraces(_)
+                        | BoundaryEffect::BalancedBlock => {
+                            frame.arm_ends_boundary = false;
+                        }
                     }
                 }
-                if !matches!(beff, BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary)
-                {
-                    boundary_ops.push(BoundaryOp::Set(beff));
+                if !matches!(beff, BoundaryEffect::Transparent) {
+                    let op = match beff {
+                        BoundaryEffect::EndsAtBoundary => BoundaryEffect::EndsAtBoundary,
+                        _ => BoundaryEffect::NonBoundary,
+                    };
+                    boundary_ops.push(BoundaryOp::Set(op));
                 }
 
                 i = next_i;
@@ -13053,6 +13170,14 @@ fn all_defs_precede_use(
 struct DeclarationBraces {
     opens: FxHashSet<Loc>,
     closes: FxHashSet<Loc>,
+    /// Counts distinct configuration-invariant non-record/non-enum declaration
+    /// bodies opened before `close` whose closing `}` expands from each macro
+    /// invocation `Loc` (`expansion_loc(body.hi)`, WP-5363).
+    macro_closes: FxHashMap<Loc, u32>,
+    /// Macro invocation `Loc`s whose single balanced `{ ... }` block is the
+    /// complete body of a configuration-invariant non-record/non-enum
+    /// declaration started before the invocation (WP-5363).
+    macro_block_closes: FxHashSet<Loc>,
 }
 
 impl DeclarationBraces {
@@ -13109,9 +13234,12 @@ impl DeclarationBraces {
         }
         changes.sort_unstable();
         let mut result = Self::default();
+        let mut seen_macro_closes: FxHashSet<Loc> = FxHashSet::default();
         for (d, extent) in ast.decl_extents.iter() {
             let body = extent.body;
-            if !body.is_valid() || !(user_edge(body.lo) || user_edge(body.hi)) {
+            if !body.is_valid()
+                || !(user_edge(sm.expansion_loc(body.lo)) || user_edge(sm.expansion_loc(body.hi)))
+            {
                 continue;
             }
             let kind = ast.decls.get(d).kind();
@@ -13133,10 +13261,11 @@ impl DeclarationBraces {
             };
             let open = sm.expansion_loc(edge);
             let next = changes.partition_point(|&at| at < start);
-            // Even a namespace name or linkage string can expand to the
-            // end of a head followed by an initializer in a sibling arm.
+            // Even a namespace name, linkage string, or macro-spelled opener
+            // can expand to the end of a head followed by an initializer or a
+            // record specifier in a sibling arm.
             if sm.same_entry_distance(start, open).is_none()
-                || changes.get(next).is_some_and(|&at| at < open)
+                || changes.get(next).is_some_and(|&at| at <= open)
             {
                 continue;
             }
@@ -13153,10 +13282,21 @@ impl DeclarationBraces {
             }
             // The tag specifier can be followed by a declarator. The
             // declaration itself still needs its terminating semicolon.
-            if body.hi.is_file()
-                && !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum)
-            {
-                result.closes.insert(body.hi);
+            if !matches!(kind.payload(), PayloadClass::Record | PayloadClass::Enum) {
+                if body.hi.is_file() {
+                    result.closes.insert(body.hi);
+                } else {
+                    let close = sm.expansion_loc(body.hi);
+                    if user_edge(close) {
+                        if open != close {
+                            if seen_macro_closes.insert(body.hi) {
+                                *result.macro_closes.entry(close).or_insert(0) += 1;
+                            }
+                        } else if !edge.is_file() && start < close {
+                            result.macro_block_closes.insert(close);
+                        }
+                    }
+                }
             }
         }
         result
@@ -13955,10 +14095,13 @@ fn analyze_instance(
                                 frame.arm_impossible_unresolvable = true;
                             }
                             match boundary {
-                                BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {
-                                }
+                                BoundaryEffect::Transparent => {}
                                 BoundaryEffect::EndsAtBoundary => at_boundary = true,
-                                BoundaryEffect::NonBoundary => at_boundary = false,
+                                BoundaryEffect::NonBoundary
+                                | BoundaryEffect::ClosesBraces(_)
+                                | BoundaryEffect::BalancedBlock => {
+                                    at_boundary = false;
+                                }
                             }
                         }
                         Some(SkippedSiteEval::InertUserA5 {
@@ -14008,10 +14151,13 @@ fn analyze_instance(
                                 frame.arm_a6_deps.merge(&inc_a6);
                             }
                             match boundary {
-                                BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {
-                                }
+                                BoundaryEffect::Transparent => {}
                                 BoundaryEffect::EndsAtBoundary => at_boundary = true,
-                                BoundaryEffect::NonBoundary => at_boundary = false,
+                                BoundaryEffect::NonBoundary
+                                | BoundaryEffect::ClosesBraces(_)
+                                | BoundaryEffect::BalancedBlock => {
+                                    at_boundary = false;
+                                }
                             }
                         }
                         Some(SkippedSiteEval::NonInert) | None => {
@@ -15224,14 +15370,45 @@ fn analyze_instance(
                         && (!arg_boundary_clean || num_groups != 1)
                         && matches!(
                             entry.boundary_effect,
-                            BoundaryEffect::EndsAtBoundary | BoundaryEffect::PreservesBoundary
+                            BoundaryEffect::EndsAtBoundary
+                                | BoundaryEffect::ClosesBraces(_)
+                                | BoundaryEffect::BalancedBlock
                         ) {
                         BoundaryEffect::NonBoundary
                     } else {
                         entry.boundary_effect
                     };
                     match eff {
-                        BoundaryEffect::Transparent | BoundaryEffect::PreservesBoundary => {}
+                        BoundaryEffect::Transparent => {}
+                        BoundaryEffect::ClosesBraces(n) => {
+                            let closed = if all_live {
+                                declaration_braces.macro_closes.get(&span.lo).copied().unwrap_or(0)
+                                    == n
+                            } else {
+                                let mut ok = true;
+                                for _ in 0..n {
+                                    ok &= skipped_scope_close(
+                                        &mut cond_stack,
+                                        &mut top_pending_pairs,
+                                    );
+                                }
+                                ok
+                            };
+                            at_boundary = closed;
+                            if all_live {
+                                live_at_boundary = closed;
+                                live_boundary_a6_deps = A6Deps::None;
+                            }
+                        }
+                        BoundaryEffect::BalancedBlock => {
+                            let closed = all_live
+                                && declaration_braces.macro_block_closes.contains(&span.lo);
+                            at_boundary = closed;
+                            if all_live {
+                                live_at_boundary = closed;
+                                live_boundary_a6_deps = A6Deps::None;
+                            }
+                        }
                         BoundaryEffect::EndsAtBoundary => {
                             at_boundary = true;
                             if all_live {
