@@ -57,6 +57,11 @@ impl NameEntry {
         arms: &CondArmMap,
         name: &str,
     ) -> A6Deps {
+        // The ordinary table can also use a skipped definition without
+        // a retry. It needs the same whole-command preprocessing check.
+        if !self.reduced.is_empty() && pp.has_preprocessing_error() {
+            return A6Deps::Conflict;
+        }
         let mut deps = if self.a6_macro_arm_unknown { A6Deps::Unknown } else { A6Deps::None };
         for &(chain, arm) in &self.a6_macro_arms {
             if let Some(arm) = arm {
@@ -255,6 +260,9 @@ pub(super) fn neutrality(
     name: &str,
     options: &super::PlacementOptions,
 ) -> Option<A6Deps> {
+    if pp.has_preprocessing_error() {
+        return None;
+    }
     let index = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
         super::super::source_instances(sm, pp)
     })?;

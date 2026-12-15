@@ -126,3 +126,100 @@ fn wp5319_never_waive_a_directive_in_an_unterminated_arm_after_the_cut() {
         }
     }
 }
+
+// A recovered preprocessing stream can have a complete conditional
+// tree, including the arm that would otherwise supply the X5 waiver.
+fn error_unit(
+    dir: &std::path::Path,
+    compat: &str,
+    scope: PpRecordScope,
+    src: &str,
+    prefix: bool,
+    check: impl FnOnce(Unit<'_>) + Send,
+) {
+    std::fs::write(dir.join("unit.cpp"), src).unwrap();
+    let mut options = FrontEndOptions::default();
+    options.working_directory = Some(dir.to_path_buf());
+    options.pp_record = true;
+    options.pp_record_scope = scope;
+    options.decl_extents = true;
+    let mut args = vec![
+        "-std=c++20".into(),
+        compat.into(),
+        "-fsyntax-only".into(),
+        "-I".into(),
+        dir.to_string_lossy().into_owned(),
+    ];
+    if prefix {
+        args.extend(["-include".into(), "pre.h".into()]);
+    }
+    args.push("unit.cpp".into());
+    let result = run_front_end("kiln++", &args, options, |fe| {
+        let pp = fe.pp.record().unwrap();
+        assert!(pp.has_preprocessing_error(), "{args:?} {scope:?} {src}");
+        check(Unit { ast: fe.ast, sm: fe.sm, pp, main: fe.main_file.unwrap() });
+    })
+    .unwrap();
+    assert_eq!((result.driver_errors, result.errors), (0, 1), "{args:?} {scope:?} {src}");
+    assert!(result.value.is_some());
+}
+
+#[test]
+fn wp5319_preprocessing_errors_disable_observed_retry() {
+    let dir = scratch::scratch("wp5319-errors");
+    let error = "#error boom\n";
+    for name in ["err.h", "pre.h"] {
+        std::fs::write(dir.join(name), error).unwrap();
+    }
+    let defs = format!("{API}#ifdef ALT\n{BAD}\n#else\n{LIVE}\n#endif\n");
+    let call = "namespace legacy { DECL(one); int anchor(); int moved(); }\n";
+    let control = format!("{defs}{call}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            with_front_end(&dir, compat, &[], &control, scope, |u| {
+                assert!(!u.pp.has_preprocessing_error());
+                let ev = u.at_opts(before(&control, "int moved();"), &both()).unwrap();
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 2);
+                assert!(arms.iter().any(|a| matches!(a,
+                    WaivedArmTarget::SkippedDefinition { macro_name, .. } if macro_name == "DECL"
+                )));
+            });
+            for (src, prefix) in [
+                (format!("{control}{error}"), false),
+                (format!("{defs}{error}{call}"), false),
+                (format!("{defs}#include \"err.h\"\n{call}"), false),
+                (format!("{defs}#if 1 +\n#endif\n{call}"), false),
+                (control.clone(), true),
+            ] {
+                error_unit(&dir, compat, scope, &src, prefix, |u| {
+                    let verdict = u.at_opts(before(&src, "int moved();"), &both());
+                    assert!(
+                        matches!(verdict, Err(R::ConditionalArmChangesScope { .. })),
+                        "{compat} {scope:?} {prefix} {src}: {verdict:?}"
+                    );
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn wp5319_preprocessing_errors_disable_ordinary_definition_credit() {
+    use super::{ExternalMacroNeutrality, external_macro_neutrality_with_options};
+    // Without the error this is the ordinary-table and neutrality
+    // positive in wp5319_external_query_credits_only_a_skipped_obstacle.
+    let dir = scratch::scratch("wp5319-ordinary-error");
+    let src = "#ifdef ALT\n#define M namespace unbalanced {\n#else\n#define M\n#endif\nnamespace legacy { M int moved(); }\n#error boom\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            error_unit(&dir, compat, scope, src, false, |u| {
+                let policy = PlacementOptions::with_a6();
+                assert!(u.at_opts(before(src, "int moved();"), &policy).is_err());
+                let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "M", &policy);
+                assert!(matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)));
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            });
+        }
+    }
+}

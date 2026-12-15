@@ -164,17 +164,29 @@ fn wp5319_declarations_with_export_selectors_charge_the_exact_directives() {
     for selector in [Selector::Flat, Selector::FlatFallback, Selector::Nested, Selector::Full] {
         let src = selector.source();
         for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
-                let cut = before(&src, "int moved();");
-                assert!(u.at_opts(cut, &off).is_err(), "{selector:?} {compat}");
-                let proof =
-                    u.at_opts(cut, &on).unwrap_or_else(|e| panic!("{selector:?} {compat}: {e:?}"));
-                assert_eq!(
-                    proof.assumed_observed_arms,
-                    selector.receipt(u.sm.file_name(u.main), &src),
-                    "{selector:?} {compat}"
-                );
-            });
+            for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+                with_front_end(&dir, compat, &[], &src, scope, |u| {
+                    let cut = before(&src, "int moved();");
+                    assert!(u.at_opts(cut, &off).is_err(), "{selector:?} {compat} {scope:?}");
+                    let answer = u.at_opts(cut, &on);
+                    // Only the flat selector avoids the full-record
+                    // declaration-position and operand proof of WP-5309.
+                    if scope == PpRecordScope::Structure && !matches!(selector, Selector::Flat) {
+                        assert!(
+                            matches!(answer, Err(super::R::ConditionalArmChangesScope { .. })),
+                            "{selector:?} {compat} {scope:?}: {answer:?}"
+                        );
+                        return;
+                    }
+                    let proof =
+                        answer.unwrap_or_else(|e| panic!("{selector:?} {compat} {scope:?}: {e:?}"));
+                    assert_eq!(
+                        proof.assumed_observed_arms,
+                        selector.receipt(u.sm.file_name(u.main), &src),
+                        "{selector:?} {compat} {scope:?}"
+                    );
+                });
+            }
         }
     }
 }

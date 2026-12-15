@@ -1227,6 +1227,15 @@ impl RecordFlags {
     /// is influenced (spec/pp.md "Shadow preprocessing").
     pub const SHADOW_INCOMPLETE: RecordFlags = RecordFlags(16);
 
+    /// Mask of the five coverage-gap bits above; higher bits of `SharedFlags`
+    /// carry record-level validity flags (WP-5344) without changing snapshot
+    /// layout.
+    const GAPS_MASK: u8 = Self::RESTORED.0
+        | Self::IMPORTED.0
+        | Self::LOC_SPACE_EXHAUSTED.0
+        | Self::TRUNCATED.0
+        | Self::SHADOW_INCOMPLETE.0;
+
     /// No gap.
     pub const fn empty() -> RecordFlags {
         RecordFlags(0)
@@ -1482,9 +1491,15 @@ thread_local! {
     static ORIGIN_ARG_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the
+/// preprocessor emitted at least one error (or fatal) diagnostic while
+/// recording this translation unit (WP-5344).
+const PP_ERROR_BIT: u8 = 1 << 5;
+
 /// [`RecordFlags`] that the preprocessor may set through a shared
 /// reference ([`PpRecord::set_plain_flag`]) while queries read them from
-/// any thread. `Relaxed`: the flags are set only by the thread recording,
+/// any thread, plus private record-level validity bits above `GAPS_MASK`.
+/// `Relaxed`: the flags are set only by the thread recording,
 /// and a reader on another thread sees the record only after it was
 /// handed over (a happens-before edge).
 #[derive(Debug, Default, Snap)]
@@ -1492,18 +1507,31 @@ struct SharedFlags(AtomicU8);
 
 impl SharedFlags {
     #[inline]
+    fn raw(&self) -> u8 {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    #[inline]
     fn get(&self) -> RecordFlags {
-        RecordFlags(self.0.load(Ordering::Relaxed))
+        RecordFlags(self.raw() & RecordFlags::GAPS_MASK)
     }
 
     #[inline]
     fn set(&mut self, f: RecordFlags) {
-        *self.0.get_mut() = f.0;
+        let extra = *self.0.get_mut() & !RecordFlags::GAPS_MASK;
+        *self.0.get_mut() = (f.0 & RecordFlags::GAPS_MASK) | extra;
     }
 
-    /// Sets the bits of `f` too.
+    /// Sets the gap bits of `f` too.
     fn insert(&self, f: RecordFlags) {
-        self.0.fetch_or(f.0, Ordering::Relaxed);
+        self.0.fetch_or(f.0 & RecordFlags::GAPS_MASK, Ordering::Relaxed);
+    }
+
+    /// Sets a private non-gap status bit above `RecordFlags::GAPS_MASK`.
+    #[inline]
+    fn insert_status(&self, bit: u8) {
+        debug_assert!(bit & RecordFlags::GAPS_MASK == 0);
+        self.0.fetch_or(bit, Ordering::Relaxed);
     }
 }
 
@@ -1692,6 +1720,12 @@ record_methods! {
         {
             x.next |= TOP_BIT;
         }
+    }
+
+    /// Notes that preprocessing emitted an error (or fatal) diagnostic while
+    /// recording this translation unit (WP-5344).
+    pub(crate) fn mark_preprocessing_error(&self) {
+        self.flags.insert_status(PP_ERROR_BIT);
     }
 
     /// Records a prior main file before `enter_next_main_file` replaces
@@ -2598,6 +2632,12 @@ record_methods! {
     /// The record covers the whole translation unit.
     pub fn is_complete(&self) -> bool {
         self.flags.get().is_empty()
+    }
+
+    /// True if preprocessing emitted any error (or fatal) diagnostic while
+    /// recording this translation unit (WP-5344).
+    pub fn has_preprocessing_error(&self) -> bool {
+        self.flags.raw() & PP_ERROR_BIT != 0
     }
 
     /// The bytes the record holds: its tables, and the definitions only it

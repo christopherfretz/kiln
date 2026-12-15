@@ -3564,7 +3564,11 @@ The position must satisfy each step in order.
      make it unstable. All names keep their definedness tests (even inside
      skipped arms), platform and command-line marks and macro-stack effects.
      A7 still sees bare entries in absence checks. A1 still applies to the
-     whole unit.
+     whole unit. A preprocessing error anywhere in the command,
+     including an entered header, a forced prefix or text after the cut,
+     disables this retry and skipped-definition credit on either table.
+     This also applies to external neutrality queries. A terminated
+     chain alone does not establish that evaluation succeeded.
 
      Credit records the directives reduced for the observed closure and
      argument groups of the blocked mention or its controlling tests.
@@ -3585,6 +3589,11 @@ The position must satisfy each step in order.
      before asking for definition credit. An open live export annotation
      still requires the declaration position and operand proof of WP-5309.
      Excluding another definition cannot establish either property.
+     The nested GoogleTest `GTEST_API_` selector and the trailing
+     `#ifndef GTEST_API_` fallback require this proof and therefore
+     `PpRecordScope::Full`. At `Structure` they refuse. The flat
+     `_MSC_VER` selector without the fallback can still obtain credit
+     at either scope.
 
      A one-parameter wrapper may put an export annotation immediately
      before `extern` in a namespace definition and paste an identifier

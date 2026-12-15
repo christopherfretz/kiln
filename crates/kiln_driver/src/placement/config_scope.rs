@@ -114,8 +114,9 @@ enum A6Deps {
     None,
     Known(BTreeSet<WaivedArmTarget>),
     Unknown,
-    /// A site was live in this command or its chain is unterminated.
-    /// Neither can be waived, even with an unknown receipt.
+    /// A site was live, its chain is unterminated, or preprocessing
+    /// failed before we could certify the observed directives. None of
+    /// these cases can be waived, even with an unknown receipt.
     Conflict,
 }
 
@@ -6211,7 +6212,13 @@ pub(crate) fn check_config_scope_with_exemptions(
         )
     };
     let full = check(false);
-    if full.is_err() && options.a6_observed_configurations { check(true) } else { full }
+    // Recovery after an error is not evidence that the same directives
+    // will execute. Keep the original refusal, even for errors after at.
+    if full.is_err() && options.a6_observed_configurations && !pp.has_preprocessing_error() {
+        check(true)
+    } else {
+        full
+    }
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
