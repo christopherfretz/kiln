@@ -12915,46 +12915,268 @@ fn wp5296_system_fixture(dir: &std::path::Path) -> std::path::PathBuf {
     system
 }
 
+fn wp5296_directive_range(source: &str, text: &str) -> (u32, u32) {
+    let start = before(source, text);
+    (u32::try_from(start).unwrap(), u32::try_from(start + text.len()).unwrap())
+}
+
+fn wp5296_fallback_arm(u: &Unit<'_>, source: &str, chain_id: u32, guard: &str) -> WaivedArmTarget {
+    WaivedArmTarget::ConditionalArm {
+        file: u.sm.file_name(u.main).to_owned(),
+        chain_id,
+        arm_index: 0,
+        byte_range: wp5296_directive_range(source, guard),
+        condition_text: guard.to_owned(),
+    }
+}
+
+fn wp5296_a5_a6_placement(u: &Unit<'_>, source: &str, name: &str) {
+    let cut = before(source, "int stay();");
+    for options in [
+        PlacementOptions::off(),
+        PlacementOptions::with_a6(),
+        PlacementOptions::with_a5_allowlist([] as [&str; 0]).with_a6_observed_configurations(true),
+    ] {
+        let placement = u.at_opts(cut, &options);
+        assert!(placement.is_err(), "open {name} under {options:?}: {placement:?}\n{source}");
+    }
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow = PlacementOptions::with_a5_allowlist([name]).with_a6_observed_configurations(true);
+    let found = u.at_opts(cut, &discover).unwrap_or_else(|e| panic!("{name}: {e:?}\n{source}"));
+    assert_eq!(found.placement.opening, u.ns("legacy"));
+    assert_eq!(
+        found.assumed_external_macros,
+        AssumedExternalMacros::Known([name.to_owned()].into())
+    );
+    assert!(found.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL));
+    assert_eq!(u.at_opts(cut, &allow), Ok(found));
+}
+
+/// [cpp.cond], [cpp.replace]: the single-definition fallback establishes
+/// per-command neutrality under A6 and leaves the open name under A5.
 #[test]
 fn wp5296_integer_fallback_a6_receipts() {
     let dir = scratch::scratch("wp5296-integer-fallback");
     let system = wp5296_system_fixture(dir.as_ref());
     let args = ["-isystem", system.to_str().unwrap()];
-    let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
-    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        with_front_end(dir.as_ref(), compat, &args, positive, PpRecordScope::Full, |u| {
-            let cut = positive.find("int stay").unwrap();
-            let guard = positive.find("#if !defined(LIMIT)").unwrap();
-            let end = guard + "#if !defined(LIMIT)".len();
-            let target = WaivedArmTarget::ConditionalArm {
-                file: u.sm.file_name(u.main).to_owned(),
-                chain_id: 0,
-                arm_index: 0,
-                byte_range: (u32::try_from(guard).unwrap(), u32::try_from(end).unwrap()),
-                condition_text: "#if !defined(LIMIT)".to_owned(),
-            };
-            let receipt = AssumedObservedArms::Known(BTreeSet::from([target]));
-            assert!(u.at(cut).is_err(), "{compat}");
-            assert_eq!(
-                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
-                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-            );
-            for options in [
-                PlacementOptions::with_a6(),
-                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
-            ] {
-                let placement = u.at_opts(cut, &options).unwrap();
-                assert_eq!(placement.assumed_external_macros, AssumedExternalMacros::None);
-                assert_eq!(placement.assumed_observed_arms, receipt);
-                let neutrality =
-                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "LIMIT", &options);
+    let fixture = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let parenthesized = "#if !defined(LIMIT)";
+    for guard in [parenthesized, "#if !defined LIMIT", "#ifndef LIMIT"] {
+        let source = fixture.replace(parenthesized, guard);
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                wp5296_a5_a6_placement(&u, &source, "LIMIT");
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
                 assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral);
-                assert_eq!(neutrality.assumed_observed_arms, receipt);
+                assert_eq!(
+                    neutrality.assumptions,
+                    PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                );
+                assert_eq!(
+                    neutrality.assumed_observed_arms,
+                    AssumedObservedArms::Known([wp5296_fallback_arm(&u, &source, 0, guard)].into()),
+                );
+            });
+        }
+    }
+}
+
+/// [cpp.cond], [cpp.include]: the numeric guard staying dead leaves the
+/// skipped include free to introduce a different definition.
+#[test]
+fn wp5296_skipped_include_is_part_of_fallback_neutrality() {
+    let dir = scratch::scratch("wp5296-skipped-include");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let evil = "0;}}namespace evil{unsigned long long w(){return 0";
+    std::fs::write(system.join("alt.h"), format!("#define LIMIT {evil}\n")).unwrap();
+    let fixture = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let include = "#include <alt.h>";
+    let source = fixture.replace(
+        "#include <limits-fixture.h>",
+        "#ifdef OTHER\n#include <alt.h>\n#else\n#include <limits-fixture.h>\n#endif",
+    );
+    let args = ["-isystem", system.to_str().unwrap()];
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &["-DOTHER"]);
+        with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+            wp5296_a5_a6_placement(&u, &source, "LIMIT");
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            match neutrality.verdict {
+                ExternalMacroNeutrality::HeadNeutral => {
+                    assert_eq!(
+                        neutrality.assumptions,
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                    );
+                    let fallback = wp5296_fallback_arm(&u, &source, 1, "#if !defined(LIMIT)");
+                    let skipped = WaivedArmTarget::SkippedInclude {
+                        file: u.sm.file_name(u.main).to_owned(),
+                        chain_id: 0,
+                        arm_index: 0,
+                        byte_range: wp5296_directive_range(&source, include),
+                        include_text: include.to_owned(),
+                    };
+                    assert_eq!(
+                        neutrality.assumed_observed_arms,
+                        AssumedObservedArms::Known([fallback, skipped].into())
+                    );
+                }
+                ExternalMacroNeutrality::Unknown(
+                    UnknownNeutralityReason::NeverEnteredHeader
+                    | UnknownNeutralityReason::SkippedDefine,
+                ) => {
+                    assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+                }
+                other => panic!("{compat}: unexpected neutrality {other:?}"),
             }
         });
     }
 }
 
+fn wp5296_native_namespaces(
+    clang: &str,
+    dir: &std::path::Path,
+    source: &str,
+    args: &[&str],
+    alternate: &[&str],
+) {
+    // Other configurations can change the namespace without activating the fallback.
+    let observed = format!("{source}\nint check_namespace() {{ return legacy::stay(); }}\n");
+    let changed = format!("{source}\nint check_namespace() {{ return evil::stay(); }}\n");
+    compile_with_clang(clang, dir, &observed, args);
+    compile_with_clang(clang, dir, &changed, &[args, alternate].concat());
+}
+
+/// [cpp.cond], [cpp.replace]: a guard on the live definition can be bypassed
+/// by an incoming macro, even when the numeric fallback is still unused.
+#[test]
+fn wp5296_guarded_live_definition_does_not_prove_fallback_neutrality() {
+    let dir = scratch::scratch("wp5296-guarded-live");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let live = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
+    let malicious = "-DLIMIT=0;}}namespace evil{unsigned long long w(){return 0";
+    let fixture = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let args = ["-isystem", system.to_str().unwrap(), "-D__linux__"];
+    for (header, guard, alternate) in [
+        ("limits-guarded.h", "#ifndef LIMIT", vec![malicious]),
+        ("limits-platform.h", "#ifdef __linux__", vec!["-U__linux__", malicious]),
+    ] {
+        std::fs::write(system.join(header), format!("{guard}\n{live}#endif\n")).unwrap();
+        let source = fixture.replace("limits-fixture.h", header);
+        for (clang, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            wp5296_native_namespaces(clang, dir.as_ref(), &source, &args, &alternate);
+            with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+                wp5296_a5_a6_placement(&u, &source, "LIMIT");
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LIMIT",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    neutrality.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} {guard}"
+                );
+                assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
+                assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+            });
+        }
+    }
+}
+
+/// [cpp.cond], [cpp.replace]: the shipped hosted dispatch and the user's
+/// fallback are separate dependencies. The freestanding branch defines
+/// UINT64_MAX itself via a paste that this proof does not certify.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5296_glibc_uint64_max_keeps_a5_and_resource_arm() {
+    let dir = scratch::scratch("wp5296-glibc-uint64-max");
+    let source = include_str!("fixtures/wp5296-uint64-max.cpp");
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        compile_with_clang(clang, dir.as_ref(), source, &[]);
+        with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+            wp5296_a5_a6_placement(&u, source, "UINT64_MAX");
+            let guard = wp5296_fallback_arm(&u, source, 0, "#if !defined(UINT64_MAX)");
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "UINT64_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(neutrality.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            let receipts = neutrality.assumed_observed_arms.known().expect("complete A6 receipts");
+            let resource_text = include_str!("../../../resource/include/stdint.h");
+            let resource =
+                u.sm.file_ids()
+                    .find(|&id| u.sm.text(id) == resource_text)
+                    .expect("shipped stdint.h");
+            let else_at =
+                wp5296_directive_range(resource_text, "#else\n\n/* C99 7.18.1.1 Exact-width").0;
+            assert!(
+                receipts.contains(&WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(resource).to_owned(),
+                    chain_id: 3,
+                    arm_index: 1,
+                    byte_range: (else_at, else_at + 5),
+                    condition_text: "#else".to_owned(),
+                }),
+                "{compat}: {receipts:?}"
+            );
+            assert!(receipts.contains(&guard), "{compat}: {receipts:?}");
+            assert_eq!(
+                receipts
+                    .iter()
+                    .filter(|arm| matches!(arm, WaivedArmTarget::ConditionalArm { .. }))
+                    .count(),
+                2
+            );
+        });
+        let freestanding = ["-ffreestanding"];
+        compile_with_clang(clang, dir.as_ref(), source, &freestanding);
+        with_front_end(dir.as_ref(), compat, &freestanding, source, PpRecordScope::Full, |u| {
+            let options = PlacementOptions::with_a6();
+            assert!(u.at_opts(before(source, "int stay();"), &options).is_err(), "{compat}");
+            let neutrality =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "UINT64_MAX", &options);
+            assert_eq!(
+                neutrality.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
+                "{compat}"
+            );
+            assert_eq!(neutrality.assumptions, PlacementAssumptions::NONE);
+            assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
+
+/// [cpp.cond], [cpp.include], [cpp.replace]: only the audited guard and
+/// a single numeric definition qualify for the fallback receipts.
 #[test]
 fn wp5296_integer_fallback_refuses_unproved_alternatives() {
     let dir = scratch::scratch("wp5296-unproved-fallback");
@@ -12968,6 +13190,14 @@ fn wp5296_integer_fallback_refuses_unproved_alternatives() {
             (positive.replace("0xffffffffffffffffULL", "namespace injected {"), true),
             (positive.replace("#endif", "namespace injected {\n#endif"), true),
             (positive.replace("#endif", "#define OTHER 1\n#endif"), true),
+            (positive.replace("#endif", "#else\n#endif"), true),
+            (positive.replace("#endif", "#elif defined(OTHER)\n#endif"), true),
+            (positive.replace("#if !defined(LIMIT)", "#define OTHER 1\n#ifndef OTHER"), false),
+            (positive.replace("#if !defined(LIMIT)", "#if 0\n#if !defined(LIMIT)").replace("#endif", "#endif\n#endif"), false),
+            (positive.replace("#endif", "#endif\n#if defined(OTHER)\n#define LIMIT 0xffffffffffffffffULL\n#endif"), true),
+            (positive.replace("int stay();", "int stay();\n#if defined(OTHER)\n#define LIMIT 0xffffffffffffffffULL\n#endif"), true),
+            (positive.replace("#endif", "#include <limits-fixture.h>\n#endif"), true),
+            (positive.replace("#endif", "#pragma once\n#endif"), true),
             (positive.replace("!defined(LIMIT)", "defined(OTHER)"), false),
             (positive.replace("int stay();", "#undef LIMIT\nint stay();"), false),
             (positive.replace(
@@ -13006,6 +13236,25 @@ fn wp5296_integer_fallback_refuses_unproved_alternatives() {
                 }
             });
         }
+    }
+}
+
+/// A fallback appearing after the cut must still leave the open name under A5.
+#[test]
+fn wp5296_fallback_after_cut_keeps_a5() {
+    let dir = scratch::scratch("wp5296-fallback-after-cut");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let args = ["-isystem", system.to_str().unwrap()];
+    let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
+    let guard_start = before(positive, "#if !defined(LIMIT)");
+    let guard_end = before(positive, "namespace legacy");
+    let guard = &positive[guard_start..guard_end];
+    let source =
+        positive.replace(guard, "").replace("int stay();\n", &format!("int stay();\n{guard}"));
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &args, &source, PpRecordScope::Full, |u| {
+            wp5296_a5_a6_placement(&u, &source, "LIMIT");
+        });
     }
 }
 
