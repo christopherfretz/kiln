@@ -2314,6 +2314,55 @@ impl Mangler<'_, '_> {
         true
     }
 
+    // [temp.dep.expr], [class.member.lookup]. For a direct parameter
+    // of a concrete function specialization we can check a zero-argument
+    // dot call against both the concrete class and its primary. Never
+    // transfer a slot from a requires-expression or a nested prototype.
+    fn parameter_dot(&self, base: ExprId, name: DeclName) -> Option<[DeclId; 4]> {
+        if !self.in_bound_signature() {
+            return None;
+        }
+        let ast = self.ast;
+        let function = self.bound_signature?;
+        let (template, _) = self.spec_of(function)?;
+        let pattern = ast.template_info(template)?.pattern?;
+        if ast.exprs.get(base).kind() != ExprKind::DeclRefExpr {
+            return None;
+        }
+        let param = ast.exprs.decl(base);
+        let formals = ast.decls.function(pattern)?.params;
+        let actuals = ast.decls.function(function)?.params;
+        let mut params = ast.lists.iter::<DeclId>(formals);
+        if params.len() != ast.lists.len(actuals)
+            || ast.lists.iter::<DeclId>(formals).any(|p| {
+                ast.decls.param(p).is_none_or(|p| p.flags & kiln_ast::decl::ParamData::PACK != 0)
+            })
+        {
+            return None;
+        }
+        let index = params.position(|p| p == param)?;
+        let actual = ast.lists.iter::<DeclId>(actuals).nth(index)?;
+        let ty = ast.decls.get(actual).ty()?;
+        let ty = if ast.types.is_reference(ty) { ast.types.pointee(ty)? } else { ty };
+        if ast.types.is_dependent(ty) {
+            return None;
+        }
+        let owner = ast.types.as_record(ty)?;
+        let concrete = ast.definition(owner)?;
+        let method = ast.lookup_local(concrete, name).single()?;
+        let [record, primary, origin] = self.class_member_origins(method)?;
+        let from = ast.definition(ast.template_info(primary)?.pattern?)?;
+        if ast.first(record) != ast.first(owner)
+            || ast.first(ast.lookup_local(from, name).single()?) != ast.first(origin)
+            || ast.decls.get(method).kind() != DeclKind::CXXMethod
+            || ast.decls.get(method).has(DeclFlags::INVALID)
+            || ast.lists.len(ast.decls.function(method)?.params) != 0
+        {
+            return None;
+        }
+        Some([record, primary, origin, method])
+    }
+
     /// clang `mangleMemberExpr`: `dt`/`pt <expression> <unresolved-name>`;
     /// a member of the implicit object is `dtdefpT` (as GCC), one named
     /// by implicit access in a dependent class has no base at all.
@@ -2366,6 +2415,20 @@ impl Mangler<'_, '_> {
             && !self.unresolved_prefix_in(nns, false, spelled)
         {
             return false;
+        }
+        if arity == 0
+            && !arrow
+            && nns.is_none()
+            && args.is_none()
+            && node.kind() == ExprKind::CXXDependentScopeMemberExpr
+            && let Some(s) = name.as_ident()
+            && let Some(origins) = base.and_then(|b| self.parameter_dot(b, name))
+        {
+            for origin in origins {
+                self.anon.visit(origin);
+            }
+            self.source_name(ast.symbols().as_str(s));
+            return true;
         }
         self.base_unresolved_name(name, args, arity)
     }
