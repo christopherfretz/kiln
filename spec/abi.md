@@ -2789,6 +2789,40 @@ An explicit instantiation definition supplies a `weak_odr` alias.
 These distinctions follow object generation's decision to create each
 alias while emitting the wrapper body.
 
+### Source providers (WP-5359)
+
+The group’s `provider`, `provider_unit`, `provider_kind` and
+`defined_here` describe its primary entity. Read those fields on **each
+symbol** to check the source of that entry point. The source is the
+physical expansion location of the supplying declaration. An implicit
+member uses its synthesized declaration location, including an anonymous
+member’s own class site or a lambda’s source. A non-dynamic enclosing
+class can therefore have no primary provider while its grouped children
+each have one. A module initializer has a supplying unit and no
+declaration location.
+
+* `ProviderKind::Definition` identifies a specific provider, including
+  an explicit instantiation definition even when its symbol is weak.
+* `ProviderKind::Pattern` identifies reusable source. An eligible TU
+  can supply the symbol by instantiating the pattern or emitting an
+  inline definition ([basic.def.odr], [dcl.inline]). The recorded unit
+  identifies that instance. Other eligible TUs can emit the same name.
+* No provider kind means this query found no provider. A declaration,
+  an extern template or a suppressed definition cannot establish one.
+
+Instantiating a class need not instantiate its members ([temp.inst]/3).
+An uninstantiated implicit member function with a usable body names
+the body on its selected pattern’s redeclaration chain. It retains
+`OnUse(ImplicitInstantiation)`. A passive static data member can likewise
+name an out-of-class pattern while its concrete storage remains
+`Elsewhere(NoDefinition)`. Both have `defined_here = false` and no
+concrete definition. The pattern is never substituted for an explicit
+specialization or an explicit instantiation declaration
+([temp.expl.spec]/14, [temp.explicit]). A concrete implicit instantiation
+can have both a pattern provider and `defined_here = true`. This flag
+describes a concrete definition available in the TU. Conditional
+emission still depends on use, including for special members.
+
 ### Template specializations (WP-5342)
 
 The record refines the general emission query after end-of-unit
