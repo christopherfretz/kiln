@@ -3049,6 +3049,12 @@ assumptions, assumed external-macro sets, and assumed observed arms through
 `FrontEnd::external_macro_neutrality_with_options`, and
 `FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
 query over a full preprocessing record (WP-5278, WP-5282).
+`placement_hazards`, `placement_hazards_in`, `FrontEnd::placement_hazards`,
+`FrontEnd::placement_hazards_in`, `RequalSession::placement_hazards`, and
+`RequalSession::placement_hazards_in` provide an opt-in **diagnostic-only**
+multi-hazard report (`PlacementHazardReport`, WP-5294) that collects every
+step-7 hazard on a cut in a single pass without altering verdicts or adding
+overhead to the normal early-exit path.
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3265,12 +3271,64 @@ The position must satisfy each step in order.
        `ll`, with standard case and unsigned combinations). The helper must
        have no macro-stack event. Every skipped definition of the helper must
        have an exact physical directive span that relexes completely to the same
-       one-parameter suffix form. A skipped definition of the queried macro
-       itself still causes a refusal. Pasting uses the raw argument ([cpp.concat]).
+       one-parameter suffix form. Pasting uses the raw argument ([cpp.concat]).
        The result remains a preprocessing number ([lex.ppnumber]) and cannot
        rescan as a macro name ([cpp.rescan]).
        The helper itself and calls with other argument forms retain their
        paste obligation.
+       A skipped definition of the queried macro still causes a refusal
+       unless the following A6 integer fallback proof applies. The full
+       record must show one file definition and no `#undef` or macro-stack
+       change for the name.
+       The proof reads the skipped definition from source. Its exact
+       directive span must relex completely with the unit's lex options to
+       `#define NAME` and one integer literal, optionally parenthesized.
+       This definition is head-neutral whether its arm is live or skipped.
+       The proof makes no claim about which configurations select the arm.
+       Each verdict of this query covers only the definitions supplied by
+       this command's read text and command line. A definition supplied by
+       another command line is a read `<command line>` definition in that
+       command's own query. At placement the open name remains an A5
+       dependency.
+       A main-file `#ifndef NAME`, `#if !defined NAME`, or
+       `#if !defined(NAME)` that was not taken can supply a receipt when its
+       only contents are a definition of that name as an integer literal.
+       The observed definition
+       must precede the guard and have the same integer value, either as a
+       literal or a literal-suffix helper call as above. Optional balanced
+       parentheses are transparent to the proof. The shipped resource
+       `<stdint.h>` has a separate inactive freestanding arm for
+       `UINT64_MAX`. The proof checks the wrapper contents and reports the
+       observed exclusion of that arm as a separate dependency. Every
+       skipped definition must be accounted for and its arm must be
+       identifiable and non-live throughout the command. The receipts
+       describe observed configurations and must be discharged for the fleet.
+       The proof also requires that every never-entered inclusion has an
+       identifiable skipped-include receipt, and returns those receipts with
+       the integer fallback receipts. A live unentered inclusion or an
+       indeterminate receipt leaves the proof unknown.
+       Equal literal values do not establish equal C++ expression types.
+       Placement still treats an externally open macro as an A5 dependency.
+     - Both the ordinary query and the integer fallback proof check live
+       macro-computed includes. A header entered by this command can have
+       a never-entered alternative even when the include itself is live.
+       For each such operand, use all recorded expansions, the identifiers
+       in the written operand and the non-parameter identifiers in every
+       expanded replacement list. This includes unexpanded identifiers
+       such as `safe` in the replacement `<safe.h>`. A skipped
+       `#define safe evil` can change the target on rescan.
+       Each name must have at most one live definition and no live
+       `#undef` or macro-stack event. With A6 off, the definition must be
+       unconditional and there must be no skipped definition or undefinition.
+       With A6 on, return the exact non-live alternative arms of each
+       conditional enclosing the definition, including its include path and
+       implicit else arms, and the outermost non-live arm covering each
+       skipped definition or undefinition. Reject a live conflict or a
+       missing arm identity. Builtin expansions, pasted spellings and
+       operands that cannot be completely lexed within the 32-token
+       directive limit remain unproved. An ordinary query then reports
+       `Unknown(NeverEnteredHeader)`, and a fallback remains
+       `Unknown(SkippedDefine)`.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
@@ -3369,6 +3427,61 @@ The position must satisfy each step in order.
        H1 admits A5 with unknown names or A6 with arm X, and H2 admits
        only A6 with arm Y, combined discovery reports A5 `Unknown` and
        exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+   - **Multi-hazard diagnostic mode (diagnostic-only, WP-5294).**
+     The normal certification functions (`placement_admissible`,
+     `placement_admissible_in`, and their `*_with_evidence` / `*_with_options`
+     variants) run the step-7 checker in `FirstRefusal` mode and stop at the
+     first refusal with zero diagnostic overhead. Callers that want every
+     hazard for a cut in a single pass use the separate **diagnostic-only**
+     entry points `placement_hazards` / `placement_hazards_in` (plus
+     `FrontEnd::placement_hazards[_in]` and
+     `RequalSession::placement_hazards[_in]`), which thread a diagnostic sink
+     through the **same** step-7 checker in `CollectAll` mode and return
+     `PlacementHazardReport { verdict, hazards, first_unknown_a5 }`:
+     - **Diagnostic-only verdict-equality contract:** `report.verdict` is
+       guaranteed to equal `placement_admissible[_in]_with_options` (identical
+       `Ok(PlacementEvidence)` including `assumptions`,
+       `assumed_external_macros`, and `assumed_observed_arms`, or identical
+       `Err(PlacementReason)`). `report.verdict.is_ok()` holds if and only if
+       `report.blocking_hazards()` is empty, and whenever `report.verdict` is
+       `Err(r)`, the first blocking hazard's `reason` equals `r` (exact
+       `PlacementReason` equality, including chain/site witness) under every
+       `PlacementOptions` policy. When an entered child header's summary batch
+       refuses and per-chain expansion already yields that exact witness as the
+       child's first blocking entry, only the per-chain entries are emitted;
+       otherwise (for instance when a partial allowlist waives an earlier child
+       chain or when per-chain entries are individually waived while the header
+       summary merges their A5 dependencies), the refusing summary hazard is
+       prepended right before the child's per-chain entries with its merged
+       A5/A6 payload so the first blocking hazard always matches `r`.
+     - **Single-pass per-hazard payload (`PlacementHazard`):** continues past
+       every step-7 early return (prechecks, R1/R2/R3 across instances and
+       recursively expanded entered child headers—emitting each distinct child
+       chain with only its own A5 names and A6 receipts rather than merged
+       header summaries—R4 H1–H4 including `R4-conditional-last-member` waivers
+       on `at` and every enclosing opening, Rule E, includer chain, and
+       prefix/forced-include headers) in a single pass over the cached
+       `ConfigScopeIndex`. Each entry records `reason: PlacementReason`,
+       `rule: PlacementHazardRule`, optional `chain_opener: PlacementSite`,
+       optional `raising_site: PlacementSite` (exact mention or directive site,
+       distinguishing distinct entries raised from the same conditional chain),
+       associated chain `arms: Vec<PlacementHazardArm>` (with `ArmLiveness`:
+       `Taken | NotTaken | Skipped | Unknown`), `a5_macros: AssumedExternalMacros`
+       with typed `a5_unknown_reason: Option<ExternalMacroUnknown>`
+       (`MacroAlias | UndefRedefChain | IncompleteOrOpaque`) and
+       `a5_unknown_macro: Option<String>` when `Unknown`,
+       `a6_receipt: AssumedObservedArms`, and
+       `waived_by: PlacementAssumptions` (`NONE` iff blocking). Repeated
+       entries with identical payloads collapse to their first `raising_site`
+       while entries with different payloads from the same chain stay separate
+       with their distinct `raising_site`s.
+     - **First `Unknown` A5 contributor (`first_unknown_a5: Option<A5UnknownContributor>`):**
+       records the first unmerged leaf/per-chain hazard that contributes an
+       unclosable `AssumedExternalMacros::Unknown` dependency (typed `reason`,
+       originating `macro_name`, `chain_opener`, and `raising_site`) before any
+       header-summary category merging and separately from the cut's first
+       blocking refusal. All diagnostic types implement `Display`. No PCH or
+       BMI format changes.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
@@ -3389,10 +3502,54 @@ The position must satisfy each step in order.
    - *open*: named by this run's `-D`/`-U` command line or in **E** (regardless
      of platform definitions), where **E** consists of the operands of `#ifdef`,
      `#ifndef`, `#elifdef`, `#elifndef`, and `defined` in non-guard
-     conditionals of user text (live or skipped), every identifier in a
-     non-guard `#if`/`#elif` expression of user text that has no read
-     definition anywhere in the unit, and the controlling macro of any
-     unconfirmed include guard. Tests in platform text are not evidence.
+     conditionals of user text (live or skipped), every unbound name
+     reached by a value test, and the controlling macro of any unconfirmed
+     include guard. Tests in platform text are not evidence. In A3', a
+     name tested for definedness is a member of **E**.
+     - A *test site* is a non-guard `#if` or `#elif` expression in user
+       text, including skipped text and unconfirmed guards. Its arm path
+       lists the enclosing non-guard arms, outermost first, including the
+       arms enclosing each include on the way to the site. A site in a
+       certified skipped inclusion has the position of its include and
+       inherits that directive's arm path before its own arms.
+     - A name is *bound* at a site only if read text contains no
+       `push_macro` or `pop_macro` of that name, the command line contains
+       no `-D` or `-U` of it, and at least one of these rules applies.
+       Both (b1) and (b2) require no `#undef` of the name in read text.
+       (b1) A user definition precedes the test in translation order and
+       its arm path is a prefix of the site's. Definitions in prefix files
+       and skipped inclusions do not bind. (b2) A conditional with an
+       `#else` ends before the test, its enclosing arm path is a prefix of
+       the site's, and every arm directly contains a definition of the name
+       or an `#error`. (b3) The last macro-state event before the site in
+       translation order is a live platform definition, including a
+       predefine in `<built-in>`. Every platform `#undef` of the name
+       precedes that definition, and there is no user definition,
+       undefinition, push or pop of the name, or command-line `-D` or `-U`.
+       For example, the platform reset and redefinition of `CHAR_BIT`
+       in `<limits.h>` precede its value test after `<climits>`.
+     - Reach starts with the identifiers in the expression, excluding
+       written `defined` and its operand, operator keywords and feature
+       tests with their operand groups as specified below. Repeatedly
+       add the non-parameter identifiers in each reached name's replacement
+       lists with the same exclusions. For a name bound only by (b3), use
+       the live platform definitions preceding the site. Otherwise use all
+       read user and platform definitions, live and skipped. External
+       replacements supplied only by a command line do not add names.
+       In a replacement list, `##` (including `%:%:`) consumes an operand
+       without looking up its spelling only when its neighbour cannot
+       disappear. This holds for a literal identifier or number and for
+       the first parameter when every reached use passes one preprocessing
+       number, directly or by forwarding that parameter. Otherwise keep
+       the operand in reach. With `#define F(x) x ## U`, `F(1)` consumes
+       `U`, but `F()` leaves `U` to rescan after a placemarker paste.
+       A value test of a bound name alone does not open that name, even
+       when another configuration's platform leaves it undefined.
+     - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves
+       `int v = HAVE_Z;` closed. With `#define HAVE_Z stable`, rescanning
+       reaches `stable`. If unbound it can change the scope of
+       `int HAVE_Z;` under `-Dstable`. A preceding `#define stable stable`
+       binds the second name too.
      **Feature-test operand exemption (`A3'-feature-test-operand`, WP-5274):**
      identifiers appearing inside the balanced parenthesized operand `(...)` of
      a preprocessor feature-test operator (`__has_cpp_attribute`,
@@ -16839,9 +16996,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   initialization read scope see the classes they read, but not a partial selection they do not
   record nor an unproved `noexcept` they evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
   ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
-  complete although the value follows the `noexcept`. This is a known limit (WP-5105), pinned
-  open by `extent-part-gaps.cpp`; the member and namespace-scope declaration extents (WP-5068,
-  WP-5062) hold all of these parts but a templated function's body, so only that one stays open. When the scope misses it marks the part's owner: the
+  complete when that scope alone holds them, although the value follows the `noexcept`
+  (WP-5105). In `extent-part-gaps.cpp` the member and namespace-scope declaration extents
+  (WP-5068, WP-5062) cover the non-body cases. Required evaluations of template arguments
+  (WP-5084) account for the two constexpr function bodies and the constructor initializer.
+  When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
@@ -17343,20 +17502,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   body part of the namespace-scope declaration of a variable whose whole initializer is the
   lambda-expression (the variable's type is the closure's, its value the closure object); a miss of
   the body alone charges every other declarator, since a constant evaluation in the declaration may
-  call it (an immediately invoked lambda). The body's miss goes to the closure's call operator,
-  static invoker and conversion function instead, so a use naming one of them (a call, wherever the
-  closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
-  type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
-  its closure charges too (a generic lambda's body only as far as the coverage rule below holds
-  it). The bits are carried by `extent_miss`, so the accounts do not depend on
-  order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
+  call it (an immediately invoked lambda). The miss goes to the call operator's body bit. A
+  constant evaluation that reaches the call operator reads the bit, including a call through a
+  closure object, a copy, a prvalue of its type, or a function pointer. A read of the closure
+  type, call type or invocability that uses only a written signature leaves the body bit unread.
+  Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
   with a deduced return type charges as a whole (a generic lambda's only as far as the coverage rule
-  below holds its body); a closure whose body under a written return type
-  missed charges every use naming its call operator, static invoker or conversion function, even an
-  unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
-  invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
+  below holds its body); and a `constexpr` or `const` variable whose
   initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
   address (`&v`), which do not depend on the initializer.
   Coverage is a rule, not a list. A namespace-scope declaration's extent holds every non-dependent
@@ -17410,23 +17564,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
   another open extent that is the holder (a class's, an enclosing closure's); under a deduced return
-  type the closure's own declaration extent. A charge that extent takes in that span is the body's own
+  type the closure's own declaration extent. With no open holder, a constexpr lambda's body
+  opens its own body extent, including in an ordinary block. A charge in that span is the body's own
   miss, whatever the extent had taken before. It puts the call operator's first declaration in
   `body_miss`: for a generic lambda (an `auto` parameter, a C++23 explicit object parameter) the
   pattern of the call operator template, which every specialization reads through its pattern, so a
   constant evaluation that calls the operator or any of its specializations charges, whether or not
   the call names it (an overloaded `operator()` on a closure object whose type came from a default
-  template argument names nothing a naming probe sees). Under a namespace-scope declaration the call
-  operator (and its template), static invoker and conversion function also go to `extent_miss`,
-  wherever the lambda-expression is written in the declaration (an initializer, a template-head
-  default argument, an alias-declaration's type), so a use naming one charges. The bits are carried
-  by `body_miss` and `extent_miss` (PCH snapshots and module images): no format change. Not covered:
+  template argument names nothing a naming probe sees). During a constant evaluation, an executed
+  indirect call to the closure's invoker or static call operator reads the call operator's body
+  bit after the callee is prepared. During indirect-call observation a value-only cache can
+  supply the result of a call only when a previous observed evaluation executed no indirect
+  call on the path. PCH snapshots and module images
+  carry `body_miss`. Not covered:
   a body read that raises no charge where it is written (an unproved form over a part an earlier read
   already formed, such as `noexcept` over an exception specification already instantiated) sets no
   bit; only an evaluation's body closure re-checks it (in a concept definition, the definition's own
   walk does, below). The bit is read where `body_miss` is read for any function (a
-  constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
-  the call reads the callers' `extent_miss` bits only.
+  constant evaluation's body closure, a written body's pattern check). A use of the signature
+  alone can still read a declaration extent, including the deduction of a return type.
   **Concept bits** (WP-5125). A concept definition is the holder of its constraint-expression's
   non-dependent reads, which are made under the concept's namespace-scope declaration extent. At the
   end of the constraint-expression a walk reaches every operand of it through a closed visitor (one
@@ -17570,17 +17726,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   in a template's definition, where it records what the body reads
   non-dependently, for every specialization), and so has the instantiated
   body of a `constexpr` function template specialization or class template
-  member. It records only what the body reads: a specialization whose
-  extent missed, an unproved exception specification, a trait's read set.
-  What an evaluation in the body (a speculative fold, a local constant)
-  cannot prove is no read of the body, and every key that evaluates the
-  function proves it again through the body closure below: under a body
-  extent, the root walk, its closure and an evaluation's on-demand parts
-  charge the holder below the body extents (a class extent re-opened for a
-  placeholder member's body, an enclosing key or attempt, as without body
-  extents), and with no such holder they do not run, so neither a lambda,
-  `new`, `__func__` nor a function template call in a body puts its
-  function in `body_miss`, and parsing a body walks no callee closure. A
+  member. It records what the body reads: a specialization whose extent
+  missed, an unproved exception specification, a trait's read set, and
+  reads of required constant evaluations whose results can be folded into
+  the body (WP-5084). These include template arguments, `if constexpr`
+  conditions, local `constexpr` initializers, constraint satisfaction
+  ([temp.constr.atomic]/3), and instantiated `static_assert` conditions
+  ([dcl.pre]). Executed indirect calls to lambda operators contribute their
+  body evidence too. On a cold satisfaction check the temporary memo extent
+  passes its miss or late wait to the body that requested the result, as on
+  a cache hit. The body extent inside an on-demand instantiation frame owns
+  required evaluations even when the frame has no key. The enclosing
+  holder keeps its own accounting. Speculative folds and on-demand part
+  discovery for an enclosing evaluation charge the holder below the body
+  extents (a class extent re-opened for a placeholder member's body, an
+  enclosing key or attempt), and with no such holder the speculative walk
+  does not run. Every key that evaluates the function checks the operations
+  that remain in the body through the closure below. A
   miss there puts the defining function's first declaration in
   `body_miss`, which a PCH and a module image carry, and is also observed
   by the holder below (a class extent re-opened for a placeholder member's
@@ -17614,20 +17776,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   function). It is bounded by 4096 statement and expression nodes, a
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not
-  being in `body_miss`. Cost, with keys on only (without
-  `-fkiln-written-ref-keys` no body extent opens and no closure is
-  walked): the closure is walked again by every evaluation that reaches
-  it, linear in the evaluations and bounded by the cap; parsing a body
-  walks none (its speculative folds run no walk). On a chain of
-  `constexpr` functions each calling the previous one, the parse with no
-  key is within measurement noise of what it was without body extents
-  (125 to 4000 functions), and 50 keys each evaluating a closure just
-  under the cap (225 functions) make the parse about 1.5 times as costly,
-  about 2 ms per key in a debug build; past the cap the walk stops at
-  the cap. On real code (all the libstdc++ headers, LLVM's support
-  library) the difference is within measurement noise. A per-function memo of the
-  closure's verdict, kept until a miss is recorded, is planned follow-up
-  work. `body_miss` is fixed at the body's definition, so the account
+  being in `body_miss`. A completed walk of a plain non-dependent
+  namespace function that reads only parameters and names other such
+  functions can reuse its local node count and outgoing declarations
+  for the same definition in the same body-miss generation (WP-5083).
+  The walk counts each distinct body once toward the 4096-node budget.
+  An evaluation with a single body root can reuse that root's
+  completed closure when every body in it was formed and independent
+  of the holder. Reads that need a holder's proof or delegation run in
+  that holder again. Published and imported body misses and snapshot
+  replacement advance the generation. Other declaration misses leave
+  the memo valid. Pending body reads still replay for their holders.
+  The memo remains transient. With
+  only body extents open, a speculative fold skips even the root
+  walk setup. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
   **Body bits are late-read on every path** (WP-5131). A body that ends
@@ -17652,10 +17814,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   bit, so a body that relied on a late-charged key left every key that
   evaluated it certified (`late-charge-constexpr-body.cpp`; the module
   twins carry the pending bit through a declaration image).
-  Not covered: a lambda's call operator defined outside every `constexpr`
-  body (a namespace-scope lambda) has no body extent (its body's own miss
-  is the pattern bit above, WP-5089), and a namespace-scope variable's
-  initializer. A
+  Lambda call operators use their body bits as described above. This rule
+  leaves a namespace-scope variable's initializer outside a function body. A
   specialization's own completion is linked as for any other read. The class's own `BaseClause` key
   holds a charge of its base-specifier choice and the class stays out of `extent_miss` (D2), so a
   member the class declares itself, found by a lookup that never enters the bases, stays complete
