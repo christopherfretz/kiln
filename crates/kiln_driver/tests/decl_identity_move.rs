@@ -1019,3 +1019,6 @@ inline namespace y {{ namespace dest {{}} }}
         });
     }
 }
+
+#[path = "decl_identity_move/written.rs"]
+mod written;

@@ -13958,8 +13958,15 @@ The encoding of dependent return expressions includes qualified identifiers
 with their qualifier, terminal name and any explicit template arguments.
 An alias return type may reach these expressions through its canonical
 underlying type. Function parameter references record their scope depth,
-position, pack flag and type. Unsupported expressions still make the key
-unavailable. An unconstrained namespace friend instantiated from a
+position, pack flag and type. Written partial specializations include
+dependent array bounds. Dependent calls encode their callee and ordered
+arguments. A lookup that remains unresolved records its name, canonical
+qualifier and explicit template arguments, plus the object and access form
+for a member. The key also preserves pack expansions, the operand and kind
+of a unary type or expression trait, and value initialization. A deduction
+guide identifies its class template and keeps its function signature.
+Unsupported expressions still make the key unavailable. An unconstrained
+namespace friend instantiated from a
 class template uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
@@ -13973,10 +13980,25 @@ Components include inline namespaces. Encode the original with the rule and
 encode the revised parse without it. The caller supplies the correspondence
 between namespaces in its edit. If an unchanged name occupies the
 destination prefix in the original, its key is unavailable under the rule.
-Unsupported identities, including block-scope entities, unnamed types,
-translation-unit-local entities without a cross-parse name, and unsupported
-dependent expressions, return `None`. The client can handle those cases with
-its own correspondence evidence.
+An unnamed class or enumeration with a typedef name for linkage
+([dcl.typedef]/9) uses that name in the tag's semantic scope, including
+when the tag occurs in a parameter type. The tag and typedef keep distinct
+declaration identities. The first qualifying declarator supplies the
+name. A subsequent typedef of a previously declared type cannot change
+its identity. A C-linkage function retains its C name domain.
+
+Other written, unnamed namespace-scope tags and variables use the
+physical source filename and their ordinal among unnamed declarations
+of the same kind without a linkage name in that file. The ordinary
+scope correspondence still applies. `decl_identity_is_positional(key)`
+identifies keys that depend on such an ordinal, including through a
+signature. Clients can compare these keys across namespace edits that
+preserve the physical file and the relative order of those declarations.
+An inserted named declaration or a change in byte offsets does not change
+the ordinal. A positional identity requires a file location. Unsupported
+identities, including block-scope entities, translation-unit-local entities
+without a cross-parse name, and unsupported dependent expressions, return
+`None`. The client can handle those cases with its own correspondence evidence.
 
 **Selective namespace correspondence (WP-5220).**
 `DeclIdentityMove::new(ast, sm, rename, moved, retained_specializations)`
@@ -13984,7 +14006,9 @@ prepares a partial move on the pre-edit parse. The paths have the same
 meaning as in `NamespaceRename`. The declaration IDs are pre-edit IDs.
 Selecting a namespace moves its entire subtree. Selecting a declaration
 selects its canonical entity, including all redeclarations, nested
-members, and specializations. A friend defined in a moved class follows
+members, and specializations. Selecting a typedef that names an anonymous
+tag for linkage or selecting that tag moves both together. A friend defined
+in a moved class follows
 the class's placement through its entity anchor (§4.4, [temp.friend]).
 A partial or other specialization listed as retained keeps its
 pre-edit placement, as do its members and the instances of a retained
