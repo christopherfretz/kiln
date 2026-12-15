@@ -8,6 +8,7 @@
 
 mod compiler_call;
 mod numeric_fallback;
+mod pieces;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14052,7 +14053,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                         };
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name)
+                        compiler_call::prove(ast, &index, pp, &arms, name)
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
