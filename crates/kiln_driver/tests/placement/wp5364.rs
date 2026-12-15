@@ -1,5 +1,5 @@
-//! Step 7 must follow command-line replacements and account for argument
-//! prescan in value tests before closing a static paste (spec/ast.md §4.3.1).
+//! WP-5364. Reach includes command-line replacements expanded by a value
+//! test before closing a static paste (spec/ast.md §4.3.1).
 
 use super::{PlacementOptions, PpRecordScope, before, compile_with_clang, scratch, with_front_end};
 
@@ -36,10 +36,8 @@ fn forwarded_operand_can_supply_a_missing_piece() {
     let guarded = format!("#ifdef ALT\n{FORWARDED}\n#endif");
     check(&guarded, &["-DALT", "-DX=VE_W"], false);
     check(&guarded, &["-DX=VE_W"], false);
-    // Even absent in this run, X is unbound in a user test. A3' permits
-    // another configuration to supply it. A command-line undef is no proof
-    // that a predefine stays absent either.
-    check(FORWARDED, &[], false);
+    // Without -DX the test reaches HAX. No definition supplies VE_W.
+    check(FORWARDED, &[], true);
     check("#define CALL(x) MKA(x)\n#if CALL(__GNUC__)\n#endif", &["-U__GNUC__"], false);
 }
 

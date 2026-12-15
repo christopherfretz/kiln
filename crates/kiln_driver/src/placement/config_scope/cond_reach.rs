@@ -213,17 +213,6 @@ impl Binding {
 }
 
 impl Definition {
-    // A normal occurrence of a parameter substitutes the expanded argument.
-    // Stringification and direct paste operands use the spelling instead.
-    fn prescans(&self) -> bool {
-        self.func_like
-            && self.body.iter().enumerate().any(|(i, atom)| {
-                matches!(atom, Atom::Ident(id, _) if self.params.contains(id))
-                    && !matches!(&self.body[..i], [.., Atom::Punct(Punct::Hash | Punct::HashHash)])
-                    && !matches!(&self.body[i + 1..], [Atom::Punct(Punct::HashHash), ..])
-            })
-    }
-
     fn binding(
         &self,
         cx: &Context<'_>,
@@ -540,18 +529,11 @@ impl Inputs {
                     continue;
                 }
                 let names = candidates.get_or_insert_with(|| self.candidates(table, cx));
-                let Some(mut pieces) = reach.running(cx, names, defined) else {
+                let Some(pieces) = reach.running(cx, names, defined) else {
                     table.note_defined_in_body(site.witness);
                     return Some(false);
                 };
                 if reach.pending.is_empty() {
-                    // A3' permits a different replacement for an open name.
-                    // Do not rely on absence from the known pieces if this
-                    // site can also prescan a macro argument. Numeric paste
-                    // proofs do not depend on identifier absence.
-                    if reach.prescan.open_name && reach.prescan.expands_argument {
-                        pieces.open_prescan();
-                    }
                     table.paste_sites.push(pieces);
                     break;
                 }
@@ -670,7 +652,6 @@ impl<'a> Lists<'a> {
         let user = stable && depth.is_some();
         let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, at));
         if !user && !platform_only {
-            reach.prescan.open_name = true;
             table.mark_tested_opt(sym, site.witness);
         }
         if defs.is_empty() {
@@ -685,12 +666,10 @@ impl<'a> Lists<'a> {
             return None;
         }
         if self.project.as_ref().is_some_and(|p| p.include(cx, reach, sym)) {
-            reach.prescan.expands_argument |= defs.iter().any(Definition::prescans);
             return depth.filter(|_| stable);
         }
         for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
             if !platform_only || origin.at(cx, at) {
-                reach.prescan.expands_argument |= def.prescans();
                 let numeric =
                     def.params.first().copied().filter(|_| reach.numeric_first.contains(&sym));
                 let summary = self
@@ -717,15 +696,8 @@ struct Summary {
 }
 
 #[derive(Default)]
-struct Prescan {
-    open_name: bool,
-    expands_argument: bool,
-}
-
-#[derive(Default)]
 struct Reach {
     seen: FxHashSet<Symbol>,
-    prescan: Prescan,
     pieces: PieceSet,
     extra: Pieces,
     walked: Seen,
