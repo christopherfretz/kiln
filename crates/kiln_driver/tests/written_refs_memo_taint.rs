@@ -1029,9 +1029,10 @@ static_assert(sizeof(AtomNoexBoxRSC<int>::g<int>(0)) > 0);
 ";
 
 const READ_SCOPE_BODY: &str = r"
-// Variable template and constexpr function template evaluating a noexcept
-// concept directly under an outer VarInit / ConstexprBody scope before plain
-// namespace-scope variables read the same cached concept.
+// Variable template evaluating a noexcept concept directly under an outer
+// VarInit scope before plain namespace-scope variables read the cached concept
+// (actively pins `charge_var_init_reads_for_memo` and the outer-`VarInit`
+// unevaluated-operand deferral exemption).
 template <class T> constexpr bool vw_noex = CmNoexRS<T>;
 template <class T> constexpr bool vw_noex_c = CmNoexRSC<T>;
 template <class T> using AVwNoex = IC<bool, vw_noex<T>>;
@@ -1039,6 +1040,8 @@ template <class T> using AVwNoexC = IC<bool, vw_noex_c<T>>;
 using k_vwn = AVwNoex<int>;
 using k_vwnc = AVwNoexC<int>;
 
+// Constexpr function template priming a noexcept concept before plain
+// namespace-scope variables read the cached concept.
 template <class T> constexpr bool fn_noex() { return CmNoexFn<T>; }
 template <class T> constexpr bool fn_noex_c() { return CmNoexFnC<T>; }
 static_assert(fn_noex<int>() || !fn_noex<int>());
@@ -1120,6 +1123,13 @@ using k_body = ABodyRS<int>;
 using k_bodyc = ABodyRSC<int>;
 ";
 
+/// Pins `charge_var_init_reads_for_memo` and the outer-`VarInit` memo deferral
+/// exemption on variable-template forwards (`AVwNoex`), and checks end-to-end
+/// order-independence and clean twins across `constexpr` function templates,
+/// plain variables, non-dependent variable templates, and written declaration
+/// parts (whose dirty shapes are already charged by existing extent/part paths
+/// alongside the defensive fail-closed `ConstexprBody` deferral exemption and
+/// declaration-part read-scope guard).
 #[test]
 fn memo_taint_var_and_part_read_scopes() {
     let dir = scratch("written-refs-memo-taint-read-scopes");

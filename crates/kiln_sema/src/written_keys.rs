@@ -8969,9 +8969,10 @@ impl Sema<'_, '_> {
 
     /// Charges the innermost open variable or declaration-part read scope when
     /// a memoized satisfaction or atomic-constraint compute/hit replays a miss
-    /// directly inside that read scope (not inside an inner class/member extent
-    /// or `static_assert`-suppressed extent opened after the read scope began;
-    /// WP-5094).
+    /// directly inside that read scope (required for variable-template and `_v`
+    /// forwards and retained defensively for declaration-part read scopes,
+    /// excluding inner class/member extents or `static_assert`-suppressed
+    /// extents opened after the read scope began; WP-5094, WP-5288).
     pub(crate) fn charge_var_init_reads_for_memo(&self) {
         let Some(innermost) = self.key_scopes.var_read_scopes.last() else { return };
         let target = self.charge_target();
@@ -12280,6 +12281,11 @@ impl Sema<'_, '_> {
                 | ExprKind::OffsetOfExpr
                 | ExprKind::CXXTypeidExpr => {
                     descend = false;
+                    // Unevaluated operands inside a memo compute running
+                    // directly under an outer `VarInit` (pinned) or
+                    // `ConstexprBody` (retained defensively, fail-closed) scope
+                    // are charged immediately rather than deferred to the outer
+                    // key's closing proof (WP-5288).
                     let in_outer_memo = matches!(holder, ExtentHolder::Key(id) if self
                         .key_scopes
                         .memo_frames
