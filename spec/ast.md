@@ -4229,7 +4229,12 @@ The position must satisfy each step in order.
      different configuration could replace the handler head with a
      declarator and turn its body into a braced initializer.
      For every kind of declaration supplying an edge, no raw identifier
-     from its start up to the opening brace may be Unstable. A5
+     from its start up to the opening brace may be Unstable, with one
+     exception. The WP-5312 proof can establish that a function-like
+     deprecation annotation preserves the declaration head. Every read
+     definition must be empty or an accepted deprecation attribute, and
+     the proof must cover all uses and arguments. The mention still
+     carries the A5 name and any required A6 arms. General A5
      head-neutrality would still allow a parameter list to disappear,
      or a namespace name or linkage string to expand to a declaration
      followed by the start of a braced initializer.

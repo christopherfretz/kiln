@@ -1251,6 +1251,9 @@ struct NameEntry {
     has_alias_def: bool,
     non_annotation_def: bool,
     annotation_deps: Option<Box<A5Deps>>,
+    /// WP-5312 proved every definition and use of this function-like
+    /// annotation. A shape match or general A5 neutrality is insufficient.
+    proved_deprecation: bool,
     a5_call_alias: A5CallAlias,
     /// Some read replacement is outside the closed specifier grammar (WP-5303).
     non_specifier_def: bool,
@@ -12322,7 +12325,19 @@ impl DeclarationBraces {
                         changes.push(*hash);
                     }
                     ScanEvent::Ident { span, sym } if table.is_unstable(*sym) => {
-                        changes.push(span.lo);
+                        // The WP-5312 proof preserves the declaration head.
+                        // Only disregard the spelling here. The normal Hot
+                        // mention still requires its A5 name and A6 arms.
+                        let proved = !table.all_unstable
+                            && table.entries.get(sym).is_some_and(|e| {
+                                e.proved_deprecation
+                                    && e.hot
+                                    && !e.hot_a5
+                                    && matches!(e.a5_deps, A5Deps::Known(..))
+                            });
+                        if !proved {
+                            changes.push(span.lo);
+                        }
                     }
                     _ => {}
                 }
