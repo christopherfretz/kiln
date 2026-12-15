@@ -13,7 +13,8 @@
 #define BAD_PARENS (
 #define BAD_BRACKETS ]
 #define STRAY @
-#define EXTENSION __attribute__((const))
+// Keep this outside the attribute-only proof, even with A6 enabled.
+#define EXTENSION __attribute__((const)) int
 #define UNSAFE _Pragma("push_macro")
 #define PASTED(x) x ## u
 #define STRINGIFIED(x) #x
