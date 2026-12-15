@@ -115,7 +115,7 @@ fn opener_names(
 pub(super) struct RecordSites {
     live: FxHashMap<Symbol, Vec<(Loc, MacroDirectiveKind)>>,
     skipped: FxHashMap<String, Vec<(Loc, bool)>>,
-    includes: Vec<(Loc, bool)>,
+    includes: std::sync::OnceLock<Inclusions>,
 }
 
 impl RecordSites {
@@ -143,20 +143,59 @@ impl RecordSites {
                 sites.skipped.entry(name.to_owned()).or_default().push((row.hash, row.is_define()));
             }
         }
+        sites
+    }
+}
+
+// Match the order of the neutrality gates. A skipped site live in another
+// instance still blocks A6. Do not blame other, waivable skips for that failure.
+#[derive(Default)]
+struct Inclusions {
+    live: Vec<Loc>,
+    skipped: Vec<Loc>,
+    conflicts: Vec<Loc>,
+    computed: Vec<Loc>,
+}
+
+impl Inclusions {
+    fn build(sm: &SourceManager, pp: &PpRecord) -> Self {
+        let mut sites = Self::default();
         let entered = super::collect_entered_files(pp);
-        for inc in pp.skipped_inclusions() {
-            if super::skipped_unentered(inc, &entered) {
-                sites.includes.push((inc.hash, true));
+        let mut live = super::FxHashSet::default();
+        for inc in pp.incs() {
+            if super::live_unentered(inc, &entered) {
+                sites.live.push(inc.hash);
+            }
+            if let Some((file, offset)) = super::live_include_site(sm, inc) {
+                live.insert((sm.file_name(file), offset));
+                if inc.name_exp().is_some() && inc.kind != super::IncKind::Embed {
+                    sites.computed.push(inc.hash);
+                }
             }
         }
-        for inc in pp.incs() {
-            if super::live_unentered(inc, &entered)
-                || (inc.name_exp().is_some() && inc.kind != super::IncKind::Embed)
-            {
-                sites.includes.push((inc.hash, false));
+        for inc in pp.skipped_inclusions() {
+            if super::skipped_unentered(inc, &entered) {
+                sites.skipped.push(inc.hash);
+                if let Some((file, offset)) = sm.offset_of(inc.hash)
+                    && live.contains(&(sm.file_name(file), offset))
+                {
+                    sites.conflicts.push(inc.hash);
+                }
             }
         }
         sites
+    }
+
+    fn blocking(&self, a6: bool) -> (&[Loc], bool) {
+        if !self.live.is_empty() {
+            (&self.live, false)
+        } else if !a6 && !self.skipped.is_empty() {
+            (&self.skipped, true)
+        } else if !self.conflicts.is_empty() {
+            (&self.conflicts, true)
+        } else {
+            (&self.computed, false)
+        }
     }
 }
 
@@ -165,6 +204,7 @@ fn collect_record(
     sm: &SourceManager,
     pp: &PpRecord,
     evidence: &mut MacroUnknownProvenance,
+    a6: bool,
 ) {
     let local;
     let sites = if let Some(facts) = super::record_facts(pp) {
@@ -202,7 +242,9 @@ fn collect_record(
             evidence.cause,
             MacroUnknownCause::Neutrality(super::UnknownNeutralityReason::NeverEnteredHeader)
         ) {
-            for &(hash, skipped) in &sites.includes {
+            let includes = sites.includes.get_or_init(|| Inclusions::build(sm, pp));
+            let (blocking, skipped) = includes.blocking(a6);
+            for &hash in blocking {
                 add(hash, MacroDirectiveKind::Include, skipped);
             }
         }
@@ -254,7 +296,7 @@ pub(super) fn complete_report(
             {
                 item.names = opener_names(ast, sm, pp, opener);
             }
-            collect_record(ast, sm, pp, item);
+            collect_record(ast, sm, pp, item, false);
         }
     }
 }
@@ -275,7 +317,7 @@ pub(crate) fn neutrality(
         cause: MacroUnknownCause::Neutrality(*reason),
     };
     if let Some(pp) = pp {
-        collect_record(ast, sm, pp, &mut item);
+        collect_record(ast, sm, pp, &mut item, options.a6_observed_configurations);
     }
     vec![item]
 }

@@ -3546,7 +3546,14 @@ The position must satisfy each step in order.
        * `cause` preserves the originating placement or neutrality reason.
          A caller must preserve this reason when importing the entry.
        * `directives` lists each relevant `Define` or `Undef` operation,
-         including skipped alternatives. Each row has `name`, `kind`,
+         including skipped alternatives. `PushPopMacro` records the pragma
+         acting on the name. For `NeverEnteredHeader`, `Include` records
+         the blocking inclusion sites and names the queried macro. Live
+         unentered targets take priority. With A6 off, include the skipped
+         unentered sites. With A6 on, report skips also live in another
+         instance. When the failure is the joint check of live computed
+         operands, list the computed sites participating in that check.
+         Each row has `name`, `kind`,
          `skipped` and `site`. A site records `file`, the half-open decoded
          `byte_range` of the trimmed directive beginning at the hash, and
          the one-based physical `line`. An empty list means no such

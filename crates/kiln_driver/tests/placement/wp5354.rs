@@ -23,11 +23,24 @@ fn inspect(
     scope: PpRecordScope,
     first: &str,
 ) -> (PlacementHazardReport, ExternalMacroNeutralityEvidence) {
+    inspect_query(dir, compat, file, tag, source, (scope, true), first)
+}
+
+fn inspect_query(
+    dir: &Path,
+    compat: &str,
+    file: &str,
+    tag: &str,
+    source: &str,
+    (scope, a6): (PpRecordScope, bool),
+    first: &str,
+) -> (PlacementHazardReport, ExternalMacroNeutralityEvidence) {
     let prefix = format!("{source}namespace n {{ {first} ");
     std::fs::write(dir.join(file), format!("{prefix}int stay(); }}\n")).unwrap();
     let mut fe = kiln_driver::front_end::FrontEndOptions::default();
     fe.working_directory = Some(dir.to_path_buf());
     fe.pp_record = true;
+    fe.pp_record_resolve_skipped = true;
     fe.pp_record_scope = scope;
     fe.decl_extents = true;
     let opts = PlacementOptions {
@@ -55,7 +68,7 @@ fn inspect(
             u.sm,
             pp,
             "WP_CONFIG",
-            &opts.with_a6_observed_configurations(true),
+            &opts.with_a6_observed_configurations(a6),
         );
         (report, query)
     })
@@ -162,5 +175,140 @@ fn neutrality_without_a_hazard_and_multiple_origins() {
             MacroUnknownCause::Neutrality(UnknownNeutralityReason::SkippedDefine)
         );
         assert_eq!(combined.unknown_provenance[1].directives, c.unknown_provenance[0].directives);
+    }
+}
+
+/// WP-5354. The skipped file never enters this command's source manager.
+#[test]
+fn scratch_directives_and_import_precedence() {
+    use kiln_driver::{AssumedObservedArms, PlacementAssumptions};
+    let dir = super::scratch::scratch("wp5354-skipped");
+    std::fs::write(dir.join("shared.h"), HEADER).unwrap();
+    std::fs::write(dir.join("never.h"), "#undef WP_CONFIG\n#define WP_CONFIG 3\n").unwrap();
+    std::fs::write(dir.join("other.h"), "#define WP_OTHER 3\n").unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let check = |file, src| {
+            inspect(&dir, compat, file, "5:0", src, PpRecordScope::Full, "int first = WP_CONFIG;")
+        };
+        let (report, _) = check(
+            "m.cpp",
+            "#ifdef OTHER_OS\n#include \"never.h\"\n#endif\n#include \"shared.h\"\n",
+        );
+        let chain = report
+            .hazards
+            .iter()
+            .find(|h| h.a5_unknown_reason == Some(ExternalMacroUnknown::UndefRedefChain))
+            .unwrap_or_else(|| panic!("{report:?}"));
+        let sites: Vec<_> = chain
+            .a5_unknown_provenance
+            .iter()
+            .flat_map(|p| &p.directives)
+            .filter(|d| {
+                Path::new(&d.site.file).ends_with("never.h") && d.name == "WP_CONFIG" && d.skipped
+            })
+            .map(|d| (d.kind, d.site.line, d.site.byte_range))
+            .collect();
+        assert_eq!(
+            sites,
+            [(MacroDirectiveKind::Undef, 1, (0, 16)), (MacroDirectiveKind::Define, 2, (17, 36))]
+        );
+        let (_, source) = check("a.cpp", A);
+        let (_, local) = check(
+            "b.cpp",
+            "#ifdef OTHER_OS\n#include \"other.h\"\n#endif\n#include \"shared.h\"\n",
+        );
+        assert_eq!(local.verdict, ExternalMacroNeutrality::HeadNeutral);
+        assert_eq!(local.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        assert!(matches!(local.assumed_observed_arms, AssumedObservedArms::Known(_)));
+        let imported = local.with_imported_unknown(&source);
+        assert_eq!(imported, source);
+        assert_eq!(imported.assumptions, PlacementAssumptions::NONE);
+        assert_eq!(imported.assumed_observed_arms, AssumedObservedArms::None);
+        let (_, blocked) = inspect(
+            &dir,
+            compat,
+            "c.cpp",
+            "5:1",
+            "#define WP_CONFIG namespace nested {\n",
+            PpRecordScope::Full,
+            "int first();",
+        );
+        assert!(matches!(blocked.verdict, ExternalMacroNeutrality::NonNeutral(_)));
+        assert_eq!(blocked.clone().with_imported_unknown(&source), blocked);
+    }
+}
+
+/// WP-5354. A queried name need not have a local definition. Report the
+/// physical inclusion or pragma that kept its neutrality proof open.
+#[test]
+fn blocking_directives_without_definitions() {
+    let dir = super::scratch::scratch("wp5354-blockers");
+    std::fs::write(dir.join("other.h"), "#define WP_OTHER 1\n").unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (source, kind, reason, line, skipped) in [
+            (
+                "#ifdef OTHER_OS\n#include \"other.h\"\n#endif\n",
+                MacroDirectiveKind::Include,
+                UnknownNeutralityReason::NeverEnteredHeader,
+                2,
+                true,
+            ),
+            (
+                "#pragma push_macro(\"WP_CONFIG\")\n",
+                MacroDirectiveKind::PushPopMacro,
+                UnknownNeutralityReason::PushPopMacro,
+                1,
+                false,
+            ),
+        ] {
+            let (_, answer) = inspect_query(
+                &dir,
+                compat,
+                "n.cpp",
+                "5:0",
+                source,
+                (PpRecordScope::Full, false),
+                "int first();",
+            );
+            assert_eq!(answer.verdict, ExternalMacroNeutrality::Unknown(reason));
+            let item = &answer.unknown_provenance[0];
+            assert_eq!(item.directives.len(), 1, "{item:?}");
+            let d = &item.directives[0];
+            assert_eq!(d.kind, kind);
+            assert_eq!(d.name, "WP_CONFIG");
+            assert_eq!(d.skipped, skipped);
+            assert!(Path::new(&d.site.file).ends_with("n.cpp"));
+            assert_eq!(d.site.line, line);
+            let (lo, hi) = d.site.byte_range;
+            assert_eq!(
+                &source[lo as usize..hi as usize],
+                source.lines().nth((line - 1) as usize).unwrap()
+            );
+        }
+    }
+}
+
+/// WP-5354. A6 waives the unrelated skipped inclusion, but the same
+/// physical directive was reached in another instance of twice.h.
+#[test]
+fn only_the_live_conflict_blocks_a6() {
+    let dir = super::scratch::scratch("wp5354-conflict");
+    std::fs::write(dir.join("leaf.h"), "#define OK 1\n").unwrap();
+    std::fs::write(dir.join("twice.h"), "#ifdef ACTIVE\n#include HEADER\n#endif\n").unwrap();
+    let source = "#ifdef ABSENT\n#include \"missing.h\"\n#endif\n#define HEADER \"leaf.h\"\n#define ACTIVE\n#include \"twice.h\"\n#undef ACTIVE\n#include \"twice.h\"\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let (_, answer) =
+            inspect(&dir, compat, "m.cpp", "8:0", source, PpRecordScope::Full, "int first();");
+        assert_eq!(
+            answer.verdict,
+            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+        );
+        let sites = &answer.unknown_provenance[0].directives;
+        assert_eq!(sites.len(), 1, "{sites:?}");
+        assert_eq!(sites[0].kind, MacroDirectiveKind::Include);
+        assert!(sites[0].skipped);
+        assert!(Path::new(&sites[0].site.file).ends_with("twice.h"));
+        assert_eq!(sites[0].site.line, 2);
+        assert_eq!(sites[0].site.byte_range, (14, 29));
     }
 }

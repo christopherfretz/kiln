@@ -16095,6 +16095,43 @@ mod tests {
     use kiln_lex::Std;
     use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
 
+    /// WP-5354. A summary without a resolved name falls back to its opener.
+    #[test]
+    fn wp5354_opener_names_when_the_dependency_is_opaque() {
+        use crate::placement::{MacroCommandOrigin, MacroUnknownCause, MacroUnknownProvenance};
+        let sm = SourceManager::new();
+        let ast =
+            Ast::new(std::sync::Arc::new(Interner::new()), kiln_ast::types::TypeContext::default());
+        let main =
+            sm.add_virtual("test.cpp", "#if defined(FLAG) || OTHER\n#endif\n".to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.pp_record = true;
+        let mut pp = Preprocessor::new(&sm, &engine, ast.symbols(), opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+        let mut hazard = PlacementHazard::gap_or_boundary(
+            PlacementReason::UnknownText,
+            site_of_directive_line(&sm, sm.loc(main, 0)),
+        );
+        hazard.a5_unknown_provenance.push(MacroUnknownProvenance {
+            origin_tu: MacroCommandOrigin {
+                main_file: Some("test.cpp".into()),
+                working_directory: None,
+                command_tag: None,
+            },
+            cause: MacroUnknownCause::Placement(ExternalMacroUnknown::IncompleteOrOpaque),
+            names: BTreeSet::new(),
+            directives: Vec::new(),
+        });
+        provenance::complete_report(&ast, &sm, &rec, std::slice::from_mut(&mut hazard));
+        assert_eq!(
+            hazard.a5_unknown_provenance[0].names,
+            ["FLAG".to_owned(), "OTHER".to_owned()].into()
+        );
+    }
+
     /// WP-5354. Include summaries preserve every unresolved name even
     /// when an unrelated known child supplies the summary's first site.
     #[test]
