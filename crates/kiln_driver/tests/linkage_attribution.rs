@@ -336,3 +336,16 @@ void known(P);
         );
     });
 }
+
+#[test]
+fn a_repeated_result_and_body_do_not_supply_parameter_spellings() {
+    let src = "namespace n { struct T {}; } n::T twice(n::T x) { return n::T{}; }";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let f = first(&tu, "twice");
+        let ty = key(&tu, "n::T");
+        let dep = f.attribution.as_ref().unwrap().iter().find(|a| a.key.as_ref() == ty).unwrap();
+        assert_eq!(dep.occurrences.len(), 1);
+        assert_eq!(dep.occurrences[0].offset as usize, src.find("T x").unwrap());
+    });
+}

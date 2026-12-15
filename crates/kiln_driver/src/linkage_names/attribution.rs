@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use kiln_abi::mangle::NameTrace;
 use kiln_ast::decl::DeclKind;
-use kiln_source::Loc;
+use kiln_ast::written_refs::{QualLink, RefRole};
+use kiln_source::{Loc, fx::FxHashSet};
 
 use super::{
     Ast, DeclId, FileId, FrontEnd, FxHashMap, LinkageEntity, LinkageLocation, LinkageUnknown,
@@ -147,10 +148,14 @@ impl Attributor {
     pub(super) fn new(fe: &FrontEnd<'_, '_>) -> Self {
         let ast = fe.ast;
         let mut refs = FxHashMap::<_, Vec<_>>::default();
+        let mut parameters = FxHashSet::default();
+        let mut declarators = FxHashSet::default();
+        let mut result_sites = Vec::new();
         for (id, r) in ast.written_refs.iter() {
             let Some(target) = r.entity else { continue };
             let Some(mut owner) = ast.written_refs.declared(id).or(r.enclosing) else { continue };
-            if ast.decls.get(owner).kind() == DeclKind::ParmVar {
+            let parameter = ast.decls.get(owner).kind() == DeclKind::ParmVar;
+            if parameter {
                 owner = ast
                     .written_refs
                     .prototype_param_owner(owner)
@@ -166,9 +171,33 @@ impl Attributor {
             {
                 continue;
             }
-            refs.entry((ast.entity_key(owner), ast.entity_key(target)))
-                .or_default()
-                .push(r.range.lo);
+            let pair = (ast.entity_key(owner), ast.entity_key(target));
+            if parameter {
+                parameters.insert(pair);
+            } else if matches!(r.role, RefRole::Redecl | RefRole::SpecTarget) {
+                let mut link = r.qualifier.link();
+                while let QualLink::Entry(q) = link {
+                    declarators.insert(q);
+                    link = ast.written_refs.get(q).qualifier.link();
+                }
+            } else if matches!(r.role, RefRole::Type | RefRole::Nns | RefRole::Template)
+                && matches!(ast.decls.get(owner).kind(), DeclKind::Function | DeclKind::CXXMethod)
+                && ast.described_template(owner).is_none()
+                && ast.spec_info(owner).is_none()
+            {
+                result_sites.push((pair, id, r.range.lo));
+                continue;
+            }
+            refs.entry(pair).or_default().push(r.range.lo);
+        }
+        // In T f(T), the ordinary return spelling is absent even though
+        // the same key occurs in the encoded parameter. A tag already
+        // carried by the parameter is not derived again from the result.
+        // Keep qualified declarator prefixes and template return sites.
+        for (pair, id, loc) in result_sites {
+            if !parameters.contains(&pair) || declarators.contains(&id) {
+                refs.entry(pair).or_default().push(loc);
+            }
         }
         Self { enabled: fe.parse_options.written_refs, refs, keys: FxHashMap::default() }
     }
