@@ -109,29 +109,102 @@ fn opener_names(
     names
 }
 
+// Keep locations rather than paths in the record. Only names that reach a
+// diagnostic pay for source lookup. Skipped macro names need not be interned.
+#[derive(Default)]
+pub(super) struct RecordSites {
+    live: FxHashMap<Symbol, Vec<(Loc, MacroDirectiveKind)>>,
+    skipped: FxHashMap<String, Vec<(Loc, bool)>>,
+    includes: Vec<(Loc, bool)>,
+}
+
+impl RecordSites {
+    fn build(pp: &PpRecord) -> Self {
+        let mut sites = Self::default();
+        for row in pp.undefs() {
+            sites.live.entry(row.name).or_default().push((row.hash, MacroDirectiveKind::Undef));
+        }
+        for row in pp.defs() {
+            sites
+                .live
+                .entry(row.def.name())
+                .or_default()
+                .push((row.hash, MacroDirectiveKind::Define));
+        }
+        for row in pp.stack_events() {
+            sites
+                .live
+                .entry(row.name)
+                .or_default()
+                .push((row.at, MacroDirectiveKind::PushPopMacro));
+        }
+        for row in pp.skipped_macros() {
+            if let Some(name) = row.name() {
+                sites.skipped.entry(name.to_owned()).or_default().push((row.hash, row.is_define()));
+            }
+        }
+        let entered = super::collect_entered_files(pp);
+        for inc in pp.skipped_inclusions() {
+            if super::skipped_unentered(inc, &entered) {
+                sites.includes.push((inc.hash, true));
+            }
+        }
+        for inc in pp.incs() {
+            if super::live_unentered(inc, &entered)
+                || (inc.name_exp().is_some() && inc.kind != super::IncKind::Embed)
+            {
+                sites.includes.push((inc.hash, false));
+            }
+        }
+        sites
+    }
+}
+
 fn collect_record(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
     evidence: &mut MacroUnknownProvenance,
 ) {
-    let syms = ast.symbols();
-    let mut add = |name: &str, hash, define, skipped| {
-        if evidence.names.contains(name)
-            && let Some(site) = site_of_directive_line(sm, hash)
-        {
-            evidence.directives.push(directive(name, site, define, skipped));
-        }
+    let local;
+    let sites = if let Some(facts) = super::record_facts(pp) {
+        facts.directives.get_or_init(|| RecordSites::build(pp))
+    } else {
+        local = RecordSites::build(pp);
+        &local
     };
-    for row in pp.undefs() {
-        add(syms.as_str(row.name), row.hash, false, false);
-    }
-    for row in pp.defs() {
-        add(syms.as_str(row.def.name()), row.hash, true, false);
-    }
-    for row in pp.skipped_macros() {
-        if let Some(name) = row.name() {
-            add(name, row.hash, row.is_define(), true);
+    for name in &evidence.names {
+        let mut add = |hash, kind, skipped| {
+            if let Some(site) = site_of_directive_line(sm, hash) {
+                evidence.directives.push(MacroDirectiveSite {
+                    site,
+                    name: name.clone(),
+                    kind,
+                    skipped,
+                });
+            }
+        };
+        if let Some(rows) = ast.symbols().get(name).and_then(|sym| sites.live.get(&sym)) {
+            for &(hash, kind) in rows {
+                add(hash, kind, false);
+            }
+        }
+        if let Some(rows) = sites.skipped.get(name) {
+            for &(hash, define) in rows {
+                add(
+                    hash,
+                    if define { MacroDirectiveKind::Define } else { MacroDirectiveKind::Undef },
+                    true,
+                );
+            }
+        }
+        if matches!(
+            evidence.cause,
+            MacroUnknownCause::Neutrality(super::UnknownNeutralityReason::NeverEnteredHeader)
+        ) {
+            for &(hash, skipped) in &sites.includes {
+                add(hash, MacroDirectiveKind::Include, skipped);
+            }
         }
     }
     evidence.directives.sort_unstable();

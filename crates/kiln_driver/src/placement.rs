@@ -531,6 +531,10 @@ pub enum MacroDirectiveKind {
     Define,
     /// A macro undefinition.
     Undef,
+    /// An inclusion whose target or operand needs a neutrality proof.
+    Include,
+    /// A push_macro or pop_macro pragma for this name.
+    PushPopMacro,
 }
 
 /// One physical directive contributing to a macro's diagnostic history.
@@ -538,9 +542,9 @@ pub enum MacroDirectiveKind {
 pub struct MacroDirectiveSite {
     /// Directive line, beginning at the hash token.
     pub site: PlacementSite,
-    /// Macro operated on by this directive.
+    /// Macro operated on, or the queried macro for an inclusion.
     pub name: String,
-    /// Whether the directive defines or undefines the name.
+    /// Operation contributing to the diagnostic.
     pub kind: MacroDirectiveKind,
     /// True for a directive in text skipped by this command.
     pub skipped: bool,

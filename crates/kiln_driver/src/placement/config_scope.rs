@@ -37,6 +37,18 @@ use super::{
     UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
+// Both indexes follow the same PpRecord mutation and restore lifetime.
+// Building diagnostic evidence must not trigger conditional reach (or vice versa).
+#[derive(Default)]
+struct RecordFacts {
+    reach: std::sync::OnceLock<compiler_call::ResultForUnit>,
+    directives: std::sync::OnceLock<provenance::RecordSites>,
+}
+
+fn record_facts(pp: &PpRecord) -> Option<&RecordFacts> {
+    pp.cached_condition_reach(|| Box::<RecordFacts>::default()).downcast_ref()
+}
+
 /// Step-7 certification evidence: assumption bitset paired with the complete
 /// assumed external-macro name set (A5, WP-5278) and complete assumed
 /// non-live conditional arm set (A6, WP-5282).
@@ -15745,26 +15757,31 @@ fn collect_entered_files(pp: &PpRecord) -> FxHashSet<FileId> {
     entered_files
 }
 
-fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId>) -> bool {
-    for inc in pp.incs() {
-        if inc.kind == IncKind::Embed {
-            continue;
-        }
-        match inc.outcome {
-            IncOutcome::Entered { .. } | IncOutcome::Embedded => {}
-            IncOutcome::SkippedOnce | IncOutcome::SkippedGuard { .. } => {
-                if !inc.file.is_some_and(|f| entered_files.contains(&f)) {
-                    return true;
-                }
-            }
-            IncOutcome::NotFound
-            | IncOutcome::DepthLimit
-            | IncOutcome::AfterDepthLimit
-            | IncOutcome::Malformed
-            | IncOutcome::Imported => return true,
-        }
+fn live_unentered(inc: &kiln_pp::Inclusion, entered_files: &FxHashSet<FileId>) -> bool {
+    if inc.kind == IncKind::Embed {
+        return false;
     }
-    false
+    match inc.outcome {
+        IncOutcome::Entered { .. } | IncOutcome::Embedded => false,
+        IncOutcome::SkippedOnce | IncOutcome::SkippedGuard { .. } => {
+            !inc.file.is_some_and(|f| entered_files.contains(&f))
+        }
+        IncOutcome::NotFound
+        | IncOutcome::DepthLimit
+        | IncOutcome::AfterDepthLimit
+        | IncOutcome::Malformed
+        | IncOutcome::Imported => true,
+    }
+}
+
+fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId>) -> bool {
+    pp.incs().iter().any(|inc| live_unentered(inc, entered_files))
+}
+
+fn skipped_unentered(inc: &kiln_pp::SkippedInclusion, entered_files: &FxHashSet<FileId>) -> bool {
+    inc.kind != IncKind::Embed
+        && !(inc.operand_kind == SkippedIncOperandKind::HeaderName
+            && matches!(inc.resolution, SkippedIncResolution::Found(f) if entered_files.contains(&f)))
 }
 
 fn short_range_tokens(
@@ -15826,15 +15843,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     let sm = index.sm;
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
     for sinc in pp.skipped_inclusions() {
-        if sinc.kind == IncKind::Embed {
-            continue;
-        }
-        let entered = sinc.operand_kind == SkippedIncOperandKind::HeaderName
-            && matches!(
-                sinc.resolution,
-                SkippedIncResolution::Found(f) if entered_files.contains(&f)
-            );
-        if !entered {
+        if skipped_unentered(sinc, entered_files) {
             if !options.a6_observed_configurations {
                 return Err(());
             }
