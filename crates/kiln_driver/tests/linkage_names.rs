@@ -212,43 +212,8 @@ fn symbol_sets_match_objects() {
     }
 }
 
-#[test]
-fn named_module_owner_is_not_the_importer() {
-    let dir = scratch::scratch("abi-owner");
-    let interface = dir.join("m.cppm");
-    let client_path = dir.join("client.cpp");
-    std::fs::write(
-        &interface,
-        "export module m;\nexport int provide(){return 42;}\nexport int state=1;\n",
-    )
-    .unwrap();
-    std::fs::write(&client_path, "import m;\nint user(){return provide()+state;}\n").unwrap();
-    for compat in [19, 22] {
-        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
-            .current_dir(&dir)
-            .args(["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"])
-            .arg(format!("-fclang-compat={compat}")));
-        let module = parse(&interface, compat, None, &[], |fe| linkage_names(fe, None));
-        let arg = format!("-fprebuilt-module-path={}", dir.display());
-        let client = parse(&client_path, compat, None, &[arg], |fe| linkage_names(fe, None));
-        for (item, spelling) in [("provide", "_ZW1m7providev"), ("state", "_ZW1m5state")] {
-            let original = row(&module, item);
-            let imported = row(&client, item);
-            assert!(original.defined_here);
-            assert_eq!(original.module.as_deref(), Some("m"));
-            assert_eq!(names(original), BTreeSet::from([spelling]));
-            assert_eq!(names(imported), names(original));
-            assert_eq!(imported.key, original.key);
-            assert_eq!(
-                imported.emission,
-                Emission::Elsewhere(Elsewhere::ImportedModuleUnit),
-                "{imported:?}"
-            );
-            assert!(!imported.defined_here);
-            assert_eq!(imported.provider_unit.as_deref(), Some("m"));
-        }
-    }
-}
+#[path = "linkage_names/modules.rs"]
+mod modules;
 
 #[test]
 fn incomplete_evidence_cannot_leak_a_partial_symbol_set() {

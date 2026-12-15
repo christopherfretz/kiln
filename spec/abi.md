@@ -2684,10 +2684,34 @@ external or module linkage, inline/ODR flag, source sites, provider and
 module information. Physical locations pair a file spelling with a
 zero-based byte offset, following macro expansion to the caller. Nested
 symbol rows inherit the group's metadata, with their own ABI variant,
-spelling and emission state. Internal and no-linkage declarations are
-excluded. Externally visible static locals and their guards belong to
-the function that gives them linkage. Template patterns contribute
+spelling and emission state. Internal and no-linkage declarations have
+no independent group. The ABI can still give an enclosing inline or
+instantiated entity externally visible names. Collect those names using
+the object generator's visibility rules and the semantic owner chain.
+This includes closure call operators in inline variable initializers,
+local class members, structors, virtual tables, RTTI, static locals and
+guards. A nested entry has its own emission decision. A failure anywhere
+in the chain invalidates the whole group. Template patterns contribute
 through their named or instantiated specializations.
+
+A shared lifetime-extended temporary (`_ZGR`) belongs to the extending
+variable, or to its enclosing function for a local static. Exclude the
+TU-private copy created for an ordinary non-inline reference. A template
+parameter object (`_ZTA`) can be shared by value across specializations.
+Each using specialization lists the on-use object once, including when
+a pack contains the same value more than once.
+
+A named module interface or partition has one `ModuleUnit` group for
+its `_ZGIW` initializer. These groups follow the declaration groups,
+first the current unit if applicable, then its direct named imports in
+object generation order. Imported initializers are declarations supplied
+by their units, including when the object generator can omit a call
+because the imported unit has no work to run. The AST has no declaration
+for the initializer. Its `decl` is the translation unit and its opaque
+key extends the terminal TU identity with the module and partition name.
+The key is the same in the provider and every importer. A member's module
+attachment follows its enclosing type and a specialization's follows its
+template, even when the declaration was built in an importer.
 
 For a namespace split, call `linkage_names_after_move(fe, &movement)`
 on the original image with the verification session's `DeclIdentityMove`.
@@ -2703,7 +2727,8 @@ diagnostic name and position in the vector are not cross-image keys.
 The symbol set is either complete or `Err(LinkageUnknown)`. Missing
 identity, unsupported attribute or mangling evidence, unavailable
 layout, and undecided initialization invalidate the entire group. A
-known `NoSymbol` has an empty set. Preserve unknown results when replaying
+primary `NoSymbol` contributes no primary name. Independently emitted
+nested names still belong to its group. Preserve unknown results when replaying
 a shard. Treating an unknown set as empty can mask a missing provider.
 
 Names come from `kiln_abi::mangle` with the command's compatibility
@@ -2726,7 +2751,9 @@ body and a definition owned by an imported module can require another
 object. `provider_unit` identifies the supplying main file or imported
 unit when known. `OnUse` is conditional, including the entry points of
 unused implicit members. An undefined TLS object may still have an
-on-use wrapper in its client. The shared variable rules in `Emit` cover
+on-use wrapper in its client. A TLS wrapper is always `weak_odr`,
+including for a strong variable. Non-discardable storage definitions
+export a wrapper and clients emit one on demand. The shared variable rules in `Emit` cover
 discardability, instantiation kind and initializer side effects. An
 initializer requiring startup work can retain an otherwise discardable
 object, and a constant-initialized non-discardable `thread_local`

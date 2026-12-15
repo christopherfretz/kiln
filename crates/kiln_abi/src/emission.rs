@@ -26,6 +26,7 @@ use kiln_ast::templates::SpecKind;
 
 use crate::mangle;
 
+mod modules;
 mod variables;
 pub use variables::VariableInstantiation;
 

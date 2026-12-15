@@ -16,6 +16,7 @@ use crate::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unknown};
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
+mod modules;
 mod nested;
 mod objects;
 mod rtti;
@@ -26,7 +27,7 @@ mod variables;
 pub struct TuLinkage {
     /// The main file, when the driver entered one.
     pub main_file: Option<Arc<str>>,
-    /// One row group per first declaration. No internal- or no-linkage entities.
+    /// One row group per first declaration, then module unit groups.
     pub entities: Vec<LinkageEntity>,
 }
 
@@ -42,6 +43,8 @@ pub struct LinkageLocation {
 /// Which declaration owns the group of ABI names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LinkageKind {
+    /// A named module interface unit or partition (including imports).
+    ModuleUnit,
     /// A free or member function.
     Function,
     /// A namespace-scope variable or variable template specialization.
@@ -57,6 +60,8 @@ pub enum LinkageKind {
 /// Which entry point or object a symbol denotes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LinkageVariant {
+    /// An Itanium module initialization function.
+    ModuleInitializer,
     /// Ordinary function or object.
     Ordinary,
     /// Complete-object constructor.
@@ -130,7 +135,7 @@ pub struct LinkageSymbol {
 /// An entity and the complete set of names it contributes to the ABI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkageEntity {
-    /// First declaration in this parse, for further AST queries only.
+    /// First declaration in this parse, or the TU for a module unit.
     pub decl: DeclId,
     /// Opaque verification identity, normalized for the requested move.
     pub key: Option<Box<[u8]>>,
@@ -159,7 +164,7 @@ pub struct LinkageEntity {
     pub inline_odr: bool,
     /// For a class with a key function, whether this TU defines it.
     pub holds_key_function: Option<bool>,
-    /// Primary definition status. `NoSymbol` has an empty set, never a guessed spelling.
+    /// Primary definition status. Nested objects have their own status.
     pub emission: Emission,
     /// Complete symbol set or the reason the entire set is unavailable.
     pub symbols: Result<Box<[LinkageSymbol]>, LinkageUnknown>,
@@ -298,7 +303,8 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
             || record.descriptors.unsupported.contains(&d)
     });
     let main_file = fe.main_file.map(|f| record.path(f));
-    let entities = decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    let mut entities = decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    record.module_units(&mut entities);
     TuLinkage { main_file, entities }
 }
 
@@ -406,7 +412,7 @@ impl Record<'_> {
             defined_here: def.is_some_and(|r| !self.emit.owned_by_imported_unit(r)),
             provider: provider_decl.and_then(|r| self.location(r)),
             provider_unit,
-            module: ast.module_attachment(d).map(Arc::from),
+            module: modules::attachment(ast, d),
             language: ast.language_linkage(d),
             inline_odr,
             holds_key_function,
