@@ -13251,21 +13251,38 @@ fn wp5296_computed_include_receipts_cover_rescanned_tokens() {
     }
 }
 
+#[derive(Clone, Copy)]
+enum OperandSite {
+    Main,
+    GuardedHeader,
+    Include,
+    NestedInclude,
+}
+
 /// [cpp.include]: safe is defined in the live arm. Omitting that definition
 /// selects the literal safe.h, even when LIMIT has no fallback of its own.
-fn wp5296_live_operand(in_header: bool, fallback: bool) {
+fn wp5296_live_operand(site: OperandSite, fallback: bool) {
     let dir = scratch::scratch("wp5296-live-operand");
     let system = wp5296_system_fixture(dir.as_ref());
     std::fs::write(system.join("safe.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
     let args = ["-isystem", system.to_str().unwrap()];
     let live = "#ifndef X\n#define safe limits-fixture\n#endif";
     let cfg = format!("#ifndef CFG_H\n#define CFG_H\n{live}\n#endif\n");
-    let operand = if in_header {
-        std::fs::write(system.join("cfg.h"), &cfg).unwrap();
-        "#include <cfg.h>"
-    } else {
-        live
+    // WP-5343 puts only the include site under X. The definition in
+    // cfg2.h has no local condition, so its dependency is on the caller.
+    let include = "#ifndef X\n#include <cfg2.h>\n#endif";
+    if matches!(site, OperandSite::Include | OperandSite::NestedInclude) {
+        std::fs::write(system.join("cfg2.h"), "#define safe limits-fixture\n").unwrap();
+    }
+    let (operand, header) = match site {
+        OperandSite::Main => (live, None),
+        OperandSite::GuardedHeader => ("#include <cfg.h>", Some(("cfg.h", cfg.as_str()))),
+        OperandSite::Include => (include, None),
+        OperandSite::NestedInclude => ("#include <outer.h>", Some(("outer.h", include))),
     };
+    if let Some((name, contents)) = header {
+        std::fs::write(system.join(name), contents).unwrap();
+    }
     let mut source = format!("#define HDR <safe.h>\n{operand}\n#include HDR\n");
     if fallback {
         source.push_str("#if !defined(LIMIT)\n#define LIMIT 0xffffffffffffffffULL\n#endif\n");
@@ -13293,13 +13310,15 @@ fn wp5296_live_operand(in_header: bool, fallback: bool) {
                     condition_text: "implicit #else".to_owned(),
                 }
             };
-            if in_header {
-                // The outer header guard and the inner X guard close in
-                // reverse order. Chain numbering is local to each file.
-                let file = system.join("cfg.h");
+            if let Some((name, contents)) = header {
+                let file = system.join(name);
                 let file = file.to_str().unwrap();
-                arms.insert(implicit(file, 1, before(&cfg, "#endif")));
-                arms.insert(implicit(file, 0, cfg.rfind("#endif").unwrap()));
+                // In cfg.h the inner X guard closes before the header guard.
+                // In outer.h only the conditional include contributes a chain.
+                if matches!(site, OperandSite::GuardedHeader) {
+                    arms.insert(implicit(file, 1, before(contents, "#endif")));
+                }
+                arms.insert(implicit(file, 0, contents.rfind("#endif").unwrap()));
             } else {
                 arms.insert(implicit(u.sm.file_name(u.main), 0, before(&source, "#endif")));
             }
@@ -13307,7 +13326,7 @@ fn wp5296_live_operand(in_header: bool, fallback: bool) {
                 arms.insert(wp5296_fallback_arm(
                     &u,
                     &source,
-                    u32::from(!in_header),
+                    u32::from(header.is_none()),
                     "#if !defined(LIMIT)",
                 ));
             }
@@ -13334,22 +13353,42 @@ fn wp5296_live_operand(in_header: bool, fallback: bool) {
 
 #[test]
 fn wp5296_live_operand_main() {
-    wp5296_live_operand(false, false);
+    wp5296_live_operand(OperandSite::Main, false);
 }
 
 #[test]
 fn wp5296_live_operand_main_with_fallback() {
-    wp5296_live_operand(false, true);
+    wp5296_live_operand(OperandSite::Main, true);
 }
 
 #[test]
 fn wp5296_live_operand_header() {
-    wp5296_live_operand(true, false);
+    wp5296_live_operand(OperandSite::GuardedHeader, false);
 }
 
 #[test]
 fn wp5296_live_operand_header_with_fallback() {
-    wp5296_live_operand(true, true);
+    wp5296_live_operand(OperandSite::GuardedHeader, true);
+}
+
+#[test]
+fn wp5343_operand_include_in_main() {
+    wp5296_live_operand(OperandSite::Include, false);
+}
+
+#[test]
+fn wp5343_operand_include_in_main_with_fallback() {
+    wp5296_live_operand(OperandSite::Include, true);
+}
+
+#[test]
+fn wp5343_operand_include_in_header() {
+    wp5296_live_operand(OperandSite::NestedInclude, false);
+}
+
+#[test]
+fn wp5343_operand_include_in_header_with_fallback() {
+    wp5296_live_operand(OperandSite::NestedInclude, true);
 }
 
 /// The unexpanded name can occur only in the written argument, outside
