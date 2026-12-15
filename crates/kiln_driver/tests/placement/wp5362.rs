@@ -515,3 +515,115 @@ void *use_it(void *p) {{ return ASSUME_ALIGNED(p, 8); }}
         });
     }
 }
+
+const DIRECT_USE: &str = "void *u35(void *p) { return ASSUME_ALIGNED(p, 8); }\n";
+
+fn check_unknown_call(u: &Unit<'_>, src: &str) {
+    for options in [PlacementOptions::with_a6(), discover()] {
+        let ev =
+            external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "ASSUME_ALIGNED", &options);
+        assert_eq!(
+            ev.verdict,
+            ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+            "{src}\n{ev:?}"
+        );
+        assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+        assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+    }
+}
+
+// [cpp.concat] can produce a call that the direct spelling walk cannot see.
+// Retain an ordinary in-body call so a missing live use cannot explain refusal.
+#[test]
+fn wp5362_paste_in_skipped_text_or_function_body_refuses() {
+    let dir = scratch::scratch("wp5362-paste");
+    for pasted in [
+        "#ifdef SOME_FLAG\nvoid *g35 = CAT(ASSUME_, ALIGNED)((void *)0, 8);\n#endif\n",
+        "void *other(void *p) { return CAT(ASSUME_, ALIGNED)(p, 8); }\n",
+    ] {
+        let src = format!("{BASE_DEFS}#define CAT(a, b) a##b\n{pasted}{DIRECT_USE}{CUT}");
+        for compat in COMPATS {
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                check_unknown_call(&u, &src);
+            });
+        }
+    }
+}
+
+// [cpp.replace], [cpp.rescan]. Only a direct function-like invocation
+// after its definition can be matched to a recorded expansion in a body.
+#[test]
+fn wp5362_object_alias_early_call_and_skipped_wrapper_refuse() {
+    let dir = scratch::scratch("wp5362-indirect");
+    let object = BASE_DEFS.replace(
+        "#define ASSUME_ALIGNED(p, a) __builtin_assume_aligned(p, a)",
+        "#define ASSUME_ALIGNED __builtin_assume_aligned",
+    );
+    let early = "template<class T> void *early(T p) { return ASSUME_ALIGNED(p, 8); }\n";
+    let wrapper = "#ifdef SOME_FLAG
+#define WRAP(p, a) ASSUME_ALIGNED(p, a)
+#else
+#define WRAP(p, a) (p)
+#endif
+void *global = WRAP((void *)0, 8);
+";
+    for src in [
+        format!("{object}{DIRECT_USE}{CUT}"),
+        format!("{early}{BASE_DEFS}{DIRECT_USE}{CUT}"),
+        format!("{BASE_DEFS}{wrapper}{DIRECT_USE}{CUT}"),
+    ] {
+        for compat in COMPATS {
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                check_unknown_call(&u, &src);
+            });
+        }
+    }
+}
+
+// [cpp.cond]. A skipped alternative can close the function and introduce
+// a namespace declaration. Its exact exclusion is essential to the proof.
+#[test]
+fn wp5362_declaration_forming_alternative_needs_elif_receipt() {
+    let dir = scratch::scratch("wp5362-elif");
+    let defs = BASE_DEFS.replace(
+        "(((unsigned long)(p) % (a)) == 0 ? (p) : (TEST_UNREACHABLE, (p)))",
+        "(p); } namespace evil { void *q = (nullptr)",
+    );
+    let src = format!("{defs}{DIRECT_USE}{CUT}");
+    for (compat, clang) in COMPATS.into_iter().zip(["clang++-19", "clang++-22"]) {
+        super::compile_with_clang(
+            clang,
+            &dir,
+            &format!("{src}void **witness = &evil::q;\n"),
+            &["-U__GNUC__", "-D__has_builtin(x)=0", "-DTEST_UNREACHABLE=0"],
+        );
+        with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+            let query = |opts: &PlacementOptions| {
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "ASSUME_ALIGNED", opts)
+            };
+            let off = query(&PlacementOptions::off());
+            assert_eq!(
+                off.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias)
+            );
+            assert_eq!(off.assumed_observed_arms, AssumedObservedArms::None);
+            let on = query(&PlacementOptions::with_a6());
+            assert_eq!(on.verdict, ExternalMacroNeutrality::HeadNeutral, "{on:?}");
+            assert_eq!(on.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            let arm = "#elif defined(TEST_UNREACHABLE)";
+            let start = u32::try_from(before(&src, arm)).unwrap();
+            assert!(
+                on.assumed_observed_arms.known().unwrap().contains(
+                    &WaivedArmTarget::ConditionalArm {
+                        file: u.sm.file_name(u.main).to_owned(),
+                        chain_id: 2,
+                        arm_index: 1,
+                        byte_range: (start, start + u32::try_from(arm.len()).unwrap()),
+                        condition_text: arm.to_owned(),
+                    }
+                ),
+                "{on:?}"
+            );
+        });
+    }
+}

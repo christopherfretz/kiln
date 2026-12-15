@@ -16132,6 +16132,33 @@ mod tests {
     use kiln_lex::Std;
     use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
 
+    /// WP-5362, spec/ast.md §4.3.1. A closed builtin call can contribute
+    /// only selector arms. Adding a later open name must preserve those arms.
+    #[test]
+    fn wp5362_empty_external_set_retains_selector_arms() {
+        let target = WaivedArmTarget::ConditionalArm {
+            file: "unit.cpp".to_owned(),
+            chain_id: 2,
+            arm_index: 1,
+            byte_range: (34, 65),
+            condition_text: "#elif defined(TEST_UNREACHABLE)".to_owned(),
+        };
+        let arms = A6Deps::Known([target].into());
+        let mut merged = A5Deps::None;
+        merged.merge(&A5Deps::Known(BTreeSet::new(), Some(Box::new(arms.clone()))));
+        merged.merge(&A5Deps::single("TEST_UNREACHABLE"));
+        let mut ev = Step7Evidence::default();
+        ev.record_a5(
+            &merged,
+            &PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+        );
+        assert_eq!(
+            ev.assumed_external_macros,
+            AssumedExternalMacros::Known(["TEST_UNREACHABLE".to_owned()].into())
+        );
+        assert_eq!(ev.assumed_observed_arms, arms.to_public());
+    }
+
     /// WP-5295, spec/ast.md §4.3.1. Report the route used for each hazard.
     #[test]
     fn combined_macro_discovery_omits_only_redundant_arms() {
