@@ -20998,7 +20998,8 @@ It returns `Ok(())` only when parse soundness is proved and fails closed with
   Template-ids requiring language features newer than the observer also refuse
   with `UnsupportedLanguageMode`: variable templates require `Std::Cxx14` or
   later, concepts and `TypeConstraint` contexts require `Std::Cxx20` or later,
-  and `Reflection` contexts require `Std::Cxx26` or later.
+  and `Reflection` contexts as well as variable and concept template template
+  parameters (P2841) require `Std::Cxx26` or later.
 - **`ExplicitTemplateKeyword`.** Unqualified member access (`x.template f<>`)
   and dependent qualifiers (`T::template f<>`) certify in all C++ standards.
   Non-dependent namespace qualifiers (`ns::template f<>`) require projected
@@ -21029,8 +21030,10 @@ It returns `Ok(())` only when parse soundness is proved and fails closed with
     still find a compatible template in both C++17 and C++20+ (otherwise
     `NoTemplateFound`, `ShadowedByNonTemplate`, `IncompatibleTemplateKind`, or
     `LookupAmbiguous`).
-  - `TemplateTemplateParam` lives in its enclosing template parameter scope
-    and certifies when unqualified.
+  - Template template parameters of every kind (type, variable, and concept)
+    live in their enclosing template parameter scope and certify when
+    unqualified (with C++26 variable and concept template template parameters
+    gated on `Std::Cxx26` or later).
 - **`ClassMemberTemplate` and `InjectedClassName`.** Unqualified class-scope
   and explicit member-access template-ids certify in all standards; qualified
   class-scope forms verify the class qualifier still resolves to the same

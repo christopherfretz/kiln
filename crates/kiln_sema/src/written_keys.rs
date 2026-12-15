@@ -9516,8 +9516,8 @@ impl Sema<'_, '_> {
     /// declarations, read by every substitution of the alias, so the alias
     /// key consults the bit of a class accounted through its declaration
     /// extent (a non-template class, an explicit specialization). A class
-    /// still under an open extent of its own reads as missed iff that
-    /// extent has already missed (A4). A member alias template of an
+    /// reads as missed when its stored extent bit is set or any of its open
+    /// extents has recorded a miss (A4). A member alias template of an
     /// instantiated class is not linked (a known gap: its class's bit is
     /// class-wide), nor is a non-dependent read of a class template's
     /// definition, which is in no extent.
