@@ -24,8 +24,9 @@ use super::scopes::written_parameter_shadow;
 use super::{
     FoundKey, NamespaceSpelling, RequalReason, RequalSession, builtin_type_word,
     check_member_class_placement, check_namespace_spelling_impl, check_split_moving_ool_body,
-    found_set_matches, is_member_declarator_kind, lex_written_name, lexical_opening,
-    member_declarator_class, positioned_found_set, respell_admissible, written_token_neighbors,
+    forwarded_found_set, found_set_matches, is_member_declarator_kind, lex_written_name,
+    lexical_opening, member_declarator_class, positioned_found_set, respell_admissible,
+    written_token_neighbors,
 };
 
 /// A spelling of an out-of-line class or namespace member declarator.
@@ -121,6 +122,7 @@ pub fn respell_member_declarator_admissible(
     target: NsRef,
     form: MemberDeclaratorForm,
 ) -> Result<MemberDeclaratorEdit, RequalReason> {
+    session.require_forwarder_admission()?;
     // KM-3: only the unrooted form edits nothing but the namespace prefix.
     let _certified = if form == MemberDeclaratorForm::Unrooted {
         super::landing::certify(session, id, (replaced, target, false, true), None)?
@@ -654,6 +656,7 @@ impl ReturnName {
             .map_err(|_| refusal)?
             .ok_or(refusal)?;
         positioned_found_set(session.ast, edited, self.kind, &after)
+            .and_then(|keys| forwarded_found_set(keys, RefRole::Redecl, true))
             .is_some_and(|after_set| found_set_matches(edited, self.kind, &after_set, expected))
             .then_some(())
             .ok_or(refusal)

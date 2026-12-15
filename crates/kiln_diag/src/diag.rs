@@ -2,6 +2,7 @@
 //! sections "Building" and "Diagnostic records").
 
 use std::fmt::Display;
+use std::num::NonZeroU32;
 
 use kiln_snap::Snap;
 use kiln_source::{Loc, SourceManager, Span};
@@ -138,6 +139,8 @@ pub struct Diag {
     pub(crate) labels: Vec<Label>,
     pub(crate) fixits: Vec<FixIt>,
     pub(crate) notes: Vec<Diag>,
+    #[snap(skip)]
+    pub(crate) using_decl_id: Option<NonZeroU32>,
     pub(crate) allow_duplicate: bool,
     /// Not a duplicate of the same `(id, span)` reported with context 0
     /// (spec/diag.md §7.4): a check clang re-runs on each instantiation.
@@ -162,6 +165,7 @@ impl Diag {
             labels: Vec::new(),
             fixits: Vec::new(),
             notes: Vec::new(),
+            using_decl_id: None,
             allow_duplicate: false,
             per_instantiation: false,
             context: 0,
@@ -172,6 +176,12 @@ impl Diag {
     /// Appends the next template argument.
     pub fn arg(mut self, a: impl Display) -> Diag {
         self.args.push(a.to_string());
+        self
+    }
+
+    /// Attaches the using-declaration's translation-unit-local AST index.
+    pub fn with_using_decl_id(mut self, id: u32) -> Diag {
+        self.using_decl_id = NonZeroU32::new(id);
         self
     }
 
@@ -392,6 +402,9 @@ pub struct Diagnostic {
     /// Attached notes, in order (not including macro-expansion notes,
     /// which renderers derive from the spans).
     pub notes: Vec<Diagnostic>,
+    /// AST index of the using-declaration that introduced a candidate's shadow.
+    #[snap(skip)]
+    pub using_decl_id: Option<NonZeroU32>,
 }
 
 impl Diagnostic {
@@ -411,6 +424,7 @@ impl Diagnostic {
             fixits: n.fixits.clone(),
             option: None,
             notes: Vec::new(),
+            using_decl_id: n.using_decl_id,
         }
     }
 }

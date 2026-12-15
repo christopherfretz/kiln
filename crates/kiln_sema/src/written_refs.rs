@@ -1869,6 +1869,8 @@ impl Sema<'_, '_> {
             self.verify_completed_written_substitutions();
             #[cfg(debug_assertions)]
             self.report_stray_trait_reads();
+            #[cfg(debug_assertions)]
+            self.report_stray_naming_reads();
             self.report_unbound_holders();
             let open = self.open_extent_count();
             if open != 0 {
@@ -1946,6 +1948,11 @@ impl Sema<'_, '_> {
         for (at, message) in refs.selection_evidence_faults(&self.ast, &index) {
             self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
                 .arg(message)
+                .emit(self.diags);
+        }
+        for at in refs.instantiation_verdict_faults(&self.ast, &index) {
+            self.diag(DiagId::drv_verify_written_refs, sm.spelling_loc(at))
+                .arg("instantiation witness without an attributed touch")
                 .emit(self.diags);
         }
         self.verify_selection_twins(&index);
@@ -6458,6 +6465,22 @@ impl Sema<'_, '_> {
             _ => self.take_lookup_mark(written.hi),
         };
         let id = self.ast.written_refs.push_marked(r, w)?;
+        #[cfg(debug_assertions)]
+        if let Some(d) = entity
+            && flags & REF_DEPENDENT == 0
+            && !matches!(
+                role,
+                RefRole::Redecl
+                    | RefRole::SpecTarget
+                    | RefRole::UsingDecl
+                    | RefRole::UsingDirective
+                    | RefRole::NamespaceAlias
+                    | RefRole::Label
+                    | RefRole::Elaborated
+            )
+        {
+            self.audit_named_row_target(d, range.lo);
+        }
         if self.has_open_declared_performer() {
             self.ast.written_refs.note_written_row_under_declared_performer();
         }

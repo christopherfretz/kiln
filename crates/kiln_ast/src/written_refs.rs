@@ -35,6 +35,7 @@ mod ns_layout;
 mod search;
 #[path = "written_refs_selcov.rs"]
 mod selcov;
+pub use selcov::instantiation::{InstantiationStatus, InstantiationUnknown, InstantiationVerdict};
 pub use selcov::{
     CoverageGap, OpenWhy, PatternPart, PatternRoot, SelectionCoverage, SelectionCoverageIndex,
     SelectionGroup, Uncovered, unique_part,
@@ -378,13 +379,17 @@ pub const REF_CALL_HELD: u8 = 16;
 /// dependent pattern entry, encoded by [`WrittenRef::adl_reach`].
 pub const REF_ADL_REACH_MASK: u8 = 0b0110_0000;
 const ADL_REACH_SHIFT: u32 = 5;
+/// [`WrittenRef::extra_flags`]: a dependent name inside a template argument
+/// list kept only as spelling on a resolved reference (§18.19, WP-5244).
+pub const REF_FOLDED_OPERAND: u8 = 128;
 /// All valid bits of [`WrittenRef::extra_flags`].
 pub const REF_EXTRA_MASK: u8 = REF_WOULD_BE_DEPENDENT
     | REF_PACK_INDEX_QUALIFIER
     | REF_DEPENDENT_TYPE_MEMBER
     | REF_DEPENDENT_CALL
     | REF_CALL_HELD
-    | REF_ADL_REACH_MASK;
+    | REF_ADL_REACH_MASK
+    | REF_FOLDED_OPERAND;
 
 /// How argument-dependent lookup can reach associated namespaces for a
 /// dependent callee or operator (spec/ast.md §18.12.8).
@@ -445,6 +450,10 @@ mod pattern_extra_flags {
         w.u8(*flags);
     }
 
+    #[allow(
+        clippy::bad_bit_mask,
+        reason = "all extra-flag bits are assigned; still rejects a bit freed later"
+    )]
     pub fn get(r: &mut Reader<'_>) -> Result<u8, SnapError> {
         let flags = r.u8()?;
         if flags & !super::REF_EXTRA_MASK != 0 {
@@ -1146,7 +1155,8 @@ pub struct WrittenRef {
     pub flags: u8,
     /// Extra entry flags ([`REF_WOULD_BE_DEPENDENT`], [`REF_PACK_INDEX_QUALIFIER`],
     /// [`REF_DEPENDENT_TYPE_MEMBER`], [`REF_DEPENDENT_CALL`],
-    /// [`REF_CALL_HELD`], [`REF_ADL_REACH_MASK`]; spec/ast.md §§18.4, 18.9.1, 18.12.8).
+    /// [`REF_CALL_HELD`], [`REF_ADL_REACH_MASK`], [`REF_FOLDED_OPERAND`];
+    /// spec/ast.md §§18.4, 18.9.1, 18.12.8, 18.19).
     /// Uses the entry's padding byte so `WrittenRef` stays 28 bytes.
     #[snap(with = "pattern_extra_flags")]
     pub extra_flags: u8,
@@ -1667,6 +1677,7 @@ pub struct WrittenRefs {
     /// arguments, spec/ast.md §18.8).
     no_nodes: bool,
     selection: SelectionCoverageState,
+    instantiation: selcov::instantiation::InstantiationRecord,
     /// The dump prefixes each line with the raw location of the name's
     /// start (`#<raw> `): the developer switch `KILN_WREF_RAW`, which the
     /// driver reads from the run's environment (spec/driver.md
@@ -2093,9 +2104,18 @@ struct SubstTable {
     /// Non-committing failed/aborted runs that skipped re-marking at least one
     /// ordinary `Twin` row as unkeyed (parse-local census counter, WP-4666 / WP-4787).
     failed_run_no_remark: u32,
-    /// Per-event-letter extent charge counts `(a)`..`(h)` (parse-local census
+    /// Per-event-letter extent charge counts `(a)`..`(j)` (parse-local census
     /// counter, WP-5026).
     extent_charges: [u64; ExtentChargeEvent::ALL.len()],
+    /// Dropped `note_extent_miss` events by holder kind (`none`, `blocked`,
+    /// `repeat`; parse-local census counter, WP-5093).
+    extent_drop_holders: [u64; ExtentDropHolder::ALL.len()],
+    /// Dropped `note_extent_miss` events by declaration kind (parse-local
+    /// census counter, WP-5093).
+    extent_drop_decls: [u64; ExtentDropDeclKind::ALL.len()],
+    /// Debug-only row-funnel naming audit misses (parse-local census counter,
+    /// always 0 in release builds, WP-5093).
+    naming_audit_misses: u64,
     /// The identities of the keys some extent conserved as certified (rule
     /// K, §18.14.11; parse-local, never carried), and how many of them were
     /// marked `diverged` afterwards: a late charge the extent's settled bit
@@ -3107,6 +3127,109 @@ impl ExtentChargeEvent {
             Self::UncommittedScope => 'h',
             Self::ChildKey => 'i',
             Self::MemberBit => 'j',
+        }
+    }
+}
+
+/// Holder kind for which `note_extent_miss` dropped an extent-accounting event
+/// (spec/ast.md §18.14.11, WP-5093).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentDropHolder {
+    /// No holder was open (`ExtentHolder::None`).
+    None = 0,
+    /// An active constant-evaluation or on-demand instantiation boundary
+    /// blocked the holder walk (`ExtentHolder::Blocked`).
+    Blocked = 1,
+    /// The innermost charging key scope was a non-recording repeat
+    /// (`ExtentHolder::Repeat`).
+    Repeat = 2,
+}
+
+impl ExtentDropHolder {
+    /// All dropped holder kinds in census order.
+    pub const ALL: [Self; 3] = [Self::None, Self::Blocked, Self::Repeat];
+
+    /// Census label for this dropped holder kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Blocked => "blocked",
+            Self::Repeat => "repeat",
+        }
+    }
+}
+
+/// Declaration kind active when `note_extent_miss` dropped an
+/// extent-accounting event (spec/ast.md §18.14.11, WP-5093).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum ExtentDropDeclKind {
+    /// Translation unit, namespace, linkage specification, or export block.
+    Namespace = 0,
+    /// Non-template class or class template specialization.
+    Class = 1,
+    /// Class template pattern, class template, or partial specialization.
+    ClassTemplate = 2,
+    /// Non-template function, member function, or function specialization.
+    Function = 3,
+    /// Function template or templated function pattern.
+    FunctionTemplate = 4,
+    /// Variable, static data member, structured binding, or variable
+    /// specialization.
+    Var = 5,
+    /// Variable template or variable template partial specialization.
+    VarTemplate = 6,
+    /// Typedef, type alias, or alias template.
+    Alias = 7,
+    /// Enumeration or enumerator.
+    Enum = 8,
+    /// Non-static data member (field or indirect field).
+    Field = 9,
+    /// Function parameter or template parameter.
+    Param = 10,
+    /// Concept definition.
+    Concept = 11,
+    /// Any other declaration kind.
+    Other = 12,
+}
+
+impl ExtentDropDeclKind {
+    /// All declaration kinds in census order.
+    pub const ALL: [Self; 13] = [
+        Self::Namespace,
+        Self::Class,
+        Self::ClassTemplate,
+        Self::Function,
+        Self::FunctionTemplate,
+        Self::Var,
+        Self::VarTemplate,
+        Self::Alias,
+        Self::Enum,
+        Self::Field,
+        Self::Param,
+        Self::Concept,
+        Self::Other,
+    ];
+
+    /// Census label for this declaration kind.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Namespace => "ns",
+            Self::Class => "class",
+            Self::ClassTemplate => "class-tmpl",
+            Self::Function => "fn",
+            Self::FunctionTemplate => "fn-tmpl",
+            Self::Var => "var",
+            Self::VarTemplate => "var-tmpl",
+            Self::Alias => "alias",
+            Self::Enum => "enum",
+            Self::Field => "field",
+            Self::Param => "param",
+            Self::Concept => "concept",
+            Self::Other => "other",
         }
     }
 }
@@ -4823,6 +4946,7 @@ impl WrittenRefs {
                 | REF_ADL_REACH_MASK);
         }
         if flags & REF_DEPENDENT == 0 {
+            r.extra_flags &= !REF_FOLDED_OPERAND;
             self.drop_found(id);
         }
     }
@@ -4841,8 +4965,11 @@ impl WrittenRefs {
         r.entity = Some(entity);
         r.found = found.filter(|&f| f != entity);
         r.flags &= !(REF_DEPENDENT | REF_UNRESOLVED);
-        r.extra_flags &=
-            !(REF_DEPENDENT_TYPE_MEMBER | REF_DEPENDENT_CALL | REF_CALL_HELD | REF_ADL_REACH_MASK);
+        r.extra_flags &= !(REF_DEPENDENT_TYPE_MEMBER
+            | REF_DEPENDENT_CALL
+            | REF_CALL_HELD
+            | REF_ADL_REACH_MASK
+            | REF_FOLDED_OPERAND);
         // A callee recorded before its arguments, resolved at the
         // definition: no longer dependent, so no found set (§18.12).
         self.drop_found(id);
@@ -5308,10 +5435,17 @@ impl WrittenRefs {
     /// `id` for candidate `decl` (first declaration), if recorded (§18.16).
     #[inline]
     pub fn pattern_ord_routes(&self, id: WrittenRefId, decl: DeclId) -> Option<&[Route]> {
+        self.pattern_ord_route_set_id(id, decl).map(|s| self.routes_of(s))
+    }
+
+    /// The stored route set for a definition-time ordinary candidate,
+    /// including its completeness flags.
+    #[inline]
+    pub fn pattern_ord_route_set_id(&self, id: WrittenRefId, decl: DeclId) -> Option<RouteSetId> {
         if self.spec_ord_routes.is_empty() {
             return None;
         }
-        self.spec_ord_routes.get(&(id, decl)).map(|&s| self.routes_of(s))
+        self.spec_ord_routes.get(&(id, decl)).copied()
     }
 
     /// Every `(entry, candidate_first_decl)` with its definition-time ordinary
@@ -5518,6 +5652,18 @@ impl WrittenRefs {
     /// The recorded non-empty template argument lists `(head, lo, hi)` (§18.19).
     pub fn arg_lists(&self) -> &[(Loc, u32, u32)] {
         &self.selection.arg_lists
+    }
+
+    /// Marks dependent names in the written argument list at `head` when
+    /// resolving its template-id takes the operands out of substitution.
+    pub fn note_folded_template_args(&mut self, head: Loc) {
+        if let Some(&(_, lo, hi)) = self.selection.arg_lists.iter().rfind(|&&(h, _, _)| h == head) {
+            for entry in &mut self.entries[lo as usize..hi as usize] {
+                if entry.flags & REF_DEPENDENT != 0 {
+                    entry.extra_flags |= REF_FOLDED_OPERAND;
+                }
+            }
+        }
     }
 
     /// Verifier-only angle-bracket bounds `(l, r, lo, hi)` of recorded lists.

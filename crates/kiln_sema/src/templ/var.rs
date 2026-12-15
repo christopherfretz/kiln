@@ -280,7 +280,6 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
-        self.note_spec_enum_args(spec);
         if !partial_attempts.is_empty() {
             for &a in &partial_attempts {
                 self.record_spec_partial_attempt(spec, a.key());
@@ -1252,7 +1251,7 @@ impl Sema<'_, '_> {
                 self.builder().push_explicit_inst_type(v, inst_loc, declared.0);
             }
             self.record_extra_spec_written_args(v, sid.loc, w);
-            self.note_explicit_inst_named(v);
+            self.note_explicit_inst_named(v, declaration);
             self.explicit_inst_attrs(v, attrs);
             let n = self.var_spec_inst_name(sid.template, info.print_args);
             self.check_explicit_inst_scope(sid.template, n, d.qualifier.is_some(), name_loc);
@@ -1378,7 +1377,7 @@ impl Sema<'_, '_> {
             self.emit(e);
             return;
         };
-        let m = self.note_explicit_inst_named(m);
+        let m = self.note_explicit_inst_named(m, declaration);
         self.builder().push_explicit_inst_qualifier(m, inst_loc, d.qualifier_nns);
         if self.ast.types.has_written_exprs(declared.0) {
             self.builder().push_explicit_inst_type(m, inst_loc, declared.0);
