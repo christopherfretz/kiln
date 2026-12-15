@@ -247,6 +247,16 @@ fn wp5333_three_pieces_reach_a_written_identifier() {
 }
 
 #[test]
+fn wp5333_three_pieces_reach_a_static_paste() {
+    // Neither running-text operand is a piece or product at the test.
+    // The full product never appears as a written identifier, so this
+    // exercises the lazy word-break check independently of the index.
+    let body = "#define J3(a,b,c) a##b##c\n#if 1\n#elif J3(HA,1,Z)\n#endif\n#define MAKE(x) H ## x";
+    check("static three pieces", body, "MAKE(A1Z)", false);
+    check("static unrelated", body, "MAKE(A2Z)", true);
+}
+
+#[test]
 fn wp5333_one_consumed_piece_does_not_taint_a_static_paste() {
     // UL is consumed as a suffix and cannot be split into pieces present
     // at the test. In running text, U ## L independently produces UL.
