@@ -2953,16 +2953,19 @@ impl InstanceScan {
         if exempt_locs.contains(&h.at) || h.cancelled_after.is_some_and(|until| until < at) {
             return true;
         }
+        let defer_unknown = |deps: &A5Deps| defers_unknown_a5(h, options, deps);
         // An admitted A5 route already covers this hazard, even if discovery
         // cannot enumerate its names. Only consult A6 for outstanding hazards.
         if let Some((until, deps)) = &h.cancelled_after_a5
             && *until < at
+            && !defer_unknown(deps)
             && a5_policy_admits(options, deps)
         {
             ev.record_a5(deps, options);
             return true;
         }
         if let Some(deps) = &h.waived_by_a5
+            && !defer_unknown(deps)
             && a5_policy_admits(options, deps)
         {
             ev.record_a5(deps, options);
@@ -7394,6 +7397,19 @@ fn expandable_child(cs: &ConfigScopeIndex, child_base: Loc) -> Option<&InstanceS
 /// [`PlacementHazard`] and updates `evidence` identically to
 /// `InstanceScan::try_waive_hazard` (WP-5294).
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+/// A discovery policy can admit an unknown A5 set, but an exact combined
+/// A5+A6 receipt for the same hazard is strictly more precise. With A6 on,
+/// an unknown standalone A5 waiver defers to that pair route.
+fn defers_unknown_a5(h: &Hazard, options: &PlacementOptions, deps: &A5Deps) -> bool {
+    matches!(deps, A5Deps::Unknown(..))
+        && options.a6_observed_configurations
+        && h.waived_by_a5_and_a6.as_deref().is_some_and(|(a5_deps, a6_deps)| {
+            a6_deps.is_admissible()
+                && !matches!(a5_deps, A5Deps::Unknown(..))
+                && a5_policy_admits(options, a5_deps)
+        })
+}
+
 fn evaluate_instance_hazard(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -7419,6 +7435,7 @@ fn evaluate_instance_hazard(
     if !suppress_a5_only
         && let Some((until, deps)) = &h.cancelled_after_a5
         && at.is_none_or(|a| *until < a)
+        && !defers_unknown_a5(h, options, deps)
         && a5_policy_admits(options, deps)
     {
         evidence.record_a5(deps, options);
@@ -7426,6 +7443,7 @@ fn evaluate_instance_hazard(
         waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
     } else if !suppress_a5_only
         && let Some(deps) = &h.waived_by_a5
+        && !defers_unknown_a5(h, options, deps)
         && a5_policy_admits(options, deps)
     {
         evidence.record_a5(deps, options);
