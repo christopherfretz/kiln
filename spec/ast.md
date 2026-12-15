@@ -16878,10 +16878,11 @@ Over-reporting is acceptable; under-reporting is a defect.
     specialization-head selection (WP-5106), supplying an explicit template argument that replaces a
     missed template-head default still charges conservatively; and (2) for class-template members
     whose misses land on the class-template pattern bit (member signatures, static member
-    initializers, nested types, member templates), a clean sibling member of the same class template
-    still charges conservatively (unlike an unrelated member beside a missed member-function default
-    argument in an unevaluated/overload-resolution use, or a clean hidden friend beside a missed
-    static member, which stay complete).
+    initializers, nested types, member templates), a clean sibling member or clean hidden friend
+    (template or non-template) of the same class template still charges conservatively (unlike an
+    unrelated member beside a missed member-function default argument in an
+    unevaluated/overload-resolution use, or a clean hidden friend of a non-template class beside a
+    missed static member, which stay complete).
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. Open besides, outside the rule (WP-5111; each pinned by a test): an

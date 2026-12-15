@@ -47338,12 +47338,13 @@ static_assert(__is_same(u7, Other) && __is_same(u8, Meta));
 ///   whose member default argument missed;
 /// - explicit template arguments replacing a missed template-head default
 ///   argument (class and variable templates);
-/// - a clean sibling member of a class template whose other member signature
-///   missed (including when the specialization is already pre-instantiated).
+/// - a clean sibling member or clean hidden friend (template or non-template)
+///   of a class template whose other member missed (including when the
+///   specialization is already pre-instantiated), contrasted with a clean
+///   hidden friend of a non-template class beside a missed static member
+///   (which stays complete).
 #[test]
 fn wp5095_known_fail_closed_over_charges() {
-    use std::fmt::Write as _;
-
     let charged = [
         "alias:ConstexprExplicitFnDefaultKey<int>",
         "alias:ConstexprExplicitMemberDefaultKey<int>",
@@ -47353,65 +47354,19 @@ fn wp5095_known_fail_closed_over_charges() {
         "alias:ClassHeadExplicitArgKey<int>",
         "alias:VarHeadExplicitArgKey<int>",
         "alias:SiblingMemberCleanKey<int>",
+        "alias:ClassTmplHiddenFriendTmplKey<int>",
+        "alias:ClassTmplHiddenFriendPlainKey<int>",
     ];
-    let complete =
-        ["alias:DecltypeExplicitFnDefaultKey<int>", "alias:DecltypeExplicitMemberDefaultKey<int>"];
+    let complete = [
+        "alias:DecltypeExplicitFnDefaultKey<int>",
+        "alias:DecltypeExplicitMemberDefaultKey<int>",
+        "alias:NonTmplHiddenFriendCleanKey<int>",
+    ];
     for compat in [19u32, 22u32] {
         for (warm, pre_inst) in [(false, false), (true, false), (true, true)] {
             for size in ["int", "long"] {
                 let mut src = wp5095_prelude(size, warm);
-                let pre = if pre_inst {
-                    "using pre_sib = SiblingMemHost<int>; static_assert(pre_sib::z == 3);\n"
-                } else {
-                    ""
-                };
-                let _ = write!(
-                    src,
-                    "\
-extern W<long> wl_obj;
-template <class T> constexpr bool fn_ce_def_exp(T, bool b = vb) {{ return b; }}
-template <class T> void fn_ne_def_exp(T, const W<long> & = W<long>{{}}) noexcept;
-template <class T> struct MemCeDefExpHost {{
-  static constexpr int f(int x = BaseSel<long>::pick) {{ return x; }}
-}};
-struct NonTmplDefHost {{
-  static int f(int x = BaseSel<long>::pick);
-  static int ok();
-}};
-template <class T, int N = X(S{{}}).v> struct ClassHeadExpHost {{ static constexpr int k = N; }};
-template <class T, bool B = vb> constexpr bool var_head_exp = B;
-template <class T> struct SiblingMemHost {{
-  static Meta f(TrB<long>::type *);
-  static Other f(...);
-  static constexpr int z = 3;
-}};
-{pre}\
-template <class T> using ConstexprExplicitFnDefaultKey = IC<bool, fn_ce_def_exp(T{{}}, true)>;
-template <class T> using DecltypeExplicitFnDefaultKey = decltype(fn_ce_def_exp(T{{}}, true));
-template <class T> using ConstexprExplicitMemberDefaultKey = IC<int, MemCeDefExpHost<T>::f(7)>;
-template <class T> using DecltypeExplicitMemberDefaultKey = decltype(MemCeDefExpHost<T>::f(7));
-template <class T> using NoexceptExplicitFnDefaultKey = IC<bool, noexcept(fn_ne_def_exp(T{{}}, wl_obj))>;
-template <class T> using NonTemplateClassExplicitDefaultKey = decltype(NonTmplDefHost::f(sizeof(T)));
-template <class T> using NonTemplateClassUnrelatedMemberKey = decltype(NonTmplDefHost::ok(), T{{}});
-template <class T> using ClassHeadExplicitArgKey = IC<int, ClassHeadExpHost<T, 7>::k>;
-template <class T> using VarHeadExplicitArgKey = IC<bool, var_head_exp<T, true>>;
-template <class T> using SiblingMemberCleanKey = IC<int, SiblingMemHost<T>::z>;
-using u_ce_fn = ConstexprExplicitFnDefaultKey<int>;
-using u_dt_fn = DecltypeExplicitFnDefaultKey<int>;
-using u_ce_mem = ConstexprExplicitMemberDefaultKey<int>;
-using u_dt_mem = DecltypeExplicitMemberDefaultKey<int>;
-using u_ne_fn = NoexceptExplicitFnDefaultKey<int>;
-using u_nt_exp = NonTemplateClassExplicitDefaultKey<int>;
-using u_nt_ok = NonTemplateClassUnrelatedMemberKey<int>;
-using u_ch_exp = ClassHeadExplicitArgKey<int>;
-using u_vh_exp = VarHeadExplicitArgKey<int>;
-using u_sib = SiblingMemberCleanKey<int>;
-static_assert(u_ce_fn::value && __is_same(u_dt_fn, bool));
-static_assert(u_ce_mem::value == 7 && __is_same(u_dt_mem, int));
-static_assert(u_ne_fn::value && __is_same(u_nt_exp, int) && __is_same(u_nt_ok, int));
-static_assert(u_ch_exp::value == 7 && u_vh_exp::value && u_sib::value == 3);
-"
-                );
+                wp5095_over_charges_body(&mut src, pre_inst);
                 let (accounts, dump) = key_accounts("wp5095_over_charges.cpp", &src, compat);
                 for label in charged {
                     assert!(
@@ -47429,4 +47384,80 @@ static_assert(u_ch_exp::value == 7 && u_vh_exp::value && u_sib::value == 3);
             }
         }
     }
+}
+
+fn wp5095_over_charges_body(src: &mut String, pre_inst: bool) {
+    use std::fmt::Write as _;
+
+    let pre = if pre_inst {
+        "using pre_sib = SiblingMemHost<int>; static_assert(pre_sib::z == 3);\n"
+    } else {
+        ""
+    };
+    let _ = write!(
+        src,
+        "\
+extern W<long> wl_obj;
+template <class T> constexpr bool fn_ce_def_exp(T, bool b = vb) {{ return b; }}
+template <class T> void fn_ne_def_exp(T, const W<long> & = W<long>{{}}) noexcept;
+template <class T> struct MemCeDefExpHost {{
+  static constexpr int f(int x = BaseSel<long>::pick) {{ return x; }}
+}};
+struct NonTmplDefHost {{
+  static int f(int x = BaseSel<long>::pick);
+  static int ok();
+}};
+template <class T, int N = X(S{{}}).v> struct ClassHeadExpHost {{ static constexpr int k = N; }};
+template <class T, bool B = vb> constexpr bool var_head_exp = B;
+template <class T> struct SiblingMemHost {{
+  static Meta f(TrB<long>::type *);
+  static Other f(...);
+  static constexpr int z = 3;
+}};
+template <class X> struct ClassTmplFriendTmplHost {{
+  static constexpr bool m = vb;
+  template <class T> friend int hf_tmpl_clean(ClassTmplFriendTmplHost *, T) {{ return 3; }}
+}};
+template <class X> struct ClassTmplFriendPlainHost {{
+  static constexpr bool m = vb;
+  friend int hf_plain_clean(ClassTmplFriendPlainHost *, int) {{ return 3; }}
+}};
+struct NonTmplFriendCleanHost {{
+  static constexpr bool m = vb;
+  template <class T> friend int hf_nontmpl_clean(NonTmplFriendCleanHost *, T) {{ return 3; }}
+}};
+{pre}\
+template <class T> using ConstexprExplicitFnDefaultKey = IC<bool, fn_ce_def_exp(T{{}}, true)>;
+template <class T> using DecltypeExplicitFnDefaultKey = decltype(fn_ce_def_exp(T{{}}, true));
+template <class T> using ConstexprExplicitMemberDefaultKey = IC<int, MemCeDefExpHost<T>::f(7)>;
+template <class T> using DecltypeExplicitMemberDefaultKey = decltype(MemCeDefExpHost<T>::f(7));
+template <class T> using NoexceptExplicitFnDefaultKey = IC<bool, noexcept(fn_ne_def_exp(T{{}}, wl_obj))>;
+template <class T> using NonTemplateClassExplicitDefaultKey = decltype(NonTmplDefHost::f(sizeof(T)));
+template <class T> using NonTemplateClassUnrelatedMemberKey = decltype(NonTmplDefHost::ok(), T{{}});
+template <class T> using ClassHeadExplicitArgKey = IC<int, ClassHeadExpHost<T, 7>::k>;
+template <class T> using VarHeadExplicitArgKey = IC<bool, var_head_exp<T, true>>;
+template <class T> using SiblingMemberCleanKey = IC<int, SiblingMemHost<T>::z>;
+template <class T> using ClassTmplHiddenFriendTmplKey = decltype(hf_tmpl_clean((ClassTmplFriendTmplHost<T> *)nullptr, T{{}}));
+template <class T> using ClassTmplHiddenFriendPlainKey = decltype(hf_plain_clean((ClassTmplFriendPlainHost<T> *)nullptr, 0));
+template <class T> using NonTmplHiddenFriendCleanKey = decltype(hf_nontmpl_clean((NonTmplFriendCleanHost *)nullptr, T{{}}));
+using u_ce_fn = ConstexprExplicitFnDefaultKey<int>;
+using u_dt_fn = DecltypeExplicitFnDefaultKey<int>;
+using u_ce_mem = ConstexprExplicitMemberDefaultKey<int>;
+using u_dt_mem = DecltypeExplicitMemberDefaultKey<int>;
+using u_ne_fn = NoexceptExplicitFnDefaultKey<int>;
+using u_nt_exp = NonTemplateClassExplicitDefaultKey<int>;
+using u_nt_ok = NonTemplateClassUnrelatedMemberKey<int>;
+using u_ch_exp = ClassHeadExplicitArgKey<int>;
+using u_vh_exp = VarHeadExplicitArgKey<int>;
+using u_sib = SiblingMemberCleanKey<int>;
+using u_ct_hft = ClassTmplHiddenFriendTmplKey<int>;
+using u_ct_hfp = ClassTmplHiddenFriendPlainKey<int>;
+using u_nt_hfc = NonTmplHiddenFriendCleanKey<int>;
+static_assert(u_ce_fn::value && __is_same(u_dt_fn, bool));
+static_assert(u_ce_mem::value == 7 && __is_same(u_dt_mem, int));
+static_assert(u_ne_fn::value && __is_same(u_nt_exp, int) && __is_same(u_nt_ok, int));
+static_assert(u_ch_exp::value == 7 && u_vh_exp::value && u_sib::value == 3);
+static_assert(__is_same(u_ct_hft, int) && __is_same(u_ct_hfp, int) && __is_same(u_nt_hfc, int));
+"
+    );
 }
