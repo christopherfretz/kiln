@@ -5,7 +5,7 @@ use kiln_ast::names::DeclNameKind;
 use kiln_driver::decl_identity_is_positional;
 use std::collections::BTreeSet;
 
-const TAGS: &str = r#"
+const TAGS: &str = "
 typedef enum { good, bad } Result;
 typedef enum { strict, lenient } Flags, SecondName;
 Result convert(const char*, Flags);
@@ -20,9 +20,9 @@ struct { int value; } second;
 enum { other } original;
 typedef decltype(original) Later;
 void positional(Later);
-"#;
+";
 
-const MODELS: &str = r#"
+const MODELS: &str = "
 namespace traits {
 template<class T> inline constexpr bool is_pointer_v = false;
 template<class T> inline constexpr bool is_signed_v = true;
@@ -36,9 +36,9 @@ template<class T> T&& forward(T&);
 template<class... Ts> int make_tuple(Ts...);
 template<class T> int adapt(T);
 }
-"#;
+";
 
-const TEMPLATES: &str = r#"
+const TEMPLATES: &str = "
 template<class T> struct Save {};
 template<class T> Save(T&) -> Save<T>;
 template<class T> Save(T&, const T&) -> Save<T>;
@@ -62,21 +62,21 @@ template<class R> Vector<Element<R>> to_vector(R&&);
 template<unsigned N, class R> Vector<Element<R>, N> to_vector(R&&);
 template<class... T> auto format(const char*, T&&... args)
   -> Vector<decltype(traits::make_tuple(traits::adapt(traits::forward<T>(args))...))>;
-"#;
+";
 
 #[derive(Debug, PartialEq, Eq)]
-struct Keys {
+struct Snapshot {
     keys: Vec<Box<[u8]>>,
     positional: usize,
     guides: usize,
     partials: usize,
 }
 
-fn snapshot(fe: &FrontEnd<'_, '_>, scope: &str, moving: bool) -> Keys {
+fn snapshot(fe: &FrontEnd<'_, '_>, scope: &str, moving: bool) -> Snapshot {
     let ast = fe.ast;
     let ns = lookup(ast, ast.tu, scope);
     let plan = moving.then(|| DeclIdentityMove::new(ast, fe.sm, RENAME, &[ns], &[]).unwrap());
-    let mut out = Keys { keys: Vec::new(), positional: 0, guides: 0, partials: 0 };
+    let mut out = Snapshot { keys: Vec::new(), positional: 0, guides: 0, partials: 0 };
     for d in ast.members(ns) {
         let node = ast.decls.get(d);
         if node.has(DeclFlags::IMPLICIT) || node.kind() == DeclKind::Empty {
@@ -103,7 +103,7 @@ fn snapshot(fe: &FrontEnd<'_, '_>, scope: &str, moving: bool) -> Keys {
     out
 }
 
-fn stable(body: &str, label: &str) -> Keys {
+fn stable(body: &str, label: &str) -> Snapshot {
     let dir = scratch(label);
     let path = dir.join("unit.cpp");
     let mut result = None;
