@@ -701,7 +701,6 @@ fn a5_policy_admits(options: &PlacementOptions, deps: &A5Deps) -> bool {
 
 mod conditional_last_member;
 
-mod derived_numeric;
 mod derived_tests;
 
 /// A witnessing conditional `(chain_opener, offending_arm)`.
@@ -1372,7 +1371,6 @@ struct NameTable {
     a7: Option<Box<a7::Proofs>>,
     /// Read replacement lists, kept as the A7 body inputs.
     derived_tests: derived_tests::Inputs,
-    derived_test_taint: bool,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
@@ -1405,7 +1403,6 @@ impl NameTable {
             paste_sites: Vec::new(),
             a7: None,
             derived_tests: derived_tests::Inputs::default(),
-            derived_test_taint: false,
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -1839,7 +1836,7 @@ impl NameTable {
         cond_arm_map: &CondArmMap,
         opts: LexOptions,
     ) {
-        let mut syms: Vec<Symbol> = self.entries.keys().copied().collect();
+        let syms: Vec<Symbol> = self.entries.keys().copied().collect();
 
         // 1. Seed `paste_star` from `has_paste`, then close `cc*` and `paste*`
         //    over `body_refs`.
@@ -1874,16 +1871,15 @@ impl NameTable {
             }
         }
 
-        // A conditional expansion can test identifiers that are not spelled
-        // in the directive. Resolve those before open names feed any other
-        // closure. New names have no read definitions, so paste* is settled.
+        // Conditional tests are covered per site by `reach` (a product that
+        // a test site can form is possibly derived). The recorded read
+        // definitions remain the A7 body inputs.
         let inputs = std::mem::take(&mut self.derived_tests);
-        inputs.resolve(self, &mut syms, interner, opts);
         if let Some(mut proofs) = self.a7.take() {
             proofs.close_bodies(self, &inputs, interner, opts, sm, pp);
             self.a7 = Some(proofs);
-            self.derived_tests = inputs;
         }
+        self.derived_tests = inputs;
         // A terminal call may name a product opened by a conditional test.
         self.close_a5_call_aliases();
 
@@ -3533,9 +3529,6 @@ impl SkippedHeaderCache {
                                     own_guard.is_some_and(|(goff, _)| hash_off == Some(goff));
                                 if !is_own_guard_opener {
                                     if matches!(ck, CondKind::If | CondKind::Elif) {
-                                        table
-                                            .derived_tests
-                                            .test(cond_scan.derived_expression, witness);
                                         expressions.push(cond_scan.expression);
                                     }
                                     for sym in cond_scan.tested {
@@ -9469,9 +9462,6 @@ fn lex_user_instance(
                             }
                             let opener = pp.cond(cix).opener().unwrap_or(cix);
                             if matches!(ck, CondKind::If | CondKind::Elif) {
-                                table
-                                    .derived_tests
-                                    .test(cond_scan.derived_expression, Some((opener, cix)));
                                 table.reach.site(hash, Some((opener, cix)), cond_scan.expression);
                             }
                             let is_guard_cand = pp.cond(opener).is_guard();
@@ -10369,7 +10359,6 @@ fn build_paired_macro_tables(
 
 /// Output of scanning one conditional directive's condition line.
 struct CondDirectiveScan {
-    derived_expression: Vec<derived_tests::Atom>,
     expression: Vec<cond_reach::Atom>,
     tested: Vec<Symbol>,
     bare_if: Vec<Symbol>,
@@ -10403,7 +10392,6 @@ fn scan_cond_directive(
     let mut wrapper_calls = Vec::new();
     let mut norm = None;
     let mut clean_endif = false;
-    let mut derived_expression = Vec::new();
     let mut expression = Vec::new();
 
     match ck {
@@ -10448,8 +10436,6 @@ fn scan_cond_directive(
                 raw_toks.push(t);
             }
 
-            derived_expression =
-                raw_toks.iter().map(|&t| derived_tests::Atom::read(sm, interner, t)).collect();
             expression =
                 raw_toks.iter().map(|&t| cond_reach::Atom::read(sm, interner, t)).collect();
 
@@ -10669,7 +10655,6 @@ fn scan_cond_directive(
 
     let clean = clean_endif || norm.is_some();
     CondDirectiveScan {
-        derived_expression,
         expression,
         tested,
         bare_if,
@@ -14311,9 +14296,7 @@ fn pasted_result_is_closed(
             // Reject ANY identifier known to the unit's macro table (live or
             // skipped `#define`/`#undef`, platform, `-D`/`-U`, tested in `#if`,
             // or targeted by `push_macro`/`pop_macro`).
-            !table.derived_test_taint
-                && !table.a7.as_ref().is_some_and(|p| p.numeric_test)
-                && !table.entries.contains_key(&psym)
+            !table.entries.contains_key(&psym) && !table.possibly_derived(p_str)
         }
         _ => false,
     }
