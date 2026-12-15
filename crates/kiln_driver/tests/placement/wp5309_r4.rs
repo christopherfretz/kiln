@@ -173,6 +173,37 @@ fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, 
     }
 }
 
+/// Credit for the recorded empty expansion must not close an externally supplied name.
+/// The explicit semicolon isolates the A5 obligation from the header-exit proof.
+#[test]
+fn wp5309_open_object_requires_a5() {
+    let dir = scratch::scratch("wp5309-open-object");
+    std::fs::write(dir.join("end.h"), "#ifndef END\n#define END\n#endif\nEND\n").unwrap();
+    let source = "#include \"decl.h\"\nnamespace legacy { int moved(); }\n";
+    let cut = super::before(source, "int moved();");
+    for reset in [";", ""] {
+        let decl = format!("{WP5309_EXPORT}#include \"end.h\"\n{reset} API int visible();\n");
+        std::fs::write(dir.join("decl.h"), decl).unwrap();
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+                let with = PlacementOptions::with_a5_allowlist(["API", "END"])
+                    .with_a6_observed_configurations(true);
+                let without = PlacementOptions::with_a5_allowlist(["API"])
+                    .with_a6_observed_configurations(true);
+                let ev = u.at_opts(cut, &with).unwrap();
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    super::AssumedExternalMacros::Known(
+                        ["API".to_owned(), "END".to_owned()].into()
+                    )
+                );
+                assert!(u.at_opts(cut, &without).is_err());
+                assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+            });
+        }
+    }
+}
+
 /// H1 checks both live and skipped lists, even in files with no live expansion of the opener.
 #[test]
 fn wp5309_replacement_balance() {
