@@ -14291,18 +14291,18 @@ fn wp5301_compiler_call_paste_pieces_belong_to_one_condition() {
             "#define JOIN(a,b,c) a##b##c\n#define CHK JOIN(de,fin,ed)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
             false,
         ),
-        // The formal def cannot contribute a piece. A same-spelled
-        // argument in the caller's body can.
         (
             "cycle_reaches_both_halves",
-            "#define A B def\n#define B A ined\n#define CAT(a,b) a##b\n#ifdef OTHER\n#if A\n#elif CAT(B,x)\n#endif\n",
+            "#define A B def\n#define B A ined\n#define CAT(a,b) a##b\n#ifdef OTHER\n#if A\n#elif CAT(B,x)\n#endif\n#endif\n",
             false,
         ),
         (
             "shared_suffix_disjoint_users",
-            "#define CAT(a,b) a##b\n#define A CAT(def,x)\n#define B CAT(ined,y)\n#ifdef OTHER\n#if A\n#elif B\n#endif\n",
+            "#define CAT(a,b) a##b\n#define A CAT(def,x)\n#define B CAT(ined,y)\n#ifdef OTHER\n#if A\n#elif B\n#endif\n#endif\n",
             true,
         ),
+        // The formal def cannot contribute a piece. A same-spelled
+        // argument in the caller's body can.
         (
             "formal_only",
             "#define CAT(def,b) def##b\n#ifdef OTHER\n#if CAT(word,ined)\n#endif\n#endif\n",
