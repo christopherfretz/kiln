@@ -2,6 +2,8 @@
 //! (spec/ast.md §4.3.1, WP-4046).
 
 mod config_scope;
+mod paste;
+pub use paste::*;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -83,6 +85,9 @@ impl PlacementAssumptions {
     /// closed world (WP-5282).
     pub const A6_OBSERVED_CONFIGURATIONS: Self = Self(1 << 9);
 
+    /// Caller closed user token pastes and verified the plain names.
+    pub const A7_PASTE_PRODUCTS: Self = Self(1 << 10);
+
     /// True when no optional step-7 certification assumptions were used.
     #[must_use]
     pub const fn is_empty(self) -> bool {
@@ -140,6 +145,7 @@ impl PlacementAssumptions {
         if self.contains(Self::A6_OBSERVED_CONFIGURATIONS) {
             out.push("A6-observed-configurations");
         }
+        if self.contains(Self::A7_PASTE_PRODUCTS) { out.push("A7-paste-products"); }
         out
     }
 }
@@ -342,6 +348,8 @@ pub struct PlacementOptions {
     /// together with the complete relied-upon set in
     /// [`PlacementEvidence::assumed_external_macros`].
     pub a5: A5ExternalMacroPolicy,
+    /// User token-paste closure. Defaults to off.
+    pub a7: A7PasteProductPolicy,
     /// **A6 (`A6-observed-configurations`, `false` by default; WP-5282):**
     /// when `true`, waives step-7 scope-neutrality hazards arising solely from
     /// conditional arms that were NOT live in this compile command, leaving
@@ -354,10 +362,25 @@ pub struct PlacementOptions {
 }
 
 impl PlacementOptions {
-    /// Default options with A5 and A6 disabled.
+    /// Discover plain identifiers that require a build-wide absence check.
+    #[must_use]
+    pub fn with_a7_discover_all(mut self) -> Self {
+        self.a7 = A7PasteProductPolicy::DiscoverAll;
+        self
+    }
+
+    /// Replay with the verified plain names.
+    #[must_use]
+    pub fn with_a7_allowlist<I, S>(mut self, names: I) -> Self
+    where I: IntoIterator<Item = S>, S: Into<String> {
+        self.a7 = A7PasteProductPolicy::Allowlist(names.into_iter().map(Into::into).collect());
+        self
+    }
+
+    /// Default options with A5, A6 and A7 disabled.
     #[must_use]
     pub const fn off() -> Self {
-        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: false }
+        Self { a7: A7PasteProductPolicy::Off, a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: false }
     }
 
     /// Enables A5 ONLY for the named external macros (with A6 off).
@@ -368,6 +391,7 @@ impl PlacementOptions {
         S: Into<String>,
     {
         Self {
+            a7: A7PasteProductPolicy::Off,
             a5: A5ExternalMacroPolicy::Allowlist(names.into_iter().map(Into::into).collect()),
             a6_observed_configurations: false,
         }
@@ -379,13 +403,13 @@ impl PlacementOptions {
     /// externally and replay with [`Self::with_a5_allowlist`].
     #[must_use]
     pub const fn with_a5_discover_all() -> Self {
-        Self { a5: A5ExternalMacroPolicy::DiscoverAll, a6_observed_configurations: false }
+        Self { a7: A7PasteProductPolicy::Off, a5: A5ExternalMacroPolicy::DiscoverAll, a6_observed_configurations: false }
     }
 
     /// Enables A6 (`A6-observed-configurations`) with A5 off (WP-5282).
     #[must_use]
     pub const fn with_a6() -> Self {
-        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: true }
+        Self { a7: A7PasteProductPolicy::Off, a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: true }
     }
 
     /// Sets A6 (`A6-observed-configurations`) on `self` (WP-5282).
@@ -413,6 +437,8 @@ pub struct PlacementEvidence {
     /// Complete set of non-live conditional arms and skipped `#include` sites
     /// assumed not taken under A6 for this answer (WP-5282).
     pub assumed_observed_arms: AssumedObservedArms,
+    /// Complete plain paste-product receipt (A7).
+    pub assumed_paste_products: AssumedPasteProducts,
 }
 
 /// Why a macro definition is proven non-head-neutral across a compile command
@@ -475,6 +501,8 @@ pub enum UnknownNeutralityReason {
     NeverEnteredHeader,
     /// A builtin or opaque definition lacked a readable replacement list.
     OpaqueDefinition,
+    /// A conditional test may have manufactured the queried name.
+    DerivedTest,
 }
 
 /// Per-command head-neutrality verdict for one queried external macro name
@@ -509,6 +537,8 @@ pub struct ExternalMacroNeutralityEvidence {
     /// [`AssumedObservedArms::Unknown`] if any waived site could not be stably
     /// identified) relied upon under A6.
     pub assumed_observed_arms: AssumedObservedArms,
+    /// Complete plain paste-product receipt (A7).
+    pub assumed_paste_products: AssumedPasteProducts,
 }
 
 /// Why a file offset cannot be certified as a place for a paste.
@@ -801,6 +831,7 @@ fn placement_admissible_in_with_evidence_and_base(
             assumptions: step7.assumptions,
             assumed_external_macros: step7.assumed_external_macros,
             assumed_observed_arms: step7.assumed_observed_arms,
+            assumed_paste_products: step7.assumed_paste_products,
         },
         base,
     ))
@@ -901,7 +932,7 @@ pub(crate) fn check_placement_config_scope_exempt(
     at: Loc,
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
-) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms), PlacementReason> {
+) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts), PlacementReason> {
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
@@ -918,7 +949,7 @@ pub(crate) fn check_placement_config_scope_exempt(
         exempt_pairs,
         options,
     )
-    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms))
+    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms, ev.assumed_paste_products))
     .map_err(|(reason, _)| reason)
 }
 
@@ -1139,6 +1170,7 @@ impl crate::front_end::FrontEnd<'_, '_> {
                 ),
                 assumptions: PlacementAssumptions::NONE,
                 assumed_observed_arms: AssumedObservedArms::None,
+                assumed_paste_products: AssumedPasteProducts::None,
             };
         };
         external_macro_neutrality_with_options(self.ast, self.sm, pp, name, options)

@@ -52,6 +52,9 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{
+    A7PasteProductPolicy, AssumedPasteProducts, MacroNamePresence, MacroNamePresenceKind,
+    MacroNameStatus, MacroNameStatusEvidence, PasteClosure, PasteProduct, PasteProductClass,
+    PasteSite, PasteSiteKind, PasteUnclosed,
     A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
     ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
     PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
