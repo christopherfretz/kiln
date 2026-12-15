@@ -4,7 +4,7 @@
 mod platform;
 mod project;
 pub(super) use super::macro_closure::Atom;
-use super::macro_closure::{Flags, MacroClosure, PieceSet, Seen};
+use super::macro_closure::{Builder, DefOrigin, Flags, MacroClosure, PieceSet, Seen};
 use super::pieces::Pieces;
 pub(super) use platform::Platform;
 
@@ -65,9 +65,10 @@ impl Site {
             }
             if let Atom::Ident(id, _) = token {
                 run += 1;
-                indirection |= cx.graph.id(syms.as_str(id)).is_some_and(|m| {
-                    cx.graph.reach(m).intersects(Flags::EMPTY | Flags::TAIL_IDENT)
-                });
+                indirection |= cx
+                    .graph
+                    .id(syms.as_str(id))
+                    .is_none_or(|m| cx.graph.reach(m).intersects(Flags::EMPTY | Flags::TAIL_IDENT));
             } else {
                 run = 0;
                 indirection = false;
@@ -86,6 +87,7 @@ enum Origin {
 }
 
 struct Definition {
+    func_like: bool,
     origin: Origin,
     params: Vec<Symbol>,
     body: Vec<Atom>,
@@ -298,7 +300,54 @@ impl Inputs {
     fn define(&mut self, name: Symbol, p: &ParsedParams, body: Vec<Atom>, origin: Origin) {
         let mut params = p.params.clone();
         params.extend(p.variadic_param);
-        self.defs.entry(name).or_default().push(Definition { origin, params, body });
+        self.defs.entry(name).or_default().push(Definition {
+            func_like: p.func_like,
+            origin,
+            params,
+            body,
+        });
+    }
+
+    /// Structure omits both definition tables. Its graph comes from the
+    /// same uncapped lexer pass that supplied Step 7's binding evidence.
+    /// The annotation routes require Full and never consume this fallback.
+    pub(super) fn structure_graph(
+        &self,
+        syms: &Interner,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        table: &NameTable,
+    ) -> MacroClosure {
+        let mut builder = Builder::new(syms);
+        for (&id, defs) in &self.defs {
+            for d in defs {
+                let origin = match d.origin {
+                    Origin::Platform(Platform::Builtin) => DefOrigin::NonFile,
+                    Origin::Other => DefOrigin::Scratch,
+                    Origin::User(at) | Origin::Platform(Platform::Header(at)) => {
+                        if sm
+                            .entry_bounds(at)
+                            .is_some_and(|(base, _)| crate::placement::is_live(sm, pp, base, at))
+                        {
+                            DefOrigin::Live
+                        } else {
+                            DefOrigin::Skipped
+                        }
+                    }
+                };
+                builder.define(syms.as_str(id), d.func_like, &d.params, &d.body, origin);
+            }
+        }
+        for &id in self
+            .invalid
+            .iter()
+            .chain(self.removals.keys())
+            .chain(&table.pragma_pushed_or_popped)
+            .chain(table.entries.iter().filter_map(|(id, e)| e.has_undef.then_some(id)))
+        {
+            builder.state_change(syms.as_str(id));
+        }
+        builder.finish()
     }
 
     /// Only names with a definition or a use can affect running text or

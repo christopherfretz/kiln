@@ -5405,12 +5405,17 @@ impl ConfigScopeIndex {
         // A wrapper reached before its definition is itself open. Invalidate
         // its operand exemption and continue until no wrapper is removed.
         let reach = std::mem::take(&mut table.reach);
+        let graph = if pp.scope() == PpRecordScope::Full {
+            macro_record::get(index, ast, sm, pp)
+        } else {
+            index.macro_closure(|| reach.structure_graph(&interner, sm, pp, &table))
+        };
         let complete = loop {
             let previous = ft_wrappers.len();
             let complete = reach.resolve(
                 &mut table,
                 &cond_reach::Context {
-                    graph: macro_record::get(index, ast, sm, pp),
+                    graph,
                     sm,
                     index,
                     pp,
