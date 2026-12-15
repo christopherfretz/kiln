@@ -407,6 +407,8 @@ impl SemaBridge for Bridge<'_, '_, '_> {
     }
 
     fn var_extent_tracked(&self, d: DeclId) -> bool {
+        let calls = &self.sema.key_scopes.var_extent_tracked_calls;
+        calls.set(calls.get() + 1);
         self.sema.eval_var_extent_tracked(d)
     }
 

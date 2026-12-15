@@ -1820,6 +1820,10 @@ pub(crate) struct KeyScopes {
     /// The number of open read scopes (trait evaluations and variable
     /// initializations): the gates' one test.
     class_read_depth: std::cell::Cell<u32>,
+    /// Cumulative number of `SemaBridge::var_extent_tracked` boundary calls
+    /// received from `Oven` during this TU (transient; not snapshotted;
+    /// WP-5096).
+    pub(crate) var_extent_tracked_calls: std::cell::Cell<u64>,
     /// The open variable initialization read scopes (WP-5058), innermost
     /// last: whether each was charged outright ([`VarInitTraitRead::Charge`]).
     /// A trait scope closing inside one hands its reads on to it.
@@ -2563,6 +2567,14 @@ impl Sema<'_, '_> {
     /// Takes the recorded shadow-comparison mismatches for the finished TU.
     pub fn take_shadow_failed_repeat_mismatches(&mut self) -> Vec<ShadowFailedRepeat> {
         std::mem::take(&mut self.key_scopes.shadow_failed_repeats)
+    }
+
+    /// Total number of `SemaBridge::var_extent_tracked` boundary queries
+    /// received from `Oven` across this translation unit (WP-5096).
+    #[inline]
+    #[must_use]
+    pub fn var_extent_tracked_calls(&self) -> u64 {
+        self.key_scopes.var_extent_tracked_calls.get()
     }
 
     /// Records a verifier-only non-attempt `SpecMiss` location so Check 3 does not

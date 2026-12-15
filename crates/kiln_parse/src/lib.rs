@@ -470,6 +470,10 @@ pub struct ParsedTu {
     /// committed failed identities (empty unless `verify_written_refs` and
     /// `written_ref_keys` are both on; WP-4670 PR 5).
     pub shadow_failed_repeat_mismatches: Vec<kiln_sema::ShadowFailedRepeat>,
+    /// Total number of `SemaBridge::var_extent_tracked` boundary queries
+    /// received from `Oven` across this translation unit (0 when
+    /// `-fkiln-written-ref-keys` is off or no extent bit exists; WP-5096).
+    pub var_extent_tracked_calls: u64,
 }
 
 impl ParsedTu {
@@ -841,6 +845,7 @@ fn finish_tu<'a, 'sm>(
     let image_census = if opts.image_census { s.image_census() } else { None };
     let carried_hits = s.carried_hits();
     let shadow_failed_repeat_mismatches = s.take_shadow_failed_repeat_mismatches();
+    let var_extent_tracked_calls = s.var_extent_tracked_calls();
     let (mut ast, oven) = if let Some(out) = keep_state {
         let (ast, oven, state) = s.into_parts_with_state();
         *out = state;
@@ -900,6 +905,7 @@ fn finish_tu<'a, 'sm>(
         answers,
         ordered_pragmas,
         shadow_failed_repeat_mismatches,
+        var_extent_tracked_calls,
     };
     (tu, src.into_preprocessor())
 }

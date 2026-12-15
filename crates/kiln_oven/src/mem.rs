@@ -960,9 +960,6 @@ pub(crate) struct Memory {
     /// Transient per-evaluation variable-read cache and monotonic tracked-hit
     /// counter (not snapshotted; WP-5096).
     pub var_reads: RefCell<VarReadState>,
-    /// Cumulative count of `SemaBridge::var_extent_tracked` queries made on
-    /// this Oven (transient; not snapshotted; WP-5096).
-    pub var_extent_tracked_calls: Cell<u64>,
     /// The base subobjects a constructor did not construct
     /// ([`Memory::set_unconstructed`]) in this evaluation, by pointer:
     /// their bytes are outside their lifetime while their derived object
@@ -1031,7 +1028,6 @@ impl Memory {
             rejected_hit: Cell::new(0),
             track_var_reads: false,
             var_reads: RefCell::new(VarReadState::default()),
-            var_extent_tracked_calls: Cell::new(0),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         }
@@ -1088,13 +1084,6 @@ impl Memory {
         st.pending.push(d);
     }
 
-    /// Records one direct `SemaBridge::var_extent_tracked` query outside
-    /// [`Memory::flush_tracked_reads`] (WP-5096).
-    #[inline]
-    pub fn note_var_extent_tracked_call(&self) {
-        self.var_extent_tracked_calls.set(self.var_extent_tracked_calls.get() + 1);
-    }
-
     /// Classifies any newly read variables since the last flush via `pred`
     /// (at most once per distinct variable per evaluation) and returns the
     /// monotonic tracked-read count. O(1) when no new distinct variable was
@@ -1110,7 +1099,6 @@ impl Memory {
         };
         let mut results = Vec::with_capacity(pending.len());
         for d in pending {
-            self.note_var_extent_tracked_call();
             results.push((d, pred(d)));
         }
         let mut st = self.var_reads.borrow_mut();
@@ -4064,7 +4052,6 @@ mod tests {
             assert_eq!(h1, h0, "clean alternating reads must not bump tracked_hits");
         }
         assert_eq!(calls, 2, "predicate must run once per distinct clean variable");
-        assert_eq!(m.var_extent_tracked_calls.get(), 2);
         let vars = m.finish_var_reads(VarReadState::default());
         assert_eq!(vars, vec![a, b]);
 

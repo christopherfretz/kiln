@@ -89,7 +89,6 @@ impl Memory {
             rejected_hit: _,
             track_var_reads: _,
             var_reads: _,
-            var_extent_tracked_calls: _,
             unconstructed,
             trial,
         } = self;
@@ -166,7 +165,6 @@ impl Memory {
             rejected_hit: _,
             track_var_reads: _,
             var_reads: _,
-            var_extent_tracked_calls: _,
             unconstructed: _,
             trial: _,
         } = self;
@@ -276,7 +274,6 @@ impl Memory {
             rejected_hit: Cell::new(0),
             track_var_reads: false,
             var_reads: RefCell::new(super::VarReadState::default()),
-            var_extent_tracked_calls: Cell::new(0),
             unconstructed: Vec::new(),
             trial: Trial::default(),
         })

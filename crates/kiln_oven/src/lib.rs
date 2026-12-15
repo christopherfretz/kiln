@@ -1379,12 +1379,6 @@ impl Oven {
         self.memo.hits
     }
 
-    /// Total number of `SemaBridge::var_extent_tracked` queries made across
-    /// all evaluations on this Oven so far (monotonic; WP-5096). O(1).
-    pub fn var_extent_tracked_calls(&self) -> u64 {
-        self.mem.var_extent_tracked_calls.get()
-    }
-
     /// Enables or disables tracking reads of static/global variables
     /// (`Origin::Global` / `Origin::External`) for written-ref extent probing,
     /// returning the previous setting (spec/ast.md §18.14.11, WP-5096).

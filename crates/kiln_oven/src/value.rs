@@ -2804,19 +2804,16 @@ impl Oven {
                 self.has_unverified_vars = true;
             }
             self.thaw_into(b, cv, p, top);
-            if init_read_tracked {
-                self.mem.note_var_extent_tracked_call();
-                if !b.var_extent_tracked(d) {
-                    // This variable carries no extent bit of its own yet its
-                    // lazy initializer read a tracked variable: keep the
-                    // resolution provisional and skip memoization (without
-                    // bumping `impure`, which sema consults for
-                    // immediate-invocation point dependence) so later
-                    // evaluations re-observe that read (WP-5096).
-                    self.mark_provisional(g);
-                    self.note_thaw_ephemeral(false);
-                    self.run.no_memo += 1;
-                }
+            if init_read_tracked && !b.var_extent_tracked(d) {
+                // This variable carries no extent bit of its own yet its lazy
+                // initializer read a tracked variable: keep the resolution
+                // provisional and skip memoization (without bumping `impure`,
+                // which sema consults for immediate-invocation point
+                // dependence) so later evaluations re-observe that read
+                // (WP-5096).
+                self.mark_provisional(g);
+                self.note_thaw_ephemeral(false);
+                self.run.no_memo += 1;
             }
             Ok(p)
         } else {

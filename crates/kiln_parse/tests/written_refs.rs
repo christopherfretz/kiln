@@ -47933,7 +47933,7 @@ static_assert(k::value == __DEPTH__ * 72);
             Some(Some(0)),
             "compat={compat} depth={depth} expected Sum<int> unaccounted=0:\n{dump}",
         );
-        tu.oven.var_extent_tracked_calls()
+        tu.var_extent_tracked_calls
     };
 
     for compat in [19u32, 22u32] {
