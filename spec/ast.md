@@ -3148,9 +3148,9 @@ The position must satisfy each step in order.
    private `Interner` (never mutating `ast.symbols()`), and cached beside
    `PlacementIndex`, under four explicit assumptions and one pinned fact:
    - **A1.** `C'` is well-formed. `defined` is never produced by macro
-     replacement (`[cpp.cond]`); compilers accept that form, so a unit in
-     which a read macro body spells `defined` is refused (every query), not
-     trusted.
+     replacement (`[cpp.cond]`). Compilers accept that form, so every
+     placement query refuses if a read macro body spells `defined` or a
+     test site can derive that spelling by token pasting.
    - **A2' (platform).** System headers entered at translation-unit scope
      and the compiler's predefined macros are the platform. In every `C'`:
      (i) each such header is brace-balanced, leaves user macros alone, and
@@ -3420,6 +3420,20 @@ The position must satisfy each step in order.
        `U`, but `F()` leaves `U` to rescan after a placemarker paste.
        A value test of a bound name alone does not open that name, even
        when another configuration's platform leaves it undefined.
+     - **Paste pieces (WP-5333).** If any followed replacement list has
+       `##` (including `%:%:`), collect the spellings of all identifiers
+       and preprocessing numbers in the expression and the followed lists,
+       excluding each list's own parameters. Even consumed operands supply
+       pieces. An identifier is *possibly derived* at this site if two or
+       more of its pieces concatenate to that identifier, allowing reuse.
+       Add those names to reach and follow their replacements as above,
+       repeating until neither names nor pieces grow. Keep sites separate.
+       For example, `#define MKA(x) HA##x` with `#if MKA(VE_Y)` reaches
+       `HAVE_Y`. If `HAVE_Y` expands to `HAVE_Z`, it reaches `HAVE_Z` too.
+       A backslash in a piece, a reached dynamic builtin, a possibly
+       derived feature-test operator or `defined`, or a forwarded `defined`
+       operand exposed to paste makes every placement query refuse. These
+       cases can produce tokens or tests absent from the written operands.
      - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves
        `int v = HAVE_Z;` closed. With `#define HAVE_Z stable`, rescanning
        reaches `stable`. If unbound it can change the scope of
@@ -3512,8 +3526,10 @@ The position must satisfy each step in order.
    `import`), a special preprocessing operator/builtin (`_Pragma`,
    `__VA_OPT__`, `defined`, `__FILE__`, ...), nor present anywhere in the
    unit's macro table (no read `#define`, `#undef`, platform def, `-D`/`-U`,
-   conditional test, or `push_macro`/`pop_macro`). By A3' such a pasted token
-   cannot expand as a macro or alter enclosing scope in any `C'`.
+   conditional test, or `push_macro`/`pop_macro`). An identifier product
+   must also be possibly derived at **no** test site, even if never written
+   as a whole token. By A3' such a pasted token cannot expand as a macro or
+   alter enclosing scope in any `C'`.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,
