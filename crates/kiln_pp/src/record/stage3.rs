@@ -135,10 +135,21 @@ pub struct Read {
     /// The definition bound at that point (`NONE`: undefined).
     def: u32,
     /// Kind in bits 30..32, the divergence in bits 28..30 (0 with shadow
-    /// preprocessing off), the `ExpIx` of an `Expanded` read below.
+    /// preprocessing off). The payload holds an expansion index for
+    /// `Expanded` or the operator origin for `Tested`.
     bits: u32,
 }
 
+/// Reads made directly by the directive evaluator, apart from expansions.
+#[derive(Clone, Copy)]
+pub(crate) enum DirectiveRead {
+    Left,
+    Tested,
+    ExpandedDefined,
+}
+
+// Keep the ordinary Tested payload at its original all-ones sentinel.
+const TESTED_FROM_MACRO: u32 = IX_MASK - 1;
 const READ_TESTED: u32 = 0;
 const READ_EXPANDED: u32 = 1 << 30;
 const READ_LEFT: u32 = 2 << 30;
@@ -152,6 +163,12 @@ impl Read {
             READ_LEFT => ReadKind::Left,
             _ => ReadKind::Tested,
         }
+    }
+
+    /// True for a tested name when macro expansion produced the `defined`
+    /// operator. The operand's own location is independent of the operator.
+    pub fn is_expanded_defined(&self) -> bool {
+        self.bits & (READ_KIND | IX_MASK) == (READ_TESTED | TESTED_FROM_MACRO)
     }
 
     /// The definition of `name` bound when it was read (`None`: the name
@@ -1175,9 +1192,8 @@ record_methods! {
         self.s3.read.next_exp = n;
     }
 
-    /// A macro name tested (`left`: an identifier left after expansion) at
-    /// `at`, bound to `def`.
-    pub(crate) fn read(&mut self, left: bool, at: Loc, name: Symbol, def: Option<&Arc<MacroDef>>) {
+    /// A tested or unexpanded macro name at `at`, bound to `def`.
+    pub(crate) fn read(&mut self, kind: DirectiveRead, at: Loc, name: Symbol, def: Option<&Arc<MacroDef>>) {
         debug_assert!(self.is_full(), "read called on a Structure record");
         let div = self.shadow.as_deref_mut().map_or(0, |s| read_bits(std::mem::take(&mut s.next)));
         if !self.is_full() || !self.s3.read.active {
@@ -1186,7 +1202,11 @@ record_methods! {
         let div = self.fold_div(div);
         self.flush_expanded();
         let def = def.map_or(NONE, |d| self.lookup(d).0);
-        let bits = if left { READ_LEFT } else { READ_TESTED } | div | IX_MASK;
+        let bits = match kind {
+            DirectiveRead::Left => READ_LEFT | IX_MASK,
+            DirectiveRead::Tested => READ_TESTED | IX_MASK,
+            DirectiveRead::ExpandedDefined => READ_TESTED | TESTED_FROM_MACRO,
+        } | div;
         self.s3.reads.push(Read { at, name, def, bits });
     }
 

@@ -45,6 +45,7 @@ pub mod var;
 pub(crate) mod written;
 
 use kiln_ast::decl::{DeclFlags, DeclKind, LinkageLang};
+use kiln_ast::expr::ExprDeps;
 use kiln_ast::ids::{ArgListId, TemplateParamListId};
 use kiln_ast::names::DeclName;
 use kiln_ast::templates::{SpecKind, TtpKind, is_template_kind};
@@ -508,11 +509,26 @@ pub struct TemplState {
     /// Carried in PCH snapshots and module images.
     pub(crate) body_miss: kiln_source::fx::FxHashSet<DeclId>,
     /// Cached satisfaction checks `(concept or template, canonical
-    /// arguments)` whose computation charged a holder (rule O, spec/ast.md
-    /// §18.14.11): a cache hit with no committed `Satisfaction` key
-    /// charges the reader as the first check did. Carried in PCH
-    /// snapshots (module images do not carry the satisfaction cache).
+    /// arguments)` whose computation charged a holder outside the compute or
+    /// dropped a charge with no holder (rule O, spec/ast.md §18.14.11,
+    /// WP-5068, WP-5094): a cache hit charges the reader unless the reader
+    /// already delegates to a committed `Satisfaction` key carrying the miss.
+    /// Carried in PCH snapshots (module images do not carry the satisfaction
+    /// cache).
     pub(crate) sat_memo_miss: kiln_source::fx::FxHashSet<(DeclId, ArgListId)>,
+    /// Cached atomic constraints `(atom, canonical argument lists)` whose
+    /// computation charged a holder outside the atom, dropped a charge with
+    /// no holder, or relied on an uncertified delegation (rule O,
+    /// spec/ast.md §18.14.11, WP-5094): a cache hit charges the reader unless
+    /// the reader already delegates to a key carrying the miss. Carried in
+    /// PCH snapshots (module images do not carry the atom cache).
+    pub(crate) atom_memo_miss: kiln_source::fx::FxHashSet<concepts::AtomKey>,
+    /// Cached atomic constraints whose computation ended clear while waiting
+    /// on a late charge (spec/ast.md §18.14.11, WP-5121, WP-5094): replayed
+    /// on a cache hit that does not already carry the wait. Carried in PCH
+    /// snapshots.
+    pub(crate) atom_memo_late:
+        kiln_source::fx::FxHashMap<concepts::AtomKey, crate::written_keys::LateEdge>,
     /// The extent bits published clear that still wait on a late charge,
     /// and the keys that relied on one (spec/ast.md §18.14.11, WP-5121):
     /// settled at the end of the unit. Carried in PCH snapshots and module
@@ -3878,6 +3894,39 @@ impl Sema<'_, '_> {
             }
             _ => a,
         }
+    }
+
+    /// The ordinary expression substitution fast path shares nodes with no
+    /// dependence, unexpanded pack or template-local reference.
+    pub(crate) fn expr_needs_template_rebuild(&self, e: ExprId) -> bool {
+        self.ast
+            .exprs
+            .get(e)
+            .deps()
+            .intersects(ExprDeps::TYPE_VALUE_INST | ExprDeps::UNEXPANDED_PACK | ExprDeps::LOCAL)
+    }
+
+    /// A resolved declaration reference's explicit arguments, or a shared
+    /// member reference's arguments, are outside the substitution walk.
+    /// Their folded values or types can hide dependent lookups in operands.
+    pub(crate) fn note_folded_template_args(&mut self, list: ArgListId, head: Loc) {
+        use kiln_ast::types::TypeFlags;
+
+        if self.ast.written_refs.subst_keys_on()
+            && self.ast.types.arg_list_flags(list).contains(TypeFlags::INSTANTIATION_DEPENDENT)
+        {
+            self.ast.written_refs.note_folded_template_args(head);
+        }
+    }
+
+    /// Keep the resolved member's written template arguments. A member
+    /// reference shared with the pattern never replays these arguments.
+    pub(crate) fn keep_member_template_args(&mut self, e: ExprId, list: ArgListId) {
+        if !self.expr_needs_template_rebuild(e) {
+            self.note_folded_template_args(list, self.ast.exprs.get(e).loc());
+        }
+        let list = self.resolved_written_arg_list_id(list);
+        let _ = self.ast.exprs.set_member_template_args(e, list);
     }
 
     /// Interns written template arguments `args` with any resolved NTTP

@@ -539,6 +539,8 @@ pub enum Sniffed {
 /// ([`image_header`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageHeader<'a> {
+    /// The declaration image format version.
+    pub version: u32,
     /// The unit's main file path.
     pub main: &'a str,
     /// S6 (spec/modules.md §11.11 "Imports, partitions and
@@ -589,7 +591,7 @@ pub fn image_header(bytes: &[u8]) -> Option<ImageHeader<'_>> {
         *at += n;
         std::str::from_utf8(b).ok()
     };
-    let _version = u32_at(&mut at)?;
+    let version = u32_at(&mut at)?;
     let main = str_at(&mut at)?;
     let _module = str_at(&mut at)?;
     let _kw = u32_at(&mut at)?;
@@ -633,7 +635,7 @@ pub fn image_header(bytes: &[u8]) -> Option<ImageHeader<'_>> {
         }
         files.push(ImageFile { name, path, len, hash, system: flags & 1 != 0, text });
     }
-    Some(ImageHeader { main, preamble, gated, files })
+    Some(ImageHeader { version, main, preamble, gated, files })
 }
 
 /// Sniffs the file at `path`, reading at most 8 bytes.
