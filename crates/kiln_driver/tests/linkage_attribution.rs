@@ -587,3 +587,6 @@ X::operator a::Box<a::S>() { return a::Box<a::S>{}; }";
 
 #[path = "linkage_attribution/signatures.rs"]
 mod signatures;
+
+#[path = "linkage_attribution/families.rs"]
+mod families;

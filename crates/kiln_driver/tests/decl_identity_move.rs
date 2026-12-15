@@ -522,7 +522,9 @@ namespace legacy {
   template<class... T> typename Result<(sizeof...(T) != 0)>::type count(T...);
   template<class T> typename Result<noexcept(T())>::type safe(T);
   template<bool... B> typename Result<(B && ...)>::type all();
-  template<bool... B> typename Result<(static_cast<bool>(B) && ...)>::type unsupported();
+  static constexpr bool local() { return true; }
+  template<bool... B> typename Result<((B && ...) && local())>::type unsupported();
+  template<bool... B> typename Result<(static_cast<bool>(B) && ...)>::type converted();
 }
 ";
     for compat in [19, 22] {
@@ -534,7 +536,7 @@ namespace legacy {
                     decl_identity_key(fe.ast, fe.sm, d, rename)
                 };
                 assert!(key("unsupported").is_none());
-                ["count", "safe", "all"].map(|name| key(name).unwrap())
+                ["count", "safe", "all", "converted"].map(|name| key(name).unwrap())
             })
         };
         let projected = keys(source, "legacy", Some(RENAME));
