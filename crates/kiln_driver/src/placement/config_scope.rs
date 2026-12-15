@@ -2454,7 +2454,8 @@ impl NameTable {
                 continue;
             }
 
-            // Inside a top-level `{ ... }` block: track nested braces only.
+            // Inside a top-level `{ ... }` block: track nested braces and fail
+            // closed if a referenced macro can break brace balance or alter scope.
             if brace_depth > 0 {
                 saw_non_transparent = true;
                 match &toks[k] {
@@ -2473,6 +2474,15 @@ impl NameTable {
                                 st.top_block_completes_decl = false;
                             }
                         }
+                    }
+                    CanonTok::Ident(id)
+                        if !def.params.contains(id)
+                            && self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                    {
+                        return BoundaryEffect::NonBoundary;
                     }
                     _ => {}
                 }
@@ -2505,6 +2515,15 @@ impl NameTable {
                         st.taint();
                         continue;
                     }
+                    CanonTok::Ident(id)
+                        if !def.params.contains(id)
+                            && self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                    {
+                        return BoundaryEffect::NonBoundary;
+                    }
                     _ => {}
                 }
                 k += 1;
@@ -2525,6 +2544,15 @@ impl NameTable {
                     }
                     CanonTok::Punct(Punct::LBrace | Punct::RBrace | Punct::Semi) => {
                         st.taint();
+                    }
+                    CanonTok::Ident(id)
+                        if !def.params.contains(id)
+                            && self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
+                    {
+                        return BoundaryEffect::NonBoundary;
                     }
                     _ => {}
                 }
@@ -15746,5 +15774,50 @@ mod tests {
 
         // Before `early_at`, no hazard applies.
         assert!(scan.first_hazard_in(base, early_at).is_none());
+    }
+
+    #[test]
+    fn wp5334_trailing_ident_after_declarator_name_taints() {
+        let interner = Interner::new();
+        let table = NameTable::new();
+        let sym_int = interner.intern("int");
+        let sym_n = interner.intern("n");
+        let sym_a = interner.intern("A");
+        let tokens = vec![
+            CanonTok::Ident(sym_int),
+            CanonTok::Ident(sym_n),
+            CanonTok::Ident(sym_a),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::PpNumber("8".to_owned()),
+            CanonTok::Punct(Punct::RParen),
+            CanonTok::Punct(Punct::LBrace),
+            CanonTok::Punct(Punct::RBrace),
+        ];
+
+        // Plain non-parameter identifier `A` after declarator name `n` must
+        // taint so `(8)` cannot open `InParams`.
+        let def_plain = CanonDef {
+            func_like: true,
+            variadic: false,
+            params: vec![sym_n],
+            tokens: tokens.clone(),
+        };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_plain, false, false, &mut |_| {
+                None
+            },),
+            BoundaryEffect::NonBoundary
+        );
+
+        // Macro parameter `A` after declarator name `n` must also taint so
+        // `(8)` cannot open `InParams`.
+        let def_param =
+            CanonDef { func_like: true, variadic: false, params: vec![sym_n, sym_a], tokens };
+        assert_eq!(
+            table.classify_tokens_boundary_effect(&interner, &def_param, false, false, &mut |_| {
+                None
+            },),
+            BoundaryEffect::NonBoundary
+        );
     }
 }

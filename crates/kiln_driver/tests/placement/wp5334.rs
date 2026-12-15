@@ -277,6 +277,15 @@ fn wp5334_braced_init_and_type_def_macros_refuse() {
             "__VA_OPT__ lambda init",
             "#define BI(n, ...) auto n __VA_OPT__(= []) { return 0; }\nBI(va, x)\n",
         ),
+        (
+            "macro-aliased alignas braced init",
+            "#define AL alignas\n#define BI(n) int n AL(8) {}\nBI(va)\n",
+        ),
+        ("param-passed alignas braced init", "#define BI(n, A) int n A(8) {}\nBI(va, alignas)\n"),
+        (
+            "transparent-macro-dropped paren braced init",
+            "#define DROP(x)\n#define BI(n) int n DROP(8) {}\nBI(va)\n",
+        ),
     ];
 
     for &(label, body) in cases {
@@ -878,5 +887,140 @@ int tail();
             "num",
             &format!("nested EndsAtBoundary after dirty head ({mode})"),
         );
+    }
+
+    // 4. Brace-carrying Fixed macro expanded inside a function-definition body
+    //    block (`{ X }` / `{ X(q) }`) MUST fail closed (`NonBoundary`) on both
+    //    closed-bracket (`#undef`) and Fixed (no `#undef`) paths.
+    let nested_brace_macro_cases: &[(&str, &str)] = &[
+        (
+            "fn-like BI(n) with body brace macro X -> int q",
+            "#define X } int q {\n#define BI(n) int n() { X }\nBI(va)\n",
+        ),
+        (
+            "obj-like BI with body brace macro X -> int q",
+            "#define X } int q {\n#define BI int fn() { X }\nBI\n",
+        ),
+        (
+            "fn-like BI(n) with body brace macro X -> struct Q",
+            "#define X } struct Q {\n#define BI(n) int n() { X }\nBI(va)\n",
+        ),
+        (
+            "fn-like BI(n) with fn-like body brace macro X(a)",
+            "#define X(a) } int a {\n#define BI(n) int n() { X(q) }\nBI(va)\n",
+        ),
+    ];
+    for &(label, body) in nested_brace_macro_cases {
+        for (mode, undef_line) in [("closed_bracket", "#undef BI\n"), ("fixed", "")] {
+            let src = format!(
+                "\
+namespace num {{
+{body}{undef_line}#ifndef ALT
+;
+#endif
+;
+int tail();
+}}
+"
+            );
+            let cut = before(&src, ";\nint tail();");
+            assert_refuses_cond_scope_all_modes(
+                dir.as_ref(),
+                &["-std=c++20"],
+                &src,
+                cut,
+                "num",
+                &format!("{label} ({mode})"),
+            );
+        }
+    }
+}
+
+/// WP-5334: consecutive `SCALED_NUMBER_BOP` and `SCALED_NUMBER_COMPARE_TO`
+/// invocations and their pre-`#undef` boundaries certify cleanly across every
+/// inter-invocation gap cut at compat 19 and 22 (TU-wide and scoped).
+#[test]
+fn wp5334_scaled_number_gap_cuts_certify() {
+    let dir = scratch::scratch("wp5334-scaled-number-gaps");
+    let src = "\
+namespace num {
+template <class DigitsT> struct ScaledNumber {
+  DigitsT v;
+  constexpr ScaledNumber(DigitsT x = 0) : v(x) {}
+  constexpr ScaledNumber &operator+=(const ScaledNumber &R) { v += R.v; return *this; }
+  constexpr ScaledNumber &operator-=(const ScaledNumber &R) { v -= R.v; return *this; }
+  constexpr ScaledNumber &operator*=(const ScaledNumber &R) { v *= R.v; return *this; }
+  constexpr ScaledNumber &operator/=(const ScaledNumber &R) { v /= R.v; return *this; }
+  constexpr int compareTo(unsigned long long R) const { return v < R ? -1 : (v > R ? 1 : 0); }
+  constexpr int compareTo(long long R) const { return static_cast<long long>(v) < R ? -1 : 0; }
+};
+
+#define SCALED_NUMBER_BOP(op, base)                                            \\
+  template <class DigitsT>                                                     \\
+  ScaledNumber<DigitsT> operator op(const ScaledNumber<DigitsT> &L,            \\
+                                    const ScaledNumber<DigitsT> &R) {          \\
+    return ScaledNumber<DigitsT>(L) base R;                                    \\
+  }
+SCALED_NUMBER_BOP(+, += )
+SCALED_NUMBER_BOP(-, -= )
+SCALED_NUMBER_BOP(*, *= )
+SCALED_NUMBER_BOP(/, /= )
+#undef SCALED_NUMBER_BOP
+
+#define SCALED_NUMBER_COMPARE_TO_TYPE(op, T1, T2)                              \\
+  template <class DigitsT>                                                     \\
+  bool operator op(const ScaledNumber<DigitsT> &L, T1 R) {                     \\
+    return L.compareTo(T2(R)) op 0;                                            \\
+  }                                                                            \\
+  template <class DigitsT>                                                     \\
+  bool operator op(T1 L, const ScaledNumber<DigitsT> &R) {                     \\
+    return 0 op R.compareTo(T2(L));                                            \\
+  }
+#define SCALED_NUMBER_COMPARE_TO(op)                                           \\
+  SCALED_NUMBER_COMPARE_TO_TYPE(op, unsigned long long, unsigned long long)    \\
+  SCALED_NUMBER_COMPARE_TO_TYPE(op, unsigned int, unsigned long long)          \\
+  SCALED_NUMBER_COMPARE_TO_TYPE(op, long long, long long)                      \\
+  SCALED_NUMBER_COMPARE_TO_TYPE(op, int, long long)
+SCALED_NUMBER_COMPARE_TO(< )
+SCALED_NUMBER_COMPARE_TO(> )
+SCALED_NUMBER_COMPARE_TO(== )
+SCALED_NUMBER_COMPARE_TO(!= )
+SCALED_NUMBER_COMPARE_TO(<= )
+SCALED_NUMBER_COMPARE_TO(>= )
+#undef SCALED_NUMBER_COMPARE_TO
+#undef SCALED_NUMBER_COMPARE_TO_TYPE
+int tail();
+}
+";
+    let gap_anchors: &[(&str, &str)] = &[
+        ("before BOP -", "SCALED_NUMBER_BOP(-, -= )"),
+        ("before BOP *", "SCALED_NUMBER_BOP(*, *= )"),
+        ("before BOP /", "SCALED_NUMBER_BOP(/, /= )"),
+        ("before #undef BOP", "#undef SCALED_NUMBER_BOP"),
+        ("before COMPARE_TO >", "SCALED_NUMBER_COMPARE_TO(> )"),
+        ("before COMPARE_TO ==", "SCALED_NUMBER_COMPARE_TO(== )"),
+        ("before COMPARE_TO !=", "SCALED_NUMBER_COMPARE_TO(!= )"),
+        ("before COMPARE_TO <=", "SCALED_NUMBER_COMPARE_TO(<= )"),
+        ("before COMPARE_TO >=", "SCALED_NUMBER_COMPARE_TO(>= )"),
+        ("before #undef COMPARE_TO", "#undef SCALED_NUMBER_COMPARE_TO"),
+    ];
+    for compat in COMPATS {
+        with_front_end(dir.as_ref(), compat, &["-std=c++20"], src, PpRecordScope::Full, |u| {
+            let ns = u.ns("num");
+            for &(label, anchor) in gap_anchors {
+                let cut = before(src, anchor);
+                let ev_tu = u
+                    .at_ev(cut)
+                    .unwrap_or_else(|e| panic!("scaled_gap {label} {compat} TU-wide: {e:?}"));
+                assert_clean_cert(&ev_tu, compat, label);
+                assert_eq!(ev_tu.placement.opening, ns);
+
+                let ev_sc = u
+                    .at_in_ev(cut, ns)
+                    .unwrap_or_else(|e| panic!("scaled_gap {label} {compat} scoped: {e:?}"));
+                assert_clean_cert(&ev_sc, compat, label);
+                assert_eq!(ev_sc.placement.opening, ns);
+            }
+        });
     }
 }
