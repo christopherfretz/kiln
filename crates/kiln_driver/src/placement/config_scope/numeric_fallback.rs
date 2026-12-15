@@ -1,17 +1,19 @@
-//! Evidence for a skipped, single-definition integer fallback.
+//! Evidence for skipped `#if !defined(NAME)` / `#ifndef NAME` fallback
+//! definitions under A6.
 
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
-use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
+use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokFlags, TokKind, Token};
 use kiln_pp::{
     CondIx, CondKind, CondOutcome, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
     SkippedMacro,
 };
+use kiln_source::fx::FxHashSet;
 use kiln_source::{Loc, SourceManager};
 
 use super::{
     A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
     check_skipped_inclusions_for_neutrality, collect_entered_files, condition_stack,
-    has_live_never_entered_header,
+    has_live_never_entered_header, is_scope_keyword, is_type_head_keyword,
 };
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
@@ -123,22 +125,166 @@ pub(super) fn range_tokens(
     }
 }
 
-fn fallback_guard(
+fn is_guarded_fallback_replacement(
+    sm: &SourceManager,
+    syms: &Interner,
+    opts: LexOptions,
+    replacement: &[Token],
+) -> bool {
+    let [token] = unparenthesized(replacement) else { return false };
+    if integer(sm, opts, *token, "").is_some() {
+        return true;
+    }
+    if let TokKind::Identifier(id) = token.kind {
+        let spelling = syms.as_str(id);
+        return !matches!(spelling, "defined" | "_Pragma" | "__VA_ARGS__" | "__VA_OPT__")
+            && !is_scope_keyword(spelling)
+            && !is_type_head_keyword(spelling);
+    }
+    false
+}
+
+/// Audits the full physical body `lo..hi` of a non-taken single-arm
+/// `#if !defined(name)` / `#ifndef name` fallback guard.
+///
+/// Permits only balanced nested conditional directives (`#if*`/`#elif*`/`#else`/
+/// `#endif`), null `#` directives, and object-like `#define name <replacement>`
+/// directives whose replacements pass [`is_guarded_fallback_replacement`]. Any
+/// running-text token, `#define` of another name, `#undef`, `#include`,
+/// `#pragma`, unknown directive, lex error, or unbalanced nesting fails closed.
+#[allow(clippy::too_many_lines)]
+fn audit_guarded_fallback_body(
+    sm: &SourceManager,
+    opts: LexOptions,
+    lo: Loc,
+    hi: Loc,
+    name: &str,
+) -> bool {
+    const MAX_BODY_TOKENS: usize = 512;
+    const MAX_NESTING_DEPTH: u32 = 64;
+
+    let (Some((file, start)), Some((end_file, end)), Some((base, _))) =
+        (sm.offset_of(lo), sm.offset_of(hi), sm.entry_bounds(lo))
+    else {
+        return false;
+    };
+    let Some(distance) = end.checked_sub(start) else { return false };
+    if end_file != file
+        || Some(distance) != sm.same_entry_distance(lo, hi)
+        || sm.is_macro_loc(lo)
+        || sm.is_macro_loc(hi)
+        || sm.text(file).get(start as usize..end as usize).is_none()
+    {
+        return false;
+    }
+
+    let syms = Interner::new();
+    let mut lexer = Lexer::new_in_range(sm, &syms, file, start..end, base, opts);
+    lexer.set_start_of_line(true);
+    lexer.set_keep_comments(false);
+    lexer.set_record_comments(false);
+
+    let mut depth = 0u32;
+    let mut tokens_lexed = 0usize;
+    let mut next_tok = |lexer: &mut Lexer<'_>| -> Option<Token> {
+        let tok = lexer.next();
+        if !lexer.diagnostics().is_empty() {
+            return None;
+        }
+        tokens_lexed += 1;
+        (tokens_lexed <= MAX_BODY_TOKENS).then_some(tok)
+    };
+
+    loop {
+        let Some(tok) = next_tok(&mut lexer) else { return false };
+        if tok.is_eof() {
+            return depth == 0 && lexer.offset() == end && lexer.diagnostics().is_empty();
+        }
+        if tok.kind != TokKind::Punct(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE) {
+            return false;
+        }
+        lexer.set_in_directive(true);
+        let Some(dir_tok) = next_tok(&mut lexer) else { return false };
+        let ok = match dir_tok.kind {
+            TokKind::Eod | TokKind::Eof => true,
+            TokKind::Identifier(id) => match syms.as_str(id) {
+                "if" | "ifdef" | "ifndef" => {
+                    depth += 1;
+                    depth <= MAX_NESTING_DEPTH
+                        && loop {
+                            let Some(t) = next_tok(&mut lexer) else { break false };
+                            if t.kind == TokKind::Eod || t.is_eof() {
+                                break true;
+                            }
+                        }
+                }
+                "elif" | "elifdef" | "elifndef" | "else" => {
+                    depth > 0
+                        && loop {
+                            let Some(t) = next_tok(&mut lexer) else { break false };
+                            if t.kind == TokKind::Eod || t.is_eof() {
+                                break true;
+                            }
+                        }
+                }
+                "endif" => {
+                    if depth == 0 {
+                        false
+                    } else {
+                        depth -= 1;
+                        loop {
+                            let Some(t) = next_tok(&mut lexer) else { break false };
+                            if t.kind == TokKind::Eod || t.is_eof() {
+                                break true;
+                            }
+                        }
+                    }
+                }
+                "define" => {
+                    let Some(name_tok) = next_tok(&mut lexer) else { return false };
+                    let TokKind::Identifier(nid) = name_tok.kind else { return false };
+                    if syms.as_str(nid) == name {
+                        let mut repl = Vec::new();
+                        let complete = loop {
+                            let Some(t) = next_tok(&mut lexer) else { break false };
+                            if t.kind == TokKind::Eod || t.is_eof() {
+                                break true;
+                            }
+                            if repl.len() == 32 {
+                                break false;
+                            }
+                            repl.push(t);
+                        };
+                        let func_like = repl.first().is_some_and(|t| {
+                            t.kind == TokKind::Punct(Punct::LParen)
+                                && !t.flags.contains(TokFlags::LEADING_SPACE)
+                        });
+                        complete
+                            && !func_like
+                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl)
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        lexer.set_in_directive(false);
+        if !ok || !lexer.diagnostics().is_empty() {
+            return false;
+        }
+    }
+}
+
+fn guarded_fallback_arm(
     sm: &SourceManager,
     pp: &PpRecord,
     opts: LexOptions,
     row: &SkippedMacro,
     name: &str,
+    audited_arms: &mut FxHashSet<CondIx>,
 ) -> Option<CondIx> {
-    let arm = row.cond()?;
-    let cond = pp.cond(arm);
-    let endif = pp.cond(cond.next()?);
-    if cond.outcome() != CondOutcome::NotTaken
-        || endif.kind() != CondKind::Endif
-        || endif.outcome() != CondOutcome::Closes
-    {
-        return None;
-    }
     match (row.parent(), pp.inclusion_of(sm, row.hash)) {
         (None, IncContext::Main) => {}
         (Some(parent), IncContext::Inclusion(actual)) if parent == actual => {
@@ -150,6 +296,21 @@ fn fallback_guard(
             }
         }
         _ => return None,
+    }
+    let (base, _) = sm.entry_bounds(row.hash)?;
+    let arm = condition_stack(sm, pp, base, row.hash)
+        .filter(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
+        .last()?;
+    if audited_arms.contains(&arm) {
+        return Some(arm);
+    }
+    let cond = pp.cond(arm);
+    let endif = pp.cond(cond.next()?);
+    if cond.outcome() != CondOutcome::NotTaken
+        || endif.kind() != CondKind::Endif
+        || endif.outcome() != CondOutcome::Closes
+    {
+        return None;
     }
     let syms = Interner::new();
     let toks = range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
@@ -172,33 +333,11 @@ fn fallback_guard(
         ) if *d == defined && *id == name_kind => {}
         _ => return None,
     }
-    // This excludes other directives, ordinary tokens and scope changes.
-    if !range_tokens(sm, &syms, opts, cond.end, row.hash, false)?.is_empty()
-        || !range_tokens(sm, &syms, opts, row.end, endif.hash, false)?.is_empty()
-    {
+    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name) {
         return None;
     }
+    audited_arms.insert(arm);
     Some(arm)
-}
-
-fn skipped_integer(
-    sm: &SourceManager,
-    opts: LexOptions,
-    row: &SkippedMacro,
-    name: &str,
-) -> Option<u128> {
-    let syms = Interner::new();
-    let toks = range_tokens(sm, &syms, opts, row.hash, row.end, true)?;
-    let [hash, directive, macro_name, replacement @ ..] = toks.as_slice() else { return None };
-    if hash.kind != TokKind::Punct(Punct::Hash)
-        || directive.kind != TokKind::Identifier(syms.intern("define"))
-        || macro_name.kind != TokKind::Identifier(syms.intern(name))
-        || macro_name.span != row.name_span
-    {
-        return None;
-    }
-    let [number] = unparenthesized(replacement) else { return None };
-    integer(sm, opts, *number, "")
 }
 
 /// The shipped resource wrapper has its own alternative `UINT64_MAX` definition.
@@ -244,7 +383,10 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-pub(super) fn prove(
+/// Proves that every skipped `#define` of `name` is unreachable under the
+/// returned A6 conditional-arm receipts (without scanning unrelated skipped
+/// `#include`s; callers layer their own skipped-include receipts).
+pub(super) fn prove_definitions(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -277,14 +419,16 @@ pub(super) fn prove(
     let body: Vec<_> = live.def.body().collect();
     let value = live_integer(index, pp, &body)?;
     let mut deps = A6Deps::None;
+    let mut audited_arms = FxHashSet::default();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         if !row.is_define() || row.function_like {
             return None;
         }
-        let (chain, arm) = if let Some(arm) = fallback_guard(sm, pp, index.opts, row, name) {
+        let (chain, arm) = if let Some(arm) =
+            guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audited_arms)
+        {
             if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                 != std::cmp::Ordering::Less
-                || skipped_integer(sm, index.opts, row, name)? != value
             {
                 return None;
             }
@@ -297,16 +441,28 @@ pub(super) fn prove(
         };
         deps.insert_lookup(target);
     }
-    if deps.is_none() {
-        return None;
-    }
+    matches!(&deps, A6Deps::Known(_)).then_some(deps)
+}
+
+pub(super) fn prove(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+) -> Option<A6Deps> {
+    let mut deps = prove_definitions(index, pp, arms, name)?;
     let entered = collect_entered_files(pp);
     if has_live_never_entered_header(pp, &entered) {
         return None;
     }
     deps.merge(
-        &check_skipped_inclusions_for_neutrality(sm, pp, &entered, &PlacementOptions::with_a6())
-            .ok()?,
+        &check_skipped_inclusions_for_neutrality(
+            index.sm,
+            pp,
+            &entered,
+            &PlacementOptions::with_a6(),
+        )
+        .ok()?,
     );
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }

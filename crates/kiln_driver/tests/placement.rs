@@ -13252,8 +13252,38 @@ fn wp5296_integer_fallback_refuses_unproved_alternatives() {
     let args = ["-isystem", system.to_str().unwrap()];
     let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // Under WP-5317, a different integer literal inside an audited
+        // `#if !defined(LIMIT)` guard is unreachable under the A6 receipt for
+        // that guard, while still refused without A6 or without A5.
+        let different_int = positive.replace("0xffffffffffffffffULL", "1ULL");
+        with_front_end(dir.as_ref(), compat, &args, &different_int, PpRecordScope::Full, |u| {
+            let cut = different_int.find("int stay").unwrap();
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                "{compat}",
+            );
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert_eq!(
+                ev.assumed_observed_arms,
+                AssumedObservedArms::Known(BTreeSet::from([wp5296_fallback_arm(
+                    &u,
+                    &different_int,
+                    0,
+                    "#if !defined(LIMIT)",
+                )])),
+                "{compat}",
+            );
+        });
         for (source, placement_refuses) in [
-            (positive.replace("0xffffffffffffffffULL", "1ULL"), true),
             (positive.replace("0xffffffffffffffffULL", "1.0"), true),
             (positive.replace("0xffffffffffffffffULL", "namespace injected {"), true),
             (positive.replace("#endif", "namespace injected {\n#endif"), true),
@@ -13346,7 +13376,6 @@ fn wp5301_entered_header_integer_fallback_receipts() {
             }
         });
         for (body, source) in [
-            (positive.replace("0xffffffffffffffffULL", "1ULL"), main),
             (positive.replace("0xffffffffffffffffULL", "1.0"), main),
             (positive.replace("0xffffffffffffffffULL", "{"), main),
             (positive.replace("#endif", "namespace alternate {\n#endif"), main),
@@ -15557,5 +15586,498 @@ int windows_file();
                 "{compat}"
             );
         });
+    }
+}
+
+/// WP-5317, spec/ast.md §4.3.1: skipped alias and literal fallbacks nested
+/// under a non-taken `#if !defined(NAME)` guard close under A5+A6 with matching
+/// placement and per-command neutrality receipts, across both direct R2 uses,
+/// R1 live conditional arms, macro arguments, and entered child inclusions.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5317_guarded_skipped_alias_and_literal_fallbacks() {
+    let dir = scratch::scratch("wp5317-guarded-skipped-fallback");
+    let guard_text = "#if !defined(PATH_MAX)";
+    let path_prefix = "\
+#include \"path_limits.h\"
+#if !defined(PATH_MAX)
+#if defined(__GNU__)
+#define PATH_MAX 4096
+#elif defined(__MVS__)
+";
+    let path_suffix =
+        "\n#endif\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n";
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow_path_a6 =
+        PlacementOptions::with_a5_allowlist(["PATH_MAX"]).with_a6_observed_configurations(true);
+    let allow_other_a6 =
+        PlacementOptions::with_a5_allowlist(["OTHER"]).with_a6_observed_configurations(true);
+    let allow_path_no_a6 = PlacementOptions::with_a5_allowlist(["PATH_MAX"]);
+    let expected_a5 = AssumedExternalMacros::Known(BTreeSet::from(["PATH_MAX".to_owned()]));
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (case, replacement, defs, placement_needs_a6) in [
+            ("skipped-alias", "_XOPEN_PATH_MAX", "#define PATH_MAX 4096\n", true),
+            (
+                "skipped-numeric-alias",
+                "_XOPEN_PATH_MAX",
+                "#define PATH_MAX 4096\n#define _XOPEN_PATH_MAX 1024\n",
+                true,
+            ),
+            ("skipped-literal", "1024", "#define PATH_MAX 4096\n", false),
+        ] {
+            let path_inc = format!("{path_prefix}#define PATH_MAX {replacement}{path_suffix}");
+            std::fs::write(dir.join("path_limits.h"), defs).unwrap();
+            std::fs::write(dir.join("path.inc"), &path_inc).unwrap();
+            let main = "#include \"path.inc\"\n";
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], main, PpRecordScope::Full, |u| {
+                let inc_file = u.file("path.inc");
+                let cut = before(&path_inc, "int moved();");
+                let guard_start = u32::try_from(before(&path_inc, guard_text)).unwrap();
+                let guard_target = WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(inc_file).to_owned(),
+                    chain_id: 0,
+                    arm_index: 0,
+                    byte_range: (
+                        guard_start,
+                        guard_start + u32::try_from(guard_text.len()).unwrap(),
+                    ),
+                    condition_text: guard_text.to_owned(),
+                };
+                let expected_guard = AssumedObservedArms::Known(BTreeSet::from([guard_target]));
+
+                // Strict and A6-only (A5 OFF) refuse every case.
+                assert!(
+                    u.check_opts(inc_file, cut, &PlacementOptions::off()).is_err(),
+                    "{compat} {case}"
+                );
+                assert!(
+                    u.check_opts(inc_file, cut, &PlacementOptions::with_a6()).is_err(),
+                    "{compat} {case}"
+                );
+                assert!(u.check_opts(inc_file, cut, &allow_other_a6).is_err(), "{compat} {case}");
+
+                if placement_needs_a6 {
+                    // A6 OFF refuses allowlist replay and leaves discovery Unknown.
+                    assert!(
+                        u.check_opts(inc_file, cut, &allow_path_no_a6).is_err(),
+                        "{compat} {case}"
+                    );
+                    let no_a6_disc = u
+                        .check_opts(inc_file, cut, &PlacementOptions::with_a5_discover_all())
+                        .unwrap();
+                    assert_eq!(
+                        no_a6_disc.assumed_external_macros,
+                        AssumedExternalMacros::Unknown,
+                        "{compat} {case}"
+                    );
+                    assert_eq!(
+                        no_a6_disc.assumed_observed_arms,
+                        AssumedObservedArms::None,
+                        "{compat} {case}"
+                    );
+                }
+
+                // Discovery + A6 and Allowlist(["PATH_MAX"]) + A6 produce identical proofs.
+                for policy in [&discover_a6, &allow_path_a6] {
+                    let ev = u.check_opts(inc_file, cut, policy).unwrap();
+                    assert_eq!(ev.placement.opening, u.ns("legacy"), "{compat} {case}");
+                    assert_eq!(ev.assumed_external_macros, expected_a5, "{compat} {case}");
+                    assert_eq!(
+                        ev.assumed_observed_arms,
+                        if placement_needs_a6 {
+                            expected_guard.clone()
+                        } else {
+                            AssumedObservedArms::None
+                        },
+                        "{compat} {case}",
+                    );
+                }
+
+                // Per-command neutrality refuses under A6 OFF and certifies under A6 ON with the same arm.
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "PATH_MAX"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} {case}",
+                );
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "PATH_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    neutrality.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{compat} {case}"
+                );
+                assert_eq!(
+                    neutrality.assumptions,
+                    PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    "{compat} {case}",
+                );
+                assert_eq!(neutrality.assumed_observed_arms, expected_guard, "{compat} {case}");
+            });
+        }
+
+        // Exercise R1 live conditional arm, macro-argument use, and entered child
+        // inclusion inside an outer conditional arm (matching platform dispatch).
+        let cond_path_inc = "\
+#include \"path_limits.h\"
+#if !defined(PATH_MAX)
+#if defined(__GNU__)
+#define PATH_MAX 4096
+#elif defined(__MVS__)
+#define PATH_MAX _XOPEN_PATH_MAX
+#endif
+#endif
+#define WRAP_SIZE(x) (x)
+#if defined(TARGET_UNIX)
+static int arr[PATH_MAX];
+static int wrapped = WRAP_SIZE(PATH_MAX);
+#endif
+namespace legacy {
+int moved_in_inc();
+}
+";
+        let cond_main = "\
+#if defined(TARGET_UNIX)
+#include \"cond_path.inc\"
+#endif
+namespace outer {
+int moved_after_inc();
+}
+";
+        std::fs::write(dir.join("path_limits.h"), "#define PATH_MAX 4096\n").unwrap();
+        std::fs::write(dir.join("cond_path.inc"), cond_path_inc).unwrap();
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-DTARGET_UNIX=1"],
+            cond_main,
+            PpRecordScope::Full,
+            |u| {
+                let inc_file = u.file("cond_path.inc");
+                let guard_start = u32::try_from(before(cond_path_inc, guard_text)).unwrap();
+                let guard_target = WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(inc_file).to_owned(),
+                    chain_id: 0,
+                    arm_index: 0,
+                    byte_range: (
+                        guard_start,
+                        guard_start + u32::try_from(guard_text.len()).unwrap(),
+                    ),
+                    condition_text: guard_text.to_owned(),
+                };
+                let expected_guard = AssumedObservedArms::Known(BTreeSet::from([guard_target]));
+
+                for (file, cut, ns_name) in [
+                    (inc_file, before(cond_path_inc, "int moved_in_inc();"), "legacy"),
+                    (u.main, before(cond_main, "int moved_after_inc();"), "outer"),
+                ] {
+                    assert!(
+                        u.check_opts(file, cut, &PlacementOptions::with_a6()).is_err(),
+                        "{compat} {ns_name}"
+                    );
+                    assert!(
+                        u.check_opts(file, cut, &allow_path_no_a6).is_err(),
+                        "{compat} {ns_name}"
+                    );
+                    for policy in [&discover_a6, &allow_path_a6] {
+                        let ev = u.check_opts(file, cut, policy).unwrap();
+                        assert_eq!(ev.placement.opening, u.ns(ns_name), "{compat} {ns_name}");
+                        assert_eq!(ev.assumed_external_macros, expected_a5, "{compat} {ns_name}");
+                        assert_eq!(ev.assumed_observed_arms, expected_guard, "{compat} {ns_name}");
+                    }
+                }
+            },
+        );
+    }
+}
+
+/// WP-5317, spec/ast.md §4.3.1: real hosted `<limits.h>` with nested
+/// `#if !defined(PATH_MAX)` alias fallback certifies identically in placement
+/// and per-command neutrality under A5+A6.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[test]
+fn wp5317_guarded_skipped_alias_hosted_limits_header() {
+    let dir = scratch::scratch("wp5317-hosted-limits");
+    let guard_text = "#if !defined(PATH_MAX)";
+    let source = "\
+#include <limits.h>
+#if !defined(PATH_MAX)
+#if defined(__GNU__)
+#define PATH_MAX 4096
+#elif defined(__MVS__)
+#define PATH_MAX _XOPEN_PATH_MAX
+#endif
+#endif
+#if defined(__linux__)
+static char buf[PATH_MAX];
+#endif
+namespace legacy {
+int stay();
+}
+";
+    let cut = before(source, "int stay();");
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow_path_a6 =
+        PlacementOptions::with_a5_allowlist(["PATH_MAX"]).with_a6_observed_configurations(true);
+    let expected_a5 = AssumedExternalMacros::Known(BTreeSet::from(["PATH_MAX".to_owned()]));
+
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        compile_with_clang(clang, dir.as_ref(), source, &["-std=c++17"]);
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], source, PpRecordScope::Full, |u| {
+            let guard = wp5296_fallback_arm(&u, source, 0, guard_text);
+            assert!(u.at_opts(cut, &PlacementOptions::off()).is_err(), "{compat}");
+            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
+            assert!(
+                u.at_opts(cut, &PlacementOptions::with_a5_allowlist(["PATH_MAX"])).is_err(),
+                "{compat}"
+            );
+            for policy in [&discover_a6, &allow_path_a6] {
+                let ev = u.at_opts(cut, policy).unwrap();
+                assert_eq!(ev.placement.opening, u.ns("legacy"), "{compat}");
+                assert_eq!(ev.assumed_external_macros, expected_a5, "{compat}");
+                let arms = ev.assumed_observed_arms.known().expect("complete A6 receipts");
+                assert!(arms.contains(&guard), "{compat}: {arms:?}");
+            }
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "PATH_MAX"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                "{compat}",
+            );
+            let neutrality = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "PATH_MAX",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(neutrality.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            let n_arms = neutrality.assumed_observed_arms.known().expect("complete A6 receipts");
+            assert!(n_arms.contains(&guard), "{compat}: {n_arms:?}");
+        });
+    }
+}
+
+/// WP-5317, spec/ast.md §4.3.1: fail-closed twins for guarded skipped-alias
+/// fallbacks — both placement (`Allowlist(["PATH_MAX"]) + A6`) and per-command
+/// neutrality (`A6 ON`) refuse every unproved shape.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5317_guarded_skipped_alias_refuses_fail_closed_twins() {
+    let dir = scratch::scratch("wp5317-fail-closed-twins");
+    let allow_path_a6 =
+        PlacementOptions::with_a5_allowlist(["PATH_MAX"]).with_a6_observed_configurations(true);
+    let limits = "#define PATH_MAX 4096\n";
+    let base_inc = "\
+#include \"path_limits.h\"
+#if !defined(PATH_MAX)
+#if defined(__GNU__)
+#define PATH_MAX 4096
+#elif defined(__MVS__)
+#define PATH_MAX _XOPEN_PATH_MAX
+#endif
+#endif
+static int arr[PATH_MAX];
+namespace legacy {
+int moved();
+}
+";
+    let cases: Vec<(&str, &str, &str, Vec<&str>, PpRecordScope)> = vec![
+        (
+            "outer-guard-different-name",
+            limits,
+            "#include \"path_limits.h\"\n#if defined(PATH_MAX)\n#endif\n#define OTHER 1\n#if !defined(OTHER)\n#if defined(__MVS__)\n#define PATH_MAX _XOPEN_PATH_MAX\n#endif\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "undef-before-guard",
+            limits,
+            "#include \"path_limits.h\"\n#undef PATH_MAX\n#define PATH_MAX 4096\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "live-alias-after-guard",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#endif\n#define PATH_MAX _XOPEN_PATH_MAX\nconstexpr int _XOPEN_PATH_MAX = 1024;\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "live-redef-after-guard",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#endif\n#define PATH_MAX 2048\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "taken-fallback-arm-mvs",
+            "",
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#if defined(__GNU__)\n#define PATH_MAX 4096\n#elif defined(__MVS__)\n#define PATH_MAX _XOPEN_PATH_MAX\n#endif\n#endif\nconstexpr int _XOPEN_PATH_MAX = 1024;\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17", "-D__MVS__=1"],
+            PpRecordScope::Full,
+        ),
+        (
+            "outer-dead-if-zero",
+            limits,
+            "#include \"path_limits.h\"\n#if 0\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#endif\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "outer-guard-has-else",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#else\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "outer-guard-has-elif",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#elif defined(OTHER)\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "skipped-non-neutral-namespace",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX namespace evil {\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "skipped-token-paste",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX a ## b\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "skipped-function-like",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX(x) 4096\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "define-other-inside-guard",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#define OTHER_MACRO 1\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "pragma-inside-guard",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\n#pragma once\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "stray-tokens-inside-guard",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#define PATH_MAX _XOPEN_PATH_MAX\nint stray_decl();\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
+            "cmdline-def-no-file-def",
+            "",
+            base_inc,
+            vec!["-std=c++17", "-DPATH_MAX=4096"],
+            PpRecordScope::Full,
+        ),
+        ("structure-only-record", limits, base_inc, vec!["-std=c++17"], PpRecordScope::Structure),
+    ];
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (label, defs, inc_src, flags, scope) in &cases {
+            std::fs::write(dir.join("path_limits.h"), defs).unwrap();
+            std::fs::write(dir.join("path.inc"), inc_src).unwrap();
+            let main = "#include \"path.inc\"\n";
+            with_front_end(dir.as_ref(), compat, flags, main, *scope, |u| {
+                let inc_file = u.file("path.inc");
+                let cut = before(inc_src, "int moved();");
+                assert!(
+                    u.check_opts(inc_file, cut, &allow_path_a6).is_err(),
+                    "{compat} {label}: placement must refuse",
+                );
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "PATH_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_ne!(
+                    neutrality.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{compat} {label}: neutrality must refuse",
+                );
+                assert_eq!(
+                    neutrality.assumed_observed_arms,
+                    AssumedObservedArms::None,
+                    "{compat} {label}",
+                );
+            });
+        }
+
+        // Multiply-included header with LiveConflict: first inclusion enters
+        // `#if !defined(PATH_MAX)` (live), second skips it after `path_limits.h`.
+        let multi_inc = "\
+#if !defined(PATH_MAX)
+#if defined(__MVS__)
+#define PATH_MAX _XOPEN_PATH_MAX
+#endif
+#endif
+int prevent_include_guard();
+";
+        let multi_main = "\
+#include \"multi_path.inc\"
+#include \"path_limits.h\"
+#include \"multi_path.inc\"
+static int arr[PATH_MAX];
+namespace legacy {
+int moved();
+}
+";
+        std::fs::write(dir.join("path_limits.h"), limits).unwrap();
+        std::fs::write(dir.join("multi_path.inc"), multi_inc).unwrap();
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            multi_main,
+            PpRecordScope::Full,
+            |u| {
+                let cut = before(multi_main, "int moved();");
+                assert!(
+                    u.at_opts(cut, &allow_path_a6).is_err(),
+                    "{compat} multiply-included LiveConflict: placement must refuse",
+                );
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "PATH_MAX",
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    neutrality.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} multiply-included LiveConflict",
+                );
+                assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            },
+        );
     }
 }
