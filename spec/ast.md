@@ -3322,11 +3322,19 @@ The position must satisfy each step in order.
        throughout the command (a multiply-included header where any waived arm
        is live in another inclusion fails closed). The receipts describe
        observed configurations and must be discharged for the fleet. For
-       `external_macro_neutrality_with_options`, the proof also requires that
-       every never-entered inclusion has an identifiable skipped-include
-       receipt, and returns those receipts alongside the fallback guard and
-       skipped-`#undef` receipts. A live unentered inclusion or an
-       indeterminate receipt leaves the proof unknown.
+       `external_macro_neutrality_with_options`, the same inclusion checks
+       apply to a main-file fallback, an entered-header fallback, and the
+       audited resource arm alone, as well as to combinations of these cases:
+       for every live computed include the proof checks the operand through
+       rescan (including forwarded arguments and identifiers that remained
+       unexpanded), requiring receipts for alternative definitions or
+       undefinitions and for the conditional path to a live definition through
+       its enclosing includes (no fallback arm substitutes for an operand
+       receipt); the proof also requires that every never-entered inclusion has
+       an identifiable skipped-include receipt, and returns those receipts
+       alongside the fallback guard and skipped-`#undef` receipts. A live
+       unentered inclusion or an indeterminate receipt leaves the proof
+       unknown.
        Placement still treats an externally open macro as an A5 dependency.
        When a skipped alias definition nested inside an audited
        `#if !defined(NAME)` / `#ifndef NAME` guard or a skipped `#undef`
@@ -3350,6 +3358,23 @@ The position must satisfy each step in order.
        A live or skipped macro definition containing both `defined` and
        a call identifier blocks the proof, since expansion can introduce
        a definedness test even when the condition omits the identifier.
+       The proof also refuses when any evaluated condition obtained its
+       `defined` operator from expansion. The operator and operand may
+       come from separate macros, including a pasted operand. A condition
+       in a skipped group or an unevaluated `#elif` lacks those reads.
+       Analyze each such `#if` or `#elif` separately. Starting with its
+       identifiers, follow all read definitions, live and skipped,
+       transitively, including skipped alternatives of a platform macro
+       with a preceding live definition. Compute each reachable name's
+       replacement summary once per record and combine the summaries
+       separately for each condition.
+       Refuse if a reached replacement spells `defined` or the tokens
+       cannot be recovered. If a reached replacement contains `##` or
+       `%:%:`, also refuse when two or more identifier or preprocessing-number
+       spellings from this condition and its reached replacements can
+       concatenate to `defined`. Exclude each replacement's own parameters
+       from traversal and from these spellings. Do not combine spellings
+       across conditions.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
        The queried macro has no undefinition or stack change. Each skipped

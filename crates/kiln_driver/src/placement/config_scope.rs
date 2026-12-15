@@ -9,6 +9,7 @@
 mod compiler_call;
 mod include_operand;
 mod numeric_fallback;
+mod pieces;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -197,6 +198,13 @@ struct CondArmMap {
     live_include_by_name: FxHashSet<(String, u32)>,
 }
 
+fn live_include_site(sm: &SourceManager, inc: &kiln_pp::Inclusion) -> Option<(FileId, u32)> {
+    if matches!(inc.kind, IncKind::CommandLine | IncKind::HeaderImport) || !inc.hash.is_file() {
+        return None;
+    }
+    sm.offset_of(inc.hash)
+}
+
 impl CondArmMap {
     fn build(
         sm: &SourceManager,
@@ -271,11 +279,7 @@ impl CondArmMap {
         }
 
         for inc in pp.incs() {
-            if inc.kind != IncKind::CommandLine
-                && inc.kind != IncKind::HeaderImport
-                && inc.hash.is_file()
-                && let Some((fid, start)) = sm.offset_of(inc.hash)
-            {
+            if let Some((fid, start)) = live_include_site(sm, inc) {
                 live_include_sites.insert((fid, start));
                 live_include_by_name.insert((sm.file_name(fid).to_owned(), start));
             }
@@ -15993,6 +15997,24 @@ fn check_skipped_inclusions_for_neutrality<'a>(
                 return Err(());
             }
             unentered.push(sinc);
+        }
+    }
+    // A skipped directive can be live in another instance of the same
+    // file. Reject that conflict before indexing every conditional in the
+    // unit. The full lookup below also handles distinct IDs for one path.
+    if !unentered.is_empty() {
+        let sites: FxHashSet<_> = unentered
+            .iter()
+            .filter(|inc| inc.hash.is_file())
+            .filter_map(|inc| sm.offset_of(inc.hash))
+            .collect();
+        if pp
+            .incs()
+            .iter()
+            .filter_map(|inc| live_include_site(sm, inc))
+            .any(|site| sites.contains(&site))
+        {
+            return Err(());
         }
     }
     let map = std::cell::LazyCell::new(arms);
