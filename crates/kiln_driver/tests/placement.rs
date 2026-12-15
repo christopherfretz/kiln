@@ -15661,6 +15661,19 @@ public:
     assert_wp5295_path_arm_receipts(dir.as_ref(), &feature);
 }
 
+fn wp5319_alignment_alternatives(file: &str, compiler: &str) -> [WaivedArmTarget; 2] {
+    let alternatives = [
+        (
+            1,
+            "# define LLVM_ASSUME_ALIGNED(p, a) (((uintptr_t(p) % (a)) == 0) ? (p) : (LLVM_BUILTIN_UNREACHABLE, (p)))",
+        ),
+        (2, "# define LLVM_ASSUME_ALIGNED(p, a) (p)"),
+    ];
+    alternatives.map(|(index, line)| {
+        wp5319_skipped_define(file, compiler, 4, index, "LLVM_ASSUME_ALIGNED", line)
+    })
+}
+
 /// Preserve Path's literal `nodiscard` dependency, the open unreachable
 /// alias, the two alignment alternatives, and the platform split. The
 /// Windows include contributes a scope fragment so it needs a receipt
@@ -15735,24 +15748,13 @@ int windows_file();
                     byte_range: range(start, text),
                     condition_text: text.to_owned(),
                 };
-            let alignment = |index, line| {
-                wp5319_skipped_define(
-                    u.sm.file_name(u.file("Compiler.h")),
-                    &compiler,
-                    4,
-                    index,
-                    "LLVM_ASSUME_ALIGNED",
-                    line,
-                )
-            };
+            let [alternate, fallback] =
+                wp5319_alignment_alternatives(u.sm.file_name(u.file("Compiler.h")), &compiler);
             let expected = [
                 arm(u.file("Compiler.h"), 4, 1, before(&compiler, compiler_elif), compiler_elif),
                 arm(u.file("Compiler.h"), 4, 2, alignment_else, "#else"),
-                alignment(
-                    1,
-                    "# define LLVM_ASSUME_ALIGNED(p, a) (((uintptr_t(p) % (a)) == 0) ? (p) : (LLVM_BUILTIN_UNREACHABLE, (p)))",
-                ),
-                alignment(2, "# define LLVM_ASSUME_ALIGNED(p, a) (p)"),
+                alternate,
+                fallback,
                 arm(u.main, 2, 0, before(source, windows_guard), windows_guard),
                 WaivedArmTarget::SkippedInclude {
                     file: u.sm.file_name(u.main).to_owned(),
