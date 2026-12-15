@@ -1,17 +1,17 @@
-// Known gaps, pinned open (WP-5105, spec/ast.md §18.14.11): the read scope a
+// Former gaps (WP-5105, spec/ast.md §18.14.11): the read scope a
 // written declaration part runs under (a default argument, an enumerator's
 // value, a templated function's body (its ctor-initializers included), a
 // default member initializer, a class template's member enumeration) and a
 // variable's initialization records the classes it reads, but not a partial selection it does not record nor an
 // unproved `noexcept` it evaluates. Only a tag head's attributes and an
-// enum-base also run under an extent, which sees both. So each key below
-// stays complete (`unaccounted=0`) although its value follows the unproved
-// `noexcept(W<long>())`: 16 or 8 (8 or 4 for the size of E4). The two
+// enum-base originally ran under extents that saw both. Formerly keys here
+// certified although their values followed the unproved `noexcept(W<long>())`:
+// 16 or 8 (8 or 4 for the size of E4). The two
 // controls at the end, an array bound and a class head's `alignas` reading
 // the same selection, charge. The member and namespace-scope declaration
-// extents (WP-5068, WP-5062) hold every part below but a templated
-// function's body (`P5`, `P25`, `P30`), so the other rows charge through
-// them; their comments name the read scope's own gap.
+// extents (WP-5068, WP-5062) cover the non-body cases. Required evaluations
+// in constexpr bodies (WP-5084) account for the nested template argument
+// in `P5`, `P25`, and `P30`.
 //@ std: c++20
 //@ args: -fkiln-written-ref-keys
 //@ written-refs: extent-part-gaps.refs
@@ -23,7 +23,7 @@ template <class T, T V> struct IC { static constexpr T value = V; };
 struct alignas(8) A8 { char c; };
 struct alignas(16) A16 { char c; };
 
-// 1. Known gaps (WP-5105): complete although the value flips.
+// 1. Former gaps (WP-5105): charge when the value can flip.
 // WP-5105: a non-template function's default argument.
 constexpr int g1(int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)) { return a; }
 template <class T> using P1 = IC<int, g1() + 0 * sizeof(T)>;

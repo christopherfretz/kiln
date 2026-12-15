@@ -1,0 +1,30 @@
+12:30-12:31  type  'T' -> T@12:16 in=t@12:32
+13:13-13:14  type  'T' -> T@12:16 in=u@13:15
+13:22-13:23  expr  'u' -> u@13:15 in=typed(type-parameter-0-0)::(lambda)::operator()@13:10
+13:24-13:30  member  'before' -> (dependent) in=typed(type-parameter-0-0)::(lambda)::operator()@13:10
+13:24-13:30  member  'before' -> Value::before@9:18 spec=typed<Value>@12:24
+13:42-13:43  expr  'r' -> (lambda at lambda-template-contracts.cpp:13:10)::r@13:39 in=typed(type-parameter-0-0)::(lambda)::operator()@13:10
+13:44-13:49  member  'after' -> (dependent) in=typed(type-parameter-0-0)::(lambda)::operator()@13:10
+13:44-13:49  member  'after' -> Value::after@10:18 spec=typed<Value>@12:24
+13:62-13:63  expr  'u' -> u@13:15 in=typed(type-parameter-0-0)::(lambda)::operator()@13:10
+13:67-13:68  expr  't' -> t@12:32 in=typed@12:24
+13:66-13:67  operator  '(' -> (dependent) close=13:68 in=typed@12:24 search=operator():per-instantiation(member,conversions)
+13:66-13:67  operator  '(' -> typed(Value)::(lambda)::operator()@13:10 spec=typed<Value>@12:24 how=member routes=none search=operator():member+conversions
+15:32-15:33  type  'T' -> T@15:16 in=t@15:34
+16:22-16:23  type  'U' -> U@16:19 in=u@16:24
+16:31-16:32  expr  'u' -> u@16:24 in=generic(type-parameter-0-0)::(lambda)::operator()@16:10
+16:33-16:39  member  'before' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()@16:10
+16:33-16:39  member  'before' -> Value::before@9:18 spec=generic(Value)::(lambda)::operator()<Value>@16:10
+16:51-16:52  expr  'r' -> (lambda at lambda-template-contracts.cpp:16:10)::r@16:48 in=generic(type-parameter-0-0)::(lambda)::operator()@16:10
+16:53-16:58  member  'after' -> (dependent) in=generic(type-parameter-0-0)::(lambda)::operator()@16:10
+16:53-16:58  member  'after' -> Value::after@10:18 spec=generic(Value)::(lambda)::operator()<Value>@16:10
+16:71-16:72  expr  'u' -> u@16:24 in=generic(type-parameter-0-0)::(lambda)::operator()@16:10
+16:76-16:77  expr  't' -> t@15:34 in=generic@15:24
+16:75-16:76  operator  '(' -> (dependent) close=16:77 in=generic@15:24 search=operator():per-instantiation(member,conversions)
+16:75-16:76  operator  '(' -> generic(Value)::(lambda)::operator()<Value>@16:10 found=generic(Value)::(lambda)::operator()@16:10 spec=generic<Value>@15:24 how=member routes=none search=operator():member+conversions
+18:1-18:6  type  'Value' -> Value@8:8 in=a@18:7
+18:11-18:16  expr  'typed' -> typed<Value>@12:24 found=typed@12:24 in=a@18:7 how=both adl-ns=:: adl-cls=Value@8:8 adl-bring=::<-Value@8:8 routes=ord(::->typed@12:24),adl-ns(::->typed@12:24)
+18:17-18:22  type  'Value' -> Value@8:8 in=a@18:7
+19:1-19:6  type  'Value' -> Value@8:8 in=b@19:7
+19:11-19:18  expr  'generic' -> generic<Value>@15:24 found=generic@15:24 in=b@19:7 how=both adl-ns=:: adl-cls=Value@8:8 adl-bring=::<-Value@8:8 routes=ord(::->generic@15:24),adl-ns(::->generic@15:24)
+19:19-19:24  type  'Value' -> Value@8:8 in=b@19:7

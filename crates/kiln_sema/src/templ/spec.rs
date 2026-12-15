@@ -166,8 +166,11 @@ impl Sema<'_, '_> {
 
     /// The explicit instantiation being parsed names `d`; its first
     /// declaration, the row's key, is returned.
-    pub(crate) fn note_explicit_inst_named(&mut self, d: DeclId) -> DeclId {
+    pub(crate) fn note_explicit_inst_named(&mut self, d: DeclId, declaration: bool) -> DeclId {
         let first = self.ast.first(d);
+        if declaration {
+            self.ast.written_refs.note_instantiation_extern(first);
+        }
         self.templ.explicit_inst_named = Some(first);
         first
     }
@@ -1473,9 +1476,12 @@ impl Sema<'_, '_> {
         let primary = self.ast.first(tmpl);
         let conv = self.explicit_inst_arguments(primary, args, locs, name_loc, name_loc)?;
         let spec = self.class_spec_for_converted(primary, conv, args, name_loc)?;
+        if declaration {
+            self.ast.written_refs.note_instantiation_extern(spec);
+        }
         let written_list = self.resolved_written_arg_list(args);
         if let Some((inst_loc, qual_nns)) = qual_record {
-            let first = self.note_explicit_inst_named(spec);
+            let first = self.note_explicit_inst_named(spec, declaration);
             self.builder().push_explicit_inst_qualifier(first, inst_loc, qual_nns);
         }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
@@ -1731,8 +1737,11 @@ impl Sema<'_, '_> {
             .explicit_member_class_inst(m, keyword, ext, template_loc, qual_nns, name_loc)
             .unwrap_or(m);
         if written == m {
-            self.note_explicit_inst_named(m);
+            self.note_explicit_inst_named(m, ext.is_some());
         } else {
+            if ext.is_some() {
+                self.ast.written_refs.note_instantiation_extern(m);
+            }
             self.note_explicit_inst_decl(written);
         }
         Some(written)
