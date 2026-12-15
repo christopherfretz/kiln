@@ -206,9 +206,20 @@ fn skipped_integer(
 pub(super) const RESOURCE_STDINT_TEXT: &str =
     include_str!("../../../../../resource/include/stdint.h");
 
-/// The shipped resource wrapper has its own alternative `UINT64_MAX` definition.
-/// Bind this exception to the audited header contents and the inactive hosted
-/// dispatch arm. A system search path or basename alone cannot establish it.
+const RESOURCE_STDINT_HOSTED_COND: &str = "__STDC_HOSTED__ && __has_include_next(<stdint.h>)";
+
+/// Audited freestanding `#else` fallback definitions inside the shipped
+/// resource `<stdint.h>` wrapper: `(macro_name, expected_value, verbatim_directive_line)`.
+const RESOURCE_STDINT_ALTERNATIVES: &[(&str, u128, &str)] = &[(
+    "UINT64_MAX",
+    18_446_744_073_709_551_615,
+    "# define UINT64_MAX         UINT64_C(18446744073709551615)",
+)];
+
+/// The shipped resource wrapper has its own alternative limit definitions in
+/// its freestanding `#else` arm. Bind each exception to the audited header
+/// contents, verbatim directive spelling, and inactive hosted dispatch arm. A
+/// system search path or basename alone cannot establish it.
 fn resource_stdint_alternative(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -216,7 +227,9 @@ fn resource_stdint_alternative(
     name: &str,
     value: u128,
 ) -> Option<(CondIx, CondIx)> {
-    if name != "UINT64_MAX" || value != u128::from(u64::MAX) {
+    let &(_, expected_value, expected_directive) =
+        RESOURCE_STDINT_ALTERNATIVES.iter().find(|&&(n, _, _)| n == name)?;
+    if value != expected_value {
         return None;
     }
     let inc = pp.inc(row.parent()?);
@@ -224,12 +237,7 @@ fn resource_stdint_alternative(
     if !inc.resolved_system
         || file != sm.offset_of(row.hash)?.0
         || sm.text(file) != RESOURCE_STDINT_TEXT
-        || !sm.span_text(row.directive())?.split_whitespace().eq([
-            "#",
-            "define",
-            "UINT64_MAX",
-            "UINT64_C(18446744073709551615)",
-        ])
+        || sm.span_text(row.directive())?.trim_end() != expected_directive
     {
         return None;
     }
@@ -241,8 +249,7 @@ fn resource_stdint_alternative(
     let hosted = pp.cond(chain);
     if alt.kind() != CondKind::Else
         || hosted.outcome() != CondOutcome::Taken
-        || sm.span_text(hosted.condition())?.trim()
-            != "__STDC_HOSTED__ && __has_include_next(<stdint.h>)"
+        || sm.span_text(hosted.condition())?.trim() != RESOURCE_STDINT_HOSTED_COND
     {
         return None;
     }
@@ -330,4 +337,54 @@ pub(super) fn prove(
         .ok()?,
     );
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RESOURCE_STDINT_ALTERNATIVES, RESOURCE_STDINT_HOSTED_COND, RESOURCE_STDINT_TEXT};
+
+    #[test]
+    fn resource_stdint_alternatives_appear_verbatim_under_else_arm() {
+        let mut depth: Option<usize> = None;
+        let mut in_else = false;
+        let mut else_lines: Vec<&str> = Vec::new();
+        for line in RESOURCE_STDINT_TEXT.lines() {
+            let trimmed = line.trim();
+            let dir = trimmed.strip_prefix('#').map(str::trim_start);
+            if let Some(d) = depth {
+                if let Some(rest) = dir {
+                    if rest.starts_with("if") {
+                        depth = Some(d + 1);
+                    } else if rest.starts_with("endif") {
+                        if d == 0 {
+                            break;
+                        }
+                        depth = Some(d - 1);
+                    } else if d == 0 && rest.starts_with("else") {
+                        in_else = true;
+                        continue;
+                    }
+                }
+                if in_else {
+                    else_lines.push(line.trim_end());
+                }
+            } else if let Some(rest) = dir
+                && let Some(cond) = rest.strip_prefix("if")
+                && cond.trim() == RESOURCE_STDINT_HOSTED_COND
+            {
+                depth = Some(0);
+            }
+        }
+        assert!(in_else, "expected hosted dispatch #else arm in resource/include/stdint.h");
+        assert!(!RESOURCE_STDINT_ALTERNATIVES.is_empty());
+        for &(name, value, expected_directive) in RESOURCE_STDINT_ALTERNATIVES {
+            assert!(
+                else_lines.contains(&expected_directive),
+                "audited resource <stdint.h> alternative for `{name}` not found verbatim under `#else`: {expected_directive:?}"
+            );
+            if name == "UINT64_MAX" {
+                assert_eq!(value, u128::from(u64::MAX));
+            }
+        }
+    }
 }
