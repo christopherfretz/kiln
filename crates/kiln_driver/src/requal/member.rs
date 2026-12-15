@@ -196,7 +196,9 @@ impl<'a> MemberDeclarator<'a> {
             && member_decl.kind() == DeclKind::CXXRecord
             && ast.definition(member) == Some(member)
             && ast.first(member) != member
-            && ast.spec_info(owner).is_some();
+            && ast.spec_info(owner).is_some_and(|(_, spec)| {
+                spec.kind == SpecKind::ExplicitSpecialization && spec.from_args.is_none()
+            });
         if !(nested || is_member_declarator_kind(member_decl.kind()))
             || ast.decls.record(owner).is_none()
         {
