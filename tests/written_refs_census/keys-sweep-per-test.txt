@@ -30,6 +30,8 @@ tests/conformance/basic.contract.eval/run-default-handler-libstdcxx-exp.cpp unre
 tests/conformance/basic.contract.eval/run-enforce.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-evaluation-exception.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-lambda-capture.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-lambda-template-post.cpp unrecorded-selection=29
+tests/conformance/basic.contract.eval/run-lambda-template-pre.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-quick-enforce.cpp unrecorded-selection=29
 tests/conformance/basic.contract.eval/run-stacktrace-links-cxx26.cpp unrecorded-selection=574
 tests/conformance/basic.def.odr/odr-use/clang19/m08-protocols-clean.cpp unrecorded-selection=32

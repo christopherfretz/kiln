@@ -8,17 +8,17 @@
 // pattern at a point that is not itself a namespace-scope declaration
 // head, and the body of a call operator specialized after the declaration
 // containing its lambda-expression has ended. Those, and the other open
-// paths below, are `g` rows. The ones still open (`gB9`, `gB13`) are
-// `unaccounted=0` on the reader while the value flips with `W`'s
-// `noexcept`; the other `g` rows were open here and now charge through a
+// paths below, are `g` rows. Every `g` row here now charges through a
 // class template's member extents (WP-5068), the body closure (WP-4641), a
 // variable's initialization bit (WP-5058), an enum-base's extent (WP-5078),
-// a template's head bit (WP-5106) or a concept's bit (WP-5125), and keep
-// their names; generic lambdas' rows are `k` rows (WP-5089, at the end).
-// `o` rows are conservative charges (no flip); `c` rows are clean and
-// complete.
+// a template's head bit (WP-5106), a concept's bit (WP-5125), or a
+// template pattern's requires-clause and default-argument bits (WP-5095),
+// and keeps its name; generic lambdas' rows are `k` rows (WP-5089, at the
+// end). `o` rows are conservative charges (no flip); `c` rows are clean
+// and complete.
+// (All former open `g` rows in this file are now closed and charged.)
 //@ std: c++20
-//@ args: -fkiln-written-ref-keys
+//@ args: -fclang-compat=22 -fkiln-written-ref-keys
 //@ written-refs: extent-namespace-read-coverage.refs
 
 template <class T, T V> struct IC { static constexpr T value = V; };
@@ -105,16 +105,16 @@ template <class T> struct P13<T, TrB<long>::type> { using type = Meta; };
 template <class U> using XA13 = typename P13<U>::type;
 using gA13 = XA13<int>;
 
-// Not held: non-dependent reads while parsing a template pattern (a
+// Template pattern non-dependent reads (a class template's members, a
 // function template's default argument or requires-clause, a template-head
-// default argument). In `gB9` and `gB13` the satisfaction key under the
-// reader is charged; the reader itself is complete. A concept definition's
-// reads charge through its bit (`gB12`, `gB16h`, WP-5125). A class template's
-// members (`gB1`-`gB3`, `gB5`-`gB7`) are held by their member extents
-// (WP-5068) and charge; so do a `constexpr` function template's default
-// argument (`gB8`) and a lambda in a template-head default argument (`gB11`),
-// through the body closure of the evaluation that calls them (WP-4641). A
-// template-head default argument naming a variable whose initializer missed
+// default argument, a concept definition). Requires-clause non-dependent
+// operands (`gB9`, `gB13`) charge the declaring template and its reader
+// directly (WP-5095). A concept definition's reads charge through its bit
+// (`gB12`, `gB16h`, WP-5125). A class template's members (`gB1`-`gB3`,
+// `gB5`-`gB7`) are held by their member extents (WP-5068) and charge; so do
+// a `constexpr` function template's default argument (`gB8`) and a lambda
+// in a template-head default argument (`gB11`), through the body closure
+// (WP-4641). A template-head default argument naming a missed variable
 // (`gB4`) charges through the variable's bit (WP-5058).
 template <class T> struct K1 { static constexpr bool k = vb; };
 template <class T> using XB1 = IC<bool, K1<T>::k>;
