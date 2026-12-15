@@ -1,114 +1,176 @@
-//! [class.union.anon], [class.copy.ctor]/10, [class.copy.assign]/7.
-//! Check deletion at the union, its anonymous wrapper and the named owner.
-use super::{Command, Emission, NoSymbol, parse, row, scratch, variants::deleted, with_bindings};
-use kiln_abi::emission::{EmissionOpts, Emit};
-use kiln_ast::decl::{DeclKind, DefinitionBits, TagKind};
+//! WP-5359. [class.union.anon], [class.copy.ctor], [class.copy.assign].
+//! Provider evidence must not depend on the compiler's deletion or ABI
+//! choice for a non-trivial anonymous subobject.
+use super::{
+    Emission, TuLinkage, attributed_linkage_names, linkage_names, parse, row, scratch,
+    variants::deleted,
+};
+use kiln_ast::{Ast, DeclId, decl::DeclKind, types::TypeView};
+use kiln_driver::{
+    LinkageEntity,
+    linkage_names::{AttributionUnknown, LinkageUnknown, Unknown},
+};
 
-const COPY: &str = include_str!("variant-copy.cpp");
-const ASSIGN: &str = include_str!("variant-assignment.cpp");
+const CAUSE: LinkageUnknown = LinkageUnknown::Emission(Unknown::AnonymousSubobject);
 
-#[test]
-fn deleted_operations_have_no_named_or_grouped_provider() {
-    for (src, name, forbidden, survivors) in
-        [(COPY, "legacy::W::W", "_C", 4), (ASSIGN, "legacy::W::operator=", "_aS", 10)]
-    {
-        with_bindings(src, |tu, bindings| {
-            let mut count = 0;
-            for entry in tu.entities.iter().filter(|e| e.qualified_name.as_ref() == name) {
-                deleted(entry);
-                count += 1;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Operation {
+    DefaultCtor,
+    CopyCtor,
+    MoveCtor,
+    CopyAssign,
+    MoveAssign,
+    Dtor,
+}
+use Operation::{CopyAssign, CopyCtor, DefaultCtor, Dtor, MoveAssign, MoveCtor};
+
+// Select the overload from the AST, independently of the ABI names that
+// the record is expected to withhold.
+fn operation(ast: &Ast, id: DeclId) -> Operation {
+    let function = ast.decls.function(id).unwrap();
+    let param = ast.lists.iter::<DeclId>(function.params).next();
+    let kind = ast.decls.get(id).kind();
+    let Some(param) = param else {
+        return match kind {
+            DeclKind::CXXDestructor => Dtor,
+            DeclKind::CXXConstructor => DefaultCtor,
+            _ => panic!("unexpected member {id:?}"),
+        };
+    };
+    match (kind, ast.types.canonical_view(ast.decls.get(param).ty().unwrap())) {
+        (DeclKind::CXXConstructor, TypeView::LValueRef(_)) => CopyCtor,
+        (DeclKind::CXXConstructor, TypeView::RValueRef(_)) => MoveCtor,
+        (DeclKind::CXXMethod, TypeView::LValueRef(_)) => CopyAssign,
+        (DeclKind::CXXMethod, TypeView::RValueRef(_)) => MoveAssign,
+        _ => panic!("unexpected member {id:?}"),
+    }
+}
+
+fn unknown(tu: &TuLinkage, e: &LinkageEntity, traced: bool) {
+    assert_eq!(e.symbols, Err(CAUSE), "{e:?}");
+    assert!(e.provider.is_none() && e.provider_kind.is_none() && e.provider_unit.is_none());
+    if traced {
+        assert!(
+            tu.undetermined().iter().any(|u| {
+                tu.entities[u.entity].decl == e.decl
+                    && u.symbol.is_none()
+                    && u.cause == AttributionUnknown::SymbolSet(CAUSE)
+            }),
+            "{e:?}"
+        );
+    }
+}
+
+pub(super) fn check_owner(
+    src: &str,
+    owner: &str,
+    affected: &[Operation],
+    also: impl Fn(&TuLinkage) + Sync,
+) {
+    let dir = scratch::scratch("abi-provider-uncertain");
+    let path = dir.join("unit.cpp");
+    std::fs::write(&path, src).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, None, &[], |fe| {
+            for traced in [false, true] {
+                let tu = if traced {
+                    attributed_linkage_names(fe, None)
+                } else {
+                    linkage_names(fe, None)
+                };
+                // Ut_ functions appear only through this class's group.
+                let class = owner.split('<').next().unwrap();
+                unknown(&tu, row(&tu, class), traced);
+                for &op in affected {
+                    let mut members = tu.entities.iter().filter(|e| {
+                        e.qualified_name
+                            .rsplit_once("::")
+                            .is_some_and(|(parent, _)| parent == owner)
+                            && operation(fe.ast, e.decl) == op
+                    });
+                    let member =
+                        members.next().unwrap_or_else(|| panic!("{compat} {owner} {op:?}\n{src}"));
+                    assert!(members.next().is_none(), "duplicate {owner} {op:?}");
+                    assert_eq!(member.emission, Emission::Unknown(Unknown::AnonymousSubobject));
+                    assert!(!member.defined_here, "{member:?}");
+                    unknown(&tu, member, traced);
+                }
+                also(&tu);
             }
-            assert_eq!(count, 2, "{name}");
-            // Anonymous members are grouped under W, so deletion must
-            // remove the entry itself, including any provider or unit.
-            let children = row(tu, "legacy::W").symbols.as_deref().unwrap();
-            assert_eq!(children.len(), survivors);
-            for s in children {
-                assert!(!s.name.contains(forbidden), "{s:?}");
-            }
-            assert!(!bindings.keys().any(|s| s.starts_with("_ZN6legacy1W")));
         });
     }
 }
 
+pub(super) fn uncertain(src: &str, affected: &[Operation]) {
+    check_owner(src, "legacy::W", affected, |_| {});
+}
+
 #[test]
-fn anonymous_variant_operations_are_deleted_before_grouping() {
-    let dir = scratch::scratch("abi-provider-variant");
-    let path = dir.join("unit.cpp");
-    for (src, kind) in [(COPY, DeclKind::CXXConstructor), (ASSIGN, DeclKind::CXXMethod)] {
-        std::fs::write(&path, src).unwrap();
-        for compat in [19, 22] {
-            parse(&path, compat, None, &[], |fe| {
-                let ast = fe.ast;
-                let emit = Emit::new(
-                    ast,
-                    EmissionOpts {
-                        c: false,
-                        gnu89_inline: false,
-                        clang_compat: fe.parse_options.clang_compat,
-                    },
-                );
-                let mut counts = [0; 2];
-                for class in ast.decls.ids() {
-                    let Some(record) = ast.decls.record(class) else { continue };
-                    if !record.defn.contains(DefinitionBits::ANONYMOUS) {
-                        continue;
-                    }
-                    for member in ast.members(class) {
-                        if ast.decls.get(member).kind() != kind {
-                            continue;
-                        }
-                        let method = ast.decls.function(member).unwrap();
-                        if ast.lists.is_empty(method.params) {
-                            continue;
-                        }
-                        assert!(method.spec.is_deleted(), "{compat} {member:?}");
-                        assert_eq!(emit.function(member), Emission::NoSymbol(NoSymbol::Deleted));
-                        counts[usize::from(record.tag == TagKind::Union)] += 1;
-                    }
-                }
-                assert_eq!(counts, [2, 2], "{compat} {kind:?}");
-            });
+fn direct_and_nested_anonymous_variants_do_not_supply_providers() {
+    check_owner(include_str!("deleted.cpp"), "legacy::W", &[CopyCtor, MoveCtor, Dtor], |tu| {
+        // This separate named union has no anonymous member.
+        let mut count = 0;
+        for entry in tu.entities.iter().filter(|e| e.qualified_name.as_ref() == "legacy::U::U") {
+            deleted(entry);
+            count += 1;
         }
+        assert_eq!(count, 2);
+    });
+    uncertain(include_str!("variant-copy.cpp"), &[CopyCtor, MoveCtor]);
+    uncertain(include_str!("variant-assignment.cpp"), &[CopyAssign, MoveAssign]);
+    for class in ["legacy::Bad", "legacy::Good"] {
+        check_owner(
+            include_str!("operations.cpp"),
+            class,
+            &[CopyCtor, MoveCtor, CopyAssign, MoveAssign],
+            |_| {},
+        );
     }
 }
 
 #[test]
-fn traits_and_call_diagnostics_agree_on_the_named_owner() {
-    let dir = scratch::scratch("abi-provider-traits");
-    let path = dir.join("unit.cpp");
-    for (src, predicate, call, diagnostic) in [
-        (
-            COPY,
-            "__is_constructible(legacy::W",
-            COPY.replace("return", "W c(*p); return"),
-            ":3:19: error: call to implicitly-deleted copy constructor of 'W'",
-        ),
-        (
-            ASSIGN,
-            "__is_assignable(legacy::W&",
-            ASSIGN.replace("W *p)", "W *p, W *q)").replace("return", "*p = *q; return"),
-            ":3:26: error: object of type 'W' cannot be assigned because its copy assignment operator is implicitly deleted",
-        ),
+fn move_only_risk_is_not_hidden_by_a_trivial_copy() {
+    let src = include_str!("variant-move.cpp");
+    // The anonymous struct and nested-union shapes can disagree about
+    // whether a move even has a callable entry point (WP-5373).
+    for fields in [
+        "struct { union { NM a; int x; }; int y; };",
+        "union { union { NM a; int x; }; int y; }; int z;",
+        "struct { union { struct { NM a; int x; }; }; }; int z;",
+        "struct { struct { union { NM a; int x; }; }; }; int z;",
+        "union { struct { union { NM a; int x; }; }; }; int z;",
+        "union { union { struct { NM a; int x; }; }; }; int z;",
     ] {
-        let traits = format!(
-            "{src}static_assert(!{predicate}, const legacy::W&));\nstatic_assert(!{predicate}, legacy::W&&));\n"
+        uncertain(
+            &src.replace("struct { union { NM a; int x; }; int y; };", fields),
+            &[MoveCtor, MoveAssign],
         );
-        for compat in [19, 22] {
-            std::fs::write(&path, &traits).unwrap();
-            parse(&path, compat, None, &[], |_| ());
-            std::fs::write(&path, &call).unwrap();
-            let output = Command::new(env!("CARGO_BIN_EXE_kiln"))
-                .args(["-std=c++20", "-fsyntax-only"])
-                .arg(format!("-fclang-compat={compat}"))
-                .arg(&path)
-                .output()
-                .unwrap();
-            let diagnostics = String::from_utf8_lossy(&output.stderr);
-            assert!(!output.status.success(), "{call}");
-            assert_eq!(diagnostics.matches(": error:").count(), 1, "{diagnostics}");
-            assert!(diagnostics.contains(diagnostic), "{diagnostics}");
-            assert!(diagnostics.contains(":2:12: note:"), "{diagnostics}");
-        }
     }
+}
+
+#[test]
+fn cv_and_reference_members_withhold_the_affected_operations() {
+    for field in ["const int c", "int& r"] {
+        // Request both assignments without asserting the trait's value.
+        let src = format!(
+            "namespace legacy {{ struct W {{ struct {{ {field}; int y; }}; }}; bool probe() {{ return __is_assignable(W&, const W&); }} }}"
+        );
+        uncertain(&src, &[CopyAssign, MoveAssign]);
+    }
+    uncertain(
+        "namespace legacy { struct W { struct { int&& r; int y; }; }; int use(W *p) { W c(*p); return c.y; } }",
+        &[DefaultCtor, CopyCtor, CopyAssign, MoveAssign],
+    );
+    uncertain(
+        "namespace legacy { struct W { union { const int m; int x; }; int z; }; void f(W &a, const W &b) { a = b; } }",
+        &[CopyAssign, MoveAssign],
+    );
+}
+
+#[test]
+fn instantiated_anonymous_variant_uses_the_concrete_member_type() {
+    let src = "namespace legacy { struct NT { NT(); NT(const NT&); int v; };
+template<class T> struct W { struct { union { T a; int x; }; int y; }; };
+int use(W<NT> *p) { W<NT> c(*p); return c.y; } }";
+    check_owner(src, "legacy::W<NT>", &[CopyCtor, MoveCtor], |_| {});
 }
