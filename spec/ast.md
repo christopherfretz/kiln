@@ -3097,15 +3097,19 @@ The position must satisfy each step in order.
    use the invocation range, and the namespace's own header belongs
    to its parent opening. Leading Phase-2 line splices (`\<NL>`,
    `\<CR><NL>`, or `??/<NL>` with trigraphs, with optional horizontal
-   whitespace before the line terminator) directly preceding a
-   non-directive token—a member's first token, macro invocation, or
-   closing brace—belong to the preceding gap rather than the token
-   itself, so both the byte before the leading splice and the first
-   physical byte of the token after the splice are admissible boundary
-   positions, while a line splice inside a token or declaration remains
-   `NotMemberBoundary` and a preprocessing directive keeps its raw
-   `PpRecord` start location (so a spliced directive's `#` stays
-   `InsideDirective`, preserving conditional liveness; WP-5270).
+   whitespace before the line terminator) directly preceding a member's
+   first token, macro invocation, closing brace, or any preprocessing
+   directive `#` other than a continuing or closing conditional
+   directive (`#define`, `#undef`, `#include`, `#pragma`, `#line`, null
+   `#`, `#if`, `#ifdef`, `#ifndef`, etc.) belong to the preceding gap
+   rather than the token itself, so both the byte before the leading
+   splice and the first physical byte of the token after the splice are
+   admissible boundary positions where live (WP-5270, WP-5283). A line
+   splice inside a token or declaration remains `NotMemberBoundary`, and
+   continuing or closing conditional directives (`#else`, `#elif`,
+   `#elifdef`, `#elifndef`, `#endif`) keep their raw `PpRecord` start
+   location so their spliced `#` stays `InsideDirective` and preserves
+   preceding-branch liveness (WP-5270, WP-5283).
 6. Lex the gap from the preceding member's end to the next member's
    start, or to the opening's boundaries. A position in a comment, at a
    line comment's newline, or at EOF immediately after a line comment
@@ -9628,7 +9632,7 @@ field `Ast::written_refs`. Built in stages:
 | `role` | `RefRole` (1) | the syntactic role (§18.4) |
 | `flags` | `u8` (1) | `DEPENDENT` (a dependent name in a template pattern: no entity until instantiation), `UNRESOLVED` (lookup or overload resolution failed), `MEMBER` (a member or member template name written after `.` or `->`, §18.7), `REWRITTEN` (8: an operator entry whose function a rewritten comparison candidate selected, [over.match.oper]/3.4), `REVERSED` (16: the reversed synthesized candidate, always with `REWRITTEN`) (§18.13.3), `GROUP` (32: a name of a decl-specifier-seq a declarator group shares, §18.3.1), `INEXACT` (128: the name is not one run of source text in one location space; the range is its first token, §18.2.1) |
 | `how` | `RefLookup` (1) | how lookup found the name (§18.7, WP-2130) |
-| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). `REF_DEPENDENT_CALL` (8) and `REF_CALL_HELD` (16) record mangled-type holding for dependent calls (§18.12.8, WP-5114). Uses the remaining alignment byte so the entry stays 28 bytes |
+| `extra_flags` | `u8` (1) | `REF_WOULD_BE_DEPENDENT` (1, `WrittenRef::would_be_dependent()`, dumped `would-be-dep`, WP-3933): a template-pattern expression or member-initializer (`mem-init`) entry that resolved at definition time (`DEPENDENT` is not set and `entity` is `Some(_)`) whose specialization may still bind to a different entity or specialization — a member of the current instantiation (`this->m`, implicit `m`, `R::m`, `C<T>::m`, constructor member initializer `A() : m(...)`, [temp.dep.type]/1, [temp.dep.expr]/5), a member of a current-instantiation base accessed through the current instantiation, a member of a templated local class ([temp.pre]/8), or a name inside a member template or generic lambda inside a template that depends on an enclosing template's parameters (never a member template's own parameters). `REF_PACK_INDEX_QUALIFIER` (2) identifies a pack named by a pack-index qualifier (§18.4). `REF_DEPENDENT_TYPE_MEMBER` (4) classifies deferred member lookup through a dependent type qualifier (§18.9.1). `REF_DEPENDENT_CALL` (8) and `REF_CALL_HELD` (16) record mangled-type holding for dependent calls (§18.12.8, WP-5114). `REF_ADL_REACH_MASK` (32 and 64) encodes the ADL reach of a dependent pattern entry (§18.12.8, WP-5249). `REF_FOLDED_OPERAND` (128) marks a dependent entry inside a template argument list kept only as spelling on a resolved reference (§18.19, WP-5244). Uses the remaining alignment byte so the entry stays 28 bytes |
 
 **Failed lookup and dependence (WP-2291).** `UNRESOLVED` and
 `DEPENDENT` never both hold, and an entry with an entity is never
@@ -17120,10 +17124,19 @@ Over-reporting is acceptable; under-reporting is a defect.
   declaration's end, the qualifiers still held are excused only when the class encloses every entity
   the declaration declares. Under `KILN_VERIFY_WRITTEN_REFS=1`, a missed
   namespace-scope declaration that declared a templated entity, bound no bit and charged no observer
-  is an internal-check failure. Not a head read, and also a known limit: a
-  call that uses a member function's default function argument (a complete-class context, parsed after
-  the class's members, of a member function or member function template) does not read what that
-  default argument read, so its reader is not charged by a missed base choice it found.
+  is an internal-check failure. A member function's or function template's default function argument
+  opens a per-parameter extent (`Sema::begin_part_extent_reads`, WP-5095): a missed base choice,
+  alias, variable or specialization it reads sets the parameter's own bit in `extent_miss` (without
+  charging an enclosing function or class template), which every call using that default argument
+  reads (`Sema::probe_default_part_extent`, `Sema::default_arg_is_proved`). For unevaluated or
+  overload-resolution uses of a templated function (`decltype(...)`), calls supplying an explicit
+  argument and unrelated class-template members stay complete. Known fail-closed over-charges:
+  constant-evaluated calls to a templated function with an explicit argument (where referencing the
+  defaulted parameter in the `constexpr` body reads its `extent_miss` bit onto the body extent),
+  `noexcept(...)` calls to such a function (charged by the unproved `noexcept` operand rule), and
+  member functions of a non-template class whose default argument missed (both explicit-argument
+  calls and unrelated members charge conservatively because the non-template class's extent observes
+  its delayed member default arguments).
 
   **Rule O, narrowed.** Only a use that caused an implicit instantiation fixes an answer. A class
   specialization instantiated before a partial specialization was declared keeps its certificate: a
@@ -17240,11 +17253,17 @@ Over-reporting is acceptable; under-reporting is a defect.
   whose reads the declaration's type or value depends on. A reader is charged where it names the
   declaration (type-name, nested-name-specifier component, id-expression, using-declaration, overload
   candidate) inside a key region or inside another declaration extent. Not held (known gaps): a
-  non-dependent read made while parsing a template pattern at a point that is not itself a
-  namespace-scope declaration head. That is: a
-  function-template default argument or requires-clause; a template-head default argument; and a
-  function body under a written return type. A concept definition is held (concept bits, below,
-  WP-5125). The body of a call operator that is
+  non-dependent function body under a written return type (outside a `constexpr` body extent).
+  Template patterns are held through pattern bits (WP-5068, WP-5089, WP-5106, WP-5125, WP-5095):
+  class-template member declarations (each member declaration's own extent, including hidden friends
+  and member templates), function-template and member-function default arguments (per-parameter
+  extents, read at every default-argument use), requires-clauses (head and trailing, walking every
+  non-dependent operand under the enclosing declaration's extent), template-head default arguments
+  across class, alias, function and variable templates (including lambdas in them; known fail-closed
+  over-charge: because the template's head extent bit is shared with specialization-head selection,
+  WP-5106, supplying an explicit template argument that replaces a missed template-head default
+  still charges conservatively), and concept
+  definitions. The body of a call operator that is
   specialized after the declaration containing its lambda-expression has ended (a generic lambda's,
   wherever the lambda is written) is not held by that declaration either, but it is no gap: every
   specialization reads its pattern's bit (pattern bits, below), and a constant evaluation that calls
@@ -17347,6 +17366,46 @@ Over-reporting is acceptable; under-reporting is a defect.
   non-dependent operands the root walk proves, leaves the bit clear, and its readers keep their
   certificates. Conservative: an operand that no satisfaction check evaluates (the second operand of a
   conjunction whose first is false) still sets the bit.
+  **Template-pattern bits** (WP-5095). The same mechanism extends to the remaining template-pattern
+  clauses using the existing carried sets (`extent_miss`, `exc_spec_miss`, `body_miss`,
+  `member_extent_miss`; no PCH or module image format change):
+  - *Requires-clauses*: at the end of any head or trailing `requires`-clause (`Sema::act_on_requires_clause`),
+    the closed constraint-operand walk (`Sema::hold_constraint_expr`, generalized from WP-5125's
+    concept walk to every open non-body declaration extent) accounts every non-dependent operand under
+    the enclosing declaration's extent (a namespace-scope declaration, a class or class-template
+    member declaration, or a generic lambda's head). Dependent operands and clean non-dependent
+    operands charge nothing; a miss sets the declaring template's or member's bit in `extent_miss`,
+    so readers and satisfaction keys charge in every order.
+  - *Default function arguments, default member initializers, enumerators, and exception
+    specifications*: parsing each written part opens a nested extent beside its `PartRead` read scope
+    (`Sema::begin_part_extent_reads` / `Sema::end_part_extent_reads`), draining queued base-choice
+    reads and pending rule K edges so misses and pending late waits land on the parameter, field or
+    enumerator in `extent_miss` (or the function in `exc_spec_miss`). For a templated function's
+    default argument, the extent is unobserved by the enclosing function or class template so
+    unevaluated and overload-resolution uses (`decltype(...)`) passing an explicit argument and
+    unrelated class-template members stay complete; every use of a default argument or default member
+    initializer (`Sema::note_default_use`, `Sema::enable_if_default_arg`, and the constant-evaluation
+    / trait proofs) probes the parameter's or field's bit (including matching pattern parameters
+    across redeclarations). Known fail-closed over-charges: constant-evaluated calls to a templated
+    function with an explicit argument (where the `constexpr` body names the defaulted parameter and
+    reads its `extent_miss` bit onto the body extent), `noexcept(...)` calls to such a function, and
+    member functions of a non-template class whose default argument missed (both explicit-argument
+    calls and unrelated members charge through the non-template class's own extent).
+  - *Hidden friends, member templates, and template heads*: a missed hidden friend of a non-template
+    class (which ADL may find without reading the class's bit when the class has no bases) and a
+    missed instantiated member function, variable or class template enter `extent_miss` (carried
+    through PCH snapshots and `member_extent_miss` in module images), and template-head and
+    template-extent readers (`Sema::note_template_head_bit`, `Sema::link_template_extent`,
+    `Sema::charge_key_for_template_extent`) walk `instantiated_from` across all four template kinds.
+    Known fail-closed over-charges: (1) because a template's head extent bit is shared with
+    specialization-head selection (WP-5106), supplying an explicit template argument that replaces a
+    missed template-head default still charges conservatively; and (2) for class-template members
+    whose misses land on the class-template pattern bit (member signatures, static member
+    initializers, nested types, member templates), a clean sibling member or clean hidden friend
+    (template or non-template) of the same class template still charges conservatively (unlike an
+    unrelated member beside a missed member-function default argument in an
+    unevaluated/overload-resolution use, or a clean hidden friend of a non-template class beside a
+    missed static member, which stay complete).
   A class template's member declarations are held by
   their member extents (WP-5068), so a reader of a member whose declaration read a missed part
   charges. A layout read such as `sizeof(U)` consults the extent of the class or enumeration
@@ -17372,12 +17431,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   after the definition, including for an out-of-line static data member. Rule H above accounts
   for missed explicit and partial specialization heads where the key reads their selection.
   `extent-namespace-read-coverage.cpp` pins these readers and their clean and order cases (WP-5111).
-  Planned: pattern bits for the
-  remaining "not held" clauses (template members). An unevaluated operand in a namespace-scope declaration (`noexcept`, a
+  An unevaluated operand in a namespace-scope declaration (`noexcept`, a
   requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
-  non-template classes with no miss: such a class's facts can be formed through a "not held" read (a
-  template-head default argument), which no bit records, or in a concept definition, whose bit is the
-  concept's, not the class's. A type trait the walk
+  non-template classes with no miss: such a class's facts can be formed through a read whose bit is
+  kept on its own declaration (such as a concept definition or requires-clause), not the class's. A type trait the walk
   counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
   `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
   or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic
@@ -21002,7 +21059,8 @@ It returns `Ok(())` only when parse soundness is proved and fails closed with
   Template-ids requiring language features newer than the observer also refuse
   with `UnsupportedLanguageMode`: variable templates require `Std::Cxx14` or
   later, concepts and `TypeConstraint` contexts require `Std::Cxx20` or later,
-  and `Reflection` contexts require `Std::Cxx26` or later.
+  and `Reflection` contexts as well as variable and concept template template
+  parameters (P2841) require `Std::Cxx26` or later.
 - **`ExplicitTemplateKeyword`.** Unqualified member access (`x.template f<>`)
   and dependent qualifiers (`T::template f<>`) certify in all C++ standards.
   Non-dependent namespace qualifiers (`ns::template f<>`) require projected
@@ -21033,8 +21091,10 @@ It returns `Ok(())` only when parse soundness is proved and fails closed with
     still find a compatible template in both C++17 and C++20+ (otherwise
     `NoTemplateFound`, `ShadowedByNonTemplate`, `IncompatibleTemplateKind`, or
     `LookupAmbiguous`).
-  - `TemplateTemplateParam` lives in its enclosing template parameter scope
-    and certifies when unqualified.
+  - Template template parameters of every kind (type, variable, and concept)
+    live in their enclosing template parameter scope and certify when
+    unqualified (with C++26 variable and concept template template parameters
+    gated on `Std::Cxx26` or later).
 - **`ClassMemberTemplate` and `InjectedClassName`.** Unqualified class-scope
   and explicit member-access template-ids certify in all standards; qualified
   class-scope forms verify the class qualifier still resolves to the same
@@ -21054,9 +21114,8 @@ Tests: `crates/kiln_ast/src/written_refs_carry.rs`
 With `-fkiln-written-ref-keys`, `WrittenRefs::selection_coverage(ast, ix,
 id)` says whether the rows of a `DEPENDENT` entry account for every
 resolution made at the name it writes. A client builds the index once
-(`selection_coverage_index(ast, sm)`) and asks per site. Nothing is
-recorded for the query beyond the region spans (§18.14.11); without keys
-every site answers `Incomplete(KeysOff)`.
+(`selection_coverage_index(ast, sm)`) and asks per site. Without keys every
+site answers `Incomplete(KeysOff)`.
 
 **Parts.** Every non-empty region span of a written declaration is a part
 `(decl, part, index, ordinal)`; `ordinal` counts the declaration's spans of
@@ -21154,6 +21213,11 @@ substitutes with arguments that are still dependent and splices into the
 place of use; if that place is in an opaque list the result is dropped,
 and the site was substituted without a row.
 
+**Clause C, `folded-operand`.** When a resolved template-id reference
+omits instantiation-dependent arguments from later substitution,
+dependent entries in its written argument list answer
+`Incomplete(Uncovered(folded-operand))` (WP-5244).
+
 **`requires`-expressions outside constraints, `requires-expr` (WP-5252).**
 `SelectionCoverageIndex` derives at query time which dependent entries lie
 inside a `requires`-expression (its parameter list or any simple, type,
@@ -21191,7 +21255,7 @@ failure rows into `specs()`, preserving §18.9.3's contract and failing
 closed across all silent requirement positions without any row exemption.
 
 **No exemption.** Rows of the entry's group or of a twin do not clear
-Clause A, Clause B, or `requires-expr`. They are tested after the existing
+Clause A, Clause B, Clause C, or `requires-expr`. They are tested after the existing
 `Uncovered` kinds; the first kind that applies is reported.
 
 The twins of an entry are the entries at its offset in the paired parts.
@@ -21222,7 +21286,7 @@ member of the group. No rows: none resolved it. Otherwise the answer is
 | `SuspendedInstantiation` | `suspended_instantiations() != 0` |
 | `UnclassifiedPosition{owner}` | the owner has several declarations and no span of its entity holds the site |
 | `OpenGroup{decl, why}` | `why`: `NoRegion`, `NotEquivalent`, `Shape`, `Found{at}` |
-| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
+| `Uncovered{kind}` | the site or a twin is of a kind §18.9.1 / §18.9.4 / §18.19 lists as not covered: `MemberVarTemplate` (WP-4377), `NoPatternNode` (a dependent entry no recording site substitutes), `FriendTemplateDecl` (a qualified friend declaration, a [temp.friend]/5 member-of-class-template friend declaration, a special-member or function-type friend target, a friend template declaration in a class template that is not a function definition, or a friend declaration site whose substitution evidence check below lacks a row from a concrete instantiation), `ModuleImagePattern` (a dependent type, template, or qualifier entry loaded from a module declaration image, whose repeated pattern positions are not carried), `UnsubstitutedPart` (a site whose substitution evidence class below requires a row from every concrete instantiation of its owning or enclosing pattern and at least one instantiation left none), `DiscardedAliasArg` (Clause A: a dependent entry inside an opaque template argument list, no row exemption), `SplicedPattern` (Clause B: a dependent entry in an alias template type-id, template parameter default argument, or non-type template parameter declared type, no row exemption), `FoldedOperand` (Clause C: a dependent entry in an argument list omitted from later substitution, no row exemption), `DeclAttribute` (a dependent entry in a declaration attribute, alignment specifier, or annotation operand on a redeclared entity), `RequiresExpr` (WP-5252: a dependent entry written inside a `requires`-expression outside a covering `Constraint` part of its own entity, no row exemption) |
 | `Miss{index}` | a `spec_misses()` element applies to a member: owned by the unit (preferred), or its `at` is a member's start, or its `spec` is a declaration, specialization or template of an entity owning a member |
 | `KeyAccount{key}` | a committed key over a part of the group has `unaccounted() != Some(0)`. A key for a default template argument or a non-type parameter's type accounts for the span on the writing parameter, including when the template declaration's copy classifies the site |
 
@@ -21351,6 +21415,54 @@ the new parts with the regions and the count; a restore rejects an unknown
 part as before, and a module image withholds a region whose spans are not
 contiguous, which opens the groups of that declaration (`NoRegion`).
 Pairing is computed by the consumer and never carried.
+
+### 18.20 Instantiation verdict for a written operator (WP-5265)
+
+With written-reference keys enabled, a client builds the selection-coverage
+index (§18.19), then calls `WrittenRefs::instantiation_verdict(ast, ix, id)`.
+It returns the canonical source pattern when known and one of
+`NeverInstantiated`, `Instantiated { resolved, discarded }` or `Unknown` with
+a reason. It covers this translation unit and its configuration. The
+supported owners are function templates, function members and member
+function templates of class templates and partial specializations, and
+generic-lambda call-operator templates. Redeclarations and out-of-line
+definitions use the first declaration of the written template or member.
+The verdict and verifier use the closure's written owner (§5.9). A
+generic lambda within a variable-template initializer, alias-template
+type-id or default template argument gives `Unknown(UnsupportedOwner)`
+because the observer does not attribute rebuilding it to its source
+operator. This also applies to patterns nested inside such a closure.
+A concept check can supply the touch for a closure whose written owner is
+that concept.
+
+`NeverInstantiated` requires a complete textual observation sealed after
+the pending instantiation and vtable drain and end-of-unit checks. Both
+the independent recorded touches and final AST witnesses must be absent
+for the pattern and its applicable enclosing patterns and template family.
+An observed substitution with no concrete witness gives `Unknown`.
+Explicit instantiation declarations remain absence barriers, including
+those that affect members, unless an independent local instance is
+proved. Keys-off, incomplete, carried-prefix, module and artifact runs
+cannot prove absence. The instantiation record is transient.
+Unattributed template work prevents a seal. Local conversion and overload
+trials, including C++20 implicit move and builtin trait probes, can leave
+the seal intact. Template work they trigger is still attributed. A reflect
+or splice expression or an executed reflection intrinsic prevents the seal.
+C++26 units with no reflection use can seal.
+
+An exact pattern's concrete specialization or a selection row can establish
+`Instantiated`. The `resolved` bit records a row for the site or a proved
+twin. The `discarded` bit records a concrete `if constexpr` branch that
+skipped the written site in an instantiated definition. Both bits may be
+set. A macro site does not supply either bit. An instantiated-but-discarded
+operator can have `Complete` selection coverage with zero rows, just like
+an unused template. The verdict distinguishes these cases.
+
+`KILN_VERIFY_WRITTEN_REFS=1` checks that positive witnesses for the verdict
+have an attributed touch in a complete local record for a supported owner.
+The dual-compatibility
+tests are in `crates/kiln_driver/tests/instantiation_verdict.rs`, with native
+PCH restore also checked in `crates/kiln_driver/src/pch_snapshot.rs`.
 
 ## 19. The declaration-extent table (WP-2090)
 

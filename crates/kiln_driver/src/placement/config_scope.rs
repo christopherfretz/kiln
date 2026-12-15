@@ -10692,13 +10692,19 @@ fn analyze_instance(
                     f.known_undef.clear();
                 }
 
+                // Physical `#` location after any leading Phase-2 line splices
+                // (WP-5283): `inc_by_hash` and `open_operand_hashes` key on raw
+                // `hash`, while hazard/child positions use `tok_hash` so a cut
+                // at `#` of a spliced `#include` sits before that inclusion.
+                let tok_hash = after_leading_splices(sm, hash, opts);
+
                 // R3: macro-form operand must be all fixed (no unstable/platform/open/builtin ident).
                 if !is_header_name && open_operand_hashes.contains(&hash) {
                     let w = operand_idents
                         .iter()
                         .find_map(|&s| table.is_unstable(s).then(|| table.unstable_witness(s)))
                         .flatten();
-                    hazards.push(Hazard::new(hash, w, HazardCause::Other));
+                    hazards.push(Hazard::new(tok_hash, w, HazardCause::Other));
                     mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                     mark_innermost_live_hard(&mut cond_stack);
                     for p in current_pending_pairs(&mut cond_stack, &mut top_pending_pairs) {
@@ -10721,7 +10727,7 @@ fn analyze_instance(
 
                 let Some(&inc_idx) = inc_by_hash.get(&hash) else {
                     has_opaque_macro_effect = true;
-                    hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                    hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                     mark_innermost_non_guard_non_inert(&mut cond_stack, HazardCause::Other, true);
                     mark_innermost_live_hard(&mut cond_stack);
                     for f in &mut cond_stack {
@@ -10742,7 +10748,7 @@ fn analyze_instance(
                 match pp.incs()[inc_idx].outcome {
                     IncOutcome::Entered { base: child_base } => {
                         if tu_system_instances.contains(&child_base) {
-                            entered_sys_children.push(hash);
+                            entered_sys_children.push(tok_hash);
                             for f in &mut cond_stack {
                                 for p in &mut f.pending_pairs {
                                     p.note_sys_include(table, cxx_sym);
@@ -10753,7 +10759,7 @@ fn analyze_instance(
                             }
                             if system_includes_user.contains(&child_base) {
                                 hazards.push(Hazard::new(
-                                    hash,
+                                    tok_hash,
                                     None,
                                     HazardCause::SystemIncludesUserText,
                                 ));
@@ -10769,9 +10775,9 @@ fn analyze_instance(
                             live_at_boundary = true;
                             live_boundary_a6_deps = A6Deps::None;
                         } else if let Some(child) = done_children.get(&child_base) {
-                            entered_children.push(EnteredChild { hash, child_base });
+                            entered_children.push(EnteredChild { hash: tok_hash, child_base });
                             if !child.all_assumptions.is_empty() {
-                                assumptions.push((hash, child.all_assumptions));
+                                assumptions.push((tok_hash, child.all_assumptions));
                                 all_assumptions.insert(child.all_assumptions);
                             }
                             all_macro_ops.extend(child.all_macro_ops.iter().copied());
@@ -10799,7 +10805,7 @@ fn analyze_instance(
                                 }
                             }
                             if child.row_mismatch {
-                                hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                                hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                                 mark_innermost_non_guard_non_inert(
                                     &mut cond_stack,
                                     HazardCause::Other,
@@ -10813,7 +10819,7 @@ fn analyze_instance(
                                 let mut any_hard_for_a6 = false;
                                 let mut first_cause = None;
                                 for (_, mut ch_h) in child_summaries {
-                                    ch_h.at = hash;
+                                    ch_h.at = tok_hash;
                                     first_cause.get_or_insert(ch_h.cause);
                                     if ch_h.waived_by_a5.is_none() {
                                         any_non_a5 = true;
@@ -10913,7 +10919,7 @@ fn analyze_instance(
                             }
                         } else {
                             has_opaque_macro_effect = true;
-                            hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                            hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                             mark_innermost_non_guard_non_inert(
                                 &mut cond_stack,
                                 HazardCause::Other,
@@ -10935,7 +10941,7 @@ fn analyze_instance(
                         }
                     }
                     IncOutcome::SkippedOnce | IncOutcome::SkippedGuard { .. } => {
-                        skipped_guard_children.push((hash, pp.incs()[inc_idx].file));
+                        skipped_guard_children.push((tok_hash, pp.incs()[inc_idx].file));
                         for f in &mut cond_stack {
                             for p in &mut f.pending_pairs {
                                 p.note_guard_skipped_include(table);
@@ -10952,7 +10958,7 @@ fn analyze_instance(
                     | IncOutcome::Malformed
                     | IncOutcome::Embedded => {
                         has_opaque_macro_effect = true;
-                        hazards.push(Hazard::new(hash, None, HazardCause::Other));
+                        hazards.push(Hazard::new(tok_hash, None, HazardCause::Other));
                         mark_innermost_non_guard_non_inert(
                             &mut cond_stack,
                             HazardCause::Other,

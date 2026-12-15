@@ -788,6 +788,10 @@ const QUALIFIED_ROUTE_ORIGINS_POLICY: &str = "1";
 const ENUM_FACT_EVIDENCE: &str = "written-reference enum fact evidence";
 const ENUM_FACT_EVIDENCE_POLICY: &str = "2";
 
+/// The producer marked dependent names in skipped template operands (WP-5244).
+const FOLDED_OPERAND_COVERAGE: &str = "written-reference folded operand coverage";
+const FOLDED_OPERAND_COVERAGE_POLICY: &str = "1";
+
 /// [`identity`] and the search list it describes.
 fn identity_and_list(
     args: &Args,
@@ -833,6 +837,7 @@ fn identity_and_list(
         add(NTTP_TYPE_KEYS, NTTP_TYPE_KEYS_POLICY.to_owned());
         add(QUALIFIED_ROUTE_ORIGINS, QUALIFIED_ROUTE_ORIGINS_POLICY.to_owned());
         add(ENUM_FACT_EVIDENCE, ENUM_FACT_EVIDENCE_POLICY.to_owned());
+        add(FOLDED_OPERAND_COVERAGE, FOLDED_OPERAND_COVERAGE_POLICY.to_owned());
     }
     let (features, _) = crate::features::resolve(args, &tc.target);
     add("target", format!("{}\n{features:?}", tc.target.triple));
@@ -1232,6 +1237,11 @@ fn cxx_policy_difference(
                 ENUM_FACT_EVIDENCE,
                 ENUM_FACT_EVIDENCE_POLICY,
                 "written-reference enum fact evidence differs",
+            ),
+            (
+                FOLDED_OPERAND_COVERAGE,
+                FOLDED_OPERAND_COVERAGE_POLICY,
+                "written-reference folded operand coverage differs",
             ),
         ] {
             if component(id, name) != Some(policy) {
@@ -2571,6 +2581,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn folded_operand_policy_refuses_old_evidence() {
+        let std = crate::toolchain::LangStd::parse("c++20").unwrap();
+        let mut current = id(BASE);
+        assert_eq!(cxx_policy_difference(&current, std), None);
+        current.retain(|(name, _)| name != FOLDED_OPERAND_COVERAGE);
+        assert_eq!(
+            cxx_policy_difference(&current, std),
+            Some("written-reference folded operand coverage differs"),
+        );
+    }
+
     fn with<'a>(extra: &[&'a str]) -> Vec<&'a str> {
         [BASE, extra].concat()
     }
@@ -3386,6 +3408,57 @@ int g = a + b;
                     (&[names.intern("legacy")], false),
                 );
                 assert!(matches!(result, Err(NsViewError::Unanswerable(_))), "{result:?}");
+            });
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn instantiation_verdict_stays_open_after_native_pch_restore() {
+        use kiln_ast::written_refs::{InstantiationStatus, InstantiationUnknown, RefRole};
+
+        use super::Capture;
+
+        let d = std::env::temp_dir().join(format!("kiln-wp5265-pch-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (header, pch, source) = (d.join("pattern.h"), d.join("pattern.pch"), d.join("use.cpp"));
+        std::fs::write(&header, "template<class T> bool f(T x) { return x == x; }\n").unwrap();
+        std::fs::write(&source, "\n").unwrap();
+        let (header, pch, source) =
+            (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            let flags = [compat, "-fkiln-written-ref-keys", "-fkiln-pch-snapshot"];
+            let err = Capture::default();
+            let rc = crate::run_as(
+                "kiln++",
+                &[
+                    &["-std=c++20", "-fkiln-pp-record"][..],
+                    &flags,
+                    &["-x", "c++-header", header, "-o", pch],
+                ]
+                .concat()
+                .into_iter()
+                .map(String::from)
+                .collect::<Vec<_>>(),
+                crate::Io {
+                    stdout: Box::new(Capture::default()),
+                    stderr: crate::SharedWriter::new(err.clone()),
+                    stdin: Box::new(std::io::empty()),
+                },
+            );
+            assert_eq!(rc, 0, "{}", err.text());
+            with_restored_pch(pch, source, &flags, |sm, _, ast, _| {
+                let refs = &ast.written_refs;
+                let (site, row) =
+                    refs.iter().find(|(_, row)| row.role == RefRole::Operator).unwrap();
+                assert!(sm.is_snapshot_prefix_loc(row.range.lo));
+                let index = refs.selection_coverage_index(ast, sm);
+                let result = refs.instantiation_verdict(ast, &index, site);
+                assert!(result.pattern.is_some());
+                assert_eq!(
+                    result.status,
+                    InstantiationStatus::Unknown(InstantiationUnknown::Artifact)
+                );
             });
         }
         let _ = std::fs::remove_dir_all(&d);

@@ -1147,11 +1147,8 @@ impl Sema<'_, '_> {
             // names the specialization again with them ([temp.arg.explicit]/1).
             if let Some(targs) = explicit_targs {
                 match self.ast.exprs.get(e).kind() {
-                    ExprKind::MemberExpr => {
-                        let targs = self.resolved_written_arg_list_id(targs);
-                        let _ = self.ast.exprs.set_member_template_args(e, targs);
-                    }
-                    ExprKind::DeclRefExpr => {}
+                    ExprKind::MemberExpr => self.keep_member_template_args(e, targs),
+                    ExprKind::DeclRefExpr => self.note_folded_template_args(targs, loc),
                     _ => self.discard_resolved_nttp_exprs_in_list(targs),
                 }
             }

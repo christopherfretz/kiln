@@ -3340,6 +3340,9 @@ impl Sema<'_, '_> {
         } else {
             self.contract_constify(d, ty, flags == ExprFlags::REFERS_TO_ENCLOSING)
         };
+        if let Some(targs) = extra.and_then(|r| r.template_args) {
+            self.note_folded_template_args(targs, loc);
+        }
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, flags);
         if (flags == ExprFlags::REFERS_TO_ENCLOSING
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar)
