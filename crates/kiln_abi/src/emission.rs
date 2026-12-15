@@ -88,10 +88,11 @@ pub enum Always {
 /// Why a definition is emitted on use.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum OnUse {
-    /// A client-side thread-local wrapper, emitted as `weak_odr` on demand.
+    /// A wrapper for a discardable TLS definition, emitted as `weak_odr` on demand.
     WeakOdr,
     /// An inline function (or a vtable whose key function is inline, or
-    /// a class without a key function), `linkonce_odr`.
+    /// a class without a key function), or a client-side TLS wrapper for
+    /// storage supplied elsewhere, `linkonce_odr`.
     Inline,
     /// Explicitly defaulted on its first declaration, or implicitly
     /// declared: defined where odr-used ([dcl.fct.def.default]/5), inline

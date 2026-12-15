@@ -147,7 +147,8 @@ pub struct LinkageEntity {
     pub location: Option<LinkageLocation>,
     /// Source of the visible definition, even when imported or suppressed.
     pub definition: Option<LinkageLocation>,
-    /// Whether that definition is in the current unit.
+    /// Whether this unit defines the entity, including an imported
+    /// discardable variable whose storage this unit can provide.
     pub defined_here: bool,
     /// Definition supplying the primary symbol, if identifiable. In particular,
     /// a visible GNU inline body is not evidence of a provider.
@@ -176,7 +177,9 @@ pub struct LinkageEntity {
 /// For split moves use [`linkage_names_after_move`] on the pre image and
 /// `linkage_names(&post, None)` on the overlay image. Request
 /// [`crate::front_end::FrontEndOptions::static_init_facts`] to resolve
-/// guards and dynamic TLS. An unknown set must never compare as an empty set.
+/// guards and dynamic TLS. Compare each symbol’s own emission state.
+/// A retained TLS variable can have on-use wrapper and initialization
+/// entry points. An unknown set must never compare as an empty set.
 #[must_use]
 pub fn linkage_names(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> TuLinkage {
     collect(fe, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
@@ -369,9 +372,11 @@ impl Record<'_> {
             }
             _ => None,
         };
+        let local_storage = matches!(kind, LinkageKind::Variable | LinkageKind::StaticMember)
+            && matches!(emission, Emission::Always(_) | Emission::OnUse(_));
         let provider_unit = provider_decl.and_then(|decl| {
             let owner = ast.modules.owner(decl).unit;
-            if owner == 0 || !self.emit.owned_by_imported_unit(decl) {
+            if local_storage || owner == 0 || !self.emit.owned_by_imported_unit(decl) {
                 self.main.map(|file| self.path(file))
             } else {
                 ast.modules.units.get(usize::from(owner)).map(|info| Arc::from(info.key.as_str()))
@@ -409,7 +414,8 @@ impl Record<'_> {
             qualified_name: qualified_name.into(),
             location: self.location(d),
             definition: def.and_then(|r| self.location(r)),
-            defined_here: def.is_some_and(|r| !self.emit.owned_by_imported_unit(r)),
+            defined_here: def
+                .is_some_and(|r| local_storage || !self.emit.owned_by_imported_unit(r)),
             provider: provider_decl.and_then(|r| self.location(r)),
             provider_unit,
             module: modules::attachment(ast, d),

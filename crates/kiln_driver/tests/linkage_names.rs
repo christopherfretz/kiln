@@ -203,6 +203,9 @@ fn symbol_sets_match_objects() {
     }
 }
 
+#[path = "linkage_names/tls.rs"]
+mod tls;
+
 #[path = "linkage_names/modules.rs"]
 mod modules;
 
@@ -399,7 +402,7 @@ fn check_tls(
     for (var, wrapper, expected) in [
         ("tls", "_ZTW3tls", Emission::Always(Always::WeakOdr)),
         ("fixed_tls", "_ZTW9fixed_tls", Emission::Always(Always::WeakOdr)),
-        ("foreign_tls", "_ZTW11foreign_tls", Emission::OnUse(OnUse::WeakOdr)),
+        ("foreign_tls", "_ZTW11foreign_tls", Emission::OnUse(OnUse::Inline)),
     ] {
         let symbols = row(tu, var).symbols.as_deref().unwrap();
         let symbol = symbols.iter().find(|s| s.variant == V::TlsWrapper).unwrap();
