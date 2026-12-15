@@ -1235,7 +1235,6 @@ struct NameTable {
 mod cond_reach;
 #[allow(dead_code, reason = "Shared API consumed by the subsequent placement passes")]
 mod macro_closure;
-#[allow(dead_code, reason = "Used by Step 7 and the following annotation proof")]
 mod macro_record;
 mod pieces;
 
@@ -5613,11 +5612,12 @@ impl ConfigScopeIndex {
         // A wrapper reached before its definition is itself open. Invalidate
         // its operand exemption and continue until no wrapper is removed.
         let reach = std::mem::take(&mut table.reach);
-        loop {
+        let complete = loop {
             let previous = ft_wrappers.len();
-            reach.resolve(
+            let complete = reach.resolve(
                 &mut table,
-                &cond_reach::Context {
+                &mut cond_reach::Context {
+                    graph: None,
                     sm,
                     index,
                     pp,
@@ -5630,10 +5630,10 @@ impl ConfigScopeIndex {
                 },
             );
             ft_wrappers.retain(|id, _| !table.entries[id].is_open());
-            if previous == ft_wrappers.len() {
-                break;
+            if !complete || previous == ft_wrappers.len() {
+                break complete;
             }
-        }
+        };
         drop(reach);
         let mut ft_assumption_sites: FxHashMap<Loc, Vec<Loc>> = FxHashMap::default();
         for &(base, hash) in &deferred.direct_ft_sites {
@@ -5654,8 +5654,9 @@ impl ConfigScopeIndex {
             }
         }
 
-        // The old written-test rule must remain a subset of this closure.
-        if cfg!(debug_assertions) {
+        // The old written-test rule must remain a subset of a completed
+        // closure. A1 aborts the traversal and refuses the whole unit.
+        if cfg!(debug_assertions) && complete {
             let old_open =
                 |sym: &Symbol| table.entries.get(sym).is_some_and(|e| e.has_def() || e.tested);
             for &(opener, sym, _) in &deferred.guard_if_idents {
