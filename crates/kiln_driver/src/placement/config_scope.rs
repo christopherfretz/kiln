@@ -13640,20 +13640,20 @@ fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId
 /// `pp.skipped_inclusions()` (skipped conditional arms and false
 /// `#if __has_include(...)` groups).
 ///
-/// - When `options.a6_observed_configurations` is `false`, returns `Err(())`
+/// - When `options.a6_observed_configurations` is `false`, returns `NeverEnteredHeader`
 ///   if any skipped inclusion's target was not entered elsewhere in this
 ///   command (preserving `Unknown(NeverEnteredHeader)` with A6 OFF).
 /// - When `options.a6_observed_configurations` is `true`, returns `Ok(deps)`
 ///   listing every waived `WaivedArmTarget::SkippedInclude` site (or
 ///   `A6Deps::Unknown` if any waived site lacks stable provenance), or
-///   `Err(())` if any candidate skipped `#include` site was actually live in
+///   an error if any candidate skipped `#include` site was actually live in
 ///   another inclusion instance of this command (fail closed).
 fn check_skipped_inclusions_for_neutrality(
     sm: &SourceManager,
     pp: &PpRecord,
     entered_files: &FxHashSet<FileId>,
     options: &PlacementOptions,
-) -> Result<A6Deps, ()> {
+) -> Result<A6Deps, UnknownNeutralityReason> {
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
     for sinc in pp.skipped_inclusions() {
         if sinc.kind == IncKind::Embed {
@@ -13666,7 +13666,7 @@ fn check_skipped_inclusions_for_neutrality(
             );
         if !entered {
             if !options.a6_observed_configurations {
-                return Err(());
+                return Err(UnknownNeutralityReason::NeverEnteredHeader);
             }
             unentered.push(sinc);
         }
@@ -13697,16 +13697,22 @@ fn check_skipped_inclusions_for_neutrality(
             continue;
         };
         let chain = pp.cond(arm).opener().unwrap_or(arm);
-        deps.insert_lookup(cond_arm_map.skipped_include_target(sm, chain, arm, sinc.hash));
+        let target = cond_arm_map.skipped_include_target(sm, chain, arm, sinc.hash);
+        if target == ArmTargetLookup::LiveElsewhere {
+            // Only a literal header name can be matched to an entered file
+            // by enabling skipped-include resolution. Macro operands also
+            // carry Unresolved, even with resolution enabled.
+            if sinc.operand_kind == SkippedIncOperandKind::HeaderName
+                && matches!(sinc.resolution, SkippedIncResolution::Unresolved)
+            {
+                return Err(UnknownNeutralityReason::UnresolvedSkippedIncludes);
+            }
+            return Err(UnknownNeutralityReason::NeverEnteredHeader);
+        }
+        deps.insert_lookup(target);
     }
 
-    if deps.is_live_conflict() {
-        Err(())
-    } else if deps.is_none() {
-        Ok(A6Deps::Unknown)
-    } else {
-        Ok(deps)
-    }
+    if deps.is_none() { Ok(A6Deps::Unknown) } else { Ok(deps) }
 }
 
 /// Per-command external-macro head-neutrality query with default options
@@ -13766,9 +13772,7 @@ pub(crate) fn external_macro_neutrality_with_options(
         ));
     }
     match check_skipped_inclusions_for_neutrality(sm, pp, &entered_files, options) {
-        Err(()) => {
-            plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
-        }
+        Err(reason) => plain(ExternalMacroNeutrality::Unknown(reason)),
         Ok(deps) if deps.is_none() => plain(ExternalMacroNeutrality::HeadNeutral),
         Ok(deps) => ExternalMacroNeutralityEvidence {
             verdict: ExternalMacroNeutrality::HeadNeutral,

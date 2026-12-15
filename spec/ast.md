@@ -3255,7 +3255,12 @@ The position must satisfy each step in order.
        `AssumedObservedArms::Unknown` if any waived site lacks stable
        provenance). Live unentered inclusions in `pp.incs()` and skipped
        `#include` sites that were live in another inclusion instance of the same
-       command still return `Unknown(NeverEnteredHeader)` even with A6 ON.
+       command still refuse. With A6 ON, a conflicting skipped literal
+       header name whose resolution is `Unresolved` gives
+       `Unknown(UnresolvedSkippedIncludes)` (WP-5289). Enable
+       `FrontEndOptions::pp_record_resolve_skipped` to match such names to
+       entered files. Other conflicts, including macro operands, and
+       A6 OFF retain `Unknown(NeverEnteredHeader)`.
      `non_neutral_external_macros(ast, sm, pp)` (and
      `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
      the command proven `NonNeutral` (including transitive macro-reference

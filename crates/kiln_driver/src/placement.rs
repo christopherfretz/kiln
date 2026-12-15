@@ -356,6 +356,10 @@ pub struct PlacementOptions {
     /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] together with the
     /// complete relied-upon waived arm set in
     /// [`PlacementEvidence::assumed_observed_arms`].
+    /// For macro neutrality, enable `FrontEndOptions::pp_record_resolve_skipped`
+    /// so a literal include skipped in one instance and live in another
+    /// can be matched to its entered file. Without that evidence the query
+    /// can report [`UnknownNeutralityReason::UnresolvedSkippedIncludes`].
     pub a6_observed_configurations: bool,
 }
 
@@ -479,6 +483,9 @@ pub enum UnknownNeutralityReason {
     /// At least one skipped or non-entered `#include` in the compile command
     /// was never entered, so it could define this macro.
     NeverEnteredHeader,
+    /// A skipped literal include was live elsewhere in this command and
+    /// lacks the resolution needed to check whether its target was entered.
+    UnresolvedSkippedIncludes,
     /// A builtin or opaque definition lacked a readable replacement list.
     OpaqueDefinition,
 }
