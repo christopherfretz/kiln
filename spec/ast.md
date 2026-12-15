@@ -17297,11 +17297,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   walk does, below). The bit is read where `body_miss` is read for any function (a
   constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
   the call reads the callers' `extent_miss` bits only.
-  **Concept bits** (WP-5125). A concept definition is the holder of its constraint-expression's
+  **Concept bits** (WP-5125, WP-5157). A concept definition is the holder of its constraint-expression's
   non-dependent reads, which are made under the concept's namespace-scope declaration extent. At the
   end of the constraint-expression a walk reaches every operand of it through a closed visitor (one
-  arm per expression kind, type kind, template-argument kind, nested-name-specifier kind and
-  template-name kind, no catch-all; `kiln_sema` `concept_operands.rs`). For each node it lists the
+  arm per expression kind, declaration kind, type kind, template-argument kind, nested-name-specifier
+  kind and template-name kind, no catch-all; `kiln_sema` `concept_operands.rs`). For each node it lists the
   sub-expressions and the expressions written in the node's types (a cast's, `sizeof`'s, `alignof`'s,
   `typeid`'s, a trait's, a `new`-expression's, a functional or unresolved construction's, a compound
   literal's, a pseudo-destructor's, a generic selection's, an `offsetof`'s, a conversion function
@@ -17310,7 +17310,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   substitution); for a requires-expression, its parameters' types and every requirement (a simple or
   nested requirement's expression, a type requirement's type, a compound requirement's expression and
   type-constraint); for a lambda-expression, the captures' initializers, the body's statements and
-  local declarations (a variable's written type, an alias's type, a `static_assert`'s operands), the
+  local declarations (a variable's written type, attributes, annotations, structured bindings and
+  redeclared prior entity; a local function's written return and parameter types, original array
+  parameter types, default arguments, `noexcept` operand, trailing requires-clause, attributes,
+  contracts and redeclared prior entity; a local class's bases, base annotations, attributes, fields,
+  bit-field widths, default member initializers, nested classes, enumerations, aliases, friends,
+  constructors' `explicit(expr)` and mem-initializers, and member function signatures and bodies; a
+  local enumeration's fixed underlying type and enumerator initializers; an alias's type; a
+  `static_assert`'s or `consteval` block's operands; a `using`-declaration's, `using enum`'s or
+  unresolved `using`'s qualifier and named targets; a `using`-directive's, label's or namespace
+  alias's attributes and splice operand; a `catch` variable's written type and statement attributes), the
   call operator's written type (parameter and return types, the `noexcept` operand), each parameter's
   type and default argument, the trailing requires-clause and a generic lambda's template head
   (type-constraints, non-type parameter types, default arguments, requires-clause); for a
@@ -17329,11 +17338,12 @@ Over-reporting is acceptable; under-reporting is a defect.
   an overload set's name (an unresolved lookup, the callee of a call whose arguments depend), which
   reads nothing until that key resolves the call; its explicit template arguments and qualifier are
   walked. Fail closed: the extent is charged at a part the visitor cannot enumerate (a canonical
-  profile standing for an expression, a dependent or not yet parsed exception specification, an
-  unresolved member access, a dependent default argument or member initializer, a dependent literal
-  operator call or expansion-statement element), at a local declaration other than a variable,
-  structured binding, alias, `static_assert`, using-declaration, using-directive or namespace alias,
-  at a statement form the body closure does not list, and past the closure's node budget. The
+  profile standing for an expression, an unparsed or uninstantiated exception specification, an
+  unparsed default argument or default member initializer, an unresolved member access, a dependent
+  default argument or member initializer whose owner was not declared inside the constraint, a
+  dependent literal operator call or expansion-statement element, an unnormalized parameter-index
+  attribute), at a declaration kind not listed for local or local-class scope, at a statement form
+  the body closure does not list, and past the closure's node budget. The
   extent's miss puts the concept in `extent_miss`, its bit, which every reader of the concept reads: a
   concept-id names it (a use, above) wherever it is written (an alias template's pattern, a nested
   requirement, a requires-clause, a type-constraint, an abbreviated function template's placeholder,

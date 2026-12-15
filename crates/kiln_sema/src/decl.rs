@@ -7387,6 +7387,9 @@ impl Sema<'_, '_> {
                 && prev.is_none()
                 && new_fn.head.is_some()
                 && self.instantiating_friend_template;
+        if block && let Some(p) = prev {
+            self.probe_named_extent(p);
+        }
         let mut ty = ty;
         if let Some(op) = d.op_name
             && global_new_delete
@@ -9805,6 +9808,9 @@ impl Sema<'_, '_> {
             let block = local.is_some() && self.in_local_scope() && !same_block_extern;
             if pn.kind() == DeclKind::Var && !block {
                 let p = if same_block_extern { self.ast.latest(p) } else { p };
+                if self.in_local_scope() {
+                    self.probe_named_extent(p);
+                }
                 let pn = *self.ast.decls.get(p);
                 let pty = pn.ty().unwrap_or(QualType::ERROR);
                 let skip_invalid = same_block_extern

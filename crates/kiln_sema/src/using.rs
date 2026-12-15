@@ -1028,6 +1028,9 @@ impl Sema<'_, '_> {
         named: Option<DeclId>,
     ) -> Option<DeclId> {
         let in_class = self.member_spec_class().is_some();
+        if self.in_local_scope() {
+            self.probe_named_extent(target);
+        }
         let fnlike = |me: &Self, d| {
             let k = me.kind_of(d);
             k.is_function() || k == DeclKind::FunctionTemplate
