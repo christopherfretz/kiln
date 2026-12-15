@@ -3340,7 +3340,9 @@ The position must satisfy each step in order.
        literal or a literal-suffix helper call as above. Optional balanced
        parentheses are transparent to the proof. The shipped resource
        `<stdint.h>` has a separate inactive freestanding arm for
-       `UINT64_MAX`. The proof checks the wrapper contents and reports the
+       `UINT64_MAX` and `UINT32_MAX` (WP-5371). The audited replacements are
+       `UINT64_C(18446744073709551615)` and `UINT32_C(4294967295)`,
+       respectively. The proof requires the byte-exact wrapper and reports the
        observed exclusion of that arm as a separate dependency, including
        when it is the only skipped alternative. Every skipped definition must
        be accounted for and its arm must be
@@ -3766,6 +3768,26 @@ The position must satisfy each step in order.
        unknown names or standalone A6 with arm X (with no exact A5+A6 pair), and
        H2 admits only A6 with arm Y, combined discovery reports A5 `Unknown` and
        exactly arm Y. With H1 alone it reports A5 `Unknown` and no arms.
+     - **Hosted integer mentions (WP-5371).** A conditional test opens the
+       name even if its arm ends in `#error`. The error grants no waiver.
+       For R1 and R2, a bare mention of an open `UINT32_MAX` or `UINT64_MAX`
+       may discharge paste taint inherited through the audited alternative
+       above with **both** A5 for that name and A6 for every exclusion in
+       the integer proof. The full command record must have exactly one
+       live file definition, an object-like integer literal with optional
+       parentheses. No live helper call qualifies here. Every other read
+       definition must be an equal-value guarded fallback or the audited
+       resource row. The name cannot have its own paste, a function-like
+       definition, a prefix or command-line definition, an operation in a
+       lexed but never-entered header, an `#undef`, or macro-stack or pragma
+       taint. The per-command query supplies the same arm and skipped-include
+       receipts. Unknown receipts and an arm live in any instance refuse.
+       The proof excludes the freestanding arm, never a live provider's
+       include guard.
+       An argument can carry the pair only through stable, non-hot enclosing
+       macros without paste. This excludes platform wrappers even under A2'.
+       A replacement list referencing the name retains its ordinary closure.
+       Other hazards in the argument or enclosing arm still apply.
    - **Multi-hazard diagnostic mode (diagnostic-only, WP-5294).**
      The normal certification functions (`placement_admissible`,
      `placement_admissible_in`, and their `*_with_evidence` / `*_with_options`

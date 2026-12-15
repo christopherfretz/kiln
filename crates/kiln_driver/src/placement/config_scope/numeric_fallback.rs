@@ -473,6 +473,11 @@ const RESOURCE_STDINT_ALTERNATIVES: &[(&str, LiveConstant, &str)] = &[
         LiveConstant::Integer(18_446_744_073_709_551_615),
         "# define UINT64_MAX         UINT64_C(18446744073709551615)",
     ),
+    (
+        "UINT32_MAX",
+        LiveConstant::Integer(4_294_967_295),
+        "# define UINT32_MAX         UINT32_C(4294967295)",
+    ),
 ];
 
 /// The shipped resource wrapper has its own alternative limit definitions in
@@ -620,6 +625,76 @@ pub(super) fn prove<'a>(
     .ok()?;
     let deps = arm_receipts(index.sm, pp, *arms, deps, targets)?;
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
+}
+
+/// A direct mention can ignore the paste reached through the resource arm
+/// only after accounting for every definition. Keep this evidence out of
+/// the name closure: a caller or alias of the macro has no such proof.
+pub(super) fn index_mentions(
+    ast: &super::Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    interner: &Interner,
+    skipped: &super::SkippedHeaderCache,
+    table: &mut super::NameTable,
+) {
+    if table.all_unstable
+        || pp.scope() != kiln_pp::PpRecordScope::Full
+        || !super::macro_neutrality_record_complete(pp)
+    {
+        return;
+    }
+    let index = std::cell::LazyCell::new(|| NeutralityIndex::new(ast, sm, pp));
+    // Scoped to the unsigned maxima (WP-5371 N1): the signed rows keep the
+    // name-level route.
+    for &(name, _, _) in RESOURCE_STDINT_ALTERNATIVES
+        .iter()
+        .filter(|&&(n, _, _)| matches!(n, "UINT32_MAX" | "UINT64_MAX"))
+    {
+        let sym = interner.intern(name);
+        let Some(entry) = table.entries.get(&sym) else { continue };
+        if !entry.is_effective_open()
+            || !entry.hot_a5
+            || !entry.paste_star
+            || entry.any_func_like
+            || entry.has_paste
+            || entry.has_non_inert_pragma
+            || entry.defined_in_prefix
+            || entry.has_undef
+            || entry.cmdline
+            || table.pragma_pushed_or_popped.contains(&sym)
+            || skipped.files.values().any(|file| file.macro_ops.iter().any(|&(n, _)| n == sym))
+        {
+            continue;
+        }
+        let Some([live]) = index.defs_by_name.get(name).map(Vec::as_slice) else { continue };
+        // The command query also admits suffix helpers. Here the live body
+        // must be a literal, and no prefix may supply even a system row.
+        let body: Vec<_> = live.def.body().collect();
+        let [number] = unparenthesized(&body) else { continue };
+        if integer(sm, index.opts, *number, "").is_none()
+            || !ordinary_file(sm, pp, live.hash)
+            || pp
+                .skipped_macros()
+                .iter()
+                .any(|row| row.name() == Some(name) && !ordinary_file(sm, pp, row.hash))
+        {
+            continue;
+        }
+        if let Some(arms) = prove(&index, pp, || arms, name) {
+            table.numeric_mentions.insert(sym, arms);
+        }
+    }
+}
+
+fn ordinary_file(sm: &SourceManager, pp: &PpRecord, at: Loc) -> bool {
+    match pp.inclusion_of(sm, at) {
+        IncContext::Main => true,
+        IncContext::Inclusion(i) => std::iter::successors(Some(i), |&j| pp.inc(j).parent())
+            .all(|j| matches!(pp.inc(j).kind, IncKind::Include | IncKind::IncludeNext)),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
