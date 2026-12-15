@@ -4224,11 +4224,15 @@ The position must satisfy each step in order.
      the whole-unit `NameTable` candidate filter (`!hot_a5`, `!any_func_like`,
      `!unclosable_paste`, no `push_macro`/`pop_macro` or `all_unstable` taint)
      and evaluates locally to `Unknown(SkippedDefine)` in `NeutralityIndex`;
-     (iv) the live definition sits only under `Taken` include guards not
-     mentioning `N` (kept fail-closed on the R4 H3 gap path independently of
-     per-command neutrality's guarded-provider proof), and
-     `numeric_fallback::prove_definitions` certifies every skipped
-     `#define` row of that macro in `pp.skipped_macros` (entered files) as an
+     (iv) within the live definition's own file instance, its only
+     enclosing conditionals are `Taken` include guards that do not mention
+     `N`. H3 does not check conditionals enclosing the provider's
+     `#include` in the main file or an intervening header. If the include
+     is omitted, the identical-value fallback supplies `N`. This local
+     check is independent of per-command neutrality's guarded-provider
+     proof. In addition, `numeric_fallback::prove_definitions` certifies
+     every skipped `#define` row of that macro in `pp.skipped_macros`
+     (entered files) as an
      identical-value fallback guard (`#ifndef N` / `#if !defined(N)` after that
      single file integer definition with no `#undef`/`push_macro`/`pop_macro`)
      or a table-audited freestanding `#else` alternative in the shipped

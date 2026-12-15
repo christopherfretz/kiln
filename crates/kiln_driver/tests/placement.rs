@@ -19169,6 +19169,72 @@ struct Tracker {};
     }
 }
 
+/// WP-5304, R4 H3. A conditional around an include can select the
+/// equivalent fallback. Inside the provider, only include guards qualify.
+#[test]
+fn wp5304_h3_checks_the_provider_instance_not_its_includer() {
+    let dir = scratch::scratch("wp5304-conditional-provider");
+    let system = wp5296_system_fixture(dir.as_ref());
+    let definition = std::fs::read_to_string(system.join("limits-fixture.h")).unwrap();
+    std::fs::write(system.join("limits-cond.h"), format!("#ifdef __linux__\n{definition}#endif\n"))
+        .unwrap();
+    let conditional = "#ifdef __linux__\n#include <limits-fixture.h>\n#endif\n";
+    std::fs::write(dir.join("wrapper.h"), conditional).unwrap();
+    let fallback = "#if !defined(LIMIT)\n# define LIMIT 0xffffffffffffffffULL\n#endif\n";
+    let tracker = "namespace legacy {
+#if FEATURE
+struct Tracker {
+  unsigned long long epoch = LIMIT;
+};
+#else
+struct Tracker {};
+#endif
+}
+";
+    let live = "namespace [[vendor::ver(LIMIT)]] legacy {\nint stay();\n}\n";
+    let args = ["-isystem", system.to_str().unwrap(), "-D__linux__"];
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow =
+        PlacementOptions::with_a5_allowlist(["LIMIT"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // The fallback is chain 1 only when the first conditional is in
+        // unit.cpp. In the wrapper case that conditional belongs to wrapper.h.
+        for (include, chain) in [
+            (conditional, Some(1)),
+            ("#include \"wrapper.h\"\n", Some(0)),
+            ("#include <limits-cond.h>\n", None),
+        ] {
+            for (body, marker) in [(tracker, "struct Tracker {};"), (live, "int stay();")] {
+                let src = format!("{include}{fallback}{body}");
+                let cut = before(&src, marker);
+                with_front_end(dir.as_ref(), compat, &args, &src, PpRecordScope::Full, |u| {
+                    let found = u.at_opts(cut, &discover);
+                    let replay = u.at_opts(cut, &allow);
+                    let Some(chain_id) = chain else {
+                        assert!(found.is_err() && replay.is_err(), "{compat}: {src}");
+                        return;
+                    };
+                    let ev = found.unwrap_or_else(|e| panic!("{compat}: {e:?}\n{src}"));
+                    assert_eq!(ev.placement.opening, u.ns("legacy"));
+                    assert!(
+                        ev.assumptions.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    );
+                    assert!(
+                        ev.assumptions.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                    );
+                    assert_eq!(
+                        ev.assumed_external_macros,
+                        AssumedExternalMacros::Known(["LIMIT".to_owned()].into())
+                    );
+                    let arm = wp5296_fallback_arm(&u, &src, chain_id, "#if !defined(LIMIT)");
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known([arm].into()));
+                    assert_eq!(replay, Ok(ev), "{compat}: {src}");
+                });
+            }
+        }
+    }
+}
+
 /// WP-5304, spec/ast.md §4.3.1: real hosted `<stdint.h>` `UINT64_MAX` fallback
 /// in an R4 H3 gap certifies with exact A5 + A6 receipts, refuses when non-open
 /// (`A5Deps::None` without a user fallback guard), and refuses under
