@@ -2,6 +2,7 @@
 //! binding separately at each site. An inactive or later definition alone
 //! cannot close an externally supplied name.
 mod platform;
+mod products;
 use super::pieces::Pieces;
 pub(super) use platform::Platform;
 
@@ -271,19 +272,15 @@ impl Inputs {
     /// extend the closure. Other products are checked lazily against the
     /// site's final `Pieces` by `pasted_result_is_closed`.
     fn candidates<'a>(&self, table: &NameTable, syms: &'a Interner) -> Vec<(&'a str, Symbol)> {
-        let mut names = self
-            .defs
+        self.defs
             .keys()
             .chain(table.entries.keys())
             .chain(&table.used_in_body_or_running)
             .map(|&id| (syms.as_str(id), id))
-            .collect::<Vec<_>>();
-        names.sort_unstable_by_key(|&(name, _)| name);
-        names.dedup();
-        names
+            .collect()
     }
 
-    pub(super) fn resolve(&self, table: &mut NameTable, cx: &Context<'_>) {
+    pub(super) fn resolve(&self, table: &mut NameTable, cx: &Context<'_>) -> bool {
         let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
         for &base in cx.systems {
             if let Some((file, _)) = cx.sm.offset_of(base) {
@@ -294,6 +291,10 @@ impl Inputs {
         // Only sites which actually follow ## need the spelling index. Later
         // mark_tested calls add no new definitions or running identifiers.
         let mut candidates = None;
+        // Site-dependent dominance selects the lists. Their individual
+        // frontiers depend only on the first-argument proof and the
+        // current wrapper policy, which is fixed throughout this pass.
+        let mut summaries = FxHashMap::default();
         table.paste_sites.clear();
         let errors: FxHashSet<_> = self
             .errors
@@ -307,7 +308,13 @@ impl Inputs {
             }
             let at = cx.position(site.at, own);
             let mut reach = Reach::default();
-            reach.follow(cx, &site.expression, &[], None);
+            let mut products = products::Products::default();
+            let written = Summary::read(cx, &site.expression, &[], None);
+            reach.include(&written);
+            let defined = site
+                .expression
+                .iter()
+                .any(|a| matches!(a, Atom::Ident(id, _) if cx.syms.as_str(*id) == "defined"));
             loop {
                 while let Some(sym) = reach.pending.pop() {
                     let defs = self.defs.get(&sym).map_or(&[][..], Vec::as_slice);
@@ -336,44 +343,70 @@ impl Inputs {
                     if !user && !platform_only {
                         table.mark_tested_opt(sym, site.witness);
                     }
-                    for (def, origin) in defs.iter().zip(origins.iter()) {
+                    for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
                         if !platform_only || origin.at(cx, &at) {
                             let numeric = def
                                 .params
                                 .first()
                                 .copied()
                                 .filter(|_| reach.numeric_first.contains(&sym));
-                            reach.paste |= def.body.contains(&Atom::Punct(Punct::HashHash));
-                            reach.follow(cx, &def.body, &def.params, numeric);
+                            let summary =
+                                summaries.entry((sym, index, numeric)).or_insert_with(|| {
+                                    Summary::read(cx, &def.body, &def.params, numeric)
+                                });
+                            reach.include(summary);
                         }
                     }
+                }
+                // Prescan can start outside any written call group. A
+                // replacement may supply the opening paren, or a paste
+                // may synthesize the callee before a written group.
+                if defined && reach.unclosed {
+                    table.note_defined_in_body(site.witness);
+                    return false;
                 }
                 if !reach.paste {
                     break;
                 }
-                let names = candidates.get_or_insert_with(|| self.candidates(table, cx.syms));
-                let Some(pieces) = reach.derive(cx.syms, names) else {
-                    // The same unit-wide refusal as a written macro-body
-                    // defined. No A5 or A6 choice can reconstruct the operands.
+                let index = candidates.get_or_insert_with(|| {
+                    products::Index::new(cx.syms, self.candidates(table, cx.syms))
+                });
+                if reach.opaque || !products.advance(index, &mut reach, defined) {
                     table.note_defined_in_body(site.witness);
-                    return;
-                };
+                    return false;
+                }
                 if reach.pending.is_empty() {
-                    table.paste_sites.push(pieces);
+                    table.paste_sites.push(products.pieces);
                     break;
                 }
             }
             reach.check_reads(cx, site);
         }
+        true
     }
+}
+
+/// Local closure frontier for one replacement list. Neither stringified
+/// parameters nor paste parameters are literal pieces. A stringified
+/// argument is a string literal and adds no identifier to the frontier.
+#[derive(Default)]
+struct Summary {
+    parts: Vec<Symbol>,
+    edges: Vec<(Symbol, bool)>,
+    exempt: Vec<Symbol>,
+    paste: bool,
+    opaque: bool,
+    unclosed: bool,
 }
 
 #[derive(Default)]
 struct Reach {
     seen: FxHashSet<Symbol>,
     parts: FxHashSet<Symbol>,
+    fresh: Vec<Symbol>,
     paste: bool,
     opaque: bool,
+    unclosed: bool,
     // A second call without the proof invalidates it permanently at
     // this site. Revisit the body so its paste operands become reachable.
     numeric_first: FxHashSet<Symbol>,
@@ -434,68 +467,34 @@ fn consumed(
         || matches!(&tokens[i+1..],[Atom::Punct(Punct::HashHash),other,..] if present(other))
 }
 
-impl Reach {
+impl Summary {
     /// Collect *all* pieces, even consumed operands and tokens in argument
     /// groups that do not themselves cause a replacement-list lookup.
     fn collect(&mut self, tokens: &[Atom], params: &[Symbol]) {
+        let mut depth = 0usize;
         for &atom in tokens {
             match atom {
                 Atom::Ident(id, clean) if !params.contains(&id) => {
-                    self.parts.insert(id);
+                    self.parts.push(id);
                     self.opaque |= !clean;
                 }
                 Atom::Number(id) => {
-                    self.parts.insert(id);
+                    self.parts.push(id);
                 }
                 Atom::EscapedNumber => self.opaque = true,
+                Atom::Punct(Punct::HashHash) => self.paste = true,
+                Atom::Punct(Punct::LParen) => depth += 1,
+                Atom::Punct(Punct::RParen) => depth = depth.saturating_sub(1),
                 _ => {}
             }
         }
+        self.unclosed = depth != 0;
     }
 
-    /// A product can name a macro which contributes fresh pieces, so
-    /// alternate derivation with ordinary reach until neither adds a name.
-    /// Each name is queued at most twice, including loss of a numeric proof.
-    fn derive(&mut self, syms: &Interner, names: &[(&str, Symbol)]) -> Option<Pieces> {
-        let mut pieces = Pieces::default();
-        for &part in &self.parts {
-            pieces.insert(syms.as_str(part));
-        }
-        if self.opaque
-            || pieces.can_form("defined")
-            || kiln_pp::Builtin::ALL.iter().any(|&(name, _)| pieces.can_form(name))
-        {
-            return None;
-        }
-        // A product must start with some proper first piece. Avoid a DP
-        // per identifier in large translation units for every test site.
-        for &part in &self.parts {
-            let prefix = syms.as_str(part);
-            let start = names.partition_point(|&(word, _)| word <= prefix);
-            for &(word, id) in &names[start..] {
-                if !word.starts_with(prefix) {
-                    break;
-                }
-                if (!self.seen.contains(&id) || self.numeric_first.contains(&id))
-                    && pieces.can_form(word)
-                    && (self.seen.insert(id) || self.numeric_first.remove(&id))
-                {
-                    self.pending.push(id);
-                }
-            }
-        }
-        Some(pieces)
-    }
-
-    fn follow(
-        &mut self,
-        cx: &Context<'_>,
-        tokens: &[Atom],
-        params: &[Symbol],
-        numeric: Option<Symbol>,
-    ) {
+    fn read(cx: &Context<'_>, tokens: &[Atom], params: &[Symbol], numeric: Option<Symbol>) -> Self {
+        let mut summary = Self::default();
         let mut i = 0;
-        self.collect(tokens, params);
+        summary.collect(tokens, params);
         let mut outer_call_end = 0;
         while i < tokens.len() {
             let t = tokens[i];
@@ -509,30 +508,23 @@ impl Reach {
             let builtin = is_pp_cond_builtin_op(word);
             // Feature-test *arguments* stay exempt, but the result of
             // __has_builtin(...) can supply an unspelled digit to a paste.
-            self.opaque |= super::is_fixed_builtin_macro(word);
+            summary.opaque |= super::is_fixed_builtin_macro(word);
             if builtin || word == "defined" || is_pp_cond_keyword(word) {
-                self.exempt.insert(id);
+                summary.exempt.push(id);
             } else {
                 let proven = numeric_actual(&tokens[i..], numeric);
-                if self.seen.insert(id) {
-                    if proven {
-                        self.numeric_first.insert(id);
-                    }
-                    self.pending.push(id);
-                } else if !proven && self.numeric_first.remove(&id) {
-                    self.pending.push(id);
-                }
+                summary.edges.push((id, proven));
             }
             // In a forwarded argument, prescan can expand even the operand
             // of a written defined, e.g. FWD(defined(CAT(a,b))).
             if word == "defined" && i <= outer_call_end {
-                self.opaque = true;
+                summary.opaque = true;
                 continue;
             }
             if word == "defined"
                 && let Some(Atom::Ident(arg, _)) = tokens.get(i)
             {
-                self.exempt.insert(*arg);
+                summary.exempt.push(*arg);
                 i += 1;
             } else if (builtin || word == "defined" || cx.wrappers.contains_key(&id))
                 && let Some((len, arity)) = group(&tokens[i..])
@@ -542,7 +534,7 @@ impl Reach {
             {
                 for tok in &tokens[i..i + len] {
                     if let Atom::Ident(arg, _) = tok {
-                        self.exempt.insert(*arg);
+                        summary.exempt.push(*arg);
                     }
                 }
                 i += len;
@@ -553,6 +545,35 @@ impl Reach {
                 // qualify for the direct wrapper exemption.
                 outer_call_end = i + len;
             }
+        }
+        summary
+    }
+}
+
+impl Reach {
+    fn add(&mut self, id: Symbol, proven: bool) {
+        if self.seen.insert(id) {
+            if proven {
+                self.numeric_first.insert(id);
+            }
+            self.pending.push(id);
+        } else if !proven && self.numeric_first.remove(&id) {
+            self.pending.push(id);
+        }
+    }
+
+    fn include(&mut self, summary: &Summary) {
+        self.paste |= summary.paste;
+        self.opaque |= summary.opaque;
+        self.unclosed |= summary.unclosed;
+        self.exempt.extend(&summary.exempt);
+        for &id in &summary.parts {
+            if self.parts.insert(id) {
+                self.fresh.push(id);
+            }
+        }
+        for &(id, proven) in &summary.edges {
+            self.add(id, proven);
         }
     }
 
