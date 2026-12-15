@@ -282,9 +282,9 @@ impl Sema<'_, '_> {
             };
             return (DeleteReason::Yes, notes);
         }
-        // Check anonymous records just like named ones. A struct can
-        // contain an anonymous union or another struct whose selected
-        // operation is deleted ([class.copy.ctor]/10, [class.copy.assign]/7).
+        if k != K::DefaultCtor && k != K::Dtor && bits.contains(DefinitionBits::ANONYMOUS) {
+            return (DeleteReason::No, Vec::new());
+        }
         let mut notes = Vec::new();
         if self.ast.decls.get(f).has(DeclFlags::IMPLICIT)
             && matches!(k, K::CopyCtor | K::CopyAssign)

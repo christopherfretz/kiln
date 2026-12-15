@@ -1360,18 +1360,8 @@ What still deletes them (`delete_for_variant_member`):
   deleted or user-provided. An anonymous union has no user-provided
   constructor.
 
-Copy and move members keep the variant-member rule. A class with an
-anonymous union is union-like, even if that class is itself an anonymous
-struct ([class.union.anon]). The rule applies to the union and to its
-enclosing class. Each enclosing record also checks the operations selected
-for its subobjects ([class.copy.ctor]/10, [class.copy.assign]/7). Selecting
-a deleted operation propagates deletion through every enclosing anonymous
-struct to the named owner. A usable non-trivial operation on an ordinary
-non-variant member remains valid. Construction and assignment traits see
-the deletion before any call. A use of a deleted operation is diagnosed
-at the call or assignment, with a note at the subobject.
-
-Earlier modes keep all the old rules and diagnostics
+Copy and move members keep the variant-member rule. Earlier modes keep
+all the old rules and diagnostics
 (`tests/conformance/class.union/trivial-union-cxx26.cpp`,
 `trivial-union-deleted-cxx26.cpp`, `trivial-union-cxx23.cpp`). GCC 17
 is the only implementation; clang 22 and GCC 16.1 do not implement it.
