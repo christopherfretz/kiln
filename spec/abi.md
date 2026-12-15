@@ -2831,18 +2831,26 @@ members even when the template is an alias or its class emits no
 symbols. A template parameter has no ABI group. This also applies to
 a parameter of a template template parameter. Use the instantiated
 closure's semantic context, which can be a namespace, a class
-specialization or the function that instantiated an alias. When that
-context has external linkage, each externally visible member gets its
-own external group. The code generator's visibility test excludes
-internal members.
+specialization or the function that instantiated an alias. A member
+visible outside the object file gets its own group with that context's
+external or module linkage ([basic.link], [temp.param]).
 
-An implicit member emitted only on use contributes no group if it has
-neither a use nor a body. A direct call therefore needs no conversion
-or static invoker. A conversion to a function pointer can require both
-along with the call operator. When the template parameter prevents
-identity encoding, the member contributes an explicit `Identity`
-unknown to the reverse query, independently of any variable or class
-using the closure.
+When following a closure's written owners yields no attributable group,
+each externally visible member still needs a record. This includes an
+instantiated lambda in the defining type of an alias template, even
+without a default argument. A dependent pattern omitted from the record
+cannot stand in for an emitted member. Give the member an explicit
+`Identity` unknown so a reverse query cannot report a complete result
+that silently omits it. This also applies when the template parameter
+prevents identity encoding.
+
+The code generator's visibility test excludes internal members. For
+closure members recorded separately, an implicit member emitted only on
+use contributes no group if every redeclaration lacks both a use and a
+body. Apply that rule to each nested closure, including one in a call
+operator's default argument. A direct call needs no conversion or static
+invoker. A function-pointer conversion can require both helpers along
+with the call operator ([expr.prim.lambda.closure]).
 
 ### Symbol dependencies (WP-5336)
 

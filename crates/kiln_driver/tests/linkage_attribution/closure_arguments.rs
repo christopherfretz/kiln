@@ -480,3 +480,172 @@ fn template_default_conversion_helpers_require_a_use() {
         });
     }
 }
+
+/// Check the whole reverse result. Extra implicit conversion operators,
+/// invokers or destructors would make an otherwise exact query partial.
+fn check_closure_operators(source: &str, linkage: Linkage, count: usize) {
+    parse(source, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let name = DeclName::ident(fe.ast.symbols().get("n").unwrap());
+        let ns = fe.ast.lookup_local(fe.ast.tu, name).single().unwrap();
+        let ns_key = decl_identity_key(fe.ast, fe.sm, ns, None).unwrap();
+        let mut expected = Vec::new();
+        for (entity, op) in tu.entities.iter().enumerate() {
+            if fe.ast.call_op_lambda(op.decl).is_none() {
+                continue;
+            }
+            assert_eq!(op.linkage, linkage, "{source}: {op:?}");
+            assert_eq!(op.emission, Emission::OnUse(OnUse::Inline));
+            assert_eq!(op.symbols.as_ref().unwrap_err(), &LinkageUnknown::Identity);
+            assert!(op.key.is_none());
+            expected.push(Undetermined {
+                entity,
+                symbol: None,
+                cause: AttributionUnknown::SymbolSet(LinkageUnknown::Identity),
+            });
+        }
+        assert_eq!(expected.len(), count, "{source}: {expected:?}");
+        for mover in [&*ns_key, key(&tu, "u")] {
+            compare(&tu, &[mover]);
+            let DependencyMatches::Partial { undetermined, .. } = tu.symbols_depending_on(&[mover])
+            else {
+                panic!("missing operator in {source}");
+            };
+            assert_eq!(undetermined, expected, "{source}");
+        }
+    });
+}
+
+const TT_CLASS: &str = "template<class X> struct W { using type = X; };
+    template<template<class G = decltype([](int x){ return x; })> class TT = W>
+    struct B { using type = typename TT<>::type; };";
+
+/// [basic.link], [temp.arg.template], [module.interface]. A non-exported
+/// specialization or instantiating function has module linkage. Exporting
+/// the class or instantiating a namespace default gives the external control.
+#[test]
+fn module_linkage_does_not_hide_template_default_operators() {
+    let alias = "template<class X> using W = X;
+        template<template<class G = decltype([](int x){ return x; })> class TT = W>
+        using Al = TT<>;";
+    let function = "template<class X> struct W { using type = X; };
+        template<template<class G = decltype([](int x){ return x; })> class TT = W>
+        int f(int y) { return typename TT<>::type{}(y); }";
+    let direct = "template<class G = decltype([](int x){ return x; })>
+        struct B { using type = G; };";
+    for (export, declaration, call, linkage) in [
+        ("", TT_CLASS, "n::B<>::type{}(1)", Linkage::Module),
+        ("", alias, "n::Al<>{}(1)", Linkage::Module),
+        ("", function, "n::f(1)", Linkage::Module),
+        ("export", TT_CLASS, "n::B<>::type{}(1)", Linkage::External),
+        ("", direct, "n::B<>::type{}(1)", Linkage::External),
+    ] {
+        check_closure_operators(
+            &format!(
+                "export module m;
+                {export} namespace n {{ {declaration} }}
+                inline int u() {{ return {call}; }}
+                export int use() {{ return u(); }}"
+            ),
+            linkage,
+            1,
+        );
+    }
+}
+
+/// [expr.prim.lambda.closure], [dcl.fct.default]. Only the call operators
+/// in the outer body and default argument are used. No conversion is required.
+#[test]
+fn nested_closures_omit_unused_implicit_members() {
+    for (lambda, argument, count) in [
+        ("[](int x){return [](int y){return y * 2;}(x);}", "1", 2),
+        ("[](int x = [](int y){return y * 2;}(3)){return [](int u){return u;}(x);}", "", 3),
+    ] {
+        let declaration = TT_CLASS.replace("[](int x){ return x; }", lambda);
+        check_closure_operators(
+            &format!(
+                "namespace n {{ {declaration} }}
+                inline int u() {{ return n::B<>::type{{}}({argument}); }}
+                int use() {{ return u(); }}"
+            ),
+            Linkage::External,
+            count,
+        );
+    }
+}
+
+/// [temp.alias], [expr.prim.lambda.closure]. The alias is the written
+/// owner and provides no linkage group. There is no default argument.
+#[test]
+fn unowned_instantiated_alias_operator_is_explicitly_undetermined() {
+    for (prefix, export, linkage) in
+        [("", "", Linkage::External), ("export module m;", "export", Linkage::Module)]
+    {
+        check_closure_operators(
+            &format!(
+                "{prefix}
+                namespace n {{ template<class T> using A = decltype([](T x){{ return x; }}); }}
+                inline int u() {{ return n::A<int>{{}}(1); }}
+                {export} int use() {{ return u(); }}"
+            ),
+            linkage,
+            1,
+        );
+    }
+}
+
+/// [expr.prim.lambda.closure]. Converting the inner lambda needs both
+/// helpers, while the outer lambda still has only its call operator.
+#[test]
+fn nested_conversion_retains_both_used_helpers() {
+    let declaration = TT_CLASS
+        .replace("[](int x){ return x; }", "[](int x){ return (+[](int y){return y * 2;})(x); }");
+    let src = format!(
+        "namespace n {{ {declaration} }}
+         inline int u() {{ return n::B<>::type{{}}(1); }}
+         int use() {{ return u(); }}"
+    );
+    parse(&src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let mover = key(&tu, "u");
+        compare(&tu, &[mover]);
+        let DependencyMatches::Partial { undetermined, .. } = tu.symbols_depending_on(&[mover])
+        else {
+            panic!("missing converted lambda");
+        };
+        let outer = "n::B<>::(anonymous class)::operator()";
+        let inner = format!("{outer}(int)::(anonymous class)");
+        let mut expected = BTreeSet::from([
+            outer.to_owned(),
+            format!("{inner}::operator()"),
+            format!("{inner}::operator int (*)(int)"),
+            format!("{inner}::__invoke"),
+        ]);
+        for missing in undetermined {
+            let entry = &tu.entities[missing.entity];
+            assert!(expected.remove(entry.qualified_name.as_ref()), "{entry:?}");
+            assert_eq!(entry.linkage, Linkage::External);
+            assert_eq!(missing.cause, AttributionUnknown::SymbolSet(LinkageUnknown::Identity));
+        }
+        assert!(expected.is_empty(), "{expected:?}");
+    });
+}
+
+/// [basic.link]. The closure in an anonymous namespace's class
+/// specialization has internal visibility even when called from outside.
+#[test]
+fn anonymous_template_template_default_stays_local() {
+    let src = format!(
+        "namespace {{ namespace n {{ {TT_CLASS} }} }}
+         inline int u() {{ return n::B<>::type{{}}(1); }}
+         int use() {{ return u(); }}"
+    );
+    parse(&src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        assert!(fe.ast.decls.ids().any(|d| fe.ast.call_op_lambda(d).is_some()));
+        assert!(!tu.entities.iter().any(|e| fe.ast.call_op_lambda(e.decl).is_some()));
+        let mover = key(&tu, "u");
+        compare(&tu, &[mover]);
+        assert!(matches!(tu.symbols_depending_on(&[mover]), DependencyMatches::Complete(_)));
+    });
+}
