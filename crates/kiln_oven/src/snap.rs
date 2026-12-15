@@ -42,6 +42,7 @@
 //! | `fold_float_ub`, `addr_int`, `fold_leaks`, `fold_c_static` | transient, at rest | set by codegen around its folds: false |
 //! | `srcloc_root`, `bound_obj`, `let_pending` | transient, at rest | `None`, empty |
 //! | `stack`, `cleanups`, `ctx_depth` | transient, at rest | empty, 0: no evaluation runs |
+//! | `observe_indirect_calls` | transient, at rest | false: no indirect call observer is active |
 //! | `run` | transient, at rest | no memoizable call pending; its flags and counters are set when an evaluation starts |
 //! | `contract_violated`, `msg_chars`, `subst_binds` | transient | the last evaluation's outputs and inputs, reset |
 //! | `regs`, `scratch`, `inner` | transient | registers and reused buffers, reset |
@@ -148,6 +149,9 @@ impl Oven {
         let busy = |what: &str| Err(format!("Oven.{what}"));
         if self.ctx_depth != 0 {
             return busy(&format!("ctx_depth: {} evaluations are running", self.ctx_depth));
+        }
+        if self.observe_indirect_calls {
+            return busy("observe_indirect_calls: an indirect call observer is active");
         }
         if !allow_host && self.host.handler.is_some() {
             // What a host call produced belongs to this compilation
@@ -309,6 +313,7 @@ impl Oven {
             cleanups: _,
             exc,
             memo,
+            observe_indirect_calls: _,
             stats: _,
             run: _,
             scratch: _,

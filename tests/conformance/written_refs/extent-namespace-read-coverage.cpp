@@ -14,8 +14,8 @@
 // a template's head bit (WP-5106), a concept's bit (WP-5125), or a
 // template pattern's requires-clause and default-argument bits (WP-5095),
 // and keeps its name; generic lambdas' rows are `k` rows (WP-5089, at the
-// end). `o` rows are conservative charges (no flip); `c` rows are clean
-// and complete.
+// end). `o` rows began as conservative charges (`oO1`, `oO2`, `oO4` are
+// now complete under WP-5099); `c` rows are clean and complete.
 // (All former open `g` rows in this file are now closed and charged.)
 //@ std: c++20
 //@ args: -fclang-compat=22 -fkiln-written-ref-keys
@@ -210,10 +210,10 @@ template <class T> using XLCC = IC<bool, lcc() && sizeof(T)>;
 using oLCC = XLCC<int>;
 
 // A `noexcept` operator, a requires-expression and two traits over
-// non-template classes with no miss, in a namespace-scope declaration: the
-// constant-evaluation walk's default-deny charges them (conservative, `o`
-// rows), since such a class's facts can come from reads no bit holds (the
-// `kR` rows below).
+// non-template classes with no miss, in a namespace-scope declaration: under
+// WP-5099, `oO1`, `oO2`, `oO3` (complete since WP-5058) and `oO4` stay
+// complete through their closed proofs, while the value-flipping `kR` rows
+// below still charge.
 struct PlainB {};
 struct PlainD : PlainB { int x; };
 constexpr bool n1 = noexcept(PlainD());
