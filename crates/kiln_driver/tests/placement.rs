@@ -10,6 +10,8 @@ mod wp5315;
 mod wp5319;
 #[path = "placement/wp5319_arms.rs"]
 mod wp5319_arms;
+#[path = "placement/wp5319_annotation.rs"]
+mod wp5319_annotation;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
