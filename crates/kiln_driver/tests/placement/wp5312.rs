@@ -322,7 +322,7 @@ fn wp5312_sibling_context_and_declaration_boundaries() {
     ] {
         check_extra(&dir, &format!("#if 0\n{extra}\n#endif"), false);
     }
-    let safe = "#if 0\n#if 1\nint n;\n#else\n;\n#endif\nclass OLD(\"x\") Foo;\n#endif";
+    let safe = "#if 0\n#if 1\nint witness;\n#else\n;\n#endif\nclass OLD(\"x\") Foo;\n#endif";
     check_extra(&dir, safe, true);
 }
 
