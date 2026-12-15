@@ -199,6 +199,24 @@ fn wp5309_open_object_requires_a5() {
                 );
                 assert!(u.at_opts(cut, &without).is_err());
                 assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err());
+                let query =
+                    |opts| external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", opts);
+                let allowed = query(&with);
+                assert_eq!(allowed.verdict, ExternalMacroNeutrality::HeadNeutral);
+                assert_eq!(
+                    allowed.assumptions,
+                    PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                        .union(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                );
+                for denied in [&without, &PlacementOptions::with_a6()] {
+                    let answer = query(denied);
+                    assert_eq!(
+                        answer.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
+                    );
+                    assert_eq!(answer.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::None);
+                }
             });
         }
     }
@@ -674,19 +692,19 @@ fn wp5309_skipped_object_path() {
     path_case(
         "raw conditional include",
         &[
-            ("defs.h", "#ifdef ENABLE_END\n#define END\n#else\n#endif\n"),
+            ("defs.h", "#ifdef PROVIDER\n#define END\n#else\n#endif\n"),
             ("use.h", "#if HIDE\nEND\n#endif\n"),
         ],
-        "#define ENABLE_END 1\n#ifdef ENABLE_END\n#include \"defs.h\"\n#else\n#endif\n#include \"use.h\"\nAPI int visible();",
+        "#define PROVIDER 1\n#ifdef PROVIDER\n#include \"defs.h\"\n#else\n#endif\n#include \"use.h\"\nAPI int visible();",
         true,
     );
     path_case(
         "raw later conditional include",
         &[
-            ("defs.h", "#ifdef ENABLE_END\n#define END\n#else\n#endif\n"),
+            ("defs.h", "#ifdef PROVIDER\n#define END\n#else\n#endif\n"),
             ("use.h", "#if HIDE\nEND\n#endif\n"),
         ],
-        "#include \"use.h\"\n#define ENABLE_END 1\n#ifdef ENABLE_END\n#include \"defs.h\"\n#else\n#endif\nAPI int hidden();",
+        "#include \"use.h\"\n#define PROVIDER 1\n#ifdef PROVIDER\n#include \"defs.h\"\n#else\n#endif\nAPI int hidden();",
         false,
     );
 }
