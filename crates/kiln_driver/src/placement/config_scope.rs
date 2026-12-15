@@ -14276,25 +14276,23 @@ pub(crate) fn external_macro_neutrality_with_options(
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            match deps {
-                A6Deps::None if external.is_none() => plain(ExternalMacroNeutrality::HeadNeutral),
-                A6Deps::None => ExternalMacroNeutralityEvidence {
-                    verdict: ExternalMacroNeutrality::HeadNeutral,
-                    assumptions: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL,
-                    assumed_observed_arms: AssumedObservedArms::None,
-                },
-                deps => ExternalMacroNeutralityEvidence {
-                    verdict: ExternalMacroNeutrality::HeadNeutral,
-                    assumptions: if external.is_none() {
-                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
-                    } else {
-                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
-                            .union(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
-                    },
-                    assumed_observed_arms: deps.to_public(),
-                },
-            }
+            neutral_evidence(&external, &deps)
         }
+    }
+}
+
+fn neutral_evidence(external: &A5Deps, deps: &A6Deps) -> ExternalMacroNeutralityEvidence {
+    let mut assumptions = PlacementAssumptions::NONE;
+    if !external.is_none() {
+        assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+    }
+    if !deps.is_none() {
+        assumptions.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+    }
+    ExternalMacroNeutralityEvidence {
+        verdict: ExternalMacroNeutrality::HeadNeutral,
+        assumptions,
+        assumed_observed_arms: deps.to_public(),
     }
 }
 

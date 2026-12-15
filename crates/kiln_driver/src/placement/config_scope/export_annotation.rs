@@ -149,7 +149,7 @@ impl Context {
 
 /// Inspect skipped operands too, but never splice their tokens or
 /// parenthesis depth into the live stream. Each sibling starts with the
-/// opener's context. TextShape proves equal exit depths even under an inactive parent.
+/// opener's context. `TextShape` proves equal exit depths even under an inactive parent.
 struct Branch {
     incoming: Context,
     active: bool,
@@ -486,7 +486,7 @@ pub(super) fn positions(
     name: &str,
     arms: &CondArmMap,
     deps: &mut A6Deps,
-    request: Request<'_>,
+    request: &mut Request<'_>,
 ) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
@@ -724,7 +724,7 @@ pub(super) fn prove(
             name,
             arms,
             &mut deps,
-            Request { scratch, external, deprecated: false },
+            &mut Request { scratch, external, deprecated: false },
         )
     {
         return None;

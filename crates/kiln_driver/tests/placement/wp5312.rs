@@ -619,3 +619,46 @@ fn wp5312_isolated_header_eof() {
         }
     }
 }
+
+/// Exercise both direct and forwarded productions of a function-like
+/// annotation from an inactive definition referenced in live code.
+#[test]
+fn wp5312_skipped_call_in_live_producer() {
+    let dir = scratch::scratch("wp5312-skipped-call");
+    for (name, pieces) in
+        [("OLD", "OL,D"), ("GTEST_INTERNAL_DEPRECATED", "GTEST_INTERNAL_,DEPRECATED")]
+    {
+        for body in [
+            "#if 0\n#define VAL CAT(PIECES)(\"m\") 1\n#else\n#define VAL 1\n#endif\nint k = VAL;",
+            "#define EXPRQ(x) int k = x(\"m\") 1;\n#if 0\n#define USEQ EXPRQ(CAT(PIECES))\n#else\n#define USEQ int k = 1;\n#endif\nUSEQ",
+        ] {
+            let src = format!("{DEFS}{USE}{PASTE}{body}\n{CUT}")
+                .replace("OLD", name)
+                .replace("PIECES", pieces);
+            for compat in COMPATS {
+                with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast,
+                        u.sm,
+                        u.pp,
+                        name,
+                        &discover(),
+                    );
+                    assert!(
+                        matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)),
+                        "{src}\n{ev:?}"
+                    );
+                    assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+                    let cut = before(&src, "int moved");
+                    let allow = PlacementOptions::with_a5_allowlist([name])
+                        .with_a6_observed_configurations(true);
+                    assert!(u.at_opts(cut, &allow).is_err(), "{src}");
+                    if let Ok(found) = u.at_opts(cut, &discover()) {
+                        assert_eq!(found.assumed_external_macros, AssumedExternalMacros::Unknown);
+                    }
+                });
+            }
+        }
+    }
+}
