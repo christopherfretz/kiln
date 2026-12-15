@@ -11,6 +11,7 @@ pub use a7::{macro_name_status, paste_closure};
 mod compiler_call;
 mod export_annotation;
 mod numeric_fallback;
+mod skipped_definition;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13443,16 +13444,11 @@ fn is_skipped_literal_suffix_helper(
 /// `NonNeutral` always takes precedence over `Unknown`, and the third element
 /// lists all distinct known macro names referenced in the replacement list for
 /// transitive closure.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_pp_def_neutrality<'a>(
-    sm: &SourceManager,
-    syms: &'a Interner,
-    opts: LexOptions,
+    index: &NeutralityIndex<'a>,
     name: &str,
     d: &kiln_pp::Definition,
-    all_macro_names: &FxHashSet<&'a str>,
-    literal_suffix_helpers: &FxHashSet<&'a str>,
-    close_paste: impl FnOnce() -> bool,
+    paste_closed: bool,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     if d.def.is_builtin() {
         return if is_fixed_builtin_macro(name) {
@@ -13465,6 +13461,25 @@ fn analyze_pp_def_neutrality<'a>(
     let params = d.def.params();
     let variadic_param = if d.def.is_variadic() { params.last().copied() } else { None };
 
+    analyze_replacement(index, index.syms, name, params, variadic_param, &body, paste_closed)
+}
+
+/// Share the structural checks between live bodies and exact relexes. A skipped
+/// body uses a private interner, so its identifiers never escape this check.
+#[allow(clippy::too_many_lines)]
+fn analyze_replacement<'a>(
+    index: &NeutralityIndex<'_>,
+    syms: &'a Interner,
+    name: &str,
+    params: &[Symbol],
+    variadic_param: Option<Symbol>,
+    body: &[Token],
+    paste_closed: bool,
+) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
+    let sm = index.sm;
+    let opts = index.opts;
+    let all_macro_names = &index.all_macro_names;
+    let literal_suffix_helpers = &index.literal_suffix_helpers;
     let mut stack: Vec<BracketFrame> = Vec::new();
     let mut bracket_depths: Vec<usize> = Vec::new();
     let mut paren_only_depth = 0u32;
@@ -13620,11 +13635,11 @@ fn analyze_pp_def_neutrality<'a>(
         return (non_neutral, None, Vec::new());
     }
 
-    let unresolved_bare_alias = token_body_bare_alias_target(syms, name, params, &body)
+    let unresolved_bare_alias = token_body_bare_alias_target(syms, name, params, body)
         .is_some_and(|target| !all_macro_names.contains(target));
     // Closing the paste does not discharge an independent unresolved
     // alias, even when both occur in one definition.
-    let unknown = if has_paste && !close_paste() {
+    let unknown = if has_paste && !paste_closed {
         Some(UnknownNeutralityReason::TokenPaste)
     } else if unresolved_bare_alias {
         Some(UnknownNeutralityReason::MacroAlias)
@@ -13651,7 +13666,8 @@ struct NeutralityIndex<'a> {
     syms: &'a Interner,
     opts: LexOptions,
     defs_by_name: FxHashMap<&'a str, Vec<&'a kiln_pp::Definition>>,
-    skipped_define_names: FxHashSet<&'a str>,
+    pp: &'a PpRecord,
+    skipped_defines: FxHashMap<&'a str, Vec<&'a SkippedMacro>>,
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
@@ -13679,14 +13695,14 @@ impl<'a> NeutralityIndex<'a> {
                 defs.iter().all(|d| is_literal_suffix_helper(&d.def, syms)).then_some(name)
             })
             .collect();
-        let mut skipped_define_names = FxHashSet::default();
+        let mut skipped_defines: FxHashMap<&str, Vec<&SkippedMacro>> = FxHashMap::default();
         let mut scratch_syms = None;
         for row in pp.skipped_macros() {
             if row.is_define()
                 && let Some(name) = row.name()
             {
                 all_macro_names.insert(name);
-                skipped_define_names.insert(name);
+                skipped_defines.entry(name).or_default().push(row);
                 if literal_suffix_helpers.contains(name)
                     && !is_skipped_literal_suffix_helper(
                         sm,
@@ -13711,7 +13727,8 @@ impl<'a> NeutralityIndex<'a> {
             syms,
             opts,
             defs_by_name,
-            skipped_define_names,
+            pp,
+            skipped_defines,
             push_pop_names,
             all_macro_names,
             literal_suffix_helpers,
@@ -13777,23 +13794,21 @@ impl<'a> NeutralityIndex<'a> {
                         any_obj = true;
                     }
                 }
-                let (nn, unk, refs) = analyze_pp_def_neutrality(
-                    self.sm,
-                    self.syms,
-                    self.opts,
-                    name,
-                    d,
-                    &self.all_macro_names,
-                    &self.literal_suffix_helpers,
-                    || {
-                        let Some((proofs, policy)) = self.a7 else { return false };
-                        let Some(names) = proofs.admit_command(name, policy) else { return false };
-                        self.assumed_products
-                            .get_or_insert_with(BTreeSet::new)
-                            .extend(names.iter().cloned());
-                        true
-                    },
-                );
+                let products = self.a7.and_then(|(proofs, policy)| {
+                    if d.def.is_builtin()
+                        || !d.def.body().any(|t| t.kind == TokKind::Punct(Punct::HashHash))
+                    {
+                        return None;
+                    }
+                    proofs.admit_command(name, policy)
+                });
+                let (nn, unk, refs) =
+                    analyze_pp_def_neutrality(self, name, d, products.is_some());
+                if let Some(names) = products {
+                    self.assumed_products
+                        .get_or_insert_with(BTreeSet::new)
+                        .extend(names.iter().cloned());
+                }
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
@@ -13857,7 +13872,9 @@ impl<'a> NeutralityIndex<'a> {
         };
         let verdict = if let Some(u) = unknown {
             ExternalMacroNeutrality::Unknown(u)
-        } else if self.skipped_define_names.contains(name) {
+        } else if let Some(rows) = self.skipped_defines.get(name)
+            && !skipped_definition::prove(self, name, rows)
+        {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine)
         } else if self.push_pop_names.contains(name) {
             ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PushPopMacro)
