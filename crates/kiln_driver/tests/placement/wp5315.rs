@@ -740,3 +740,6 @@ fn wp5315_forwarded_integer_suffix_in_a_condition() {
         }
     }
 }
+
+#[path = "wp5315_c_prime.rs"]
+mod c_prime;
