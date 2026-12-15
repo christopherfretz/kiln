@@ -262,3 +262,66 @@ fn anonymous_types_without_a_linkage_name_stay_unknown() {
         });
     }
 }
+
+/// [dcl.enum] names the type in the semantic scope of the enclosing
+/// class. The typedef name still wins under [dcl.typedef]/9.
+#[test]
+fn class_enum_keys_reach_methods_and_external_signatures() {
+    use std::fmt::Write as _;
+    let dir = scratch("wp5341-class-enum");
+    let path = dir.join("unit.cpp");
+    let fixture = include_str!("class_enums.cpp");
+    stable(fixture, "wp5341-class-enum-move");
+    for compat in [19, 22] {
+        for prefix in ["", "struct Unrelated { enum { s1 }; };\n"] {
+            let actual = parse(&path, &format!("{prefix}{fixture}"), compat, |fe| {
+                let ast = fe.ast;
+                let mut out = String::new();
+                let mut keys = BTreeSet::new();
+                let s = lookup(ast, ast.tu, "S");
+                let w = lookup(ast, ast.tu, "W");
+                let t = lookup(ast, w, "T");
+                let mut add = |label: &str, d| {
+                    let k = decl_identity_key(ast, fe.sm, d, None)
+                        .unwrap_or_else(|| panic!("missing {label} ({d:?})"));
+                    write!(out, "{label}\t").unwrap();
+                    for b in &k {
+                        write!(out, "{b:02x}").unwrap();
+                    }
+                    out.push('\n');
+                    assert!(keys.insert(k), "duplicate key for {label}");
+                };
+                for (label, scope, name) in
+                    [("S::s1", s, "s1"), ("S::s2", s, "s2"), ("W::T::w1", t, "w1")]
+                {
+                    let enumerator = lookup(ast, scope, name);
+                    let tag = ast.semantic_parent(enumerator).unwrap();
+                    assert_eq!(ast.decls.get(tag).kind(), DeclKind::Enum);
+                    add(&format!("enum {label}"), tag);
+                    add(label, enumerator);
+                }
+                for (label, name) in [("TT<int>::tt1", "h3"), ("TT<long>::tt1", "h4")] {
+                    let decl = lookup(ast, ast.tu, name);
+                    let proto = ast.types.proto(ast.decls.get(decl).ty().unwrap()).unwrap();
+                    let tag = ast.types.as_enum(ast.types.params(proto)[0]).unwrap();
+                    add(&format!("enum {label}"), tag);
+                    add(label, lookup(ast, ast.semantic_parent(tag).unwrap(), "tt1"));
+                }
+                for (label, scope, name) in [
+                    ("S::SE", s, "SE"),
+                    ("S::m", s, "m"),
+                    ("S::m2", s, "m2"),
+                    ("::h", ast.tu, "h"),
+                    ("::h2", ast.tu, "h2"),
+                    ("W::h", w, "h"),
+                    ("::h3", ast.tu, "h3"),
+                    ("::h4", ast.tu, "h4"),
+                ] {
+                    add(label, lookup(ast, scope, name));
+                }
+                out
+            });
+            assert_eq!(actual, include_str!("class_enums.tsv"));
+        }
+    }
+}

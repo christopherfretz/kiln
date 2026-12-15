@@ -33,12 +33,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         }
         // [dcl.enum] gives an unnamed unscoped enum without a
         // linkage typedef its first enumerator as a name for linkage.
-        // A physical position cannot distinguish insertions from moves.
-        if node.kind() != DeclKind::Enum
-            || node.has(DeclFlags::IMPLICIT)
-            || ast.is_scoped_enum(d)
-            || !self.namespace_level(d)
-        {
+        // The semantic parent already distinguishes equal enumerator
+        // spellings in different classes and template specializations.
+        if node.kind() != DeclKind::Enum || node.has(DeclFlags::IMPLICIT) || ast.is_scoped_enum(d) {
             return None;
         }
         let first =
@@ -47,12 +44,6 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         enumerator.as_ident()?;
         self.out.push(FIRST_ENUMERATOR);
         self.identity_name(enumerator)
-    }
-
-    fn namespace_level(&self, d: DeclId) -> bool {
-        self.ast.semantic_parent(d).is_some_and(|p| {
-            matches!(self.ast.decls.get(p).kind(), DeclKind::Namespace | DeclKind::TranslationUnit)
-        })
     }
 }
 

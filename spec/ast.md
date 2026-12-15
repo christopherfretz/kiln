@@ -14002,9 +14002,12 @@ declaration identities. The first qualifying declarator supplies the
 name. A subsequent typedef of a previously declared type cannot change
 its identity. A C-linkage function retains its C name domain.
 
-An unnamed, unscoped namespace-scope enumeration without a typedef
-name for linkage uses its first enumerator as its linkage name
-([dcl.enum]). This name is encoded distinctly from ordinary tag names
+An unnamed, unscoped enumeration at namespace or class scope without
+a typedef name for linkage uses its first enumerator as its linkage
+name ([dcl.enum]). The enclosing scope, including any template
+arguments of a class specialization, is part of the key. Function
+signatures use the same enum identity. The enumerator name is
+encoded distinctly from ordinary tag names
 and linkage typedefs. A declaration's position and physical source
 path do not enter its identity. An unnamed record without a linkage
 typedef, or an unnamed enumeration with neither a linkage typedef nor
