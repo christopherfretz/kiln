@@ -4103,8 +4103,10 @@ Admission reports the first failed check in this order.
     template-id's primary. A directly written pre-paste friend with a
     detached entity and a named class specialization can also conflict with
     a corresponding overload in the receiving namespace. Compare the
-    parameters and template heads at the namespace template depth. Keep the
-    conflict if an enclosing class parameter leaves correspondence undecided.
+    parameters and template heads at the namespace template depth. Keep a
+    possible conflict when the signature depends on an enclosing class
+    parameter, including a non-template friend such as `friend int f(T);`.
+    An independently distinguishable overload is still admissible.
     An ordinary friend must belong to the receiving namespace after the edit. A directly written unqualified friend that
     declares a function or function template in a namespace-scope primary
     class template before the paste does not conflict if the observed

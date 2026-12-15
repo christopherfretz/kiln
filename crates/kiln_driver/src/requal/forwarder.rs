@@ -562,6 +562,10 @@ impl Admission<'_, '_, '_> {
                     FriendEntity::NewFriendOnly(decl) => {
                         (decl, family_named && binding.deferred_to_instantiation)
                     }
+                    FriendEntity::NamedPerSpecialization(_) if family_named => {
+                        let Some((decl, _)) = written_target else { continue };
+                        (decl, true)
+                    }
                     _ => continue,
                 },
                 FriendBindingRule::Ordinary
@@ -876,7 +880,21 @@ fn detached_pattern_friend_matches(ast: &Ast, brought: DeclId, friend: DeclId) -
                 return false;
             }
         }
-        (None, None) => {}
+        (None, None) => {
+            // A non-template friend can still name parameters of the class
+            // template declaring it. None of those levels exist on the
+            // namespace overload.
+            let Some(class_template) = ast
+                .decls
+                .lexical_ctx(b.0)
+                .and_then(|class| ast.described_template(class))
+                .and_then(|template| ast.template_info(template))
+            else {
+                return false;
+            };
+            let depth = ast.templates.param_list(class_template.params).depth;
+            compare.shift = DepthShift::new(0, depth.saturating_add(1));
+        }
         _ => return false,
     }
     let types = &ast.types;

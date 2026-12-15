@@ -1391,6 +1391,7 @@ fn driver_forwarder_checks_named_pre_paste_pattern_friend_families() {
     const H_WITH_INLINE: &str = "template<class T> struct H { static inline legacy::C<T> s{}; };";
     for (moved, friend, name) in [
         ("int f(int) { return 1; }", "friend int f(int);", "f"),
+        ("int f(int) { return 1; }", "friend int f(T);", "f"),
         ("int f(int);", "friend int f(int) { return 2; }", "f"),
         ("template<class U> int t(U) { return 1; }", "template<class U> friend int t(U);", "t"),
     ] {
@@ -1466,6 +1467,7 @@ fn driver_forwarder_checks_named_pre_paste_pattern_friend_families() {
 fn driver_forwarder_preserves_unrelated_detached_pattern_friends() {
     for (scope, moved, friend, name) in [
         ("legacy", "int f(int);", "friend int f(char) { return 2; }", "f"),
+        ("legacy", "int f(int);", "friend int f(T, int);", "f"),
         ("other", "int f(int);", "friend int f(int) { return 2; }", "f"),
         (
             "legacy",
