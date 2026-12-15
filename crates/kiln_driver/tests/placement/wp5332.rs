@@ -362,10 +362,10 @@ fn wp5332_paste_consumption_requires_a_nonempty_neighbour() {
         );
         check(&dir, label, &src, &[], admit);
     }
-    // WP-5333 must open the product HAVE_Z formed from these pieces.
+    // WP-5333 opens the product HAVE_Z formed from these pieces.
     // Neither HA nor VE_Z alone is a use of the product.
     let src = format!("#define MK HA ## VE_Z\n#if 1\n#elif MK\n#endif\n{FRAME}");
-    check(&dir, "product-gap", &src, &[], true);
+    check(&dir, "pasted-product", &src, &[], false);
 }
 
 #[test]
