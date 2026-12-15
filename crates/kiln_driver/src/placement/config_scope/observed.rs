@@ -230,7 +230,7 @@ impl Use<'_> {
 }
 
 /// The local neutrality walker has already checked every live definition
-/// before returning SkippedDefine. Only allow this last obstacle to be
+/// before returning `SkippedDefine`. Only allow this last obstacle to be
 /// removed when the table also records an executed user definition.
 pub(super) fn neutrality(
     ast: &super::Ast,

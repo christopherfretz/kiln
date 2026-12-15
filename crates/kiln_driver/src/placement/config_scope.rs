@@ -954,6 +954,12 @@ enum MacroA6Provenance<'a> {
     Unmapped { is_live: bool },
 }
 
+impl MacroA6Provenance<'_> {
+    fn is_live(&self) -> bool {
+        matches!(self, Self::Live { .. } | Self::Unmapped { is_live: true })
+    }
+}
+
 /// Whole-unit properties of a macro name `n` across all read files.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Default)]
@@ -1308,10 +1314,7 @@ impl NameTable {
         a6_prov: &MacroA6Provenance<'_>,
     ) {
         if let Some(live) = &mut self.observed
-            && matches!(
-                a6_prov,
-                MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
-            )
+            && a6_prov.is_live()
         {
             live.mark_user_undef(sym, witness, a6_prov);
         }
@@ -1321,10 +1324,7 @@ impl NameTable {
         if e.unstable_witness.is_none() {
             e.unstable_witness = witness;
         }
-        if matches!(
-            a6_prov,
-            MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
-        ) {
+        if a6_prov.is_live() {
             e.live_unstable_evidence = true;
         }
         Self::record_a6_macro_prov(e, a6_prov);
@@ -1431,10 +1431,7 @@ impl NameTable {
         let is_alias = is_alias_def(interner, name, &canon);
         let annotation = export_annotation::recognized(interner, &canon);
         let a5_call_alias = classify_a5_call_alias(interner, &canon, is_alias);
-        let is_live_op = matches!(
-            a6_prov,
-            MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
-        );
+        let is_live_op = a6_prov.is_live();
         if is_live_op && let Some(live) = &mut self.observed {
             live.record_user_define(
                 interner,
@@ -1576,6 +1573,32 @@ impl NameTable {
                 e.pragma_targets.push(t);
             }
         }
+    }
+
+    /// Pass exactly the lists retained by each table to its paste proofs.
+    #[allow(clippy::too_many_arguments)]
+    fn record_paste_body(
+        &mut self,
+        sm: &SourceManager,
+        name: Symbol,
+        pparams: &ParsedParams,
+        derived: Vec<derived_tests::Atom>,
+        spans: &[Span],
+        in_prefix: bool,
+        a6_prov: &MacroA6Provenance<'_>,
+    ) {
+        if let Some(proofs) = self.a7.as_mut() {
+            proofs.note_body(sm, name, &pparams.params, &derived, spans, a6_prov);
+        }
+        if let Some(live) = &mut self.observed
+            && a6_prov.is_live()
+        {
+            if let Some(proofs) = live.a7.as_mut() {
+                proofs.note_body(sm, name, &pparams.params, &derived, spans, a6_prov);
+            }
+            live.derived_tests.define(name, pparams, derived.clone(), in_prefix);
+        }
+        self.derived_tests.define(name, pparams, derived, in_prefix);
     }
 
     fn record_platform_define(&mut self, name: Symbol, parsed: ParsedBody) {
@@ -9375,21 +9398,7 @@ fn parse_user_define_into_table(
         pparams.func_like,
         pragma_targets,
     );
-    if let Some(proofs) = table.a7.as_mut() {
-        proofs.note_body(sm, name, &pparams.params, &derived, &spans, a6_prov);
-    }
-    if let Some(live) = &mut table.observed
-        && matches!(
-            a6_prov,
-            MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
-        )
-    {
-        if let Some(proofs) = live.a7.as_mut() {
-            proofs.note_body(sm, name, &pparams.params, &derived, &spans, a6_prov);
-        }
-        live.derived_tests.define(name, &pparams, derived.clone(), in_prefix);
-    }
-    table.derived_tests.define(name, &pparams, derived, in_prefix);
+    table.record_paste_body(sm, name, &pparams, derived, &spans, in_prefix, a6_prov);
     let canon = CanonDef {
         func_like: pparams.func_like,
         variadic: pparams.variadic,

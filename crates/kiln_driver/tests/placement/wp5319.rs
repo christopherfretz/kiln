@@ -9,7 +9,9 @@ const API: &str = "#ifndef API\n#define API\n#endif\n";
 const FLAG: &str = "#if !defined(FLAG)\n#define FLAG(n) FLAGS_##n\n#endif\n";
 const BAD: &str = "#define DECL(n) namespace changed {";
 const LIVE: &str = "#define DECL(n) namespace t { API extern bool n; }";
-const CALL: &str = "namespace legacy { DECL(one); int moved(); }\n";
+// Keep the definition proof separate from H3's independent check of
+// the previous lexical sibling. The adjacent variant is pinned below.
+const CALL: &str = "namespace legacy { DECL(one); int anchor(); int moved(); }\n";
 
 fn both() -> PlacementOptions {
     PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
@@ -128,7 +130,10 @@ fn wp5319_composes_with_paste_and_tested_flag() {
         "#define USE_OWN 0\n#define DECL() namespace alt {",
         &format!("#define USE_OWN 1\n{decl}"),
     )
-    .replace(CALL, "namespace legacy {\n#if USE_OWN\nDECL();\n#endif\nint moved(); }\n");
+    .replace(
+        CALL,
+        "namespace legacy {\n#if USE_OWN\nDECL();\n#endif\nint anchor(); int moved(); }\n",
+    );
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
             with_front_end(&dir, compat, &[], &src, scope, |u| {
@@ -166,9 +171,10 @@ fn wp5319_composes_with_paste_and_tested_flag() {
 #[test]
 fn wp5319_tests_inside_skipped_arms_are_still_open() {
     let dir = scratch::scratch("wp5319-knob");
+    let other = "#define DECL(n) other(n)";
     let src = source(
         "",
-        &format!("#ifdef KNOB\n#endif\n{BAD}"),
+        &format!("#ifdef KNOB\n#endif\n{other}"),
         "#define DECL(n) namespace t { struct KNOB; extern bool n; }",
     );
     for (compat, clang) in
@@ -198,7 +204,7 @@ fn wp5319_tests_inside_skipped_arms_are_still_open() {
             );
             check_receipt(
                 &result.assumed_observed_arms,
-                &[("DECL", SkippedDefinitionKind::Define, BAD)],
+                &[("DECL", SkippedDefinitionKind::Define, other)],
                 &src,
             );
         });
@@ -344,6 +350,104 @@ fn wp5319_platform_and_ordinary_proof_are_unchanged() {
         with_front_end(&dir, compat, &[], &clean, PpRecordScope::Full, |u| {
             let result = u.at_opts(before(&clean, "int moved();"), &both()).unwrap();
             assert_eq!(result.assumed_observed_arms, AssumedObservedArms::None);
+        });
+    }
+}
+
+#[test]
+fn wp5319_does_not_waive_the_preceding_sibling_check() {
+    let dir = scratch::scratch("wp5319-adjacent");
+    for src in [
+        source(API, BAD, LIVE),
+        format!("{API}{LIVE}\n{CALL}"),
+        source(
+            "",
+            "#ifdef KNOB\n#endif\n#define DECL(n) other(n)",
+            "#define DECL(n) namespace t { struct KNOB; extern bool n; }",
+        ),
+    ] {
+        let adjacent = src.replace("int anchor(); ", "");
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(&dir, compat, &[], &adjacent, PpRecordScope::Full, |u| {
+                assert!(u.at_opts(before(&adjacent, "int moved();"), &both()).is_err());
+            });
+        }
+    }
+}
+
+#[test]
+fn wp5319_googletest_declarations_charge_only_the_used_directives() {
+    // Inline only the forwarded argument to isolate X5 from X4. Keep
+    // the two gating conditions and the exact names at the real sites.
+    let dir = scratch::scratch("wp5319-gtest");
+    let src = r#"#if !defined(GTEST_FLAG)
+#define GTEST_FLAG(name) FLAGS_gtest_##name
+#endif
+#ifndef GTEST_API_
+#define GTEST_API_
+#endif
+#ifdef GTEST_HAS_ABSL
+#define GTEST_USE_OWN_FLAGFILE_FLAG_ 0
+#define GTEST_DECLARE_bool_(name) ABSL_DECLARE_FLAG(bool, GTEST_FLAG_NAME_(name))
+#define GTEST_DECLARE_int32_(name) ABSL_DECLARE_FLAG(int, GTEST_FLAG_NAME_(name))
+#define GTEST_DECLARE_string_(name) ABSL_DECLARE_FLAG(string, GTEST_FLAG_NAME_(name))
+#define GTEST_DEFINE_bool_(name) ABSL_DEFINE_FLAG(bool, GTEST_FLAG_NAME_(name))
+#else
+#define GTEST_USE_OWN_FLAGFILE_FLAG_ 1
+#define GTEST_DECLARE_bool_(name) namespace testing { GTEST_API_ extern bool GTEST_FLAG(death_test_use_fork); }
+#define GTEST_DECLARE_int32_(name) namespace testing { GTEST_API_ extern int GTEST_FLAG(repeat); }
+#define GTEST_DECLARE_string_(name) namespace testing { GTEST_API_ extern char* GTEST_FLAG(flagfile); }
+#endif
+GTEST_DECLARE_bool_(death_test_use_fork);
+GTEST_DECLARE_int32_(repeat);
+#if GTEST_USE_OWN_FLAGFILE_FLAG_
+GTEST_DECLARE_string_(flagfile);
+#endif
+int anchor();
+namespace legacy { int moved(); }
+"#;
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(&dir, compat, &[], src, PpRecordScope::Full, |u| {
+            let cut = before(src, "int moved();");
+            let allow = PlacementOptions::with_a5_allowlist(["GTEST_API_", "GTEST_FLAG"])
+                .with_a6_observed_configurations(true)
+                .with_a7_allowlist([
+                    "FLAGS_gtest_death_test_use_fork",
+                    "FLAGS_gtest_repeat",
+                    "FLAGS_gtest_flagfile",
+                ]);
+            let ev = u.at_opts(cut, &both().with_a7_discover_all()).unwrap();
+            assert_eq!(u.at_opts(cut, &allow), Ok(ev.clone()));
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Known(["GTEST_API_".into(), "GTEST_FLAG".into()].into())
+            );
+            assert_eq!(
+                ev.assumed_paste_products,
+                AssumedPasteProducts::Known(
+                    [
+                        "FLAGS_gtest_death_test_use_fork".into(),
+                        "FLAGS_gtest_repeat".into(),
+                        "FLAGS_gtest_flagfile".into()
+                    ]
+                    .into()
+                )
+            );
+            let expected = [
+                "GTEST_USE_OWN_FLAGFILE_FLAG_",
+                "GTEST_DECLARE_bool_",
+                "GTEST_DECLARE_int32_",
+                "GTEST_DECLARE_string_",
+            ]
+            .map(|name| {
+                (
+                    name,
+                    SkippedDefinitionKind::Define,
+                    src.lines().find(|l| l.starts_with(&format!("#define {name}"))).unwrap(),
+                )
+            });
+            check_receipt(&ev.assumed_observed_arms, &expected, src);
+            assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 5);
         });
     }
 }
