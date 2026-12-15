@@ -104,12 +104,15 @@ impl<'a> Project<'a> {
             found.push(m);
         });
         if found.iter().all(|&m| self.ordinary(m)) {
-            reach.pieces = pieces;
+            if defined && !found.is_empty() {
+                return false;
+            }
+            let initial = std::mem::replace(&mut reach.pieces, pieces);
             reach.flags = flags;
             self.add_roots(cx, reach, &found);
             reach.products_closed = true;
-            if defined && !found.is_empty() {
-                return false;
+            if found.len() >= 32 {
+                reach.basis = Some(super::memo::Basis { initial, products: found });
             }
         } else {
             for m in found {

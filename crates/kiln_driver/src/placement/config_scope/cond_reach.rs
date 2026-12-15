@@ -1,6 +1,7 @@
 //! Step 7. Follow replacement lists from written value tests, then check
 //! binding separately at each site. An inactive or later definition alone
 //! cannot close an externally supplied name.
+mod memo;
 mod platform;
 mod project;
 pub(super) use super::macro_closure::Atom;
@@ -121,6 +122,16 @@ struct Position {
 }
 
 impl Context<'_> {
+    fn instances(&self) -> FxHashMap<FileId, Vec<Loc>> {
+        let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
+        for &base in self.systems {
+            if let Some((file, _)) = self.sm.offset_of(base) {
+                instances.entry(file).or_default().push(base);
+            }
+        }
+        instances
+    }
+
     fn position(&self, at: Loc, own: Option<CondIx>) -> Position {
         let base = self.sm.entry_bounds(at).map_or(Loc::INVALID, |(b, _)| b);
         let path = tu_path(self.sm, self.index, base, at);
@@ -392,12 +403,7 @@ impl Inputs {
     }
 
     pub(super) fn resolve(&self, table: &mut NameTable, cx: &Context<'_>) -> bool {
-        let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
-        for &base in cx.systems {
-            if let Some((file, _)) = cx.sm.offset_of(base) {
-                instances.entry(file).or_default().push(base);
-            }
-        }
+        let instances = cx.instances();
         let project = project::Project::new(self, table, cx);
         let mut bindings = FxHashMap::default();
         // Only sites which actually follow ## need the spelling index. Later
@@ -413,12 +419,17 @@ impl Inputs {
             .iter()
             .filter_map(|&loc| cx.position(loc, None).arms.last().copied())
             .collect();
+        let mut memo: Option<memo::Memo<'_>> = None;
         for site in &self.sites {
             let own = site.witness.filter(|_| !site.skipped).map(|w| w.0);
             if own.is_some_and(|op| cx.guards.contains(&op)) {
                 continue;
             }
             let at = cx.position(site.at, own);
+            if memo.as_ref().is_some_and(|m| m.covers(site, &at, cx)) {
+                continue;
+            }
+            let mut reusable = !site.skipped && site.witness.is_some();
             let mut reach = Reach::default();
 
             let written = Summary::read(cx, &site.expression, &[], None);
@@ -446,9 +457,11 @@ impl Inputs {
                     if !user && !platform_only {
                         table.mark_tested_opt(sym, site.witness);
                     }
+                    reusable &= user || defs.is_empty();
                     if defs.is_empty() || project.include(cx, &mut reach, sym) {
                         continue;
                     }
+                    reusable = false;
                     for (index, (def, origin)) in defs.iter().zip(origins.iter()).enumerate() {
                         if !platform_only || origin.at(cx, &at) {
                             let numeric = def
@@ -494,6 +507,9 @@ impl Inputs {
                 }
             }
             reach.check_reads(cx, site);
+            if reusable && reach.basis.is_some() {
+                memo = memo::Memo::new(site, at, reach, cx);
+            }
         }
         true
     }
@@ -517,6 +533,7 @@ struct Reach {
     pieces: PieceSet,
     extra: Pieces,
     walked: Seen,
+    basis: Option<memo::Basis>,
     expanded: FxHashSet<Symbol>,
     products_closed: bool,
     flags: Flags,
@@ -743,13 +760,14 @@ impl Reach {
         Some(pieces)
     }
 
-    fn check_reads(&mut self, cx: &Context<'_>, site: &Site) {
+    fn check_reads(&self, cx: &Context<'_>, site: &Site) {
         if !cfg!(debug_assertions) || site.skipped {
             return;
         }
         let Some((_, cix)) = site.witness else {
             return;
         };
+        let mut exempt = self.exempt.clone();
         let reads = cx.pp.reads(cix);
         let symbol = |sym| cx.syms.intern(cx.ast.symbols().as_str(sym));
         // The expansion trace is an independent oracle. Only a pasted
@@ -758,34 +776,34 @@ impl Reach {
         // the recorded replacements, including argument rescans.
         for read in reads {
             if cx.sm.is_written_in_scratch_space(cx.sm.spelling_loc(read.at)) {
-                self.exempt.insert(symbol(read.name));
+                exempt.insert(symbol(read.name));
             }
         }
         loop {
-            let start = self.exempt.len();
+            let start = exempt.len();
             for read in reads {
                 let Some(def) = read.def() else {
                     continue;
                 };
                 let def = cx.pp.def(def);
                 if def.source == kiln_pp::DefSource::CommandLine
-                    || self.exempt.contains(&symbol(read.name))
+                    || exempt.contains(&symbol(read.name))
                 {
                     for token in def.def.body() {
                         if let TokKind::Identifier(id) = token.kind {
-                            self.exempt.insert(symbol(id));
+                            exempt.insert(symbol(id));
                         }
                     }
                 }
             }
-            if self.exempt.len() == start {
+            if exempt.len() == start {
                 break;
             }
         }
         for read in reads {
             let id = symbol(read.name);
             debug_assert!(
-                self.seen.contains(&id) || self.exempt.contains(&id),
+                self.seen.contains(&id) || exempt.contains(&id),
                 "missing conditional read {} at {:?}",
                 cx.syms.as_str(id),
                 site.at
