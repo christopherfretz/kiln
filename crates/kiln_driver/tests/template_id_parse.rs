@@ -2451,6 +2451,7 @@ namespace legacy {
   template <template <int> auto W> struct G { static constexpr int f() { using other::W; return W < 2 > (1); } };
   static_assert(H<vt>::m == 7 && K<CC>::b && K2<CC>::b && H3<vt>::m == 7 && E<lam>::f() == 0 && G<lam>::f() == 0);
   int nsuse() { return VT<int> + int(NC<int>); }
+  int nsuse_vu() { return VU<int>; }
 }
 ";
     parse_with(&dir, "22", "-std=c++26", true, src, |fe| {
@@ -2462,6 +2463,7 @@ namespace legacy {
         let g_w = ref_at(fe, src, "return W < 2 > (1);", "return ");
         let ns_vt = ref_at(fe, src, "return VT<int> + int(NC<int>);", "return ");
         let ns_nc = ref_at(fe, src, "int(NC<int>);", "int(");
+        let using_vu = ref_at(fe, src, "return VU<int>;", "return ");
 
         // 1. TTP sites must resolve to TemplateTemplateParm (not same-spelled
         // outer namespace entities or using-declarations).
@@ -2504,8 +2506,8 @@ namespace legacy {
             );
         }
 
-        // 3. `nsuse` names the namespace-scope variable template and concept,
-        // not the TTPs.
+        // 3. `nsuse` and `nsuse_vu` name the namespace-scope variable template,
+        // concept, and `using other::VU` variable template, not the TTPs.
         let ns_vt_rec = fe.ast.written_refs.template_id_recognition(ns_vt).unwrap();
         let ns_vt_found = fe.ast.written_refs.template_id_found_templates(ns_vt_rec);
         assert_eq!(ns_vt_found.len(), 1);
@@ -2519,6 +2521,26 @@ namespace legacy {
         assert_eq!(
             fe.ast.decls.get(fe.ast.strip_shadow(ns_nc_found[0])).kind(),
             kiln_ast::decl::DeclKind::Concept
+        );
+        let using_vu_rec = fe.ast.written_refs.template_id_recognition(using_vu).unwrap();
+        assert!(matches!(
+            using_vu_rec.basis,
+            TemplateIdRecognitionBasis::LookupFoundTemplate {
+                kind: TemplateDeclKind::Variable,
+                ..
+            }
+        ));
+        let using_vu_found = fe.ast.written_refs.template_id_found_templates(using_vu_rec);
+        assert_eq!(using_vu_found.len(), 1);
+        assert_eq!(
+            fe.ast.decls.get(fe.ast.strip_shadow(using_vu_found[0])).kind(),
+            kiln_ast::decl::DeclKind::VarTemplate
+        );
+        assert!(
+            fe.ast.written_refs.routes(using_vu).iter().any(|rt| {
+                fe.ast.decls.get(rt.found).kind() == kiln_ast::decl::DeclKind::UsingShadow
+            }),
+            "nsuse_vu VU<int> must record its using-declaration shadow route"
         );
 
         // 4. Test both Retained and Moved splits.
@@ -2601,22 +2623,23 @@ namespace legacy {
                 );
             } else {
                 assert_eq!(
-                    template_id_parse_admissible(&session, ns_vt, TemplateIdObserver::CXX26),
-                    Err(R::NoTemplateFound),
-                    "moved nsuse VT<int> must refuse NoTemplateFound in C++26"
-                );
-                assert_eq!(
-                    template_id_parse_admissible(&session, ns_nc, TemplateIdObserver::CXX26),
-                    Err(R::NoTemplateFound),
-                    "moved nsuse NC<int> must refuse NoTemplateFound in C++26"
+                    (
+                        template_id_parse_admissible(&session, ns_vt, TemplateIdObserver::CXX26),
+                        template_id_parse_admissible(&session, ns_nc, TemplateIdObserver::CXX26),
+                        template_id_parse_admissible(&session, using_vu, TemplateIdObserver::CXX26),
+                    ),
+                    (Err(R::NoTemplateFound), Err(R::NoTemplateFound), Err(R::NoTemplateFound)),
+                    "moved nsuse VT<int>, NC<int>, and nsuse_vu VU<int> must refuse NoTemplateFound"
                 );
             }
         }
     });
 
     // 5. Clang 22 compile+run oracles (-std=c++26) for retained and moved
-    // programs, plus compile-fail oracle for moved `nsuse`.
-    let retained_prog = format!("{src}\nint main() {{ return legacy::nsuse() == 100 ? 0 : 1; }}\n");
+    // programs, plus compile-fail oracles for moved `nsuse` and `nsuse_vu`.
+    let retained_prog = format!(
+        "{src}\nint main() {{ return (legacy::nsuse() == 100 && legacy::nsuse_vu() == 200) ? 0 : 1; }}\n"
+    );
     if let Some(code) = clang_compile_and_run_extra(
         &dir,
         "22",
@@ -2673,4 +2696,20 @@ namespace modern {
 }
 ";
     clang_must_fail(&dir, "22", "-std=c++26", &[], "p2841-hiding-moved-nsuse-26", moved_nsuse_bad);
+
+    let moved_nsuse_vu_bad = "\
+namespace other { template <class> inline constexpr int VU = 200; }
+namespace legacy { using other::VU; }
+namespace modern {
+  int nsuse_vu() { return VU<int>; }
+}
+";
+    clang_must_fail(
+        &dir,
+        "22",
+        "-std=c++26",
+        &[],
+        "p2841-hiding-moved-nsuse-vu-26",
+        moved_nsuse_vu_bad,
+    );
 }
