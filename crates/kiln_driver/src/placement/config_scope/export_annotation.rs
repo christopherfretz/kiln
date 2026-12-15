@@ -111,19 +111,30 @@ impl Context {
 /// opener's context. `TextShape` proves equal exit depths even under an inactive parent.
 struct Branch {
     incoming: Context,
+    incoming_paren_heads: Vec<general_attribute::ParenHead>,
     active: bool,
     all_boundaries: bool,
     has_else: bool,
 }
 
 fn switch_arm(
+    mode: Mode,
     stack: &mut Vec<Branch>,
     context: &mut Context,
+    paren_heads: &mut Vec<general_attribute::ParenHead>,
     kind: CondKind,
     active: bool,
 ) -> bool {
     if kind.is_opener() {
-        stack.push(Branch { incoming: *context, active, all_boundaries: true, has_else: false });
+        let incoming_paren_heads =
+            if mode == Mode::GeneralAttribute { paren_heads.clone() } else { Vec::new() };
+        stack.push(Branch {
+            incoming: *context,
+            incoming_paren_heads,
+            active,
+            all_boundaries: true,
+            has_else: false,
+        });
     } else {
         let Some(branch) = stack.last_mut() else { return false };
         branch.all_boundaries &= context.boundary && context.parens == Some(0);
@@ -131,9 +142,18 @@ fn switch_arm(
             context.boundary = branch.all_boundaries
                 && (branch.has_else
                     || (branch.incoming.boundary && branch.incoming.parens == Some(0)));
+            if mode == Mode::GeneralAttribute
+                && paren_heads.len() > branch.incoming_paren_heads.len()
+            {
+                paren_heads[branch.incoming_paren_heads.len()..]
+                    .fill(general_attribute::ParenHead::Unknown);
+            }
             stack.pop();
         } else {
             *context = branch.incoming;
+            if mode == Mode::GeneralAttribute {
+                paren_heads.clone_from(&branch.incoming_paren_heads);
+            }
             branch.has_else = kind == CondKind::Else;
             branch.active = active;
         }
@@ -239,6 +259,7 @@ struct Sites<'a, 'b> {
     scratch: bool,
     index: &'a NeutralityIndex<'b>,
     pp: &'a PpRecord,
+    closure: &'a super::macro_closure::MacroClosure,
     shape: &'a super::text_shape::TextShape,
     syms: &'a Interner,
     sm: &'a SourceManager,
@@ -320,6 +341,7 @@ impl Sites<'_, '_> {
         directive: &[TokKind],
         stack: &mut Vec<Branch>,
         context: &mut Context,
+        paren_heads: &mut Vec<general_attribute::ParenHead>,
     ) -> bool {
         match self.mode {
             Mode::Deprecated => {
@@ -348,12 +370,20 @@ impl Sites<'_, '_> {
         if !self.scratch
             && let Some(row) = self.conditions.get(&hash)
         {
-            return switch_arm(stack, context, row.kind(), row.outcome() == CondOutcome::Taken);
+            return switch_arm(
+                self.mode,
+                stack,
+                context,
+                paren_heads,
+                row.kind(),
+                row.outcome() == CondOutcome::Taken,
+            );
         }
         if let [TokKind::Identifier(word), ..] = directive {
             let name = self.syms.as_str(*word);
             if let Some(kind) = super::text_shape::conditional(name) {
-                return self.scratch && switch_arm(stack, context, kind, false);
+                return self.scratch
+                    && switch_arm(self.mode, stack, context, paren_heads, kind, false);
             }
             if self.scratch && matches!(name, "include" | "include_next" | "import" | "embed") {
                 // No recorded child exit exists in the separate source manager.
@@ -372,7 +402,6 @@ impl Sites<'_, '_> {
         i: usize,
         parsed: bool,
         skipped: Option<Loc>,
-        parens: Option<usize>,
     ) -> bool {
         use TokKind::Punct as P;
         let after = &code[i + 1..];
@@ -388,13 +417,129 @@ impl Sites<'_, '_> {
         {
             return true;
         }
-        match self.mode {
-            Mode::GeneralAttribute => {
-                general_attribute::site(self.syms, self.index, before, after, parens)
+        declaration(self.syms, before, after)
+    }
+
+    fn check_general_attr_use(
+        &mut self,
+        loc: Loc,
+        is_wrapper: bool,
+        skipped: bool,
+        code: &[TokKind],
+        context: Context,
+        paren_heads: &[general_attribute::ParenHead],
+    ) -> bool {
+        if !skipped
+            && !if is_wrapper {
+                self.uses.calls.remove(&loc)
+            } else {
+                self.uses.direct.remove(&loc)
             }
-            Mode::Export => declaration(self.syms, before, after),
-            Mode::Deprecated => unreachable!("handled above"),
+        {
+            return false;
         }
+        if code == [TokKind::Eod] {
+            return false;
+        }
+        if skipped
+            && !general_attribute::skipped_parens_ok(
+                self.syms,
+                self.index,
+                self.pp,
+                self.closure,
+                context.parens,
+                paren_heads,
+            )
+        {
+            return false;
+        }
+        self.used = true;
+        true
+    }
+
+    fn note_paren_head(
+        &self,
+        kind: TokKind,
+        code: &[TokKind],
+        paren_heads: &mut Vec<general_attribute::ParenHead>,
+    ) {
+        if self.mode != Mode::GeneralAttribute {
+            return;
+        }
+        match kind {
+            TokKind::Punct(Punct::LParen) => paren_heads.push(match code.last() {
+                Some(TokKind::Identifier(id)) => general_attribute::ParenHead::Ident(*id),
+                Some(TokKind::Eod) => general_attribute::ParenHead::Unknown,
+                _ => general_attribute::ParenHead::None,
+            }),
+            TokKind::Punct(Punct::RParen) => {
+                paren_heads.pop();
+            }
+            _ => {}
+        }
+    }
+
+    fn check_token(
+        &mut self,
+        tok: Token,
+        stack: &[Branch],
+        code: &[TokKind],
+        context: Context,
+        paren_heads: &[general_attribute::ParenHead],
+        candidates: &mut Vec<(usize, bool, Option<Loc>)>,
+    ) -> bool {
+        if self.uses.wrappers.contains(&tok.kind) {
+            if self.mode == Mode::GeneralAttribute {
+                let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
+                if !self.check_general_attr_use(
+                    tok.span.lo,
+                    true,
+                    skipped,
+                    code,
+                    context,
+                    paren_heads,
+                ) {
+                    return false;
+                }
+            } else if context.parens != Some(0)
+                || !context.boundary
+                || (stack.iter().all(|arm| arm.active) && !self.uses.calls.remove(&tok.span.lo))
+            {
+                return false;
+            }
+        }
+        if tok.kind == self.operand {
+            if self.mode == Mode::GeneralAttribute {
+                let skipped = self.scratch || stack.iter().any(|arm| !arm.active);
+                if !self.check_general_attr_use(
+                    tok.span.lo,
+                    false,
+                    skipped,
+                    code,
+                    context,
+                    paren_heads,
+                ) {
+                    return false;
+                }
+            } else {
+                if context.parens != Some(0)
+                    || (self.mode == Mode::Deprecated && context.brackets != 0)
+                {
+                    return false;
+                }
+                let skipped =
+                    (self.scratch || stack.iter().any(|arm| !arm.active)).then_some(tok.span.lo);
+                if skipped.is_none() && !self.uses.direct.remove(&tok.span.lo) {
+                    return false;
+                }
+                if code == [TokKind::Eod] {
+                    return false;
+                }
+                candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
+                self.used = true;
+            }
+        }
+        true
     }
 
     fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
@@ -403,6 +548,7 @@ impl Sites<'_, '_> {
         lexer.set_record_comments(false);
         let mut context = Context { parens: Some(0), brackets: 0, boundary: entry };
         let mut stack: Vec<Branch> = Vec::new();
+        let mut paren_heads: Vec<general_attribute::ParenHead> = Vec::new();
         let mut code = Vec::new();
         if !entry {
             code.push(TokKind::Eod);
@@ -413,49 +559,10 @@ impl Sites<'_, '_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
-                if self.uses.wrappers.contains(&tok.kind) {
-                    if self.mode == Mode::GeneralAttribute {
-                        let skipped = (self.scratch || stack.iter().any(|arm| !arm.active))
-                            .then_some(tok.span.lo);
-                        if skipped.is_none() && !self.uses.calls.remove(&tok.span.lo) {
-                            return false;
-                        }
-                        if code.as_slice() == [TokKind::Eod] {
-                            return false;
-                        }
-                        candidates.push((code.len(), false, skipped, context.parens));
-                        self.used = true;
-                    } else if context.parens != Some(0)
-                        || !context.boundary
-                        || (stack.iter().all(|arm| arm.active)
-                            && !self.uses.calls.remove(&tok.span.lo))
-                    {
-                        return false;
-                    }
+                if !self.check_token(tok, &stack, &code, context, &paren_heads, &mut candidates) {
+                    return false;
                 }
-                if tok.kind == self.operand {
-                    if self.mode != Mode::GeneralAttribute
-                        && (context.parens != Some(0)
-                            || self.mode == Mode::Deprecated && context.brackets != 0)
-                    {
-                        return false;
-                    }
-                    let skipped = (self.scratch || stack.iter().any(|arm| !arm.active))
-                        .then_some(tok.span.lo);
-                    if skipped.is_none() && !self.uses.direct.remove(&tok.span.lo) {
-                        return false;
-                    }
-                    if code.as_slice() == [TokKind::Eod] {
-                        return false;
-                    }
-                    candidates.push((
-                        code.len(),
-                        self.prefixes.contains(&tok.span.lo) && context.parens == Some(0),
-                        skipped,
-                        context.parens,
-                    ));
-                    self.used = true;
-                }
+                self.note_paren_head(tok.kind, &code, &mut paren_heads);
                 context.token(tok.kind);
                 code.push(self.literal_kind(tok));
                 if !self.scratch && tok.kind == P(Punct::RParen) && context.parens == Some(0) {
@@ -463,8 +570,8 @@ impl Sites<'_, '_> {
                 }
                 continue;
             }
-            for (i, parsed, skipped, parens) in candidates.drain(..) {
-                if !self.check_candidate(&code, i, parsed, skipped, parens) {
+            for (i, parsed, skipped) in candidates.drain(..) {
+                if !self.check_candidate(&code, i, parsed, skipped) {
                     return false;
                 }
             }
@@ -488,7 +595,8 @@ impl Sites<'_, '_> {
                 directive.push(token.kind);
             }
             lexer.set_in_directive(false);
-            if !self.directive(tok.span.lo, &directive, &mut stack, &mut context) {
+            if !self.directive(tok.span.lo, &directive, &mut stack, &mut context, &mut paren_heads)
+            {
                 return false;
             }
             code.clear();
@@ -543,6 +651,7 @@ pub(super) fn positions(
         scratch: false,
         index,
         pp,
+        closure,
         shape,
         uses,
         syms: &syms,
@@ -653,6 +762,7 @@ fn selector_receipts(
     name: &str,
     hash: Loc,
     deps: &mut A6Deps,
+    require_known: bool,
 ) -> Option<()> {
     let sm = index.sm;
     let (base, _) = sm.entry_bounds(hash)?;
@@ -720,7 +830,11 @@ fn selector_receipts(
             }
         }
     }
-    matches!(deps, A6Deps::Known(_)).then_some(())
+    if require_known {
+        matches!(deps, A6Deps::Known(_)).then_some(())
+    } else {
+        matches!(deps, A6Deps::Known(_) | A6Deps::None).then_some(())
+    }
 }
 
 pub(super) fn prove(
@@ -773,7 +887,7 @@ pub(super) fn prove(
         has_skipped = true;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !has_non_empty || !has_skipped {
+    if !has_non_empty || (has_dll && !has_skipped) {
         return None;
     }
     let mode = if has_dll {
@@ -791,11 +905,15 @@ pub(super) fn prove(
         return None;
     }
     for d in definitions {
-        selector_receipts(index, pp, arms, name, d.hash, &mut deps)?;
+        selector_receipts(index, pp, arms, name, d.hash, &mut deps, mode == Mode::Export)?;
     }
     let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
     helpers(index, pp, arms, &mut deps, &part_refs)?;
-    Some(deps)
+    match deps {
+        A6Deps::Known(_) => Some(deps),
+        A6Deps::None if mode == Mode::GeneralAttribute => Some(deps),
+        _ => None,
+    }
 }
 
 pub(super) fn helpers(

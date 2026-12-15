@@ -3390,7 +3390,7 @@ The position must satisfy each step in order.
        `[[gnu::...]]` for those same attributes, or `__declspec(arg)` for
        `noinline`, `noreturn`, `restrict`, `noalias`, `nothrow`, `novtable`,
        `empty_bases`, `selectany`, or `deprecated`, with at least one non-empty
-       and at least one skipped definition.
+       definition.
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
        nested definitions it excludes. Cover all other choices of each
@@ -3488,17 +3488,24 @@ The position must satisfy each step in order.
           weakest exit. This rule gives no credit to a live guard skip.
 
        For general non-DLL attribute annotations (WP-5324), apply the same
-       translation-unit summaries, expansion-record matching, paste-formation,
-       and directive-boundary checks (including object-like attribute wrapper
-       macros without `#`/`##` whose skipped alternatives are receipted), while
-       admitting declaration-prefix (including after storage/cv/inline/virtual/
-       friend specifiers, `template<...>`, access specifiers, `[[...]]`, or
-       another recognized attribute macro), class/struct/union-head,
-       post-declarator (function or variable/member), or non-macro function
-       parameter-list attribute positions. Macro arguments, paste/stringify
-       operands, paste-formed uses, unclosed directive boundaries, expressions,
-       initializers, non-definition directives (other than definedness tests),
-       and bare declarator-name slots (such as `int ATTR;`) refuse.
+       translation-unit summaries, paste-formation checks, and directive checks
+       (including object-like attribute wrapper macros without `#`/`##` whose
+       skipped alternatives are receipted), with two use-site rules across
+       entered files instead of syntactic slot matching:
+       - **Live uses (Rule L):** every live spelling of the macro or a wrapper
+         must match one recorded file-level expansion, must not appear inside a
+         collected macro argument (including discarded or stringified
+         arguments), and must not sit immediately after a directive whose arms
+         did not all exit at depth zero at a boundary.
+       - **Skipped uses (Rule S):** a skipped-text spelling of the macro or a
+         wrapper refuses if parentheses underflowed, if it sits immediately
+         after an unclosed directive boundary, or if any enclosing raw
+         parenthesis group at any depth is headed by an unknown directive
+         boundary or an identifier that is a macro name (read, skipped, pushed,
+         or state-changed) or open (mentioned in a conditional directive);
+         otherwise it is accepted.
+       Non-definition directives (other than definedness tests), function-like
+       or pasting wrapper definitions, and paste-formed uses refuse.
 
        For a function-like deprecation annotation (WP-5312), every
        definition must have exactly one named nonvariadic parameter
