@@ -13553,6 +13553,124 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
     }
 }
 
+#[test]
+fn wp5297_a5_closes_compiler_call_aliases() {
+    let dir = scratch::scratch("wp5297-a5-call-alias");
+    let src = "\
+#if defined(TERMINAL)
+#elif defined(USE_MS)
+#define TERMINAL __assume(false)
+#else
+#define TERMINAL __builtin_unreachable()
+#endif
+#define RUN(msg) TERMINAL
+inline void fail() { RUN(0); }
+#if defined(nodiscard)
+#endif
+#define ATTR [[nodiscard]]
+ATTR int result();
+#define CHECKS 0
+namespace llvm {
+#if CHECKS
+class X { void f() { RUN(0); } };
+#else
+class X {};
+#endif
+}
+namespace legacy { int move(); int stay(); }
+";
+    let discover = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow = PlacementOptions::with_a5_allowlist(["TERMINAL", "nodiscard"])
+        .with_a6_observed_configurations(true);
+    let attribute_only =
+        PlacementOptions::with_a5_allowlist(["nodiscard"]).with_a6_observed_configurations(true);
+    let terminal_only =
+        PlacementOptions::with_a5_allowlist(["TERMINAL"]).with_a6_observed_configurations(true);
+    let refused = [
+        ("unrecognized_call", src.replace("__assume(false)", "unknown_call(false)")),
+        ("open_call", format!("#if defined(__builtin_unreachable)\n#endif\n{src}")),
+        ("skipped_rewrite", format!("#if 0\n#define __assume(x) x\n#endif\n{src}")),
+        ("open_forwarder", format!("#if defined(RUN)\n#endif\n{src}")),
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+            let at = before(src, "int stay();");
+            assert!(u.at(at).is_err());
+            assert!(u.at_opts(at, &PlacementOptions::with_a6()).is_err());
+            assert!(u.at_opts(at, &attribute_only).is_err());
+            assert!(u.at_opts(at, &terminal_only).is_err());
+            let ev = u.at_opts(at, &discover).unwrap();
+            // The disabled CHECKS arm already has a closed A5 route via RUN.
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            assert_eq!(
+                ev.assumed_external_macros,
+                AssumedExternalMacros::Known(["TERMINAL".into(), "nodiscard".into()].into())
+            );
+            assert_eq!(u.at_opts(at, &allow).unwrap(), ev);
+        });
+        assert_wp5297_other_arms(dir.as_ref(), compat, src);
+        for (case, src) in &refused {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let at = before(src, "int stay();");
+                let ev = u.at_opts(at, &discover).unwrap();
+                assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::Unknown, "{case}");
+                assert!(u.at_opts(at, &allow).is_err(), "{case}");
+            });
+        }
+    }
+}
+
+fn wp5297_other_arm(src: &str, body: &str) -> String {
+    src.replace(
+        "#define RUN(msg) TERMINAL",
+        &format!("#if defined(USE_MS2)\n#define RUN(msg) {body}\n#else\n#define RUN(msg) TERMINAL\n#endif"),
+    )
+}
+
+fn assert_wp5297_other_arms(dir: &std::path::Path, compat: &str, src: &str) {
+    let discover = PlacementOptions::with_a5_discover_all();
+    let combined = discover.clone().with_a6_observed_configurations(true);
+    let allow = PlacementOptions::with_a5_allowlist(["TERMINAL", "nodiscard"]);
+    let replay = allow.clone().with_a6_observed_configurations(true);
+    for body in ["namespace x {", "}", "extern \"C\" {"] {
+        for twin in [src.replace("__assume(false)", body), wp5297_other_arm(src, body)] {
+            with_front_end(dir, compat, &[], &twin, PpRecordScope::Full, |u| {
+                let at = before(&twin, "int stay();");
+                for options in [
+                    &PlacementOptions::off(),
+                    &PlacementOptions::with_a6(),
+                    &discover,
+                    &combined,
+                    &allow,
+                    &replay,
+                ] {
+                    assert!(
+                        matches!(u.at_opts(at, options), Err(R::ConditionalArmChangesScope { .. })),
+                        "{compat} {options:?} {twin}"
+                    );
+                }
+            });
+        }
+    }
+
+    // An ordinary alternative can retain the forwarding proof, but it
+    // contributes its own external names even when that arm is skipped.
+    let ordinary = wp5297_other_arm(src, "(void)OPENX");
+    let twin = format!("#if defined(OPENX)\n#endif\n{ordinary}");
+    with_front_end(dir, compat, &[], &twin, PpRecordScope::Full, |u| {
+        let at = before(&twin, "int stay();");
+        let names = ["OPENX", "TERMINAL", "nodiscard"];
+        let full = PlacementOptions::with_a5_allowlist(names).with_a6_observed_configurations(true);
+        let ev = u.at_opts(at, &combined).unwrap();
+        assert_eq!(
+            ev.assumed_external_macros,
+            AssumedExternalMacros::Known(names.map(String::from).into())
+        );
+        assert_eq!(u.at_opts(at, &full), Ok(ev));
+        assert!(u.at_opts(at, &replay).is_err());
+    });
+}
+
 const WP5295_ARM: &str = "#ifdef A6_SCOPE\n\
 #define WRAP namespace hidden {\nWRAP\n#undef WRAP\n#define WRAP }\nWRAP\n#endif\n";
 
