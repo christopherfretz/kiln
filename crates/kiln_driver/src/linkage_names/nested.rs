@@ -55,6 +55,7 @@ impl Record<'_> {
             let child_emission = self.emission(child, k, None);
             out.extend(self.single_names(child, k, None, child_emission)?);
         }
+        self.parameter_objects(d, &mut out);
         Ok(out)
     }
 

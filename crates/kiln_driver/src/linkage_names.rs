@@ -17,6 +17,7 @@ pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unkno
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
 mod nested;
+mod objects;
 mod rtti;
 mod variables;
 
@@ -86,6 +87,10 @@ pub enum LinkageVariant {
     PointerTypeInfoName,
     /// A function's externally visible inline static local.
     StaticLocal,
+    /// A lifetime-extended temporary with external linkage.
+    ReferenceTemporary,
+    /// A class-type non-type template parameter object.
+    TemplateParameterObject,
     /// Dynamic initialization guard.
     Guard,
     /// Thread-local wrapper.
@@ -200,6 +205,8 @@ struct Record<'a> {
     files: FxHashMap<FileId, Arc<str>>,
     locals: FxHashMap<DeclId, Vec<DeclId>>,
     nested: FxHashMap<DeclId, Vec<(DeclId, LinkageKind)>>,
+    temporaries: FxHashMap<DeclId, Vec<u32>>,
+    has_parameter_objects: bool,
 }
 
 fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> TuLinkage {
@@ -224,6 +231,8 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         files: FxHashMap::default(),
         locals: FxHashMap::default(),
         nested: FxHashMap::default(),
+        temporaries: FxHashMap::default(),
+        has_parameter_objects: false,
     };
     let mut decls = Vec::new();
     let mut classes = Vec::new();
@@ -231,6 +240,20 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         let decl = ast.decls.get(d);
         let k = decl.kind();
         let kind = match k {
+            DeclKind::TemplateParamObject => {
+                record.has_parameter_objects = true;
+                continue;
+            }
+            DeclKind::LifetimeExtendedTemporary => {
+                if let Some(t) = ast.decls.lifetime_extended(d) {
+                    record
+                        .temporaries
+                        .entry(ast.first(t.extending))
+                        .or_default()
+                        .push(t.mangling_index);
+                }
+                continue;
+            }
             DeclKind::Var | DeclKind::VarTemplateSpecialization => {
                 if ast.is_function_local(d) && ast.is_static_local(d) {
                     if let Some(f) = mangle::enclosing_function(ast, d) {

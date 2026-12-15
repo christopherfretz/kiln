@@ -465,3 +465,52 @@ fn check_tls(
     assert_eq!(actual["_ZTH3tls"], 'T');
     assert!(!names(row(tu, "fixed_tls")).contains("_ZTH9fixed_tls"));
 }
+
+#[test]
+fn shared_objects_belong_to_each_using_group() {
+    let dir = scratch::scratch("abi-objects");
+    let path = dir.join("objects.cpp");
+    std::fs::write(&path, include_str!("linkage_names/objects.cpp")).unwrap();
+    let obj = dir.join("objects.o");
+    for compat in [19, 22] {
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        let actual = nested_object(&path, &obj, compat, false);
+        let clang = Command::new(format!("clang++-{compat}"))
+            .arg("--version")
+            .output()
+            .ok()
+            .map(|_| nested_object(&path, &obj, compat, true));
+        let mut objects = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for e in &tu.entities {
+            for s in e.symbols.as_deref().unwrap_or_else(|why| panic!("{e:?}: {why:?}")) {
+                let name = s.name.as_ref();
+                match s.variant {
+                    V::TemplateParameterObject => assert!(name.starts_with("_ZTA")),
+                    V::ReferenceTemporary => assert!(name.starts_with("_ZGR")),
+                    _ => continue,
+                }
+                assert!(
+                    objects.entry(name).or_default().insert(e.qualified_name.as_ref()),
+                    "{e:?}"
+                );
+                assert_eq!(actual[name], 'V');
+                if let Some(c) = &clang {
+                    assert_eq!(actual[name], c[name]);
+                }
+            }
+        }
+        assert_eq!(
+            objects.keys().copied().collect::<BTreeSet<_>>(),
+            actual
+                .keys()
+                .filter(|n| n.starts_with("_ZTA") || n.starts_with("_ZGR"))
+                .map(String::as_str)
+                .collect()
+        );
+        assert_eq!(objects["_ZGR1r_"], BTreeSet::from(["r"]));
+        assert_eq!(objects["_ZGR2rtIiE_"].len(), 1);
+        assert_eq!(objects["_ZTAXtl1PLi1EEE"].len(), 3, "{objects:?}");
+        assert_eq!(objects["_ZTAXtl1PLi2EEE"].len(), 2, "{objects:?}");
+        assert!(!names(row(&tu, "private_temp")).iter().any(|s| s.starts_with("_ZGR")));
+    }
+}

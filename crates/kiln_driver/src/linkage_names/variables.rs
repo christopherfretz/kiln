@@ -116,6 +116,7 @@ impl Record<'_> {
                 emission,
             ));
         }
+        self.temporary_names(d, None, emission, &mut out);
         Ok(out)
     }
 
@@ -151,6 +152,7 @@ impl Record<'_> {
                     emission,
                 ));
             }
+            self.temporary_names(d, Some(*index), emission, out);
             *index += 1;
         }
         Ok(())
