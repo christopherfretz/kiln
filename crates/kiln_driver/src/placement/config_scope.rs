@@ -14,6 +14,8 @@ mod export_annotation;
 mod numeric_fallback;
 mod observed;
 mod text_shape;
+#[cfg(test)]
+mod wp5319_headers;
 
 use std::collections::{BTreeMap, BTreeSet};
 
