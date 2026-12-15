@@ -3224,6 +3224,16 @@ The position must satisfy each step in order.
      waives an open attribute operand under A6 nor establishes per-command
      neutrality for an uninspected skipped definition.
 
+     An object-like export annotation (WP-5309) can likewise retain its
+     own A5 name when A6 is enabled and the full-record proof below
+     succeeds. Placement carries every required arm together with the
+     name. A5 alone still reports an unknown name set in discovery and
+     refuses under an allowlist. The caller may supply the name before
+     a file's `#ifndef`, so excluding skipped alternative definitions
+     does not by itself close the name.
+     Ordinary transitive dependencies and the remaining head-neutrality
+     checks still apply.
+
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
      `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
@@ -3349,6 +3359,39 @@ The position must satisfy each step in order.
        definition of the macro or its argument contributes its exact outer
        non-live arm receipt. An unidentified arm, or an arm live in
        another inclusion, refuses.
+       A6 can also close an export annotation's `SkippedDefine` or
+       `MacroAlias` (WP-5309).
+       Every live definition must be the object-like file replacement
+       `__attribute__((visibility("default")))`. Each skipped definition
+       must be empty, that same visibility form, `__declspec(dllimport)`
+       or `__declspec(dllexport)`, including at least one DLL alternative.
+       Check the exact outer non-live arm of each skipped definition,
+       including an empty fallback. One inactive parent arm covers all
+       nested definitions it excludes. Cover all other choices of each
+       live defining chain, including its implicit final arm. An immediately
+       following `#ifndef` of the same name and fallback definition may
+       supply that last receipt when only the enclosing guard closes in
+       between. A later fallback after an intervening use cannot do so.
+       Charge skipped definitions of helpers called by the selector as
+       well. Changes to the macro or annotation
+       identifiers, replacements manufacturing a definedness test, and
+       missing or conflicting arm evidence block this proof. The only
+       accepted helper definition is a skipped empty one-argument
+       `__attribute__` shim with its own exact exclusion receipt.
+       Uses must occupy declaration prefixes or class-head attribute
+       positions. Inspect entered files including skipped text, checking
+       unexpanded operands and replacement-list occurrences as well as
+       parsed declarations. Check each inclusion separately. A directive
+       ends the declaration fragment. Check each arm from its incoming
+       context and carry only the taken arm through `#endif`. An operand
+       inside parentheses cannot qualify, even if expansion produces a
+       declaration. A closing parenthesis before a class head is not a
+       declaration boundary. A recorded empty macro call with one numeric
+       argument may be omitted there. In a skipped arm the same prefix
+       requires a prior empty expansion of that one-parameter file macro,
+       a single live definition, no changes to its macro state and a
+       declaration boundary before the invocation. Calls, stringification,
+       paste, ordinary aliases and expression uses cannot establish this proof.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
