@@ -3455,6 +3455,21 @@ The position must satisfy each step in order.
        definition of the macro or its argument contributes its exact outer
        non-live arm receipt. An unidentified arm, or an arm live in
        another inclusion, refuses.
+       An object-like file definition whose replacement list (after stripping
+       optional balanced outer parentheses) is a single non-keyword identifier
+       `I` also closes a bare-alias obligation when the preprocessing record is
+       complete and proves `I` is a non-macro enumerator (WP-5318): `I` has no
+       recorded live or skipped definition, undefinition, macro-stack change,
+       conditional-directive mention, or live/skipped macro definition pairing
+       `defined` with `I`; and `I` is declared at a non-macro file location as
+       an `EnumConstant` of a complete, non-template, file-scope (translation
+       unit, linkage specification, or namespace) unscoped `enum` strictly
+       preceding the `#define` in the same inclusion instance, with every
+       conditional arm enclosing the enumerator also enclosing the `#define`.
+       Ordinary record-completeness, skipped-definition, and never-entered
+       header checks still apply (so unentered skipped inclusions stay
+       `Unknown(NeverEnteredHeader)` when A6 is OFF and produce
+       `SkippedInclude` receipts when A6 is ON).
        A6 can also close an export annotation's `SkippedDefine` or
        `MacroAlias` (WP-5309).
        Every live definition must be the object-like file replacement

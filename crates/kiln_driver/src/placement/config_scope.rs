@@ -13,11 +13,13 @@ mod compiler_call;
 mod include_operand;
 mod deprecated_annotation;
 mod export_annotation;
+mod enum_alias;
 mod numeric_fallback;
 mod pieces;
 mod text_shape;
 mod skipped_definition;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
@@ -16587,15 +16589,17 @@ fn analyze_replacement<'a>(
 /// - If every referenced macro closes to `HeadNeutral` and the body itself is
 ///   balanced and head-neutral, the referring macro closes to `HeadNeutral`.
 struct NeutralityIndex<'a> {
+    ast: &'a Ast,
     sm: &'a SourceManager,
+    pp: &'a PpRecord,
     syms: &'a Interner,
     opts: LexOptions,
     defs_by_name: FxHashMap<&'a str, Vec<&'a kiln_pp::Definition>>,
-    pp: &'a PpRecord,
     skipped_defines: FxHashMap<&'a str, Vec<&'a SkippedMacro>>,
     push_pop_names: FxHashSet<&'a str>,
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
+    enumerator_locs: OnceCell<FxHashMap<Symbol, Vec<Loc>>>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
     a7: Option<(&'a a7::Index, &'a super::A7PasteProductPolicy)>,
     assumed_products: Option<BTreeSet<String>>,
@@ -16648,15 +16652,17 @@ impl<'a> NeutralityIndex<'a> {
             literal_suffix_helpers.remove(ename);
         }
         Self {
+            ast,
             sm,
+            pp,
             syms,
             opts,
             defs_by_name,
-            pp,
             skipped_defines,
             push_pop_names,
             all_macro_names,
             literal_suffix_helpers,
+            enumerator_locs: OnceCell::new(),
             memo: FxHashMap::default(),
             a7: None,
             assumed_products: None,
@@ -16724,7 +16730,7 @@ impl<'a> NeutralityIndex<'a> {
                 }
                 let a7 = self.a7;
                 let mut admitted = None;
-                let (nn, unk, refs) = analyze_pp_def_neutrality(self, name, d, || {
+                let (nn, mut unk, refs) = analyze_pp_def_neutrality(self, name, d, || {
                     let Some((proofs, policy)) = a7 else { return false };
                     let Some(names) = proofs.admit_command(name, policy) else { return false };
                     admitted = Some(names.iter().cloned().collect::<Vec<_>>());
@@ -16732,6 +16738,12 @@ impl<'a> NeutralityIndex<'a> {
                 });
                 if let Some(names) = admitted {
                     self.assumed_products.get_or_insert_with(BTreeSet::new).extend(names);
+                }
+                if nn.is_none()
+                    && unk == Some(UnknownNeutralityReason::MacroAlias)
+                    && enum_alias::prove_def(self, name, d)
+                {
+                    unk = None;
                 }
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
