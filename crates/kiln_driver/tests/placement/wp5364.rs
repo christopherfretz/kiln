@@ -101,7 +101,7 @@ fn alternate_definition_moves_the_cut_to_another_namespace() {
 }
 
 /// A3' licenses external names in this run only. A new CALL replacement
-/// in another configuration cannot in turn license HAVE_W. A value read
+/// in another configuration cannot in turn license `HAVE_W`. A value read
 /// of OPEN does not itself test definedness ([cpp.cond]).
 #[test]
 fn wp5364_external_licenses_are_not_transitive() {
@@ -116,7 +116,7 @@ fn wp5364_external_licenses_are_not_transitive() {
     }
 }
 
-/// [cpp.subst] A forwarded predefined value supplies no VE_W piece.
+/// [cpp.subst] A forwarded predefined value supplies no `VE_W` piece.
 #[test]
 fn wp5364_forwarded_predefines_do_not_open_unrelated_products() {
     for value in ["P", "__aarch64__"] {
