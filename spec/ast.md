@@ -3049,6 +3049,19 @@ assumptions, assumed external-macro sets, and assumed observed arms through
 `FrontEnd::external_macro_neutrality_with_options`, and
 `FrontEnd::non_neutral_external_macros` provide a per-command head-neutrality
 query over a full preprocessing record (WP-5278, WP-5282).
+`placement_hazards`, `placement_hazards_in`, `FrontEnd::placement_hazards`,
+`FrontEnd::placement_hazards_in`, `RequalSession::placement_hazards`, and
+`RequalSession::placement_hazards_in` provide an opt-in **diagnostic-only**
+multi-hazard report (`PlacementHazardReport`, WP-5294) that collects every
+step-7 hazard on a cut in a single pass without altering verdicts or adding
+overhead to the normal early-exit path.
+`RequalSession::split_segments_hazards`,
+`RequalSession::nested_split_segments_hazards`,
+`RequalSession::split_directive_pair_hazards`, and
+`RequalSession::split_cut_hazards` expose the same **diagnostic-only**
+multi-hazard vocabulary (`SplitPlacementHazardReport`, WP-5302) directly from
+the split/reopen validator after applying its validated opener/closer macro
+exemptions.
 The caller supplies a newline on each side of the paste, checks that the
 opening is an opening of the destination, and checks any placement floor.
 
@@ -3405,6 +3418,62 @@ The position must satisfy each step in order.
        An unknown or conflicting arm set leaves the unknown A5 route
        available only to discovery. The answer combines the A5 names
        and A6 arms from the routes used to waive each hazard.
+   - **Multi-hazard diagnostic mode (diagnostic-only, WP-5294).**
+     The normal certification functions (`placement_admissible`,
+     `placement_admissible_in`, and their `*_with_evidence` / `*_with_options`
+     variants) stop at the first refusal with zero diagnostic overhead.
+     Callers that want every hazard for a cut in a single pass use the separate
+     **diagnostic-only** entry points `placement_hazards` /
+     `placement_hazards_in` (plus `FrontEnd::placement_hazards[_in]` and
+     `RequalSession::placement_hazards[_in]`), which return
+     `PlacementHazardReport { verdict, hazards }`:
+     - **Diagnostic-only verdict-equality contract:** `report.verdict` is
+       guaranteed to equal `placement_admissible[_in]_with_options` (identical
+       `Ok(PlacementEvidence)` including `assumptions`,
+       `assumed_external_macros`, and `assumed_observed_arms`, or identical
+       `Err(PlacementReason)`). Whenever `report.verdict` is `Err(r)`, the
+       first non-waived hazard (`waived_by.is_empty()`) has `reason == r`;
+       whenever `report.verdict` is `Ok(_)`, zero hazards have empty
+       `waived_by`.
+     - **Single-pass per-hazard payload (`PlacementHazard`):** continues past
+       every step-7 early return (R1/R2/R3 across instances and child headers,
+       R4 H1–H4 on `at` and every enclosing opening, Rule E, includer chain,
+       and prefix/forced-include headers) in a single pass over the cached
+       `ConfigScopeIndex`. Each entry records `reason: PlacementReason`,
+       `rule: PlacementHazardRule`, optional `chain_opener: PlacementSite`,
+       associated chain `arms: Vec<PlacementHazardArm>` (with `ArmLiveness`:
+       `Taken | NotTaken | Skipped | Unknown`), `a5_macros: AssumedExternalMacros`
+       with typed `a5_unknown_reason: Option<ExternalMacroUnknown>` when
+       `Unknown`, `a6_receipt: AssumedObservedArms`, and
+       `waived_by: PlacementAssumptions` (`NONE` iff blocking). All diagnostic
+       types implement `Display`. No PCH or BMI format changes.
+   - **Split/reopen validator diagnostic mode (diagnostic-only, WP-5302).**
+     `RequalSession`'s in-place split/reopen validator applies validated
+     opener/closer macro exemptions (`split_macro_pair_is_matched`) at cut
+     boundaries that plain `placement_hazards[_in]` does not know about.
+     `RequalSession::split_segments_hazards`,
+     `RequalSession::nested_split_segments_hazards`,
+     `RequalSession::split_directive_pair_hazards`, and
+     `RequalSession::split_cut_hazards` run the split validator's own code path
+     in a single diagnostic pass (with zero overhead on the normal fast path
+     when diagnostics are not requested), returning `SplitPlacementHazardReport
+     { verdict, sites }` (or `Vec<SplitPlacementSiteHazards>` for an already
+     constructed session):
+     - **Diagnostic-only verdict-equality contract:** `report.verdict` is
+       `Ok(SplitPlacementEvidence)` if and only if the corresponding
+       `RequalSession::with_*_options` constructor succeeds (with identical
+       accumulated split-cut and directive assumptions, A5 assumed external
+       macros, and A6 assumed observed arms), and `Err(SplitSegmentRefusal)` if
+       and only if the constructor refuses (with the exact same refusal reason,
+       segment, opening, boundary, and declaration).
+     - **Exact opener/closer exemption separation:** each cut site records
+       matched validated pairs in `exempt_macros: Vec<SplitExemptMacroPair>`
+       and the removed step-7 hazards in `exempted_hazards:
+       Vec<PlacementHazard>`; exempted hazards are NEVER listed in
+       `placement.hazards` (`applied_hazards()` / `blocking_hazards()`), while
+       all remaining un-exempted cut and added/guarded directive hazards are
+       collected in one pass using WP-5294's `PlacementHazard` vocabulary. No
+       PCH or BMI format changes.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
