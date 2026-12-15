@@ -3351,9 +3351,19 @@ The position must satisfy each step in order.
        across conditions.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
+       The argument `false` may be unbound (WP-5306). Each live
+       definition must be an object-like file definition containing
+       exactly one literal token `0` or `1`. Each skipped definition
+       must be object-like with exactly one token `0`, `1` or `false`
+       and must have an exact non-live arm receipt. In C++ and C23,
+       `false` is a keyword, so these skipped definitions need no live
+       definition. In earlier C modes they require a live literal
+       definition. No other alias, definedness test, undefinition or
+       macro stack event is allowed for the argument.
        The queried macro has no undefinition or stack change. Each skipped
-       definition contributes its exact outer non-live arm receipt. An
-       unidentified arm, or an arm live in another inclusion, refuses.
+       definition of the macro or its argument contributes its exact outer
+       non-live arm receipt. An unidentified arm, or an arm live in
+       another inclusion, refuses.
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.
