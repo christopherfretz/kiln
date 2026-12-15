@@ -2625,6 +2625,7 @@ enum ScanEvent {
     },
     Punct {
         punct: Punct,
+        lo: Loc,
         hi: Loc,
     },
     StringTok {
@@ -3649,7 +3650,7 @@ impl SkippedHeaderCache {
                         events.push(ScanEvent::Ident { span, sym });
                     }
                     TokKind::Punct(punct) => {
-                        events.push(ScanEvent::Punct { punct, hi: tok.span.hi });
+                        events.push(ScanEvent::Punct { punct, lo: tok.span.lo, hi: tok.span.hi });
                     }
                     TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
                         inspect_string_for_pragma_macro(
@@ -5965,11 +5966,13 @@ impl ConfigScopeIndex {
         }
         let effective_onces: FxHashSet<Loc> =
             pp.onces().iter().map(|&at| sm.expansion_loc(at)).collect();
+        let declaration_braces = DeclarationBraces::collect(ast);
         let empty_ft_sites: Vec<Loc> = Vec::new();
         for raw in &raw_instances {
             let base = raw.base;
             let ft_sites = ft_assumption_sites.get(&base).unwrap_or(&empty_ft_sites);
             let scan = analyze_instance(
+                &declaration_braces,
                 sm,
                 pp,
                 index,
@@ -9595,7 +9598,7 @@ fn lex_user_instance(
                 events.push(ScanEvent::Ident { span, sym });
             }
             TokKind::Punct(punct) => {
-                events.push(ScanEvent::Punct { punct, hi: tok.span.hi });
+                events.push(ScanEvent::Punct { punct, lo: tok.span.lo, hi: tok.span.hi });
             }
             TokKind::StringLit(_) | TokKind::RawStringLit(_) => {
                 let ng = current_non_guard_witness(&cond_stack, enclosing_non_guard);
@@ -11735,10 +11738,51 @@ fn all_defs_precede_use(
     })
 }
 
+/// Only file-spelled declaration bodies supply running-text boundaries.
+/// A closing brace in an initializer or a lambda expression does not end
+/// its declaration. Skipped text without a parsed body has no such proof.
+/// Keep the two edges separate: adjacent tokens can share an endpoint.
+#[derive(Default)]
+struct DeclarationBraces {
+    opens: FxHashSet<Loc>,
+    closes: FxHashSet<Loc>,
+}
+
+impl DeclarationBraces {
+    fn collect(ast: &Ast) -> Self {
+        use kiln_ast::decl::{DeclKind, PayloadClass};
+        let mut result = Self::default();
+        for (d, extent) in ast.decl_extents.iter() {
+            let body = extent.body;
+            if !body.is_valid() {
+                continue;
+            }
+            let kind = ast.decls.get(d).kind();
+            if !kind.is_function()
+                && kind.payload() != PayloadClass::Record
+                && !matches!(
+                    kind,
+                    DeclKind::Enum | DeclKind::Namespace | DeclKind::LinkageSpec | DeclKind::Export
+                )
+            {
+                continue;
+            }
+            if body.lo.is_file() {
+                result.opens.insert(body.lo);
+            }
+            if body.hi.is_file() {
+                result.closes.insert(body.hi);
+            }
+        }
+        result
+    }
+}
+
 /// Pass 2: analyze one user instance (after all its entered children have been
 /// finalized) to produce hazards, H1–H4 tables, and top-level balance.
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_instance(
+    declaration_braces: &DeclarationBraces,
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
@@ -12969,7 +13013,7 @@ fn analyze_instance(
                 }
                 i += 1;
             }
-            &ScanEvent::Punct { punct, hi } => {
+            &ScanEvent::Punct { punct, lo, hi } => {
                 if let Some(frame) = cond_stack.last_mut() {
                     frame.arm_undef_only = ArmUndefState::Other;
                 }
@@ -12991,9 +13035,9 @@ fn analyze_instance(
                         } else if all_live {
                             top_brace_depth += 1;
                         }
-                        at_boundary = true;
+                        at_boundary = declaration_braces.opens.contains(&lo);
                         if all_live {
-                            live_at_boundary = true;
+                            live_at_boundary = at_boundary;
                             live_boundary_a6_deps = A6Deps::None;
                         }
                     }
@@ -13039,9 +13083,9 @@ fn analyze_instance(
                             top_brace_depth -= 1;
                             top_brace_min = top_brace_min.min(top_brace_depth);
                         }
-                        at_boundary = true;
+                        at_boundary = declaration_braces.closes.contains(&hi);
                         if all_live {
-                            live_at_boundary = true;
+                            live_at_boundary = at_boundary;
                             live_boundary_a6_deps = A6Deps::None;
                         }
                     }
@@ -14425,7 +14469,7 @@ fn scan_macro_group(
                 prev_was_rparen = false;
                 at_piece_start = false;
             }
-            &ScanEvent::Punct { punct, hi } => match punct {
+            &ScanEvent::Punct { punct, hi, .. } => match punct {
                 Punct::LParen => {
                     paren_depth += 1;
                     literal_only = false;
