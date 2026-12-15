@@ -3301,8 +3301,9 @@ The position must satisfy each step in order.
        must pass the live structural checks as written ([cpp.cond],
        [cpp.replace]), without stringification, paste or macro dependencies.
        Its identifiers must be parameters or recognized non-alias language
-       keywords with no recorded definition, including later, command-line
-       and skipped definitions. Thus an empty list and
+       keywords whose spellings do not start with `__`. Such keywords must
+       have no recorded definition, including later, command-line and
+       skipped definitions. Thus an empty list and
        `switch (0) case 0: default:` can both be examined without an arm
        receipt. This proves only per-command head-neutrality. It grants
        no annotation or placement waiver and leaves any independent
