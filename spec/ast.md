@@ -16736,6 +16736,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   independently of the underlying type. Type facts belong to declarations and never to interned
   canonical types. A call whose type is deduced reads the function's body bit.
 
+  When a constant evaluation follows a non-dependent function into an instantiated constexpr
+  body, the extent first tries the bounded concrete body walk. A complete walk proves that
+  read even if the specialization has no body key. A missed body or class selection still
+  charges. If the walk cannot prove a concrete call, a second bounded pass can settle it
+  through its key. Both passes share the same checks for body and pattern misses.
   A holder that is an extent settles an outstanding keyed body or initializer when the extent
   closes. The key must have a complete account, including its delegated keys. Binding a call to a
   dependent constexpr definition takes that read even when a previous call already instantiated it.

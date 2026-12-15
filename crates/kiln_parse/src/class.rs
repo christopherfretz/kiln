@@ -972,9 +972,7 @@ impl Parser<'_, '_> {
                     p.s.act_on_start_delayed_default_arg(param);
                 }
                 let mark = p.s.begin_default_arg_uses();
-                let reads = p.s.begin_part_extent_reads(params.get(i).copied(),
-                    !templated,
-                );
+                let reads = p.s.begin_part_extent_reads(params.get(i).copied(), !templated);
                 if p.at(Punct::LBrace) {
                     // `= { ... }` ([dcl.fct.default]/1: an initializer-clause).
                     if let Ok(l) = p.parse_init_list() {
@@ -1009,11 +1007,7 @@ impl Parser<'_, '_> {
                     .filter(|&&param| !p.s.ast.decls.get(param).has(DeclFlags::INVALID))
                     .and_then(|&param| p.s.ast.decls.param(param))
                     .and_then(|x| x.default_arg);
-                p.s.end_part_reads(
-                    reads,
-                    kiln_sema::PartRead::DefaultArg,
-                    params.get(i).copied(),
-                );
+                p.s.end_part_reads(reads, kiln_sema::PartRead::DefaultArg, params.get(i).copied());
                 p.s.end_default_arg_uses(mark, arg);
                 p.s.act_on_end_delayed_default_arg();
                 p.s.claim_written_refs(wmark, params.get(i).copied());
@@ -1050,11 +1044,9 @@ impl Parser<'_, '_> {
             // function's noexcept-specifier.
             let scope = p.s.act_on_start_delayed_noexcept_replay(f);
             let exc_lo = p.s.written_ref_len();
-            let reads =
-                p.s.begin_part_extent_reads(Some(f), true);
+            let reads = p.s.begin_part_extent_reads(Some(f), true);
             let spec = p.parse_exception_spec();
-            let exc_missed =
-                p.s.end_part_reads(reads, kiln_sema::PartRead::ExceptionSpec, None);
+            let exc_missed = p.s.end_part_reads(reads, kiln_sema::PartRead::ExceptionSpec, None);
             let exc_hi = p.s.written_ref_len();
             p.s.act_on_end_delayed_noexcept_replay(scope);
             p.s.act_on_exit_friend_ns_scope(ns_entered);
@@ -1093,8 +1085,7 @@ impl Parser<'_, '_> {
         let typos = self.begin_typo_correction();
         // A read scope and extent (spec/ast.md §18.14.11, WP-5078, WP-5095):
         // the field's bit.
-        let reads =
-            self.s.begin_part_extent_reads(Some(field), true);
+        let reads = self.s.begin_part_extent_reads(Some(field), true);
         // No mangled type holds a default member initializer (spec/ast.md
         // §18.12.8).
         let init = self.in_mangle_region(true, |p| p.parse_member_initializer(false));

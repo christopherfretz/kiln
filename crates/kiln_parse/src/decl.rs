@@ -4158,9 +4158,7 @@ impl Parser<'_, '_> {
                 self.reject_unused_pragmas_expected("expression");
                 // A read scope and extent (spec/ast.md §18.14.11, WP-5078,
                 // WP-5095): the enumerator's bit.
-                reads = Some(self.s.begin_part_extent_reads(None,
-                    true,
-                ));
+                reads = Some(self.s.begin_part_extent_reads(None, true));
                 init = self.parse_constant_expr();
                 if init.is_none() {
                     self.skip_until(&[Punct::Comma, Punct::RBrace], false, false);
@@ -5946,8 +5944,7 @@ impl Parser<'_, '_> {
         // the parameter's bit; for a templated function, kept on the parameter
         // alone so calls passing an explicit argument are not over-charged.
         let observed = !self.s.in_template() || p.decl.is_none();
-        let reads =
-            self.s.begin_part_extent_reads(p.decl, observed);
+        let reads = self.s.begin_part_extent_reads(p.decl, observed);
         let init = if self.at(Punct::LBrace) {
             self.parse_init_list().ok().map(Initializer::List)
         } else {

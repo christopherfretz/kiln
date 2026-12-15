@@ -10368,7 +10368,8 @@ impl Sema<'_, '_> {
                     if matches!(
                         self.kind_of(d),
                         DeclKind::Typedef | DeclKind::TypeAlias | DeclKind::TypeAliasTemplate
-                    ) || (self.ast.decls.get(d).misc().friend() != kiln_ast::decl::FriendKind::None
+                    ) || (self.ast.decls.get(d).misc().friend()
+                        != kiln_ast::decl::FriendKind::None
                         && self.is_ns_decl_target(d))
                     {
                         let d = self.ast.first(d);
@@ -12819,7 +12820,7 @@ impl Sema<'_, '_> {
         }
         self.put_walk_stack(pending);
         if !(broke || closure.is_empty() && closure_exprs.is_empty())
-            && let Some(ev) = self.body_closure(closure, closure_exprs, holder)
+            && let Some(ev) = self.body_closure(&closure, closure_exprs, holder)
             && !self.is_shadow_repeat_holder(holder)
         {
             self.note_extent_miss(None, ev);
@@ -12892,7 +12893,7 @@ impl Sema<'_, '_> {
     /// `seeds` its root names whose definitions are not dependent
     /// (spec/ast.md §18.14.11, WP-4641): such a body is the same code for
     /// every argument, but what it reads is the program's. Each function's
-    /// body is walked once per evaluation (its first declaration is
+    /// body is walked once per pass (its first declaration is
     /// memoized for the walk, so a call graph costs its size, cycles
     /// included). A function whose body extent missed charges; so does a
     /// body read the root walk would charge: an unproved unevaluated form
@@ -12906,12 +12907,38 @@ impl Sema<'_, '_> {
     /// is walked in turn. The walk is bounded by
     /// [`BODY_CLOSURE_BUDGET`] nodes over the whole closure, a property of
     /// the call graph: past it the evaluation charges. Returns the charge.
-    #[allow(clippy::too_many_lines, reason = "closed body walk over ExprKind")]
     fn body_closure(
         &mut self,
-        seeds: Vec<DeclId>,
+        seeds: &[DeclId],
         seed_exprs: Vec<ExprId>,
         holder: ExtentHolder,
+    ) -> Option<ExtentChargeEvent> {
+        // A concrete specialization can be proved even when it has no
+        // body key. Only ask the extent to settle such calls if the
+        // concrete walk actually failed. Keep one visited set and one
+        // budget per pass, including recursive calls.
+        if holder == ExtentHolder::Extent {
+            let mut tried_concrete = false;
+            let miss = self.walk_body_closure(
+                seeds,
+                seed_exprs.clone(),
+                holder,
+                Some(&mut tried_concrete),
+            );
+            if miss.is_none() || !tried_concrete {
+                return miss;
+            }
+        }
+        self.walk_body_closure(seeds, seed_exprs, holder, None)
+    }
+
+    #[allow(clippy::too_many_lines, reason = "closed body walk over ExprKind")]
+    fn walk_body_closure(
+        &mut self,
+        seeds: &[DeclId],
+        seed_exprs: Vec<ExprId>,
+        holder: ExtentHolder,
+        mut concrete: Option<&mut bool>,
     ) -> Option<ExtentChargeEvent> {
         let mut seen: FxHashSet<DeclId> = FxHashSet::default();
         let mut work: Vec<DeclId> = Vec::new();
@@ -12928,7 +12955,7 @@ impl Sema<'_, '_> {
                     work.push(f);
                 }
             };
-        for f in seeds {
+        for &f in seeds {
             enqueue(self, f, &mut seen, &mut work);
         }
         let mut exprs: Vec<ExprId> = seed_exprs;
@@ -13053,14 +13080,13 @@ impl Sema<'_, '_> {
                     }
                     if self.has_dependent_constexpr_definition(g) {
                         let mut teed = false;
-                        if self.account_constexpr_body(holder, g, &mut teed) {
+                        if let Some(tried) = concrete.as_deref_mut()
+                            && self.has_instantiated_body(g)
+                        {
+                            *tried = true;
+                        } else if self.account_constexpr_body(holder, g, &mut teed) {
                             continue;
-                        }
-                        // An instantiated body is concrete: walked like
-                        // any other, its instantiation's reads in
-                        // `body_miss`. One not instantiated yet is reached
-                        // (and charged) by the evaluation.
-                        if !self.has_instantiated_body(g) {
+                        } else if !self.has_instantiated_body(g) {
                             return Some(ExtentChargeEvent::FunctionBody);
                         }
                     }
@@ -21739,7 +21765,7 @@ impl Sema<'_, '_> {
     pub(crate) fn hold_constraint_expr(&mut self, e: ExprId) {
         if !self.extent_events_possible()
             || self.extent_holder() != ExtentHolder::Extent
-            || self.key_scopes.extents.last().is_none_or(|x| x.body)
+            || self.key_scopes.extents.last().is_none_or(|x| x.evaluation == ExtentEvaluation::ConstexprBody)
         {
             return;
         }
@@ -21810,7 +21836,7 @@ impl Sema<'_, '_> {
         if !work.is_empty() {
             let mut ev = None;
             self.with_body_extents_hidden(|this| {
-                ev = this.body_closure(work, Vec::new(), ExtentHolder::Extent);
+                ev = this.body_closure(&work, Vec::new(), ExtentHolder::Extent);
             });
             if let Some(ev) = ev {
                 self.note_extent_miss(None, ev);
