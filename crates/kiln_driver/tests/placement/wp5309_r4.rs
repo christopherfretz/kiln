@@ -142,6 +142,7 @@ fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, 
                 let ctx = format!("{label} {compat} {opts:?}\n{source}\n{headers:?}");
                 if accepts && opts.a6_observed_configurations {
                     assert_eq!(answer.verdict, ExternalMacroNeutrality::HeadNeutral, "{ctx}");
+                    check_receipt_locations(&u, &answer.assumed_observed_arms);
                     assert_eq!(
                         answer.assumed_observed_arms,
                         expected_receipts(&u, &source, mode),
@@ -821,4 +822,83 @@ fn wp5309_paste_arguments() {
         "#define CAT(x,y) x##y\nenum { AP=0, I=1 }; int sum(int, int); int n = sum(AP, I);",
         true,
     );
+}
+
+/// WP-5309. An A6 target names the directive in an entered file, even
+/// when the target of a skipped include has no source instance.
+fn check_receipt_locations(unit: &super::Unit<'_>, arms: &AssumedObservedArms) {
+    use kiln_pp::IncOutcome;
+    let mut entered = std::collections::HashSet::from([unit.main]);
+    for inc in unit.pp.incs() {
+        if matches!(inc.outcome, IncOutcome::Entered { .. }) {
+            entered.insert(inc.file.unwrap());
+        }
+    }
+    for arm in arms.known().unwrap() {
+        let (file, (lo, hi), text) = match arm {
+            WaivedArmTarget::ConditionalArm { file, byte_range, condition_text, .. } => {
+                (file, *byte_range, condition_text)
+            }
+            WaivedArmTarget::SkippedInclude { file, byte_range, include_text, .. } => {
+                (file, *byte_range, include_text)
+            }
+        };
+        let id = entered
+            .iter()
+            .copied()
+            .find(|&f| unit.sm.file_name(f) == file.as_str())
+            .unwrap_or_else(|| panic!("receipt outside entered files: {arm:?}"));
+        assert!(!file.is_empty() && !file.starts_with('<') && lo < hi);
+        let raw = unit.sm.text(id).get(lo as usize..hi as usize).unwrap();
+        if text == "implicit #else" {
+            assert!(raw.contains("endif"), "{arm:?}");
+        } else {
+            assert_eq!(raw.trim(), text.trim(), "{arm:?}");
+        }
+    }
+}
+
+/// WP-5309. Replay the actual GoogleTest include graph. The optional
+/// input holds the command directory on line one, then one argument
+/// per line including the source, without compiler, output or compat.
+#[test]
+#[ignore = "requires the LLVM VirtualFileSystemTest compile command"]
+fn wp5309_vfs_receipts_are_in_entered_files() {
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+    let input = std::fs::read_to_string(std::env::var_os("KILN_VFS_TEST_ARGS").unwrap()).unwrap();
+    let mut lines = input.lines();
+    let dir = std::path::PathBuf::from(lines.next().unwrap());
+    let args = lines.map(str::to_owned).collect::<Vec<_>>();
+    assert!(args.iter().any(|a| a.ends_with("VirtualFileSystemTest.cpp")));
+    for level in [19, 22] {
+        let mut command = vec!["-fsyntax-only".to_owned(), format!("-fclang-compat={level}")];
+        command.extend_from_slice(&args);
+        let opts = FrontEndOptions {
+            working_directory: Some(dir.clone()),
+            decl_extents: true,
+            pp_record_resolve_skipped: true,
+            ..Default::default()
+        };
+        let report = run_front_end("kiln++", &command, opts, |fe| {
+            let pp = fe.pp.record().unwrap();
+            let query = || {
+                external_macro_neutrality_with_options(
+                    fe.ast,
+                    fe.sm,
+                    pp,
+                    "GTEST_API_",
+                    &PlacementOptions::with_a6(),
+                )
+            };
+            let evidence = query();
+            assert_eq!(evidence.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(evidence, query());
+            check_receipt_locations(
+                &super::Unit { ast: fe.ast, sm: fe.sm, pp, main: pp.main_file().unwrap() },
+                &evidence.assumed_observed_arms,
+            );
+        })
+        .unwrap();
+        assert_eq!((report.driver_errors, report.errors), (0, 0));
+    }
 }

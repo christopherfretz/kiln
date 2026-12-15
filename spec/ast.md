@@ -3402,6 +3402,17 @@ The position must satisfy each step in order.
           recorded empty call of that stable macro. A recorded empty
           control call meeting the same test preserves the prior state
           at file exit. It cannot repair an incomplete declaration.
+       6. For a trailing object macro, use the weakest exit across all
+          read definitions. An empty body preserves the previous state,
+          a single closing brace establishes a boundary and anything
+          else clears it. Require one recorded file definition and no
+          undefinition, replacement of that definition or macro stack
+          change. A live use needs its expansion record. An open name
+          requires an A5 dependency and explicit permission for the
+          per-command query. A skipped spelling requires a closed binding
+          preceding it in translation order. Under A6 exclude the other
+          arms around that definition and every include leading to it.
+          Missing path evidence prevents this credit.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
