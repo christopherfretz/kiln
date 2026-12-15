@@ -1225,7 +1225,7 @@ impl<'a, 'sm> EvalSession<'a, 'sm> {
                 unreachable!("an evaluation session's Oven is out between runs")
             });
         oven.set_clang_compat(self.sema.clang_compat);
-        let year = Bridge { sema: &mut self.sema, run: None }.cxx_year();
+        let year = Bridge { sema: &mut self.sema, run: None, required_eval: false }.cxx_year();
         oven.set_cxx_year(year);
         let mut tree = None;
         let mut thrown = None;
@@ -1237,7 +1237,7 @@ impl<'a, 'sm> EvalSession<'a, 'sm> {
                 out: &mut tree,
                 thrown: &mut thrown,
             };
-            let mut b = Bridge { sema: &mut self.sema, run: Some(&mut ctx) };
+            let mut b = Bridge { sema: &mut self.sema, run: Some(&mut ctx), required_eval: false };
             oven.session_run(&mut b, f, at, budget, cancel)
         };
         self.sema.oven = Some(oven);

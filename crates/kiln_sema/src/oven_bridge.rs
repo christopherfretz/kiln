@@ -241,9 +241,8 @@ impl EvalAnswer for PreparedStub {
 enum EvalRoot {
     /// Expression root not yet passed to [`Sema::note_key_constexpr_eval`].
     Expr(ExprId),
-    /// Expression root already noted before a cache lookup (`eval_const`,
-    /// `eval_const_at`).
-    Noted,
+    /// Required expression root already noted before a cache lookup.
+    RequiredNoted,
     /// Variable initializer / destruction evaluation root.
     Var(DeclId),
     /// Function call evaluation root.
@@ -266,6 +265,7 @@ pub fn __eval_answer_with_oven_gate<R: EvalAnswer>(
 pub(crate) struct Bridge<'s, 'a, 'sm> {
     pub(crate) sema: &'s mut Sema<'a, 'sm>,
     pub(crate) run: Option<&'s mut crate::session::RunCtx<'s>>,
+    pub(crate) required_eval: bool,
 }
 
 impl SemaBridge for Bridge<'_, '_, '_> {
@@ -374,6 +374,10 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         self.sema.instantiate_for_oven(f, oven)
     }
 
+    fn observe_indirect_call(&mut self, f: DeclId) {
+        self.sema.note_indirect_lambda_call(f, self.required_eval);
+    }
+
     fn is_nothrow(&mut self, f: DeclId, oven: &mut Oven) -> bool {
         if let Some(n) = self.sema.known_nothrow(f) {
             // Resolved in an earlier run: that run's diagnostics and cost
@@ -470,6 +474,7 @@ impl SemaBridge for Bridge<'_, '_, '_> {
         ctx: &MetaCtx,
         oven: &mut Oven,
     ) -> Result<(), MetaError> {
+        self.sema.ast.written_refs.note_instantiation_gap();
         // The one hook for every op that instantiates (WP-1248): an error
         // in an instantiation the op requires names the evaluation's call
         // frames (`Sema::meta_call_notes`).
@@ -613,7 +618,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     /// Runs `f` with a bridge over `self`, for an Oven call a reflection
     /// intrinsic makes on the running Oven (WP-479's freezes).
     pub(crate) fn bridge<R>(&mut self, f: impl FnOnce(&mut dyn SemaBridge) -> R) -> R {
-        f(&mut Bridge { sema: self, run: None })
+        f(&mut Bridge { sema: self, run: None, required_eval: false })
     }
 
     /// Runs `f` with the running Oven (`oven`, from a bridge callback)
@@ -655,7 +660,7 @@ impl<'a, 'sm> Sema<'a, 'sm> {
     ) -> R {
         match root {
             EvalRoot::Expr(e) => self.note_key_constexpr_eval(e),
-            EvalRoot::Noted | EvalRoot::Continuation => {}
+            EvalRoot::RequiredNoted | EvalRoot::Continuation => {}
             EvalRoot::Var(v) => self.with_body_extents_hidden(|this| {
                 this.reach_part(crate::written_keys::OnDemandPart::Initializer, v);
             }),
@@ -670,11 +675,16 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         // set after the Oven is built).
         oven.set_clang_compat(self.clang_compat);
         // As is the language mode, for codegen's folds (WP-407).
-        let year = Bridge { sema: self, run: None }.cxx_year();
+        let required_eval = matches!(root, EvalRoot::RequiredNoted);
+        let year = Bridge { sema: self, run: None, required_eval }.cxx_year();
         oven.set_cxx_year(year);
+        let observation = oven.set_indirect_call_observation(self.observe_indirect_lambda_calls());
         let saved = std::mem::replace(&mut self.inst.eval_loc, eval_loc);
-        let r = self.with_sub_engine_frame(|s| f(&mut oven, &mut Bridge { sema: s, run: None }));
+        let r = self.with_sub_engine_frame(|s| {
+            f(&mut oven, &mut Bridge { sema: s, run: None, required_eval })
+        });
         self.inst.eval_loc = saved;
+        let _ = oven.set_indirect_call_observation(observation);
         self.oven = Some(oven);
         self.record_eval_answer(&r);
         r
@@ -796,7 +806,10 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_member_refs();
         self.flush_pending_deleted_in(&[e]);
         self.note_key_constexpr_eval(e);
-        if let Some(v) = self.carried_lookup(e, &ctx) {
+        // A carried value does not describe its indirect calls.
+        if !self.observe_indirect_lambda_calls()
+            && let Some(v) = self.carried_lookup(e, &ctx)
+        {
             if self.clang_compat < 22 && self.ast.has_eval_rejected() {
                 let mut bits = self.ast.expr_eval_rejected(e);
                 if let Some(obj) = ctx.object {
@@ -810,20 +823,22 @@ impl<'a, 'sm> Sema<'a, 'sm> {
             }
             let r: Result<ConstValueId, EvalFailure> = Ok(v);
             self.record_eval_answer(&r);
-            self.note_body_extent_eval_for(e, ctx.kind);
+            self.note_body_extent_eval(e);
             return r;
         }
         if let Some(f) = ctx.object.and_then(|v| self.host_failed_init(v)) {
             let r: Result<ConstValueId, EvalFailure> = Err(f);
             self.record_eval_answer(&r);
+            self.note_body_extent_eval(e);
             return r;
         }
         let probe = self.carried_probe(e, &ctx);
         // No local lives across the evaluation for this: `eval_const`
         // recurses with instantiation, a frame per level (WP-2410).
         self.clear_host_call_failed();
-        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| oven.evaluate(b, e, ctx));
-        self.note_body_extent_eval_for(e, ctx.kind);
+        let r = self
+            .with_oven(Some(ctx.loc), EvalRoot::RequiredNoted, |oven, b| oven.evaluate(b, e, ctx));
+        self.note_body_extent_eval(e);
         if let Some(p) = probe {
             self.carried_record(&p, e, &r);
         }
@@ -854,33 +869,14 @@ impl<'a, 'sm> Sema<'a, 'sm> {
         self.flush_pending_deleted_in(&[e]);
         self.note_key_constexpr_eval(e);
         self.clear_host_call_failed();
-        let r = self.with_oven(Some(ctx.loc), EvalRoot::Noted, |oven, b| {
+        let r = self.with_oven(Some(ctx.loc), EvalRoot::RequiredNoted, |oven, b| {
             oven.evaluate_in(b, e, ctx, Some(at))
         });
-        self.note_body_extent_eval_for(e, ctx.kind);
+        self.note_body_extent_eval(e);
         if r.is_err() && self.host_call_failed() {
             self.note_host_failure_in_sfinae();
         }
         r
-    }
-
-    /// Accounts a compile-time constant evaluation (`eval_const` /
-    /// `eval_const_at`) that bakes its result into a type, template
-    /// argument, enumerator, array bound, `case` label or immediate
-    /// invocation onto an enclosing `constexpr` function's body extent
-    /// (spec/ast.md §18.14.11, WP-5098). `Init` and `IfConstexpr` stay
-    /// hidden from the body extent because their operands remain in the
-    /// body's statements and are walked by the body closure; `StaticAssert`
-    /// cannot change any value.
-    fn note_body_extent_eval_for(&mut self, e: ExprId, kind: kiln_oven::EvalKind) {
-        if !matches!(
-            kind,
-            kiln_oven::EvalKind::Init
-                | kiln_oven::EvalKind::IfConstexpr
-                | kiln_oven::EvalKind::StaticAssert
-        ) {
-            self.note_body_extent_eval(e);
-        }
     }
 
     /// Clears [`Oven::host_failed`] (with a handler, and the Oven in).
