@@ -21765,7 +21765,11 @@ impl Sema<'_, '_> {
     pub(crate) fn hold_constraint_expr(&mut self, e: ExprId) {
         if !self.extent_events_possible()
             || self.extent_holder() != ExtentHolder::Extent
-            || self.key_scopes.extents.last().is_none_or(|x| x.evaluation == ExtentEvaluation::ConstexprBody)
+            || self
+                .key_scopes
+                .extents
+                .last()
+                .is_none_or(|x| x.evaluation == ExtentEvaluation::ConstexprBody)
         {
             return;
         }
