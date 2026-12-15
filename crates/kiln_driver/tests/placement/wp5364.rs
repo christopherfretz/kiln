@@ -38,7 +38,9 @@ fn forwarded_operand_can_supply_a_missing_piece() {
     check(&guarded, &["-DX=VE_W"], false);
     // Without -DX the test reaches HAX. No definition supplies VE_W.
     check(FORWARDED, &[], true);
-    check("#define CALL(x) MKA(x)\n#if CALL(__GNUC__)\n#endif", &["-U__GNUC__"], false);
+    // -U leaves __GNUC__ open, but supplies no replacement. Under A3'
+    // a hypothetical replacement cannot license HAVE_W transitively.
+    check("#define CALL(x) MKA(x)\n#if CALL(__GNUC__)\n#endif", &["-U__GNUC__"], true);
 }
 
 #[test]
