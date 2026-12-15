@@ -9,7 +9,7 @@ use super::rank::{
     FloatOrder, float_order, int_signed, int_width, integer_rank, is_integral_or_unscoped_enum,
     is_unscoped_enum, promoted_type, unsigned_counterpart,
 };
-use super::{ConvError, bit_field_width, cast_to, ty, usual_unary_conversions};
+use super::{ConvError, bit_field_width, cast_to, ty, usual_unary_conversions_reading_enum};
 use crate::Sema;
 
 /// The operator the usual arithmetic conversions are performed for;
@@ -224,8 +224,15 @@ fn usual_arithmetic_conversions_with_types(
     }
     let ca = kind == ArithConvKind::CompoundAssign;
     s.arith_warning = check_enum_operands(s, lt0, rt0, kind)?;
-    let l = if ca { l } else { usual_unary_conversions(s, l) };
-    let r = usual_unary_conversions(s, r);
+    // Both operands of a same-enum comparison share the promotion, whatever
+    // it is. With no value to compute, it cannot affect viability or the
+    // bool result type. Keep forming the same conversion nodes.
+    let reads_enum = !(kind == ArithConvKind::Comparison
+        && s.unevaluated > 0
+        && is_unscoped_enum(s, lt0)
+        && s.ast.types.same_unqualified(lt0, rt0));
+    let l = if ca { l } else { usual_unary_conversions_reading_enum(s, l, reads_enum) };
+    let r = usual_unary_conversions_reading_enum(s, r, reads_enum);
     let (lt, rt) = (super::strip_cv(s, ty(s, l)), super::strip_cv(s, ty(s, r)));
     // clang: "for conversion purposes, we ignore any atomic qualifier on
     // the LHS operand" (an `_Atomic` compound-assignment target).
