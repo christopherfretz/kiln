@@ -13,6 +13,7 @@ mod compiler_call;
 mod deprecated_annotation;
 mod enum_alias;
 mod export_annotation;
+mod general_attribute;
 mod include_operand;
 mod numeric_fallback;
 mod pieces;
@@ -665,7 +666,7 @@ impl A5Deps {
     fn merge(&mut self, other: &Self) {
         match (&mut *self, other) {
             (_, Self::None) | (Self::Unknown(_, _), _) => {}
-            (Self::None, Self::Known(b, _)) if b.is_empty() => {}
+            (Self::None, Self::Known(b, None)) if b.is_empty() => {}
             (Self::None, _) => *self = other.clone(),
             (_, Self::Unknown(r, name)) => *self = Self::Unknown(*r, name.clone()),
             (Self::Known(a, arms), Self::Known(b, more)) => {
@@ -2258,6 +2259,9 @@ impl NameTable {
                 if !e.hot_a5 && !add_a5_deps.is_none() {
                     let prev = e.a5_deps.clone();
                     e.a5_deps.merge(&add_a5_deps);
+                    if let Some(ann_deps) = e.annotation_deps.as_deref() {
+                        e.a5_deps.merge(ann_deps);
+                    }
                     if e.has_alias_def {
                         e.a5_deps = A5Deps::Unknown(
                             ExternalMacroUnknown::MacroAlias,
@@ -7446,6 +7450,10 @@ fn evaluate_instance_hazard(
         evidence.record_a5(deps, options);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
         waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
+        if options.a6_observed_configurations && matches!(deps.as_ref(), A5Deps::Known(_, Some(_)))
+        {
+            waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        }
     } else if !suppress_a5_only
         && let Some(deps) = &h.waived_by_a5
         && !defers_unknown_a5(h, options, deps)
@@ -7453,6 +7461,10 @@ fn evaluate_instance_hazard(
     {
         evidence.record_a5(deps, options);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+        if options.a6_observed_configurations && matches!(deps.as_ref(), A5Deps::Known(_, Some(_)))
+        {
+            waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        }
     } else if options.a6_observed_configurations {
         if let Some(deps) = &h.waived_by_a6
             && deps.is_admissible()
@@ -7495,8 +7507,14 @@ fn evaluate_instance_hazard(
     let a5_unknown_macro = a5_deps_opt.and_then(A5Deps::unknown_macro).map(str::to_owned);
 
     // Extract A6 receipt requirements (even when A6 is OFF).
-    let a6_deps_opt: Option<&A6Deps> =
-        h.waived_by_a6.as_deref().or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6));
+    let a6_deps_opt: Option<&A6Deps> = h
+        .waived_by_a6
+        .as_deref()
+        .or_else(|| h.waived_by_a5_and_a6.as_deref().map(|(_, a6)| a6))
+        .or_else(|| match a5_deps_opt {
+            Some(A5Deps::Known(_, Some(arms))) => Some(arms.as_ref()),
+            _ => None,
+        });
     let a6_receipt = a6_deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public);
     let a6_is_unknown = matches!(a6_deps_opt, Some(A6Deps::Unknown));
 
@@ -9105,6 +9123,17 @@ fn check_gap_r4(
                     } else {
                         (raising_site.clone(), Vec::new())
                     };
+                    let a6_receipt = match deps.as_ref() {
+                        A5Deps::Known(_, Some(arms)) => arms.to_public(),
+                        _ => AssumedObservedArms::None,
+                    };
+                    let mut waived_by = PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
+                        .union(PlacementAssumptions::R1_PAIRED_CHAINS);
+                    if options.a6_observed_configurations
+                        && matches!(deps.as_ref(), A5Deps::Known(_, Some(_)))
+                    {
+                        waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+                    }
                     sink.push_hazard(PlacementHazard {
                         reason: reason_for(m.witness),
                         rule: PlacementHazardRule::R4H3GapMacro,
@@ -9114,9 +9143,8 @@ fn check_gap_r4(
                         a5_macros: deps.to_public(),
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
-                        a6_receipt: AssumedObservedArms::None,
-                        waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
-                            .union(PlacementAssumptions::R1_PAIRED_CHAINS),
+                        a6_receipt,
+                        waived_by,
                     });
                 }
                 continue;

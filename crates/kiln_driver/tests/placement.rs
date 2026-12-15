@@ -22055,3 +22055,1106 @@ int stay();
         });
     }
 }
+
+const WP5324_NOINLINE: &str = "\
+#if __has_attribute(noinline)
+#define LLVM_ATTRIBUTE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)
+#else
+#define LLVM_ATTRIBUTE_NOINLINE
+#endif
+LLVM_ATTRIBUTE_NOINLINE inline int uninlined() { return 1; }
+";
+
+const WP5324_ATTR_WRAPPER: &str = "\
+#ifdef __has_attribute
+#define HAVE_ATTR(x) __has_attribute(x)
+#else
+#define HAVE_ATTR(x) 0
+#endif
+#if HAVE_ATTR(noinline)
+#define OTHER_NOINLINE __attribute__((noinline))
+#else
+#define OTHER_NOINLINE
+#endif
+OTHER_NOINLINE void other();
+";
+
+/// WP-5324: General non-name-forming attribute annotations (`noinline`,
+/// `malloc`/`restrict`, stacked attributes, direct `#if __has_attribute` and
+/// wrapped `__has_attribute`) close cleanly under A5+A6 with exact external
+/// macro sets and inactive-arm receipts across placement and neutrality.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_noinline_declspec_direct_and_wrapped_a5_a6() {
+    let dir = scratch::scratch("wp5324-noinline");
+    let a6_on = PlacementOptions::with_a6();
+    let discover_only = PlacementOptions::with_a5_discover_all();
+    let discover_a6 = discover_only.clone().with_a6_observed_configurations(true);
+    let allow_noinline_only = PlacementOptions::with_a5_allowlist(["noinline"]);
+    let allow_noinline_a6 = allow_noinline_only.clone().with_a6_observed_configurations(true);
+    let empty_allow_a6 =
+        PlacementOptions::with_a5_allowlist([] as [&str; 0]).with_a6_observed_configurations(true);
+
+    // 1. Direct `#if __has_attribute(noinline)` + wrapped `HAVE_ATTR(noinline)`
+    //    (including stacked attributes and `#define LLVM_DUMP_METHOD`).
+    let header = format!(
+        "{WP5324_NOINLINE}\
+#define LLVM_DUMP_METHOD LLVM_ATTRIBUTE_NOINLINE
+[[noreturn]] LLVM_ATTRIBUTE_NOINLINE void fatal();
+#ifdef __GNUC__
+#define LLVM_ATTRIBUTE_RETURNS_NOALIAS __attribute__((__malloc__))
+#elif defined(_MSC_VER)
+#define LLVM_ATTRIBUTE_RETURNS_NOALIAS __declspec(restrict)
+#else
+#define LLVM_ATTRIBUTE_RETURNS_NOALIAS
+#endif
+LLVM_ATTRIBUTE_RETURNS_NOALIAS LLVM_ATTRIBUTE_NOINLINE void *alloc_slow();
+{WP5324_ATTR_WRAPPER}"
+    );
+    std::fs::write(dir.join("dep.h"), &header).unwrap();
+    let main_src = "#include \"dep.h\"\nnamespace legacy {\nint moved();\n}\n";
+    let cut = before(main_src, "int moved()");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], main_src, PpRecordScope::Full, |u| {
+            assert!(u.at(cut).is_err(), "{compat} strict must refuse open noinline");
+            assert!(u.at_opts(cut, &a6_on).is_err(), "{compat} A6 alone must refuse open noinline");
+            assert!(
+                u.at_opts(cut, &allow_noinline_only).is_err(),
+                "{compat} A5 allowlist without A6 must refuse skipped __declspec(noinline)"
+            );
+            assert!(
+                u.at_opts(cut, &empty_allow_a6).is_err(),
+                "{compat} empty allowlist with A6 must refuse open noinline"
+            );
+            assert_eq!(
+                u.at_opts(cut, &discover_only).unwrap().assumed_external_macros,
+                AssumedExternalMacros::Unknown,
+                "{compat} A5 discovery without A6 must stay Unknown"
+            );
+
+            let found = u.at_opts(cut, &discover_a6).unwrap();
+            assert_eq!(found.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["noinline".to_owned()].into()),
+                "{compat}"
+            );
+            assert_eq!(u.at_opts(cut, &allow_noinline_a6), Ok(found.clone()), "{compat}");
+
+            let dep_file = u.sm.file_name(u.file("dep.h")).to_owned();
+            let elif_str = "#elif defined(_MSC_VER)";
+            let else_str = "#else";
+            let expected_arms = [
+                WaivedArmTarget::ConditionalArm {
+                    file: dep_file.clone(),
+                    chain_id: 0,
+                    arm_index: 1,
+                    byte_range: wp5296_directive_range(&header, elif_str),
+                    condition_text: elif_str.to_owned(),
+                },
+                WaivedArmTarget::ConditionalArm {
+                    file: dep_file,
+                    chain_id: 0,
+                    arm_index: 2,
+                    byte_range: wp5296_directive_range(&header, else_str),
+                    condition_text: else_str.to_owned(),
+                },
+            ];
+            let expected_set = AssumedObservedArms::Known(expected_arms.into());
+            assert_eq!(found.assumed_observed_arms, expected_set, "{compat}");
+
+            // Per-command neutrality agrees with placement.
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "noinline"),
+                ExternalMacroNeutrality::HeadNeutral,
+                "{compat} noinline A6 off"
+            );
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "LLVM_ATTRIBUTE_NOINLINE"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                "{compat} LLVM_ATTRIBUTE_NOINLINE A6 off"
+            );
+            let ev_noinline = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LLVM_ATTRIBUTE_NOINLINE",
+                &a6_on,
+            );
+            assert_eq!(ev_noinline.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert_eq!(ev_noinline.assumed_observed_arms, expected_set, "{compat}");
+
+            let ev_other =
+                external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "OTHER_NOINLINE", &a6_on);
+            // Its only skipped sibling definition is empty, so the
+            // written-token sibling proof (WP-5313) closes it without
+            // observed-arm credit.
+            assert_eq!(ev_other.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert_eq!(ev_other.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+
+            let ev_noalias = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LLVM_ATTRIBUTE_RETURNS_NOALIAS",
+                &a6_on,
+            );
+            assert_eq!(ev_noalias.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+            assert_eq!(ev_noalias.assumed_observed_arms.known().unwrap().len(), 2, "{compat}");
+        });
+    }
+
+    // 2. Wrapped `#if HAVE_ATTR(noinline)` directly guarding an open
+    //    `#ifndef MY_NOINLINE` annotation with skipped `__declspec(noinline)`.
+    let wrapped_open = "\
+#ifdef __has_attribute
+#define HAVE_ATTR(x) __has_attribute(x)
+#else
+#define HAVE_ATTR(x) 0
+#endif
+#ifndef MY_NOINLINE
+#if HAVE_ATTR(noinline)
+#define MY_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define MY_NOINLINE __declspec(noinline)
+#else
+#define MY_NOINLINE
+#endif
+#endif
+MY_NOINLINE inline int helper() { return 2; }
+namespace legacy {
+int moved();
+}
+";
+    let wcut = before(wrapped_open, "int moved()");
+    let allow_both_a6 = PlacementOptions::with_a5_allowlist(["MY_NOINLINE", "noinline"])
+        .with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            wrapped_open,
+            PpRecordScope::Full,
+            |u| {
+                assert!(u.at_opts(wcut, &allow_noinline_a6).is_err(), "{compat}");
+                let found = u.at_opts(wcut, &discover_a6).unwrap();
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(
+                        ["MY_NOINLINE".to_owned(), "noinline".to_owned()].into()
+                    ),
+                    "{compat}"
+                );
+                assert_eq!(found.assumed_observed_arms.known().unwrap().len(), 3, "{compat}");
+                assert_eq!(u.at_opts(wcut, &allow_both_a6), Ok(found), "{compat}");
+
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "MY_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 3, "{compat}");
+            },
+        );
+    }
+}
+
+/// WP-5324: C17 translation unit (`-x c -std=c17`) route for attribute
+/// annotation placement and per-command neutrality.
+#[test]
+fn wp5324_attribute_annotation_c17_route() {
+    let dir = scratch::scratch("wp5324-c17");
+    let src = "\
+#if __has_attribute(noinline)
+#define C_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define C_NOINLINE __declspec(noinline)
+#else
+#define C_NOINLINE
+#endif
+#ifdef __has_attribute
+#define HAVE_ATTR(x) __has_attribute(x)
+#else
+#define HAVE_ATTR(x) 0
+#endif
+#if HAVE_ATTR(noinline)
+#define C_OTHER_NOINLINE __attribute__((noinline))
+#else
+#define C_OTHER_NOINLINE
+#endif
+C_NOINLINE static int uninlined(void) { return 1; }
+C_OTHER_NOINLINE void other(void);
+int moved(void);
+";
+    let path = dir.join("unit.c");
+    std::fs::write(&path, src).unwrap();
+    let cut = u32::try_from(before(src, "int moved(void);")).unwrap();
+    let a6_on = PlacementOptions::with_a6();
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow_a6 =
+        PlacementOptions::with_a5_allowlist(["noinline"]).with_a6_observed_configurations(true);
+    let allow_only = PlacementOptions::with_a5_allowlist(["noinline"]);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Full;
+        opts.decl_extents = true;
+        let args = vec![
+            "-x".into(),
+            "c".into(),
+            "-std=c17".into(),
+            compat.into(),
+            "-fsyntax-only".into(),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let res = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+            let main = fe.main_file.unwrap();
+            let pp = fe.pp.record().unwrap();
+            assert!(
+                placement_admissible_with_options(fe.ast, fe.sm, pp, main, cut, &a6_on).is_err(),
+                "{compat} C17 A6 alone must refuse open noinline"
+            );
+            assert!(
+                placement_admissible_with_options(fe.ast, fe.sm, pp, main, cut, &allow_only)
+                    .is_err(),
+                "{compat} C17 A5 allowlist without A6 must refuse"
+            );
+            let found =
+                placement_admissible_with_options(fe.ast, fe.sm, pp, main, cut, &discover_a6)
+                    .unwrap();
+            assert_eq!(
+                found.assumed_external_macros,
+                AssumedExternalMacros::Known(["noinline".to_owned()].into()),
+                "{compat} C17"
+            );
+            assert_eq!(found.assumed_observed_arms.known().unwrap().len(), 2, "{compat} C17");
+            assert_eq!(
+                placement_admissible_with_options(fe.ast, fe.sm, pp, main, cut, &allow_a6),
+                Ok(found.clone()),
+                "{compat} C17 replay"
+            );
+
+            assert_eq!(
+                external_macro_neutrality(fe.ast, fe.sm, pp, "noinline"),
+                ExternalMacroNeutrality::HeadNeutral,
+                "{compat} C17 noinline"
+            );
+            assert_eq!(
+                external_macro_neutrality(fe.ast, fe.sm, pp, "C_NOINLINE"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                "{compat} C17 C_NOINLINE A6 off"
+            );
+            let ev =
+                external_macro_neutrality_with_options(fe.ast, fe.sm, pp, "C_NOINLINE", &a6_on);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} C17 A6 on");
+            assert_eq!(ev.assumed_observed_arms, found.assumed_observed_arms, "{compat} C17 arms");
+        })
+        .unwrap();
+        assert_eq!(res.errors + res.driver_errors, 0, "{compat} C17 parse errors");
+        assert!(res.value.is_some(), "{compat} C17 callback");
+    }
+}
+
+/// WP-5324: Fail-closed twins for general attribute annotations:
+/// name-forming/disallowed skipped bodies, macro `__declspec` arguments,
+/// `#undef` in arms, skipped redefinitions of wrapped `__has_attribute`, and
+/// multiply-included `LiveConflict` headers.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_attribute_annotation_fail_closed_twins() {
+    let dir = scratch::scratch("wp5324-fail-closed");
+    let a6_on = PlacementOptions::with_a6();
+    let allow_noinline_a6 =
+        PlacementOptions::with_a5_allowlist(["noinline"]).with_a6_observed_configurations(true);
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let empty_allow_a6 =
+        PlacementOptions::with_a5_allowlist([] as [&str; 0]).with_a6_observed_configurations(true);
+
+    let base =
+        format!("{WP5324_NOINLINE}{WP5324_ATTR_WRAPPER}namespace legacy {{ int moved(); }}\n");
+    let mut refused_variants: Vec<(&str, String)> = Vec::new();
+    for (label, body) in [
+        ("scope-namespace", "namespace x {"),
+        ("unbalanced-rbrace", "}"),
+        ("scope-extern", "extern \"C\" {"),
+        ("struct-head", "struct S {"),
+        ("declspec-alias", "__declspec(alias)"),
+        ("declspec-property", "__declspec(property(get=g))"),
+        ("declspec-paste", "__declspec(no##inline)"),
+        ("paste", "A ## B"),
+        ("bare-ident", "OPENX"),
+        ("forceinline-ident", "__forceinline"),
+    ] {
+        refused_variants.push((label, base.replace("__declspec(noinline)", body)));
+    }
+    // Additional disallowed arm alongside `__declspec(noinline)` poisons the
+    // annotation proof in both neutrality and allowlist placement.
+    for (label, body) in [
+        ("decl-tokens", "int extra;"),
+        ("trailing-specifier", "__declspec(noinline) static"),
+        ("gnu-alias", "__attribute__((alias(\"f\")))"),
+    ] {
+        refused_variants.push((
+            label,
+            base.replace(
+                "#elif defined(_MSC_VER)\n#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)",
+                &format!(
+                    "#elif defined(ALT_BAD)\n#define LLVM_ATTRIBUTE_NOINLINE {body}\n#elif defined(_MSC_VER)\n#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)"
+                ),
+            ),
+        ));
+    }
+    for (label, extra) in [
+        ("live-macro-arg", "#ifdef noinline\n#endif\n#define noinline 1\n"),
+        ("live-non-neutral-arg", "#ifdef noinline\n#endif\n#define noinline namespace bad {\n"),
+        ("skipped-macro-arg", "#ifdef noinline\n#endif\n#if 0\n#define noinline foo\n#endif\n"),
+        ("live-declspec-macro", "#define __declspec(x)\n"),
+        ("skipped-declspec-macro", "#if 0\n#define __declspec(x)\n#endif\n"),
+        ("ifdef-declspec", "#ifdef __declspec\n#endif\n"),
+        ("defined-declspec", "#define CHK defined(__declspec)\n"),
+        ("defined-noinline", "#define CHK defined(noinline)\n"),
+        ("live-undef-self", "#undef LLVM_ATTRIBUTE_NOINLINE\n"),
+        ("skipped-undef-self", "#if 0\n#undef LLVM_ATTRIBUTE_NOINLINE\n#endif\n"),
+        ("skipped-undef-arg", "#if 0\n#undef noinline\n#endif\n"),
+    ] {
+        refused_variants.push((label, format!("{base}{extra}")));
+    }
+    refused_variants.push((
+        "arm-with-undef",
+        base.replace(
+            "#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)",
+            "#undef LLVM_ATTRIBUTE_NOINLINE\n#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)",
+        ),
+    ));
+    refused_variants.push((
+        "macro-arg-in-declspec",
+        format!(
+            "#define ATTR_ARG noinline\n{}",
+            base.replace("__declspec(noinline)", "__declspec(ATTR_ARG)")
+        ),
+    ));
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (label, src) in &refused_variants {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_ne!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{label} {compat} neutrality must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+                assert!(
+                    u.at_opts(before(src, "int moved()"), &allow_noinline_a6).is_err(),
+                    "{label} {compat} allowlist placement must refuse"
+                );
+            });
+        }
+
+        // Wrapped `__has_attribute` redefined in a skipped arm must NOT silently
+        // exempt `noinline`, and a `defined(x)` redefinition must refuse even
+        // under `DiscoverAll + A6`.
+        let pure_wrapper = format!(
+            "{WP5324_NOINLINE}\
+#define PURE_ATTR(x) __has_attribute(x)
+#if PURE_ATTR(noinline)
+#define PURE_NOINLINE __attribute__((noinline))
+#else
+#define PURE_NOINLINE
+#endif
+PURE_NOINLINE void pure_fn();
+namespace legacy {{ int moved(); }}
+"
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            &pure_wrapper,
+            PpRecordScope::Full,
+            |u| {
+                assert!(
+                    u.at_opts(before(&pure_wrapper, "int moved()"), &empty_allow_a6).is_ok(),
+                    "{compat} pure wrapper exempts noinline"
+                );
+            },
+        );
+        let redefined_wrapper = pure_wrapper.replace(
+            "#define PURE_ATTR(x) __has_attribute(x)",
+            "#define PURE_ATTR(x) __has_attribute(x)\n#if 0\n#define PURE_ATTR(x) 1\n#endif",
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            &redefined_wrapper,
+            PpRecordScope::Full,
+            |u| {
+                assert!(
+                    u.at_opts(before(&redefined_wrapper, "int moved()"), &empty_allow_a6).is_err(),
+                    "{compat} skipped redef of wrapper must force noinline open"
+                );
+                assert_eq!(
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "PURE_ATTR", &a6_on)
+                        .verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} redefined wrapper neutrality must stay Unknown(SkippedDefine)"
+                );
+            },
+        );
+        let defined_in_wrapper = pure_wrapper.replace(
+            "#define PURE_ATTR(x) __has_attribute(x)",
+            "#define PURE_ATTR(x) __has_attribute(x)\n#if 0\n#define PURE_ATTR(x) defined(x)\n#endif",
+        );
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            &defined_in_wrapper,
+            PpRecordScope::Full,
+            |u| {
+                assert!(
+                    u.at_opts(before(&defined_in_wrapper, "int moved()"), &discover_a6).is_err(),
+                    "{compat} defined(x) in skipped wrapper arm must refuse unconditionally"
+                );
+            },
+        );
+
+        // Multiply-included header where the skipped `__declspec(noinline)` arm
+        // is live in another inclusion instance (`LiveConflict`) must fail closed.
+        std::fs::write(
+            dir.join("multi_noinline.h"),
+            "#if ALT_MS\n#define MULTI_NOINLINE __declspec(noinline)\n#else\n#define MULTI_NOINLINE __attribute__((noinline))\n#endif\n",
+        )
+        .unwrap();
+        let multi_src = "\
+#define ALT_MS 0
+#include \"multi_noinline.h\"
+#undef ALT_MS
+#define ALT_MS 1
+#include \"multi_noinline.h\"
+namespace legacy { int moved(); }
+";
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            multi_src,
+            PpRecordScope::Full,
+            |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "MULTI_NOINLINE",
+                    &a6_on,
+                );
+                assert!(
+                    matches!(ev.verdict, ExternalMacroNeutrality::Unknown(_)),
+                    "{compat} LiveConflict header must fail closed: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+            },
+        );
+    }
+}
+
+/// WP-5324: A general attribute defining chain with no `#else` must charge its
+/// implicit `#else` arm AND any skipped fallback of selector helper macros
+/// (such as wrapped `__has_attribute`), and refuse bare declarator-slot uses.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_no_else_and_wrapper_fallback_receipts() {
+    let dir = scratch::scratch("wp5324-no-else");
+    let a6_on = PlacementOptions::with_a6();
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow_noinline_a6 =
+        PlacementOptions::with_a5_allowlist(["noinline"]).with_a6_observed_configurations(true);
+
+    // 1. Direct `#if __has_attribute(noinline)` with NO `#else` (open `#ifndef MY_NOINLINE`):
+    //    must receipt both `#elif defined(_MSC_VER)` and `implicit #else`.
+    let direct_no_else = "\
+#ifndef MY_NOINLINE
+#if __has_attribute(noinline)
+#define MY_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define MY_NOINLINE __declspec(noinline)
+#endif
+#endif
+MY_NOINLINE void direct_fn();
+namespace legacy {
+int moved();
+}
+";
+    let dcut = before(direct_no_else, "int moved()");
+    let allow_my_a6 =
+        PlacementOptions::with_a5_allowlist(["MY_NOINLINE"]).with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            direct_no_else,
+            PpRecordScope::Full,
+            |u| {
+                let main_file = u.sm.file_name(u.main).to_owned();
+                let elif_line = "#elif defined(_MSC_VER)";
+                let endif_line = "#endif";
+                let expected = AssumedObservedArms::Known(
+                    [
+                        WaivedArmTarget::ConditionalArm {
+                            file: main_file.clone(),
+                            chain_id: 1,
+                            arm_index: 1,
+                            byte_range: wp5296_directive_range(direct_no_else, elif_line),
+                            condition_text: elif_line.to_owned(),
+                        },
+                        WaivedArmTarget::ConditionalArm {
+                            file: main_file,
+                            chain_id: 1,
+                            arm_index: 2,
+                            byte_range: wp5296_directive_range(direct_no_else, endif_line),
+                            condition_text: "implicit #else".to_owned(),
+                        },
+                    ]
+                    .into(),
+                );
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "MY_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                assert_eq!(ev.assumed_observed_arms, expected, "{compat}");
+
+                let found = u.at_opts(dcut, &discover_a6).unwrap();
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(["MY_NOINLINE".to_owned()].into()),
+                    "{compat}"
+                );
+                assert_eq!(found.assumed_observed_arms, expected, "{compat}");
+                assert_eq!(u.at_opts(dcut, &allow_my_a6), Ok(found), "{compat}");
+            },
+        );
+    }
+
+    // 2. Wrapped `HAVE_ATTR(noinline)` with NO `#else`: must receipt all three
+    //    arms (`HAVE_ATTR`'s `#else`, `#elif defined(_MSC_VER)`, and `implicit #else`).
+    let wrapped_no_else = "\
+#ifdef __has_attribute
+#define HAVE_ATTR(x) __has_attribute(x)
+#else
+#define HAVE_ATTR(x) 0
+#endif
+#if HAVE_ATTR(noinline)
+#define MY_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define MY_NOINLINE __declspec(noinline)
+#endif
+MY_NOINLINE void wrapped_fn();
+namespace legacy {
+int moved();
+}
+";
+    let wcut = before(wrapped_no_else, "int moved()");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            wrapped_no_else,
+            PpRecordScope::Full,
+            |u| {
+                let main_file = u.sm.file_name(u.main).to_owned();
+                let else_line = "#else";
+                let elif_line = "#elif defined(_MSC_VER)";
+                let second_endif = wrapped_no_else.rfind("#endif").unwrap();
+                let expected = AssumedObservedArms::Known(
+                    [
+                        WaivedArmTarget::ConditionalArm {
+                            file: main_file.clone(),
+                            chain_id: 0,
+                            arm_index: 1,
+                            byte_range: wp5296_directive_range(wrapped_no_else, else_line),
+                            condition_text: else_line.to_owned(),
+                        },
+                        WaivedArmTarget::ConditionalArm {
+                            file: main_file.clone(),
+                            chain_id: 1,
+                            arm_index: 1,
+                            byte_range: wp5296_directive_range(wrapped_no_else, elif_line),
+                            condition_text: elif_line.to_owned(),
+                        },
+                        WaivedArmTarget::ConditionalArm {
+                            file: main_file,
+                            chain_id: 1,
+                            arm_index: 2,
+                            byte_range: (
+                                u32::try_from(second_endif).unwrap(),
+                                u32::try_from(second_endif + "#endif".len()).unwrap(),
+                            ),
+                            condition_text: "implicit #else".to_owned(),
+                        },
+                    ]
+                    .into(),
+                );
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "MY_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                assert_eq!(ev.assumed_observed_arms, expected, "{compat}");
+
+                let found = u.at_opts(wcut, &discover_a6).unwrap();
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(["noinline".to_owned()].into()),
+                    "{compat}"
+                );
+                assert_eq!(found.assumed_observed_arms, expected, "{compat}");
+                assert_eq!(u.at_opts(wcut, &allow_noinline_a6), Ok(found), "{compat}");
+            },
+        );
+    }
+
+    // 3. Bare declarator-slot use (`int MY_NOINLINE;`) on a no-`#else` chain
+    //    must refuse fail-closed (when undefined it declares `int MY_NOINLINE`).
+    let bare_decl_slot =
+        wrapped_no_else.replace("MY_NOINLINE void wrapped_fn();", "int MY_NOINLINE;");
+    let bcut = before(&bare_decl_slot, "int moved()");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            &bare_decl_slot,
+            PpRecordScope::Full,
+            |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "MY_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} declarator-slot use must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+                assert!(
+                    u.at_opts(bcut, &allow_noinline_a6).is_err(),
+                    "{compat} placement must refuse declarator-slot use"
+                );
+            },
+        );
+    }
+}
+
+/// WP-5324: General attribute route must validate use positions across entered
+/// files: refuse macro-argument / paste / stringify / expression uses while
+/// admitting legitimate declaration, class-head, member, post-declarator, and
+/// parameter-list attribute positions.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_general_attribute_positions_and_paste_operand_refusal() {
+    let dir = scratch::scratch("wp5324-positions");
+    let a6_on = PlacementOptions::with_a6();
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow_noinline_a6 =
+        PlacementOptions::with_a5_allowlist(["noinline"]).with_a6_observed_configurations(true);
+
+    // 1. Paste-argument attack twin: `CAT(x, LLVM_ATTRIBUTE_NOINLINE)` expands
+    //    to `x__attribute__((noinline))` vs `x__declspec(noinline)` and can
+    //    open `namespace evil {` on the skipped platform.
+    let paste_attack = "\
+#define CAT_(a, b) a##b
+#define CAT(a, b) CAT_(a, b)
+#if __has_attribute(noinline)
+#define LLVM_ATTRIBUTE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)
+#else
+#define LLVM_ATTRIBUTE_NOINLINE
+#endif
+#define x__attribute__(y) int formed_live;
+#define x__declspec(y) namespace evil { int formed_ms; }
+CAT(x, LLVM_ATTRIBUTE_NOINLINE)
+namespace legacy { int moved(); }
+";
+    for (label, src) in [
+        ("paste-via-CAT", paste_attack.to_owned()),
+        (
+            "direct-paste-arg",
+            format!(
+                "{WP5324_NOINLINE}#define CAT_(a, b) a##b\n#if 0\nCAT_(x, LLVM_ATTRIBUTE_NOINLINE)\n#endif\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "stringify-arg",
+            format!(
+                "{WP5324_NOINLINE}#define STR_(a) #a\n#define STR(a) STR_(a)\nconst char *s = STR(LLVM_ATTRIBUTE_NOINLINE);\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "wrapper-paste-arg",
+            format!(
+                "#define CAT_(a, b) a##b\n#define CAT(a, b) CAT_(a, b)\n\
+                 #define x__attribute__(y) int formed_live;\n\
+                 {WP5324_NOINLINE}#define WRAP LLVM_ATTRIBUTE_NOINLINE\n\
+                 CAT(x, WRAP)\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "func-wrapper-paste",
+            format!(
+                "{WP5324_NOINLINE}#define BADW(a) a##LLVM_ATTRIBUTE_NOINLINE\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "call-expression-arg",
+            format!(
+                "{WP5324_NOINLINE}void sink(int, int);\n#if 0\nvoid g() {{ sink(1, LLVM_ATTRIBUTE_NOINLINE); }}\n#endif\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "initializer-expr",
+            format!(
+                "{WP5324_NOINLINE}#if 0\nint v = LLVM_ATTRIBUTE_NOINLINE;\n#endif\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "paste-formed-live",
+            format!(
+                "{WP5324_NOINLINE}#define MAKE(a, b) a##b\nMAKE(LLVM_ATTRIBUTE_, NOINLINE) void pasted_fn();\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "paste-formed-skipped",
+            format!(
+                "{WP5324_NOINLINE}#define MAKE(a, b) a##b\n#if 0\nMAKE(LLVM_ATTRIBUTE_, NOINLINE) void skipped_pasted();\n#endif\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "split-macro-arg-open",
+            format!(
+                "#define CAT_(a, b) a##b\n#define CAT(a, b) CAT_(a, b)\n\
+                 #define x__attribute__(y) int formed_live;\n\
+                 #define OPEN_CAT CAT(\n\
+                 {WP5324_NOINLINE}OPEN_CAT x, LLVM_ATTRIBUTE_NOINLINE)\n\
+                 namespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+        (
+            "directive-unclosed-alt-arm",
+            format!(
+                "{WP5324_NOINLINE}#if 1\nint before_ok;\n#else\nint before_open =\n#endif\nLLVM_ATTRIBUTE_NOINLINE void after_dir();\nnamespace legacy {{ int moved(); }}\n"
+            ),
+        ),
+    ] {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], &src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{label} {compat} must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+            });
+        }
+    }
+
+    // 2. Positive general attribute positions: decl-specifier, after `static`,
+    //    post-declarator function and variable, class-head, member, `friend`,
+    //    parameter list, and through an object-like combiner macro.
+    let positive_positions = "\
+#ifndef GEN_NOINLINE
+#if __has_attribute(noinline)
+#define GEN_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define GEN_NOINLINE __declspec(noinline)
+#else
+#define GEN_NOINLINE
+#endif
+#endif
+#ifndef GEN_UNUSED
+#if __has_attribute(unused)
+#define GEN_UNUSED __attribute__((unused))
+#elif defined(_MSC_VER)
+#define GEN_UNUSED __declspec(deprecated)
+#else
+#define GEN_UNUSED
+#endif
+#endif
+#define DUMP_NOINLINE GEN_NOINLINE GEN_UNUSED
+GEN_NOINLINE void prefix_fn();
+static GEN_NOINLINE void static_fn() {}
+void post_fn() GEN_NOINLINE;
+DUMP_NOINLINE void dump_fn();
+class GEN_UNUSED Box {
+public:
+  GEN_NOINLINE void mem_prefix();
+  static GEN_NOINLINE int mem_static() { return 0; }
+  void mem_post() const GEN_NOINLINE {}
+  friend GEN_NOINLINE void friend_fn();
+};
+void param_fn(GEN_UNUSED int a, int b GEN_UNUSED);
+int var_post GEN_UNUSED = 1;
+namespace legacy {
+int moved();
+}
+";
+    let pcut = before(positive_positions, "int moved()");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            positive_positions,
+            PpRecordScope::Full,
+            |u| {
+                let ev_noinline = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "GEN_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev_noinline.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                assert_eq!(ev_noinline.assumed_observed_arms.known().unwrap().len(), 2, "{compat}");
+
+                let ev_unused =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "GEN_UNUSED", &a6_on);
+                assert_eq!(ev_unused.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                assert_eq!(ev_unused.assumed_observed_arms.known().unwrap().len(), 2, "{compat}");
+
+                let found = u.at_opts(pcut, &discover_a6).unwrap();
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(
+                        ["GEN_NOINLINE".to_owned(), "GEN_UNUSED".to_owned()].into()
+                    ),
+                    "{compat}"
+                );
+                let allow_both =
+                    PlacementOptions::with_a5_allowlist(["GEN_NOINLINE", "GEN_UNUSED"])
+                        .with_a6_observed_configurations(true);
+                assert_eq!(u.at_opts(pcut, &allow_both), Ok(found), "{compat}");
+                assert!(u.at_opts(pcut, &allow_noinline_a6).is_err(), "{compat}");
+            },
+        );
+    }
+}
+
+/// WP-5324: Selector helper implicit-arm receipts, pasted wrapper invocations
+/// in skipped arms, and discarded macro-argument spellings that bypass live
+/// expansion.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5324_helper_implicit_arm_pasted_wrapper_and_discarded_arg_twins() {
+    let dir = scratch::scratch("wp5324-helper-wrapper-discarded");
+    let a6_on = PlacementOptions::with_a6();
+    let discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let allow_noinline_a6 =
+        PlacementOptions::with_a5_allowlist(["noinline"]).with_a6_observed_configurations(true);
+
+    // 1. Selector helper with no `#else` arm: the proof must charge chain 0's
+    //    `implicit #else` alongside the annotation chain's `#elif` and `#else`
+    //    (3 waived arms total).
+    let helper_dep = "\
+#ifdef __has_attribute
+#define HAVE_ATTR(x) __has_attribute(x)
+#endif
+#if HAVE_ATTR(noinline)
+#define MY_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define MY_NOINLINE __declspec(noinline)
+#else
+#define MY_NOINLINE
+#endif
+MY_NOINLINE void f();
+";
+    std::fs::write(dir.join("dep.h"), helper_dep).unwrap();
+    let helper_main = "#include \"dep.h\"\nnamespace legacy { int moved(); }\n";
+    let hcut = before(helper_main, "int moved()");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            helper_main,
+            PpRecordScope::Full,
+            |u| {
+                let dep_file = u.sm.file_name(u.file("dep.h")).to_owned();
+                let first_endif = helper_dep.find("#endif").unwrap();
+                let elif_line = "#elif defined(_MSC_VER)";
+                let else_line = "#else";
+                let expected = AssumedObservedArms::Known(
+                    [
+                        WaivedArmTarget::ConditionalArm {
+                            file: dep_file.clone(),
+                            chain_id: 0,
+                            arm_index: 1,
+                            byte_range: (
+                                u32::try_from(first_endif).unwrap(),
+                                u32::try_from(first_endif + "#endif".len()).unwrap(),
+                            ),
+                            condition_text: "implicit #else".to_owned(),
+                        },
+                        WaivedArmTarget::ConditionalArm {
+                            file: dep_file.clone(),
+                            chain_id: 1,
+                            arm_index: 1,
+                            byte_range: wp5296_directive_range(helper_dep, elif_line),
+                            condition_text: elif_line.to_owned(),
+                        },
+                        WaivedArmTarget::ConditionalArm {
+                            file: dep_file,
+                            chain_id: 1,
+                            arm_index: 2,
+                            byte_range: wp5296_directive_range(helper_dep, else_line),
+                            condition_text: else_line.to_owned(),
+                        },
+                    ]
+                    .into(),
+                );
+                assert_eq!(
+                    external_macro_neutrality(u.ast, u.sm, u.pp, "MY_NOINLINE"),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} A6 off must stay Unknown(SkippedDefine)"
+                );
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "MY_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
+                assert_eq!(ev.assumed_observed_arms, expected, "{compat}");
+
+                let found = u.at_opts(hcut, &discover_a6).unwrap();
+                assert_eq!(
+                    found.assumed_external_macros,
+                    AssumedExternalMacros::Known(["noinline".to_owned()].into()),
+                    "{compat}"
+                );
+                assert_eq!(found.assumed_observed_arms, expected, "{compat}");
+                assert_eq!(u.at_opts(hcut, &allow_noinline_a6), Ok(found), "{compat}");
+            },
+        );
+    }
+
+    let noinline_chain = "\
+#if __has_attribute(noinline)
+#define LLVM_ATTRIBUTE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LLVM_ATTRIBUTE_NOINLINE __declspec(noinline)
+#else
+#define LLVM_ATTRIBUTE_NOINLINE
+#endif
+";
+
+    // 2. Pasted wrapper invocation in a skipped arm must refuse fail-closed.
+    // 3. Discarded macro-argument spellings that look syntactically like a
+    //    declaration prefix must refuse because no live expansion occurred.
+    let refused_cases = [
+        (
+            "pasted-wrapper-in-skipped-arm",
+            format!(
+                "{noinline_chain}\
+#define WRAP LLVM_ATTRIBUTE_NOINLINE
+#define MAKE(a,b) a##b
+WRAP void g();
+#if 0
+MAKE(WR, AP) void f();
+#endif
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "discarded-arg-begin-semi",
+            format!(
+                "{noinline_chain}\
+#define IGNORE(...)
+#define BEGIN IGNORE(
+BEGIN ; LLVM_ATTRIBUTE_NOINLINE int x; )
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "discarded-arg-static-macro",
+            format!(
+                "{noinline_chain}\
+#define IGNORE(...)
+#define static IGNORE(
+static LLVM_ATTRIBUTE_NOINLINE int y[1]);
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+        (
+            "discarded-arg-direct-call",
+            format!(
+                "{noinline_chain}\
+#define IGNORE(x)
+IGNORE(LLVM_ATTRIBUTE_NOINLINE int z)
+namespace legacy {{ int moved(); }}
+"
+            ),
+        ),
+    ];
+
+    for (label, src) in refused_cases {
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], &src, PpRecordScope::Full, |u| {
+                let ev = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    "LLVM_ATTRIBUTE_NOINLINE",
+                    &a6_on,
+                );
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{label} {compat} must refuse: {ev:?}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{label} {compat}");
+            });
+        }
+    }
+}

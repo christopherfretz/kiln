@@ -226,7 +226,11 @@ pub(super) fn prove(
         name,
         arms,
         &mut deps,
-        &mut export_annotation::Request { scratch, external, deprecated: true },
+        &mut export_annotation::Request {
+            scratch,
+            external,
+            mode: export_annotation::Mode::Deprecated,
+        },
     )
     .then_some(())?;
     helpers(index, pp, arms, &mut deps, &["__attribute__", "__declspec", "deprecated"])?;

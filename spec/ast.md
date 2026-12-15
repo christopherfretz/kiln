@@ -3234,16 +3234,18 @@ The position must satisfy each step in order.
      waives an open attribute operand under A6 nor establishes per-command
      neutrality for an uninspected skipped definition.
 
-     An object-like export annotation (WP-5309) can likewise retain its
-     own A5 name when A6 is enabled and the full-record proof below
-     succeeds. Placement carries every required arm together with the
-     name. A5 alone still reports an unknown name set in discovery and
-     refuses under an allowlist. The caller may supply the name before
-     a file's `#ifndef`, so excluding skipped alternative definitions
-     does not by itself close the name. For this proof A5 also requires
-     any unread external definition of an open name to have balanced
-     parentheses and contain no token paste. The checks on replacement
-     lists below quantify over read definitions, including skipped ones.
+     An object-like export or attribute annotation (WP-5309, WP-5324) can
+     likewise retain its A5 dependency set (whether its own open name or an
+     open attribute operand such as `noinline` from a wrapped `__has_attribute`
+     test) when A6 is enabled and the full-record proof below succeeds.
+     Placement carries every required arm together with the external names. A5
+     alone still reports an unknown name set in discovery and refuses under an
+     allowlist. The caller may supply the name before a file's `#ifndef`, so
+     excluding skipped alternative definitions does not by itself close an open
+     name or open attribute operand. For this proof A5 also requires any unread
+     external definition of an open name to have balanced parentheses and
+     contain no token paste. The checks on replacement lists below quantify
+     over read definitions, including skipped ones.
      Ordinary transitive dependencies and the remaining head-neutrality
      checks still apply.
      The same rule applies to a function-like deprecation annotation
@@ -3470,12 +3472,28 @@ The position must satisfy each step in order.
        header checks still apply (so unentered skipped inclusions stay
        `Unknown(NeverEnteredHeader)` when A6 is OFF and produce
        `SkippedInclude` receipts when A6 is ON).
-       A6 can also close an export annotation's `SkippedDefine` or
-       `MacroAlias` (WP-5309).
-       Every live definition must be the object-like file replacement
-       `__attribute__((visibility("default")))`. Each skipped definition
-       must be empty, that same visibility form, `__declspec(dllimport)`
-       or `__declspec(dllexport)`, including at least one DLL alternative.
+       A6 can also close an export or attribute annotation's `SkippedDefine` or
+       `MacroAlias` (WP-5309, WP-5324).
+       For export annotations (`__declspec(dllimport)` or
+       `__declspec(dllexport)` in any arm), every live definition must be the
+       object-like file replacement `__attribute__((visibility("default")))`,
+       each skipped definition must be empty, that visibility form, or a DLL
+       form, and uses must occupy declaration prefixes or class-head attribute
+       positions across entered files (rejecting calls, stringification, paste,
+       ordinary aliases, and expression uses).
+       For general non-DLL attribute annotations (WP-5324), every live file
+       definition and each exactly relexed skipped definition must be object-like
+       and either empty or an allowlisted non-name-forming attribute spelling:
+       `__attribute__((attr))` (with optional `__` wrapping around `noinline`,
+       `noreturn`, `malloc`, `pure`, `const`, `cold`, `hot`, `used`, `unused`,
+       `minsize`, `nodebug`, `returns_nonnull`, `always_inline`, `flatten`,
+       `deprecated`, `nothrow`, `warn_unused_result`, or `optnone`),
+       `__attribute__((visibility("default" | "hidden")))`,
+       `[[noreturn | nodiscard | maybe_unused | deprecated]]`,
+       `[[gnu::...]]` for those same attributes, or `__declspec(arg)` for
+       `noinline`, `noreturn`, `restrict`, `noalias`, `nothrow`, `novtable`,
+       `empty_bases`, `selectany`, or `deprecated`, with at least one non-empty
+       and at least one skipped definition.
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
        nested definitions it excludes. Cover all other choices of each
@@ -3483,12 +3501,14 @@ The position must satisfy each step in order.
        following `#ifndef` of the same name and fallback definition may
        supply that last receipt when only the enclosing guard closes in
        between. A later fallback after an intervening use cannot do so.
-       Charge skipped definitions of helpers called by the selector as
-       well. Changes to the macro or annotation
-       identifiers, replacements manufacturing a definedness test, and
-       missing or conflicting arm evidence block this proof. The only
-       accepted helper definition is a skipped empty one-argument
-       `__attribute__` shim with its own exact exclusion receipt.
+       Charge skipped and non-live definitions of helpers called by the
+       selector as well (such as a wrapped `__has_attribute` macro's `0` or
+       implicit fallback arm). Changes to the macro or any identifier appearing
+       in its live or skipped replacements, replacements manufacturing a
+       definedness test, conditional-directive mentions of `__declspec` or
+       `__attribute__`, and missing or conflicting arm evidence block this
+       proof. The only accepted helper definition is a skipped empty
+       one-argument `__attribute__` shim with its own exact exclusion receipt.
        Verify all of the following conditions on user and system text.
        Summarize each translation unit once, including all entered file
        instances, forced includes and skipped arms.
@@ -3570,6 +3590,19 @@ The position must satisfy each step in order.
           receipt, or with any independent empty redefinition, retain the
           weakest exit. This rule gives no credit to a live guard skip.
 
+       For general non-DLL attribute annotations (WP-5324), apply the same
+       translation-unit summaries, expansion-record matching, paste-formation,
+       and directive-boundary checks (including object-like attribute wrapper
+       macros without `#`/`##` whose skipped alternatives are receipted), while
+       admitting declaration-prefix (including after storage/cv/inline/virtual/
+       friend specifiers, `template<...>`, access specifiers, `[[...]]`, or
+       another recognized attribute macro), class/struct/union-head,
+       post-declarator (function or variable/member), or non-macro function
+       parameter-list attribute positions. Macro arguments, paste/stringify
+       operands, paste-formed uses, unclosed directive boundaries, expressions,
+       initializers, non-definition directives (other than definedness tests),
+       and bare declarator-name slots (such as `int ATTR;`) refuse.
+
        For a function-like deprecation annotation (WP-5312), every
        definition must have exactly one named nonvariadic parameter
        `p`. Its replacement must be empty or exactly one of
@@ -3603,7 +3636,7 @@ The position must satisfy each step in order.
        replacement lists, arguments or conditions, and uses interrupted
        by a directive. Only the definition name and direct definedness
        tests are exempt from the site check.
-     - Both the ordinary query and the integer fallback proof check live
+     - Both the ordinary query and the fallback proofs check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.
        For each such operand, use all recorded expansions, the identifiers
@@ -3622,7 +3655,7 @@ The position must satisfy each step in order.
        operands that cannot be completely lexed within the 32-token
        directive limit remain unproved. An ordinary query then reports
        `Unknown(NeverEnteredHeader)`, and a fallback remains
-       `Unknown(SkippedDefine)`.
+       `Unknown(SkippedDefine)` or `Unknown(MacroAlias)`.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

@@ -1,5 +1,8 @@
-//! Narrow object-like export annotations. An open annotation still needs A5:
-//! excluding a skipped platform arm cannot exclude a command-line override.
+//! Narrow object-like export and general attribute annotations. An open
+//! annotation or open attribute operand still needs A5: excluding a skipped
+//! platform arm cannot exclude a command-line override.
+
+use std::collections::BTreeSet;
 
 use kiln_ast::Ast;
 use kiln_ast::decl::DeclKind;
@@ -11,59 +14,15 @@ use kiln_source::{Loc, SourceManager};
 use super::annotation_uses::Uses;
 use super::compiler_call::{definition_tests_operand, skipped_define_tokens};
 use super::deprecated_annotation;
+use super::general_attribute::{self, Annotation};
 use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{
-    A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameTable, NeutralityIndex,
-    condition_stack, macro_neutrality_record_complete,
+    A6Deps, ArmTargetLookup, CanonDef, CondArmMap, NameTable, NeutralityIndex, condition_stack,
+    macro_neutrality_record_complete,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Annotation {
-    Empty,
-    Visibility,
-    Dll,
-}
-
-fn annotation(syms: &Interner, body: &[CanonTok]) -> Option<Annotation> {
-    use CanonTok::{Ident, Other, Punct as P};
-    use Punct::{LParen as L, RParen as R};
-    match body {
-        [] => Some(Annotation::Empty),
-        [Ident(head), P(L), Ident(arg), P(R)]
-            if syms.as_str(*head) == "__declspec"
-                && matches!(syms.as_str(*arg), "dllimport" | "dllexport") =>
-        {
-            Some(Annotation::Dll)
-        }
-        [Ident(head), P(L), P(L), Ident(attr), P(L), Other(value), P(R), P(R), P(R)]
-            if syms.as_str(*head) == "__attribute__"
-                && syms.as_str(*attr) == "visibility"
-                && value == "\"default\"" =>
-        {
-            Some(Annotation::Visibility)
-        }
-        _ => None,
-    }
-}
-
 pub(super) fn recognized(syms: &Interner, def: &CanonDef) -> bool {
-    !def.func_like && annotation(syms, &def.tokens).is_some()
-}
-
-fn replacement(
-    sm: &SourceManager,
-    syms: &Interner,
-    tokens: impl Iterator<Item = Token>,
-) -> Option<Annotation> {
-    let body = tokens
-        .map(|t| match t.kind {
-            TokKind::Identifier(sym) => Some(CanonTok::Ident(sym)),
-            TokKind::Punct(p) => Some(CanonTok::Punct(p)),
-            TokKind::StringLit(_) => Some(CanonTok::Other(sm.span_text(t.span)?.to_owned())),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    annotation(syms, &body)
+    !def.func_like && general_attribute::annotation(syms, &def.tokens).is_some()
 }
 
 /// Only a class head or a declaration prefix. In particular, a leading
@@ -262,15 +221,24 @@ impl Controls {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Mode {
+    Export,
+    Deprecated,
+    GeneralAttribute,
+}
+
 pub(super) struct Request<'a> {
     pub(super) scratch: Option<&'a SourceManager>,
     pub(super) external: &'a mut super::A5Deps,
-    pub(super) deprecated: bool,
+    pub(super) mode: Mode,
 }
 
-struct Sites<'a> {
-    deprecated: bool,
+struct Sites<'a, 'b> {
+    mode: Mode,
     scratch: bool,
+    index: &'a NeutralityIndex<'b>,
+    pp: &'a PpRecord,
     shape: &'a super::text_shape::TextShape,
     syms: &'a Interner,
     sm: &'a SourceManager,
@@ -295,7 +263,7 @@ fn boundary(code: &[TokKind]) -> bool {
     matches!(code.last(), None | Some(TokKind::Punct(Punct::Semi | Punct::LBrace | Punct::RBrace)))
 }
 
-impl Sites<'_> {
+impl Sites<'_, '_> {
     /// A skipped arm has no expansion rows. Recognize a class prefix only
     /// after an earlier empty expansion of that same stable control macro.
     /// Its invocation must itself start at a declaration boundary.
@@ -337,7 +305,7 @@ impl Sites<'_> {
     }
 
     fn literal_kind(&self, tok: Token) -> TokKind {
-        if self.deprecated
+        if self.mode == Mode::Deprecated
             && matches!(tok.kind, TokKind::StringLit(_))
             && !self.sm.span_text(tok.span).is_some_and(|v| v.starts_with('"') && v.ends_with('"'))
         {
@@ -353,12 +321,29 @@ impl Sites<'_> {
         stack: &mut Vec<Branch>,
         context: &mut Context,
     ) -> bool {
-        if self.deprecated {
-            if !deprecated_annotation::directive_ok(self.syms, self.operand, directive) {
-                return false;
+        match self.mode {
+            Mode::Deprecated => {
+                if !deprecated_annotation::directive_ok(self.syms, self.operand, directive) {
+                    return false;
+                }
             }
-        } else if !directive_positions(self.syms, directive, self.operand) {
-            return false;
+            Mode::Export => {
+                if !directive_positions(self.syms, directive, self.operand) {
+                    return false;
+                }
+            }
+            Mode::GeneralAttribute => {
+                if !general_attribute::directive_ok(
+                    self.syms,
+                    self.index,
+                    self.pp,
+                    directive,
+                    self.operand,
+                    &self.uses.wrappers,
+                ) {
+                    return false;
+                }
+            }
         }
         if !self.scratch
             && let Some(row) = self.conditions.get(&hash)
@@ -381,6 +366,37 @@ impl Sites<'_> {
         true
     }
 
+    fn check_candidate(
+        &self,
+        code: &[TokKind],
+        i: usize,
+        parsed: bool,
+        skipped: Option<Loc>,
+        parens: Option<usize>,
+    ) -> bool {
+        use TokKind::Punct as P;
+        let after = &code[i + 1..];
+        if self.mode == Mode::Deprecated {
+            return deprecated_annotation::site(self.syms, &code[..i], after);
+        }
+        let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+        // The parse only proves the declaration tail. A different
+        // arm can still prepend a specifier to a parsed declaration.
+        if parsed
+            && boundary(before)
+            && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
+        {
+            return true;
+        }
+        match self.mode {
+            Mode::GeneralAttribute => {
+                general_attribute::site(self.syms, self.index, before, after, parens)
+            }
+            Mode::Export => declaration(self.syms, before, after),
+            Mode::Deprecated => unreachable!("handled above"),
+        }
+    }
+
     fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
         use TokKind::Punct as P;
         lexer.set_keep_comments(false);
@@ -397,16 +413,31 @@ impl Sites<'_> {
             if !tok.is_eof()
                 && (tok.kind != P(Punct::Hash) || !tok.flags.contains(TokFlags::START_OF_LINE))
             {
-                if self.uses.wrappers.contains(&tok.kind)
-                    && (context.parens != Some(0)
+                if self.uses.wrappers.contains(&tok.kind) {
+                    if self.mode == Mode::GeneralAttribute {
+                        let skipped = (self.scratch || stack.iter().any(|arm| !arm.active))
+                            .then_some(tok.span.lo);
+                        if skipped.is_none() && !self.uses.calls.remove(&tok.span.lo) {
+                            return false;
+                        }
+                        if code.as_slice() == [TokKind::Eod] {
+                            return false;
+                        }
+                        candidates.push((code.len(), false, skipped, context.parens));
+                        self.used = true;
+                    } else if context.parens != Some(0)
                         || !context.boundary
                         || (stack.iter().all(|arm| arm.active)
-                            && !self.uses.calls.remove(&tok.span.lo)))
-                {
-                    return false;
+                            && !self.uses.calls.remove(&tok.span.lo))
+                    {
+                        return false;
+                    }
                 }
                 if tok.kind == self.operand {
-                    if context.parens != Some(0) || self.deprecated && context.brackets != 0 {
+                    if self.mode != Mode::GeneralAttribute
+                        && (context.parens != Some(0)
+                            || self.mode == Mode::Deprecated && context.brackets != 0)
+                    {
                         return false;
                     }
                     let skipped = (self.scratch || stack.iter().any(|arm| !arm.active))
@@ -417,7 +448,12 @@ impl Sites<'_> {
                     if code.as_slice() == [TokKind::Eod] {
                         return false;
                     }
-                    candidates.push((code.len(), self.prefixes.contains(&tok.span.lo), skipped));
+                    candidates.push((
+                        code.len(),
+                        self.prefixes.contains(&tok.span.lo) && context.parens == Some(0),
+                        skipped,
+                        context.parens,
+                    ));
                     self.used = true;
                 }
                 context.token(tok.kind);
@@ -427,24 +463,8 @@ impl Sites<'_> {
                 }
                 continue;
             }
-            for (i, parsed, skipped) in candidates.drain(..) {
-                let after = &code[i + 1..];
-                if self.deprecated {
-                    if !deprecated_annotation::site(self.syms, &code[..i], after) {
-                        return false;
-                    }
-                    continue;
-                }
-                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
-                // The parse only proves the declaration tail. A different
-                // arm can still prepend a specifier to a parsed declaration.
-                if parsed
-                    && boundary(before)
-                    && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
-                {
-                    continue;
-                }
-                if !declaration(self.syms, before, after) {
+            for (i, parsed, skipped, parens) in candidates.drain(..) {
+                if !self.check_candidate(&code, i, parsed, skipped, parens) {
                     return false;
                 }
             }
@@ -508,15 +528,18 @@ pub(super) fn positions(
     let shape = placement
         .text_shape(|| super::text_shape::TextShape::build(index, pp, closure, arms, scratch));
     let wrappers = closure.spellers(name);
-    if request.deprecated && (!wrappers.is_empty() || !shape.brackets_balanced(closure))
+    if request.mode == Mode::Deprecated
+        && (!wrappers.is_empty() || !shape.brackets_balanced(closure))
         || !shape.allows(closure, name)
         || wrappers.iter().any(|&m| !shape.allows(closure, closure.name(m)))
     {
         return false;
     }
     let mut sites = Sites {
-        deprecated: request.deprecated,
+        mode: request.mode,
         scratch: false,
+        index,
+        pp,
         shape,
         uses,
         syms: &syms,
@@ -558,10 +581,10 @@ pub(super) fn positions(
             }
         }
     }
-    if !sites.used || !sites.uses.complete() {
+    if (request.mode != Mode::GeneralAttribute && !sites.used) || !sites.uses.complete() {
         return false;
     }
-    if request.deprecated
+    if request.mode == Mode::Deprecated
         && let Some(sm) = scratch
     {
         sites.scratch = true;
@@ -679,6 +702,20 @@ fn selector_receipts(
         for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(helper)) {
             receipt(index, pp, arms, row.hash, deps)?;
         }
+        if let Some(helper_defs) = index.defs_by_name.get(helper) {
+            for hd in helper_defs {
+                if hd.source != DefSource::File {
+                    continue;
+                }
+                let (hbase, _) = sm.entry_bounds(hd.hash)?;
+                for hactive in condition_stack(sm, pp, hbase, hd.hash) {
+                    let hchain = pp.cond(hactive).opener()?;
+                    if !pp.cond(hchain).is_guard() {
+                        deps.merge(&arms.non_live_arms_of_chain(sm, pp, hchain));
+                    }
+                }
+            }
+        }
     }
     matches!(deps, A6Deps::Known(_)).then_some(())
 }
@@ -693,49 +730,68 @@ pub(super) fn prove(
     external: &mut super::A5Deps,
 ) -> Option<A6Deps> {
     let definitions = index.defs_by_name.get(name)?;
-    if definitions.iter().any(|d| {
-        d.source != DefSource::File
-            || d.def.is_function_like()
-            || d.def.is_builtin()
-            || replacement(index.sm, index.syms, d.def.body()) != Some(Annotation::Visibility)
-    }) || macro_state_changes(pp, index.syms, name)
-    {
+    if macro_state_changes(pp, index.syms, name) {
         return None;
     }
+    let mut parts = BTreeSet::new();
+    let mut all_live_visibility = true;
+    let mut has_non_empty = false;
+    let mut has_dll = false;
+    for d in definitions {
+        if d.source != DefSource::File || d.def.is_function_like() || d.def.is_builtin() {
+            return None;
+        }
+        let kind = general_attribute::replacement_with_parts(
+            index.sm,
+            index.syms,
+            d.def.body(),
+            &mut parts,
+        )?;
+        all_live_visibility &= kind == Annotation::Visibility;
+        has_non_empty |= kind != Annotation::Empty;
+        has_dll |= kind == Annotation::Dll;
+    }
     let mut deps = A6Deps::None;
-    let mut dll = false;
+    let mut has_skipped = false;
     let syms = Interner::new();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         if row.is_function_like() {
             return None;
         }
         let tokens = skipped_define_tokens(index, &syms, row, name)?;
-        dll |= replacement(index.sm, &syms, tokens.into_iter().skip(3))? == Annotation::Dll;
+        let kind = general_attribute::replacement_with_parts(
+            index.sm,
+            &syms,
+            tokens.into_iter().skip(3),
+            &mut parts,
+        )?;
+        has_non_empty |= kind != Annotation::Empty;
+        has_dll |= kind == Annotation::Dll;
+        has_skipped = true;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !dll
-        || !positions(
-            ast,
-            index,
-            pp,
-            name,
-            arms,
-            &mut deps,
-            &mut Request { scratch, external, deprecated: false },
-        )
-    {
+    if !has_non_empty || !has_skipped {
+        return None;
+    }
+    let mode = if has_dll {
+        if !all_live_visibility {
+            return None;
+        }
+        for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
+            parts.insert(part.to_owned());
+        }
+        Mode::Export
+    } else {
+        Mode::GeneralAttribute
+    };
+    if !positions(ast, index, pp, name, arms, &mut deps, &mut Request { scratch, external, mode }) {
         return None;
     }
     for d in definitions {
         selector_receipts(index, pp, arms, name, d.hash, &mut deps)?;
     }
-    helpers(
-        index,
-        pp,
-        arms,
-        &mut deps,
-        &["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"],
-    )?;
+    let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+    helpers(index, pp, arms, &mut deps, &part_refs)?;
     Some(deps)
 }
 
@@ -751,6 +807,8 @@ pub(super) fn helpers(
         if index.defs_by_name.contains_key(part)
             || macro_state_changes(pp, index.syms, part)
             || definition_tests_operand(index, pp, part)
+            || (matches!(part, "__declspec" | "__attribute__")
+                && general_attribute::cond_mentions(index, pp, part))
         {
             return None;
         }
@@ -788,8 +846,7 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
-        if entry.is_open()
-            && entry.has_alias_def
+        if entry.has_alias_def
             && !entry.non_annotation_def
             && !entry.platform_def
             && !entry.has_undef
@@ -802,26 +859,32 @@ pub(super) fn close_aliases(
             let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
             let mut external = super::A5Deps::None;
             let proof = if live.func_like {
-                deprecated_annotation::prove(
-                    ast,
-                    scope,
-                    pp,
-                    arms,
-                    name,
-                    Some(scratch),
-                    &mut external,
-                )
-            } else if annotation(syms, &live.tokens) == Some(Annotation::Visibility) {
+                entry
+                    .is_open()
+                    .then(|| {
+                        deprecated_annotation::prove(
+                            ast,
+                            scope,
+                            pp,
+                            arms,
+                            name,
+                            Some(scratch),
+                            &mut external,
+                        )
+                    })
+                    .flatten()
+            } else if general_attribute::annotation(syms, &live.tokens).is_some() {
                 prove(ast, scope, pp, arms, name, Some(scratch), &mut external)
             } else {
                 None
             };
             if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
                 entry.has_alias_def = false;
-                let mut evidence = super::A5Deps::Known(
-                    [name.to_owned()].into(),
-                    deps.into_waiver().map(Box::new),
-                );
+                let mut evidence = if entry.is_open() {
+                    super::A5Deps::Known([name.to_owned()].into(), deps.into_waiver().map(Box::new))
+                } else {
+                    super::A5Deps::Known(BTreeSet::new(), deps.into_waiver().map(Box::new))
+                };
                 evidence.merge(&external);
                 entry.annotation_deps = Some(Box::new(evidence));
             }
