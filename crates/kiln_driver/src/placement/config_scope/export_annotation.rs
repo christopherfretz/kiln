@@ -217,7 +217,7 @@ fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) 
     used
 }
 
-fn receipt(
+pub(super) fn receipt(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
@@ -267,7 +267,25 @@ pub(super) fn prove(
     if !dll || !positions(ast, index, pp, name) {
         return None;
     }
-    for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
+    helpers(
+        index,
+        pp,
+        arms,
+        &mut deps,
+        &["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"],
+    )?;
+    Some(deps)
+}
+
+pub(super) fn helpers(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    deps: &mut A6Deps,
+    parts: &[&str],
+) -> Option<()> {
+    let syms = Interner::new();
+    for &part in parts {
         if index.defs_by_name.contains_key(part)
             || macro_state_changes(pp, index.syms, part)
             || definition_tests_operand(index, pp, part)
@@ -285,10 +303,10 @@ pub(super) fn prove(
             {
                 return None;
             }
-            receipt(index, pp, arms, row.hash, &mut deps)?;
+            receipt(index, pp, arms, row.hash, deps)?;
         }
     }
-    Some(deps)
+    Some(())
 }
 
 pub(super) fn close_aliases(
@@ -298,6 +316,7 @@ pub(super) fn close_aliases(
     arms: &CondArmMap,
     syms: &Interner,
     table: &mut NameTable,
+    scratch: &SourceManager,
 ) {
     if pp.scope() != PpRecordScope::Full
         || !macro_neutrality_record_complete(pp)
@@ -315,20 +334,21 @@ pub(super) fn close_aliases(
             && !entry.cmdline
             && !entry.defined_in_prefix
             && !table.pragma_pushed_or_popped.contains(&sym)
-            && entry
-                .live_first_canon
-                .as_ref()
-                .is_some_and(|def| annotation(syms, &def.tokens) == Some(Annotation::Visibility))
-            && let Some(arms @ A6Deps::Known(_)) = prove(
-                ast,
-                index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp)),
-                pp,
-                arms,
-                syms.as_str(sym),
-            )
+            && let Some(live) = &entry.live_first_canon
         {
-            entry.has_alias_def = false;
-            entry.annotation_arms = Some(Box::new(arms));
+            let name = syms.as_str(sym);
+            let scope = index.get_or_insert_with(|| NeutralityIndex::new(ast, sm, pp));
+            let proof = if live.func_like {
+                super::deprecated_annotation::prove(scope, arms, name, Some(scratch))
+            } else if annotation(syms, &live.tokens) == Some(Annotation::Visibility) {
+                prove(ast, scope, pp, arms, name)
+            } else {
+                None
+            };
+            if let Some(deps @ (A6Deps::Known(_) | A6Deps::None)) = proof {
+                entry.has_alias_def = false;
+                entry.annotation_arms = deps.into_waiver().map(Box::new);
+            }
         }
     }
 }

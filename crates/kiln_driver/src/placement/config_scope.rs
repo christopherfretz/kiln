@@ -9,6 +9,7 @@
 mod a7;
 pub use a7::{macro_name_status, paste_closure};
 mod compiler_call;
+mod deprecated_annotation;
 mod export_annotation;
 mod numeric_fallback;
 mod skipped_definition;
@@ -1413,8 +1414,10 @@ impl NameTable {
         let pure_paired_closer = parse_paired_closer_def(interner, &canon);
         let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
-        let is_alias = is_alias_def(interner, name, &canon);
-        let annotation = export_annotation::recognized(interner, &canon);
+        let is_alias = is_alias_def(interner, name, &canon)
+            || deprecated_annotation::candidate(interner, &canon);
+        let annotation = export_annotation::recognized(interner, &canon)
+            || deprecated_annotation::recognized(interner, &canon);
         let a5_call_alias = classify_a5_call_alias(interner, &canon, is_alias);
         let is_live_op = matches!(
             a6_prov,
@@ -5543,7 +5546,15 @@ impl ConfigScopeIndex {
 
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
-        export_annotation::close_aliases(ast, sm, pp, &cond_arm_map, &interner, &mut table);
+        export_annotation::close_aliases(
+            ast,
+            sm,
+            pp,
+            &cond_arm_map,
+            &interner,
+            &mut table,
+            &skipped_cache.scratch_sm,
+        );
         if let Some(proofs) = table.a7.as_mut() {
             proofs.unread = skipped_cache.has_any_unread_include();
         }
@@ -13775,6 +13786,9 @@ impl<'a> NeutralityIndex<'a> {
             for &d in defs {
                 if !d.def.is_builtin() {
                     if d.def.is_function_like() {
+                        if deprecated_annotation::live_candidate(self.syms, &d.def) {
+                            first_unknown.get_or_insert(UnknownNeutralityReason::MacroAlias);
+                        }
                         if any_obj && mixed_prov.is_none() {
                             mixed_prov = Some(def_provenance(
                                 self.sm,
@@ -13802,8 +13816,7 @@ impl<'a> NeutralityIndex<'a> {
                     }
                     proofs.admit_command(name, policy)
                 });
-                let (nn, unk, refs) =
-                    analyze_pp_def_neutrality(self, name, d, products.is_some());
+                let (nn, unk, refs) = analyze_pp_def_neutrality(self, name, d, products.is_some());
                 if let Some(names) = products {
                     self.assumed_products
                         .get_or_insert_with(BTreeSet::new)
@@ -14081,7 +14094,9 @@ pub(crate) fn external_macro_neutrality_with_options(
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
-                let Some(deps) = proof else {
+                let Some(deps) =
+                    proof.or_else(|| deprecated_annotation::prove(&index, &arms, name, None))
+                else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
                 fallback = Some((reason, deps));
