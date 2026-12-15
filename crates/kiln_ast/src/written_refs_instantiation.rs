@@ -44,7 +44,7 @@ pub enum InstantiationUnknown {
     RecordingOff,
     /// Semantic work did not finish successfully.
     OpenUnit,
-    /// The unit used an artifact or module observer.
+    /// The pattern depends on a carried prefix or the unit used a module observer.
     Artifact,
     /// A parsed extern template declaration can suppress work for this pattern.
     ExternDeclaration,
@@ -67,6 +67,8 @@ enum State {
 #[derive(Clone, Debug, Default)]
 pub(in crate::written_refs) struct InstantiationRecord {
     state: State,
+    /// Last declaration already present when continuation recording began.
+    prefix_decls: usize,
     touched: FxHashSet<DeclId>,
     externs: FxHashSet<DeclId>,
     discards: FxHashMap<DeclId, Vec<Span>>,
@@ -144,6 +146,13 @@ impl WrittenRefs {
         }
     }
 
+    // The chain includes canonical first declarations, enclosing patterns
+    // and primary templates. A suffix definition alone cannot establish
+    // that no work was performed for an earlier declaration in the prefix.
+    fn observes_chain(&self, chain: &[DeclId]) -> bool {
+        chain.iter().all(|d| d.index() as usize > self.instantiation.prefix_decls)
+    }
+
     /// The independent instantiation verdict for one written operator.
     #[must_use]
     pub fn instantiation_verdict(
@@ -168,6 +177,14 @@ impl WrittenRefs {
             State::Gap(why) => Status::Unknown(why),
             State::Sealed => {
                 let chain = pattern_chain(ast, owner);
+                if self.instantiation.prefix_decls != 0
+                    && !chain.as_deref().is_some_and(|ids| self.observes_chain(ids))
+                {
+                    return InstantiationVerdict {
+                        pattern,
+                        status: Status::Unknown(Unknown::Artifact),
+                    };
+                }
                 let external = chain.as_ref().is_some_and(|chain| {
                     chain.iter().any(|d| self.instantiation.externs.contains(d))
                 });
@@ -276,6 +293,9 @@ impl WrittenRefs {
             .filter_map(|(id, row)| {
                 let owner = self.instantiation_site_owner(ast, id)?;
                 let chain = pattern_chain(ast, owner)?;
+                if !self.observes_chain(&chain) {
+                    return None;
+                }
                 let external = chain.iter().any(|d| self.instantiation.externs.contains(d));
                 let evidence = self.instantiation_site_evidence(ast, ix, id, owner, external);
                 (evidence.positive && !chain.iter().any(|d| self.instantiation.touched.contains(d)))
@@ -333,6 +353,16 @@ pub(super) fn is_local_specialization(ast: &Ast, d: DeclId) -> bool {
 }
 
 impl Ast {
+    /// Start a fresh observer before parsing any continuation declarations.
+    /// The declaration arena is append-only across the prefix boundary.
+    pub fn begin_instantiation_continuation(&mut self) {
+        self.written_refs.instantiation = InstantiationRecord {
+            prefix_decls: self.decls.len(),
+            ..InstantiationRecord::default()
+        };
+        self.written_refs.begin_instantiation_record();
+    }
+
     /// Closes the recorder once all semantic instantiation work is finished.
     pub fn seal_instantiation_record(&mut self, complete: bool) {
         use InstantiationUnknown as Unknown;
@@ -373,8 +403,13 @@ impl Ast {
             let written = WrittenRefs::subst_written_decl(self, id);
             discards.entry(super::entity_of(self, written)).or_default().extend(ranges);
         }
-        self.written_refs.instantiation =
-            InstantiationRecord { state: State::Sealed, touched, externs, discards };
+        self.written_refs.instantiation = InstantiationRecord {
+            state: State::Sealed,
+            prefix_decls: refs.instantiation.prefix_decls,
+            touched,
+            externs,
+            discards,
+        };
     }
 }
 
