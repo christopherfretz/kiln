@@ -773,3 +773,44 @@ mod c_prime;
 
 #[path = "wp5315_r4.rs"]
 mod r4;
+
+// [cpp.include], [cpp.concat]. Both skipped includes follow the cut, so
+// only Rule E visits them. MK needs A5 even after A7 closes its paste.
+// Refusing the first product must not hide the second header's diagnostic.
+#[test]
+fn wp5315_rule_e_after_cut() {
+    let dir = scratch::scratch("wp5315-rule-e");
+    std::fs::write(dir.join("one.h"), "int MK(One);\n").unwrap();
+    std::fs::write(dir.join("two.h"), "int MK(Two);\n").unwrap();
+    let src = format!("{OPEN}int end();\n#if 0\n#include \"one.h\"\n#include \"two.h\"\n#endif\n");
+    let cut = before(&src, "int end");
+    native(&dir, &src, &[]);
+    for compat in COMPATS {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(&dir, compat, &[], &src, scope, |u| {
+                replay(&u, cut, &["MK"], &["item_One", "item_Two"]);
+                for (allowed, files) in [
+                    ("other", &["one.h", "two.h"][..]),
+                    ("item_One", &["two.h"][..]),
+                    ("item_Two", &["one.h"][..]),
+                ] {
+                    let opts =
+                        PlacementOptions::with_a5_allowlist(["MK"]).with_a7_allowlist([allowed]);
+                    let report = u.hazards(cut, &opts);
+                    assert_eq!(report.verdict, Err(super::R::UnknownText));
+                    assert_eq!(report.verdict, u.at_opts(cut, &opts));
+                    assert_eq!(report.hazards.len(), files.len(), "{report:?}");
+                    for (row, &file) in report.hazards.iter().zip(files) {
+                        assert_eq!(row.rule, super::PlacementHazardRule::R2UnstableMacro);
+                        assert_eq!(row.reason, super::R::UnknownText);
+                        assert!(row.waived_by.is_empty());
+                        let site = row.raising_site.as_ref().unwrap();
+                        assert!(Path::new(&site.file).ends_with(file), "{report:?}");
+                        assert_eq!(site.byte_range, (4, 6));
+                        assert_eq!(site.line, 1);
+                    }
+                }
+            });
+        }
+    }
+}
