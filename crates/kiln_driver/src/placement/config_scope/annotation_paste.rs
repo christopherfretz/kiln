@@ -65,7 +65,7 @@ impl Macros {
         }
         let sm = index.sm;
         for row in pp.skipped_macros().iter().filter(|r| r.is_define()) {
-            let Some(name) = row.name() else { return None };
+            let name = row.name()?;
             let (file, lo) = sm.offset_of(row.name_span.hi)?;
             let (_, hi) = sm.offset_of(row.end)?;
             let (base, _) = sm.entry_bounds(row.hash)?;
@@ -96,6 +96,31 @@ impl Macros {
         Some(macros)
     }
 
+    /// A file with an arm nested in an expression needs a stronger
+    /// exclusion: even operands in different fragments count as pieces.
+    pub(super) fn file_pieces(
+        &self,
+        mut lex: Lexer<'_>,
+        syms: &Interner,
+        target: &str,
+        sm: &kiln_source::SourceManager,
+    ) -> bool {
+        let mut pending = Vec::new();
+        loop {
+            let token = lex.next();
+            match token.kind {
+                TokKind::Identifier(id) => pending.push(id),
+                TokKind::PpNumber => {
+                    let Some(text) = sm.span_text(token.span) else { return true };
+                    pending.push(syms.intern(text));
+                }
+                _ if token.is_eof() => break,
+                _ => {}
+            }
+        }
+        self.reachable(syms, pending, target, false)
+    }
+
     /// Keep operands local to one fragment and follow possible forwarding
     /// definitions. A different paste with unrelated pieces is harmless.
     pub(super) fn may_form(&self, syms: &Interner, text: &[TokKind], target: &str) -> bool {
@@ -105,6 +130,16 @@ impl Macros {
                 pending.push(id);
             }
         }
+        self.reachable(syms, pending, target, true)
+    }
+
+    fn reachable(
+        &self,
+        syms: &Interner,
+        mut pending: Vec<Symbol>,
+        target: &str,
+        require_paste: bool,
+    ) -> bool {
         let mut seen = FxHashSet::default();
         let mut pieces = Pieces::default();
         let mut paste = false;
@@ -121,6 +156,6 @@ impl Macros {
                 pending.extend(body.pieces.iter().copied());
             }
         }
-        paste && pieces.can_form(target)
+        (!require_paste || paste) && pieces.can_form(target)
     }
 }

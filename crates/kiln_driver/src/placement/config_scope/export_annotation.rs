@@ -171,6 +171,7 @@ fn switch_arm(
     kind: CondKind,
     active: bool,
     strict: bool,
+    nested_arm: &mut bool,
 ) -> bool {
     if kind.is_opener() {
         stack.push(Branch {
@@ -182,8 +183,17 @@ fn switch_arm(
         });
     } else {
         let Some(branch) = stack.last_mut() else { return false };
-        if strict && !context.at_top() {
-            return false;
+        if strict {
+            // Only an unrelated file may carry an enclosing expression
+            // through an arm. Check its spelling and paste pieces at EOF.
+            if context.parens.is_none()
+                || context.brackets.is_none()
+                || context.parens != branch.incoming.parens
+                || context.brackets != branch.incoming.brackets
+            {
+                return false;
+            }
+            *nested_arm |= !context.at_top();
         }
         branch.all_boundaries &= context.boundary;
         if branch.active {
@@ -235,6 +245,7 @@ struct Sites<'a> {
     operand: TokKind,
     macros: Option<Macros>,
     scratch: bool,
+    nested_arm: bool,
     prefixes: FxHashSet<Loc>,
     empty_calls: FxHashSet<Loc>,
     empty_controls: FxHashMap<TokKind, Loc>,
@@ -289,6 +300,7 @@ impl Sites<'_> {
                 row.kind(),
                 row.outcome() == CondOutcome::Taken,
                 strict,
+                &mut self.nested_arm,
             );
         }
         let [Id(word), tail @ ..] = directive else { return true };
@@ -297,13 +309,16 @@ impl Sites<'_> {
             "elif" | "elifdef" | "elifndef" => CondKind::Elif,
             "else" => CondKind::Else,
             "endif" => CondKind::Endif,
+            // A header could place its first annotation in the caller's
+            // outstanding argument list, even through another include.
+            "include" | "include_next" | "import" if strict => return context.at_top(),
             "define" if self.scratch => {
                 let [Id(id), body @ ..] = tail else { return false };
                 return self.macros.as_mut().is_some_and(|m| m.record(*id, body));
             }
             _ => return true,
         };
-        self.scratch && switch_arm(stack, context, kind, false, true)
+        self.scratch && switch_arm(stack, context, kind, false, true, &mut self.nested_arm)
     }
 
     fn fragment(
@@ -332,7 +347,9 @@ impl Sites<'_> {
         })
     }
 
-    fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
+    fn scan(&mut self, index: &NeutralityIndex<'_>, file: FileId, base: Loc, name: &str) -> bool {
+        self.nested_arm = false;
+        let mut lexer = Lexer::new(self.sm, self.syms, file, base, index.opts);
         use TokKind::{Identifier as Id, Punct as P};
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
@@ -393,6 +410,19 @@ impl Sites<'_> {
             }
             candidates.clear();
             if tok.is_eof() {
+                if self.nested_arm
+                    && (may_spell(index, self.sm.text(file), name)
+                        || self.macros.as_ref().is_some_and(|m| {
+                            m.file_pieces(
+                                Lexer::new(self.sm, self.syms, file, base, index.opts),
+                                self.syms,
+                                name,
+                                self.sm,
+                            )
+                        }))
+                {
+                    return false;
+                }
                 return stack.is_empty()
                     && (self.macros.is_none() || context.at_top())
                     && !lexer
@@ -437,6 +467,7 @@ pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, n
     let mut sites = Sites {
         macros,
         scratch: false,
+        nested_arm: false,
         syms: &syms,
         sm,
         operand: TokKind::Identifier(syms.intern(name)),
@@ -491,7 +522,7 @@ pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, n
     });
     for (file, base) in roots.map(|f| (f, sm.loc(f, 0))).chain(includes) {
         if (deprecated || may_spell(index, sm.text(file), name))
-            && !sites.scan(Lexer::new(sm, &syms, file, base, index.opts))
+            && !sites.scan(index, file, base, name)
         {
             return false;
         }
@@ -514,13 +545,14 @@ pub(super) fn scratch_positions(
         operand: TokKind::Identifier(syms.intern(name)),
         macros: Some(macros),
         scratch: true,
+        nested_arm: false,
         prefixes: FxHashSet::default(),
         empty_calls: FxHashSet::default(),
         empty_controls: FxHashMap::default(),
         conditions: FxHashMap::default(),
         used: false,
     };
-    sites.scan(Lexer::new(sm, &syms, file, sm.loc(file, 0), index.opts))
+    sites.scan(index, file, sm.loc(file, 0), name)
 }
 
 pub(super) fn receipt(

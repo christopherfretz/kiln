@@ -11,17 +11,16 @@ pub(super) fn check(
     // While constructing the index, close_aliases supplies the scratch
     // manager directly. Looking up the cache there would recurse into its
     // own initializer. A standalone query initializes or reuses that cache.
-    let sm = match scratch {
-        Some(sm) => sm,
-        None => {
-            let placement = ast.placement_index(index.sm, std::ptr::from_ref(pp).addr(), || {
-                super::super::source_instances(index.sm, pp)
-            })?;
-            let scope =
-                placement.config_scope(|| ConfigScopeIndex::build(ast, index.sm, pp, placement));
-            let Some(sm) = scope.skipped_sources.as_deref() else { return Some(()) };
-            sm
-        }
+    let sm = if let Some(sm) = scratch {
+        sm
+    } else {
+        let placement = ast.placement_index(index.sm, std::ptr::from_ref(pp).addr(), || {
+            super::super::source_instances(index.sm, pp)
+        })?;
+        let scope =
+            placement.config_scope(|| ConfigScopeIndex::build(ast, index.sm, pp, placement));
+        let Some(sm) = scope.skipped_sources.as_deref() else { return Some(()) };
+        sm
     };
     // The caller still checks skipped include receipts, including targets
     // not available as user text. A bad use in available text cannot be

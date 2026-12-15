@@ -428,3 +428,25 @@ fn wp5312_skipped_header_sites_agree_with_placement() {
         }
     }
 }
+
+#[test]
+fn wp5312_nested_arm_only_in_an_unrelated_file() {
+    let dir = scratch::scratch("wp5312-nested-arm");
+    let expr = "const bool simple = (true\n#if 1\n && true\n#endif\n);\n";
+    for (suffix, neutral) in [
+        ("", true),
+        ("OLD(\"msg\") int inside();", false),
+        ("int OL, D;", false),
+        ("#if 0\n(\n#endif", false),
+        ("#if 0\n[\n#endif", false),
+    ] {
+        let header = format!("{expr}{suffix}\n");
+        std::fs::write(dir.join("expression.h"), &header).unwrap();
+        check_extra(&dir, "#include \"expression.h\"", neutral);
+    }
+
+    // A caller may supply an expression around a site in a child file.
+    std::fs::write(dir.join("child.h"), "OLD(\"msg\") int inside();\n").unwrap();
+    std::fs::write(dir.join("outer.h"), "(\n#include \"child.h\"\n)\n").unwrap();
+    check_extra(&dir, "#if 0\n#include \"outer.h\"\n#endif", false);
+}

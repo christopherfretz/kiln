@@ -3377,7 +3377,11 @@ The position must satisfy each step in order.
        with its parent's boundary and nesting. For deprecation calls,
        every path must establish the required context. Each replacement
        list must balance parentheses and square brackets on its own.
-       Require zero depth at arm ends and end of file. Reject a paste in
+       Require zero depth at end of file and at includes. In files that
+       can spell the annotation directly or from pieces, require zero
+       depth at every arm end. In unrelated files an arm may sit inside
+       an expression only if it preserves both incoming depths.
+       Reject a paste in
        inactive text when its operands or reachable macro definitions
        can form the annotation name. Check the same skipped user-header
        text for placement and for the standalone query, including nested
