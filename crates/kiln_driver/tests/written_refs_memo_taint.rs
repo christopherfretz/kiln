@@ -867,7 +867,7 @@ fn memo_taint_var_template_and_trait_v_delegates() {
 }
 
 const PROBE_EXTENTS_COMMON: &str = r"
-struct PlainNoex { PlainNoex(const void *) noexcept(sizeof(int) == sizeof(SZ)); };
+struct PlainNoex { PlainNoex(const void *) noexcept(noexcept(W<long>())); };
 template <class T> struct PickInt { using type = int; };
 namespace rep_probe {
   struct Tag {};

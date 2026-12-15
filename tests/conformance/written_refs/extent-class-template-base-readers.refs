@@ -889,10 +889,9 @@
 307:15-307:22  nns  'u_DVc_0' -> u_DVc_0@225:7 in=static_assert@307:1
 307:24-307:29  expr  'value' -> IC<int, 2>::value@19:56 q=307:15 in=static_assert@307:1
 307:34-307:35  expr  'L' -> L@230:16 in=static_assert@307:1
-keys  key=alias:KAg@58:26<Agc<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@58:26<Agc<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:KAg@58:26<Agc<long>> place=written:template@132:17
 keys  key=alias:KAg@58:26<Agc<long>> root[0]=IC<bool, KAgg<Agc<long>>>
-keys  key=alias:KAg@58:26<Agc<long>> unaccounted-misses=1
 keys  key=alias:KAg@58:26<Agi<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAg@58:26<Agi<long>> place=written:template@127:17
 keys  key=alias:KAg@58:26<Agi<long>> root[0]=IC<bool, KAgg<Agi<long>>>
