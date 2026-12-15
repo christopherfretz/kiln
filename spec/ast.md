@@ -3267,11 +3267,13 @@ The position must satisfy each step in order.
        paste obligation.
        A skipped definition of the queried macro still causes a refusal
        unless the following A6 integer fallback proof applies. The full
-       record must show a file definition and no `#undef` or macro-stack
-       change for the name. A `#ifndef NAME` or `#if !defined(NAME)` that was
-       not taken in the main file or an entered `#include` or `#include_next`
-       instance can supply a receipt when its only contents are a definition
-       of that name as an integer literal. The observed definition
+       record must show one file definition and no `#undef` or macro-stack
+       change for the name. The definition must be outside conditional arms
+       other than a confirmed include guard controlled by a different name.
+       A `#ifndef NAME`, `#if !defined NAME`, or `#if !defined(NAME)`
+       that was not taken in the main file or an entered `#include` or
+       `#include_next` instance can supply a receipt when its only contents
+       are a definition of that name as an integer literal. The observed definition
        must precede the guard and have the same integer value, either as a
        literal or a literal-suffix helper call as above. Optional balanced
        parentheses are transparent to the proof. The shipped resource
@@ -3282,11 +3284,12 @@ The position must satisfy each step in order.
        be accounted for and its arm must be
        identifiable and non-live throughout the command. The receipts
        describe observed configurations and must be discharged for the fleet.
+       The proof also requires that every never-entered inclusion has an
+       identifiable skipped-include receipt, and returns those receipts with
+       the integer fallback receipts. A live unentered inclusion or an
+       indeterminate receipt leaves the proof unknown.
        Equal literal values do not establish equal C++ expression types.
-       Placement can use the same A6 receipts for main-file hazards
-       attributed solely to the proved fallback guard or to its macro after
-       the guard. It records
-       those receipts even with A5 discovery enabled.
+       Placement still treats an externally open macro as an A5 dependency.
        With A6 enabled (WP-5301), the direct object-like compiler-call forms
        `__builtin_unreachable()` and `__assume(false)` can also close a
        `MacroAlias` verdict. Every live file definition and each exactly
