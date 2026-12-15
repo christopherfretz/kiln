@@ -6260,6 +6260,7 @@ fn simple_hazard(
         a5_macros: AssumedExternalMacros::None,
         a5_unknown_reason: None,
         a5_unknown_macro: None,
+        a5_unknown_provenance: Vec::new(),
         a6_receipt: AssumedObservedArms::None,
         waived_by: PlacementAssumptions::NONE,
     }
@@ -6421,6 +6422,7 @@ fn check_config_scope(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: AssumedObservedArms::None,
                 waived_by: PlacementAssumptions::NONE,
             });
@@ -6992,6 +6994,7 @@ fn evaluate_instance_hazard(
         a5_macros,
         a5_unknown_reason,
         a5_unknown_macro,
+        a5_unknown_provenance: Vec::new(),
         a6_receipt,
         waived_by,
     })
@@ -7544,6 +7547,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7728,6 +7732,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7758,6 +7763,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: merged_a6.to_public(),
                     waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                 });
@@ -7788,6 +7794,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7818,6 +7825,7 @@ fn check_rule_e_on_includer_path(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -7850,6 +7858,7 @@ fn check_rule_e_on_includer_path(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: used_a6.to_public(),
                 waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
             });
@@ -7887,6 +7896,7 @@ fn check_prefix_instance(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: inst.live_boundary_a6_deps.to_public(),
                     waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                 });
@@ -7907,6 +7917,7 @@ fn check_prefix_instance(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: inst.live_boundary_a6_deps.to_public(),
                 waived_by: PlacementAssumptions::NONE,
             });
@@ -7991,6 +8002,7 @@ fn check_instance_in_span_exempt(
             a5_macros: AssumedExternalMacros::None,
             a5_unknown_reason: None,
             a5_unknown_macro: None,
+            a5_unknown_provenance: Vec::new(),
             a6_receipt: AssumedObservedArms::None,
             waived_by: PlacementAssumptions::NONE,
         });
@@ -8314,6 +8326,7 @@ fn check_enclosing_openings_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -8533,6 +8546,7 @@ fn check_gap_r4(
                         a5_macros: deps.to_public(),
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: AssumedObservedArms::None,
                         waived_by: PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL
                             .union(PlacementAssumptions::R1_PAIRED_CHAINS),
@@ -8563,6 +8577,7 @@ fn check_gap_r4(
                         a5_macros: deps.to_public(),
                         a5_unknown_reason: deps.unknown_reason(),
                         a5_unknown_macro: deps.unknown_macro().map(str::to_owned),
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: AssumedObservedArms::None,
                         waived_by: PlacementAssumptions::NONE,
                     });
@@ -8606,6 +8621,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt,
                         waived_by: PlacementAssumptions::R4_CONDITIONAL_LAST_MEMBER,
                     });
@@ -8641,6 +8657,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: deps.to_public(),
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                     });
@@ -8677,6 +8694,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -8726,6 +8744,7 @@ fn check_gap_r4(
                             a5_macros: AssumedExternalMacros::None,
                             a5_unknown_reason: None,
                             a5_unknown_macro: None,
+                            a5_unknown_provenance: Vec::new(),
                             a6_receipt: deps_opt
                                 .map_or(AssumedObservedArms::None, A6Deps::to_public),
                             waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
@@ -8747,6 +8766,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                         waived_by: PlacementAssumptions::NONE,
                     });
@@ -8783,6 +8803,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: AssumedObservedArms::None,
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -8807,6 +8828,7 @@ fn check_gap_r4(
                         a5_macros: AssumedExternalMacros::None,
                         a5_unknown_reason: None,
                         a5_unknown_macro: None,
+                        a5_unknown_provenance: Vec::new(),
                         a6_receipt: child.live_boundary_a6_deps.to_public(),
                         waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                     });
@@ -8827,6 +8849,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: child.live_boundary_a6_deps.to_public(),
                     waived_by: PlacementAssumptions::NONE,
                 });
@@ -8887,6 +8910,7 @@ fn check_gap_r4(
                     a5_macros: AssumedExternalMacros::None,
                     a5_unknown_reason: None,
                     a5_unknown_macro: None,
+                    a5_unknown_provenance: Vec::new(),
                     a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                     waived_by: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                 });
@@ -8909,6 +8933,7 @@ fn check_gap_r4(
                 a5_macros: AssumedExternalMacros::None,
                 a5_unknown_reason: None,
                 a5_unknown_macro: None,
+                a5_unknown_provenance: Vec::new(),
                 a6_receipt: deps_opt.map_or(AssumedObservedArms::None, A6Deps::to_public),
                 waived_by: PlacementAssumptions::NONE,
             });
@@ -15866,6 +15891,7 @@ pub(crate) fn external_macro_neutrality_with_options(
     options: &PlacementOptions,
 ) -> ExternalMacroNeutralityEvidence {
     let plain = |verdict| ExternalMacroNeutralityEvidence {
+        unknown_provenance: Vec::new(),
         verdict,
         assumptions: PlacementAssumptions::NONE,
         assumed_observed_arms: AssumedObservedArms::None,
@@ -15899,6 +15925,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                             return plain(ExternalMacroNeutrality::Unknown(reason));
                         };
                         return ExternalMacroNeutralityEvidence {
+                            unknown_provenance: Vec::new(),
                             verdict: ExternalMacroNeutrality::HeadNeutral,
                             assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                             assumed_observed_arms: deps.to_public(),
@@ -15940,6 +15967,7 @@ pub(crate) fn external_macro_neutrality_with_options(
             match deps {
                 A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
                 deps => ExternalMacroNeutralityEvidence {
+                    unknown_provenance: Vec::new(),
                     verdict: ExternalMacroNeutrality::HeadNeutral,
                     assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                     assumed_observed_arms: deps.to_public(),
