@@ -1033,6 +1033,10 @@ struct NameEntry {
     /// identifier to an LHS-of-`##` parameter position, or has an unclosable
     /// paste reference; such a reference is never closed (Rule P).
     unclosable_paste: bool,
+    /// Same as `unclosable_paste`, but treating symbols in `terminal_error_a6`
+    /// as non-open-by-test so nested terminal `#error` guards over platform
+    /// pasting chains stay closable under A6 while leaving A6-OFF unchanged.
+    unclosable_paste_tg: bool,
     /// Non-parameter identifiers appearing anywhere in any read definition body.
     body_refs: Vec<Symbol>,
     /// Non-parameter identifiers appearing inside a paren group in any read
@@ -1063,6 +1067,10 @@ struct NameEntry {
     /// under A5 for this symbol's transitive closure (computed in `finalize`,
     /// WP-5278). Non-`None` whenever `hot && !hot_a5`.
     a5_deps: A5Deps,
+    /// When `Some(deps)`, this symbol's hotness arises solely from nested
+    /// terminal `#error` guard(s) whose enclosing non-guard chains (and any
+    /// unread skipped `#include`s) are waived under A6 by `deps` (WP-5304).
+    terminal_guard_a6: Option<A6Deps>,
     hot_cause: Option<HazardCause>,
     /// Local instability of this name itself (before closing over `body_refs`).
     unstable_local: bool,
@@ -1600,6 +1608,8 @@ impl NameTable {
         pp: &PpRecord,
         interner: &Interner,
         cond_arm_map: &CondArmMap,
+        terminal_error_a6: &FxHashMap<Symbol, A6Deps>,
+        any_unread_skipped_include: bool,
     ) {
         self.close_a5_call_aliases();
         let syms: Vec<Symbol> = self.entries.keys().copied().collect();
@@ -1638,18 +1648,28 @@ impl NameTable {
         }
 
         // 1b. Close `paste_lhs_params` / `paste_lhs_all` through calls to
-        //     `paste*` callees, and seed `unclosable_paste` from any body
-        //     passing a non-parameter identifier / unclosed form into an
+        //     `paste*` callees, and seed `unclosable_paste` (and its
+        //     terminal-guard A6 counterpart `unclosable_paste_tg`) from any
+        //     body passing a non-parameter identifier / unclosed form into an
         //     LHS-of-`##` parameter position (or passing a bare function-like
         //     `paste*` name, or passing an identifier in a non-platform body).
+        for &sym in &syms {
+            let e = self.entries.get_mut(&sym).expect("key exists");
+            e.unclosable_paste_tg = e.unclosable_paste;
+        }
         loop {
             let mut changed = false;
             for &sym in &syms {
-                let is_platform = self.entries[&sym].is_platform();
-                let paste_refs = self.entries[&sym].paste_refs.clone();
+                let entry = &self.entries[&sym];
+                let is_platform = entry.is_platform();
+                let eff_open =
+                    entry.cmdline || (entry.tested && !terminal_error_a6.contains_key(&sym));
+                let eff_platform = entry.platform_def && !entry.user_def && !eff_open;
+                let paste_refs = entry.paste_refs.clone();
                 let mut add_lhs_params = 0u64;
                 let mut add_lhs_all = false;
                 let mut add_unclosable = false;
+                let mut add_unclosable_tg = false;
 
                 for pr in &paste_refs {
                     match pr {
@@ -1660,6 +1680,7 @@ impl NameTable {
                                 .is_some_and(|te| te.paste_star && te.any_func_like)
                             {
                                 add_unclosable = true;
+                                add_unclosable_tg = true;
                             }
                         }
                         PasteRef::Call { target, args, extra_groups } => {
@@ -1667,9 +1688,16 @@ impl NameTable {
                             else {
                                 continue;
                             };
-                            if *extra_groups || te.unclosable_paste {
+                            if *extra_groups {
                                 add_unclosable = true;
+                                add_unclosable_tg = true;
                                 continue;
+                            }
+                            if te.unclosable_paste {
+                                add_unclosable = true;
+                            }
+                            if te.unclosable_paste_tg {
+                                add_unclosable_tg = true;
                             }
                             for (arg_idx, &kind) in args.iter().enumerate() {
                                 let is_lhs_pos = te.paste_lhs_all
@@ -1690,9 +1718,13 @@ impl NameTable {
                                         if is_lhs_pos || !is_platform {
                                             add_unclosable = true;
                                         }
+                                        if is_lhs_pos || !eff_platform {
+                                            add_unclosable_tg = true;
+                                        }
                                     }
                                     PasteArgKind::Other => {
                                         add_unclosable = true;
+                                        add_unclosable_tg = true;
                                     }
                                 }
                             }
@@ -1713,6 +1745,10 @@ impl NameTable {
                     e.unclosable_paste = true;
                     changed = true;
                 }
+                if add_unclosable_tg && !e.unclosable_paste_tg {
+                    e.unclosable_paste_tg = true;
+                    changed = true;
+                }
             }
             if !changed {
                 break;
@@ -1721,12 +1757,21 @@ impl NameTable {
         loop {
             let mut changed = false;
             for &sym in &syms {
-                if self.entries[&sym].unclosable_paste {
-                    continue;
-                }
                 let refs = self.entries[&sym].body_refs.clone();
-                if refs.iter().any(|r| self.entries.get(r).is_some_and(|re| re.unclosable_paste)) {
+                if !self.entries[&sym].unclosable_paste
+                    && refs
+                        .iter()
+                        .any(|r| self.entries.get(r).is_some_and(|re| re.unclosable_paste))
+                {
                     self.entries.get_mut(&sym).expect("key exists").unclosable_paste = true;
+                    changed = true;
+                }
+                if !self.entries[&sym].unclosable_paste_tg
+                    && refs
+                        .iter()
+                        .any(|r| self.entries.get(r).is_some_and(|re| re.unclosable_paste_tg))
+                {
+                    self.entries.get_mut(&sym).expect("key exists").unclosable_paste_tg = true;
                     changed = true;
                 }
             }
@@ -2068,6 +2113,77 @@ impl NameTable {
             }
             if !changed {
                 break;
+            }
+        }
+
+        // 3d. Closure of nested terminal `#error` guard A6 waivers (WP-5304):
+        //     computes whether each hot symbol would become non-hot if every
+        //     symbol in `terminal_error_a6` were treated as not open-by-test
+        //     under A6, propagating required enclosing-arm receipts across
+        //     `body_refs` while leaving A6-OFF `hot` / `hot_a5` unchanged.
+        if !terminal_error_a6.is_empty() && !self.all_unstable {
+            let mut hot_tg: FxHashMap<Symbol, bool> = FxHashMap::default();
+            let mut deps_tg: FxHashMap<Symbol, A6Deps> = FxHashMap::default();
+            for &sym in &syms {
+                let e = &self.entries[&sym];
+                let tg_self = terminal_error_a6.get(&sym);
+                let eff_open = e.cmdline || (e.tested && tg_self.is_none());
+                let eff_platform = e.platform_def && !e.user_def && !eff_open;
+                let base_hot = eff_open
+                    || e.breaks_b()
+                    || (!eff_platform && (e.has_paste || e.unclosable_paste_tg))
+                    || (!eff_platform && e.unstable_local && e.fails_head_neutral_local());
+                hot_tg.insert(sym, base_hot);
+                deps_tg.insert(sym, tg_self.cloned().unwrap_or(A6Deps::None));
+            }
+            loop {
+                let mut changed = false;
+                for &sym in &syms {
+                    if hot_tg[&sym] {
+                        continue;
+                    }
+                    let refs = &self.entries[&sym].body_refs;
+                    let mut becomes_hot = false;
+                    let mut add_deps = A6Deps::None;
+                    for r in refs {
+                        if hot_tg.get(r).copied().unwrap_or(false) {
+                            becomes_hot = true;
+                            break;
+                        }
+                        if let Some(rd) = deps_tg.get(r)
+                            && !rd.is_none()
+                        {
+                            add_deps.merge(rd);
+                        }
+                    }
+                    if becomes_hot || add_deps.is_live_conflict() {
+                        hot_tg.insert(sym, true);
+                        deps_tg.insert(sym, A6Deps::None);
+                        changed = true;
+                    } else if !add_deps.is_none() {
+                        let d = deps_tg.get_mut(&sym).expect("key exists");
+                        let prev = d.clone();
+                        d.merge(&add_deps);
+                        if *d != prev {
+                            changed = true;
+                        }
+                    }
+                }
+                if !changed {
+                    break;
+                }
+            }
+            for &sym in &syms {
+                let e = self.entries.get_mut(&sym).expect("key exists");
+                if e.hot && !hot_tg[&sym] {
+                    let d = &deps_tg[&sym];
+                    if (any_unread_skipped_include || !d.is_none())
+                        && !d.is_live_conflict()
+                        && !matches!(d, A6Deps::Unknown)
+                    {
+                        e.terminal_guard_a6 = Some(d.clone());
+                    }
+                }
             }
         }
 
@@ -2769,7 +2885,20 @@ struct ScanTarget {
     in_prefix: bool,
     enclosing_non_guard: Option<CondWitness>,
     enclosing_non_guard_chains: Vec<CondIx>,
+    enclosing_all_chains: Vec<CondIx>,
     enclosing_guard: Option<CondIx>,
+}
+
+/// A single-macro definedness test whose non-taken arm is an unconditional
+/// `#error`-only arm, deferred until `confirmed_guards` and all user
+/// `#define`/`#undef`/`push_macro`/`pop_macro` directives are known (WP-5304).
+struct TerminalErrorGuardCandidate {
+    sym: Symbol,
+    witness: CondWitness,
+    /// Every enclosing conditional chain opener in this file and along its
+    /// `#include` chain (candidate include guards are filtered against
+    /// `confirmed_guards` once Pass 1b finishes).
+    enclosing_chains: Vec<CondIx>,
 }
 
 /// Skipped `#include` queued during Pass 1 for discovery once all live user
@@ -2813,6 +2942,9 @@ struct Pass1Deferred {
     /// `(parent_base, hash, outer_non_live_arm)` in user instances (for Rule E
     /// and A6 waived-site attribution).
     skipped_inc_sites: Vec<(Loc, Loc, Option<CondWitness>)>,
+    /// Deferred terminal `#error` guards awaiting `confirmed_guards` and
+    /// whole-unit mutation checks (WP-5304).
+    terminal_error_guards: Vec<TerminalErrorGuardCandidate>,
     /// Skipped `#include` sites queued during Pass 1 for discovery once all
     /// live user instances have recorded their candidate include guards.
     skipped_inc_to_discover: Vec<PendingSkippedInc>,
@@ -5210,6 +5342,7 @@ impl ConfigScopeIndex {
                     in_prefix: false,
                     enclosing_non_guard: None,
                     enclosing_non_guard_chains: Vec::new(),
+                    enclosing_all_chains: Vec::new(),
                     enclosing_guard: None,
                 });
             }
@@ -5229,6 +5362,7 @@ impl ConfigScopeIndex {
                     in_prefix: true,
                     enclosing_non_guard: None,
                     enclosing_non_guard_chains: Vec::new(),
+                    enclosing_all_chains: Vec::new(),
                     enclosing_guard: None,
                 });
             }
@@ -5294,14 +5428,19 @@ impl ConfigScopeIndex {
             if in_prefix {
                 prefix_bases.insert(base);
             }
-            let (enclosing_non_guard, enclosing_non_guard_chains, enclosing_guard) =
-                enclosing_cond_on_include_stack(sm, pp, index, base);
+            let (
+                enclosing_non_guard,
+                enclosing_non_guard_chains,
+                enclosing_all_chains,
+                enclosing_guard,
+            ) = enclosing_cond_on_include_stack(sm, pp, index, base);
             to_scan.push(ScanTarget {
                 file,
                 base,
                 in_prefix,
                 enclosing_non_guard,
                 enclosing_non_guard_chains,
+                enclosing_all_chains,
                 enclosing_guard,
             });
         }
@@ -5339,6 +5478,7 @@ impl ConfigScopeIndex {
                 t.in_prefix,
                 t.enclosing_non_guard,
                 &t.enclosing_non_guard_chains,
+                &t.enclosing_all_chains,
                 t.enclosing_guard,
                 expected,
                 &mut table,
@@ -5385,6 +5525,11 @@ impl ConfigScopeIndex {
                 &mut deferred,
             );
         }
+
+        // True iff any skipped `#include` site or transitive child could not
+        // be lexed into `NameTable` (`Opaque` or `budget_exceeded`), so unseen
+        // `#define`s or `#undef`s could exist outside the unit's macro table.
+        let any_unread_skipped_include = skipped_cache.has_any_unread_include();
 
         // Confirm include guards: a guard is confirmed only if its macro has an
         // empty replacement list and appears in no body or running text;
@@ -5475,9 +5620,30 @@ impl ConfigScopeIndex {
         // `push_macro`/`pop_macro` strings when mentioned inside a conditional arm.
         attach_pragma_macro_witnesses(pp, &confirmed_guards, &raw_instances, &mut table);
 
+        // Resolve deferred terminal `#error` guards once `confirmed_guards` and
+        // all user `#define`/`#undef`/`push_macro`/`pop_macro` directives are
+        // settled, before `table.finalize()` (spec/ast.md §4.3.1, WP-5304).
+        let terminal_error_a6 = resolve_terminal_error_guards(
+            sm,
+            pp,
+            &cond_arm_map,
+            &confirmed_guards,
+            any_unread_skipped_include,
+            &deferred.terminal_error_guards,
+            &mut table,
+        );
+
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
-        // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
-        table.finalize(sm, pp, &interner, &cond_arm_map);
+        // hot_a5*, unstable*, unstable_a6*, terminal_guard_a6, BoundaryEffect,
+        // fixed_braces).
+        table.finalize(
+            sm,
+            pp,
+            &interner,
+            &cond_arm_map,
+            &terminal_error_a6,
+            any_unread_skipped_include,
+        );
 
         let pragma_op_sym = interner.intern("_Pragma");
         let va_opt_sym = interner.intern("__VA_OPT__");
@@ -5494,11 +5660,6 @@ impl ConfigScopeIndex {
             va_opt_sym,
             defined_sym,
         );
-
-        // True iff any skipped `#include` site or transitive child could not
-        // be lexed into `NameTable` (`Opaque` or `budget_exceeded`), so unseen
-        // `#define`s could exist outside the unit's macro table.
-        let any_unread_skipped_include = skipped_cache.has_any_unread_include();
 
         // Build Rule 3 certified paired linkage/scope macro tables (e.g.
         // `C_BEGIN` / `C_END` defined 1-to-1 across arms of the same chain,
@@ -5664,6 +5825,17 @@ impl ConfigScopeIndex {
                         kind: SiteKind::Open,
                         skipped_in_non_live_a6: Some(Box::new(site_a6_deps)),
                     });
+                }
+            }
+        }
+
+        if any_unread_skipped_include {
+            for e in table.entries.values_mut() {
+                if let Some(deps) = &mut e.terminal_guard_a6 {
+                    deps.merge(&all_non_live_skipped_includes);
+                    if !matches!(deps, A6Deps::Known(known) if !known.is_empty()) {
+                        e.terminal_guard_a6 = None;
+                    }
                 }
             }
         }
@@ -7212,9 +7384,10 @@ fn enclosing_cond_on_include_stack(
     pp: &PpRecord,
     index: &PlacementIndex,
     mut base: Loc,
-) -> (Option<CondWitness>, Vec<CondIx>, Option<CondIx>) {
+) -> (Option<CondWitness>, Vec<CondIx>, Vec<CondIx>, Option<CondIx>) {
     let mut non_guard = None;
     let mut non_guard_chains = Vec::new();
+    let mut all_chains = Vec::new();
     let mut guard = None;
     while let Some(inc) = index.sources.entries.get(&base) {
         let hash = sm.expansion_loc(inc.lo);
@@ -7223,6 +7396,9 @@ fn enclosing_cond_on_include_stack(
         };
         for c in condition_stack(sm, pp, parent_base, hash) {
             let opener = pp.cond(c).opener().unwrap_or(c);
+            if !all_chains.contains(&opener) {
+                all_chains.push(opener);
+            }
             if pp.cond(opener).is_guard() {
                 if guard.is_none() {
                     guard = Some(opener);
@@ -7238,7 +7414,7 @@ fn enclosing_cond_on_include_stack(
         }
         base = parent_base;
     }
-    (non_guard, non_guard_chains, guard)
+    (non_guard, non_guard_chains, all_chains, guard)
 }
 
 /// Pass 1a: lex a `<built-in>` virtual buffer. Predefines outside
@@ -7406,6 +7582,7 @@ struct Pass1CondFrame {
     opener_taken: bool,
     has_elif: bool,
     deferred_single_test: Option<(Symbol, CondWitness)>,
+    enclosing_chains: Vec<CondIx>,
     terminal_error: TerminalErrorArmState,
 }
 
@@ -7418,6 +7595,7 @@ impl Pass1CondFrame {
             opener_taken: false,
             has_elif: false,
             deferred_single_test: None,
+            enclosing_chains: Vec::new(),
             terminal_error: TerminalErrorArmState::Disqualified,
         }
     }
@@ -7451,6 +7629,7 @@ fn lex_user_instance(
     in_prefix: bool,
     enclosing_non_guard: Option<CondWitness>,
     enclosing_non_guard_chains: &[CondIx],
+    enclosing_all_chains: &[CondIx],
     enclosing_guard: Option<CondIx>,
     expected_conds: &[CondIx],
     table: &mut NameTable,
@@ -7602,7 +7781,9 @@ fn lex_user_instance(
                                 cix,
                                 ck,
                                 deferred_single_test,
+                                enclosing_all_chains,
                                 table,
+                                deferred,
                                 &mut cond_stack,
                             );
                             cond_norms.push(cond_scan.norm);
@@ -8833,12 +9014,15 @@ fn scan_cond_directive(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_pass1_cond_stack(
     pp: &PpRecord,
     cix: CondIx,
     ck: CondKind,
     deferred_single_test: Option<(Symbol, CondWitness)>,
+    enclosing_all_chains: &[CondIx],
     table: &mut NameTable,
+    deferred: &mut Pass1Deferred,
     stack: &mut Vec<Pass1CondFrame>,
 ) {
     match ck {
@@ -8850,6 +9034,23 @@ fn update_pass1_cond_stack(
             }
             let row = pp.cond(cix);
             let outcome = row.outcome();
+            let (deferred_single_test, enclosing_chains) =
+                if let Some((sym, w)) = deferred_single_test {
+                    if stack.iter().all(|f| pp.cond(f.cur_arm).outcome() == CondOutcome::Taken) {
+                        let mut chains = enclosing_all_chains.to_vec();
+                        for f in stack.iter() {
+                            if !chains.contains(&f.chain) {
+                                chains.push(f.chain);
+                            }
+                        }
+                        (Some((sym, w)), chains)
+                    } else {
+                        table.mark_tested(sym, w);
+                        (None, Vec::new())
+                    }
+                } else {
+                    (None, Vec::new())
+                };
             stack.push(Pass1CondFrame {
                 chain: cix,
                 cur_arm: cix,
@@ -8857,6 +9058,7 @@ fn update_pass1_cond_stack(
                 opener_taken: outcome == CondOutcome::Taken,
                 has_elif: false,
                 deferred_single_test,
+                enclosing_chains,
                 terminal_error: if outcome == CondOutcome::NotTaken {
                     TerminalErrorArmState::CleanNoError
                 } else {
@@ -8868,7 +9070,13 @@ fn update_pass1_cond_stack(
             if let Some(top) = stack.last_mut() {
                 if top.cur_arm == top.chain && !top.opener_taken {
                     if top.terminal_error.is_terminal() {
-                        top.deferred_single_test = None;
+                        if let Some((sym, w)) = top.deferred_single_test.take() {
+                            deferred.terminal_error_guards.push(TerminalErrorGuardCandidate {
+                                sym,
+                                witness: w,
+                                enclosing_chains: std::mem::take(&mut top.enclosing_chains),
+                            });
+                        }
                     } else if let Some((sym, w)) = top.deferred_single_test.take() {
                         table.mark_tested(sym, w);
                     }
@@ -8906,12 +9114,95 @@ fn update_pass1_cond_stack(
                 } else {
                     frame.opener_taken && !frame.has_elif && frame.terminal_error.is_terminal()
                 };
-                if !certified_terminal {
+                if certified_terminal {
+                    deferred.terminal_error_guards.push(TerminalErrorGuardCandidate {
+                        sym,
+                        witness: w,
+                        enclosing_chains: frame.enclosing_chains,
+                    });
+                } else {
                     table.mark_tested(sym, w);
                 }
             }
         }
     }
+}
+
+/// Resolves deferred terminal `#error` guards once `confirmed_guards` and all
+/// user `#define`/`#undef`/`push_macro`/`pop_macro` directives have been
+/// collected, returning per-symbol A6 arm dependencies for nested guards
+/// (spec/ast.md §4.3.1, WP-5304).
+fn resolve_terminal_error_guards(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    cond_arm_map: &CondArmMap,
+    confirmed_guards: &FxHashSet<CondIx>,
+    any_unread_skipped_include: bool,
+    guards: &[TerminalErrorGuardCandidate],
+    table: &mut NameTable,
+) -> FxHashMap<Symbol, A6Deps> {
+    let mut order: Vec<Symbol> = Vec::new();
+    let mut by_sym: FxHashMap<Symbol, Vec<&TerminalErrorGuardCandidate>> = FxHashMap::default();
+    for g in guards {
+        by_sym
+            .entry(g.sym)
+            .or_insert_with(|| {
+                order.push(g.sym);
+                Vec::new()
+            })
+            .push(g);
+    }
+
+    let mut nested_a6: FxHashMap<Symbol, A6Deps> = FxHashMap::default();
+    for sym in order {
+        let sym_guards = &by_sym[&sym];
+        let first_witness = sym_guards[0].witness;
+        // Refuse if `sym` has any user `#define`, `#undef`, `push_macro` /
+        // `pop_macro`, command-line `-D`/`-U`, `all_unstable`, or any
+        // non-terminal conditional test elsewhere in the unit.
+        let disqualified = table.all_unstable
+            || table.pragma_pushed_or_popped.contains(&sym)
+            || table
+                .entries
+                .get(&sym)
+                .is_some_and(|e| e.user_def || e.has_undef || e.cmdline || e.tested);
+        if disqualified {
+            table.mark_tested(sym, first_witness);
+            continue;
+        }
+        // Unconditional (no-assumption) waiver: ONLY when no unread skipped
+        // `#include` exists and at least one terminal guard is enclosed solely
+        // by confirmed A4 include guards (in-file and along its include chain).
+        if !any_unread_skipped_include
+            && sym_guards
+                .iter()
+                .any(|g| g.enclosing_chains.iter().all(|c| confirmed_guards.contains(c)))
+        {
+            continue;
+        }
+        // Nested in non-guard conditional(s) (or behind unread skipped
+        // `#include`s): keep `sym` in `E` so A6 OFF refuses identically to base,
+        // and record an A6 waiver requiring every non-guard enclosing chain.
+        table.mark_tested(sym, first_witness);
+        for g in sym_guards {
+            let mut deps = A6Deps::None;
+            for &chain in &g.enclosing_chains {
+                if !confirmed_guards.contains(&chain) {
+                    deps.merge(&cond_arm_map.non_live_arms_of_chain(sm, pp, chain));
+                }
+            }
+            if deps.is_live_conflict() || matches!(deps, A6Deps::Unknown) {
+                continue;
+            }
+            if any_unread_skipped_include
+                || matches!(&deps, A6Deps::Known(known) if !known.is_empty())
+            {
+                nested_a6.insert(sym, deps);
+                break;
+            }
+        }
+    }
+    nested_a6
 }
 
 fn parse_cond_kind(kw: &str) -> Option<CondKind> {
@@ -11529,6 +11820,7 @@ fn analyze_instance(
 
                 let mut is_hot = entry.hot;
                 let mut is_hot_a5 = entry.hot_a5;
+                let mut call_site_hot_a5 = false;
                 let mut mention_a5_deps =
                     if entry.hot && !entry.hot_a5 { entry.a5_deps.clone() } else { A5Deps::None };
                 let mut hot_cause = entry.hot_cause;
@@ -11546,6 +11838,8 @@ fn analyze_instance(
                 let mut first_group_pp_mask = 0u64;
                 let mut first_group_all_pp = false;
                 let mut arg_hot = false;
+                let mut arg_tg_hard_hot = false;
+                let mut arg_tg_a6_deps = A6Deps::None;
                 let mut arg_unstable = false;
                 let mut arg_stopped = false;
                 let mut arg_scope_kw_or_bracket = false;
@@ -11573,6 +11867,11 @@ fn analyze_instance(
                     }
                     if arg_scan.hot_a5_cause.is_some() {
                         is_hot_a5 = true;
+                    }
+                    if arg_scan.tg_hard_hot {
+                        arg_tg_hard_hot = true;
+                    } else if !arg_scan.tg_a6_deps.is_none() {
+                        arg_tg_a6_deps.merge(&arg_scan.tg_a6_deps);
                     }
                     mention_a5_deps.merge(&arg_scan.a5_deps);
                     if arg_scan.has_unstable {
@@ -11639,22 +11938,25 @@ fn analyze_instance(
                     // (not `unclosable_paste`, either bare with `!any_func_like` or
                     // literal-only groups with every LHS-of-`##` argument ending in
                     // a `pp-number`).
-                    let closed = !entry.unclosable_paste
-                        && if num_groups == 0 {
-                            !entry.any_func_like
-                        } else if entry.paste_lhs_all {
-                            num_groups == 1 && all_groups_literal_only && first_group_all_pp
-                        } else if entry.paste_lhs_params != 0 {
-                            num_groups == 1
-                                && all_groups_literal_only
-                                && (first_group_pp_mask & entry.paste_lhs_params)
-                                    == entry.paste_lhs_params
-                        } else {
-                            all_groups_literal_only
-                        };
+                    let call_args_closed = if num_groups == 0 {
+                        !entry.any_func_like
+                    } else if entry.paste_lhs_all {
+                        num_groups == 1 && all_groups_literal_only && first_group_all_pp
+                    } else if entry.paste_lhs_params != 0 {
+                        num_groups == 1
+                            && all_groups_literal_only
+                            && (first_group_pp_mask & entry.paste_lhs_params)
+                                == entry.paste_lhs_params
+                    } else {
+                        all_groups_literal_only
+                    };
+                    let closed = !entry.unclosable_paste && call_args_closed;
                     if !closed {
                         is_hot = true;
                         is_hot_a5 = true;
+                        if entry.unclosable_paste_tg || !call_args_closed {
+                            call_site_hot_a5 = true;
+                        }
                         if hot_cause.is_none() {
                             hot_cause = Some(if entry.is_platform() {
                                 HazardCause::PlatformPaste
@@ -11833,6 +12135,7 @@ fn analyze_instance(
                 {
                     is_hot = true;
                     is_hot_a5 = true;
+                    call_site_hot_a5 = true;
                     if hot_cause.is_none() {
                         hot_cause = Some(HazardCause::Other);
                     }
@@ -11849,6 +12152,7 @@ fn analyze_instance(
                 {
                     is_hot = true;
                     is_hot_a5 = true;
+                    call_site_hot_a5 = true;
                     a6_needs_skipped_incs = true;
                     if hot_cause.is_none() {
                         hot_cause = Some(HazardCause::SkippedInclude);
@@ -11888,8 +12192,41 @@ fn analyze_instance(
                     && (!entry.any_func_like || num_groups == 1)
                     && matches!(entry.guaranteed_boundary_effect, BoundaryEffect::EndsAtBoundary);
 
+                let terminal_guard_a6: Option<A6Deps> = if !call_site_hot_a5
+                    && !arg_tg_hard_hot
+                    && !arg_stopped
+                    && !arg_scope_kw_or_bracket
+                {
+                    let mut combined = A6Deps::None;
+                    let self_ok = if entry.hot {
+                        if let Some(tg_a6) = &entry.terminal_guard_a6
+                            && tg_a6.is_admissible()
+                        {
+                            combined.merge(tg_a6);
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        true
+                    };
+                    if self_ok {
+                        combined.merge(&arg_tg_a6_deps);
+                        (!combined.is_none() && combined.is_admissible()).then_some(combined)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+
                 let mention_a6_opt = (is_unstable && !is_unstable_a6 && !mention_a6_deps.is_none())
-                    .then(|| Box::new(mention_a6_deps.clone()));
+                    .then(|| Box::new(mention_a6_deps.clone()))
+                    .or_else(|| {
+                        (!entry.platform_def && !entry.user_def && !arg_unstable)
+                            .then(|| terminal_guard_a6.clone().map(Box::new))
+                            .flatten()
+                    });
 
                 let numeric_fallback_waiver = if is_unstable
                     && num_groups == 0
@@ -11967,6 +12304,8 @@ fn analyze_instance(
                                 if entry.live_user_def && entry.live_breaks_b {
                                     frame.arm_live_brace_delta = true;
                                 }
+                            } else if let Some(tg_a6) = &terminal_guard_a6 {
+                                frame.arm_a6_deps.merge(tg_a6);
                             } else if !is_hot_a5 {
                                 frame.arm_live_a5_deps.merge(&mention_a5_deps);
                             } else {
@@ -12003,7 +12342,9 @@ fn analyze_instance(
                             ) {
                                 eq.tainted = true;
                             }
-                            if is_unstable_a6 || mention_a6_deps.is_none() {
+                            if (is_unstable_a6 || mention_a6_deps.is_none())
+                                && terminal_guard_a6.is_none()
+                            {
                                 has_opaque_top_hot = true;
                             }
                         }
@@ -12019,12 +12360,16 @@ fn analyze_instance(
                     let a5_via_a6_ok = !is_hot_a5
                         && any_uncertified_skipped_include
                         && !all_non_live_skipped_includes.is_none();
-                    let a6_ok = !is_unstable_a6 && mention_a6_deps.is_admissible();
+                    let effective_a6 = if !is_unstable_a6 && mention_a6_deps.is_admissible() {
+                        Some(mention_a6_deps.clone())
+                    } else {
+                        terminal_guard_a6
+                    };
                     let h = if a5_ok {
                         Hazard::a5_waivable(span.lo, w, cause, mention_a5_deps)
-                            .with_a6(a6_ok.then_some(mention_a6_deps.clone()))
-                    } else if a6_ok {
-                        Hazard::a6_waivable(span.lo, w, cause, mention_a6_deps.clone())
+                            .with_a6(effective_a6)
+                    } else if let Some(deps) = effective_a6 {
+                        Hazard::a6_waivable(span.lo, w, cause, deps)
                     } else if a5_via_a6_ok {
                         Hazard::a5_and_a6_waivable(
                             span.lo,
@@ -12643,6 +12988,8 @@ struct GroupScanResult {
     end_hi: Option<Loc>,
     hot_cause: Option<HazardCause>,
     hot_a5_cause: Option<HazardCause>,
+    tg_hard_hot: bool,
+    tg_a6_deps: A6Deps,
     a5_deps: A5Deps,
     has_unstable: bool,
     has_unstable_a6: bool,
@@ -12676,6 +13023,8 @@ fn scan_macro_group(
     let mut bracket_depths: Vec<usize> = Vec::new();
     let mut hot_cause: Option<HazardCause> = None;
     let mut hot_a5_cause: Option<HazardCause> = None;
+    let mut tg_hard_hot = false;
+    let mut tg_a6_deps = A6Deps::None;
     let mut a5_deps = A5Deps::None;
     let mut has_unstable = false;
     let mut has_unstable_a6 = false;
@@ -12694,12 +13043,17 @@ fn scan_macro_group(
     let mut prev_was_def_or_open = false;
     let mut prev_was_rparen = false;
 
-    let mut set_hot = |c: HazardCause, also_a5: bool| {
+    let mut set_hot_with_tg = |c: HazardCause, also_a5: bool, tg_opt: Option<&A6Deps>| {
         if hot_cause.is_none() {
             hot_cause = Some(c);
         }
         if also_a5 && hot_a5_cause.is_none() {
             hot_a5_cause = Some(c);
+        }
+        if let Some(tg) = tg_opt {
+            tg_a6_deps.merge(tg);
+        } else {
+            tg_hard_hot = true;
         }
     };
 
@@ -12728,12 +13082,14 @@ fn scan_macro_group(
             | ScanEvent::InertDir { .. }
             | ScanEvent::NonInertDir { .. } => {
                 // Stop BEFORE the directive so Pass 2 never drops it.
-                set_hot(HazardCause::Other, true);
+                set_hot_with_tg(HazardCause::Other, true, None);
                 return GroupScanResult {
                     end_i: j,
                     end_hi: None,
                     hot_cause,
                     hot_a5_cause,
+                    tg_hard_hot: true,
+                    tg_a6_deps: A6Deps::None,
                     a5_deps,
                     has_unstable: true,
                     has_unstable_a6: true,
@@ -12749,7 +13105,7 @@ fn scan_macro_group(
                 };
             }
             ScanEvent::LexError { .. } => {
-                set_hot(HazardCause::Other, true);
+                set_hot_with_tg(HazardCause::Other, true, None);
                 has_unstable = true;
                 has_unstable_a6 = true;
                 literal_only = false;
@@ -12780,14 +13136,14 @@ fn scan_macro_group(
                         Some(BracketFrame::VaOpt) => true,
                         Some(BracketFrame::Paren { .. }) => false,
                         Some(BracketFrame::Brace) => {
-                            set_hot(HazardCause::RuleB1, true);
+                            set_hot_with_tg(HazardCause::RuleB1, true, None);
                             while matches!(stack.last(), Some(BracketFrame::Brace)) {
                                 stack.pop();
                             }
                             matches!(stack.pop(), Some(BracketFrame::VaOpt))
                         }
                         None => {
-                            set_hot(HazardCause::RuleB1, true);
+                            set_hot_with_tg(HazardCause::RuleB1, true, None);
                             false
                         }
                     };
@@ -12800,7 +13156,7 @@ fn scan_macro_group(
                             all_pieces_end_pp_number = false;
                         }
                         if !stack.is_empty() {
-                            set_hot(HazardCause::RuleB1, true);
+                            set_hot_with_tg(HazardCause::RuleB1, true, None);
                         }
                         if !bracket_depths.is_empty() {
                             bracket_unbalanced = true;
@@ -12810,6 +13166,8 @@ fn scan_macro_group(
                             end_hi: Some(hi),
                             hot_cause,
                             hot_a5_cause,
+                            tg_hard_hot,
+                            tg_a6_deps,
                             a5_deps,
                             has_unstable,
                             has_unstable_a6,
@@ -12847,7 +13205,7 @@ fn scan_macro_group(
                     if stack.last() == Some(&BracketFrame::Brace) {
                         stack.pop();
                     } else {
-                        set_hot(HazardCause::RuleB1, true);
+                        set_hot_with_tg(HazardCause::RuleB1, true, None);
                     }
                     at_piece_start = false;
                     prev_was_def_or_open = false;
@@ -12887,7 +13245,7 @@ fn scan_macro_group(
                         }
                     }
                     if in_counted_group(&stack) && is_bare(&stack) {
-                        set_hot(HazardCause::RuleB2, true);
+                        set_hot_with_tg(HazardCause::RuleB2, true, None);
                     }
                     at_piece_start = in_counted_group(&stack) && !is_bare(&stack);
                     prev_was_def_or_open = false;
@@ -12927,7 +13285,15 @@ fn scan_macro_group(
                         has_non_block_head_kw = true;
                     }
                     if ae.hot {
-                        set_hot(ae.hot_cause.unwrap_or(HazardCause::Other), ae.hot_a5);
+                        let tg_opt = (!table.all_unstable)
+                            .then_some(ae.terminal_guard_a6.as_ref())
+                            .flatten()
+                            .filter(|tg| tg.is_admissible());
+                        set_hot_with_tg(
+                            ae.hot_cause.unwrap_or(HazardCause::Other),
+                            ae.hot_a5,
+                            tg_opt,
+                        );
                         if !ae.hot_a5 {
                             a5_deps.merge(&ae.a5_deps);
                         }
@@ -12939,33 +13305,48 @@ fn scan_macro_group(
                         }
                     }
                     if ae.unstable_a6 || table.all_unstable {
-                        has_unstable_a6 = true;
+                        if !table.all_unstable
+                            && !ae.platform_def
+                            && !ae.user_def
+                            && let Some(tg_a6) = &ae.terminal_guard_a6
+                            && tg_a6.is_admissible()
+                        {
+                            a6_deps.merge(tg_a6);
+                        } else {
+                            has_unstable_a6 = true;
+                        }
                     } else if ae.unstable {
                         a6_deps.merge(&ae.a6_deps);
                     }
                     if in_counted_group(&stack) && ae.cc {
-                        set_hot(HazardCause::RuleB3, true);
+                        set_hot_with_tg(HazardCause::RuleB3, true, None);
                     }
                     // Rule P on `paste*` references inside a mention's group
                     // (including inside shielded groups).
-                    if ae.paste_star
-                        && (ae.unclosable_paste
-                            || !is_closed_mention_paste_ref(
-                                events,
-                                j + 1,
-                                ae.any_func_like,
-                                ae.paste_lhs_params,
-                                ae.paste_lhs_all,
-                            ))
-                    {
-                        set_hot(
-                            if ae.is_platform() {
-                                HazardCause::PlatformPaste
-                            } else {
-                                HazardCause::UserPaste
-                            },
-                            true,
+                    if ae.paste_star {
+                        let ref_args_closed = is_closed_mention_paste_ref(
+                            events,
+                            j + 1,
+                            ae.any_func_like,
+                            ae.paste_lhs_params,
+                            ae.paste_lhs_all,
                         );
+                        if ae.unclosable_paste || !ref_args_closed {
+                            let tg_opt =
+                                (!table.all_unstable && !ae.unclosable_paste_tg && ref_args_closed)
+                                    .then_some(ae.terminal_guard_a6.as_ref())
+                                    .flatten()
+                                    .filter(|tg| tg.is_admissible());
+                            set_hot_with_tg(
+                                if ae.is_platform() {
+                                    HazardCause::PlatformPaste
+                                } else {
+                                    HazardCause::UserPaste
+                                },
+                                true,
+                                tg_opt,
+                            );
+                        }
                     }
                     prev_was_def_or_open = ae.has_def() || ae.is_open();
                 } else {
@@ -12996,12 +13377,14 @@ fn scan_macro_group(
     }
 
     // Unclosed group at EOF: both Hot and Unstable.
-    set_hot(HazardCause::RuleB1, true);
+    set_hot_with_tg(HazardCause::RuleB1, true, None);
     GroupScanResult {
         end_i: j,
         end_hi: None,
         hot_cause,
         hot_a5_cause,
+        tg_hard_hot: true,
+        tg_a6_deps: A6Deps::None,
         a5_deps,
         has_unstable: true,
         has_unstable_a6: true,
@@ -14368,6 +14751,7 @@ mod tests {
             false,
             None,
             &[],
+            &[],
             None,
             &all_conds,
             &mut t_ok,
@@ -14388,6 +14772,7 @@ mod tests {
             false,
             None,
             &[],
+            &[],
             None,
             &all_conds[..1],
             &mut t_short,
@@ -14407,6 +14792,7 @@ mod tests {
             lex_opts,
             false,
             None,
+            &[],
             &[],
             None,
             &[all_conds[1], all_conds[0]],

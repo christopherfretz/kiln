@@ -3458,23 +3458,49 @@ The position must satisfy each step in order.
      definedness opener (`#ifdef X`, `#ifndef X`, `#if defined(X)`,
      `#if defined X`, `#if !defined(X)`, or `#if !defined X`, with no extra
      tokens and no lex errors) in an entered user file whose non-taken
-     alternative arm is *terminal* does not add `X` to **E**. An alternative arm
-     is *terminal* only when it was evaluated `NotTaken` (never `Taken` and
-     never `Dead` inside a skipped outer arm), closes cleanly at `#elif*`,
-     `#else`, or `#endif`, contains at least one top-level `#error` directive,
-     and contains nothing else except comments, whitespace, `#warning`,
-     `#line`/linemarkers, and null `#` directives. Either the opener arm itself
-     is `NotTaken` and terminal (including single-arm `#if !defined(X) / #error
-     ... / #endif` with an implicit taken `#else`), or the opener arm is `Taken`
-     with no `#elif*` arms and a `NotTaken` terminal `#else` arm. Any `#error`
-     inside a nested conditional, `#warning` without `#error`, `#pragma`,
-     `#define`, `#undef`, `#include*`, unknown directive, running-text token,
-     lex error, compound condition, or unterminated chain disqualifies the arm
-     fail-closed (and a command-line `-D`/`-U` or any other non-terminal test
-     of `X` still marks `X` *open*). *Soundness:* Under A1, a compiling
-     configuration `C'` can never take an arm that unconditionally executes
-     `#error`, so the guard cannot switch between distinct compiling
-     configurations or alter enclosing scope tokens.
+     alternative arm is *terminal* can close `X` subject to whole-unit mutation
+     and reachability gates. An alternative arm is *terminal* only when it was
+     evaluated `NotTaken` (never `Taken` and never `Dead` inside a skipped
+     outer arm), closes cleanly at `#elif*`, `#else`, or `#endif`, contains at
+     least one top-level `#error` directive, and contains nothing else except
+     comments, whitespace, `#warning`, `#line`/linemarkers, and null `#`
+     directives. Either the opener arm itself is `NotTaken` and terminal
+     (including single-arm `#if !defined(X) / #error ... / #endif` with an
+     implicit taken `#else`), or the opener arm is `Taken` with no `#elif*`
+     arms and a `NotTaken` terminal `#else` arm. Any `#error` inside a nested
+     conditional, `#warning` without `#error`, `#pragma`, `#define`, `#undef`,
+     `#include*`, unknown directive, running-text token, lex error, compound
+     condition, or unterminated chain disqualifies the arm fail-closed.
+     Furthermore, the terminal-guard waiver is refused (under both A6 OFF and
+     A6 ON) if `X` has *any* `#define`, `#undef`, or `push_macro`/`pop_macro`
+     in user text (live or skipped), any command-line `-D`/`-U`, `all_unstable`
+     taint, or any separate non-terminal conditional test in the unit.
+     - **Unconditional (no assumption, A6 OFF and A6 ON):** `X` is excluded
+       from **E** without any A6 assumption *only* when no unread skipped
+       `#include` exists and at least one certified terminal `#error` guard of
+       `X` is enclosed solely by confirmed A4 include guards (both inside its
+       own file and along its `#include` chain).
+     - **Nested under live non-guard conditionals (A6 ON only):** When every
+       certified terminal `#error` guard of `X` is enclosed by one or more
+       live non-guard conditionals (in-file or along its `#include` chain) or
+       an unread skipped `#include` exists, `X` remains in **E** (refused
+       identically to base when A6 is OFF). Under A6 ON, mentions of `X` (and
+       platform/fixed macro chains referencing `X`, such as `<stdint.h>`'s
+       `UINT32_MAX` via `UINT32_C`) whose only hotness comes from being
+       open-by-test via nested terminal `#error` guards (no Rule B violation,
+       no unclosed paste once terminal-guarded names are treated as non-open,
+       and no non-terminal-guarded callee or argument hazard) may be waived by
+       recording an exact `WaivedArmTarget::ConditionalArm` receipt for every
+       non-live arm of every enclosing non-guard conditional chain (both
+       in-file and along the `#include` chain, plus any unread skipped
+       `#include` receipts). Any `LiveConflict` or unidentifiable enclosing
+       arm fails closed.
+     *Soundness:* Under A1, a compiling configuration `C'` that reaches the
+     terminal guard can never take the `#error` arm, and with no user-text
+     `#define`/`#undef`/`push_macro`/`pop_macro` of `X`, the macro's state
+     cannot be altered before or after the guard; when nested, the A6 receipts
+     guarantee every observed configuration enters the enclosing live arm(s)
+     and reaches the guard.
    - *platform*: has a read definition, all in platform text (TU-scope system
      headers and `<built-in>` before `<command line>`), and is not open; a
      name defined in both platform and user text is a user name.

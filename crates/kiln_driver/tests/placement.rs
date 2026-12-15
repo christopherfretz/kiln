@@ -16131,3 +16131,332 @@ struct Tracker {};
         });
     }
 }
+
+/// WP-5304, spec/ast.md §4.3.1: a terminal `#error` guard closes its macro with
+/// zero assumptions ONLY when enclosed solely by confirmed A4 include guards
+/// (in-file and along the `#include` chain). Any enclosing live non-guard arm
+/// (in-file or on the `#include` chain) refuses without A6 and certifies under
+/// A6 with exact `WaivedArmTarget::ConditionalArm` receipts for every enclosing
+/// non-guard chain (failing closed on `LiveConflict`).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5304_terminal_error_arm_enclosing_conditionals_require_a6() {
+    let dir = scratch::scratch("wp5304-terminal-error-enclosing");
+    std::fs::write(
+        dir.join("chk_guarded.h"),
+        "#ifndef CHK_GUARDED_H\n#define CHK_GUARDED_H\n#ifdef X\n#error \"X forbidden\"\n#endif\n#endif\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("chk.h"), "#ifdef X\n#error \"X forbidden\"\n#endif\n").unwrap();
+    std::fs::write(
+        dir.join("datatypes_nested.h"),
+        "\
+#ifndef DATATYPES_NESTED_H
+#define DATATYPES_NESTED_H
+#ifndef _MSC_VER
+#if !defined(STUB_U32)
+#error \"missing STUB_U32\"
+#endif
+#else
+#endif
+#endif
+",
+    )
+    .unwrap();
+    let system = wp5304_stdint_stub_dir(dir.as_ref());
+    std::fs::write(system.join("u32-stub.h"), "#define STUB_U32 4294967295U\n").unwrap();
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // 0. Terminal guard inside ONLY a confirmed A4 include guard certifies
+        //    with zero assumptions even under `PlacementOptions::off()`.
+        let guard_only_src =
+            "#include \"chk_guarded.h\"\nnamespace legacy {\nint X();\nint stay();\n}\n";
+        with_front_end(dir.as_ref(), compat, &[], guard_only_src, PpRecordScope::Full, |u| {
+            let cut = before(guard_only_src, "int stay();");
+            let ev = u.at_opts(cut, &PlacementOptions::off()).unwrap();
+            assert_eq!(ev.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None, "{compat}");
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
+        });
+
+        // 1–4. All four nested non-guard conditional shapes refuse without A6
+        //      and certify under A6 with the exact enclosing-chain receipt.
+        let nested_shapes = [
+            (
+                "in-file-ifndef",
+                "#ifndef Z\n#ifdef X\n#error \"X forbidden\"\n#endif\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+                &[][..],
+                "#endif\nnamespace legacy",
+            ),
+            (
+                "include-under-ifndef",
+                "#ifndef Z\n#include \"chk.h\"\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+                &[][..],
+                "#endif\nnamespace legacy",
+            ),
+            (
+                "in-file-not-defined-else-error",
+                "#if !defined(Z)\n#ifndef X\n#else\n#error \"X forbidden\"\n#endif\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+                &[][..],
+                "#endif\nnamespace legacy",
+            ),
+            (
+                "in-file-ifdef-linux",
+                "#ifdef __linux__\n#ifdef X\n#error \"X forbidden\"\n#endif\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+                &["-D__linux__=1"][..],
+                "#endif\nnamespace legacy",
+            ),
+        ];
+        for (label, source, flags, endif_marker) in nested_shapes {
+            with_front_end(dir.as_ref(), compat, flags, source, PpRecordScope::Full, |u| {
+                let cut = before(source, "int stay();");
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                    "{compat} {label}: nested terminal guard must refuse without A6",
+                );
+                let ev = u.at_opts(cut, &PlacementOptions::with_a6()).unwrap_or_else(|e| {
+                    panic!("{compat} {label}: nested terminal guard must certify under A6: {e:?}")
+                });
+                assert_eq!(ev.placement.opening, u.ns("legacy"), "{compat} {label}");
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::None,
+                    "{compat} {label}"
+                );
+                let endif_start = u32::try_from(before(source, endif_marker)).unwrap();
+                let expected = WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(u.main).to_owned(),
+                    chain_id: 0,
+                    arm_index: 1,
+                    byte_range: (endif_start, endif_start + 6),
+                    condition_text: "implicit #else".to_owned(),
+                };
+                assert_eq!(
+                    ev.assumed_observed_arms,
+                    AssumedObservedArms::Known(BTreeSet::from([expected])),
+                    "{compat} {label}",
+                );
+            });
+        }
+
+        // 5. Combined include-chain non-guard (`#ifndef Z`) AND in-file non-guard
+        //    (`#ifndef _MSC_VER ... #else`) inside a confirmed include guard:
+        //    refuses without A6, certifies under A6 with BOTH arm receipts.
+        let both_src = "\
+#include <u32-stub.h>
+#ifndef Z
+#include \"datatypes_nested.h\"
+#endif
+namespace legacy {
+unsigned f() { return STUB_U32; }
+int stay();
+}
+";
+        let sys_args = ["-isystem", system.to_str().unwrap()];
+        with_front_end(dir.as_ref(), compat, &sys_args, both_src, PpRecordScope::Full, |u| {
+            let cut = before(both_src, "int stay();");
+            assert!(
+                u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                "{compat}: nested platform guard must refuse without A6",
+            );
+            let ev = u.at_opts(cut, &PlacementOptions::with_a6()).unwrap();
+            assert_eq!(ev.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None, "{compat}");
+            let main_endif = u32::try_from(before(both_src, "#endif\nnamespace legacy")).unwrap();
+            let hdr = u.file("datatypes_nested.h");
+            let hdr_text = u.sm.text(hdr);
+            let hdr_else = u32::try_from(before(hdr_text, "#else\n#endif")).unwrap();
+            let expected = BTreeSet::from([
+                WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(u.main).to_owned(),
+                    chain_id: 0,
+                    arm_index: 1,
+                    byte_range: (main_endif, main_endif + 6),
+                    condition_text: "implicit #else".to_owned(),
+                },
+                WaivedArmTarget::ConditionalArm {
+                    file: u.sm.file_name(hdr).to_owned(),
+                    chain_id: 1,
+                    arm_index: 1,
+                    byte_range: (hdr_else, hdr_else + 5),
+                    condition_text: "#else".to_owned(),
+                },
+            ]);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(expected), "{compat}");
+        });
+
+        // 6. Multiply-included header where the enclosing `#ifndef Z` arm is
+        //    live in one inclusion and not taken in another (`LiveConflict`):
+        //    must stay refused even under A6!
+        std::fs::write(
+            dir.join("multi_chk.h"),
+            "#ifndef Z\n#ifdef X\n#error \"X forbidden\"\n#endif\n#endif\nint keep_non_guard();\n",
+        )
+        .unwrap();
+        let multi_src = "\
+#include \"multi_chk.h\"
+#define Z 1
+#include \"multi_chk.h\"
+namespace legacy {
+int X();
+int stay();
+}
+";
+        with_front_end(dir.as_ref(), compat, &[], multi_src, PpRecordScope::Full, |u| {
+            let cut = before(multi_src, "int stay();");
+            assert!(
+                u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                "{compat}: LiveConflict enclosing guard must refuse without A6",
+            );
+            assert!(
+                u.at_opts(cut, &PlacementOptions::with_a6()).is_err(),
+                "{compat}: LiveConflict enclosing guard must refuse under A6",
+            );
+        });
+
+        // 7. System header 2-level pasting macro chain (`__stub_join(a, b) a ## b`,
+        //    `STUB_U32_C(v) __stub_join(v, U)` with `RhsSafeIdent` RHS, and
+        //    `STUB_U32_MAX STUB_U32_C(4294967295)`) whose terminal `#error` guards
+        //    sit under `#ifndef _MSC_VER ... #else` (matches `stdint.h` + `DataTypes.h:32`):
+        //    - A6 OFF refuses (both bare `STUB_U32_MAX` and wrapped `STUB_WRAP(STUB_U32_MAX)`).
+        //    - A6 ON certifies both with the exact `#else` receipt (and `A5=None`).
+        //    - Unclosed Rule-P call `STUB_U32_C(x)` STILL refuses even under A6 ON.
+        std::fs::write(
+            system.join("u32-paste-stub.h"),
+            concat!(
+                "#define __stub_join(a, b) a ## b\n",
+                "#define STUB_U32_C(v) __stub_join(v, U)\n",
+                "#define STUB_U32_MAX STUB_U32_C(4294967295)\n",
+                "#define STUB_WRAP(x) ((x))\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("datatypes_paste_nested.h"),
+            concat!(
+                "#ifndef DT_PASTE_NESTED_H\n",
+                "#define DT_PASTE_NESTED_H\n",
+                "#ifndef _MSC_VER\n",
+                "#if !defined(STUB_U32_MAX)\n",
+                "#error \"Must define STUB_U32_MAX\"\n",
+                "#endif\n",
+                "#if !defined(STUB_U32_C)\n",
+                "#error \"Must define STUB_U32_C\"\n",
+                "#endif\n",
+                "#else\n",
+                "#endif\n",
+                "#endif\n",
+            ),
+        )
+        .unwrap();
+        let paste_src = "\
+#include <u32-paste-stub.h>
+#include \"datatypes_paste_nested.h\"
+namespace legacy {
+unsigned f() { return STUB_WRAP(STUB_U32_MAX) + STUB_U32_MAX; }
+int stay();
+}
+";
+        with_front_end(dir.as_ref(), compat, &sys_args, paste_src, PpRecordScope::Full, |u| {
+            let cut = before(paste_src, "int stay();");
+            assert!(
+                u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                "{compat}: nested pasting platform guard must refuse without A6",
+            );
+            let ev = u.at_opts(cut, &PlacementOptions::with_a6()).unwrap();
+            assert_eq!(ev.placement.opening, u.ns("legacy"), "{compat}");
+            assert_eq!(ev.assumed_external_macros, AssumedExternalMacros::None, "{compat}");
+            let hdr = u.file("datatypes_paste_nested.h");
+            let hdr_text = u.sm.text(hdr);
+            let hdr_else = u32::try_from(before(hdr_text, "#else\n#endif")).unwrap();
+            let expected = BTreeSet::from([WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(hdr).to_owned(),
+                chain_id: 1,
+                arm_index: 1,
+                byte_range: (hdr_else, hdr_else + 5),
+                condition_text: "#else".to_owned(),
+            }]);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(expected), "{compat}");
+        });
+        let unclosed_paste_src = "\
+#include <u32-paste-stub.h>
+#include \"datatypes_paste_nested.h\"
+namespace legacy {
+unsigned xU = 1;
+unsigned f() { return STUB_U32_C(x); }
+int stay();
+}
+";
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &sys_args,
+            unclosed_paste_src,
+            PpRecordScope::Full,
+            |u| {
+                let cut = before(unclosed_paste_src, "int stay();");
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::with_a6()).is_err(),
+                    "{compat}: unclosed Rule-P call to pasting macro must still refuse under A6",
+                );
+            },
+        );
+    }
+}
+
+/// WP-5304, spec/ast.md §4.3.1: any `#define`, `#undef`, `push_macro`,
+/// `pop_macro`, or non-terminal conditional test of `X` in user text
+/// disqualifies the terminal `#error` guard waiver under both A6 OFF and A6 ON.
+#[test]
+fn wp5304_terminal_error_arm_refuses_user_macro_mutations() {
+    let dir = scratch::scratch("wp5304-terminal-error-mutations");
+    let cases = [
+        (
+            "live-undef-before-terminal-guard",
+            "namespace legacy {\nint X();\nint stay();\n}\n#undef X\n#ifdef X\n#error \"X forbidden\"\n#endif\n",
+        ),
+        (
+            "skipped-undef-with-terminal-guard",
+            "#if 0\n#undef X\n#endif\n#ifdef X\n#error \"X forbidden\"\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+        ),
+        (
+            "live-user-define-with-terminal-guard",
+            "#define X 1\n#if !defined(X)\n#error \"X required\"\n#endif\nnamespace legacy {\nint f() { return X; }\nint stay();\n}\n",
+        ),
+        (
+            "skipped-user-define-with-terminal-guard",
+            "#if 0\n#define X 1\n#endif\n#ifdef X\n#error \"X forbidden\"\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+        ),
+        (
+            "pragma-push-macro-with-terminal-guard",
+            "#pragma push_macro(\"X\")\n#ifdef X\n#error \"X forbidden\"\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+        ),
+        (
+            "pragma-pop-macro-with-terminal-guard",
+            "#pragma pop_macro(\"X\")\n#ifdef X\n#error \"X forbidden\"\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+        ),
+        (
+            "nested-guard-with-live-undef",
+            "#ifndef Z\n#ifdef X\n#error \"X forbidden\"\n#endif\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n#undef X\n",
+        ),
+        (
+            "separate-non-terminal-test",
+            "#ifdef X\n#endif\n#ifdef X\n#error \"X forbidden\"\n#endif\nnamespace legacy {\nint X();\nint stay();\n}\n",
+        ),
+    ];
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (label, source) in cases {
+            with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
+                let cut = before(source, "int stay();");
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::off()).is_err(),
+                    "{compat} {label}: must refuse without A6",
+                );
+                assert!(
+                    u.at_opts(cut, &PlacementOptions::with_a6()).is_err(),
+                    "{compat} {label}: must refuse under A6",
+                );
+            });
+        }
+    }
+}
