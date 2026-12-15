@@ -13057,9 +13057,12 @@ fn wp5301_entered_header_integer_fallback_receipts() {
             (positive.replace("0xffffffffffffffffULL", "{"), main),
             (positive.replace("#endif", "namespace alternate {\n#endif"), main),
             (positive.replace("#endif", "#define OTHER 1\n#endif"), main),
-            (positive.to_owned(), "#include \"fallback.h\"\n#include \"fallback.h\"\n"),
+            (
+                format!("{positive}int prevent_include_guard();\n"),
+                "#include \"fallback.h\"\n#include \"fallback.h\"\n",
+            ),
         ] {
-            std::fs::write(&header, body).unwrap();
+            std::fs::write(&header, &body).unwrap();
             with_front_end(dir.as_ref(), compat, &[], source, PpRecordScope::Full, |u| {
                 let ev = external_macro_neutrality_with_options(
                     u.ast,
@@ -13071,6 +13074,7 @@ fn wp5301_entered_header_integer_fallback_receipts() {
                 assert_eq!(
                     ev.verdict,
                     ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat}\n{body}\n{source}",
                 );
                 assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
             });
