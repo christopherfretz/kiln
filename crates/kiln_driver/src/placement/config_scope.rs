@@ -13438,7 +13438,7 @@ fn is_skipped_literal_suffix_helper(
 /// `NonNeutral` always takes precedence over `Unknown`, and the third element
 /// lists all distinct known macro names referenced in the replacement list for
 /// transitive closure.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
 fn analyze_pp_def_neutrality<'a>(
     sm: &SourceManager,
     syms: &'a Interner,
@@ -13447,6 +13447,7 @@ fn analyze_pp_def_neutrality<'a>(
     d: &kiln_pp::Definition,
     all_macro_names: &FxHashSet<&'a str>,
     literal_suffix_helpers: &FxHashSet<&'a str>,
+    close_paste: impl FnOnce() -> bool,
 ) -> (Option<NonNeutralMacroReason>, Option<UnknownNeutralityReason>, Vec<&'a str>) {
     if d.def.is_builtin() {
         return if is_fixed_builtin_macro(name) {
@@ -13616,7 +13617,9 @@ fn analyze_pp_def_neutrality<'a>(
 
     let unresolved_bare_alias = token_body_bare_alias_target(syms, name, params, &body)
         .is_some_and(|target| !all_macro_names.contains(target));
-    let unknown = if has_paste {
+    // Closing the paste does not discharge an independent unresolved
+    // alias, even when both occur in one definition.
+    let unknown = if has_paste && !close_paste() {
         Some(UnknownNeutralityReason::TokenPaste)
     } else if unresolved_bare_alias {
         Some(UnknownNeutralityReason::MacroAlias)
@@ -13777,23 +13780,19 @@ impl<'a> NeutralityIndex<'a> {
                     d,
                     &self.all_macro_names,
                     &self.literal_suffix_helpers,
+                    || {
+                        let Some((proofs, policy)) = self.a7 else { return false };
+                        let Some(names) = proofs.admit_command(name, policy) else { return false };
+                        self.assumed_products
+                            .get_or_insert_with(BTreeSet::new)
+                            .extend(names.iter().cloned());
+                        true
+                    },
                 );
                 if let Some(reason) = nn {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
                 }
-                let unk = unk.filter(|u| {
-                    if *u == UnknownNeutralityReason::TokenPaste
-                        && let Some((proofs, policy)) = self.a7
-                        && let Some(names) = proofs.admit_command(name, policy)
-                    {
-                        self.assumed_products
-                            .get_or_insert_with(BTreeSet::new)
-                            .extend(names.iter().cloned());
-                        return false;
-                    }
-                    true
-                });
                 if let Some(u) = unk
                     && (first_unknown.is_none()
                         || (u == UnknownNeutralityReason::TokenPaste
