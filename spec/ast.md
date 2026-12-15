@@ -3594,8 +3594,9 @@ The position must satisfy each step in order.
      `auto lam = []() { return 0; }`), type definitions (`struct S {}`,
      `enum E {}`), and bare blocks fail closed (`NonBoundary`), as do static-
      paste and A6 live-only fallbacks over such bodies; any nested `{ ... }` or
-     `( ... )` group referencing a non-parameter known macro that breaks Rule B
-     brace/paren balance (`breaks_b`), and any nested `< ... >` template
+     `( ... )` group referencing a non-parameter known macro that directly or
+     transitively breaks Rule B brace/paren balance or carries a scope hazard
+     (`breaks_b || hot_a5`), and any nested `< ... >` template
      parameter/argument group referencing any non-parameter known macro (since
      Rule B does not track template angle brackets), also fails closed
      (`NonBoundary`). When `n`'s body (and

@@ -2475,13 +2475,21 @@ impl NameTable {
                             }
                         }
                     }
-                    // `NameTable` propagation (`hot`/`unstable`/`paste_star`/
-                    // `unstable_a6`) already enforces non-Rule-B scope hazards
-                    // across all callers; check `breaks_b()` here so a Fixed
-                    // brace-unbalancing macro cannot escape `{ ... }`.
+                    // `breaks_b()` is per-definition and NOT closed over callees,
+                    // so a Rule-B-clean alias/wrapper expanding to a brace- or
+                    // paren-breaking helper (`#define CL ECL` / `#define ECL }`)
+                    // has `breaks_b() == false` while `hot_a5 == true`
+                    // (propagated through `NameTable`). Checking
+                    // `ce.breaks_b() || ce.hot_a5` closes both direct and
+                    // transitive brace/scope-breaking callees across all callers
+                    // (including `compute_boundary_effect` and the A6 live-only
+                    // `canon_ends_at_boundary` fallback).
                     CanonTok::Ident(id)
                         if !def.params.contains(id)
-                            && self.entries.get(id).is_some_and(NameEntry::breaks_b) =>
+                            && self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
                     {
                         return BoundaryEffect::NonBoundary;
                     }
@@ -2548,11 +2556,17 @@ impl NameTable {
                     CanonTok::Punct(Punct::LBrace | Punct::RBrace | Punct::Semi) => {
                         st.taint();
                     }
-                    // Defense in depth: escaping `(...)` requires unbalanced
-                    // parens, which already fail closed.
+                    // Defense in depth: escaping `(...)` via a direct or
+                    // transitive paren/brace-breaking helper (`breaks_b()` is
+                    // per-definition while `hot_a5` closes over callees) fails
+                    // closed across every caller, including the A6 live-only
+                    // fallback.
                     CanonTok::Ident(id)
                         if !def.params.contains(id)
-                            && self.entries.get(id).is_some_and(NameEntry::breaks_b) =>
+                            && self
+                                .entries
+                                .get(id)
+                                .is_some_and(|ce| ce.breaks_b() || ce.hot_a5) =>
                     {
                         return BoundaryEffect::NonBoundary;
                     }

@@ -935,6 +935,96 @@ int tail();
         }
     }
 
+    // 4b. Transitive brace-breaking wrappers (`#define CL ECL` / `#define ECL }`
+    //     and `#define OP EOP` / `#define EOP {`) inside a `{ ... }` body have
+    //     `breaks_b() == false` on `CL`/`OP` but `hot_a5 == true` via callee
+    //     propagation; all 4 forms (Fixed, closed-bracket `#undef`, and live A6
+    //     `#ifdef ALT2` function-like & object-like chains) MUST refuse with
+    //     `ConditionalArmChangesScope` across `off`, `a6`, and `a5+a6`.
+    let transitive_brace_cases: &[(&str, &str)] = &[
+        (
+            "transitive brace-breaker Fixed BI(n) (no undef)",
+            "\
+namespace num {
+#define ECL }
+#define EOP {
+#define CL ECL
+#define OP EOP
+#define BI(n) inline int n() { return 0; CL auto q = [] OP return 0; }
+BI(va)
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+        (
+            "transitive brace-breaker closed-bracket BI(n) (with undef)",
+            "\
+namespace num {
+#define ECL }
+#define EOP {
+#define CL ECL
+#define OP EOP
+#define BI(n) inline int n() { return 0; CL auto q = [] OP return 0; }
+BI(va)
+#undef BI
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+        (
+            "transitive brace-breaker conditional fn-like BI(n)",
+            "\
+namespace num {
+#define ECL }
+#define EOP {
+#define CL ECL
+#define OP EOP
+#ifdef ALT2
+#define BI(n) int n;
+#else
+#define BI(n) inline int n() { return 0; CL auto q = [] OP return 0; }
+#endif
+BI(va)
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+        (
+            "transitive brace-breaker conditional obj-like BI",
+            "\
+namespace num {
+#define ECL }
+#define EOP {
+#define CL ECL
+#define OP EOP
+#ifdef ALT2
+#define BI int va;
+#else
+#define BI inline int va() { return 0; CL auto q = [] OP return 0; }
+#endif
+BI
+#ifndef ALT
+;
+#endif
+int tail();
+}
+",
+        ),
+    ];
+    for &(label, src) in transitive_brace_cases {
+        let cut = before(src, "int tail();");
+        assert_refuses_cond_scope_all_modes(dir.as_ref(), &["-std=c++20"], src, cut, "num", label);
+    }
+
     // 5. Rule-B-clean macro expanding an unmatched `>` inside template `< ... >`
     //    brackets (`auto n() -> S<X> { return {}; }`) MUST fail closed
     //    (`NonBoundary`) across nested brackets, one-level closed brackets, and
