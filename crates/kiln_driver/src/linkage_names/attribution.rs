@@ -2,8 +2,9 @@
 //! spellings to those visits, never decide whether a dependency exists.
 use std::sync::Arc;
 
-use kiln_abi::mangle::NameTrace;
+use kiln_abi::mangle::{NamePosition, NameTrace};
 use kiln_ast::decl::DeclKind;
+use kiln_ast::types::ExcSpec;
 use kiln_ast::written_refs::{QualLink, RefRole};
 use kiln_source::{Loc, fx::FxHashSet};
 
@@ -18,6 +19,10 @@ use super::{
 pub struct LinkageDependency {
     /// Opaque input identity, always from `decl_identity_key(..., None)`.
     pub key: Arc<[u8]>,
+    /// True when reached only through a return or variable type's
+    /// implicit ABI-tag trial. Such a dependency can change a symbol
+    /// even if there is no tag in the current translation unit.
+    pub tag_conditional: bool,
     /// Physical spelling starts in the contributing declaration. An
     /// implicit component can name a declaration without a written use.
     pub occurrences: Arc<[LinkageLocation]>,
@@ -109,7 +114,7 @@ impl ReverseIndex {
 }
 
 impl TuLinkage {
-    /// Find all symbol groups whose actual encoding visits at least one
+    /// Find all symbol groups whose encoding or implicit-tag trial visits at least one
     /// of the supplied original-image keys. Call on the unmodified record
     /// returned by [`super::attributed_linkage_names`]. Inspect every
     /// [`DependencyMatches::Partial`] before making a safety decision.
@@ -140,7 +145,7 @@ type Files = FxHashMap<FileId, Arc<str>>;
 /// not be charged to this one.
 pub(super) struct Attributor {
     enabled: bool,
-    refs: FxHashMap<(DeclId, DeclId), Vec<Loc>>,
+    refs: FxHashMap<(DeclId, DeclId), Vec<(NamePosition, Loc)>>,
     keys: FxHashMap<DeclId, Option<Arc<[u8]>>>,
 }
 
@@ -148,56 +153,78 @@ impl Attributor {
     pub(super) fn new(fe: &FrontEnd<'_, '_>) -> Self {
         let ast = fe.ast;
         let mut refs = FxHashMap::<_, Vec<_>>::default();
-        let mut parameters = FxHashSet::default();
+        // Qualifiers of the declarator-id are prefix spellings, even
+        // where the same type also occurs in the result or a parameter.
         let mut declarators = FxHashSet::default();
-        let mut result_sites = Vec::new();
+        for (id, r) in ast.written_refs.iter() {
+            if matches!(r.role, RefRole::Redecl | RefRole::SpecTarget) {
+                declarators.insert(id);
+                let mut link = r.qualifier.link();
+                while let QualLink::Entry(q) = link {
+                    declarators.insert(q);
+                    link = ast.written_refs.get(q).qualifier.link();
+                }
+            }
+        }
         for (id, r) in ast.written_refs.iter() {
             let Some(target) = r.entity else { continue };
             let Some(mut owner) = ast.written_refs.declared(id).or(r.enclosing) else { continue };
+            let loc = r.range.lo;
             let parameter = ast.decls.get(owner).kind() == DeclKind::ParmVar;
             if parameter {
+                if let Some(arg) = ast.decls.param(owner).and_then(|p| p.default_arg)
+                    && same_file_at_or_after(fe.sm, loc, ast.begin_loc(arg))
+                {
+                    continue;
+                }
                 owner = ast
                     .written_refs
                     .prototype_param_owner(owner)
                     .or_else(|| ast.decls.get(owner).ctx())
                     .unwrap_or(owner);
             }
-            if let Some(body) = ast.decls.function(owner).and_then(|f| f.body)
-                && let Some((bf, start)) =
-                    fe.sm.offset_of(fe.sm.expansion_loc(ast.stmts.get(body).loc()))
-                && let Some((rf, pos)) = fe.sm.offset_of(fe.sm.expansion_loc(r.range.lo))
-                && rf == bf
-                && pos >= start
+            // Explicit instantiations inherit the pattern's body, often
+            // earlier in this same file. Their written signature supplies
+            // template arguments even when those arguments were deduced.
+            let directive = ast.explicit_inst_qualifiers(owner).next().is_some();
+            if !directive
+                && let Some(body) = ast.decls.function(owner).and_then(|f| f.body)
+                && same_file_at_or_after(fe.sm, loc, ast.stmts.get(body).loc())
             {
                 continue;
             }
-            let pair = (ast.entity_key(owner), ast.entity_key(target));
-            if parameter {
-                parameters.insert(pair);
-            } else if matches!(r.role, RefRole::Redecl | RefRole::SpecTarget) {
-                let mut link = r.qualifier.link();
-                while let QualLink::Entry(q) = link {
-                    declarators.insert(q);
-                    link = ast.written_refs.get(q).qualifier.link();
+            if !parameter
+                && ast.decls.get(owner).kind().is_function()
+                && in_exception_operand(ast, fe.sm, owner, loc)
+            {
+                continue;
+            }
+            let position = if declarators.contains(&id) {
+                NamePosition::Name
+            } else if directive {
+                NamePosition::TemplateArgument
+            } else if parameter {
+                NamePosition::Parameter
+            } else if ast.decls.get(owner).kind().is_function()
+                && matches!(
+                    r.role,
+                    RefRole::Type | RefRole::Nns | RefRole::Template | RefRole::Elaborated
+                )
+            {
+                NamePosition::Result
+            } else if ast.decls.get(owner).kind() == DeclKind::Var {
+                if let Some(init) = ast.decls.var(owner).and_then(|v| v.init)
+                    && same_file_at_or_after(fe.sm, loc, ast.begin_loc(init))
+                {
+                    continue;
                 }
-            } else if matches!(r.role, RefRole::Type | RefRole::Nns | RefRole::Template)
-                && matches!(ast.decls.get(owner).kind(), DeclKind::Function | DeclKind::CXXMethod)
-                && ast.described_template(owner).is_none()
-                && ast.spec_info(owner).is_none()
-            {
-                result_sites.push((pair, id, r.range.lo));
-                continue;
-            }
-            refs.entry(pair).or_default().push(r.range.lo);
-        }
-        // In T f(T), the ordinary return spelling is absent even though
-        // the same key occurs in the encoded parameter. A tag already
-        // carried by the parameter is not derived again from the result.
-        // Keep qualified declarator prefixes and template return sites.
-        for (pair, id, loc) in result_sites {
-            if !parameters.contains(&pair) || declarators.contains(&id) {
-                refs.entry(pair).or_default().push(loc);
-            }
+                NamePosition::VariableTags
+            } else {
+                NamePosition::Name
+            };
+            refs.entry((ast.entity_key(owner), ast.entity_key(target)))
+                .or_default()
+                .push((position, loc));
         }
         Self { enabled: fe.parse_options.written_refs, refs, keys: FxHashMap::default() }
     }
@@ -218,12 +245,13 @@ impl Attributor {
         }
         let mut seen = Vec::new();
         let mut out = Vec::<LinkageDependency>::new();
-        for raw in trace.declarations {
+        let mut origins = Vec::new();
+        for (raw, position) in trace.declarations {
             let d = ast.first(raw);
-            if seen.contains(&d) || ast.is_static_local(d) {
+            if seen.contains(&(d, position)) || ast.is_static_local(d) {
                 continue;
             }
-            seen.push(d);
+            seen.push((d, position));
             let key = self
                 .keys
                 .entry(d)
@@ -231,16 +259,42 @@ impl Attributor {
                 .as_ref()
                 .ok_or(AttributionUnknown::Identity)?
                 .clone();
-            let mut locations = self.sites(ast, sm, owner, d, files);
-            if let Some(old) = out.iter_mut().find(|dep| dep.key == key) {
-                for site in old.occurrences.iter() {
-                    if !locations.contains(site) {
-                        locations.push(site.clone());
-                    }
+            let conditional = position.tag_conditional();
+            let dep = if let Some(old) = out.iter_mut().find(|dep| dep.key == key) {
+                // A name already carried in the prefix or signature
+                // doesn't derive that tag a second time from the result.
+                if conditional && !old.tag_conditional {
+                    continue;
                 }
-                old.occurrences = locations.into();
+                if !conditional && old.tag_conditional {
+                    old.occurrences = Arc::default();
+                    old.tag_conditional = false;
+                }
+                old
             } else {
-                out.push(LinkageDependency { key, occurrences: locations.into() });
+                origins.push(d);
+                out.push(LinkageDependency {
+                    key,
+                    tag_conditional: conditional,
+                    occurrences: Arc::default(),
+                });
+                out.last_mut().unwrap()
+            };
+            let mut locations = dep.occurrences.to_vec();
+            self.sites(ast, owner, d, position, |loc| {
+                if let Some(site) = location(sm, files, loc)
+                    && !locations.contains(&site)
+                {
+                    locations.push(site);
+                }
+            });
+            dep.occurrences = locations.into();
+        }
+        for (dep, d) in out.iter_mut().zip(origins) {
+            if dep.occurrences.is_empty()
+                && let Some(site) = location(sm, files, ast.decls.get(d).loc())
+            {
+                dep.occurrences = Arc::from([site]);
             }
         }
         Ok(out.into_boxed_slice())
@@ -249,22 +303,11 @@ impl Attributor {
     fn sites(
         &self,
         ast: &Ast,
-        sm: &SourceManager,
         owner: DeclId,
         d: DeclId,
-        files: &mut Files,
-    ) -> Vec<LinkageLocation> {
-        let mut sites = Vec::new();
-        let mut add = |loc| {
-            if let Some((file, offset)) = sm.offset_of(sm.spelling_loc(loc)) {
-                let file =
-                    files.entry(file).or_insert_with(|| Arc::from(sm.file_name(file))).clone();
-                let site = LinkageLocation { file, offset };
-                if !sites.contains(&site) {
-                    sites.push(site);
-                }
-            }
-        };
+        position: NamePosition,
+        mut add: impl FnMut(Loc),
+    ) {
         let target = ast.entity_key(d);
         for source in
             [Some(owner), ast.instantiated_from(owner), ast.spec_info(owner).map(|(_, s)| s.from)]
@@ -272,17 +315,45 @@ impl Attributor {
                 .flatten()
         {
             if let Some(occurrences) = self.refs.get(&(ast.entity_key(source), target)) {
-                for &loc in occurrences {
-                    add(loc);
+                for &(written, loc) in occurrences {
+                    if written == position
+                        || (written == NamePosition::Result && position == NamePosition::ResultTags)
+                        || (written == NamePosition::TemplateArgument
+                            && matches!(position, NamePosition::Result | NamePosition::Parameter))
+                    {
+                        add(loc);
+                    }
                 }
             }
         }
-        if sites.is_empty()
-            && let Some((file, offset)) = sm.offset_of(sm.spelling_loc(ast.decls.get(d).loc()))
-        {
-            let file = files.entry(file).or_insert_with(|| Arc::from(sm.file_name(file))).clone();
-            sites.push(LinkageLocation { file, offset });
-        }
-        sites
     }
+}
+
+// The outer exception specification is not part of a function name.
+// Restrict this exclusion to its operand: a trailing result can be
+// written after noexcept, and nested function types do encode exceptions.
+fn in_exception_operand(ast: &Ast, sm: &SourceManager, owner: DeclId, loc: Loc) -> bool {
+    ast.decls
+        .written_decl_type(owner)
+        .into_iter()
+        .chain(ast.decls.get(owner).ty())
+        .filter_map(|ty| ast.types.proto_of(ast.types.desugar_top(ty).ty()))
+        .any(|proto| {
+            let ExcSpec::NoexceptExpr { expr, .. } = ast.types.exc_spec(proto) else {
+                return false;
+            };
+            same_file_at_or_after(sm, loc, ast.begin_loc(expr))
+                && same_file_at_or_after(sm, ast.end_loc(expr), loc)
+        })
+}
+
+fn same_file_at_or_after(sm: &SourceManager, loc: Loc, start: Loc) -> bool {
+    let point = |l| sm.offset_of(sm.expansion_loc(l));
+    matches!((point(loc), point(start)), (Some((f,x)), Some((g,y))) if f == g && x >= y)
+}
+
+fn location(sm: &SourceManager, files: &mut Files, loc: Loc) -> Option<LinkageLocation> {
+    let (file, offset) = sm.offset_of(sm.spelling_loc(loc))?;
+    let file = files.entry(file).or_insert_with(|| Arc::from(sm.file_name(file))).clone();
+    Some(LinkageLocation { file, offset })
 }

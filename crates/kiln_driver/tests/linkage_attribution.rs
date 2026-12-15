@@ -102,7 +102,7 @@ fn retained_function_indexes_the_written_parameter_not_an_unrelated_use() {
         let dep = f.attribution.as_ref().unwrap().iter().find(|d| &*d.key == old).unwrap();
         let offsets = dep.occurrences.iter().map(|s| s.offset as usize).collect::<Vec<_>>();
         assert_eq!(offsets, vec![src.find("FPClassTest);").unwrap()]);
-        assert!(!meets(first(&tu, "unrelated"), old));
+        assert!(dependency(first(&tu, "unrelated"), old).tag_conditional);
         let lookup = |ctx, name| {
             fe.ast
                 .lookup_local(ctx, DeclName::ident(fe.ast.symbols().get(name).unwrap()))
@@ -159,7 +159,7 @@ namespace ns {
         let uses =
             repeated.attribution.as_ref().unwrap().iter().find(|d| &*d.key == plain).unwrap();
         assert_eq!(uses.occurrences.len(), 3, "{uses:?}");
-        assert!(!meets(first(&tu, "ns::ignored"), plain));
+        assert!(dependency(first(&tu, "ns::ignored"), plain).tag_conditional);
         let derived = first(&tu, "ns::derived");
         assert!(derived.name.contains("B2v2") && meets(derived, tagged));
         let member = first(&tu, "ns::Outer::g");
@@ -347,5 +347,128 @@ fn a_repeated_result_and_body_do_not_supply_parameter_spellings() {
         let dep = f.attribution.as_ref().unwrap().iter().find(|a| a.key.as_ref() == ty).unwrap();
         assert_eq!(dep.occurrences.len(), 1);
         assert_eq!(dep.occurrences[0].offset as usize, src.find("T x").unwrap());
+    });
+}
+
+fn dependency<'a>(sym: &'a LinkageSymbol, key: &[u8]) -> &'a kiln_driver::LinkageDependency {
+    sym.attribution
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|d| d.key.as_ref() == key)
+        .unwrap_or_else(|| panic!("missing dependency in {sym:?}"))
+}
+
+fn offsets(sym: &LinkageSymbol, key: &[u8]) -> Vec<u32> {
+    let dep = dependency(sym, key);
+    assert!(!dep.tag_conditional);
+    let mut values = dep.occurrences.iter().map(|site| site.offset).collect::<Vec<_>>();
+    values.sort_unstable();
+    values
+}
+
+#[test]
+fn a_destination_can_add_an_implicit_tag_to_a_previously_plain_name() {
+    for destination in ["", r#"namespace b { inline namespace [[gnu::abi_tag("t")]] v {} }"#] {
+        let src = format!(
+            "namespace a {{ struct R {{}}; template<class T> struct Box {{}}; }} {destination}
+            a::R make(); extern a::R var; a::R var; a::Box<a::R> box();"
+        );
+        parse(&src, true, |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let moved = key(&tu, "a::R");
+            compare(&tu, &[moved]);
+            let matches = match tu.symbols_depending_on(&[moved]) {
+                DependencyMatches::Complete(rows)
+                | DependencyMatches::Partial { dependents: rows, .. } => rows,
+            };
+            for (what, before, count) in
+                [("make", "_Z4makev", 1), ("var", "var", 2), ("box", "_Z3boxv", 1)]
+            {
+                let symbol = first(&tu, what);
+                assert_eq!(&*symbol.name, before);
+                assert!(
+                    matches
+                        .iter()
+                        .any(|&(i, j)| tu.entities[i].symbols.as_ref().unwrap()[j].name
+                            == symbol.name)
+                );
+                let dep = dependency(symbol, moved);
+                assert!(dep.tag_conditional);
+                assert_eq!(dep.occurrences.len(), count, "{what} {dep:?}");
+                for site in &*dep.occurrences {
+                    assert!(src[site.offset as usize..].starts_with('R'));
+                }
+            }
+        });
+    }
+    let post = r#"namespace a { template<class T> struct Box {}; }
+        namespace b { inline namespace [[gnu::abi_tag("t")]] v { struct R {}; } }
+        b::R make(); extern b::R var; b::R var; a::Box<b::R> box();"#;
+    parse(post, true, |fe| {
+        let tu = linkage_names(fe, None);
+        assert_eq!(&*first(&tu, "make").name, "_Z4makeB1tv");
+        assert_eq!(&*first(&tu, "var").name, "_Z3varB1t");
+        assert_eq!(&*first(&tu, "box").name, "_Z3boxB1tv");
+    });
+}
+
+#[test]
+fn a_prefix_does_not_turn_result_types_into_written_components() {
+    parse(
+        "namespace a { struct S { S f(S) const; static S make(); }; S S::f(S) const { return {}; } S S::make() { return {}; } }",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let s = key(&tu, "a::S");
+            assert_eq!(offsets(first(&tu, "a::S::make"), s), [92]);
+            assert_eq!(offsets(first(&tu, "a::S::f"), s), [29, 61, 66]);
+        },
+    );
+}
+
+#[test]
+fn a_parameter_excludes_its_default_argument_and_the_exception_specification() {
+    parse(
+        "namespace a { struct S {}; } void f(a::S s = a::S{}) noexcept(sizeof(a::S) > 0);",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            assert_eq!(offsets(first(&tu, "f"), key(&tu, "a::S")), [39]);
+        },
+    );
+}
+
+#[test]
+fn explicit_instantiations_have_their_own_written_and_deduced_argument_sites() {
+    parse(
+        "namespace a { struct S {}; } template<class T> void t(T) {} template void t<a::S>(a::S); template void t(a::S*);",
+        true,
+        |fe| {
+            let tu = attributed_linkage_names(fe, None);
+            let s = key(&tu, "a::S");
+            let symbol = |name: &str| {
+                tu.entities
+                    .iter()
+                    .filter_map(|e| e.symbols.as_ref().ok())
+                    .flatten()
+                    .find(|sym| &*sym.name == name)
+                    .unwrap()
+            };
+            assert_eq!(offsets(symbol("_Z1tIN1a1SEEvT_"), s), [79, 85]);
+            assert_eq!(offsets(symbol("_Z1tIPN1a1SEEvT_"), s), [108]);
+        },
+    );
+}
+
+#[test]
+fn a_tag_trial_keeps_only_the_result_site_outside_the_exception_operand() {
+    let src = "namespace a { struct S {}; } a::S h() noexcept(sizeof(a::S) > 0);";
+    parse(src, true, |fe| {
+        let tu = attributed_linkage_names(fe, None);
+        let dep = dependency(first(&tu, "h"), key(&tu, "a::S"));
+        assert!(dep.tag_conditional);
+        let sites = dep.occurrences.iter().map(|site| site.offset as usize).collect::<Vec<_>>();
+        assert_eq!(sites, [src.find("S h(").unwrap()]);
     });
 }
