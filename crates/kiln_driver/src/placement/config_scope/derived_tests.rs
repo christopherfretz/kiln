@@ -32,17 +32,17 @@ impl Atom {
 }
 
 #[derive(PartialEq, Eq)]
-struct Definition {
-    function: bool,
-    irregular: bool,
-    params: Vec<Symbol>,
-    body: Vec<Atom>,
+pub(super) struct Definition {
+    pub(super) function: bool,
+    pub(super) irregular: bool,
+    pub(super) params: Vec<Symbol>,
+    pub(super) body: Vec<Atom>,
 }
 
 #[derive(Default)]
 pub(super) struct Inputs {
     expressions: Vec<(Vec<Atom>, Option<CondWitness>)>,
-    definitions: FxHashMap<Symbol, Vec<Definition>>,
+    pub(super) definitions: FxHashMap<Symbol, Vec<Definition>>,
 }
 
 impl Inputs {
@@ -142,7 +142,7 @@ impl Inputs {
 }
 
 /// Raw arguments at a complete, single-group call in this token sequence.
-fn arguments(tokens: &[Atom], arity: usize) -> Option<Vec<&[Atom]>> {
+pub(super) fn arguments(tokens: &[Atom], arity: usize) -> Option<Vec<&[Atom]>> {
     let [Atom::Punct(Punct::LParen), rest @ ..] = tokens else { return None };
     let mut depth = 0usize;
     let mut start = 0;

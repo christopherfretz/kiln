@@ -6,6 +6,8 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod a7;
+pub use a7::{macro_name_status, paste_closure};
 mod compiler_call;
 mod export_annotation;
 mod numeric_fallback;
@@ -27,10 +29,10 @@ use kiln_source::symbol::Symbol;
 use kiln_source::{ExpansionKind, FileId, Loc, SourceManager, Span};
 
 use super::{
-    AssumedPasteProducts, A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
-    ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason,
-    PlacementAssumptions, PlacementOptions, PlacementReason, UnknownNeutralityReason,
-    WaivedArmTarget, condition_stack,
+    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts,
+    ExternalMacroNeutrality, ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance,
+    NonNeutralMacroReason, PlacementAssumptions, PlacementOptions, PlacementReason,
+    UnknownNeutralityReason, WaivedArmTarget, condition_stack,
 };
 
 /// Step-7 certification evidence: assumption bitset paired with the complete
@@ -1037,6 +1039,8 @@ struct NameEntry {
     /// Base `##` presence in any read definition; closed to `paste*` in `finalize`.
     has_paste: bool,
     paste_star: bool,
+    /// Body closure proved. Direct invocations still require a site proof.
+    a7_closed: bool,
     /// Bitmask of parameter indices (`0..64`) that can reach the LHS operand
     /// of a `##` chain directly or through calls to `paste*` callees.
     paste_lhs_params: u64,
@@ -1166,8 +1170,7 @@ impl NameEntry {
             || self.has_scope_keyword
             || self.has_non_inert_pragma
             || (self.any_obj_like && self.any_func_like)
-            || self.has_paste
-            || self.unclosable_paste
+            || (!self.a7_closed && (self.has_paste || self.unclosable_paste))
     }
 }
 
@@ -1181,6 +1184,7 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    a7: Option<Box<a7::Proofs>>,
     /// Raw test and replacement tokens kept only up to the paste* fixpoint.
     derived_tests: derived_tests::Inputs,
     /// An unreplayable test may have opened any identifier paste (WP-5311).
@@ -1208,6 +1212,7 @@ struct NameTable {
 impl NameTable {
     fn new() -> Self {
         Self {
+            a7: None,
             derived_tests: derived_tests::Inputs::default(),
             derived_test_taint: false,
             entries: FxHashMap::default(),
@@ -1667,6 +1672,11 @@ impl NameTable {
         // closure. New names have no read definitions, so paste* is settled.
         let inputs = std::mem::take(&mut self.derived_tests);
         inputs.resolve(self, &mut syms, interner, opts);
+        if let Some(mut proofs) = self.a7.take() {
+            proofs.close_bodies(self, &inputs, interner, opts, sm, pp);
+            self.a7 = Some(proofs);
+            self.derived_tests = inputs;
+        }
         // A terminal call may name a product opened by a conditional test.
         self.close_a5_call_aliases();
 
@@ -1793,7 +1803,7 @@ impl NameTable {
             e.unstable_local = is_open
                 || e.platform_def
                 || e.paren_unbalanced
-                || (!is_platform && e.has_paste)
+                || (!is_platform && e.has_paste && !e.a7_closed)
                 || e.unstable_evidence
                 || self.all_unstable;
             e.unstable = e.unstable_local;
@@ -1834,7 +1844,7 @@ impl NameTable {
                 } else {
                     HazardCause::RuleB3
                 });
-            } else if !is_platform && (e.has_paste || e.unclosable_paste) {
+            } else if !is_platform && !e.a7_closed && (e.has_paste || e.unclosable_paste) {
                 e.hot = true;
                 e.hot_a5 = true;
                 e.hot_cause = Some(if e.has_paste {
@@ -2900,6 +2910,7 @@ struct RuleEA5SkippedSite {
 
 /// Lazily built, cached configuration-scope index for a finished unit.
 pub(crate) struct ConfigScopeIndex {
+    a7: a7::Index,
     /// True when the unit imported a BMI / module image whose macro text is
     /// not present in source buffers (R3 fail-closed).
     has_bmi_image: bool,
@@ -4765,7 +4776,7 @@ fn eval_skipped_file_local(
                 boundary_ops.push(BoundaryOp::Set(BoundaryEffect::NonBoundary));
                 i += 1;
             }
-            &ScanEvent::Ident { sym, .. } => {
+            &ScanEvent::Ident { sym, span } => {
                 if let Some(frame) = stack.last_mut() {
                     frame.arm_undef_only = ArmUndefState::Other;
                 }
@@ -4868,7 +4879,8 @@ fn eval_skipped_file_local(
                     Some(ScanEvent::Punct { punct: Punct::LParen, .. })
                 ) {
                     num_groups += 1;
-                    let arg_scan = scan_macro_group(events, next_i, interner, table, va_opt_sym);
+                    let arg_scan =
+                        scan_macro_group(events, next_i, interner, table, va_opt_sym, true);
                     next_i = arg_scan.end_i;
                     if num_groups == 1 {
                         first_group_pp_mask = arg_scan.piece_pp_mask;
@@ -4925,6 +4937,12 @@ fn eval_skipped_file_local(
                     is_hot_a5 = false;
                     mention_a5_deps = A5Deps::None;
                     is_unstable = false;
+                } else if entry.a7_closed {
+                    if table.a7.as_ref().is_some_and(|a| a.invalid.contains(&(true, span.lo))) {
+                        is_hot = true;
+                        is_hot_a5 = true;
+                        is_unstable = true;
+                    }
                 } else if entry.paste_star {
                     let closed = !entry.unclosable_paste
                         && if num_groups == 0 {
@@ -5139,9 +5157,16 @@ fn build_skipped_file_summary(
 
 impl ConfigScopeIndex {
     #[allow(clippy::too_many_lines)]
-    fn build(ast: &Ast, sm: &SourceManager, pp: &PpRecord, index: &PlacementIndex) -> Self {
+    fn build(
+        ast: &Ast,
+        sm: &SourceManager,
+        pp: &PpRecord,
+        index: &PlacementIndex,
+        enable_a7: bool,
+    ) -> Self {
         let Some(opts) = ast.placement_lex_options else {
             return Self {
+                a7: a7::Index::default(),
                 has_bmi_image: true,
                 defined_in_macro: DefinedInMacro::Absent,
                 cond_arm_map: CondArmMap::default(),
@@ -5216,6 +5241,9 @@ impl ConfigScopeIndex {
 
         let interner = Interner::new();
         let mut table = NameTable::new();
+        if enable_a7 {
+            table.a7 = Some(Box::default());
+        }
         let mut deferred = Pass1Deferred::default();
 
         // Pass 1a: lex `<built-in>` virtual buffers. Predefines before
@@ -5514,7 +5542,14 @@ impl ConfigScopeIndex {
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
         export_annotation::close_aliases(ast, sm, pp, &cond_arm_map, &interner, &mut table);
+        if let Some(proofs) = table.a7.as_mut() {
+            proofs.unread = skipped_cache.has_any_unread_include();
+        }
         table.finalize(sm, pp, &interner, &cond_arm_map, opts);
+        if let Some(mut proofs) = table.a7.take() {
+            proofs.scan(&table, &interner, opts, sm, pp, &raw_instances, &skipped_cache);
+            table.a7 = Some(proofs);
+        }
 
         let pragma_op_sym = interner.intern("_Pragma");
         let va_opt_sym = interner.intern("__VA_OPT__");
@@ -5860,7 +5895,10 @@ impl ConfigScopeIndex {
             }
         }
 
+        let mut a7 = table.a7.map(|a| a.index).unwrap_or_default();
+        a7.propagate(&instances);
         Self {
+            a7,
             has_bmi_image,
             defined_in_macro: table.defined_in_macro,
             cond_arm_map,
@@ -5971,7 +6009,7 @@ pub(crate) fn check_config_scope_with_exemptions(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    let cs = index.config_scope(|| ConfigScopeIndex::build(ast, sm, pp, index));
+    let cs = a7::scope(ast, sm, pp, index, !matches!(options.a7, super::A7PasteProductPolicy::Off));
     if cs.has_bmi_image {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     }
@@ -6745,6 +6783,7 @@ fn check_instance_in_span_exempt(
         }
     };
     extra.insert_assumptions(inst.assumptions_in(lo, at));
+    cs.a7.record(base, lo, at, options, &mut extra)?;
     Ok(extra)
 }
 
@@ -6955,6 +6994,7 @@ fn check_gap_r4(
 
     let mut evidence = Step7Evidence::default();
 
+    cs.a7.record(base, g_lo, g_hi, options, &mut evidence)?;
     // H3 also covers a mention that supplies the last token of the previous
     // sibling (`m.hi == g_lo`), even when `g_lo == g_hi`.
     let m_start = inst.mentions.partition_point(|m| m.hi < g_lo);
@@ -9184,9 +9224,13 @@ fn parse_user_define_into_table(
     let mut body: Vec<BodyTok> = Vec::new();
     let mut pragma_targets: Vec<Symbol> = Vec::new();
     let mut derived = Vec::new();
+    let mut spans = Vec::new();
     let mut cur = pparams.first_body_tok;
 
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+        if table.a7.is_some() {
+            spans.push(cur.span);
+        }
         derived.push(derived_tests::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         match cur.kind {
@@ -9241,6 +9285,9 @@ fn parse_user_define_into_table(
         pparams.func_like,
         pragma_targets,
     );
+    if let Some(proofs) = table.a7.as_mut() {
+        proofs.note_body(sm, name, &pparams.params, &derived, &spans, a6_prov);
+    }
     table.derived_tests.define(name, &pparams, derived, in_prefix);
     let canon = CanonDef {
         func_like: pparams.func_like,
@@ -11331,7 +11378,8 @@ fn analyze_instance(
                     Some(ScanEvent::Punct { punct: Punct::LParen, .. })
                 ) {
                     num_groups += 1;
-                    let arg_scan = scan_macro_group(events, next_i, interner, table, va_opt_sym);
+                    let arg_scan =
+                        scan_macro_group(events, next_i, interner, table, va_opt_sym, false);
                     next_i = arg_scan.end_i;
                     if let Some(ehi) = arg_scan.end_hi {
                         mention_hi = ehi;
@@ -11411,6 +11459,14 @@ fn analyze_instance(
                     is_unstable_a6 = false;
                     mention_a6_deps = A6Deps::None;
                     witness = None;
+                } else if entry.a7_closed {
+                    if table.a7.as_ref().is_some_and(|a| a.invalid.contains(&(false, span.lo))) {
+                        is_hot = true;
+                        is_hot_a5 = true;
+                        is_unstable = true;
+                        is_unstable_a6 = true;
+                        hot_cause = Some(HazardCause::UserPaste);
+                    }
                 } else if entry.paste_star {
                     // Rule P on `n` itself: if `paste*(n)` holds, it must be closed
                     // (not `unclosable_paste`, either bare with `!any_func_like` or
@@ -12432,6 +12488,7 @@ fn scan_macro_group(
     interner: &Interner,
     table: &NameTable,
     va_opt_sym: Symbol,
+    scratch: bool,
 ) -> GroupScanResult {
     let mut paren_depth = 1u32;
     let mut stack: Vec<BracketFrame> = vec![BracketFrame::Paren { counted: true }];
@@ -12669,7 +12726,7 @@ fn scan_macro_group(
                     prev_was_rparen = false;
                 }
             },
-            &ScanEvent::Ident { sym, .. } => {
+            &ScanEvent::Ident { sym, span } => {
                 literal_only = false;
                 cur_piece_last_pp = false;
                 at_piece_start = false;
@@ -12710,7 +12767,18 @@ fn scan_macro_group(
                     }
                     // Rule P on `paste*` references inside a mention's group
                     // (including inside shielded groups).
+                    if ae.a7_closed
+                        && table
+                            .a7
+                            .as_ref()
+                            .is_some_and(|a| a.invalid.contains(&(scratch, span.lo)))
+                    {
+                        set_hot(HazardCause::UserPaste, true);
+                        has_unstable = true;
+                        has_unstable_a6 = true;
+                    }
                     if ae.paste_star
+                        && !ae.a7_closed
                         && (ae.unclosable_paste
                             || !is_closed_mention_paste_ref(
                                 events,
@@ -13547,6 +13615,8 @@ struct NeutralityIndex<'a> {
     all_macro_names: FxHashSet<&'a str>,
     literal_suffix_helpers: FxHashSet<&'a str>,
     memo: FxHashMap<&'a str, ExternalMacroNeutrality>,
+    a7: Option<(&'a a7::Index, &'a super::A7PasteProductPolicy)>,
+    assumed_products: Option<BTreeSet<String>>,
 }
 
 impl<'a> NeutralityIndex<'a> {
@@ -13605,6 +13675,8 @@ impl<'a> NeutralityIndex<'a> {
             all_macro_names,
             literal_suffix_helpers,
             memo: FxHashMap::default(),
+            a7: None,
+            assumed_products: None,
         }
     }
 
@@ -13677,6 +13749,18 @@ impl<'a> NeutralityIndex<'a> {
                     direct_non_neutral = Some(def_provenance(self.sm, d, reason));
                     break;
                 }
+                let unk = unk.filter(|u| {
+                    if *u == UnknownNeutralityReason::TokenPaste
+                        && let Some((proofs, policy)) = self.a7
+                        && let Some(names) = proofs.admit_command(name, policy)
+                    {
+                        self.assumed_products
+                            .get_or_insert_with(BTreeSet::new)
+                            .extend(names.iter().cloned());
+                        return false;
+                    }
+                    true
+                });
                 if let Some(u) = unk
                     && (first_unknown.is_none()
                         || (u == UnknownNeutralityReason::TokenPaste
@@ -13908,6 +13992,7 @@ pub(crate) fn external_macro_neutrality_with_options(
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);
+    index.a7 = a7::enabled(ast, sm, pp, options).map(|proofs| (proofs, &options.a7));
     let mut fallback = None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
@@ -13931,7 +14016,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                                 verdict: ExternalMacroNeutrality::HeadNeutral,
                                 assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
                                 assumed_observed_arms: deps.to_public(),
-                    assumed_paste_products: AssumedPasteProducts::None,
+                                assumed_paste_products: AssumedPasteProducts::None,
                             };
                         }
                         export_annotation::prove(ast, &index, pp, &arms, name)
@@ -13970,7 +14055,7 @@ pub(crate) fn external_macro_neutrality_with_options(
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
-            match deps {
+            let mut result = match deps {
                 A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
                 deps => ExternalMacroNeutralityEvidence {
                     verdict: ExternalMacroNeutrality::HeadNeutral,
@@ -13978,7 +14063,14 @@ pub(crate) fn external_macro_neutrality_with_options(
                     assumed_observed_arms: deps.to_public(),
                     assumed_paste_products: AssumedPasteProducts::None,
                 },
+            };
+            if let Some(names) = index.assumed_products {
+                result.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
+                if !names.is_empty() {
+                    result.assumed_paste_products = AssumedPasteProducts::Known(names);
+                }
             }
+            result
         }
     }
 }
@@ -14213,6 +14305,7 @@ mod tests {
             },
         );
         let cs = ConfigScopeIndex {
+            a7: a7::Index::default(),
             has_bmi_image: false,
             defined_in_macro: DefinedInMacro::Absent,
             cond_arm_map: CondArmMap::default(),

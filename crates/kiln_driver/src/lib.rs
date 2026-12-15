@@ -52,17 +52,16 @@ mod pch_snapshot;
 pub use pch_snapshot::{phase_report, process_started};
 mod placement;
 pub use placement::{
-    A7PasteProductPolicy, AssumedPasteProducts, MacroNamePresence, MacroNamePresenceKind,
-    MacroNameStatus, MacroNameStatusEvidence, PasteClosure, PasteProduct, PasteProductClass,
-    PasteSite, PasteSiteKind, PasteUnclosed,
-    A5ExternalMacroPolicy, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
-    ExternalMacroNeutralityEvidence, NonNeutralMacroProvenance, NonNeutralMacroReason, Placement,
-    PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason,
-    UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
-    external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
-    placement_admissible_in, placement_admissible_in_with_evidence,
-    placement_admissible_in_with_options, placement_admissible_with_evidence,
-    placement_admissible_with_options,
+    A5ExternalMacroPolicy, A7PasteProductPolicy, AssumedExternalMacros, AssumedObservedArms,
+    AssumedPasteProducts, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
+    MacroNamePresence, MacroNamePresenceKind, MacroNameStatus, MacroNameStatusEvidence,
+    NonNeutralMacroProvenance, NonNeutralMacroReason, PasteClosure, PasteProduct,
+    PasteProductClass, PasteSite, PasteSiteKind, PasteUnclosed, Placement, PlacementAssumptions,
+    PlacementEvidence, PlacementOptions, PlacementReason, UnknownNeutralityReason, WaivedArmTarget,
+    external_macro_neutrality, external_macro_neutrality_with_options, macro_name_status,
+    non_neutral_external_macros, paste_closure, placement_admissible, placement_admissible_in,
+    placement_admissible_in_with_evidence, placement_admissible_in_with_options,
+    placement_admissible_with_evidence, placement_admissible_with_options,
 };
 mod using_decl;
 pub use using_decl::{UsingDeclPlacement, UsingDeclReason, using_decl_admissible};
