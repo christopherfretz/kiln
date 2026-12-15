@@ -1,14 +1,14 @@
 //! Evidence for a skipped, single-definition integer fallback.
 
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
-use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
+use kiln_lex::{Interner, LexOptions, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
-use kiln_source::{Loc, SourceManager};
+use kiln_source::SourceManager;
 
 use super::{
     A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
     check_skipped_inclusions_for_neutrality, collect_entered_files, condition_stack,
-    has_live_never_entered_header,
+    has_live_never_entered_header, short_range_tokens,
 };
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
@@ -83,43 +83,6 @@ fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) ->
     }
 }
 
-fn range_tokens(
-    sm: &SourceManager,
-    syms: &Interner,
-    opts: LexOptions,
-    lo: Loc,
-    hi: Loc,
-    directive: bool,
-) -> Option<Vec<Token>> {
-    let (file, start) = sm.offset_of(lo)?;
-    let (end_file, end) = sm.offset_of(hi)?;
-    let (base, _) = sm.entry_bounds(lo)?;
-    if end_file != file
-        || Some(end.checked_sub(start)?) != sm.same_entry_distance(lo, hi)
-        || sm.is_macro_loc(lo)
-        || sm.is_macro_loc(hi)
-        || sm.text(file).get(start as usize..end as usize).is_none()
-    {
-        return None;
-    }
-    let mut lexer = Lexer::new_in_range(sm, syms, file, start..end, base, opts);
-    lexer.set_in_directive(directive);
-    lexer.set_keep_comments(false);
-    let mut tokens = Vec::new();
-    loop {
-        let token = lexer.next();
-        if token.is_eof() || token.kind == TokKind::Eod {
-            return (lexer.offset() == end && lexer.diagnostics().is_empty()).then_some(tokens);
-        }
-        // The longest accepted condition or replacement is only a few
-        // tokens; keep scanning unrelated skipped text bounded.
-        if tokens.len() == 32 {
-            return None;
-        }
-        tokens.push(token);
-    }
-}
-
 fn fallback_guard(
     sm: &SourceManager,
     pp: &PpRecord,
@@ -139,7 +102,7 @@ fn fallback_guard(
         return None;
     }
     let syms = Interner::new();
-    let toks = range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
+    let toks = short_range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
     let name_kind = TokKind::Identifier(syms.intern(name));
     let defined = TokKind::Identifier(syms.intern("defined"));
     let kinds: Vec<_> = toks.iter().map(|t| t.kind).collect();
@@ -160,8 +123,8 @@ fn fallback_guard(
         _ => return None,
     }
     // This excludes other directives, ordinary tokens and scope changes.
-    if !range_tokens(sm, &syms, opts, cond.end, row.hash, false)?.is_empty()
-        || !range_tokens(sm, &syms, opts, row.end, endif.hash, false)?.is_empty()
+    if !short_range_tokens(sm, &syms, opts, cond.end, row.hash, false)?.is_empty()
+        || !short_range_tokens(sm, &syms, opts, row.end, endif.hash, false)?.is_empty()
     {
         return None;
     }
@@ -175,7 +138,7 @@ fn skipped_integer(
     name: &str,
 ) -> Option<u128> {
     let syms = Interner::new();
-    let toks = range_tokens(sm, &syms, opts, row.hash, row.end, true)?;
+    let toks = short_range_tokens(sm, &syms, opts, row.hash, row.end, true)?;
     let [hash, directive, macro_name, replacement @ ..] = toks.as_slice() else { return None };
     if hash.kind != TokKind::Punct(Punct::Hash)
         || directive.kind != TokKind::Identifier(syms.intern("define"))
@@ -238,7 +201,13 @@ pub(super) fn prove<'a>(
     name: &str,
 ) -> Option<A6Deps> {
     let sm = index.sm;
-    if macro_state_changes(pp, index.syms, name) {
+    // No user fallback can come from the resource header alone.
+    if !pp.skipped_macros().iter().any(|row| {
+        row.parent().is_none()
+            && row.name() == Some(name)
+            && row.cond().is_some_and(|arm| pp.cond(arm).outcome() == CondOutcome::NotTaken)
+    }) || macro_state_changes(pp, index.syms, name)
+    {
         return None;
     }
     let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };
@@ -285,7 +254,7 @@ pub(super) fn prove<'a>(
     deps.merge(
         &check_skipped_inclusions_for_neutrality(
             || arms,
-            sm,
+            index,
             pp,
             &entered,
             &PlacementOptions::with_a6(),

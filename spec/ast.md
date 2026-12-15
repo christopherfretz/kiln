@@ -3291,6 +3291,26 @@ The position must satisfy each step in order.
        indeterminate receipt leaves the proof unknown.
        Equal literal values do not establish equal C++ expression types.
        Placement still treats an externally open macro as an A5 dependency.
+     - Both the ordinary query and the integer fallback proof check live
+       macro-computed includes. A header entered by this command can have
+       a never-entered alternative even when the include itself is live.
+       For each such operand, use all recorded expansions, the identifiers
+       in the written operand and the non-parameter identifiers in every
+       expanded replacement list. This includes unexpanded identifiers
+       such as `safe` in the replacement `<safe.h>`. A skipped
+       `#define safe evil` can change the target on rescan.
+       Each name must have at most one live definition and no live
+       `#undef` or macro-stack event. With A6 off, the definition must be
+       unconditional and there must be no skipped definition or undefinition.
+       With A6 on, return the exact non-live alternative arms of each
+       conditional enclosing the definition, including its include path and
+       implicit else arms, and the outermost non-live arm covering each
+       skipped definition or undefinition. Reject a live conflict or a
+       missing arm identity. Builtin expansions, pasted spellings and
+       operands that cannot be completely lexed within the 32-token
+       directive limit remain unproved. An ordinary query then reports
+       `Unknown(NeverEnteredHeader)`, and a fallback remains
+       `Unknown(SkippedDefine)`.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

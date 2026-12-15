@@ -6,6 +6,7 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod include_operand;
 mod numeric_fallback;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -13793,7 +13794,44 @@ fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId
     false
 }
 
-/// Checks never-entered skipped `#include` directives in
+fn short_range_tokens(
+    sm: &SourceManager,
+    syms: &Interner,
+    opts: LexOptions,
+    lo: Loc,
+    hi: Loc,
+    directive: bool,
+) -> Option<Vec<Token>> {
+    let (file, start) = sm.offset_of(lo)?;
+    let (end_file, end) = sm.offset_of(hi)?;
+    let (base, _) = sm.entry_bounds(lo)?;
+    if end_file != file
+        || Some(end.checked_sub(start)?) != sm.same_entry_distance(lo, hi)
+        || sm.is_macro_loc(lo)
+        || sm.is_macro_loc(hi)
+        || sm.text(file).get(start as usize..end as usize).is_none()
+    {
+        return None;
+    }
+    let mut lexer = Lexer::new_in_range(sm, syms, file, start..end, base, opts);
+    lexer.set_in_directive(directive);
+    lexer.set_keep_comments(false);
+    let mut tokens = Vec::new();
+    loop {
+        let token = lexer.next();
+        if token.is_eof() || token.kind == TokKind::Eod {
+            return (lexer.offset() == end && lexer.diagnostics().is_empty()).then_some(tokens);
+        }
+        // Fail closed on long operands and unrelated skipped text.
+        if tokens.len() == 32 {
+            return None;
+        }
+        tokens.push(token);
+    }
+}
+
+/// Checks the alternatives of live computed includes as well as
+/// never-entered skipped `#include` directives in
 /// `pp.skipped_inclusions()` (skipped conditional arms and false
 /// `#if __has_include(...)` groups).
 ///
@@ -13807,11 +13845,12 @@ fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId
 ///   another inclusion instance of this command (fail closed).
 fn check_skipped_inclusions_for_neutrality<'a>(
     arms: impl FnOnce() -> &'a CondArmMap,
-    sm: &SourceManager,
+    index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     entered_files: &FxHashSet<FileId>,
     options: &PlacementOptions,
 ) -> Result<A6Deps, ()> {
+    let sm = index.sm;
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
     for sinc in pp.skipped_inclusions() {
         if sinc.kind == IncKind::Embed {
@@ -13829,13 +13868,13 @@ fn check_skipped_inclusions_for_neutrality<'a>(
             unentered.push(sinc);
         }
     }
+    let map = std::cell::LazyCell::new(arms);
+    let mut deps = include_operand::check(index, pp, || *map, options.a6_observed_configurations)?;
     if unentered.is_empty() {
-        return Ok(A6Deps::None);
+        return Ok(deps);
     }
 
-    let cond_arm_map = arms();
-
-    let mut deps = A6Deps::None;
+    let cond_arm_map = *map;
     for sinc in unentered {
         let Some((base, _)) = sm.entry_bounds(sinc.hash) else {
             deps.insert_lookup(ArmTargetLookup::Unidentifiable);
@@ -13947,7 +13986,7 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
-    match check_skipped_inclusions_for_neutrality(|| &arms, sm, pp, &entered_files, options) {
+    match check_skipped_inclusions_for_neutrality(|| &arms, &index, pp, &entered_files, options) {
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }

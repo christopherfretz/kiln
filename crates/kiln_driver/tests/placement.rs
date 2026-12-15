@@ -13244,9 +13244,49 @@ fn wp5296_computed_include_receipts_cover_rescanned_tokens() {
     let args = ["-isystem", system.to_str().unwrap()];
     for selector in [
         "#define HDR <safe.h>\n#ifdef X\n#define safe evil\n#endif",
+        "#define MAKE(x) <x.h>\n#define HDR MAKE(safe)\n#ifdef X\n#define safe evil\n#endif",
         "#define evil safe\n#ifdef X\n#undef evil\n#endif\n#define HDR <evil.h>",
     ] {
         wp5296_switched_header(dir.as_ref(), &args, selector);
+    }
+}
+
+/// The unexpanded name can occur only in the written argument, outside
+/// all replacement lists. A synthesized spelling is not a closed operand.
+#[test]
+fn wp5296_checks_written_header_arguments_and_refuses_paste() {
+    let dir = scratch::scratch("wp5296-operand-argument");
+    let system = wp5296_system_fixture(dir.as_ref());
+    std::fs::copy(system.join("limits-fixture.h"), system.join("safe.h")).unwrap();
+    std::fs::write(system.join("evil.h"), format!("#define LIMIT {WP5296_SCOPE}\n")).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    let src = wp5296_computed_include(
+        "#define MAKE(x) <x.h>\n#ifdef X\n#define safe evil\n#endif\n#include MAKE(safe)",
+        false,
+    );
+    let paste = src.replace("<x.h>", "<x ## fe.h>").replace("MAKE(safe)", "MAKE(sa)");
+    for (clang, compat) in
+        [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+    {
+        wp5296_native_namespaces(clang, dir.as_ref(), &src, &args, &["-DX"]);
+        with_front_end(dir.as_ref(), compat, &args, &src, PpRecordScope::Full, |u| {
+            wp5296_check_header_operand(&u, &src, true, false);
+        });
+        wp5296_native_namespaces(clang, dir.as_ref(), &paste, &args, &["-DX"]);
+        with_front_end(dir.as_ref(), compat, &args, &paste, PpRecordScope::Full, |u| {
+            let answer = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "LIMIT",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(
+                answer.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+            );
+            assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::None);
+        });
     }
 }
 
