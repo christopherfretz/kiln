@@ -116,7 +116,7 @@ impl PieceSet {
         }
     }
 
-    fn ids(&self) -> impl Iterator<Item = PieceId> + '_ {
+    pub(super) fn ids(&self) -> impl Iterator<Item = PieceId> + '_ {
         self.0.iter().enumerate().flat_map(|(i, &word)| {
             let mut bits = word;
             std::iter::from_fn(move || {

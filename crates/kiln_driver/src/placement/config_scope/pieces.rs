@@ -9,12 +9,10 @@ impl Pieces {
         self.0.insert(spelling.into());
     }
 
-    #[allow(dead_code, reason = "Used by the shared macro closure")]
     pub(super) fn contains(&self, spelling: &str) -> bool {
         self.0.contains(spelling)
     }
 
-    #[allow(dead_code, reason = "Used by the shared macro closure")]
     pub(super) fn iter(&self) -> impl Iterator<Item = &str> {
         self.0.iter().map(AsRef::as_ref)
     }
