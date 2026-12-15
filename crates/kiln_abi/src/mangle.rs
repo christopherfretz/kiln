@@ -35,13 +35,42 @@ mod reflect;
 
 pub use reflect::ReflectionMangling;
 
+/// The enclosing portion of the encoding responsible for a visit.
+/// Nested types retain their outer position (e.g. a template-id inside
+/// a parameter is written at the parameter, not at the declarator-id).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NamePosition {
+    /// The named declaration and its enclosing scopes.
+    #[default]
+    Name,
+    /// An argument of the declared specialization.
+    TemplateArgument,
+    /// A parameter of the encoded signature.
+    Parameter,
+    /// An encoded function template result.
+    Result,
+    /// A result searched for implicit ABI tags.
+    ResultTags,
+    /// A variable type searched for implicit ABI tags.
+    VariableTags,
+}
+
+impl NamePosition {
+    /// True for a type trial whose contribution depends on its ABI tags.
+    #[must_use]
+    pub fn tag_conditional(self) -> bool {
+        matches!(self, Self::ResultTags | Self::VariableTags)
+    }
+}
+
 /// Origins visited while spelling one linkage name. Compound substitutions
 /// refer back to the first encoding in this same symbol. Keeping that
 /// encoding's visits therefore resolves them without replaying a type.
 #[derive(Debug, Default)]
 pub struct NameTrace {
     /// Named declarations in walk order, possibly repeated.
-    pub declarations: Vec<DeclId>,
+    pub declarations: Vec<(DeclId, NamePosition)>,
+    position: NamePosition,
     /// Some source name had no resolved declaration.
     pub unresolved: bool,
 }
@@ -109,7 +138,7 @@ impl AnonIds {
 
     fn visit(&mut self, d: DeclId) {
         if let Some(trace) = &mut self.trace {
-            trace.declarations.push(d);
+            trace.declarations.push((d, trace.position));
         }
     }
 
@@ -1630,6 +1659,23 @@ pub fn mangle_decl(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
     mangle_structor(ast, anon, d, Structor::Complete)
 }
 
+// When ordinary mangling would not run a trial, use a scratch
+// mangler. Neither anonymous numbers nor diagnostics from a hypothetical
+// tag can affect this symbol or any subsequent name.
+fn trace_type_tags(ast: &Ast, anon: &mut AnonIds, ty: QualType, result: bool) {
+    if matches!(ast.types.canonical_view(ty), TypeView::Builtin(_)) {
+        return;
+    }
+    let mut scratch = AnonIds {
+        trace: anon.trace.take(),
+        compat19: anon.compat19,
+        refl_mode: anon.refl_mode,
+        ..AnonIds::default()
+    };
+    Mangler::new_unsuppressed(ast, &mut scratch, "").type_tags(ty, result);
+    anon.trace = scratch.trace;
+}
+
 /// The linkage name of `d` with constructor/destructor variant `v`
 /// (ignored for other functions).
 pub fn mangle_structor(ast: &Ast, anon: &mut AnonIds, d: DeclId, v: Structor) -> String {
@@ -1649,6 +1695,16 @@ fn mangle_structor_impl(
     }
     if unmangled(ast, d, !anon.untagged) {
         anon.visit(d);
+        // A global C++ variable can start requiring a mangled name
+        // when its type moves into a tagged scope.
+        if anon.trace.is_some()
+            && !ast.lang_c
+            && !is_extern_c(ast, d)
+            && ast.decls.get(d).kind() == DeclKind::Var
+            && let Some(ty) = ast.decls.get(d).ty()
+        {
+            trace_type_tags(ast, anon, ty, false);
+        }
         // clang `getMangledNameImpl`: an unmangled `regcall` function is
         // still prefixed `__regcall3__` (WP-808).
         if is_regcall_fn(ast, d) {
@@ -2924,26 +2980,32 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// `AbiTagsRoot` starts empty).
     fn trial_tags(&mut self, f: impl FnOnce(&mut Self)) -> Vec<&'a str> {
         let snap = self.snapshot();
-        // A discarded trial for an untagged return or variable type must
-        // not make that type a dependency. A tag-producing trial does
-        // contribute its type path, even for an omitted return type.
-        let before = self.anon.trace.as_ref().map(|t| (t.declarations.len(), t.unresolved));
+        // Keep even an empty trial's visits. A later move can add an
+        // implicit tag to a previously untagged type.
         self.trials += 1;
         let extra = self.extra_tags.take();
         f(self);
         let mut tags = self.used_tags[snap.used..].to_vec();
-        if tags.is_empty()
-            && let (Some((len, unresolved)), Some(trace)) = (before, &mut self.anon.trace)
-        {
-            trace.declarations.truncate(len);
-            trace.unresolved = unresolved;
-        }
         self.restore(&snap);
         self.trials -= 1;
         self.extra_tags = extra;
         tags.sort_unstable();
         tags.dedup();
         tags
+    }
+
+    fn at_position(&mut self, position: NamePosition, encode: impl FnOnce(&mut Self)) {
+        if let Some(trace) = &mut self.anon.trace
+            && trace.position == NamePosition::Name
+        {
+            trace.position = position;
+            encode(self);
+            if let Some(trace) = &mut self.anon.trace {
+                trace.position = NamePosition::Name;
+            }
+        } else {
+            encode(self);
+        }
     }
 
     /// The tags type `q` uses when mangled at this point (clang's
@@ -2953,7 +3015,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
             if result {
                 m.fn_depth = (m.fn_depth.0 + 1, true);
             }
-            m.ty(q);
+            let role = if result { NamePosition::ResultTags } else { NamePosition::VariableTags };
+            m.at_position(role, |m| m.ty(q));
         })
     }
 
@@ -2968,13 +3031,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// tags are disabled, and none for an unmangled function).
     fn return_type_tags(&mut self, d: DeclId) -> Vec<&'a str> {
         let ast = self.ast;
-        if self.trials > 0 || !self.has_abi_tags() {
+        if self.trials > 0 || (!self.has_abi_tags() && self.anon.trace.is_none()) {
             return Vec::new();
         }
         let Some(ty) = ast.decls.get(d).ty() else { return Vec::new() };
         let Some(ret) = ast.types.proto(ast.types.canonical(ty)).map(FuncProto::ret) else {
             return Vec::new();
         };
+        if !self.has_abi_tags() {
+            trace_type_tags(self.ast, self.anon, ret, true);
+            return Vec::new();
+        }
         self.type_tags(ret, true)
     }
 
@@ -2984,12 +3051,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let n = ast.decls.get(d);
         if self.trials > 0
             || n.kind() != DeclKind::Var
-            || !self.has_abi_tags()
+            || (!self.has_abi_tags() && self.anon.trace.is_none())
             || ast.decls.decomp_bindings(d).is_some()
         {
             return Vec::new();
         }
         let Some(ty) = n.ty() else { return Vec::new() };
+        if !self.has_abi_tags() {
+            trace_type_tags(self.ast, self.anon, ty, false);
+            return Vec::new();
+        }
         self.type_tags(ty, false)
     }
 
@@ -3043,7 +3114,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // function prototype is open. Keep that outer depth as clang does.
         self.fn_depth = (saved.0 + 1, true);
         if with_ret {
-            self.ty(p.ret());
+            self.at_position(NamePosition::Result, |m| m.ty(p.ret()));
         }
         self.fn_depth.1 = false;
         let params: Vec<QualType> = ast.types.params(&p).to_vec();
@@ -3054,7 +3125,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // type (clang `mangleBareFunctionType`): `U17pass_object_size1`.
         let ps = ast.pass_object_size_params(src);
         for (i, q) in params.into_iter().enumerate() {
-            self.ty(self.param_type(q));
+            self.at_position(NamePosition::Parameter, |m| m.ty(m.param_type(q)));
             if let Some(&(_, t, dynamic)) = ps.iter().find(|p| p.0 == i) {
                 let a = if dynamic { "pass_dynamic_object_size" } else { "pass_object_size" };
                 self.out.push('U');
@@ -3222,7 +3293,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             let std = !at_top;
             if let Some((t, args)) = spec {
                 self.unscoped_template(t, std);
-                self.template_args_of(t, args);
+                self.at_position(NamePosition::TemplateArgument, |m| m.template_args_of(t, args));
             } else {
                 if std {
                     self.visit_std(d, false);
@@ -3238,7 +3309,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.method_quals(d);
         if let Some((t, args)) = spec {
             self.template_prefix(t, stop, v);
-            self.template_args_of(t, args);
+            self.at_position(NamePosition::TemplateArgument, |m| m.template_args_of(t, args));
         } else {
             self.prefix(parent.expect("nested name has a parent"), stop);
             self.l_prefix(d);
