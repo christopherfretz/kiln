@@ -3556,9 +3556,10 @@ The position must satisfy each step in order.
          Each row has `name`, `kind`,
          `skipped` and `site`. A site records `file`, the half-open decoded
          `byte_range` of the trimmed directive beginning at the hash, and
-         the one-based physical `line`. An empty list means no such
-         directive was identified. These are diagnostic sites, never A6
-         waivers.
+         the one-based physical `line`. A macro-expanded `_Pragma` may have
+         an empty range at the start of its invocation line. An empty list
+         means no such directive was identified. These are diagnostic sites,
+         never A6 waivers.
 
        A database caller combines answers for the same queried name with
        `with_imported_unknown`. A local non-neutral witness takes priority.

@@ -2,6 +2,7 @@
 //! after the front end exits and a different observer imports its answer.
 use std::path::Path;
 
+use kiln_driver::front_end::{FrontEnd, FrontEndReport};
 use kiln_driver::{
     AssumedExternalMacros, ExternalMacroNeutrality, ExternalMacroNeutralityEvidence,
     ExternalMacroUnknown, MacroDirectiveKind, MacroUnknownCause, MacroUnknownProvenance,
@@ -13,6 +14,28 @@ use kiln_pp::PpRecordScope;
 const HEADER: &str = "#ifndef WP_CONFIG\n#define WP_CONFIG 17\n#endif\n";
 const A: &str = "#undef WP_CONFIG\n#define WP_CONFIG 7\n#include \"shared.h\"\n";
 const B: &str = "#include \"shared.h\"\n";
+
+fn run_fixture<R: Send>(
+    dir: &Path,
+    compat: &str,
+    file: &str,
+    scope: PpRecordScope,
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
+) -> FrontEndReport<R> {
+    let mut fe = kiln_driver::front_end::FrontEndOptions::default();
+    fe.working_directory = Some(dir.to_path_buf());
+    fe.pp_record = true;
+    fe.pp_record_resolve_skipped = true;
+    fe.pp_record_scope = scope;
+    fe.decl_extents = true;
+    let argv = vec![
+        "-std=c++20".to_string(),
+        compat.to_string(),
+        "-fsyntax-only".to_string(),
+        file.to_owned(),
+    ];
+    kiln_driver::front_end::run_front_end("kiln++", &argv, fe, check).unwrap()
+}
 
 fn inspect(
     dir: &Path,
@@ -37,23 +60,11 @@ fn inspect_query(
 ) -> (PlacementHazardReport, ExternalMacroNeutralityEvidence) {
     let prefix = format!("{source}namespace n {{ {first} ");
     std::fs::write(dir.join(file), format!("{prefix}int stay(); }}\n")).unwrap();
-    let mut fe = kiln_driver::front_end::FrontEndOptions::default();
-    fe.working_directory = Some(dir.to_path_buf());
-    fe.pp_record = true;
-    fe.pp_record_resolve_skipped = true;
-    fe.pp_record_scope = scope;
-    fe.decl_extents = true;
     let opts = PlacementOptions {
         command_tag: Some(tag.to_owned()),
         ..PlacementOptions::with_a5_discover_all()
     };
-    let argv = vec![
-        "-std=c++20".to_string(),
-        compat.to_string(),
-        "-fsyntax-only".to_string(),
-        file.to_owned(),
-    ];
-    let result = kiln_driver::front_end::run_front_end("kiln++", &argv, fe, |u| {
+    let result = run_fixture(dir, compat, file, scope, |u| {
         let pp = u.pp.record().unwrap();
         let report = placement_hazards(
             u.ast,
@@ -71,8 +82,7 @@ fn inspect_query(
             &opts.with_a6_observed_configurations(a6),
         );
         (report, query)
-    })
-    .unwrap();
+    });
     assert_eq!((result.driver_errors, result.errors), (0, 0));
     result.value.unwrap()
 }
@@ -82,11 +92,15 @@ fn check_origin(item: &MacroUnknownProvenance, dir: &Path) {
     assert_eq!(origin.command_tag.as_deref(), Some("7:1"));
     assert_eq!(origin.working_directory.as_deref(), Some(dir));
     assert!(Path::new(origin.main_file.as_deref().unwrap()).ends_with("a.cpp"));
+    check_chain_sites(item, 1, 0);
+}
+
+fn check_chain_sites(item: &MacroUnknownProvenance, line: u32, offset: u32) {
     assert_eq!(item.names, ["WP_CONFIG".to_owned()].into());
     assert_eq!(item.directives.len(), 3, "{item:?}");
     for (file, kind, line, range, skipped) in [
-        ("a.cpp", MacroDirectiveKind::Undef, 1, (0, 16), false),
-        ("a.cpp", MacroDirectiveKind::Define, 2, (17, 36), false),
+        ("a.cpp", MacroDirectiveKind::Undef, line, (offset, offset + 16), false),
+        ("a.cpp", MacroDirectiveKind::Define, line + 1, (offset + 17, offset + 36), false),
         ("shared.h", MacroDirectiveKind::Define, 2, (18, 38), true),
     ] {
         assert!(
@@ -310,5 +324,116 @@ fn only_the_live_conflict_blocks_a6() {
         assert!(Path::new(&sites[0].site.file).ends_with("twice.h"));
         assert_eq!(sites[0].site.line, 2);
         assert_eq!(sites[0].site.byte_range, (14, 29));
+    }
+}
+
+fn check_live_include(
+    answer: &ExternalMacroNeutralityEvidence,
+    file: &str,
+    line: u32,
+    range: (u32, u32),
+) {
+    let reason = UnknownNeutralityReason::NeverEnteredHeader;
+    assert_eq!(answer.verdict, ExternalMacroNeutrality::Unknown(reason));
+    let [item] = answer.unknown_provenance.as_slice() else { panic!("{answer:?}") };
+    assert_eq!(item.cause, MacroUnknownCause::Neutrality(reason));
+    let [d] = item.directives.as_slice() else { panic!("{item:?}") };
+    assert_eq!(d.kind, MacroDirectiveKind::Include);
+    assert_eq!(d.name, "WP_CONFIG");
+    assert!(!d.skipped);
+    assert!(Path::new(&d.site.file).ends_with(file));
+    assert_eq!(d.site.line, line);
+    assert_eq!(d.site.byte_range, range);
+}
+
+/// WP-5354, [cpp.include]. The chosen header was entered, but a different
+/// definition of HDR could select the other target at the same directive.
+#[test]
+fn computed_operand_blames_the_live_include() {
+    let dir = super::scratch::scratch("wp5354-computed");
+    for header in ["leaf.h", "other.h"] {
+        std::fs::write(dir.join(header), "\n").unwrap();
+    }
+    let source = "#ifdef X_OS\n#define HDR \"other.h\"\n#else\n#define HDR \"leaf.h\"\n#endif\n#include HDR\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let (_, answer) = inspect_query(
+            &dir,
+            compat,
+            "c.cpp",
+            "6:0",
+            source,
+            (PpRecordScope::Full, false),
+            "int first = 1;",
+        );
+        check_live_include(&answer, "c.cpp", 6, (68, 80));
+    }
+}
+
+/// WP-5354, [cpp.replace]. A skipped unrelated inclusion is not part of
+/// the definition chain, even when A6 cannot waive that inclusion.
+#[test]
+fn undef_redef_hazard_excludes_unrelated_includes() {
+    let dir = super::scratch::scratch("wp5354-redef");
+    std::fs::write(dir.join("other.h"), "#define WP_OTHER 1\n").unwrap();
+    std::fs::write(dir.join("shared.h"), HEADER).unwrap();
+    let prefix = format!(
+        "#ifdef OTHER_OS\n#include \"other.h\"\n#endif\n{A}namespace n {{ int first = WP_CONFIG; "
+    );
+    std::fs::write(dir.join("a.cpp"), format!("{prefix}int stay(); }}\n")).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let result = run_fixture(&dir, compat, "a.cpp", PpRecordScope::Full, |u| {
+            for a6 in [false, true] {
+                let opts =
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(a6);
+                let report = placement_hazards(
+                    u.ast,
+                    u.sm,
+                    u.pp.record().unwrap(),
+                    u.main_file.unwrap(),
+                    u32::try_from(prefix.len()).unwrap(),
+                    &opts,
+                );
+                let reason = ExternalMacroUnknown::UndefRedefChain;
+                let chain = report
+                    .hazards
+                    .iter()
+                    .find(|h| h.a5_unknown_reason == Some(reason))
+                    .unwrap_or_else(|| panic!("{report:?}"));
+                let [item] = chain.a5_unknown_provenance.as_slice() else { panic!("{chain:?}") };
+                assert_eq!(item.cause, MacroUnknownCause::Placement(reason));
+                check_chain_sites(item, 4, 42);
+            }
+        });
+        assert_eq!((result.driver_errors, result.errors), (0, 0));
+        result.value.unwrap();
+    }
+}
+
+/// WP-5354, [cpp.include]. A live missing header takes priority over the
+/// earlier skipped target. Require the expected diagnostic and retained record.
+#[test]
+fn live_unentered_include_precedes_the_skipped_target() {
+    let dir = super::scratch::scratch("wp5354-live-missing");
+    std::fs::write(dir.join("other.h"), "#define WP_OTHER 1\n").unwrap();
+    let source = "#ifdef OTHER_OS\n#include \"other.h\"\n#endif\n#include \"missing.h\"\n";
+    std::fs::write(dir.join("m.cpp"), source).unwrap();
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let result = run_fixture(&dir, compat, "m.cpp", PpRecordScope::Full, |u| {
+            for a6 in [false, true] {
+                let opts =
+                    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(a6);
+                let answer = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp.record().unwrap(),
+                    "WP_CONFIG",
+                    &opts,
+                );
+                check_live_include(&answer, "m.cpp", 4, (42, 62));
+            }
+        });
+        assert_eq!((result.driver_errors, result.errors), (0, 1));
+        assert!(result.first_error.unwrap().message.contains("missing.h"));
+        result.value.unwrap();
     }
 }
