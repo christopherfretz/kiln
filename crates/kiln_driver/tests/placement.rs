@@ -4,6 +4,8 @@
 mod scratch;
 #[path = "placement/wp5311.rs"]
 mod wp5311;
+#[path = "placement/wp5312.rs"]
+mod wp5312;
 #[path = "placement/wp5315.rs"]
 mod wp5315;
 
