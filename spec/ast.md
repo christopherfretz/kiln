@@ -14217,6 +14217,19 @@ identifies the introducer actually found, including its scope, nominated
 scope and target, intermediate shadows, and the alias or indirect namespace
 components of its qualifier.
 
+In expression operands, a cast records its kind, target and operand,
+and a delete-expression records the array and global forms. A resolved
+member access includes the target declaration, base, access operator,
+qualifier and template arguments. A dependent lookup retains its written
+name and any conversion target. Calls retain the callee and ordered
+arguments. Unary and binary operators, subscripts, `sizeof` and `alignof`
+retain their respective opcodes or expression kinds and their typed or
+expression operands. Literals use their value, including floating-point
+bits and the encoding and code units of a string. Function parameter
+references use their slots, independently of source-local parameter names.
+These comparisons do not make an internal-linkage declaration in an
+operand eligible for an external key.
+
 The optional `NamespaceRename` replaces an exact prefix of semantic namespace
 components, including in entities named by signatures and template arguments.
 Components include inline namespaces. Encode the original with the rule and
