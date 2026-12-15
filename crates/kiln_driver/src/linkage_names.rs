@@ -153,7 +153,7 @@ pub struct LinkageEntity {
     pub inline_odr: bool,
     /// For a class with a key function, whether this TU defines it.
     pub holds_key_function: Option<bool>,
-    /// Primary definition status. NoSymbol has an empty set, never a guessed spelling.
+    /// Primary definition status. `NoSymbol` has an empty set, never a guessed spelling.
     pub emission: Emission,
     /// Complete symbol set or the reason the entire set is unavailable.
     pub symbols: Result<Box<[LinkageSymbol]>, LinkageUnknown>,
@@ -485,7 +485,7 @@ impl Record<'_> {
                 kind,
                 mangle::mangle_class_special(ast, &mut self.anon, prefix, d),
                 emission,
-            ))
+            ));
         };
         let dynamic = ast
             .definition(d)

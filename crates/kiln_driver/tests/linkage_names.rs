@@ -1,0 +1,335 @@
+//! WP-5335. Compare evidence with the actual object files and an edited overlay.
+#![forbid(unsafe_code)]
+mod scratch;
+use kiln_ast::names::DeclName;
+use kiln_driver::front_end::{FrontEnd, FrontEndOptions, run_front_end};
+use kiln_driver::linkage_names::{Always, Elsewhere, Emission, LanguageLinkage, OnUse};
+use kiln_driver::{
+    DeclIdentityMove, LinkageEntity, LinkageVariant as V, NamespaceRename, TuLinkage,
+    linkage_names, linkage_names_after_move,
+};
+use kiln_source::Overlay;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::Command,
+    sync::Arc,
+};
+
+const PARITY: &str = include_str!("linkage_names/parity.cpp");
+const RENAME: NamespaceRename<'_> = NamespaceRename { from: &["legacy"], to: &["acme"] };
+
+fn parse<R: Send>(
+    path: &Path,
+    compat: u32,
+    overlay: Option<Overlay>,
+    more: &[String],
+    check: impl FnOnce(&FrontEnd<'_, '_>) -> R + Send,
+) -> R {
+    let args = [
+        "-std=c++20".to_owned(),
+        "-fsyntax-only".into(),
+        format!("-fclang-compat={compat}"),
+        path.to_str().unwrap().to_owned(),
+    ];
+    let mut opts = FrontEndOptions::default();
+    opts.static_init_facts = true;
+    opts.overlay = overlay.map(Arc::new);
+    let report = run_front_end("kiln++", &[args.as_slice(), more].concat(), opts, check).unwrap();
+    assert_eq!(report.errors, 0, "{:?}", report.first_error);
+    report.value.unwrap()
+}
+
+fn row<'a>(tu: &'a TuLinkage, qualified: &str) -> &'a LinkageEntity {
+    tu.entities
+        .iter()
+        .find(|e| e.qualified_name.as_ref() == qualified)
+        .unwrap_or_else(|| panic!("missing {qualified}"))
+}
+fn names(e: &LinkageEntity) -> BTreeSet<&str> {
+    e.symbols.as_deref().unwrap().iter().map(|s| s.name.as_ref()).collect()
+}
+
+#[test]
+fn retained_function_changed_type_same_identity() {
+    let dir = scratch::scratch("abi-requal");
+    let path = dir.join("client.cpp");
+    let before = "namespace legacy { struct FPClassTest {}; bool fneg(FPClassTest); }\nbool use(legacy::FPClassTest x){return legacy::fneg(x);}\n";
+    let after = "namespace acme { struct FPClassTest {}; } namespace legacy { bool fneg(acme::FPClassTest); }\nbool use(acme::FPClassTest x){return legacy::fneg(x);}\n";
+    std::fs::write(&path, before).unwrap();
+    for compat in [19, 22] {
+        let pre = parse(&path, compat, None, &[], |fe| {
+            let ast = fe.ast;
+            let lookup = |ctx, name: &str| {
+                ast.lookup_local(ctx, DeclName::ident(ast.symbols().get(name).unwrap()))
+                    .single()
+                    .unwrap()
+            };
+            let moved = lookup(lookup(ast.tu, "legacy"), "FPClassTest");
+            let mv = DeclIdentityMove::new(ast, fe.sm, RENAME, &[moved], &[]).unwrap();
+            let pre = linkage_names_after_move(fe, &mv);
+            assert_eq!(pre, linkage_names_after_move(fe, &mv));
+            pre
+        });
+        let mut overlay = Overlay::new();
+        overlay.replace(&path, Arc::from(after.as_bytes())).unwrap();
+        let post = parse(&path, compat, Some(overlay), &[], |fe| linkage_names(fe, None));
+        let a = row(&pre, "legacy::fneg");
+        let b = row(&post, "legacy::fneg");
+        assert!(a.key.is_some());
+        assert_eq!(a.key, b.key);
+        assert_eq!(a.emission, Emission::Elsewhere(Elsewhere::NoDefinition));
+        assert_eq!(names(a), BTreeSet::from(["_ZN6legacy4fnegENS_11FPClassTestE"]));
+        assert_eq!(names(b), BTreeSet::from(["_ZN6legacy4fnegEN4acme11FPClassTestE"]));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+}
+
+fn run(cmd: &mut Command) -> String {
+    let output = cmd.output().unwrap();
+    assert!(output.status.success(), "{cmd:?}: {}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn nm(obj: &Path) -> BTreeMap<String, char> {
+    let tool = ["llvm-nm-19", "llvm-nm-22", "llvm-nm", "nm"]
+        .into_iter()
+        .find(|n| Command::new(n).arg("--version").output().is_ok())
+        .unwrap();
+    run(Command::new(tool).args(["--format=posix", "-g"]).arg(obj))
+        .lines()
+        .filter_map(|line| {
+            let mut f = line.split_whitespace();
+            Some((f.next()?.to_string(), f.next()?.chars().next()?))
+        })
+        .collect()
+}
+
+#[test]
+fn symbol_sets_match_objects() {
+    let dir = scratch::scratch("abi-symbols");
+    let path = dir.join("parity.cpp");
+    std::fs::write(&path, PARITY).unwrap();
+    let obj = dir.join("parity.o");
+    let clang = Command::new("clang++-19").arg("--version").output().ok().map(|_| {
+        run(Command::new("clang++-19").args(["-std=c++20", "-c"]).arg(&path).arg("-o").arg(&obj));
+        nm(&obj)
+    });
+    for compat in [19, 22] {
+        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["-std=c++20", "-c"])
+            .arg(format!("-fclang-compat={compat}"))
+            .arg(&path)
+            .arg("-o")
+            .arg(&obj));
+        let actual = nm(&obj);
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        assert!(tu.entities.iter().all(|e| !e.qualified_name.contains("nope")));
+        assert_eq!(row(&tu, "exported").language, LanguageLinkage::C);
+        assert_eq!(row(&tu, "Base").holds_key_function, Some(true));
+        assert_eq!(row(&tu, "D").holds_key_function, Some(true));
+        assert_eq!(row(&tu, "header").emission, Emission::Elsewhere(Elsewhere::GnuInline));
+        assert!(row(&tu, "header").defined_here);
+        assert!(row(&tu, "header").provider.is_none());
+        assert_eq!(row(&tu, "client").provider_unit, tu.main_file);
+        assert_eq!(row(&tu, "variable").emission, Emission::Always(Always::Retained));
+        assert_eq!(
+            names(row(&tu, "Plain")),
+            BTreeSet::from([
+                "_ZTI5Plain",
+                "_ZTS5Plain",
+                "_ZTIPK5Plain",
+                "_ZTSPK5Plain",
+                "_ZTIPPK5Plain",
+                "_ZTSPPK5Plain"
+            ])
+        );
+        let mut reported = BTreeSet::new();
+        let mut variants = std::collections::HashSet::new();
+        for e in &tu.entities {
+            for s in e.symbols.as_deref().unwrap_or_else(|why| panic!("{e:?}: {why:?}")) {
+                let name = s.name.as_ref();
+                let observed = actual.get(name).copied();
+                match s.emission {
+                    // The compiler declares unused implicit special members.
+                    // They have entry points only if the program uses them.
+                    Emission::OnUse(OnUse::NotUserProvided) if observed.is_none() => continue,
+                    Emission::Always(_) | Emission::OnUse(_) => {
+                        assert!(!matches!(observed, None | Some('U' | 'w' | 'v')), "{s:?}");
+                        reported.insert(name);
+                    }
+                    Emission::Elsewhere(_) => {
+                        if e.location.is_some()
+                            && let Some(external) = &clang
+                        {
+                            assert!(external.contains_key(name), "clang missing {s:?}");
+                        }
+                        assert!(matches!(observed, None | Some('U' | 'w' | 'v')), "{s:?}");
+                    }
+                    other => panic!("unexpected symbol state {other:?}"),
+                }
+                variants.insert(s.variant);
+            }
+        }
+        let defined = actual
+            .iter()
+            .filter_map(|(name, kind)| {
+                (!matches!(kind, 'U' | 'w' | 'v') && !name.starts_with("DW.ref."))
+                    .then_some(name.as_str())
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(reported, defined);
+        for v in [
+            V::C1,
+            V::C2,
+            V::D0,
+            V::D1,
+            V::D2,
+            V::VTable,
+            V::Vtt,
+            V::ConstructionVTable,
+            V::TypeInfo,
+            V::TypeInfoName,
+            V::Guard,
+            V::StaticLocal,
+            V::TlsWrapper,
+            V::TlsInit,
+            V::Thunk,
+        ] {
+            assert!(variants.contains(&v), "{v:?}");
+        }
+        for (name, state) in [
+            ("_Z6squareIiET_S0_", Emission::Elsewhere(Elsewhere::ExplicitInstDeclaration)),
+            ("_Z6squareIlET_S0_", Emission::Always(Always::WeakOdr)),
+            ("_Z6squareIdET_S0_", Emission::OnUse(OnUse::ImplicitInstantiation)),
+        ] {
+            assert!(
+                tu.entities.iter().any(|e| e.emission == state && names(e).contains(name)),
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn named_module_owner_is_not_the_importer() {
+    let dir = scratch::scratch("abi-owner");
+    let interface = dir.join("m.cppm");
+    let importer = dir.join("client.cpp");
+    std::fs::write(
+        &interface,
+        "export module m;\nexport int provide(){return 42;}\nexport int state=1;\n",
+    )
+    .unwrap();
+    std::fs::write(&importer, "import m;\nint user(){return provide()+state;}\n").unwrap();
+    for compat in [19, 22] {
+        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .current_dir(&dir)
+            .args(["-std=c++20", "--precompile", "m.cppm", "-o", "m.pcm"])
+            .arg(format!("-fclang-compat={compat}")));
+        let module = parse(&interface, compat, None, &[], |fe| linkage_names(fe, None));
+        let arg = format!("-fprebuilt-module-path={}", dir.display());
+        let client = parse(&importer, compat, None, &[arg], |fe| linkage_names(fe, None));
+        for (item, spelling) in [("provide", "_ZW1m7providev"), ("state", "_ZW1m5state")] {
+            let original = row(&module, item);
+            let imported = row(&client, item);
+            assert!(original.defined_here);
+            assert_eq!(original.module.as_deref(), Some("m"));
+            assert_eq!(names(original), BTreeSet::from([spelling]));
+            assert_eq!(names(imported), names(original));
+            assert_eq!(imported.key, original.key);
+            assert_eq!(
+                imported.emission,
+                Emission::Elsewhere(Elsewhere::ImportedModuleUnit),
+                "{imported:?}"
+            );
+            assert!(!imported.defined_here);
+            assert_eq!(imported.provider_unit.as_deref(), Some("m"));
+        }
+    }
+}
+
+#[test]
+fn incomplete_evidence_cannot_leak_a_partial_symbol_set() {
+    let dir = scratch::scratch("abi-unknown");
+    let path = dir.join("test.cpp");
+    std::fs::write(
+        &path,
+        "int factory(); inline int v=factory(); int body(){return v;} void removed()=delete;",
+    )
+    .unwrap();
+    let args = ["-std=c++20".to_owned(), "-fsyntax-only".into(), path.to_str().unwrap().to_owned()];
+    let report =
+        run_front_end("kiln++", &args, FrontEndOptions::default(), |fe| linkage_names(fe, None))
+            .unwrap();
+    assert_eq!(report.errors, 0);
+    let tu = report.value.unwrap();
+    assert!(row(&tu, "v").symbols.is_err());
+    let deleted = row(&tu, "removed");
+    assert!(matches!(deleted.emission, Emission::NoSymbol(_)));
+    assert!(names(deleted).is_empty());
+}
+
+#[test]
+fn gnu_inline_c_body_is_not_a_definition_provider() {
+    let dir = scratch::scratch("abi-c");
+    let path = dir.join("test.c");
+    std::fs::write(&path, "extern inline int f(int x){return x;} int g(void){return f(7);}")
+        .unwrap();
+    for compat in [19, 22] {
+        let args = [
+            "-std=gnu89".to_owned(),
+            "-fsyntax-only".into(),
+            format!("-fclang-compat={compat}"),
+            path.to_str().unwrap().to_owned(),
+        ];
+        let report =
+            run_front_end("kiln", &args, FrontEndOptions::default(), |fe| linkage_names(fe, None))
+                .unwrap();
+        assert_eq!(report.errors, 0);
+        let tu = report.value.unwrap();
+        let f = row(&tu, "f");
+        assert!(
+            matches!(
+                f.emission,
+                Emission::Elsewhere(Elsewhere::CInlineDefinition | Elsewhere::GnuInline)
+            ),
+            "{f:?}"
+        );
+        assert!(f.defined_here);
+        assert_eq!(names(f), BTreeSet::from(["f"]));
+    }
+}
+
+#[test]
+fn descriptor_demand_uses_the_selected_type_and_refuses_cross_entity_shapes() {
+    let dir = scratch::scratch("abi-typeid");
+    let path = dir.join("types.cpp");
+    let plain = "namespace std {class type_info;} struct T {int n;};\n";
+    for compat in [19, 22] {
+        std::fs::write(
+            &path,
+            format!("{plain}const std::type_info& which(){{return typeid(T*);}}\n"),
+        )
+        .unwrap();
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        let t = row(&tu, "T");
+        assert_eq!(names(t), BTreeSet::from(["_ZTI1T", "_ZTS1T", "_ZTIP1T", "_ZTSP1T"]));
+        let obj = dir.join("types.o");
+        run(Command::new(env!("CARGO_BIN_EXE_kiln"))
+            .args(["-std=c++20", "-c"])
+            .arg(format!("-fclang-compat={compat}"))
+            .arg(&path)
+            .arg("-o")
+            .arg(&obj));
+        let symbols = nm(&obj);
+        assert!(names(t).iter().all(|s| symbols.contains_key(*s)));
+        std::fs::write(
+            &path,
+            format!("{plain}const std::type_info& which(){{return typeid(int T::*);}}\n"),
+        )
+        .unwrap();
+        let tu = parse(&path, compat, None, &[], |fe| linkage_names(fe, None));
+        assert_eq!(row(&tu, "T").symbols, Err(kiln_driver::LinkageUnknown::Descriptor));
+    }
+}

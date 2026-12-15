@@ -2667,6 +2667,71 @@ prior use only needed a complete type. If an earlier
 cases, a later explicit instantiation definition still instantiates its
 members at that point.
 
+## Translation-unit linkage names
+
+For a verification parse, call `kiln_driver::linkage_names(fe, rename)`
+inside the existing `run_front_end` callback (WP-5335). Set
+`FrontEndOptions::static_init_facts` on both images to include the
+initialization and destruction decisions used by object generation
+(§25 of `spec/ast.md`). The query reads the finished AST. It performs no
+lookup, instantiation, additional parse or object generation. A client
+that makes no request constructs no linkage record.
+
+The returned `TuLinkage` owns its evidence. Its entities follow the
+first declaration in arena order. Each group carries the comparison
+key, declaration family, diagnostic qualified name, language linkage,
+external or module linkage, inline/ODR flag, source sites, provider and
+module information. Physical locations pair a file spelling with a
+zero-based byte offset, following macro expansion to the caller. Nested
+symbol rows inherit the group's metadata, with their own ABI variant,
+spelling and emission state. Internal and no-linkage declarations are
+excluded. Externally visible static locals and their guards belong to
+the function that gives them linkage. Template patterns contribute
+through their named or instantiated specializations.
+
+For a namespace split, call `linkage_names_after_move(fe, &movement)`
+on the original image with the verification session's `DeclIdentityMove`.
+Store that record with the original shard. Call `linkage_names(fe, None)`
+on the edited image in the existing overlay callback. For a whole
+namespace rename use the same `NamespaceRename` as `decl_identity_key`.
+Projection changes only the key. In particular, a declaration that stays
+in place can acquire a different symbol when a parameter's type moves.
+Compare groups by the opaque key, then compare variant and spelling
+within each group. A `DeclId` is local to one parse. The file offset,
+diagnostic name and position in the vector are not cross-image keys.
+
+The symbol set is either complete or `Err(LinkageUnknown)`. Missing
+identity, unsupported attribute or mangling evidence, unavailable
+layout, and undecided initialization invalidate the entire group. A
+known `NoSymbol` has an empty set. Preserve unknown results when replaying
+a shard. Treating an unknown set as empty can mask a missing provider.
+
+Names come from `kiln_abi::mangle` with the command's compatibility
+level, module ownership, language linkage, assembler labels and ABI tags.
+Constructors use C1 and C2 where applicable. This ABI emits no allocating
+C3 entry point. Destructors use D1 and D2 and a virtual destructor also
+has D0. The vtable session supplies adjustment thunks, VTT and construction
+tables. Class groups record key-function ownership and type descriptors,
+including descriptor demands from exceptions and typeid expressions.
+A pointer demand also includes each intermediate pointer descriptor and
+type name, retaining pointee qualifiers. An enumeration with a descriptor
+demand gets its own group. Composite signatures and pointer-to-member
+descriptors that cannot be attributed to a single entity mark affected
+groups unknown. Guards, static locals and thread-local objects use the
+same mangling routines as object generation.
+
+`Emission` has the meanings above. A body visible in the AST need not
+provide a definition. In particular, an extern template, a GNU inline
+body and a definition owned by an imported module can require another
+object. `provider_unit` identifies the supplying main file or imported
+unit when known. `OnUse` is conditional, including the entry points of
+unused implicit members. An undefined TLS object may still have an
+on-use wrapper in its client. The shared variable rules in `Emit` cover
+discardability, instantiation kind and initializer side effects. An
+initializer requiring startup work can retain an otherwise discardable
+object, and a constant-initialized non-discardable `thread_local`
+definition exports a wrapper without a dynamic initialization function.
+
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
 function definition for the link-time ODR checks: record kind 2 of

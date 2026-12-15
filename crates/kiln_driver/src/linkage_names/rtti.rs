@@ -65,7 +65,7 @@ impl Demands {
             }
             match ast.types.canonical_view(q) {
                 TypeView::MemberPointer { class, pointee } => {
-                    stack.extend([QualType::unqual(class), pointee])
+                    stack.extend([QualType::unqual(class), pointee]);
                 }
                 TypeView::Pointer(p)
                 | TypeView::LValueRef(p)
