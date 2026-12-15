@@ -2,7 +2,10 @@
 
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
-use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
+use kiln_pp::{
+    CondIx, CondKind, CondOutcome, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
+    SkippedMacro,
+};
 use kiln_source::{Loc, SourceManager};
 
 use super::{A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, condition_stack};
@@ -134,10 +137,20 @@ fn fallback_guard(
     if cond.outcome() != CondOutcome::NotTaken
         || endif.kind() != CondKind::Endif
         || endif.outcome() != CondOutcome::Closes
-        || row.parent().is_some()
-        || Some(sm.offset_of(row.hash)?.0) != pp.main_file()
     {
         return None;
+    }
+    match (row.parent(), pp.inclusion_of(sm, row.hash)) {
+        (None, IncContext::Main) => {}
+        (Some(parent), IncContext::Inclusion(actual)) if parent == actual => {
+            let inc = pp.inc(parent);
+            if !matches!(inc.kind, IncKind::Include | IncKind::IncludeNext)
+                || !matches!(inc.outcome, IncOutcome::Entered { .. })
+            {
+                return None;
+            }
+        }
+        _ => return None,
     }
     let syms = Interner::new();
     let toks = range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
