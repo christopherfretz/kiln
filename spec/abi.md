@@ -2798,6 +2798,16 @@ and records a trapped function-signature or explicit-specifier
 substitution failure. An inherited deleted or defaulted marker does not
 define a specialization that failed to form. An invalid flag alone proves
 neither outcome.
+
+A failed deduction and a subsequent successful deduction can have
+separate first declarations in the arena. For a given specialization
+key, keep the formed group's declaration, emission, provider, symbol
+set and attribution in declaration order. Omit its proven-empty failed
+attempts. If every attempt failed, keep one empty group at the first
+attempt. An absent key cannot establish equality. Never discard an
+unknown symbol set or independent nested names as a failed attempt.
+The reverse index uses the resulting group positions.
+
 Explicit instantiation requests, definitions and variable templates
 keep their usual provider, initialization and retention rules.
 
