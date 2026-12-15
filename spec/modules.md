@@ -6228,10 +6228,10 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 220 (WP-5084) carries lambda
+**Versioning and the fingerprint.** Version 222 (WP-5084) carries lambda
 body evidence and misses from required evaluations inside constexpr
-bodies in `body_miss` (spec/ast.md §18.14.11). Provisional version 219 can
-lack the latter evidence.
+bodies in `body_miss` (spec/ast.md §18.14.11). Provisional versions 219 and
+220 can lack the latter evidence.
 If a declaration image header names a different version, the preprocessor
 replays the source capsule before the parser receives the image.
 Version 216 (WP-5111) requires written-reference evidence for reads of enum

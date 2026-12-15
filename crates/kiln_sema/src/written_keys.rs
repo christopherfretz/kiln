@@ -549,6 +549,8 @@ impl LambdaBodyHold {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MemoAccount {
     probe: bool,
+    /// This constraint check is a required evaluation in a constexpr body.
+    body_reader: bool,
     /// The late-wait journal's mark (WP-5121).
     late_mark: usize,
     /// Length of `base_choice_reads` when the memo compute began (WP-5094):
@@ -7536,7 +7538,7 @@ impl Sema<'_, '_> {
         };
         self.key_scopes.memo_frames.push(frame);
         let late_mark = self.late_journal_begin();
-        Some(MemoAccount { probe, late_mark, bcr_mark })
+        Some(MemoAccount { probe, body_reader: body_extent, late_mark, bcr_mark })
     }
 
     /// Ends [`Self::begin_memo_account`]: whether the computation charged a
@@ -7570,6 +7572,17 @@ impl Sema<'_, '_> {
             let mut waits = self.late_journal_end(m.late_mark);
             if !charged && let Some(bw) = bcr_waits {
                 waits = self.merge_late_edges(waits, bw);
+            }
+            // The non-body probe protects the memo's own account (WP-5094).
+            // The body also reads this satisfaction result, including on a
+            // cold fill. Transfer its evidence after removing the probe so
+            // that the body's proof agrees with a cache hit (WP-5084).
+            if m.body_reader {
+                if charged {
+                    self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
+                } else if let Some(edge) = waits {
+                    self.late_read_edge(edge);
+                }
             }
             return (charged, waits.filter(|_| !charged));
         }
@@ -12289,7 +12302,17 @@ impl Sema<'_, '_> {
             || (self.key_scopes.scopes.is_empty()
                 && self.key_scopes.extents.is_empty()
                 && self.key_scopes.deduced_default_attempts.is_empty())
-            || self
+        {
+            return;
+        }
+        let holder = self.extent_holder();
+        // A body extent opened *inside* the on-demand frame owns required
+        // evaluations such as an instantiated static_assert. The frame
+        // still blocks the hidden-body pass and unrelated holders.
+        let body_reader = holder == ExtentHolder::Extent
+            && self.key_scopes.extents.last().is_some_and(|e| e.body);
+        if !body_reader
+            && self
                 .inst
                 .stack
                 .frames
@@ -12298,7 +12321,6 @@ impl Sema<'_, '_> {
         {
             return;
         }
-        let holder = self.extent_holder();
         if matches!(holder, ExtentHolder::Blocked | ExtentHolder::Repeat | ExtentHolder::None)
             || self.is_no_value_suppressed(holder)
         {

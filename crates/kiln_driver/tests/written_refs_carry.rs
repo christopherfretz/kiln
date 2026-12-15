@@ -75,6 +75,122 @@ fn without_discard_marks(dump: &str) -> String {
     out
 }
 
+const WP5084_HEADER: &str = r"
+template<bool V> struct Bit { static constexpr bool value = V; };
+template<class T> struct Test { Test() noexcept(sizeof(T) == sizeof(VT)); };
+template<bool> struct Choice;
+template<> struct Choice<true> { using type = int; };
+template<> struct Choice<false> { using type = long; };
+template<class T> struct Reads { using type = typename Choice<noexcept(Test<T>())>::type; };
+inline auto lam = []() -> bool { using A = Reads<long>::type; return __is_same(A, int); };
+constexpr bool dirtyfn() { using A = Reads<long>::type; return __is_same(A, int); }
+constexpr bool clean() { return true; }
+template<class U> requires (EXPR) constexpr bool h() { return true; }
+template<class U> constexpr bool h() { return false; }
+struct M {
+    template<class U> static constexpr bool h() requires (EXPR) { return true; }
+    template<class U> static constexpr bool h() { return false; }
+};
+template<class U> concept C = EXPR;
+template<class U> concept D = EXPR;
+PRECHECK
+constexpr bool f() { return h<int>(); }
+constexpr bool m() { return M::h<int>(); }
+constexpr bool g() { return C<int>; }
+constexpr bool i() { if constexpr (D<int>) return true; else return false; }
+template<class U> constexpr bool a() { static_assert(EXPR); return true; }
+WARM
+";
+
+const WP5084_CONSUMER: &str = r"
+template<class T> using KF = Bit<f() && sizeof(T)>;
+template<class T> using KM = Bit<m() && sizeof(T)>;
+template<class T> using KG = Bit<g() && sizeof(T)>;
+template<class T> using KI = Bit<i() && sizeof(T)>;
+template<class T> using KA = Bit<a<T>() && sizeof(T)>;
+static_assert(KF<int>::value == EXPECTED);
+static_assert(KM<int>::value == EXPECTED);
+static_assert(KG<int>::value == EXPECTED);
+static_assert(KI<int>::value == EXPECTED);
+ASSERT
+";
+
+/// WP-5084 (§18.14.11, [temp.constr.atomic]/3 and [dcl.pre]): an evaluated
+/// caller must account for the criteria that chose its callee or made its
+/// body well-formed, even after substitution erased those expressions.
+#[test]
+fn wp5084_required_body_checks_carry_through_pch() {
+    let dir = scratch("wp5084-required-body");
+    for expr in ["decltype(lam){}()", "(+decltype(lam){})()", "dirtyfn()", "clean()"] {
+        for ty in ["int", "long"] {
+            let expected = ty == "long" || expr == "clean()";
+            let verdict =
+                if expr == "clean()" { "unaccounted=0 cert=1" } else { "unaccounted=1 cert=0" };
+            let uses = WP5084_CONSUMER
+                .replace("EXPECTED", &expected.to_string())
+                .replace("ASSERT", if expected { "static_assert(KA<int>::value);" } else { "" });
+            std::fs::write(dir.join("use.cpp"), uses).unwrap();
+            for warm in [false, true] {
+                let pre = "constexpr bool pre[] = {h<int>(), M::h<int>(), C<int>, D<int>};";
+                let init = "constexpr bool warm[] = {f(), m(), g(), i()};";
+                let mut h = WP5084_HEADER
+                    .replace("VT", ty)
+                    .replace("EXPR", expr)
+                    .replace("PRECHECK", if warm { pre } else { "" })
+                    .replace("WARM", if warm { init } else { "" });
+                if warm && expected {
+                    h.push_str("constexpr bool warmed = a<int>();\n");
+                }
+                std::fs::write(dir.join("h.h"), h).unwrap();
+                for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                    let flags = ["-std=c++20", compat, "-fkiln-written-ref-keys"];
+                    let run = |args: &[&str]| kiln(&dir, &[&flags[..], args].concat());
+                    let build = run(&[
+                        "-fkiln-pch-snapshot=write",
+                        "-x",
+                        "c++-header",
+                        "h.h",
+                        "-o",
+                        "h.pch",
+                    ]);
+                    assert_eq!(build.code, 0, "{}", build.stderr);
+                    for pch in [false, true] {
+                        let prefix = if pch {
+                            &["-fkiln-pch-snapshot=load", "-include-pch", "h.pch"][..]
+                        } else {
+                            &["-include", "h.h"][..]
+                        };
+                        let res = run(&[
+                            prefix,
+                            &["-fsyntax-only", "-fkiln-dump-written-refs", "use.cpp"],
+                        ]
+                        .concat());
+                        assert_eq!(res.code, 0, "{}", res.stderr);
+                        assert!(
+                            !pch || res.stderr.contains("snapshot-timing: restore"),
+                            "{}",
+                            res.stderr
+                        );
+                        for key in ["KF", "KM", "KG", "KI", "KA"] {
+                            if !expected && key == "KA" {
+                                continue;
+                            }
+                            let start = format!("keys  key=alias:{key}@");
+                            assert!(
+                                res.stdout
+                                    .lines()
+                                    .any(|l| l.starts_with(&start) && l.ends_with(verdict)),
+                                "{expr} {ty} {compat} warm={warm} pch={pch} {key} {verdict}\n{}",
+                                res.stdout
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// WP-5084 (spec/ast.md §18.14.11, spec/modules.md §11, Part 2a): an older image
 /// can lack a constexpr body's miss after a local evaluation is folded.
 /// Its capsule must replay the body and charge the consumer's key.

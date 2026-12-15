@@ -17390,9 +17390,14 @@ Over-reporting is acceptable; under-reporting is a defect.
   member. It records what the body reads: a specialization whose extent
   missed, an unproved exception specification, a trait's read set, and
   reads of required constant evaluations whose results can be folded into
-  the body (WP-5084). A template argument, `if constexpr` condition, or local
-  `constexpr` initializer is accounted for under the body extent, including
-  reads from executed indirect calls to lambda operators. The enclosing
+  the body (WP-5084). These include template arguments, `if constexpr`
+  conditions, local `constexpr` initializers, constraint satisfaction
+  ([temp.constr.atomic]/3), and instantiated `static_assert` conditions
+  ([dcl.pre]). Executed indirect calls to lambda operators contribute their
+  body evidence too. On a cold satisfaction check the temporary memo extent
+  passes its miss or late wait to the body that requested the result, as on
+  a cache hit. The body extent inside an on-demand instantiation frame owns
+  required evaluations even when the frame has no key. The enclosing
   holder keeps its own accounting. Speculative folds and on-demand part
   discovery for an enclosing evaluation charge the holder below the body
   extents (a class extent re-opened for a placeholder member's body, an
