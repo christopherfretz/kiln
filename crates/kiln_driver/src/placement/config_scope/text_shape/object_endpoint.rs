@@ -137,7 +137,7 @@ fn binding(
         !index.sm.is_in_system_header(c.hash)
             && index.sm.span_text(c.condition()).is_none_or(|s| may_spell(index, s, name))
     });
-    Some(Binding { at, effect, open, path })
+    Some(Binding { at, open, effect, path })
 }
 
 /// Collect the choices that keep a live definition available, including
