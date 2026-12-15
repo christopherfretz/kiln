@@ -14024,6 +14024,47 @@ fn wp5278_a5_completeness_and_adversarial_attacks() {
     }
 }
 
+/// The skipped declaration creates one hazard. Each policy alone can
+/// discharge it, so equality in combined mode exercises proof selection.
+#[test]
+fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
+    let dir = scratch::scratch("wp5301-dual-route");
+    let src =
+        "#ifdef EXT\n#endif\n#if defined(ALT)\nint v = EXT;\n#endif\nnamespace N { int stay(); }";
+    let cut = before(src, "int stay");
+    let a5 = PlacementOptions::with_a5_discover_all();
+    let both = a5.clone().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+            assert!(matches!(
+                u.at_opts(cut, &PlacementOptions::off()),
+                Err(R::ConditionalArmChangesScope { .. })
+            ));
+            let named = u.at_opts(cut, &a5).unwrap();
+            assert_eq!(
+                named.assumed_external_macros,
+                AssumedExternalMacros::Known(["EXT".to_owned()].into())
+            );
+            assert_eq!(named.assumed_observed_arms, AssumedObservedArms::None);
+            let observed = u.at_opts(cut, &PlacementOptions::with_a6()).unwrap();
+            assert_eq!(observed.assumed_external_macros, AssumedExternalMacros::None);
+            assert_eq!(
+                observed.assumed_observed_arms,
+                AssumedObservedArms::Known(
+                    [wp5296_fallback_arm(&u, src, 1, "#if defined(ALT)")].into()
+                )
+            );
+            let found = u.at_opts(cut, &both).unwrap();
+            let replay = PlacementOptions::with_a5_allowlist(
+                named.assumed_external_macros.known().unwrap().iter().cloned(),
+            )
+            .with_a6_observed_configurations(true);
+            assert_eq!(u.at_opts(cut, &replay), Ok(found.clone()), "{compat}");
+            assert_eq!(found, named, "{compat}");
+        });
+    }
+}
+
 #[test]
 fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
     let dir = scratch::scratch("wp5301-compiler-call");
@@ -14042,6 +14083,11 @@ fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
         ("scope_tokens", source.replace("__assume(false)", "namespace moved {")),
         ("extra_tokens", source.replace("__assume(false)", "__assume(false) + 1")),
         ("open_head", format!("#if defined(__builtin_unreachable)\n#endif\n{source}")),
+        (
+            "expanded_defined",
+            format!("#define CHK defined(__builtin_unreachable)\n#if CHK\n#endif\n{source}"),
+        ),
+        ("skipped_defined", format!("#if 0\n#define CHK defined(__assume)\n#endif\n{source}")),
         ("rewritten_feature_test", source.replace("__has_builtin(x) 0", "__has_builtin(x) x")),
         ("changed_arg", format!("#if 0\n#define false 1\n#endif\n{source}")),
         ("modified_head", format!("#if 0\n#undef __assume\n#endif\n{source}")),

@@ -3204,8 +3204,9 @@ The position must satisfy each step in order.
      its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
-     When A6 is enabled, both policies prefer a complete, nonempty A6 receipt
-     over an independent A5 waiver for the same hazard (WP-5301).
+     With A6 enabled, both policies keep an admitted, known A5 proof.
+     A complete, nonempty A6 receipt can replace a waiver with unknown
+     names for the same hazard (see A5 + A6 composition below).
 
      For placement (WP-5297), an object-like macro whose read replacements
      are exactly `__builtin_unreachable()` or `__assume(false)` can name its
@@ -3298,6 +3299,9 @@ The position must satisfy each step in order.
        relexed skipped definition must have one of these forms. The call
        identifiers have no recorded definition, undefinition, stack change,
        or conditional use other than a direct `__has_builtin` operand.
+       A live or skipped macro definition containing both `defined` and
+       a call identifier blocks the proof, since expansion can introduce
+       a definedness test even when the condition omits the identifier.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
        The queried macro has no undefinition or stack change. Each skipped

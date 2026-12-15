@@ -95,6 +95,55 @@ fn fixed_builtin_test(index: &NeutralityIndex<'_>, pp: &PpRecord) -> bool {
     })
 }
 
+/// A replacement can manufacture a definedness test even when the
+/// condition itself mentions only the wrapper macro ([cpp.cond]).
+fn definition_tests_operand(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+    fn mentions_both(
+        (defined, operand): (TokKind, TokKind),
+        mut tokens: impl Iterator<Item = Token>,
+    ) -> bool {
+        let mut seen_defined = false;
+        let mut seen_operand = false;
+        tokens.any(|t| {
+            seen_defined |= t.kind == defined;
+            seen_operand |= t.kind == operand;
+            seen_defined && seen_operand
+        })
+    }
+    let kinds = |syms: &Interner| {
+        (TokKind::Identifier(syms.intern("defined")), TokKind::Identifier(syms.intern(name)))
+    };
+    let live = kinds(index.syms);
+    if pp.defs().iter().any(|d| mentions_both(live, d.def.body())) {
+        return true;
+    }
+    let syms = Interner::new();
+    pp.skipped_macros().iter().filter(|row| row.is_define()).any(|row| {
+        let Some(text) = index.sm.span_text(row.directive()) else { return true };
+        if !may_spell(index, text, name) || !may_spell(index, text, "defined") {
+            return false;
+        }
+        let Some(tokens) = range_tokens(index.sm, &syms, index.opts, row.hash, row.end, true)
+        else {
+            return true;
+        };
+        mentions_both(kinds(&syms), tokens.into_iter().skip(3))
+    })
+}
+
+fn may_spell(index: &NeutralityIndex<'_>, text: &str, name: &str) -> bool {
+    text.contains(name)
+        || ((text.contains('\\') || index.opts.trigraphs && text.contains("??"))
+            && (text.contains("\\u")
+                || text.contains("\\U")
+                || kiln_lex::clean(
+                    text,
+                    TokKind::Identifier(index.syms.intern(name)),
+                    index.opts.trigraphs,
+                )
+                .contains(name)))
+}
+
 /// A conditional can make a token externally open. The exact direct builtin
 /// feature test for a compiler identifier checks availability, not its macro
 /// definition. Its one-argument zero fallback also ignores the operand.
@@ -103,15 +152,13 @@ fn untested(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
     let syms = Interner::new();
     let operand = TokKind::Identifier(syms.intern(name));
     let builtin_test = TokKind::Identifier(syms.intern("__has_builtin"));
+    if definition_tests_operand(index, pp, name) {
+        return false;
+    }
     let builtin_test_fixed = fixed_builtin_test(index, pp);
     pp.conds().iter().all(|row| {
         let Some(text) = index.sm.span_text(row.condition()) else { return false };
-        let may_spell_operand = text.contains(name)
-            || ((text.contains('\\') || index.opts.trigraphs && text.contains("??"))
-                && (text.contains("\\u")
-                    || text.contains("\\U")
-                    || kiln_lex::clean(text, operand, index.opts.trigraphs).contains(name)));
-        if !may_spell_operand {
+        if !may_spell(index, text, name) {
             return true;
         }
         let Some(tokens) = range_tokens(index.sm, &syms, index.opts, row.cond, row.end, true)
