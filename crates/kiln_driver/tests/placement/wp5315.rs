@@ -687,8 +687,9 @@ fn wp5315_name_absence_is_verified_in_each_command() {
 #[test]
 fn wp5315_forwarded_integer_suffix_in_a_condition() {
     let dir = scratch::scratch("wp5315-forwarded-suffix");
-    // WP-5333 keeps pieces local to the test even when helpers forward
-    // non-literals. An unrelated product is still eligible for closure.
+    // A typed first argument still leaves the suffix prescan open.
+    // Its external replacement can supply more than one token. The
+    // paired controls bind the reached names before the same test.
     let helpers = "#define JOIN(a,b) a##b\n#define ADD_U(v,suffix) JOIN(v##U, suffix)\n#define SUFFIX LL\n#define UINT_C(v) ADD_U(v, SUFFIX)\n";
     let use_site = "#if LIMIT > 0\n#endif\n";
     for (label, defs, limit) in [
@@ -704,47 +705,62 @@ fn wp5315_forwarded_integer_suffix_in_a_condition() {
             "UINT_C(2)",
         ),
     ] {
-        // JOIN and U occur together in the reached lists. JOINU must
-        // be refused even though no written identifier spells that name.
-        for (body, arg, product, open) in
-            [("item_##x", "Info", "item_Info", false), ("J##x", "OINU", "JOINU", true)]
-        {
-            let fixed = format!("#define MK(x) {body}\n");
-            let guarded = format!("#if 1\n{fixed}#endif\n");
-            for (definition, conditional) in [(&guarded, true), (&fixed, false)] {
-                let source = format!(
-                    "{defs}#define LIMIT {limit}\n{use_site}{definition}namespace n {{ int MK({arg}); int end(); }}"
-                );
-                let input = source.as_str();
-                native(&dir, input, &[]);
-                for compat in COMPATS {
-                    for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
-                        with_front_end(&dir, compat, &[], input, scope, |u| {
-                            let cut = before(input, "int end");
-                            let opts = PlacementOptions::off().with_a7_discover_all();
-                            if open {
-                                assert!(u.at_opts(cut, &opts).is_err(), "{label} {scope:?}");
-                                assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
-                            } else if conditional {
-                                replay(&u, cut, &[], &[product]);
-                            } else {
-                                let baseline = u.at_opts(cut, &PlacementOptions::off()).unwrap();
-                                assert!(baseline.assumed_paste_products.is_none());
-                                assert_eq!(u.at_opts(cut, &opts), Ok(baseline));
-                            }
-                            if scope == PpRecordScope::Full {
-                                let result =
-                                    macro_name_status(u.ast, u.sm, u.pp, &[product], &opts);
-                                let expected = if open {
-                                    MacroNameStatus::Unknown(
-                                        super::UnknownNeutralityReason::DerivedTest,
-                                    )
+        for bound in [false, true] {
+            let defs = if bound {
+                format!(
+                    "#define LL LL\n#define STEM STEM\n#define U U\n#define OTHER_ OTHER_\n{}",
+                    defs.replace(
+                        "#if 1\n#define JOIN(a,b) a##b\n#else",
+                        "#define JOIN(a,b) a##b\n#if 0"
+                    )
+                )
+            } else {
+                defs.clone()
+            };
+            // JOIN and U occur together in the reached lists. JOINU must
+            // be refused even though no written identifier spells that name.
+            for (body, arg, product, open) in
+                [("item_##x", "Info", "item_Info", false), ("J##x", "OINU", "JOINU", true)]
+            {
+                let open = open || !bound;
+                let fixed = format!("#define MK(x) {body}\n");
+                let guarded = format!("#if 1\n{fixed}#endif\n");
+                for (definition, conditional) in [(&guarded, true), (&fixed, false)] {
+                    let source = format!(
+                        "{defs}#define LIMIT {limit}\n{use_site}{definition}namespace n {{ int MK({arg}); int end(); }}"
+                    );
+                    let input = source.as_str();
+                    native(&dir, input, &[]);
+                    for compat in COMPATS {
+                        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+                            with_front_end(&dir, compat, &[], input, scope, |u| {
+                                let cut = before(input, "int end");
+                                let opts = PlacementOptions::off().with_a7_discover_all();
+                                if open {
+                                    assert!(u.at_opts(cut, &opts).is_err(), "{label} {scope:?}");
+                                    assert!(u.at_opts(cut, &PlacementOptions::off()).is_err());
+                                } else if conditional {
+                                    replay(&u, cut, &[], &[product]);
                                 } else {
-                                    MacroNameStatus::Absent
-                                };
-                                assert_eq!(result[0].verdict, expected, "{label}");
-                            }
-                        });
+                                    let baseline =
+                                        u.at_opts(cut, &PlacementOptions::off()).unwrap();
+                                    assert!(baseline.assumed_paste_products.is_none());
+                                    assert_eq!(u.at_opts(cut, &opts), Ok(baseline));
+                                }
+                                if scope == PpRecordScope::Full {
+                                    let result =
+                                        macro_name_status(u.ast, u.sm, u.pp, &[product], &opts);
+                                    let expected = if open {
+                                        MacroNameStatus::Unknown(
+                                            super::UnknownNeutralityReason::DerivedTest,
+                                        )
+                                    } else {
+                                        MacroNameStatus::Absent
+                                    };
+                                    assert_eq!(result[0].verdict, expected, "{label}");
+                                }
+                            });
+                        }
                     }
                 }
             }
