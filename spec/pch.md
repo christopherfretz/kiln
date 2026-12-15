@@ -128,7 +128,7 @@ block holding them is read and they are ignored.
 
 ```
 "KILNSNAP"                              8 bytes, the magic
-u32 FORMAT_VERSION                      little-endian (now 338)
+u32 FORMAT_VERSION                      little-endian (now 343)
 kiln_snap stream: u64 SCHEMA_HASH, identity, lookup log
 kiln_snap stream: the roots
 ```
@@ -555,6 +555,10 @@ Version 338 (WP-5094) carries `TemplState::atom_memo_miss` and
 `ConceptState::atom_cache`, so an atomic-constraint cache hit after the
 prefix replays its taint bit or late wait into the reader just as the
 first evaluation did (spec/ast.md §18.14.11, rule O).
+
+Version 343 (WP-5105) requires the producer to account for Rule T's type
+facts and written parts in the existing miss sets (spec/ast.md §18.14.11).
+The Sema root's label in the PCH schema hash records this requirement.
 
 ### SCHEMA_HASH and SHAPE_HASH
 

@@ -282,7 +282,9 @@ use locs::{FileRec, LocTable, SlocRec};
 /// an operand expression lives in an uncarried body.
 /// Version 216 (WP-5111) requires written-reference evidence for reads of
 /// enum underlying and promoted types in the existing extent and key records.
-pub const IMAGE_VERSION: u32 = 216;
+/// Version 221 (WP-5105) requires Rule T's type-fact and written-part
+/// evidence in the existing extent and body miss records.
+pub const IMAGE_VERSION: u32 = 221;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

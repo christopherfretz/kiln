@@ -40491,18 +40491,14 @@ static_assert(o13::value == 5 && o14::value == 1 && o15::value == 3);
     }
 }
 
-/// Keys of `extent-part-gaps.cpp` that are known gaps (WP-5105): a
-/// templated function's body (its ctor-initializers included) reads a
-/// partial selection it does not record, or an unproved `noexcept`, and the
-/// key stays complete.
-const WP5078_PART_GAPS: [&str; 3] = ["alias:P5<int>", "alias:P25<int>", "alias:P30<int>"];
-/// Former gaps of `extent-part-gaps.cpp` that the member and namespace-scope
-/// declaration extents (WP-5068, WP-5062) hold: they charge.
-const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
+/// The declaration and part extents that account for the reads in
+/// `extent-part-gaps.cpp` (spec/ast.md §18.14.11).
+const WRITTEN_PART_CHARGES: [&str; 14] = [
     "alias:P1<int>",
     "alias:P2<int>",
     "alias:P3<int>",
     "alias:P4<int>",
+    "alias:P5<int>",
     "alias:P6<int>",
     "alias:P7<int>",
     "alias:P8<int>",
@@ -40510,18 +40506,15 @@ const WP5078_PART_GAPS_CLOSED: [&str; 11] = [
     "alias:P10<int>",
     "alias:P11<int>",
     "alias:P12<int>",
+    "alias:P25<int>",
+    "alias:P30<int>",
 ];
 
-/// WP-5078 r5 (spec/ast.md §18.14.11): the known gaps of the part read
-/// scopes are pinned open. Each key of `extent-part-gaps.cpp` in
-/// `WP5078_PART_GAPS` stays complete at compat 19 and 22 while its value
-/// flips with `sizeof(int)` against `sizeof(long)` (16 or 8, and 8 or 4 for
-/// the size of `E4`); the array-bound and class-head `alignas` controls over
-/// the same selection charge, and so do the former gaps the member and
-/// namespace-scope declaration extents hold (`WP5078_PART_GAPS_CLOSED`). A
-/// fix for WP-5105 turns the pinned rows to 1.
+/// At both compats a written part charges as its value flips, including
+/// a templated function body and its constructor initializers. The
+/// array-bound and class-head alignment controls charge as well.
 #[test]
-fn wp5078_part_gaps_pinned_open() {
+fn written_parts_account_for_their_reads() {
     use std::fmt::Write as _;
     let src = include_str!("../../../tests/conformance/written_refs/extent-part-gaps.cpp");
     for compat in [19, 22] {
@@ -40540,16 +40533,7 @@ static_assert(p25::value == {v} * 8 && p30::value == {v} * 8);
 "
             );
             let (accounts, dump) = key_accounts("part_gaps_flip.cpp", &twin, compat);
-            for label in WP5078_PART_GAPS {
-                // Known gap, WP-5105: complete although the value flips.
-                assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(0)),
-                    "{label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
-            for label in WP5078_PART_GAPS_CLOSED.iter().chain(&["alias:P15<int>", "alias:P16<int>"])
-            {
+            for label in WRITTEN_PART_CHARGES.iter().chain(&["alias:P15<int>", "alias:P16<int>"]) {
                 assert_eq!(
                     accounts.get(*label),
                     Some(&Some(1)),
@@ -43975,6 +43959,60 @@ fn key_verdicts(
     let out =
         key_closures_of(&tu.ast).into_iter().map(|(l, (_, c, cert))| (l, (c, cert))).collect();
     (out, dump, tu.ast.written_refs.subst_late_charges())
+}
+
+/// Rule T (spec/ast.md §18.14.11): each reader charges the changing
+/// declaration fact at both compats. The same readers certify when the
+/// selection that fixes the fact has a complete account.
+#[test]
+fn type_facts_follow_declarations() {
+    let src = include_str!("../../../tests/conformance/written_refs/type-fixing-declarations.cpp");
+    let clean = src.replace("noexcept(Guard<long>())", "sizeof(long) == sizeof(NARROW)");
+    assert_ne!(src, clean);
+    let readers = [
+        "Size",
+        "Align",
+        "MemberSize",
+        "PatternSize",
+        "AliasSize",
+        "ImportedSize",
+        "Promotion",
+        "Underlying",
+        "Deduced",
+        "Block",
+    ];
+    for compat in [19, 22] {
+        for narrow in ["int", "long"] {
+            for (source, charged) in [(src, true), (clean.as_str(), false)] {
+                let twin =
+                    source.replace("#define NARROW int", &format!("#define NARROW {narrow}"));
+                let (keys, dump, late) =
+                    key_verdicts("type_fixing_declarations.cpp", &twin, compat);
+                let context =
+                    || format!("sizeof({narrow}), compat {compat}, charged={charged}:\n{dump}");
+                assert_eq!(late, 0, "{}", context());
+                for clean in ["Clean", "Wrapped", "ColdBody", "WarmBody"] {
+                    let label = format!("alias:{clean}<int>");
+                    assert_eq!(keys.get(&label), Some(&(false, true)), "{label}: {}", context());
+                }
+                assert_eq!(
+                    keys.get("alias:LaterSize<Later>"),
+                    Some(&(charged, !charged)),
+                    "{}",
+                    context()
+                );
+                for reader in readers {
+                    let label = format!("alias:{reader}<int>");
+                    assert_eq!(
+                        keys.get(&label),
+                        Some(&(charged, !charged)),
+                        "{label}: {}",
+                        context()
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// Runs a holder-charge matrix source (`tests/conformance/written_refs/

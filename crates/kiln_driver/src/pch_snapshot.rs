@@ -56,7 +56,8 @@ pub(crate) const SCHEMA_HASH: u64 = kiln_snap::SchemaHash::new("snapshot", "root
     .field::<Arc<Interner>>("interner")
     .root_field("diagnostics engine", DiagEngine::SNAP_SCHEMA_HASH)
     .root_field("preprocessor", Preprocessor::SNAP_SCHEMA_HASH)
-    .root_field("sema", Sema::SNAP_SCHEMA_HASH)
+    // Older snapshots can omit Rule T's type-fact and written-part misses.
+    .root_field("sema with Rule T type and part evidence", Sema::SNAP_SCHEMA_HASH)
     .field::<kiln_pp::PpRecord>("preprocessing record")
     // The head's lookup log (WP-3275: hashed so a change of its shape is
     // a format change).
@@ -499,7 +500,9 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 338 (WP-5094) adds `TemplState::atom_memo_miss` and
 /// `TemplState::atom_memo_late` for atomic-constraint memo taint and late
 /// waits carried alongside `ConceptState::atom_cache`.
-pub(crate) const FORMAT_VERSION: u32 = 338;
+/// Version 343 (WP-5105) requires Rule T's type-fact and written-part
+/// evidence in the existing extent and body miss sets.
+pub(crate) const FORMAT_VERSION: u32 = 343;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 

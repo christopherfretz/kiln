@@ -958,14 +958,17 @@ impl Sema<'_, '_> {
             let pret = s.ast.types.proto(pty).map(kiln_ast::types::FuncProto::ret)?;
             Some(s.contains_placeholder(pret) || s.contains_undeduced_auto(pret))
         };
-        if self.reach_part_active()
-            && (pat_has_placeholder(self, d) == Some(true)
+        if self.reach_part_active() {
+            if pat_has_placeholder(self, d) == Some(true)
                 || self
                     .ast
                     .redecls_of(d)
-                    .any(|r| r != d && pat_has_placeholder(self, r) == Some(true)))
-        {
-            self.reach_part(crate::written_keys::OnDemandPart::ReturnTypeDeduction, d);
+                    .any(|r| r != d && pat_has_placeholder(self, r) == Some(true))
+            {
+                self.reach_part(crate::written_keys::OnDemandPart::ReturnTypeDeduction, d);
+            } else if self.declared_with_placeholder_return(d) {
+                self.note_deduced_return_body_read(d);
+            }
         }
         let undeduced = |s: &Self| {
             let fty = s.ast.decls.get(d).ty()?;

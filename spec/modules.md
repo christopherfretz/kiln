@@ -6228,7 +6228,9 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 216 (WP-5111) requires
+**Versioning and the fingerprint.** Version 221 (WP-5105) requires Rule T's
+type-fact and written-part evidence in the existing miss records
+(spec/ast.md §18.14.11). Version 216 (WP-5111) requires
 written-reference evidence for reads of enum size, alignment, underlying and
 promoted types in the existing extent and key records (spec/ast.md §18.14.11).
 If a declaration image header names a different version, the preprocessor
@@ -6251,6 +6253,9 @@ the ADL reach of a dependent pattern entry in two bits of the
 `refs` entry's `extra_flags` byte. The reader validates the dependent
 lookup state and drops the reach for a consumer with keys off
 (spec/ast.md §18.12.8).
+
+Version 213 (WP-5243) carries the keys-only written template-id records
+(spec/ast.md §18.18).
 
 Version 192 (WP-4987) carries
 `inst_caller_events` at the end of `refs`: per carried instantiation (its
