@@ -18,6 +18,8 @@ mod wp5315;
 mod wp5332;
 #[path = "placement/wp5333.rs"]
 mod wp5333;
+#[path = "placement/wp5354.rs"]
+mod wp5354;
 #[path = "placement/wp5371.rs"]
 mod wp5371;
 

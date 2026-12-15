@@ -337,21 +337,23 @@ fn close_names(graph: &mut FxHashMap<Symbol, Node>) {
     }
 }
 
+pub(super) struct ResultForUnit {
+    source: usize,
+    opts: kiln_lex::LexOptions,
+    result: Option<()>,
+}
+
 fn cached_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
-    struct ResultForUnit {
-        source: usize,
-        opts: kiln_lex::LexOptions,
-        result: Option<()>,
-    }
     let source = std::ptr::from_ref(index.sm).addr();
-    let cached = pp.cached_condition_reach(|| {
-        Box::new(ResultForUnit { source, opts: index.opts, result: check_unevaluated(index, pp) })
-    });
-    if let Some(unit) = cached.downcast_ref::<ResultForUnit>()
-        && unit.source == source
-        && unit.opts == index.opts
-    {
-        return unit.result;
+    if let Some(facts) = super::record_facts(pp) {
+        let unit = facts.reach.get_or_init(|| ResultForUnit {
+            source,
+            opts: index.opts,
+            result: check_unevaluated(index, pp),
+        });
+        if unit.source == source && unit.opts == index.opts {
+            return unit.result;
+        }
     }
     check_unevaluated(index, pp)
 }

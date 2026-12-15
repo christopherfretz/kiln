@@ -61,8 +61,9 @@ mod placement;
 pub use placement::{
     A5ExternalMacroPolicy, A5UnknownContributor, A7PasteProductPolicy, ArmLiveness,
     AssumedExternalMacros, AssumedObservedArms, AssumedPasteProducts, ExternalMacroNeutrality,
-    ExternalMacroNeutralityEvidence, ExternalMacroUnknown, MacroNamePresence,
-    MacroNamePresenceKind, MacroNameStatus, MacroNameStatusEvidence, NonNeutralMacroProvenance,
+    ExternalMacroNeutralityEvidence, ExternalMacroUnknown, MacroCommandOrigin, MacroDirectiveKind,
+    MacroDirectiveSite, MacroNamePresence, MacroNamePresenceKind, MacroNameStatus,
+    MacroNameStatusEvidence, MacroUnknownCause, MacroUnknownProvenance, NonNeutralMacroProvenance,
     NonNeutralMacroReason, PasteClosure, PasteProduct, PasteProductClass, PasteSite, PasteSiteKind,
     PasteUnclosed, Placement, PlacementAssumptions, PlacementEvidence, PlacementHazard,
     PlacementHazardArm, PlacementHazardReport, PlacementHazardRule, PlacementOptions,
