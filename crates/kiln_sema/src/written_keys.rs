@@ -10321,12 +10321,17 @@ impl Sema<'_, '_> {
                 // Hidden friend functions and friend function templates of a
                 // non-template class without bases are found by ADL without
                 // reading the class's bit (`note_adl_bases_read`): carry the
-                // miss on the friend declaration itself (WP-5095). A member
-                // enum passed as a template argument similarly needs its own
-                // bit for a missed enum-base or enumerator, without charging
-                // clean siblings through the enclosing class (WP-5308).
+                // miss on the friend declaration itself (WP-5095).
                 for d in self.members_declared_after(c, last) {
-                    if self.kind_of(d) == DeclKind::Enum
+                    // A member enum's own declaration follows it into a
+                    // template argument (WP-5308). A fixed enum's values
+                    // cannot change its representation. Its head already
+                    // records direct enum-base misses; retain late waits
+                    // from a head parsed before its declaration existed.
+                    let enum_read = self.kind_of(d) == DeclKind::Enum
+                        && (!missed
+                            || !self.ast.decls.enumeration(d).is_some_and(EnumData::is_fixed));
+                    if enum_read
                         || (self.ast.decls.get(d).misc().friend()
                             != kiln_ast::decl::FriendKind::None
                             && self.is_ns_decl_target(d))

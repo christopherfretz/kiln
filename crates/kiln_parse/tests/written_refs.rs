@@ -47864,6 +47864,7 @@ template <> struct CleanHost<Meta> { enum class Tag : char { v = 0 }; };
 struct MemberBase {
   enum Missed : Pick<noexcept(W<long>()), char, int>::type { m = 0 };
   enum Clean : char { c = 0 };
+  enum class Fixed : int { value = noexcept(W<long>()) ? 1 : 2 };
 };
 
 // Scoped enumeration whose underlying signedness missed (read by builtin `<`
@@ -47947,6 +47948,8 @@ using c_signedness = ReadEnumSignedness<CleanPromo>;
 using c_rule_s_under = ReadEnumUnderlying<CleanHost<Meta>::Tag>;
 using c_rule_s_size = ReadEnumSize<CleanHost<Meta>::Tag>;
 using c_member_base = ReadEnumUnderlying<MemberBase::Clean>;
+using c_fixed = ReadEnumSize<MemberBase::Fixed>;
+using c_fixed_under = ReadEnumUnderlyingSize<MemberBase::Fixed>;
 ";
 
 const WP5097_ENUM_CHARGED: &[&str] = &[
@@ -47997,6 +48000,8 @@ const WP5097_ENUM_CERTIFIED: &[&str] = &[
     "alias:ReadEnumUnderlying<CleanHost<Meta>::Tag>",
     "alias:ReadEnumSize<CleanHost<Meta>::Tag>",
     "alias:ReadEnumUnderlying<MemberBase::Clean>",
+    "alias:ReadEnumSize<MemberBase::Fixed>",
+    "alias:ReadEnumUnderlyingSize<MemberBase::Fixed>",
 ];
 
 /// WP-5097 (spec/ast.md §18.14.11): keys that read the underlying type,
@@ -48030,6 +48035,8 @@ static_assert(r_scoped_cmp::value == {yes} && c_scoped_cmp::value);
 static_assert(c_identity_base::value && c_convertible_base::value);
 static_assert(c_identity_member::value && c_identity_rule_s::value);
 static_assert(r_member_base::value == {yes} && c_member_base::value);
+static_assert((static_cast<int>(MemberBase::Fixed::value) == 1) == {yes});
+static_assert(c_fixed::value == sizeof(int) && c_fixed_under::value == sizeof(int));
 static_assert(c_rule_s_under::value && c_rule_s_size::value == 1);
 static_assert(c_ref::value == 1 && c_arr::value == 2 && __is_same(c_fn_type, char));
 static_assert(c_signedness::value);
