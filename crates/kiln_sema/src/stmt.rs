@@ -20,7 +20,6 @@ use crate::Sema;
 use crate::conv::{self, ConvCtx, SecondStep, StandardConversion};
 use crate::overload::Ics;
 use crate::scope::{Scope, ScopeKind};
-use crate::templ::stack::FrameKind;
 
 /// A label of the current function.
 #[derive(Clone, Debug)]
@@ -2280,9 +2279,8 @@ impl Sema<'_, '_> {
             return moved;
         }
         let _ = f;
-        let tu = self.ast.tu;
         let tl_mark = self.token_less_rollback_mark();
-        let r = self.in_sfinae(FrameKind::ConstraintSubstitution, tu, None, loc, |s| {
+        let r = self.in_constraint_trial(loc, |s| {
             let expr_mark = s.ast.exprs.len();
             s.discarding_pending_uses(|s| {
                 let c = s.convert_for_init(moved, ret, ConvCtx::Return);

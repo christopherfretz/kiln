@@ -1,12 +1,12 @@
 //! Using-declarations recorded at the sites that find their shadows.
 
-use kiln_ast::decl::DeclKind;
+use kiln_ast::decl::{DeclFlags, DeclKind};
 use kiln_ast::written_refs::{
-    REF_INEXACT, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RouteKind,
+    FoundSet, REF_INEXACT, REF_UNRESOLVED, ROUTES_AMBIGUOUS, ROUTES_COMPLETE, RefLookup, RouteKind,
     RouteSetId, SpecRefId, WrittenRefId,
 };
 use kiln_ast::{Ast, DeclId};
-use kiln_source::SourceManager;
+use kiln_source::{SourceManager, fx::FxHashSet};
 
 use crate::{NamespaceRename, OpenDefinitionLookup, decl_identity_key};
 
@@ -26,7 +26,7 @@ pub struct UsingDeclarationBinding {
     pub entity: DeclId,
     /// The entity's parse-independent identity.
     pub entity_key: Box<[u8]>,
-    /// The raw declaration or shadow found by lookup.
+    /// The raw declaration or shadow that supplies this origin.
     pub found: DeclId,
     /// How lookup found the entity.
     pub how: RefLookup,
@@ -79,8 +79,8 @@ pub enum UsingDeclarationRoutes {
     },
     /// Definition-time candidates of a name that has no selected binding.
     Definition {
-        /// Each recorded candidate's own route. An unavailable route for
-        /// one candidate does not erase the others.
+        /// Each recorded candidate's distinct origin routes. An unavailable
+        /// route for one candidate does not erase the others.
         candidates: Vec<Result<UsingDeclarationBinding, UsingRouteUnknown>>,
         /// Which kinds of lookup can add candidates during instantiation.
         open: OpenDefinitionLookup,
@@ -91,7 +91,7 @@ pub enum UsingDeclarationRoutes {
 
 /// Read using-declaration evidence for a written reference in a completed parse.
 ///
-/// Uses only the recorded lookup and shadow links. Different chains to the
+/// Reads the recorded lookup, shadow links, and lexical declaration order. Different chains to the
 /// same selected entity remain distinct. The optional namespace rule is used
 /// for both the entity and introducer keys.
 #[must_use]
@@ -118,7 +118,7 @@ pub fn using_declaration_routes(
             return UsingDeclarationRoutes::Unknown(UsingRouteUnknown::NoBinding);
         }
         return UsingDeclarationRoutes::Definition {
-            candidates: set.decls.iter().map(|d| query.binding(d.decl, d.found, set.how)).collect(),
+            candidates: query.definition_bindings(id, set, routes),
             open: OpenDefinitionLookup {
                 adl: set.adl(),
                 dependent_base: set.dependent_base(),
@@ -195,6 +195,114 @@ impl RouteQuery<'_> {
 
     fn ambiguous(&self, routes: Option<RouteSetId>) -> bool {
         routes.is_some_and(|s| self.ast.written_refs.route_flags_of(s) & ROUTES_AMBIGUOUS != 0)
+    }
+
+    fn origins(&self, raw: DeclId, adl: bool) -> impl Iterator<Item = DeclId> + '_ {
+        std::iter::once(raw).chain(if adl {
+            Vec::new()
+        } else {
+            self.earlier_namespace_shadows(raw)
+        })
+    }
+
+    fn earlier_namespace_shadows(&self, raw: DeclId) -> Vec<DeclId> {
+        let ast = self.ast;
+        let Some(using) = ast.shadow_using(raw) else { return Vec::new() };
+        let mut scope = using;
+        loop {
+            let Some(parent) = ast.decls.lexical_ctx(scope) else { return Vec::new() };
+            scope = parent;
+            if !matches!(ast.decls.get(scope).kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+                break;
+            }
+        }
+        let name = ast.decls.get(raw).name();
+        let target = ast.first(ast.strip_shadow(raw));
+        let kind = ast.decls.get(target).kind();
+        if ast.decls.get(using).kind() != DeclKind::Using
+            || !matches!(
+                ast.decls.get(scope).kind(),
+                DeclKind::Namespace | DeclKind::TranslationUnit
+            )
+            || !(kind.is_function() || kind == DeclKind::FunctionTemplate)
+        {
+            return Vec::new();
+        }
+        let using_owner = ast.modules.owner(using);
+        let shadow_owner = ast.modules.owner(raw);
+        let mut earlier = Vec::new();
+        // The recorded shadow witnesses visibility at the actual lookup.
+        // Its lexical member list proves which using-declarations in this
+        // opening preceded it, even when the lookup table dropped their shadows.
+        let mut members = vec![ast.members(scope)];
+        while let Some(iter) = members.last_mut() {
+            let Some(member) = iter.next() else {
+                members.pop();
+                continue;
+            };
+            if member == using {
+                return earlier;
+            }
+            let decl = ast.decls.get(member);
+            if matches!(decl.kind(), DeclKind::LinkageSpec | DeclKind::Export) {
+                members.push(ast.members(member));
+                continue;
+            }
+            if decl.kind() == DeclKind::Using
+                && decl.name() == name
+                && !decl.has(DeclFlags::INVALID)
+                && ast.modules.owner(member) == using_owner
+            {
+                earlier.extend(ast.using_shadows(member).filter(|&shadow| {
+                    ast.modules.owner(shadow) == shadow_owner
+                        && !ast.decls.get(shadow).has(DeclFlags::INVALID)
+                        && ast.shadow_hider(shadow).is_none()
+                        && ast.first(ast.strip_shadow(shadow)) == target
+                }));
+            }
+        }
+        // Without the witness in this member list, it cannot establish order.
+        Vec::new()
+    }
+
+    fn definition_bindings(
+        &self,
+        id: WrittenRefId,
+        set: FoundSet<'_>,
+        routes: Option<RouteSetId>,
+    ) -> Vec<Result<UsingDeclarationBinding, UsingRouteUnknown>> {
+        let refs = &self.ast.written_refs;
+        let qualified = routes.filter(|&rs| {
+            set.how == RefLookup::Qualified
+                && refs.routes_of(rs).iter().any(|r| matches!(r.kind, RouteKind::Qualified { .. }))
+        });
+        let mut candidates = Vec::new();
+        let mut seen = FxHashSet::default();
+        for d in set.decls {
+            let routes = refs.pattern_ord_route_set_id(id, d.decl).or(qualified);
+            let Some(routes) = routes else {
+                if seen.insert((d.decl, d.found)) {
+                    candidates.push(self.binding(d.decl, d.found, set.how));
+                }
+                continue;
+            };
+            // The found set may coalesce multiple ways of reaching one
+            // candidate. Its representative must not hide other raw origins.
+            let raws: Vec<_> =
+                self.winner_routes(d.decl, Some(routes), false).into_iter().flatten().collect();
+            if raws.is_empty() || (self.is_shadow(d.found) && !raws.contains(&d.found)) {
+                if seen.insert((d.decl, d.found)) {
+                    candidates.push(Err(UsingRouteUnknown::MissingOrigin));
+                }
+                continue;
+            }
+            for raw in raws.into_iter().flat_map(|raw| self.origins(raw, false)) {
+                if seen.insert((d.decl, raw)) {
+                    candidates.push(self.binding(d.decl, raw, set.how));
+                }
+            }
+        }
+        candidates
     }
 
     fn selected(
@@ -301,7 +409,7 @@ impl RouteQuery<'_> {
         let raws =
             self.winner_routes(entity, routes, adl).ok_or(UsingRouteUnknown::MissingOrigin)?;
         let mut alternatives: Vec<UsingDeclarationBinding> = Vec::new();
-        for raw in raws {
+        for raw in raws.flat_map(|raw| self.origins(raw, adl)) {
             if !alternatives.iter().any(|r| r.found == raw) {
                 alternatives.push(self.binding(entity, raw, how)?);
             }

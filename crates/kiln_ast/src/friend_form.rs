@@ -134,6 +134,11 @@ impl Ast {
         *self.decls.cold.friend_bindings.get(d).expect("a friend has a binding")
     }
 
+    /// Recorded friend declarations and their semantic bindings, in unspecified order.
+    pub fn friend_bindings(&self) -> impl Iterator<Item = (DeclId, FriendBinding)> + '_ {
+        self.decls.cold.friend_bindings.iter().map(|(d, &binding)| (d, binding))
+    }
+
     /// The entity `fd`, a `Friend` declaration, declares (WP-5134): the
     /// entity it redeclares, keyed by [`Ast::first`] (a friend of a
     /// templated class's pattern included, [`Ast::link_pattern_friend`]),
