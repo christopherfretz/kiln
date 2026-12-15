@@ -3209,6 +3209,18 @@ The position must satisfy each step in order.
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
 
+     For placement (WP-5297), an object-like macro whose read replacements
+     are exactly `__builtin_unreachable()` or `__assume(false)` can name its
+     own A5 dependency when the call head and argument identifiers have no
+     read or open macro definition and no macro state change. A non-open
+     function-like macro with a bare forwarding replacement to that object
+     macro can carry the same A5 dependency. Ordinary non-alias definitions
+     may coexist with the forwarding definition. Their external names also
+     contribute to the required set. All read definitions still pass
+     the ordinary head-neutrality and Rule B checks. This proof neither
+     waives an open attribute operand under A6 nor establishes per-command
+     neutrality for an uninspected skipped definition.
+
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
      `FrontEnd::external_macro_neutrality(name)`) evaluates one macro name
@@ -16584,10 +16596,36 @@ Over-reporting is acceptable; under-reporting is a defect.
   `decltype` operand would be (an expression operand such as
   `sizeof(E::last)` included), and only its type's layout is read. In a Satisfaction key, a requires-expression is
   the key's own constraint and its requirements are accounted for by
-  the `Constraint` region, so it does not charge as a whole; a compound
-  requirement with `noexcept` charges one miss where it is checked,
-  in every key kind, as does a deduced default of a function template
-  accepted for a call in the key's region. In a VarInit or
+  the `Constraint` region, so it does not charge as a whole. Under a
+  namespace-declaration extent or a constraint-satisfaction evaluation
+  (a `Satisfaction` key scope, or a keyless/trivial satisfaction check
+  running directly under a `ConceptCheck` / `ConstraintsCheck` frame on
+  an enclosing key scope or memo probe extent with no intervening
+  non-`Satisfaction` key scope, non-probe extent, or on-demand frame;
+  WP-5099), three default-deny forms tighten to closed proofs:
+  (1) a non-dependent requires-expression evaluated under the same
+  holder (tracked by a transient per-holder stamp cleared when no holder
+  is open) does not charge as a whole, since every read its requirements
+  made already landed on that holder;
+  (2) a `noexcept(...)` expression and (3) a compound requirement with
+  `noexcept` stay complete when a closed walk mirroring `can_throw`
+  (bounded by the body-closure node budget, failing closed on any
+  dependent, unresolved, or error node) proves every callee, constructor,
+  destructor, elided constructor, allocation/deallocation function,
+  default argument, default member initializer, and indirect/member-pointer
+  function prototype it reads: the callee's exception specification must
+  be resolved (not deferred, uninstantiated, unparsed, or dependent) and
+  proved (`exception_spec_is_proved`, consulting `exc_spec_miss` and its
+  late wait), the function, its pattern, and its template must not carry
+  a missed declaration extent, and any semantic or lexical enclosing
+  class (covering hidden friends) must pass the subobject `extent_miss`
+  walk, rule-S selection check, and subobject base-clause certification
+  check (recording late waits on certified `BaseClause` keys). Under any
+  other holder (`Alias`, `DefaultArg`, `PartialMatch`, `NttpType`,
+  `BaseClause`, class/member extents), `noexcept(...)`, compound
+  `noexcept` requirements, and `requires`-expressions continue to charge
+  by default-deny; a deduced default of a function template accepted for
+  a call in the key's region still charges. In a VarInit or
   ConstexprBody key the key's closing proof (pure forms plus the closed
   rules R1/R2 over the written initializer or return operand,
   default-deny, WP-4996) decides these forms instead: it charges the
@@ -16806,9 +16844,11 @@ Over-reporting is acceptable; under-reporting is a defect.
   initialization read scope see the classes they read, but not a partial selection they do not
   record nor an unproved `noexcept` they evaluate: `int a = sizeof(Pick<noexcept(W<long>()), A8, A16>::type)`, `int m = noexcept(W<long>())
   ? 8 : 16`, and a class head's `alignas(v)` over a variable so initialized, leave their keys
-  complete although the value follows the `noexcept`. This is a known limit (WP-5105), pinned
-  open by `extent-part-gaps.cpp`; the member and namespace-scope declaration extents (WP-5068,
-  WP-5062) hold all of these parts but a templated function's body, so only that one stays open. When the scope misses it marks the part's owner: the
+  complete when that scope alone holds them, although the value follows the `noexcept`
+  (WP-5105). In `extent-part-gaps.cpp` the member and namespace-scope declaration extents
+  (WP-5068, WP-5062) cover the non-body cases. Required evaluations of template arguments
+  (WP-5084) account for the two constexpr function bodies and the constructor initializer.
+  When the scope misses it marks the part's owner: the
   parameter, the field, the enumerator, or the class or enumeration whose head it is enters
   `extent_miss`; the function's first declaration enters `body_miss` (its body;
   its `extent_miss` bit stands for its declaration extent, which a candidate probes, so a
@@ -16956,7 +16996,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   above, a class-property trait (T1: `__is_empty`, `__is_final`, `__is_polymorphic`, `__is_abstract`,
   `__is_aggregate`, the trivially/standard-layout/literal/destructible/relocatable traits,
   `__has_trivial_*`, `__has_virtual_destructor`, `__has_unique_object_representations`,
-  `__is_base_of`, `__is_virtual_base_of`) and an operation trait (T2: `__is_constructible`,
+  `__is_base_of`, `__is_virtual_base_of`, `__is_layout_compatible`,
+  `__is_pointer_interconvertible_base_of`; WP-5099) and an operation trait (T2: `__is_constructible`,
   `__is_assignable`, `__is_convertible`, `__is_invocable` and their nothrow/trivially forms,
   `__reference_*_from_temporary`, `__has_nothrow_*`, `__builtin_*_synthesizes_from_spaceship`) read only extents:
   operand class completions, the overload resolution, access and deletedness they perform, and the member
@@ -17309,20 +17350,15 @@ Over-reporting is acceptable; under-reporting is a defect.
   body part of the namespace-scope declaration of a variable whose whole initializer is the
   lambda-expression (the variable's type is the closure's, its value the closure object); a miss of
   the body alone charges every other declarator, since a constant evaluation in the declaration may
-  call it (an immediately invoked lambda). The body's miss goes to the closure's call operator,
-  static invoker and conversion function instead, so a use naming one of them (a call, wherever the
-  closure object came from: the variable, a copy, a prvalue of its type) charges, while the closure
-  type alone (`decltype(f)`) does not. A lambda in a function body is the same, so a trait over
-  its closure charges too (a generic lambda's body only as far as the coverage rule below holds
-  it). The bits are carried by `extent_miss`, so the accounts do not depend on
-  order, PCH or module images. Conservative charges (fail closed): an overload set with a missed member
+  call it (an immediately invoked lambda). The miss goes to the call operator's body bit. A
+  constant evaluation that reaches the call operator reads the bit, including a call through a
+  closure object, a copy, a prvalue of its type, or a function pointer. A read of the closure
+  type, call type or invocability that uses only a written signature leaves the body bit unread.
+  Conservative charges (fail closed): an overload set with a missed member
   charges every call that considers it (its signature is read for viability); another enumerator of a
   missed unscoped enumeration charges (the promoted type depends on the enumeration's range); a closure
   with a deduced return type charges as a whole (a generic lambda's only as far as the coverage rule
-  below holds its body); a closure whose body under a written return type
-  missed charges every use naming its call operator, static invoker or conversion function, even an
-  unevaluated one that reads only the call's type or its invocability (`decltype(f())`, an
-  invocability trait), which do not depend on the body; and a `constexpr` or `const` variable whose
+  below holds its body); and a `constexpr` or `const` variable whose
   initializer missed charges every use, even one that reads only its type (`decltype(v)`) or its
   address (`&v`), which do not depend on the initializer.
   Coverage is a rule, not a list. A namespace-scope declaration's extent holds every non-dependent
@@ -17376,23 +17412,25 @@ Over-reporting is acceptable; under-reporting is a defect.
   watched from its start to its end on the extent that holds its reads: under a written return type
   the innermost namespace-scope declaration's extent (which holds the body out of the declaration) or
   another open extent that is the holder (a class's, an enclosing closure's); under a deduced return
-  type the closure's own declaration extent. A charge that extent takes in that span is the body's own
+  type the closure's own declaration extent. With no open holder, a constexpr lambda's body
+  opens its own body extent, including in an ordinary block. A charge in that span is the body's own
   miss, whatever the extent had taken before. It puts the call operator's first declaration in
   `body_miss`: for a generic lambda (an `auto` parameter, a C++23 explicit object parameter) the
   pattern of the call operator template, which every specialization reads through its pattern, so a
   constant evaluation that calls the operator or any of its specializations charges, whether or not
   the call names it (an overloaded `operator()` on a closure object whose type came from a default
-  template argument names nothing a naming probe sees). Under a namespace-scope declaration the call
-  operator (and its template), static invoker and conversion function also go to `extent_miss`,
-  wherever the lambda-expression is written in the declaration (an initializer, a template-head
-  default argument, an alias-declaration's type), so a use naming one charges. The bits are carried
-  by `body_miss` and `extent_miss` (PCH snapshots and module images): no format change. Not covered:
+  template argument names nothing a naming probe sees). During a constant evaluation, an executed
+  indirect call to the closure's invoker or static call operator reads the call operator's body
+  bit after the callee is prepared. During indirect-call observation a value-only cache can
+  supply the result of a call only when a previous observed evaluation executed no indirect
+  call on the path. PCH snapshots and module images
+  carry `body_miss`. Not covered:
   a body read that raises no charge where it is written (an unproved form over a part an earlier read
   already formed, such as `noexcept` over an exception specification already instantiated) sets no
   bit; only an evaluation's body closure re-checks it (in a concept definition, the definition's own
   walk does, below). The bit is read where `body_miss` is read for any function (a
-  constant evaluation's body closure, a written body's pattern check); a use that does not evaluate
-  the call reads the callers' `extent_miss` bits only.
+  constant evaluation's body closure, a written body's pattern check). A use of the signature
+  alone can still read a declaration extent, including the deduction of a return type.
   **Concept bits** (WP-5125). A concept definition is the holder of its constraint-expression's
   non-dependent reads, which are made under the concept's namespace-scope declaration extent. At the
   end of the constraint-expression a walk reaches every operand of it through a closed visitor (one
@@ -17490,7 +17528,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   contextual size and alignment query also accounts for an enumeration's layout
   when a trait reads an enum field's size or a `__builtin_bit_cast` compares
   operand sizes. This includes failed substitutions and the library spelling
-  `std::has_unique_object_representations_v`. The underlying-type query accounts
+  `std::has_unique_object_representations_v`. Forming a `sizeof` or `alignof` expression
+  checks operand validity without reading a complete enumeration's representation.
+  Consuming the resulting size or alignment still reads its layout.
+  The underlying-type query accounts
   for the reads made by `__underlying_type(U)`, `__make_signed(U)` and
   `__make_unsigned(U)`. Numeric value conversions to and from an enumeration
   account for the representation at the conversion.
@@ -17502,17 +17543,24 @@ Over-reporting is acceptable; under-reporting is a defect.
   to a fixed arithmetic type. That check and a use of the enumeration's type identity can keep
   their certificates. An unevaluated use still reads the representation if it checks
   narrowing, computes a promoted type, or compares competing arithmetic conversion sequences
-  whose rank depends on promotion.
+  whose rank depends on promotion. Built-in equality and relational comparisons of two operands
+  of the same enumeration type can check validity and yield the type `bool` without charging
+  for their common promotion. Computing the comparison value still accounts for the promotion.
   A variable's initializer publishes its miss
   under the first declaration (WP-5058), so a value read bound before the definition sees the bit
   after the definition, including for an out-of-line static data member. Rule H above accounts
   for missed explicit and partial specialization heads where the key reads their selection.
   `extent-namespace-read-coverage.cpp` pins these readers and their clean and order cases (WP-5111).
-  An unevaluated operand in a namespace-scope declaration (`noexcept`, a
-  requires-expression, a trait the walk does not count as proved) charges it by default-deny even over
-  non-template classes with no miss: such a class's facts can be formed through a read whose bit is
-  kept on its own declaration (such as a concept definition or requires-clause), not the class's. A type trait the walk
-  counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
+  Under a namespace-scope declaration extent (and under a constraint-satisfaction evaluation,
+  WP-5099), `noexcept(...)`, a compound `noexcept` requirement, and a same-holder
+  `requires`-expression stay complete when their closed proofs pass (above), and
+  `__is_layout_compatible` and `__is_pointer_interconvertible_base_of` are accounted as T1
+  class-property traits (with `__is_layout_compatible` also checking every enumeration operand or
+  enumeration subobject field's underlying-type proof); they charge whenever a read touches a missed
+  class, subobject, base choice, selection fact, exception specification, default argument, default
+  member initializer, or enumeration underlying type. Unproved unevaluated forms (`typeid`,
+  `__builtin_offsetof`, T3 traits, array and expression traits) still charge by default-deny. A type
+  trait the walk counts as proved (a T1/T2 trait evaluated under the declaration's extent, such as
   `__is_nothrow_constructible`, `__is_nothrow_assignable` or `__is_nothrow_destructible`) and `sizeof`
   or `alignof` over a fixed-layout class whose facts came from a `constexpr` function's or a generic
   lambda's body charge through the body closure (WP-4641), conservatively, at namespace scope and in a
@@ -17526,17 +17574,23 @@ Over-reporting is acceptable; under-reporting is a defect.
   in a template's definition, where it records what the body reads
   non-dependently, for every specialization), and so has the instantiated
   body of a `constexpr` function template specialization or class template
-  member. It records only what the body reads: a specialization whose
-  extent missed, an unproved exception specification, a trait's read set.
-  What an evaluation in the body (a speculative fold, a local constant)
-  cannot prove is no read of the body, and every key that evaluates the
-  function proves it again through the body closure below: under a body
-  extent, the root walk, its closure and an evaluation's on-demand parts
-  charge the holder below the body extents (a class extent re-opened for a
-  placeholder member's body, an enclosing key or attempt, as without body
-  extents), and with no such holder they do not run, so neither a lambda,
-  `new`, `__func__` nor a function template call in a body puts its
-  function in `body_miss`, and parsing a body walks no callee closure. A
+  member. It records what the body reads: a specialization whose extent
+  missed, an unproved exception specification, a trait's read set, and
+  reads of required constant evaluations whose results can be folded into
+  the body (WP-5084). These include template arguments, `if constexpr`
+  conditions, local `constexpr` initializers, constraint satisfaction
+  ([temp.constr.atomic]/3), and instantiated `static_assert` conditions
+  ([dcl.pre]). Executed indirect calls to lambda operators contribute their
+  body evidence too. On a cold satisfaction check the temporary memo extent
+  passes its miss or late wait to the body that requested the result, as on
+  a cache hit. The body extent inside an on-demand instantiation frame owns
+  required evaluations even when the frame has no key. The enclosing
+  holder keeps its own accounting. Speculative folds and on-demand part
+  discovery for an enclosing evaluation charge the holder below the body
+  extents (a class extent re-opened for a placeholder member's body, an
+  enclosing key or attempt), and with no such holder the speculative walk
+  does not run. Every key that evaluates the function checks the operations
+  that remain in the body through the closure below. A
   miss there puts the defining function's first declaration in
   `body_miss`, which a PCH and a module image carry, and is also observed
   by the holder below (a class extent re-opened for a placeholder member's
@@ -17570,20 +17624,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   function). It is bounded by 4096 statement and expression nodes, a
   property of the call graph: a key whose evaluation reaches a larger
   closure charges (a fail-closed over-charge), the function itself not
-  being in `body_miss`. Cost, with keys on only (without
-  `-fkiln-written-ref-keys` no body extent opens and no closure is
-  walked): the closure is walked again by every evaluation that reaches
-  it, linear in the evaluations and bounded by the cap; parsing a body
-  walks none (its speculative folds run no walk). On a chain of
-  `constexpr` functions each calling the previous one, the parse with no
-  key is within measurement noise of what it was without body extents
-  (125 to 4000 functions), and 50 keys each evaluating a closure just
-  under the cap (225 functions) make the parse about 1.5 times as costly,
-  about 2 ms per key in a debug build; past the cap the walk stops at
-  the cap. On real code (all the libstdc++ headers, LLVM's support
-  library) the difference is within measurement noise. A per-function memo of the
-  closure's verdict, kept until a miss is recorded, is planned follow-up
-  work. `body_miss` is fixed at the body's definition, so the account
+  being in `body_miss`. A completed walk of a plain non-dependent
+  namespace function that reads only parameters and names other such
+  functions can reuse its local node count and outgoing declarations
+  for the same definition in the same body-miss generation (WP-5083).
+  The walk counts each distinct body once toward the 4096-node budget.
+  An evaluation with a single body root can reuse that root's
+  completed closure when every body in it was formed and independent
+  of the holder. Reads that need a holder's proof or delegation run in
+  that holder again. Published and imported body misses and snapshot
+  replacement advance the generation. Other declaration misses leave
+  the memo valid. Pending body reads still replay for their holders.
+  The memo remains transient. With
+  only body extents open, a speculative fold skips even the root
+  walk setup. `body_miss` is fixed at the body's definition, so the account
   does not depend on whether the call's value was computed before
   (`constexpr int c = N2::f();` ahead of `FX<N2>`) or on evaluation order.
   **Body bits are late-read on every path** (WP-5131). A body that ends
@@ -17608,10 +17662,8 @@ Over-reporting is acceptable; under-reporting is a defect.
   bit, so a body that relied on a late-charged key left every key that
   evaluated it certified (`late-charge-constexpr-body.cpp`; the module
   twins carry the pending bit through a declaration image).
-  Not covered: a lambda's call operator defined outside every `constexpr`
-  body (a namespace-scope lambda) has no body extent (its body's own miss
-  is the pattern bit above, WP-5089), and a namespace-scope variable's
-  initializer. A
+  Lambda call operators use their body bits as described above. This rule
+  leaves a namespace-scope variable's initializer outside a function body. A
   specialization's own completion is linked as for any other read. The class's own `BaseClause` key
   holds a charge of its base-specifier choice and the class stays out of `extent_miss` (D2), so a
   member the class declares itself, found by a lookup that never enters the bases, stays complete
@@ -17670,10 +17722,16 @@ Over-reporting is acceptable; under-reporting is a defect.
   probed, so reuse charges as the first formation did, and a computed specification is proved only when
   it is not in `exc_spec_miss`. A T2 evaluation also walks its built operation expression (unevaluated
   operands skipped, at most 4096 nodes, else a charge): each default argument and default member
-  initializer is reached, and for a nothrow trait each named function's exception specification. The
-  traits `__is_complete_type`, `__builtin_is_structural`, `__is_layout_compatible`,
-  `__is_pointer_interconvertible_base_of`, `__builtin_structured_binding_size`, unlisted traits, array
-  and expression traits stay charged (T3).
+  initializer is reached, and for a nothrow trait each named function's exception specification.
+  `__is_layout_compatible` (T1, WP-5099) additionally walks enumeration operands and enumeration
+  non-static data members in the operand classes' subobject closures (arrays peeled, up to the
+  subobject walk depth cap), charging the current holder and any open variable-initialization read
+  scope if any enumeration's underlying type is unproved (missed extent bit, rule-S selection miss on
+  its enclosing class, missed enumerator values when unfixed, or dependent pattern enumerators) or if
+  either operand is incomplete; `__is_pointer_interconvertible_base_of` (T1, WP-5099) likewise
+  charges on an incomplete derived operand. The traits `__is_complete_type`,
+  `__builtin_is_structural`, `__builtin_structured_binding_size`, unlisted traits, array and
+  expression traits stay charged (T3).
   A committed PartialMatch, DefaultArg, or NttpType key also accounts for
   these dependent value uses. An Alias key counts the misses of this
   evaluation walk (calls, constructions, default member initializers,
@@ -21519,8 +21577,22 @@ for the pattern and its applicable enclosing patterns and template family.
 An observed substitution with no concrete witness gives `Unknown`.
 Explicit instantiation declarations remain absence barriers, including
 those that affect members, unless an independent local instance is
-proved. Keys-off, incomplete, carried-prefix, module and artifact runs
-cannot prove absence. The instantiation record is transient.
+proved. Runs with keys disabled, incomplete runs, module runs and
+artifact runs cannot prove absence. This restriction covers prefix and
+header-unit producers, runs that record an image, and both producers
+and consumers of carried constants. A PCH continuation follows the
+narrower rule below. The instantiation record is transient.
+
+A PCH continuation with keys enabled starts a fresh observer before
+parsing the suffix (WP-5285). The last declaration ID in the prefix
+bounds the carried declarations. The query checks the canonical first
+declarations of the operator's owner and its enclosing patterns and
+template family. A prefix declaration anywhere on that chain gives
+`Unknown(Artifact)`, even when the definition or a use appears in the
+suffix. A wholly suffix-owned pattern can use the ordinary verdicts
+after the continuation seals. The same boundary limits the verifier's
+touch check. An import or an incomplete record still prevents sealing.
+
 Unattributed template work prevents a seal. Local conversion and overload
 trials, including C++20 implicit move and builtin trait probes, can leave
 the seal intact. Template work they trigger is still attributed. A reflect

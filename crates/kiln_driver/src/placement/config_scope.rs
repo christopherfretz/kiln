@@ -792,6 +792,30 @@ struct CanonDef {
     tokens: Vec<CanonTok>,
 }
 
+/// Shapes that may close an otherwise opaque A5 alias after the whole unit
+/// has been read. A forwarding alias can coexist with ordinary definitions.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum A5CallAlias {
+    #[default]
+    Unseen,
+    Terminal,
+    Forward(Symbol),
+    Ordinary,
+    Unclosed,
+}
+
+impl A5CallAlias {
+    fn record(&mut self, next: Self) {
+        *self = match (*self, next) {
+            (Self::Unseen, next) => next,
+            (old, next) if old == next => old,
+            (forward @ Self::Forward(_), Self::Ordinary)
+            | (Self::Ordinary, forward @ Self::Forward(_)) => forward,
+            _ => Self::Unclosed,
+        };
+    }
+}
+
 /// Classification of one top-level comma piece passed to a callee inside a
 /// `#define` body, used to propagate LHS-of-`##` parameter positions (Rule P).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1031,6 +1055,7 @@ struct NameEntry {
     /// (`#define A B` or `#define A(x) B(x)`, optionally parenthesized) whose
     /// expansion target cannot be closed locally for A5 name tracking (WP-5278).
     has_alias_def: bool,
+    a5_call_alias: A5CallAlias,
     /// Complete set of canonical external-macro names assumed head-neutral
     /// under A5 for this symbol's transitive closure (computed in `finalize`,
     /// WP-5278). Non-`None` whenever `hot && !hot_a5`.
@@ -1360,6 +1385,7 @@ impl NameTable {
         let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
         let is_alias = is_alias_def(interner, name, &canon);
+        let a5_call_alias = classify_a5_call_alias(interner, &canon, is_alias);
         let is_live_op = matches!(
             a6_prov,
             MacroA6Provenance::Live { .. } | MacroA6Provenance::Unmapped { is_live: true }
@@ -1464,6 +1490,7 @@ impl NameTable {
         e.has_type_head_keyword |= parsed.has_type_head_keyword;
         e.has_non_inert_pragma |= has_non_inert_pragma;
         e.has_alias_def |= is_alias;
+        e.a5_call_alias.record(a5_call_alias);
         e.cc |= parsed.cc;
         e.has_paste |= parsed.has_paste;
         e.paste_lhs_params |= parsed.paste_lhs_params;
@@ -1537,6 +1564,43 @@ impl NameTable {
         }
     }
 
+    /// Prove the exact terminal call (and one forwarding hop) without changing
+    /// openness, stability, or any of the ordinary head-neutrality checks.
+    fn close_a5_call_aliases(&mut self) {
+        if self.all_unstable {
+            return;
+        }
+        let terminals: FxHashSet<_> = self
+            .entries
+            .iter()
+            .filter_map(|(&sym, e)| {
+                (e.a5_call_alias == A5CallAlias::Terminal
+                    && !e.platform_def
+                    && !e.has_undef
+                    && !self.pragma_pushed_or_popped.contains(&sym)
+                    && e.body_refs.iter().all(|r| {
+                        self.entries.get(r).is_none_or(|ref_entry| {
+                            !ref_entry.has_def()
+                                && !ref_entry.is_open()
+                                && !ref_entry.unstable_evidence
+                        })
+                    }))
+                .then_some(sym)
+            })
+            .collect();
+        for (&sym, e) in &mut self.entries {
+            let closed_forwarder = matches!(e.a5_call_alias, A5CallAlias::Forward(target)
+                if terminals.contains(&target))
+                && !e.is_open()
+                && !e.platform_def
+                && !e.has_undef
+                && !self.pragma_pushed_or_popped.contains(&sym);
+            if terminals.contains(&sym) || closed_forwarder {
+                e.has_alias_def = false;
+            }
+        }
+    }
+
     /// Runs the fixpoint closures for `cc*`, `paste*`, `unclosable_paste`, B3,
     /// Rule P, `hot*`, `unstable*`, `unstable_a6*`, `BoundaryEffect`, and
     /// `fixed_braces`.
@@ -1548,6 +1612,7 @@ impl NameTable {
         interner: &Interner,
         cond_arm_map: &CondArmMap,
     ) {
+        self.close_a5_call_aliases();
         let syms: Vec<Symbol> = self.entries.keys().copied().collect();
 
         // 1. Seed `paste_star` from `has_paste`, then close `cc*` and `paste*`
@@ -13274,6 +13339,34 @@ fn is_alias_def(interner: &Interner, name: Symbol, canon: &CanonDef) -> bool {
         }
     }
     false
+}
+
+fn classify_a5_call_alias(interner: &Interner, def: &CanonDef, is_alias: bool) -> A5CallAlias {
+    if !is_alias {
+        return A5CallAlias::Ordinary;
+    }
+    match def.tokens.as_slice() {
+        [CanonTok::Ident(id), CanonTok::Punct(Punct::LParen), CanonTok::Punct(Punct::RParen)]
+            if !def.func_like && interner.as_str(*id) == "__builtin_unreachable" =>
+        {
+            A5CallAlias::Terminal
+        }
+        [
+            CanonTok::Ident(id),
+            CanonTok::Punct(Punct::LParen),
+            CanonTok::Ident(arg),
+            CanonTok::Punct(Punct::RParen),
+        ] if !def.func_like
+            && interner.as_str(*id) == "__assume"
+            && interner.as_str(*arg) == "false" =>
+        {
+            A5CallAlias::Terminal
+        }
+        [CanonTok::Ident(target)] if def.func_like && !def.variadic => {
+            A5CallAlias::Forward(*target)
+        }
+        _ => A5CallAlias::Unclosed,
+    }
 }
 
 /// Checks whether a `MacroDef`'s body token slice is a bare macro alias
