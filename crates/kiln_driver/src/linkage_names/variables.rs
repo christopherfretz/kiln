@@ -1,7 +1,8 @@
 //! Storage, guards and Itanium TLS auxiliaries.
 use kiln_abi::emission::VariableInstantiation;
+use kiln_ast::Ast;
 use kiln_ast::attr::AttrKind;
-use kiln_ast::decl::TlsKind;
+use kiln_ast::decl::{PayloadClass, TlsKind};
 use kiln_ast::static_init::{StaticDestruction, StaticInit};
 
 use super::{
@@ -9,7 +10,36 @@ use super::{
     PendingSymbol, Record, Symbols, Unknown, mangle, symbol,
 };
 
+// A written specialization can be lexically at namespace scope. Its
+// semantic context still determines membership ([class.static.data]).
+pub(super) fn is_member(ast: &Ast, d: DeclId) -> bool {
+    ast.decls
+        .get(d)
+        .ctx()
+        .is_some_and(|c| ast.decls.get(c).kind().payload() == PayloadClass::Record)
+}
+
+pub(super) fn definition(ast: &Ast, d: DeclId) -> Option<DeclId> {
+    // An out-of-class member partial without an initializer only
+    // declares the member, even when the concrete node is itself
+    // lexically at namespace scope (Sema::instantiate_var_spec_decl).
+    if let Some((_, info)) = ast.spec_info(d)
+        && info.from_args.is_some()
+        && is_member(ast, d)
+        && ast.decls.var(info.from).is_some_and(|v| v.init.is_none())
+    {
+        return None;
+    }
+    ast.redecls_of(d).find(|&r| ast.is_var_definition(r))
+}
+
 impl Record<'_> {
+    // Initializers and emission belong to the concrete specialization,
+    // but its synthesized declaration may point into the class body.
+    pub(super) fn definition_location(&mut self, d: DeclId) -> Option<super::LinkageLocation> {
+        self.location(self.ast.out_of_line_var_instantiation(d).unwrap_or(d))
+    }
+
     pub(super) fn variable_emission(&self, d: DeclId, def: Option<DeclId>) -> Emission {
         let ast = self.ast;
         if ast.alias_definition(d).is_some() || ast.weakref_target(d).is_some() {

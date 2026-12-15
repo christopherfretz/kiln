@@ -5,6 +5,7 @@
 use crate::Ast;
 use crate::decl::{DeclKind, VarStorage};
 use crate::ids::DeclId;
+use crate::templates::SpecKind;
 
 impl Ast {
     /// Whether variable `v` is a static data member declared in its class
@@ -27,6 +28,33 @@ impl Ast {
             && self.decls.var(first).is_some_and(|x| x.spec.is_inline() && x.spec.is_constexpr())
     }
 
+    /// Written definition selected for an instantiation of a static member
+    /// variable template that is listed in its class ([temp.inst]/7).
+    /// Its synthesized lexical context is the class even when the pattern
+    /// supplying the definition is at namespace scope.
+    pub fn out_of_line_var_instantiation(&self, v: DeclId) -> Option<DeclId> {
+        let var = self.decls.var(v)?;
+        let (_, info) = self.spec_info(v)?;
+        if !matches!(
+            info.kind,
+            SpecKind::ImplicitInstantiation | SpecKind::ExplicitInstantiationDefinition
+        ) || !self.is_in_class_static(v)
+            || self.is_in_class_static(info.from)
+        {
+            return None;
+        }
+        let pattern = self.decls.var(info.from)?;
+        // A member partial specialization without an initializer only
+        // declares the member. An unevaluated reference can select a
+        // pattern without instantiating its initializer.
+        if (info.from_args.is_some() && pattern.init.is_none())
+            || (pattern.init.is_some() && var.init.is_none())
+        {
+            return None;
+        }
+        self.is_var_definition(info.from).then_some(info.from)
+    }
+
     /// Whether variable declaration `v` is a definition ([basic.def]/2;
     /// clang `VarDecl::isThisDeclarationADefinition`, a tentative
     /// definition counting as a definition). False for a declaration that
@@ -46,7 +74,8 @@ impl Ast {
     ///   tentative definition (C [6.9.2]/2) and a block-scope variable.
     pub fn is_var_definition(&self, v: DeclId) -> bool {
         if self.is_in_class_static(v) {
-            return self.decls.var(v).is_some_and(|x| x.spec.is_inline());
+            return self.decls.var(v).is_some_and(|x| x.spec.is_inline())
+                || self.out_of_line_var_instantiation(v).is_some();
         }
         if self.redundant_constexpr_member_redecl(v) {
             return false;
