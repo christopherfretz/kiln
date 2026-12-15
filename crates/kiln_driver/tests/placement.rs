@@ -14620,6 +14620,350 @@ fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
     }
 }
 
+/// [cpp.cond], [dcl.inline], [dcl.attr.grammar], [class.access.spec], [class.dtor].
+#[test]
+fn wp5303_feature_test_attributes_preserve_function_scope() {
+    let dir = scratch::scratch("wp5303-attribute-chain");
+    let source = "\
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define ATTR __forceinline
+#else
+#define ATTR inline
+#endif
+struct C { ATTR void f() {} };
+int cut;
+";
+    let cpp = source
+        .replace("__has_attribute(always_inline)", "__has_cpp_attribute(nodiscard)")
+        .replace("inline __attribute__((always_inline))", "[[nodiscard]] inline")
+        .replace("void f() {}", "int f() { return 1; }");
+    let feature = source.replace("__has_attribute(always_inline)", "__has_feature(cxx_rtti)");
+    let extension = feature.replace("__has_feature", "__has_extension");
+    let destructor = "\
+#if __has_cpp_attribute(gnu::always_inline)
+#define ATTR [[gnu::always_inline]] inline
+#else
+#define ATTR __declspec(noinline) inline
+#endif
+struct S { protected: ATTR ~S() {} };
+int cut;
+";
+    let public = destructor.replace("protected:", "public:");
+    let private = destructor.replace("protected:", "private:");
+    let combined = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for src in [source, &cpp, &feature, &extension, destructor, &public, &private] {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let cut = src.find("int cut").unwrap();
+                for options in [&PlacementOptions::off(), &combined] {
+                    let ev = u
+                        .at_opts(cut, options)
+                        .unwrap_or_else(|e| panic!("{compat} {src} {options:?} {e:?}"));
+                    assert!(ev.assumptions.contains(PlacementAssumptions::R2_HEAD_NEUTRAL_MACRO));
+                }
+            });
+        }
+    }
+}
+
+/// A system fallback can erase a GNU attribute. It cannot introduce a
+/// scope token in its place ([cpp.replace], [namespace.def]).
+#[test]
+fn wp5303_system_attribute_eraser_must_be_empty() {
+    let dir = scratch::scratch("wp5303-system-attribute");
+    let system = dir.join("system");
+    std::fs::create_dir_all(&system).unwrap();
+    let args = ["-isystem", system.to_str().unwrap()];
+    let src = "\
+#include <platform.h>
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#else
+#define ATTR inline
+#endif
+ATTR void f() {}
+int cut;
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for replacement in ["", "namespace moved {"] {
+            std::fs::write(
+                system.join("platform.h"),
+                format!("#if 0\n#define __attribute__(x) {replacement}\n#endif\n"),
+            )
+            .unwrap();
+            with_front_end(dir.as_ref(), compat, &args, src, PpRecordScope::Full, |u| {
+                let verdict = u.at(src.find("int cut").unwrap());
+                assert_eq!(
+                    verdict.is_ok(),
+                    replacement.is_empty(),
+                    "{compat} {replacement:?} {verdict:?}"
+                );
+            });
+        }
+    }
+}
+
+/// [cpp.cond], [cpp.replace], [cpp.pragma]: the proof needs a closed
+/// definition history, even when the visible alternatives look harmless.
+#[test]
+fn wp5303_specifier_rejects_open_or_unstable_definitions() {
+    let dir = scratch::scratch("wp5303-specifier-history");
+    let system = dir.join("system");
+    std::fs::create_dir_all(&system).unwrap();
+    std::fs::write(system.join("platform.h"), "#if 0\n#define ATTR inline\n#endif\n").unwrap();
+    let chain = "\
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#else
+#define ATTR inline
+#endif
+";
+    let use_site = "ATTR void f() {}\nint cut;\n";
+    let guarded = format!("#ifndef ATTR\n{chain}#endif\n{use_site}");
+    let ordinary = format!("{chain}{use_site}");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let refuse = |label: &str, src: &str, args: &[&str]| {
+            with_front_end(dir.as_ref(), compat, args, src, PpRecordScope::Full, |u| {
+                let verdict = u.at(before(src, "int cut"));
+                assert!(
+                    matches!(verdict, Err(R::ConditionalArmChangesScope { .. })),
+                    "{label} {compat} {verdict:?}"
+                );
+            });
+        };
+        refuse("open", &guarded, &[]);
+        refuse("command_line", &guarded, &["-DATTR=inline"]);
+        // Here the only definition of the specifier is in a skipped arm.
+        refuse(
+            "no_live_definition",
+            "#if __has_feature(never_available)\n#define static inline\n#endif\nstatic void f() {}\nint cut;\n",
+            &[],
+        );
+        // With an external definition the same cut can fall inside a namespace.
+        refuse("namespace", &format!("{guarded}}}\n"), &["-DATTR=namespace moved {"]);
+        refuse(
+            "platform",
+            &format!("{ordinary}#include <platform.h>\n"),
+            &["-isystem", system.to_str().unwrap()],
+        );
+        // Keep state changes after the cut to isolate their effect on ATTR.
+        for (label, suffix) in [
+            ("skipped_undef", "#if 0\n#undef ATTR\n#endif\n"),
+            ("redefine", "#undef ATTR\n#define ATTR inline\n"),
+            ("conflict", "#define ATTR inline\n"),
+            ("stack", "#pragma push_macro(\"ATTR\")\n#pragma pop_macro(\"ATTR\")\n"),
+            // A bare stack-operation token taints the whole macro table.
+            ("untracked_stack", "int push_macro;\n"),
+        ] {
+            refuse(label, &format!("{ordinary}{suffix}"), &[]);
+        }
+    }
+}
+
+/// An inline namespace changes lookup even with balanced braces ([namespace.def]).
+#[test]
+fn wp5303_feature_test_attributes_refuse_unsafe_twins() {
+    let dir = scratch::scratch("wp5303-unsafe-attributes");
+    let source = "\
+#if __has_attribute(always_inline)
+#define ATTR inline __attribute__((always_inline))
+#elif defined(_MSC_VER)
+#define ATTR __forceinline
+#else
+#define ATTR inline
+#endif
+ATTR void f() {}
+int cut;
+";
+    let namespace = source
+        .replace("inline __attribute__((always_inline))", "inline")
+        .replace("ATTR void f() {}", "ATTR namespace N { int member; }")
+        .replace("__forceinline", "");
+    let mut cases = vec![
+        (
+            "indirect",
+            format!("#define OPEN namespace moved {{\n{}", source.replace("__forceinline", "OPEN")),
+        ),
+        ("skipped_defined", format!("#if 0\n#define CHK defined(always_inline)\n#endif\n{source}")),
+        ("skipped", format!("#if 0\n#define always_inline namespace moved {{\n#endif\n{source}")),
+        ("inline_namespace", namespace.clone()),
+        (
+            "namespace_alias",
+            format!("#define NS namespace\n{}", namespace.replace("ATTR namespace", "ATTR NS")),
+        ),
+    ];
+    for replacement in
+        ["{", "}", "namespace moved {", "extern \"C\" {", "int other;", "in ## line", "# arg"]
+    {
+        cases.push((replacement, source.replace("__forceinline", replacement)));
+    }
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // An unguarded definition has no conditional chain to cite.
+        let wrapped = format!("#define CHK defined(always_inline)\n#if CHK\n#endif\n{source}");
+        with_front_end(dir.as_ref(), compat, &[], &wrapped, PpRecordScope::Full, |u| {
+            let cut = wrapped.find("int cut").unwrap();
+            let combined =
+                PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+            assert_eq!(u.at(cut), Err(R::UnknownText));
+            assert_eq!(u.at_opts(cut, &combined), Err(R::UnknownText));
+        });
+        for (label, src) in &cases {
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                let verdict = u.at(src.find("int cut").unwrap());
+                assert!(
+                    matches!(verdict, Err(R::ConditionalArmChangesScope { .. })),
+                    "{label} {compat} {verdict:?}"
+                );
+            });
+        }
+    }
+}
+
+fn wp5306_query(
+    dir: &std::path::Path,
+    compat: &str,
+    std: &str,
+    prefix: &str,
+) -> kiln_driver::ExternalMacroNeutralityEvidence {
+    let chain = "\
+#ifndef __has_builtin
+#define __has_builtin(x) 0
+#endif
+#if __has_builtin(__builtin_unreachable) || defined(__GNUC__)
+#define TERMINAL __builtin_unreachable()
+#elif defined(_MSC_VER)
+#define TERMINAL __assume(false)
+#endif
+";
+    let path = dir.join(if std.contains("++") { "unit.cpp" } else { "unit.c" });
+    std::fs::write(&path, format!("{prefix}\n{chain}")).unwrap();
+    let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+    opts.decl_extents = true;
+    opts.pp_record_resolve_skipped = true;
+    let args = vec![
+        format!("-std={std}"),
+        compat.into(),
+        "-fsyntax-only".into(),
+        path.to_str().unwrap().to_owned(),
+    ];
+    let result = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+        fe.external_macro_neutrality_with_options("TERMINAL", &PlacementOptions::with_a6())
+    })
+    .unwrap();
+    assert_eq!(result.errors + result.driver_errors, 0, "{prefix} {std} {compat}");
+    result.value.unwrap()
+}
+
+/// In C++ and C23 both stdbool definitions are inactive. Each still
+/// contributes the exact arm which excluded it ([cpp.cond], [lex.bool]).
+#[test]
+fn wp5306_keyword_false_keeps_skipped_only_receipts() {
+    let dir = scratch::scratch("wp5306-keyword");
+    let header = include_str!("../../../resource/include/stdbool.h");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for (std, include) in [("c++17", "#include <cstdbool>"), ("c23", "#include <stdbool.h>")] {
+            let ev = wp5306_query(&dir, compat, std, include);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{std} {compat}");
+            let arms = ev.assumed_observed_arms.known().unwrap();
+            for (arm, condition) in [
+                (1, "#elif !defined(__cplusplus)"),
+                (2, "#elif defined(__GNUC__) && !defined(__STRICT_ANSI__)"),
+            ] {
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    file, arm_index, condition_text, byte_range, ..
+                } if file.ends_with("/stdbool.h") && *arm_index == arm && condition_text == condition
+                    && *byte_range == wp5296_directive_range(header, condition))), "{std} {compat} {condition} {arms:?}");
+            }
+            assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                condition_text, .. } if condition_text == "#elif defined(_MSC_VER)")));
+            for value in ["0", "1", "false"] {
+                let src = format!("#if 0\n#define false {value}\n#endif");
+                let ev = wp5306_query(&dir, compat, std, &src);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{std} {compat} {value}"
+                );
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 2);
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    condition_text, byte_range, .. } if condition_text == "#if 0" && *byte_range == (0, 5))));
+            }
+            for prefix in [
+                "#define false replacement",
+                "#define false false",
+                "#if 0\n#define false namespace injected {\n#endif",
+                "#if 0\n#define false ALIAS\n#endif",
+            ] {
+                let ev = wp5306_query(&dir, compat, std, prefix);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                    "{std} {compat} {prefix}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        }
+    }
+}
+
+/// A C11 stdbool macro is rescanned in the skipped compiler alternative.
+/// Keep its own skipped definition in the receipt ([cpp.rescan], [cpp.cond]).
+#[test]
+fn wp5306_c_boolean_in_an_assume_argument() {
+    let dir = scratch::scratch("wp5306-c-bool");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let check = |prefix: &str| wp5306_query(&dir, compat, "c11", prefix);
+        for prefix in [
+            "",
+            "#define false 0",
+            "#define false 1",
+            "#include <stdbool.h>",
+            "#define false 0\n#if 0\n#define false false\n#endif",
+        ] {
+            let ev = check(prefix);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat} {prefix}");
+            let arms = ev.assumed_observed_arms.known().unwrap();
+            assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                condition_text, .. } if condition_text == "#elif defined(_MSC_VER)")));
+            if prefix.starts_with("#include") {
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    file, condition_text, .. } if file.ends_with("/stdbool.h")
+                        && condition_text == "#elif defined(__GNUC__) && !defined(__STRICT_ANSI__)")));
+            } else if prefix.contains("#if 0") {
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    condition_text, .. } if condition_text == "#if 0")));
+            } else {
+                assert_eq!(arms.len(), 1);
+            }
+        }
+        for prefix in [
+            "#define false namespace injected {",
+            "#if 0\n#define false 1\n#endif",
+            "#define false 0\n#if 0\n#define false namespace injected {\n#endif",
+            "#define false 0\n#if 0\n#define false ALIAS\n#endif",
+            "#define false TERMINAL",
+            "#define false(x) 0",
+            "#define false 0 + 1",
+            "#define false 2",
+            "#define false 0\n#undef false",
+            "#define false 0\n#pragma push_macro(\"false\")",
+            "#define false 0\n#define CHK defined(false)\n#if CHK\n#endif",
+            "#define false 0\n#define __assume 1",
+        ] {
+            let ev = check(prefix);
+            assert_eq!(
+                ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                "{compat} {prefix}"
+            );
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+        }
+    }
+}
+
 const WP5301_COMPILER_CALL: &str = "\
 #ifndef __has_builtin
 #define __has_builtin(x) 0
@@ -14662,7 +15006,7 @@ fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
             ),
         ),
         ("rewritten_feature_test", source.replace("__has_builtin(x) 0", "__has_builtin(x) x")),
-        ("changed_arg", format!("#if 0\n#define false 1\n#endif\n{source}")),
+        ("changed_arg", format!("#if 0\n#define false 2\n#endif\n{source}")),
         ("modified_head", format!("#if 0\n#undef __assume\n#endif\n{source}")),
     ];
     let options = [
@@ -19428,3 +19772,6 @@ fn wp5313_sibling_proof_preserves_unread_include_obligation() {
         });
     }
 }
+
+#[path = "placement/wp5314.rs"]
+mod wp5314;

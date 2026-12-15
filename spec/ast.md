@@ -3382,9 +3382,19 @@ The position must satisfy each step in order.
        across conditions.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
+       The argument `false` may be unbound (WP-5306). Each live
+       definition must be an object-like file definition containing
+       exactly one literal token `0` or `1`. Each skipped definition
+       must be object-like with exactly one token `0`, `1` or `false`
+       and must have an exact non-live arm receipt. In C++ and C23,
+       `false` is a keyword, so these skipped definitions need no live
+       definition. In earlier C modes they require a live literal
+       definition. No other alias, definedness test, undefinition or
+       macro stack event is allowed for the argument.
        The queried macro has no undefinition or stack change. Each skipped
-       definition contributes its exact outer non-live arm receipt. An
-       unidentified arm, or an arm live in another inclusion, refuses.
+       definition of the macro or its argument contributes its exact outer
+       non-live arm receipt. An unidentified arm, or an arm live in
+       another inclusion, refuses.
        A6 can also close an export annotation's `SkippedDefine` or
        `MacroAlias` (WP-5309).
        Every live definition must be the object-like file replacement
@@ -3868,10 +3878,11 @@ The position must satisfy each step in order.
    **Static paste closure (`[cpp.concat]`):** A mention `m` of a user macro
    `q` with `##` that is otherwise Fixed (unique non-variadic user definition,
    neither open nor platform, paren-balanced, Rule-B-clean, no instability
-   evidence, no `push_macro`/`pop_macro` targets, and all body identifiers
-   Fixed, non-hot, non-paste, and non-open) with nested arguments containing no
-   `hot*`, `unstable*`, `open`, or `paste*` identifiers or directives (exact
-   single group when function-like, no group when object-like) is *Identical*
+   evidence except a closed local `#define`/`#undef` bracket, no
+   `push_macro`/`pop_macro` targets, and all body identifiers Fixed, non-hot,
+   non-paste, and non-open) with nested arguments containing no `hot*`,
+   `unstable*`, `open`, or `paste*` identifiers or directives (exact single
+   group when function-like, no group when object-like) is *Identical*
    (`!Hot(m)` and `!Unstable(m)`) if statically evaluating every `##` chain in
    `q`'s body with raw body and argument tokens (unexpanded per `[cpp.concat]`,
    each `##` operand a single non-empty identifier or `pp-number`—empty
@@ -3884,7 +3895,9 @@ The position must satisfy each step in order.
    conditional test, or `push_macro`/`pop_macro`). An identifier product
    must also be possibly derived at **no** test site, even if never written
    as a whole token. By A3' such a pasted token cannot expand as a macro or
-   alter enclosing scope in any `C'`.
+   alter enclosing scope in any `C'`. When `q`'s replacement list ends in
+   `;`, `}`, or `{`, the closed mention also establishes a declaration
+   boundary for R4 H2/H4.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,
@@ -3921,6 +3934,25 @@ The position must satisfy each step in order.
      namespace, linkage, or export scope; meanwhile the name stays `Unstable`,
      so R4 H3 still refuses it in any enclosing namespace opening's head gap
      where a non-empty expansion could alter the declaration head.
+     *Direct function specifiers (WP-5303):* At a declaration boundary or
+     immediately after a literal access label, a direct object-like macro
+     mention may discharge the `inline` keyword hazard when a conditional
+     chain defining the macro tests `__has_attribute`, `__has_cpp_attribute`,
+     `__has_feature`, or `__has_extension`. Every read replacement, including
+     each skipped alternative, must consist of at most one `inline` or
+     `__forceinline` and at most one argument-free attribute, in either
+     order. Accepted attributes are `__attribute__((id))`, `__declspec(id)`,
+     `[[id]]`, and `[[id::id]]`. The macro must have a live file definition,
+     no conflicting live definition, no external opening, and no undefinition
+     or stack taint. The identifiers in these replacements must be closed to
+     macro expansion. A platform-only `__attribute__` may also erase its
+     single argument when every read definition does exactly that.
+     The next literal token must be a non-macro identifier other than a
+     scope keyword, or `~`. This excludes both `inline namespace` and
+     `namespace a::inline b` ([namespace.def]). The proof is local to the
+     mention. It preserves instability for R4 H3 and leaves forwarding
+     macros, unread includes and the per-name neutrality query subject to
+     their existing checks.
      *Locally-Fixed boundary-ending macros (WP-5275):* A user macro `n` that
      is *locally Fixed* (single unconditional non-open, non-platform,
      non-prefix, non-`#undef`, non-paste, Rule-B-clean definition with no
@@ -3945,6 +3977,57 @@ The position must satisfy each step in order.
      literal such as `_Pragma(...)`; any unparseable form or bare identifier
      outside `#pragma` marks every name unstable); `unstable*` closes over
      body identifiers. A name is *Fixed* if `!unstable*(n)`.
+     *Closed local `#define`/`#undef` brackets (WP-5314):* A user macro `n`
+     whose sole local instability is one or more disjoint self-contained
+     `#define`/`#undef` brackets does not mark `n` locally unstable or open
+     (requiring no assumption bit or receipt) when all of the following hold:
+     1. every `#define` and `#undef` of `n` in the TU forms a disjoint live
+        bracket `[define_k, undef_k)` in a non-prefix live user file instance,
+        at the same conditional nesting, with no `#include`, conditional
+        directive (`#if`/`#ifdef`/`#ifndef`/`#elif*`/`#else`/`#endif`),
+        non-inert directive, non-inert `_Pragma`, or lexer error between
+        `define_k` and `undef_k`;
+     2. `n` has no platform definition, prefix-file definition, skipped-arm or
+        skipped-header `#define`/`#undef`, conditional-directive occurrence
+        (live or skipped, guard or non-guard), `#include`-operand occurrence,
+        `#define`-body reference in any macro, or `push_macro`/`pop_macro`
+        taint anywhere in the TU (live or skipped), and is not a
+        predefined/built-in macro or `defined`;
+     3. if `n` is named on the command line (`-D`/`-U`), it has exactly one
+        bracket whose definition is canonically identical to any `-D`
+        (`[cpp.replace]/2–3`) and zero running-text occurrences of `n` outside
+        `[define_0, undef_0)` anywhere in the TU; and
+     4. every bracket definition of `n` satisfies Rule B, has balanced `(...)`
+        and `[...]`, contains no non-allowlisted `_Pragma`, and does not mix
+        object-like and function-like definitions.
+     When `!cmdline(n)` and the unit has no unread skipped `#include`, any
+     running-text occurrence of `n` strictly outside every bracket range
+     `[define_k, undef_k)` (for example, an ordinary parameter or template
+     parameter `F` in an earlier header before `#define F(...) ... #undef F`)
+     is provably undefined in every configuration `C'` and is treated as a
+     non-macro identifier rather than a macro mention. When multiple brackets
+     have differing bodies (`has_differing_defs`), `n` fails closed for static
+     paste closure, `BoundaryEffect`, and `fixed_braces`.
+     *Soundness:* Inductively across the TU, `n` is undefined at TU start (by
+     A2' and A3' when `!cmdline(n)`), enters every `#include` undefined (no
+     `#include` lies inside any bracket), is unconditionally defined to
+     `define_k`'s exact replacement list strictly inside `[define_k, undef_k)`
+     (with no intervening `#include` or conditional), and is unconditionally
+     undefined at `undef_k`. On the command-line path (`cmdline(n)`), although
+     `[cpp.replace]/2–3` makes differing redefinitions ill-formed in the
+     standard, Clang 19/22 only emits a warning (`-Wmacro-redefined`) and
+     replaces the `-D` macro with the in-file `#define`; soundness therefore
+     rests on the single-bracket, identical-`-D` (`!has_differing_defs`, so
+     any differing or bare `-D` fails closed), and zero-outside-mentions
+     invariants rather than on A1—ensuring `n` is never expanded outside
+     `[define_0, undef_0)` under any counterfactual `-D`/`-U`, is defined to
+     `define_0`'s exact body throughout `[define_0, undef_0)`, and is
+     undefined at `undef_0`. Body-referenced macros and `##` paste chains are
+     NOT exempted: `unstable*`, `hot*`, A5/A6 dependencies, and static paste
+     closure still run on `n`'s body, so an open/unstable body callee or
+     unclosable paste still refuses, while a closed `##` helper (such as
+     `GTEST_IMPL_CMP_HELPER_` in `gtest.h`) or a test-local assertion wrapper
+     certifies cleanly with no spurious hazard.
    - **Mention:** a running-text identifier `n` that has a read definition or
      is open, together with every paren group directly following it.
      `Hot(m)` holds if `hot*(n)`, its groups break B, a group (counted or
@@ -14368,9 +14451,26 @@ qualifier and explicit template arguments, plus the object and access form
 for a member. The key also preserves pack expansions, the operand and kind
 of a unary type or expression trait, and value initialization. A deduction
 guide identifies its class template and keeps its function signature.
-Unsupported expressions still make the key unavailable. An unconstrained
-namespace friend instantiated from a
-class template uses its instantiated signature, which also identifies its
+Dependent signatures preserve the parameter depth, position and kind of
+a pack in `sizeof...`, the operand of `noexcept`, and the condition and
+both arms of a conditional expression. A substituted non-type parameter
+encodes its replacement. Unsupported expressions still make the key
+unavailable.
+
+A specialization key (WP-5342) contains its kind, its primary template's
+identity and canonical arguments. Type aliases transparently name the
+same type. Each named entity in an argument uses its own semantic
+identity, recursively. A partial specialization retains its template
+head and canonical argument pattern. An instantiated member also identifies
+the owning specialization and the member pattern. Externally numbered
+closures use their semantic owner, call-operator template head and
+signature without a deduced result, and the discriminator among equal
+signatures. The template head records whether each parameter was
+written or invented for an `auto` parameter, distinguishing `[](auto) {}`
+from `[]<class T>(T) {}`. An unnumbered closure has no such identity.
+
+An unconstrained namespace friend instantiated from a class template
+uses its instantiated signature, which also identifies its
 ordinary namespace redeclarations. For a constrained friend, the key uses
 the class specialization as its pattern owner. A using-shadow also
 identifies the introducer actually found, including its scope, nominated
@@ -24649,8 +24749,19 @@ without an initializer, unless that declaration itself carries GNU
 not a variable is not. Helpers: `Ast::is_in_class_static`,
 `Ast::is_static_local`, `Ast::is_function_local`.
 
-The finished-unit answer is complete: every input is a declaration's own
-specifiers, initializer, attributes and contexts.
+A specialization of a static member variable template may be listed
+in the class while its definition was instantiated from a pattern at
+namespace scope ([temp.inst]/7). In that case
+`Ast::out_of_line_var_instantiation` returns the defining pattern and the
+concrete variable counts as a definition. An explicit instantiation
+declaration and a reference that has yet to instantiate the pattern's
+initializer (for example, a use only in `sizeof` or `decltype`) do not
+supply such a definition. An out-of-class primary or partial specialization
+can define zero-initialized storage without an initializer ([basic.def]/2,
+[class.static.data]). The initializer requirement in [temp.expl.spec]/14
+applies only to explicit specializations. For an odr-used
+`template<class T> int Partial::n<T*>;`, Kiln and GCC provide storage.
+Clang 19 and 22 leave the reference undefined.
 
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 
