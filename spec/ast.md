@@ -3255,10 +3255,13 @@ The position must satisfy each step in order.
        paste obligation.
        A skipped definition of the queried macro still causes a refusal
        unless the following A6 integer fallback proof applies. The full
-       record must show a file definition and no `#undef` or macro-stack
-       change for the name. A main-file `#ifndef NAME` or `#if !defined(NAME)`
-       that was not taken can supply a receipt when its only contents are a
-       definition of that name as an integer literal. The observed definition
+       record must show one file definition and no `#undef` or macro-stack
+       change for the name. The definition must be outside conditional arms
+       other than a confirmed include guard controlled by a different name.
+       A main-file `#ifndef NAME`, `#if !defined NAME`, or
+       `#if !defined(NAME)` that was not taken can supply a receipt when its
+       only contents are a definition of that name as an integer literal.
+       The observed definition
        must precede the guard and have the same integer value, either as a
        literal or a literal-suffix helper call as above. Optional balanced
        parentheses are transparent to the proof. The shipped resource
@@ -3268,10 +3271,12 @@ The position must satisfy each step in order.
        skipped definition must be accounted for and its arm must be
        identifiable and non-live throughout the command. The receipts
        describe observed configurations and must be discharged for the fleet.
+       The proof also requires that every never-entered inclusion has an
+       identifiable skipped-include receipt, and returns those receipts with
+       the integer fallback receipts. A live unentered inclusion or an
+       indeterminate receipt leaves the proof unknown.
        Equal literal values do not establish equal C++ expression types.
-       Placement can use the same A6 receipts for hazards attributed solely to
-       the proved fallback guard or to its macro after the guard. It records
-       those receipts even with A5 discovery enabled.
+       Placement still treats an externally open macro as an A5 dependency.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

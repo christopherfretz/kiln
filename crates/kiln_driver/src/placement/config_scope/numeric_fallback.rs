@@ -5,12 +5,11 @@ use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
 use kiln_source::{Loc, SourceManager};
 
-use super::{A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, condition_stack};
-
-pub(super) struct NumericFallback {
-    pub(super) deps: A6Deps,
-    pub(super) guards: Vec<CondIx>,
-}
+use super::{
+    A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
+    check_skipped_inclusions_for_neutrality, collect_entered_files, condition_stack,
+    has_live_never_entered_header,
+};
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
 /// The pasted spelling itself must still lex as an ordinary integer.
@@ -237,7 +236,7 @@ pub(super) fn prove(
     pp: &PpRecord,
     arms: &CondArmMap,
     name: &str,
-) -> Option<NumericFallback> {
+) -> Option<A6Deps> {
     let sm = index.sm;
     if macro_state_changes(pp, index.syms, name) {
         return None;
@@ -246,9 +245,25 @@ pub(super) fn prove(
     if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
         return None;
     }
+    let (base, _) = sm.entry_bounds(live.hash)?;
+    let syms = Interner::new();
+    let name_kind = TokKind::Identifier(syms.intern(name));
+    for arm in condition_stack(sm, pp, base, live.hash) {
+        let cond = pp.cond(arm);
+        // A conditional provider can be displaced by an external definition,
+        // including a file whose include guard uses the queried name itself.
+        if cond.outcome() != CondOutcome::Taken
+            || !cond.is_guard()
+            || range_tokens(sm, &syms, index.opts, cond.cond, cond.end, true)?
+                .iter()
+                .any(|token| token.kind == name_kind)
+        {
+            return None;
+        }
+    }
     let body: Vec<_> = live.def.body().collect();
     let value = live_integer(index, pp, &body)?;
-    let mut guards = Vec::new();
+    let mut main_fallback = false;
     let mut deps = A6Deps::None;
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         if !row.is_define() || row.function_like {
@@ -261,7 +276,7 @@ pub(super) fn prove(
             {
                 return None;
             }
-            guards.push(arm);
+            main_fallback = true;
             (arm, arm)
         } else {
             resource_stdint_alternative(sm, pp, row, name, value)?
@@ -271,5 +286,16 @@ pub(super) fn prove(
         };
         deps.insert_lookup(target);
     }
-    (!guards.is_empty()).then_some(NumericFallback { deps, guards })
+    if !main_fallback {
+        return None;
+    }
+    let entered = collect_entered_files(pp);
+    if has_live_never_entered_header(pp, &entered) {
+        return None;
+    }
+    deps.merge(
+        &check_skipped_inclusions_for_neutrality(sm, pp, &entered, &PlacementOptions::with_a6())
+            .ok()?,
+    );
+    matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }
