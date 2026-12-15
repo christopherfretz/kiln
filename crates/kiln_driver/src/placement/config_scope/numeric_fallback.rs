@@ -2,7 +2,10 @@
 
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
-use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
+use kiln_pp::{
+    CondIx, CondKind, CondOutcome, DefSource, IncContext, IncKind, IncOutcome, PpRecord,
+    SkippedMacro,
+};
 use kiln_source::{Loc, SourceManager};
 
 use super::{
@@ -21,16 +24,11 @@ fn integer(sm: &SourceManager, opts: LexOptions, token: Token, suffix: &str) -> 
     let mut spelling = kiln_lex::clean(spelling, token.kind, opts.trigraphs);
     spelling.push_str(suffix);
     let number = classify_number_in(&spelling, opts.std, opts.c);
-    let NumberClass::Integer(lit) = number.class else {
-        return None;
-    };
+    let NumberClass::Integer(lit) = number.class else { return None };
     if number.has_error
         || lit.imaginary
         || lit.ud_suffix.is_some()
-        || !matches!(
-            lit.suffix.size,
-            IntSize::None | IntSize::Long | IntSize::LongLong
-        )
+        || !matches!(lit.suffix.size, IntSize::None | IntSize::Long | IntSize::LongLong)
     {
         return None;
     }
@@ -50,14 +48,8 @@ fn unparenthesized(mut tokens: &[Token]) -> &[Token] {
 
 pub(super) fn macro_state_changes(pp: &PpRecord, syms: &Interner, name: &str) -> bool {
     pp.undefs().iter().any(|row| syms.as_str(row.name) == name)
-        || pp
-            .stack_events()
-            .iter()
-            .any(|row| syms.as_str(row.name) == name)
-        || pp
-            .skipped_macros()
-            .iter()
-            .any(|row| row.is_undef() && row.name() == Some(name))
+        || pp.stack_events().iter().any(|row| syms.as_str(row.name) == name)
+        || pp.skipped_macros().iter().any(|row| row.is_undef() && row.name() == Some(name))
 }
 
 fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) -> Option<u128> {
@@ -67,9 +59,7 @@ fn live_integer(index: &NeutralityIndex<'_>, pp: &PpRecord, tokens: &[Token]) ->
             if open.kind == TokKind::Punct(Punct::LParen)
                 && close.kind == TokKind::Punct(Punct::RParen) =>
         {
-            let TokKind::Identifier(sym) = name.kind else {
-                return None;
-            };
+            let TokKind::Identifier(sym) = name.kind else { return None };
             let name = index.syms.as_str(sym);
             if !index.literal_suffix_helpers.contains(name)
                 || macro_state_changes(pp, index.syms, name)
@@ -146,10 +136,20 @@ fn fallback_guard(
     if cond.outcome() != CondOutcome::NotTaken
         || endif.kind() != CondKind::Endif
         || endif.outcome() != CondOutcome::Closes
-        || row.parent().is_some()
-        || Some(sm.offset_of(row.hash)?.0) != pp.main_file()
     {
         return None;
+    }
+    match (row.parent(), pp.inclusion_of(sm, row.hash)) {
+        (None, IncContext::Main) => {}
+        (Some(parent), IncContext::Inclusion(actual)) if parent == actual => {
+            let inc = pp.inc(parent);
+            if !matches!(inc.kind, IncKind::Include | IncKind::IncludeNext)
+                || !matches!(inc.outcome, IncOutcome::Entered { .. })
+            {
+                return None;
+            }
+        }
+        _ => return None,
     }
     let syms = Interner::new();
     let toks = short_range_tokens(sm, &syms, opts, cond.cond, cond.end, true)?;
@@ -189,9 +189,7 @@ fn skipped_integer(
 ) -> Option<u128> {
     let syms = Interner::new();
     let toks = short_range_tokens(sm, &syms, opts, row.hash, row.end, true)?;
-    let [hash, directive, macro_name, replacement @ ..] = toks.as_slice() else {
-        return None;
-    };
+    let [hash, directive, macro_name, replacement @ ..] = toks.as_slice() else { return None };
     if hash.kind != TokKind::Punct(Punct::Hash)
         || directive.kind != TokKind::Identifier(syms.intern("define"))
         || macro_name.kind != TokKind::Identifier(syms.intern(name))
@@ -199,9 +197,7 @@ fn skipped_integer(
     {
         return None;
     }
-    let [number] = unparenthesized(replacement) else {
-        return None;
-    };
+    let [number] = unparenthesized(replacement) else { return None };
     integer(sm, opts, *number, "")
 }
 
@@ -255,32 +251,17 @@ pub(super) fn prove<'a>(
     name: &str,
 ) -> Option<A6Deps> {
     let sm = index.sm;
-    // No user fallback can come from the resource header alone.
-    if !pp.skipped_macros().iter().any(|row| {
-        row.parent().is_none()
-            && row.name() == Some(name)
-            && row
-                .cond()
-                .is_some_and(|arm| pp.cond(arm).outcome() == CondOutcome::NotTaken)
-    }) || macro_state_changes(pp, index.syms, name)
-    {
+    if macro_state_changes(pp, index.syms, name) {
         return None;
     }
-    let [live] = index.defs_by_name.get(name)?.as_slice() else {
-        return None;
-    };
+    let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };
     if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
         return None;
     }
     let body: Vec<_> = live.def.body().collect();
     let value = live_integer(index, pp, &body)?;
-    let mut main_fallback = false;
     let mut targets = Vec::new();
-    for row in pp
-        .skipped_macros()
-        .iter()
-        .filter(|row| row.name() == Some(name))
-    {
+    for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         if !row.is_define() || row.function_like {
             return None;
         }
@@ -291,14 +272,17 @@ pub(super) fn prove<'a>(
             {
                 return None;
             }
-            main_fallback = true;
             (arm, arm)
         } else {
             resource_stdint_alternative(sm, pp, row, name, value)?
         };
         targets.push(target);
     }
-    if !main_fallback {
+    // A matching literal fallback may be in the main file or an entered
+    // header. The audited resource stdint.h alternative can also be the
+    // sole target. None of these cases bypasses the shared checks below
+    // for computed operands, their definition paths and skipped includes.
+    if targets.is_empty() {
         return None;
     }
     let entered = collect_entered_files(pp);
