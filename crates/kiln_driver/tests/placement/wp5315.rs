@@ -575,7 +575,18 @@ fn wp5315_products_from_headers_are_in_the_receipt() {
     for compat in COMPATS {
         for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
             with_front_end(&dir, compat, &[], &source, scope, |u| {
-                replay(&u, before(&source, "int end"), &[], &["item_One", "item_Two"]);
+                let cut = before(&source, "int end");
+                replay(&u, cut, &[], &["item_One", "item_Two"]);
+                // Receipt propagation follows include hashes. Diagnostics
+                // point into the originating live or scratch header.
+                for (allowed, file) in [("item_One", "other.h"), ("item_Two", "live.h")] {
+                    let opts = PlacementOptions::off().with_a7_allowlist([allowed]);
+                    let report = u.hazards(cut, &opts);
+                    assert_eq!(report.hazards.len(), 1, "{report:?}");
+                    let site = report.hazards[0].raising_site.as_ref().unwrap();
+                    assert!(site.file.ends_with(file), "{report:?}");
+                    assert_eq!(site.byte_range, (4, 6));
+                }
             });
         }
     }
@@ -743,3 +754,6 @@ fn wp5315_forwarded_integer_suffix_in_a_condition() {
 
 #[path = "wp5315_c_prime.rs"]
 mod c_prime;
+
+#[path = "wp5315_r4.rs"]
+mod r4;

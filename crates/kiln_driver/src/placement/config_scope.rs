@@ -6464,8 +6464,7 @@ pub(crate) fn collect_config_scope_hazards(
         Some(&mut sink),
     )
     .unwrap_or_else(|(reason, _)| {
-        // A refusal that has no hazard row of its own (such as an A7 paste
-        // product that the policy does not admit) still decides the verdict.
+        // Preserve verdict equality for any refusal without its own row.
         sink.push_blocking(simple_hazard(
             reason,
             PlacementHazardRule::R3LiveDirectiveOrText,
@@ -7699,7 +7698,14 @@ fn check_rule_e_on_includer_path(
                 }
             }
             evidence.insert_assumptions(a);
-            cs.a7.record(p_base, hash, hash.with_offset(1), options, &mut evidence)?;
+            cs.a7.record(
+                p_base,
+                hash..hash.with_offset(1),
+                options,
+                &mut evidence,
+                sink.as_deref_mut(),
+                cs.skipped_sources.as_deref(),
+            )?;
         }
         let mut live_k_paths: Vec<Vec<(Loc, Loc)>> = Vec::new();
         let mut a6_k_sites: Vec<(Vec<(Loc, Loc)>, &A6Deps)> = Vec::new();
@@ -7765,10 +7771,11 @@ fn check_rule_e_on_includer_path(
                 evidence.insert_assumptions(site.assumptions);
                 cs.a7.record(
                     site.parent_base,
-                    site.hash,
-                    site.hash.with_offset(1),
+                    site.hash..site.hash.with_offset(1),
                     options,
                     &mut evidence,
+                    sink.as_deref_mut(),
+                    cs.skipped_sources.as_deref(),
                 )?;
                 evidence.record_a5(&site.a5_deps, options);
                 if let Some(sink) = sink.as_deref_mut() {
@@ -8109,7 +8116,7 @@ fn check_instance_in_span_exempt(
             }
         };
         extra.insert_assumptions(inst.assumptions_in(lo, at));
-        cs.a7.record(base, lo, at, options, &mut extra)?;
+        cs.a7.record(base, lo..at, options, &mut extra, None, None)?;
         return Ok(extra);
     };
 
@@ -8291,7 +8298,7 @@ fn check_instance_in_span_exempt(
     }
 
     extra.insert_assumptions(inst.assumptions_in(lo, at));
-    cs.a7.record(base, lo, at, options, &mut extra)?;
+    cs.a7.record(base, lo..at, options, &mut extra, Some(sink), cs.skipped_sources.as_deref())?;
     Ok(extra)
 }
 
@@ -8633,7 +8640,14 @@ fn check_gap_r4(
 
     let mut evidence = Step7Evidence::default();
 
-    cs.a7.record(base, g_lo, g_hi, options, &mut evidence)?;
+    cs.a7.record(
+        base,
+        g_lo..g_hi,
+        options,
+        &mut evidence,
+        sink.as_deref_mut(),
+        cs.skipped_sources.as_deref(),
+    )?;
     // H3 also covers a mention that supplies the last token of the previous
     // sibling (`m.hi == g_lo`), even when `g_lo == g_hi`.
     let m_start = inst.mentions.partition_point(|m| m.hi < g_lo);
@@ -8985,7 +8999,14 @@ fn check_gap_r4(
             continue;
         }
         if let Some(f) = opt_file {
-            cs.a7.record_file(sm, f, options, &mut evidence)?;
+            cs.a7.record_file(
+                sm,
+                f,
+                options,
+                &mut evidence,
+                sink.as_deref_mut(),
+                cs.skipped_sources.as_deref(),
+            )?;
         }
         let boundary_ok =
             opt_file.and_then(|f| cs.file_ends_at_boundary.get(&f).copied()).unwrap_or(false);

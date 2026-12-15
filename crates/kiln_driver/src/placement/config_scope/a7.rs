@@ -2,6 +2,7 @@
 //! Shape and body reachability depend only on the command. The receipt
 //! depends on the interval examined, and admission on the caller's policy.
 use std::cell::RefCell;
+use std::ops::Range;
 use std::sync::OnceLock;
 
 use super::super::paste::{
@@ -12,13 +13,14 @@ use super::super::paste::{
 use super::derived_tests::{Atom, Definition, Inputs, arguments};
 use super::{
     A6Deps, AssumedObservedArms, Ast, BTreeSet, CondKind, CondOutcome, ConfigScopeIndex, FxHashMap,
-    FxHashSet, HazardCause, InstanceScan, Interner, LexOptions, Lexer, Loc, MacroA6Provenance,
-    NameTable, PlacementAssumptions, PlacementIndex, PlacementOptions, PlacementReason, PpRecord,
-    PpRecordScope, Punct, RawInstance, ScanEvent, SkippedChildEdge, SkippedHeaderCache,
-    SkippedIncSiteResolution, SourceManager, Span, Step7Evidence, Symbol, TokKind,
-    UnknownNeutralityReason, check_skipped_inclusions_for_neutrality, collect_entered_files,
-    has_live_never_entered_header, is_fixed_builtin_macro, is_pp_cond_builtin_op, is_scope_keyword,
-    is_type_head_keyword, lex_paste, macro_neutrality_record_complete,
+    FxHashSet, HazardCause, HazardSink, InstanceScan, Interner, LexOptions, Lexer, Loc,
+    MacroA6Provenance, NameTable, PlacementAssumptions, PlacementHazardRule, PlacementIndex,
+    PlacementOptions, PlacementReason, PpRecord, PpRecordScope, Punct, RawInstance, ScanEvent,
+    SkippedChildEdge, SkippedHeaderCache, SkippedIncSiteResolution, SourceManager, Span,
+    Step7Evidence, Symbol, TokKind, UnknownNeutralityReason,
+    check_skipped_inclusions_for_neutrality, collect_entered_files, has_live_never_entered_header,
+    is_fixed_builtin_macro, is_pp_cond_builtin_op, is_scope_keyword, is_type_head_keyword,
+    lex_paste, macro_neutrality_record_complete, simple_hazard, site_of_span,
 };
 
 #[derive(Default)]
@@ -55,7 +57,21 @@ pub(super) struct Index {
     taint: bool,
     paste_sites: Vec<super::pieces::Pieces>,
     closures: FxHashMap<String, PasteClosure>,
-    receipts: FxHashMap<Loc, Vec<(Loc, Names)>>,
+    receipts: FxHashMap<Loc, Vec<Receipt>>,
+}
+
+// A cut is compared with the include hash for an imported receipt, but the
+// diagnostic belongs to the original identifier, even several headers down.
+struct Receipt {
+    at: Loc,
+    names: Names,
+    source: Source,
+}
+
+enum Source {
+    Mention(Span),
+    Skipped(Span),
+    Child(Loc),
 }
 
 struct Body {
@@ -75,7 +91,7 @@ pub(super) struct Proofs {
     // Actual pass-two uses, excluding static Rule P and locally undefined
     // names. The scratch source manager has its own location space.
     used: RefCell<FxHashSet<(bool, Loc)>>,
-    skipped: Vec<(Loc, Loc, Loc, Names)>,
+    skipped: Vec<(Loc, Loc, Span, Names)>,
     bodies: Vec<Body>,
     products: FxHashMap<Symbol, Names>,
 }
@@ -361,12 +377,16 @@ impl Proofs {
     pub(super) fn finish(mut self, instances: &FxHashMap<Loc, InstanceScan>) -> Index {
         let used = self.used.into_inner();
         for events in self.index.receipts.values_mut() {
-            events.retain(|(at, _)| used.contains(&(false, *at)));
+            events.retain(|event| used.contains(&(false, event.at)));
         }
         self.index.receipts.retain(|_, events| !events.is_empty());
-        for (base, hash, at, names) in self.skipped {
-            if used.contains(&(true, at)) {
-                self.index.receipts.entry(base).or_default().push((hash, names));
+        for (base, hash, span, names) in self.skipped {
+            if used.contains(&(true, span.lo)) {
+                self.index.receipts.entry(base).or_default().push(Receipt {
+                    at: hash,
+                    source: Source::Skipped(span),
+                    names,
+                });
             }
         }
         self.index.propagate(instances);
@@ -636,7 +656,17 @@ impl Proofs {
                 }
             }
             if !receipts.is_empty() {
-                self.index.receipts.insert(r.base, receipts);
+                self.index.receipts.insert(
+                    r.base,
+                    receipts
+                        .into_iter()
+                        .map(|(span, names)| Receipt {
+                            at: span.lo,
+                            names,
+                            source: Source::Mention(span),
+                        })
+                        .collect(),
+                );
             }
         }
         for cl in self.index.closures.values_mut() {
@@ -653,7 +683,7 @@ impl Proofs {
         sm: &SourceManager,
         pp: Option<&PpRecord>,
         events: &[ScanEvent],
-    ) -> Vec<(Loc, Names)> {
+    ) -> Vec<(Span, Names)> {
         let mut receipts = Vec::new();
         let mut stack = Vec::new();
         let mut live = pp.is_some();
@@ -714,7 +744,7 @@ impl Proofs {
                 }
             }
             if e.a7_closed {
-                receipts.push((span.lo, names));
+                receipts.push((span, names));
             }
         }
         receipts
@@ -841,35 +871,73 @@ impl Index {
         for base in bases {
             for child in &instances[&base].entered_children {
                 if let Some(events) = self.receipts.get(&child.child_base) {
-                    let names = events.iter().flat_map(|(_, s)| s.iter().cloned()).collect();
-                    self.receipts.entry(base).or_default().push((child.hash, names));
+                    let names =
+                        events.iter().flat_map(|event| event.names.iter().cloned()).collect();
+                    self.receipts.entry(base).or_default().push(Receipt {
+                        at: child.hash,
+                        source: Source::Child(child.child_base),
+                        names,
+                    });
                 }
             }
             if let Some(events) = self.receipts.get_mut(&base) {
-                events.sort_by_key(|x| x.0);
+                events.sort_by_key(|event| event.at);
             }
         }
+    }
+
+    // Only expand a denied summary in CollectAll mode. Each child keeps
+    // its own names, so a partial allowlist reports just the denied mentions.
+    fn report_denied(
+        &self,
+        event: &Receipt,
+        policy: &A7PasteProductPolicy,
+        sink: &mut HazardSink<'_>,
+        skipped: Option<&SourceManager>,
+    ) {
+        let site = match event.source {
+            Source::Mention(span) => site_of_span(sink.sm, span.lo, span.hi),
+            Source::Skipped(span) => skipped.and_then(|sm| site_of_span(sm, span.lo, span.hi)),
+            Source::Child(base) => {
+                for child in &self.receipts[&base] {
+                    if !admits(policy, &child.names) {
+                        self.report_denied(child, policy, sink, skipped);
+                    }
+                }
+                return;
+            }
+        };
+        sink.push_blocking(simple_hazard(
+            PlacementReason::UnknownText,
+            PlacementHazardRule::R2UnstableMacro,
+            site,
+        ));
     }
 
     pub(super) fn record(
         &self,
         base: Loc,
-        lo: Loc,
-        hi: Loc,
+        range: Range<Loc>,
         options: &PlacementOptions,
         evidence: &mut Step7Evidence,
+        mut sink: Option<&mut HazardSink<'_>>,
+        skipped: Option<&SourceManager>,
     ) -> Result<(), (PlacementReason, HazardCause)> {
         if let Some(events) = self.receipts.get(&base) {
-            let first = events.partition_point(|x| x.0 < lo);
-            for (_, names) in events[first..].iter().take_while(|x| x.0 < hi) {
-                if !admits(&options.a7, names) {
-                    return Err((PlacementReason::UnknownText, HazardCause::UserPaste));
+            let first = events.partition_point(|event| event.at < range.start);
+            for event in events[first..].iter().take_while(|event| event.at < range.end) {
+                if !admits(&options.a7, &event.names) {
+                    let Some(sink) = sink.as_deref_mut() else {
+                        return Err((PlacementReason::UnknownText, HazardCause::UserPaste));
+                    };
+                    self.report_denied(event, &options.a7, sink, skipped);
+                    continue;
                 }
                 evidence.assumptions.insert(PlacementAssumptions::A7_PASTE_PRODUCTS);
-                if !names.is_empty() {
+                if !event.names.is_empty() {
                     evidence
                         .assumed_paste_products
-                        .merge(&AssumedPasteProducts::Known(names.clone()));
+                        .merge(&AssumedPasteProducts::Known(event.names.clone()));
                 }
             }
         }
@@ -884,12 +952,21 @@ impl Index {
         file: super::FileId,
         options: &PlacementOptions,
         evidence: &mut Step7Evidence,
+        mut sink: Option<&mut HazardSink<'_>>,
+        skipped: Option<&SourceManager>,
     ) -> Result<(), (PlacementReason, HazardCause)> {
         for (&base, events) in &self.receipts {
             if sm.offset_of(base).is_some_and(|(f, _)| f == file)
-                && let Some((at, _)) = events.last()
+                && let Some(last) = events.last()
             {
-                self.record(base, base, at.with_offset(1), options, evidence)?;
+                self.record(
+                    base,
+                    base..last.at.with_offset(1),
+                    options,
+                    evidence,
+                    sink.as_deref_mut(),
+                    skipped,
+                )?;
             }
         }
         Ok(())
@@ -1124,13 +1201,21 @@ mod tests {
         let base = sm.loc(file, 0);
         let at = sm.loc(file, 1);
         let hi = sm.loc(file, 2);
-        a7.index.receipts.insert(base, vec![(at, Names::from(["STATIC".to_owned()]))]);
-        a7.skipped.push((base, at, at, Names::from(["FROM_HEADER".to_owned()])));
+        let span = Span::new(at, hi);
+        a7.index.receipts.insert(
+            base,
+            vec![Receipt {
+                at,
+                source: Source::Mention(span),
+                names: Names::from(["STATIC".to_owned()]),
+            }],
+        );
+        a7.skipped.push((base, at, span, Names::from(["FROM_HEADER".to_owned()])));
         assert!(a7.use_site(true, at));
         let index = a7.finish(&FxHashMap::default());
         let mut ev = Step7Evidence::default();
         let opts = PlacementOptions::off().with_a7_allowlist(["FROM_HEADER"]);
-        index.record(base, base, hi, &opts, &mut ev).unwrap();
+        index.record(base, base..hi, &opts, &mut ev, None, None).unwrap();
         assert_eq!(
             ev.assumed_paste_products,
             AssumedPasteProducts::Known(Names::from(["FROM_HEADER".to_owned()]))
