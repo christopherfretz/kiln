@@ -111,7 +111,7 @@ pub(super) fn empty_control(
         TokKind::{Identifier as Id, Punct as P},
     };
     if macro_state_changes(pp, index.syms, name)
-        || !index.defs_by_name.get(name).is_some_and(|defs| defs.len() == 1)
+        || index.defs_by_name.get(name).is_none_or(|defs| defs.len() != 1)
     {
         return false;
     }
@@ -176,14 +176,17 @@ pub(super) fn empty_control(
 /// With no alternative definitions, a call producing a complete braced
 /// declaration may supply its final literal brace before a directive.
 pub(super) fn closes_declaration(index: &NeutralityIndex<'_>, def: &kiln_pp::Definition) -> bool {
-    use kiln_lex::{Punct::*, TokKind::Punct as P};
+    use kiln_lex::{
+        Punct::{LBrace, LParen, LSquare, RBrace, RParen, RSquare},
+        TokKind::Punct as P,
+    };
     let name = index.syms.as_str(def.def.name());
     if def.source != DefSource::File
         || !def.def.is_function_like()
         || !matches!(def.def.body().last().map(|t| t.kind), Some(P(RBrace)))
         || index.skipped_define_names.contains(name)
         || index.push_pop_names.contains(name)
-        || !index.defs_by_name.get(name).is_some_and(|defs| defs.len() == 1)
+        || index.defs_by_name.get(name).is_none_or(|defs| defs.len() != 1)
     {
         return false;
     }

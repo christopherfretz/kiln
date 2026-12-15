@@ -247,8 +247,30 @@ impl Sites<'_> {
         before
     }
 
-    fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
+    /// Only empty warning controls preserve a boundary. A complete
+    /// braced declaration may also provide one before a directive.
+    fn endpoint(&self, end: Loc, code: &mut Vec<TokKind>, context: &mut Context) {
         use TokKind::{Identifier as Id, Punct as P};
+        let count = match code.as_slice() {
+            _ if self.closed_calls.contains(&end) => {
+                context.boundary = true;
+                return;
+            }
+            [.., Id(_), P(Punct::LParen), P(Punct::RParen)] if self.empty_zero.contains(&end) => 3,
+            [.., id @ Id(_), P(Punct::LParen), TokKind::PpNumber, P(Punct::RParen)]
+                if *id != self.operand && self.empty_calls.contains(&end) =>
+            {
+                4
+            }
+            _ => return,
+        };
+        code.truncate(code.len() - count);
+        context.boundary =
+            matches!(code.last(), None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace)));
+    }
+
+    fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
+        use TokKind::Punct as P;
         lexer.set_keep_comments(false);
         lexer.set_record_comments(false);
         let mut context = Context { parens: Some(0), boundary: true };
@@ -284,36 +306,7 @@ impl Sites<'_> {
                 context.token(tok.kind);
                 code.push(tok.kind);
                 if tok.kind == P(Punct::RParen) && context.parens == Some(0) {
-                    if self.closed_calls.contains(&tok.span.lo) {
-                        context.boundary = true;
-                    } else if self.empty_zero.contains(&tok.span.lo)
-                        && matches!(
-                            code.as_slice(),
-                            [.., Id(_), P(Punct::LParen), P(Punct::RParen)]
-                        )
-                    {
-                        code.truncate(code.len() - 3);
-                        context.boundary = matches!(
-                            code.last(),
-                            None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace))
-                        );
-                    }
-                }
-                // A recorded empty warning-control call may precede a class.
-                // A bare ')' (for instance after sizeof) is never a boundary.
-                if tok.kind == P(Punct::RParen)
-                    && self.empty_calls.contains(&tok.span.lo)
-                    && matches!(
-                        code.as_slice(),
-                        [.., id @ Id(_), P(Punct::LParen), TokKind::PpNumber, P(Punct::RParen)]
-                            if *id != self.operand
-                    )
-                {
-                    code.truncate(code.len() - 4);
-                    context.boundary = matches!(
-                        code.last(),
-                        None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace))
-                    );
+                    self.endpoint(tok.span.lo, &mut code, &mut context);
                 }
                 continue;
             }
@@ -354,7 +347,7 @@ impl Sites<'_> {
                 if !switch_arm(&mut stack, &mut context, row) {
                     return false;
                 }
-            } else if let [Id(word), ..] = directive.as_slice()
+            } else if let [TokKind::Identifier(word), ..] = directive.as_slice()
                 && matches!(
                     self.syms.as_str(*word),
                     "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
