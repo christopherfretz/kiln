@@ -6190,28 +6190,40 @@ pub(crate) fn check_config_scope_with_exemptions(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    check_config_scope(
-        ast,
-        sm,
-        pp,
-        index,
-        opening,
-        at_gap_lo,
-        base,
-        at,
-        outer_first,
-        exempt_pairs,
-        options,
-        true,
-    )
+    // The full table already supports ordinary A6 credit, including the
+    // skipped-definition targets. Only a refusal can require the observed
+    // table. Repeat the entire check with fresh evidence and the same A5,
+    // A6 and A7 policies so the two attempts cannot leak receipts.
+    let paste = !matches!(options.a7, super::A7PasteProductPolicy::Off);
+    let check = |observed| {
+        let cs = a7::scope(ast, sm, pp, index, paste, observed);
+        check_index(
+            ast,
+            sm,
+            pp,
+            index,
+            cs,
+            opening,
+            at_gap_lo,
+            base,
+            at,
+            outer_first,
+            exempt_pairs,
+            options,
+            true,
+        )
+    };
+    let full = check(false);
+    if full.is_err() && options.a6_observed_configurations { check(true) } else { full }
 }
 
 #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn check_config_scope(
+fn check_index(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
     index: &PlacementIndex,
+    cs: &ConfigScopeIndex,
     opening: DeclId,
     at_gap_lo: Loc,
     base: Loc,
@@ -6221,14 +6233,6 @@ fn check_config_scope(
     options: &PlacementOptions,
     allow_conditional_last_member: bool,
 ) -> Result<Step7Evidence, (PlacementReason, HazardCause)> {
-    let cs = a7::scope(
-        ast,
-        sm,
-        pp,
-        index,
-        !matches!(options.a7, super::A7PasteProductPolicy::Off),
-        options.a6_observed_configurations,
-    );
     if cs.has_bmi_image {
         return Err((PlacementReason::UnknownText, HazardCause::Other));
     }
@@ -6289,11 +6293,12 @@ fn check_config_scope(
             {
                 return None;
             }
-            let evidence = check_config_scope(
+            let evidence = check_index(
                 ast,
                 sm,
                 pp,
                 index,
+                cs,
                 opening,
                 before_gap,
                 base,
