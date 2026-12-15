@@ -317,8 +317,10 @@ fn wp5312_sibling_context_and_declaration_boundaries() {
         "int n =\n#if 1\n0;\n#elif ALT\nOLD(\"x\") int f();\n#endif",
         "return class OLD(\"x\") Foo;",
         "using X = struct OLD(\"x\") Foo;",
-        // Recovery can leave a semicolon before the otherwise valid call.
+        // The bad character literal can consume its line's semicolon.
+        // A fresh semicolon isolates the lexer error from a bad boundary.
         "int q = 'x;\nOLD(\"x\") int f();",
+        "int q = 'x;\n;\nOLD(\"x\") int f();",
     ] {
         check_extra(&dir, &format!("#if 0\n{extra}\n#endif"), false);
     }
