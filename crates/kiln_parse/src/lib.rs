@@ -240,6 +240,10 @@ pub struct ParseOptions {
     /// ([`kiln_sema::Sema::set_fault_no_boundary`]; a test hook).
     #[doc(hidden)]
     pub fault_no_boundary: bool,
+    /// Skip the typedef/alias probe in `act_on_nns_component_use` in debug
+    /// builds ([`kiln_sema::Sema::set_fault_skip_nns_probe`]; a test hook).
+    #[doc(hidden)]
+    pub fault_skip_nns_probe: bool,
     /// Record the main unit's constant results for a kind-2 module file
     /// ([`ParsedTu::carried`], spec/modules.md §11.11).
     pub record_carried: bool,
@@ -340,6 +344,7 @@ impl Default for ParseOptions {
             full_deduction: false,
             full_redecl_scan: false,
             fault_no_boundary: false,
+            fault_skip_nns_probe: false,
         }
     }
 }
@@ -577,6 +582,7 @@ fn configure(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
     s.set_verify_written_refs(opts.verify_written_refs);
     s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     s.set_fault_no_boundary(opts.fault_no_boundary);
+    s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     s.set_written_ref_marks(opts.written_ref_marks);
     s.set_discard_check(opts.discard_check.clone());
     s.ast.static_init_facts = opts.static_init_facts;
@@ -748,6 +754,9 @@ fn parse_to_end<'a, 'sm>(
     );
     let lit_opts = literal_options(opts, &target);
     let mut s = new_sema(interner, diags, target, opts, limits);
+    if !s.is_c() {
+        s.ast.written_refs.begin_instantiation_record();
+    }
     if host.is_some() {
         let _ = s.set_host_calls(host);
     }
@@ -763,6 +772,7 @@ fn parse_to_end<'a, 'sm>(
         pp.record_directive_sites();
     }
     if let Some(c) = pp.take_main_carried() {
+        s.ast.written_refs.note_instantiation_artifact();
         s.install_carried_constants(&c.path, &c.bytes, Loc::INVALID);
     }
     let main_id = pp.main_file();
@@ -808,6 +818,7 @@ fn finish_tu<'a, 'sm>(
     if s.has_errors() {
         s.ast.written_refs.note_unit_errors();
     }
+    finish_instantiation_verdict(&mut s, opts);
     if opts.verify_subst_failed {
         s.report_subst_failed_violations();
     }
@@ -891,6 +902,23 @@ fn finish_tu<'a, 'sm>(
         shadow_failed_repeat_mismatches,
     };
     (tu, src.into_preprocessor())
+}
+
+/// Captures front-end provenance before Sema decides whether it can seal.
+fn finish_instantiation_verdict(s: &mut Sema<'_, '_>, opts: &ParseOptions) {
+    if opts.prefix
+        || opts.header_unit
+        || opts.record_image
+        || opts.record_carried
+        || s.ast.modules.active
+        || s.ast.modules.units.len() > 1
+    {
+        s.ast.written_refs.note_instantiation_artifact();
+    }
+    if opts.ns_token_rewrites.is_some() {
+        s.ast.written_refs.note_instantiation_gap();
+    }
+    s.finish_instantiation_verdict();
 }
 
 /// A prefix parsed to its end by [`parse_prefix`]: the semantic state to
@@ -1005,11 +1033,13 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.tu_prefix = opts.prefix;
     // The consumer records from its own options; a restored table
     // continues the prefix's (spec/ast.md §18.10.1).
+    p.s.ast.written_refs.note_instantiation_artifact();
     p.s.ast.written_refs.set_on(opts.written_refs);
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
     p.s.set_verify_written_refs(opts.verify_written_refs);
     p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     p.s.set_fault_no_boundary(opts.fault_no_boundary);
+    p.s.set_fault_skip_nns_probe(opts.fault_skip_nns_probe);
     p.s.set_written_ref_marks(opts.written_ref_marks);
     p.s.set_discard_check(opts.discard_check.clone());
     // The consumer records its own facts (spec/ast.md §25.5).

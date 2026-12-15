@@ -455,13 +455,13 @@ fn wp5312_skipped_header_sites_agree_with_placement() {
 }
 
 #[test]
-fn wp5312_nested_arm_only_in_an_unrelated_file() {
+fn wp5312_common_depth_in_a_spelling_file() {
     let dir = scratch::scratch("wp5312-nested-arm");
     let expr = "const bool simple = (true\n#if 1\n && true\n#endif\n);\n";
     for (suffix, neutral) in [
         ("", true),
-        ("OLD(\"msg\") int inside();", false),
-        ("int OL, D;", false),
+        ("OLD(\"msg\") int inside();", true),
+        ("int OL, D;", true),
         ("#if 0\n(\n#endif", false),
         ("#if 0\n[\n#endif", false),
     ] {
@@ -492,8 +492,18 @@ fn wp5312_unrelated_exits_agree_even_when_depth_changes() {
         std::fs::write(dir.join("expression.h"), body).unwrap();
         check_extra(&dir, "#include \"expression.h\"", neutral);
     }
-    check_extra(&dir, close, false);
-    check_extra(&dir, open, false);
+    // A spelling file uses the same common-depth rule. A later call in
+    // the expression itself is still an argument, even in skipped text.
+    check_extra(&dir, close, true);
+    check_extra(&dir, open, true);
+    for body in [
+        "#if 0\n#if X\nWRAP(\n#else\nWRAP(\n#endif\n; OLD(\"m\") int x; )\n#endif",
+        "#if 0\n#if X\nWRAP(\n#endif\n; OLD(\"m\") int x; )\n#endif",
+        "#if 0\nWRAP(\n#if X\n)\n#endif\n; OLD(\"m\") int x;\n#endif",
+        "#if 0\n[; OLD(\"m\") int x; ]\n#endif",
+    ] {
+        check_extra(&dir, body, false);
+    }
 }
 
 #[test]
@@ -512,4 +522,65 @@ fn wp5312_paste_inside_directives_numbers_and_other_headers() {
     std::fs::write(dir.join("join.h"), PASTE).unwrap();
     std::fs::write(dir.join("use.h"), "int n = CAT(OL,D)(\"x\") 1;\n").unwrap();
     check_extra(&dir, "#if 0\n#include \"join.h\"\n#include \"use.h\"\n#endif", false);
+}
+
+/// A live expansion of VAL can hide a different call in the skipped
+/// replacement. Its pieces count even without a raw CAT call in code.
+#[test]
+fn wp5312_skipped_replacement_paste() {
+    let dir = scratch::scratch("wp5312-val");
+    for (piece, neutral) in [("D", false), ("X", true)] {
+        let body = format!(
+            "{PASTE}#if 0\n#define VAL CAT(OL,{piece})(\"m\") 1\n#else\n#define VAL 1\n#endif\nint n = VAL;"
+        );
+        check_extra(&dir, &body, neutral);
+    }
+    check_extra(&dir, "#define STR(x) #x\nconst char *v = STR(OL) STR(D);", true);
+    for call in ["CAT EMPTY (OL,D)", "APPLY(CAT, OL, D)"] {
+        let body = format!(
+            "{PASTE}#define EMPTY\n#define APPLY(f,x,y) f(x,y)\n#if 0\nint n = {call}(\"m\") 1;\n#endif"
+        );
+        check_extra(&dir, &body, false);
+    }
+}
+
+#[test]
+fn wp5312_skipped_graph_precedes_site_checks() {
+    let dir = scratch::scratch("wp5312-scratch-graph");
+    std::fs::write(dir.join("join.h"), PASTE).unwrap();
+    for (piece, neutral) in [("D", false), ("X", true)] {
+        std::fs::write(
+            dir.join("use.h"),
+            format!("#define VAL CAT(OL,{piece})(\"m\") 1\nint n = VAL;\n"),
+        )
+        .unwrap();
+        for (first, second) in [("join", "use"), ("use", "join")] {
+            let body = format!("#if 0\n#include \"{first}.h\"\n#include \"{second}.h\"\n#endif");
+            if neutral {
+                // Skipped-include receipts are additional to the selector.
+                let src = format!("{DEFS}{USE}{body}\n{CUT}");
+                for compat in COMPATS {
+                    with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                        let ev = external_macro_neutrality_with_options(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            "OLD",
+                            &discover(),
+                        );
+                        assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{src}");
+                        assert!(
+                            ev.assumed_observed_arms
+                                .known()
+                                .unwrap()
+                                .iter()
+                                .any(|a| matches!(a, WaivedArmTarget::SkippedInclude { .. }))
+                        );
+                    });
+                }
+            } else {
+                check_extra(&dir, &body, false);
+            }
+        }
+    }
 }

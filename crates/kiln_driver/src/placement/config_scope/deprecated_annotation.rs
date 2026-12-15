@@ -10,7 +10,7 @@ use kiln_source::{SourceManager, symbol::Symbol};
 use super::compiler_call::skipped_define_tokens;
 use super::export_annotation::{helpers, receipt};
 use super::numeric_fallback::macro_state_changes;
-use super::{A6Deps, CanonDef, CanonTok, CondArmMap, NeutralityIndex, skipped_headers};
+use super::{A6Deps, CanonDef, CanonTok, CondArmMap, NeutralityIndex, export_annotation};
 
 /// The standard spelling does not look like a call alias. Insist on
 /// checking it too, including a parameter escaping after the attribute.
@@ -163,6 +163,7 @@ pub(super) fn prove(
     arms: &CondArmMap,
     name: &str,
     scratch: Option<&SourceManager>,
+    external: &mut super::A5Deps,
 ) -> Option<A6Deps> {
     if macro_state_changes(pp, index.syms, name) {
         return None;
@@ -218,7 +219,16 @@ pub(super) fn prove(
     {
         return None;
     }
-    skipped_headers::check(ast, index, pp, name, scratch)?;
+    export_annotation::positions(
+        ast,
+        index,
+        pp,
+        name,
+        arms,
+        &mut deps,
+        export_annotation::Request { scratch, external, deprecated: true },
+    )
+    .then_some(())?;
     helpers(index, pp, arms, &mut deps, &["__attribute__", "__declspec", "deprecated"])?;
     Some(deps)
 }
