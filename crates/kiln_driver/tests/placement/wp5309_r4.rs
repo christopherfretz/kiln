@@ -7,6 +7,50 @@ use super::{
 };
 
 fn case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
+    check_case(label, headers, body, accepts, false);
+}
+
+fn resolved(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
+    check_case(label, headers, body, accepts, true);
+}
+
+/// Pin the resolved path explicitly. An unresolved target already inherits the boundary.
+fn with_resolution(
+    dir: &std::path::Path,
+    compat: &str,
+    source: &str,
+    inspect: impl FnOnce(super::Unit<'_>) + Send,
+) {
+    use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+    std::fs::write(dir.join("unit.cpp"), source).unwrap();
+    let mut options = FrontEndOptions::default();
+    options.working_directory = Some(dir.to_path_buf());
+    options.pp_record = true;
+    options.pp_record_scope = PpRecordScope::Full;
+    options.pp_record_resolve_skipped = true;
+    options.decl_extents = true;
+    let args = ["-std=c++20", compat, "-fsyntax-only", "unit.cpp"].map(str::to_owned);
+    let result = run_front_end("kiln++", &args, options, |fe| {
+        let pp = fe.pp.record().unwrap();
+        let [site] = pp.skipped_inclusions() else { panic!("expected one skipped include") };
+        let kiln_pp::SkippedIncResolution::Found(file) = site.resolution else {
+            panic!("expected a resolved skipped include");
+        };
+        let entered = pp.incs().iter().any(|inc| {
+            inc.file == Some(file) && matches!(inc.outcome, kiln_pp::IncOutcome::Entered { .. })
+        });
+        assert_eq!(entered, source.matches(WAIVED_INCLUDE).count() == 2);
+
+        inspect(super::Unit { ast: fe.ast, sm: fe.sm, pp, main: fe.main_file.unwrap() });
+    })
+    .unwrap();
+    assert_eq!((result.errors, result.driver_errors), (0, 0), "{compat} {source}");
+    assert!(result.value.is_some());
+}
+
+const WAIVED_INCLUDE: &str = "#include \"boundary.h\"";
+
+fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, resolve: bool) {
     let dir = scratch::scratch("wp5309-text-shape");
     std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
     for (name, contents) in headers {
@@ -16,7 +60,7 @@ fn case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
         "#include \"port.h\"\nAPI int valid();\n{body}\nnamespace legacy {{ int moved(); }}\n"
     );
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+        let inspect = |u: super::Unit<'_>| {
             for opts in [
                 PlacementOptions::off(),
                 PlacementOptions::with_a6(),
@@ -40,9 +84,23 @@ fn case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
                             condition_text: text.to_owned(),
                         }
                     });
+                    let mut expected = std::collections::BTreeSet::from(arms);
+                    if resolve {
+                        let start = source.find(WAIVED_INCLUDE).unwrap();
+                        expected.insert(WaivedArmTarget::SkippedInclude {
+                            file: u.sm.file_name(u.main).to_owned(),
+                            chain_id: 0,
+                            arm_index: 0,
+                            byte_range: (
+                                u32::try_from(start).unwrap(),
+                                u32::try_from(start + WAIVED_INCLUDE.len()).unwrap(),
+                            ),
+                            include_text: WAIVED_INCLUDE.to_owned(),
+                        });
+                    }
                     assert_eq!(
                         answer.assumed_observed_arms,
-                        AssumedObservedArms::Known(arms.into()),
+                        AssumedObservedArms::Known(expected),
                         "{ctx}"
                     );
                     assert_eq!(
@@ -60,7 +118,12 @@ fn case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
                     assert_eq!(answer.assumed_observed_arms, AssumedObservedArms::None, "{ctx}");
                 }
             }
-        });
+        };
+        if resolve {
+            with_resolution(dir.as_ref(), compat, &source, inspect);
+        } else {
+            with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, inspect);
+        }
     }
 }
 
@@ -324,6 +387,90 @@ fn wp5309_include_boundaries() {
         &[("decl.h", "#ifndef DECL_H\n#define DECL_H\nAPI int hidden();\n#endif\n")],
         "#include \"decl.h\"\n#include \"decl.h\"",
         true,
+    );
+}
+
+/// U4 may inherit across a never-entered file only with the exact skipped-site receipt.
+#[test]
+fn wp5309_receipted_skipped_include() {
+    resolved(
+        "U4 never entered",
+        &[("boundary.h", "static\n")],
+        "#if HIDE\n#include \"boundary.h\"\n#endif\nAPI int visible();",
+        true,
+    );
+    resolved(
+        "U4 never entered dirty entry",
+        &[("boundary.h", "static\n")],
+        "#if HIDE\nstatic\n#include \"boundary.h\"\n#endif\nAPI int hidden();",
+        false,
+    );
+}
+
+/// A later live site supplies no prior exit for a skipped edge. Only the skipped site
+/// may be waived. The live site still carries its header's worst exit.
+#[test]
+fn wp5309_read_target_skipped_exit() {
+    resolved(
+        "U4 later entered",
+        &[("boundary.h", "#if HIDE\nstatic\n#endif\n")],
+        "#if HIDE\n#include \"boundary.h\"\n#endif\nAPI int visible();\n#include \"boundary.h\"",
+        true,
+    );
+    resolved(
+        "U4 later live dirty",
+        &[("boundary.h", "#if HIDE\nstatic\n#endif\n")],
+        "#if HIDE\n#include \"boundary.h\"\n#endif\n#include \"boundary.h\"\nAPI int hidden();",
+        false,
+    );
+}
+
+/// An ordinary guard skip still uses the prior exit.
+#[test]
+fn wp5309_prior_guard_exit() {
+    case(
+        "U4 ordinary guard skip dirty",
+        &[("prior.h", "#ifndef PRIOR_H\n#define PRIOR_H\n#if HIDE\nstatic\n#endif\n#endif\n")],
+        "#include \"prior.h\"\nint reset;\n#include \"prior.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "U4 ordinary guard skip clean",
+        &[(
+            "prior.h",
+            "#ifndef PRIOR_H\n#define PRIOR_H\n#if HIDE\nstatic int x;\n#endif\n#endif\n",
+        )],
+        "#include \"prior.h\"\nint reset;\n#include \"prior.h\"\nAPI int visible();",
+        true,
+    );
+}
+
+/// U4 can credit an empty trailing control, including through a closing guard.
+#[test]
+fn wp5309_empty_control_header_exit() {
+    case(
+        "U4 trailing pop",
+        &[(
+            "pop.h",
+            "#ifndef POP_H\n#define POP_H\n#if HIDE\n#define POP_() __pragma(warning(pop))\n#else\n#define POP_()\n#endif\nPOP_()\n#endif\n",
+        )],
+        "#include \"pop.h\"\nAPI int visible();",
+        true,
+    );
+    case(
+        "U4 trailing static",
+        &[(
+            "pop.h",
+            "#ifndef POP_H\n#define POP_H\n#if HIDE\n#define POP_() static\n#else\n#define POP_()\n#endif\nPOP_()\n#endif\n",
+        )],
+        "#include \"pop.h\"\nAPI int hidden();",
+        false,
+    );
+    case(
+        "U4 pop preserves dirty",
+        &[("pop.h", "#define POP_()\nPOP_()\n")],
+        "static\n#include \"pop.h\"\nAPI int hidden();",
+        false,
     );
 }
 
