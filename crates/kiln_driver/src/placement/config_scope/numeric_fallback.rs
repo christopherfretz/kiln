@@ -1,7 +1,5 @@
 //! Evidence for a skipped, single-definition integer fallback.
 
-mod provider;
-
 use kiln_lex::literal::{IntSize, NumberClass, classify_number_in};
 use kiln_lex::{Interner, LexOptions, Lexer, Punct, TokKind, Token};
 use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
@@ -233,10 +231,10 @@ fn resource_stdint_alternative(
     Some((chain, arm))
 }
 
-pub(super) fn prove(
+pub(super) fn prove<'a>(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
-    arms: &CondArmMap,
+    arms: impl FnOnce() -> &'a CondArmMap,
     name: &str,
 ) -> Option<A6Deps> {
     let sm = index.sm;
@@ -247,17 +245,15 @@ pub(super) fn prove(
     if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
         return None;
     }
-    let entered = collect_entered_files(pp);
-    provider::certain(index, pp, live.hash, name, &entered)?;
     let body: Vec<_> = live.def.body().collect();
     let value = live_integer(index, pp, &body)?;
     let mut main_fallback = false;
-    let mut deps = A6Deps::None;
+    let mut targets = Vec::new();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
         if !row.is_define() || row.function_like {
             return None;
         }
-        let (chain, arm) = if let Some(arm) = fallback_guard(sm, pp, index.opts, row, name) {
+        let target = if let Some(arm) = fallback_guard(sm, pp, index.opts, row, name) {
             if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                 != std::cmp::Ordering::Less
                 || skipped_integer(sm, index.opts, row, name)? != value
@@ -269,20 +265,32 @@ pub(super) fn prove(
         } else {
             resource_stdint_alternative(sm, pp, row, name, value)?
         };
+        targets.push(target);
+    }
+    if !main_fallback {
+        return None;
+    }
+    let entered = collect_entered_files(pp);
+    if has_live_never_entered_header(pp, &entered) {
+        return None;
+    }
+    let arms = arms();
+    let mut deps = A6Deps::None;
+    for (chain, arm) in targets {
         let target @ ArmTargetLookup::Target(_) = arms.arm_target(sm, pp, chain, arm) else {
             return None;
         };
         deps.insert_lookup(target);
     }
-    if !main_fallback {
-        return None;
-    }
-    if has_live_never_entered_header(pp, &entered) {
-        return None;
-    }
     deps.merge(
-        &check_skipped_inclusions_for_neutrality(sm, pp, &entered, &PlacementOptions::with_a6())
-            .ok()?,
+        &check_skipped_inclusions_for_neutrality(
+            || arms,
+            sm,
+            pp,
+            &entered,
+            &PlacementOptions::with_a6(),
+        )
+        .ok()?,
     );
     matches!(&deps, A6Deps::Known(_)).then_some(deps)
 }

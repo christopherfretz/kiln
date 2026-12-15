@@ -3256,34 +3256,17 @@ The position must satisfy each step in order.
        A skipped definition of the queried macro still causes a refusal
        unless the following A6 integer fallback proof applies. The full
        record must show one file definition and no `#undef` or macro-stack
-       change for the name. The definition must be outside conditional arms
-       other than a MiOpt-recognized include guard controlled by a different
-       name. For this proof a guard may have a nonempty replacement such
-       as `1`. It must have one file definition in that file, no definition
-       elsewhere, no undefinition or stack change, and no occurrence in a
-       replacement list or running text, including skipped text.
-       Every include on the path to that definition must also be certain.
-       Check all enclosing conditions at every site, including each earlier
-       sibling of a selected `#elif` or `#else`. Besides the guards above,
-       include sites may depend on integer constants, `__cplusplus`,
-       `__STDC_HOSTED__` and direct builtin `__has_include` or
-       `__has_builtin` tests with fixed arguments under the same toolchain
-       and search path. The builtin must remain defined. Its only accepted
-       skipped redefinition is a one-parameter zero fallback guarded by
-       `#ifndef` of the builtin. A system macro can stand for one of the
-       two predefined names if its only definition is unconditional except
-       for a guard as above, precedes the test and has its own certain
-       include path without further aliases. Competing definitions, undefs
-       and stack changes refuse. Target macros such as `__linux__` do not
-       qualify. A two-arm `__MVS__` dispatch can also forward the same
-       literal `#include_next` in both arms with no other effects.
-       For `UINT64_MAX` only, the proof audits the exact shipped resource
-       headers at their system forwarding sites. In `<stdint.h>` the hosted
-       dispatch reaches the system header. In `<inttypes.h>` the outer
-       condition is the wrapper guard and both `__MVS__` alternatives reach
-       the same `#include_next <inttypes.h>`. The pre-MSVC-1800 `#error`
-       is terminal and the `PRI` and `SCN` format rewrites do not touch
-       `UINT64_MAX`. A modified wrapper does not inherit this exception.
+       change for the name.
+       The proof reads the skipped definition from source. Its exact
+       directive span must relex completely with the unit's lex options to
+       `#define NAME` and one integer literal, optionally parenthesized.
+       This definition is head-neutral whether its arm is live or skipped.
+       The proof makes no claim about which configurations select the arm.
+       Each verdict of this query covers only the definitions supplied by
+       this command's read text and command line. A definition supplied by
+       another command line is a read `<command line>` definition in that
+       command's own query. At placement the open name remains an A5
+       dependency.
        A main-file `#ifndef NAME`, `#if !defined NAME`, or
        `#if !defined(NAME)` that was not taken can supply a receipt when its
        only contents are a definition of that name as an integer literal.
