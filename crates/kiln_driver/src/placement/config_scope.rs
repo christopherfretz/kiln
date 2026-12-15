@@ -1136,6 +1136,7 @@ enum DefinedInMacro {
 
 /// Whole-unit macro name table built from all read files (live and skipped).
 struct NameTable {
+    reach: cond_reach::Inputs,
     entries: FxHashMap<Symbol, NameEntry>,
     all_unstable: bool,
     all_unstable_witness: Option<CondWitness>,
@@ -1156,9 +1157,12 @@ struct NameTable {
     feature_test_exempted: FxHashSet<Symbol>,
 }
 
+mod cond_reach;
+
 impl NameTable {
     fn new() -> Self {
         Self {
+            reach: cond_reach::Inputs::default(),
             entries: FxHashMap::default(),
             all_unstable: false,
             all_unstable_witness: None,
@@ -2314,7 +2318,6 @@ struct CondWrapperCall {
     wrapper: Symbol,
     arity: usize,
     arg_idents: Vec<Symbol>,
-    witness: Option<CondWitness>,
     /// `(instance_base, directive_hash)` for live instances (`None` for skipped headers).
     live_site: Option<(Loc, Loc)>,
     /// Canonical key for skipped headers (`None` for live instances).
@@ -3210,7 +3213,6 @@ impl SkippedHeaderCache {
                                             wrapper,
                                             arity,
                                             arg_idents,
-                                            witness,
                                             live_site: None,
                                             skipped_key: Some(hdr.key.clone()),
                                         });
@@ -5277,8 +5279,7 @@ impl ConfigScopeIndex {
         }
 
         // Pass 1b (platform): read `#define` lines from TU-scope system headers
-        // into `NameTable` (no conditional stack, row matching, `#undef`, or
-        // pragma scanning; platform names are always unstable under A2').
+        // into `NameTable`. Retain removal and stack operations for binding.
         for (file, base) in &sys_files {
             lex_system_header_into_table(sm, &interner, *file, *base, opts, &mut table);
         }
@@ -5374,26 +5375,6 @@ impl ConfigScopeIndex {
                 table.mark_unstable(sym, Some((opener, opener)));
             }
         }
-        for &(opener, sym, w) in &deferred.guard_if_idents {
-            if !confirmed_guards.contains(&opener)
-                && !table.entries.get(&sym).is_some_and(NameEntry::has_def)
-            {
-                table.mark_tested(sym, w);
-            }
-        }
-        // Identifiers in non-guard `#if`/`#elif` expressions of user text that
-        // have no read definition anywhere in the unit join E (open).
-        for &(sym, w) in &deferred.bare_if_idents {
-            if !table.entries.get(&sym).is_some_and(NameEntry::has_def) {
-                table.mark_tested(sym, w);
-            }
-        }
-        for &(sym, w) in &deferred.skipped_bare_if_idents {
-            if !table.entries.get(&sym).is_some_and(NameEntry::has_def) {
-                table.mark_tested_opt(sym, w);
-            }
-        }
-
         // Resolve deferred Rule 2 feature-test wrapper calls (`W(...)` in `#if`
         // / `#elif` expressions) once all read `#define`s and include guards
         // have been settled, before `table.finalize()`.
@@ -5432,11 +5413,39 @@ impl ConfigScopeIndex {
                         deferred.skipped_ft_keys.insert(skey.clone());
                     }
                 }
-            } else {
-                for &sym in &call.arg_idents {
-                    if !table.entries.get(&sym).is_some_and(NameEntry::has_def) {
-                        table.mark_tested_opt(sym, call.witness);
-                    }
+            }
+        }
+
+        std::mem::take(&mut table.reach).resolve(
+            &mut table,
+            &cond_reach::Context {
+                sm,
+                index,
+                pp,
+                ast,
+                syms: &interner,
+                guards: &confirmed_guards,
+                prefix: &prefix_order,
+                wrappers: &ft_wrappers,
+                systems: &tu_system_instances,
+            },
+        );
+        // The old written-test rule must remain a subset of this closure.
+        if cfg!(debug_assertions) {
+            let old_open =
+                |sym: &Symbol| table.entries.get(sym).is_some_and(|e| e.has_def() || e.tested);
+            for &(opener, sym, _) in &deferred.guard_if_idents {
+                debug_assert!(confirmed_guards.contains(&opener) || old_open(&sym));
+            }
+            for (sym, _) in &deferred.bare_if_idents {
+                debug_assert!(old_open(sym));
+            }
+            for (sym, _) in &deferred.skipped_bare_if_idents {
+                debug_assert!(old_open(sym));
+            }
+            for call in &deferred.wrapper_calls {
+                if ft_wrappers.get(&call.wrapper) != Some(&call.arity) {
+                    debug_assert!(call.arg_idents.iter().all(old_open));
                 }
             }
         }
@@ -7604,7 +7613,6 @@ fn lex_user_instance(
                                         wrapper,
                                         arity,
                                         arg_idents,
-                                        witness: Some((opener, cix)),
                                         live_site: Some((base, hash)),
                                         skipped_key: None,
                                     });
@@ -9300,9 +9308,11 @@ fn parse_user_define_into_table(
     let mut tokens: Vec<CanonTok> = Vec::new();
     let mut body: Vec<BodyTok> = Vec::new();
     let mut pragma_targets: Vec<Symbol> = Vec::new();
+    let mut atoms = Vec::new();
     let mut cur = pparams.first_body_tok;
 
     while !matches!(cur.kind, TokKind::Eod | TokKind::Eof) {
+        atoms.push(cond_reach::Atom::read(sm, interner, cur));
         body.push(tok_to_body_tok(cur.kind));
         match cur.kind {
             TokKind::Identifier(sym) => {
@@ -9356,6 +9366,10 @@ fn parse_user_define_into_table(
         pparams.func_like,
         pragma_targets,
     );
+    if !cmdline {
+        let hash = def_site.as_ref().filter(|_| !in_prefix).map(|site| site.1);
+        table.reach.user(name, &pparams, atoms, hash);
+    }
     let canon = CanonDef {
         func_like: pparams.func_like,
         variadic: pparams.variadic,

@@ -1,0 +1,354 @@
+//! Step 7. Follow replacement lists from written value tests, then check
+//! binding separately at each site. An inactive or later definition alone
+//! cannot close an externally supplied name.
+mod platform;
+pub(super) use platform::Platform;
+
+use super::{
+    Ast, CondIx, CondKind, CondWitness, FileId, FxHashMap, FxHashSet, Interner, Loc, NameTable,
+    ParsedParams, PlacementIndex, PpRecord, Punct, SourceManager, Symbol, TokKind, Token,
+    condition_stack, is_pp_cond_builtin_op, is_pp_cond_keyword, tu_cmp_paths_order, tu_path,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Atom {
+    Ident(Symbol, bool),
+    Number(Symbol),
+    Punct(Punct),
+    Other,
+}
+
+impl Atom {
+    pub(super) fn read(sm: &SourceManager, interner: &Interner, t: Token) -> Self {
+        match t.kind {
+            TokKind::Identifier(id) => {
+                Self::Ident(id, sm.span_text(t.span).is_some_and(|s| !s.contains('\\')))
+            }
+            TokKind::PpNumber => sm
+                .span_text(t.span)
+                .filter(|s| !s.contains('\\'))
+                .map_or(Self::Other, |s| Self::Number(interner.intern(s))),
+            TokKind::Punct(p) => Self::Punct(p),
+            _ => Self::Other,
+        }
+    }
+}
+
+type Path = Vec<(Loc, Loc)>;
+
+struct Site {
+    at: Loc,
+    witness: Option<CondWitness>,
+    expression: Vec<Atom>,
+    skipped: bool,
+}
+
+enum Origin {
+    User(Loc),
+    Platform(Platform),
+    // Prefix and skipped headers contribute replacements but never bind.
+    Other,
+}
+
+struct Definition {
+    origin: Origin,
+    params: Vec<Symbol>,
+    body: Vec<Atom>,
+}
+
+#[derive(Default)]
+pub(super) struct Inputs {
+    sites: Vec<Site>,
+    defs: FxHashMap<Symbol, Vec<Definition>>,
+    invalid: FxHashSet<Symbol>,
+    errors: Vec<Loc>,
+}
+
+pub(super) struct Context<'a> {
+    pub sm: &'a SourceManager,
+    pub index: &'a PlacementIndex,
+    pub pp: &'a PpRecord,
+    pub ast: &'a Ast,
+    pub syms: &'a Interner,
+    pub guards: &'a FxHashSet<CondIx>,
+    pub prefix: &'a [Loc],
+    pub wrappers: &'a FxHashMap<Symbol, usize>,
+    pub systems: &'a FxHashSet<Loc>,
+}
+
+struct Position {
+    path: Path,
+    arms: Vec<CondIx>,
+}
+
+impl Context<'_> {
+    fn position(&self, at: Loc, own: Option<CondIx>) -> Position {
+        let base = self.sm.entry_bounds(at).map_or(Loc::INVALID, |(b, _)| b);
+        let path = tu_path(self.sm, self.index, base, at);
+        let mut arms = Vec::new();
+        for &(base, loc) in &path {
+            let start = arms.len();
+            for c in condition_stack(self.sm, self.pp, base, loc) {
+                let opener = self.pp.cond(c).opener().unwrap_or(c);
+                if Some(opener) != own && !self.guards.contains(&opener) {
+                    arms.push(c);
+                }
+            }
+            arms[start..].reverse();
+        }
+        Position { path, arms }
+    }
+
+    fn precedes(&self, earlier: &Path, later: &Path) -> bool {
+        tu_cmp_paths_order(self.prefix, earlier, later).is_lt()
+    }
+
+    /// A direct definition or terminal error must cover every sibling,
+    /// including a final else. A nested definition cannot cover its parent.
+    fn complete_chain(&self, arm: CondIx, covered: &FxHashSet<CondIx>) -> Option<Loc> {
+        let mut c = self.pp.cond(arm).opener()?;
+        loop {
+            if !covered.contains(&c) {
+                return None;
+            }
+            let next = self.pp.cond(c).next()?;
+            if self.pp.cond(next).kind() == CondKind::Endif {
+                return (self.pp.cond(c).kind() == CondKind::Else)
+                    .then_some(self.pp.cond(next).hash);
+            }
+            c = next;
+        }
+    }
+}
+
+enum Binding {
+    User(Vec<Position>),
+    Platform(Vec<Path>),
+    Builtin,
+    None,
+}
+
+impl Binding {
+    fn at(&self, cx: &Context<'_>, site: &Position) -> bool {
+        match self {
+            Self::User(positions) => positions
+                .iter()
+                .any(|p| site.arms.starts_with(&p.arms) && cx.precedes(&p.path, &site.path)),
+            Self::Platform(paths) => paths.iter().any(|p| cx.precedes(p, &site.path)),
+            Self::Builtin => true,
+            Self::None => false,
+        }
+    }
+}
+
+impl Definition {
+    fn binding(
+        &self,
+        cx: &Context<'_>,
+        instances: &FxHashMap<FileId, Vec<Loc>>,
+        covered: &FxHashSet<CondIx>,
+    ) -> Binding {
+        match self.origin {
+            Origin::User(hash) => {
+                let pos = cx.position(hash, None);
+                let mut positions = Vec::new();
+                if let Some(&arm) = pos.arms.last()
+                    && let Some(end) = cx.complete_chain(arm, covered)
+                {
+                    positions.push(cx.position(end, cx.pp.cond(arm).opener()));
+                }
+                positions.push(pos);
+                Binding::User(positions)
+            }
+            Origin::Platform(Platform::Builtin) => Binding::Builtin,
+            Origin::Platform(p) => {
+                Binding::Platform(p.live_paths(cx.sm, cx.index, cx.pp, instances))
+            }
+            Origin::Other => Binding::None,
+        }
+    }
+}
+
+impl Inputs {
+    pub(super) fn site(&mut self, at: Loc, witness: Option<CondWitness>, expression: Vec<Atom>) {
+        self.sites.push(Site { at, witness, expression, skipped: false });
+    }
+    pub(super) fn skipped_site(
+        &mut self,
+        at: Loc,
+        witness: Option<CondWitness>,
+        expression: Vec<Atom>,
+    ) {
+        // Synthetic skipped arms cannot contain a binding definition.
+        // Only arms through the real include can match a binding prefix.
+        self.sites.push(Site { at, witness, expression, skipped: true });
+    }
+    pub(super) fn error(&mut self, hash: Loc) {
+        self.errors.push(hash);
+    }
+    pub(super) fn invalidate(&mut self, sym: Symbol) {
+        self.invalid.insert(sym);
+    }
+    pub(super) fn platform(
+        &mut self,
+        name: Symbol,
+        p: &ParsedParams,
+        body: Vec<Atom>,
+        origin: Platform,
+    ) {
+        self.define(name, p, body, Origin::Platform(origin));
+    }
+    pub(super) fn user(
+        &mut self,
+        name: Symbol,
+        p: &ParsedParams,
+        body: Vec<Atom>,
+        hash: Option<Loc>,
+    ) {
+        self.define(name, p, body, hash.map_or(Origin::Other, Origin::User));
+    }
+    fn define(&mut self, name: Symbol, p: &ParsedParams, body: Vec<Atom>, origin: Origin) {
+        let mut params = p.params.clone();
+        params.extend(p.variadic_param);
+        self.defs.entry(name).or_default().push(Definition { origin, params, body });
+    }
+
+    pub(super) fn resolve(self, table: &mut NameTable, cx: &Context<'_>) {
+        let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
+        for &base in cx.systems {
+            if let Some((file, _)) = cx.sm.offset_of(base) {
+                instances.entry(file).or_default().push(base);
+            }
+        }
+        let mut bindings = FxHashMap::default();
+        let errors: FxHashSet<_> = self
+            .errors
+            .iter()
+            .filter_map(|&loc| cx.position(loc, None).arms.last().copied())
+            .collect();
+        for site in &self.sites {
+            let own = site.witness.filter(|_| !site.skipped).map(|w| w.0);
+            if own.is_some_and(|op| cx.guards.contains(&op)) {
+                continue;
+            }
+            let at = cx.position(site.at, own);
+            let mut reach = Reach::default();
+            reach.follow(cx, &site.expression, &[]);
+            while let Some(sym) = reach.pending.pop() {
+                let defs = self.defs.get(&sym).map_or(&[][..], Vec::as_slice);
+                let origins = bindings.entry(sym).or_insert_with(|| {
+                    let mut covered = errors.clone();
+                    for def in defs {
+                        if let Origin::User(hash) = def.origin
+                            && let Some(&c) = cx.position(hash, None).arms.last()
+                        {
+                            covered.insert(c);
+                        }
+                    }
+                    defs.iter().map(|d| d.binding(cx, &instances, &covered)).collect::<Vec<_>>()
+                });
+                let stable = !self.invalid.contains(&sym)
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);
+                let user = stable
+                    && origins.iter().any(|b| matches!(b, Binding::User(_)) && b.at(cx, &at));
+                let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, &at));
+                if !user && !platform_only {
+                    table.mark_tested_opt(sym, site.witness);
+                }
+                for (def, origin) in defs.iter().zip(origins.iter()) {
+                    if !platform_only || origin.at(cx, &at) {
+                        reach.follow(cx, &def.body, &def.params);
+                    }
+                }
+            }
+            reach.check_reads(cx, site);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Reach {
+    seen: FxHashSet<Symbol>,
+    pending: Vec<Symbol>,
+    exempt: FxHashSet<Symbol>,
+    paste: bool,
+}
+
+fn group(tokens: &[Atom]) -> Option<(usize, usize)> {
+    if tokens.first() != Some(&Atom::Punct(Punct::LParen)) {
+        return None;
+    }
+    let mut depth = 0;
+    let mut arity = 1;
+    for (i, tok) in tokens.iter().enumerate() {
+        match tok {
+            Atom::Punct(Punct::LParen) => depth += 1,
+            Atom::Punct(Punct::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((i + 1, arity));
+                }
+            }
+            Atom::Punct(Punct::Comma) if depth == 1 => arity += 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+impl Reach {
+    fn follow(&mut self, cx: &Context<'_>, tokens: &[Atom], params: &[Symbol]) {
+        let mut i = 0;
+        while i < tokens.len() {
+            let t = tokens[i];
+            i += 1;
+            self.paste |= t == Atom::Punct(Punct::HashHash);
+            let Atom::Ident(id, _) = t else { continue };
+            let word = cx.syms.as_str(id);
+            if params.contains(&id) {
+                continue;
+            }
+            let builtin = is_pp_cond_builtin_op(word);
+            if builtin || word == "defined" || is_pp_cond_keyword(word) {
+                self.exempt.insert(id);
+            } else if self.seen.insert(id) {
+                self.pending.push(id);
+            }
+            if word == "defined"
+                && let Some(Atom::Ident(arg, _)) = tokens.get(i)
+            {
+                self.exempt.insert(*arg);
+                i += 1;
+            } else if (builtin || word == "defined" || cx.wrappers.contains_key(&id))
+                && let Some((len, arity)) = group(&tokens[i..])
+                && (builtin || word == "defined" || cx.wrappers.get(&id) == Some(&arity))
+            {
+                for tok in &tokens[i..i + len] {
+                    if let Atom::Ident(arg, _) = tok {
+                        self.exempt.insert(*arg);
+                    }
+                }
+                i += len;
+            }
+        }
+    }
+
+    fn check_reads(&self, cx: &Context<'_>, site: &Site) {
+        // Expansion reads include pasted products (WP-5333) and names
+        // supplied only by command-line replacements, outside (r1)/(r2).
+        if !cfg!(debug_assertions) || site.skipped || self.paste {
+            return;
+        }
+        if let Some((_, cix)) = site.witness {
+            for read in cx.pp.reads(cix) {
+                let name = cx.ast.symbols().as_str(read.name);
+                let id = cx.syms.intern(name);
+                debug_assert!(
+                    self.seen.contains(&id) || self.exempt.contains(&id) || read.at.is_macro(),
+                    "missing conditional read {name}"
+                );
+            }
+        }
+    }
+}
