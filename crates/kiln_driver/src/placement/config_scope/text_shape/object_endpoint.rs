@@ -65,6 +65,7 @@ impl<'a> Objects<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct Tail {
     pub(super) at: Loc,
     pub(super) before: Exit,
