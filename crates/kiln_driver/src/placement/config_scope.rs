@@ -14320,7 +14320,19 @@ fn finish_arm_check(
             is_impossible: true,
             arm_boundary: true,
         });
-        return (frame.entry_boundary, None);
+        // This arm inherits its entry. If the live entry was clean
+        // only under a known A6 proof, the same proof is required on
+        // the inherited edge. Never waive the impossible arm itself
+        // or use an arm's own final tokens to repair a dirty entry.
+        let entry_proof = (outer_live
+            && !frame.entry_boundary
+            && frame.entry_live_boundary
+            && matches!(&frame.entry_live_boundary_a6_deps, A6Deps::Known(set) if !set.is_empty()))
+        .then(|| frame.entry_live_boundary_a6_deps.clone());
+        if let Some(deps) = &entry_proof {
+            frame.chain_boundary_a6_deps.merge(deps);
+        }
+        return (frame.entry_boundary, entry_proof);
     }
     let has_non_brace_hazard = frame.arm_non_inert_witness.is_some()
         || frame.arm_has_lex_error
