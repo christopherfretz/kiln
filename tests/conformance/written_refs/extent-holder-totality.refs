@@ -1888,14 +1888,12 @@ keys  key=alias:KAg@647:26<AgM<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAg@647:26<AgM<long>> place=written:template@651:13
 keys  key=alias:KAg@647:26<AgM<long>> root[0]=IC<bool, KAgg<AgM<long>>>
 keys  key=alias:KAg@647:26<AgM<long>> unaccounted-misses=1
-keys  key=alias:KAg@647:26<AgMc<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@647:26<AgMc<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:KAg@647:26<AgMc<long>> place=written:template@657:14
 keys  key=alias:KAg@647:26<AgMc<long>> root[0]=IC<bool, KAgg<AgMc<long>>>
-keys  key=alias:KAg@647:26<AgMc<long>> unaccounted-misses=1
-keys  key=alias:KAg@647:26<Agc<long>> rows=0 unaccounted=1 cert=0
+keys  key=alias:KAg@647:26<Agc<long>> rows=0 unaccounted=0 cert=1
 keys  key=alias:KAg@647:26<Agc<long>> place=written:template@656:14
 keys  key=alias:KAg@647:26<Agc<long>> root[0]=IC<bool, KAgg<Agc<long>>>
-keys  key=alias:KAg@647:26<Agc<long>> unaccounted-misses=1
 keys  key=alias:KAg@647:26<Agw<long>> rows=0 unaccounted=1 cert=0
 keys  key=alias:KAg@647:26<Agw<long>> place=written:template@650:13
 keys  key=alias:KAg@647:26<Agw<long>> root[0]=IC<bool, KAgg<Agw<long>>>

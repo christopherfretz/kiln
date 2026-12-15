@@ -2426,6 +2426,7 @@ impl Sema<'_, '_> {
             if let Some(&s) = self.inst.concepts.expr_sat.get(&x) {
                 self.inst.concepts.expr_sat.insert(e, s);
             }
+            self.stamp_requires_holder(e);
         }
         e
     }

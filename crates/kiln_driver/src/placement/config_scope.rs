@@ -10,7 +10,9 @@ mod a7;
 pub use a7::{macro_name_status, paste_closure};
 mod annotation_uses;
 mod compiler_call;
+mod defined_pieces;
 mod export_annotation;
+mod include_operand;
 mod numeric_fallback;
 mod observed;
 mod text_shape;
@@ -14362,7 +14364,44 @@ fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId
     false
 }
 
-/// Checks never-entered skipped `#include` directives in
+fn short_range_tokens(
+    sm: &SourceManager,
+    syms: &Interner,
+    opts: LexOptions,
+    lo: Loc,
+    hi: Loc,
+    directive: bool,
+) -> Option<Vec<Token>> {
+    let (file, start) = sm.offset_of(lo)?;
+    let (end_file, end) = sm.offset_of(hi)?;
+    let (base, _) = sm.entry_bounds(lo)?;
+    if end_file != file
+        || Some(end.checked_sub(start)?) != sm.same_entry_distance(lo, hi)
+        || sm.is_macro_loc(lo)
+        || sm.is_macro_loc(hi)
+        || sm.text(file).get(start as usize..end as usize).is_none()
+    {
+        return None;
+    }
+    let mut lexer = Lexer::new_in_range(sm, syms, file, start..end, base, opts);
+    lexer.set_in_directive(directive);
+    lexer.set_keep_comments(false);
+    let mut tokens = Vec::new();
+    loop {
+        let token = lexer.next();
+        if token.is_eof() || token.kind == TokKind::Eod {
+            return (lexer.offset() == end && lexer.diagnostics().is_empty()).then_some(tokens);
+        }
+        // Fail closed on long operands and unrelated skipped text.
+        if tokens.len() == 32 {
+            return None;
+        }
+        tokens.push(token);
+    }
+}
+
+/// Checks the alternatives of live computed includes as well as
+/// never-entered skipped `#include` directives in
 /// `pp.skipped_inclusions()` (skipped conditional arms and false
 /// `#if __has_include(...)` groups).
 ///
@@ -14374,12 +14413,14 @@ fn has_live_never_entered_header(pp: &PpRecord, entered_files: &FxHashSet<FileId
 ///   `A6Deps::Unknown` if any waived site lacks stable provenance), or
 ///   `Err(())` if any candidate skipped `#include` site was actually live in
 ///   another inclusion instance of this command (fail closed).
-fn check_skipped_inclusions_for_neutrality(
-    sm: &SourceManager,
+fn check_skipped_inclusions_for_neutrality<'a>(
+    arms: impl FnOnce() -> &'a CondArmMap,
+    index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     entered_files: &FxHashSet<FileId>,
     options: &PlacementOptions,
 ) -> Result<A6Deps, ()> {
+    let sm = index.sm;
     let mut unentered: Vec<&kiln_pp::SkippedInclusion> = Vec::new();
     for sinc in pp.skipped_inclusions() {
         if sinc.kind == IncKind::Embed {
@@ -14397,13 +14438,13 @@ fn check_skipped_inclusions_for_neutrality(
             unentered.push(sinc);
         }
     }
+    let map = std::cell::LazyCell::new(arms);
+    let mut deps = include_operand::check(index, pp, || *map, options.a6_observed_configurations)?;
     if unentered.is_empty() {
-        return Ok(A6Deps::None);
+        return Ok(deps);
     }
 
-    let cond_arm_map = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
-
-    let mut deps = A6Deps::None;
+    let cond_arm_map = *map;
     for sinc in unentered {
         deps.insert_lookup(skipped_inclusion_lookup(sm, pp, &cond_arm_map, sinc.hash));
     }
@@ -14486,6 +14527,10 @@ pub(crate) fn external_macro_neutrality_with_options(
     if pp.scope() != PpRecordScope::Full {
         return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord));
     }
+    // The same command supplies both the fallback and skipped-include
+    // receipts. Index its arms only after the cheap checks succeed.
+    let arms =
+        std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
     let mut index = NeutralityIndex::new(ast, sm, pp);
     index.a7 = a7::enabled(ast, sm, pp, options).map(|proofs| (proofs, &options.a7));
     let mut fallback = None;
@@ -14504,10 +14549,9 @@ pub(crate) fn external_macro_neutrality_with_options(
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
-                let arms = CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp));
                 let proof = match reason {
                     UnknownNeutralityReason::SkippedDefine => {
-                        if let Some(deps) = numeric_fallback::prove(&index, pp, &arms, name) {
+                        if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
                             return ExternalMacroNeutralityEvidence {
                                 verdict: ExternalMacroNeutrality::HeadNeutral,
                                 assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
@@ -14548,7 +14592,7 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::NeverEnteredHeader,
         ));
     }
-    match check_skipped_inclusions_for_neutrality(sm, pp, &entered_files, options) {
+    match check_skipped_inclusions_for_neutrality(|| &arms, &index, pp, &entered_files, options) {
         Err(()) => {
             plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
         }

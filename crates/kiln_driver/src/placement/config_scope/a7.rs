@@ -975,7 +975,11 @@ pub fn macro_name_status(
     } else if has_live_never_entered_header(pp, &entered) {
         plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader))
     } else {
-        match check_skipped_inclusions_for_neutrality(sm, pp, &entered, options) {
+        let arms = std::cell::LazyCell::new(|| {
+            super::CondArmMap::build(sm, pp, &super::cond_rows_by_instance(sm, pp))
+        });
+        let inputs = super::NeutralityIndex::new(ast, sm, pp);
+        match check_skipped_inclusions_for_neutrality(|| &arms, &inputs, pp, &entered, options) {
             Err(()) => plain(MacroNameStatus::Unknown(UnknownNeutralityReason::NeverEnteredHeader)),
             Ok(A6Deps::None) => plain(MacroNameStatus::Absent),
             Ok(deps) => MacroNameStatusEvidence {
