@@ -6,9 +6,12 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod annotation_paste;
+mod annotation_uses;
 mod compiler_call;
 mod export_annotation;
 mod numeric_fallback;
+mod pieces;
 
 use std::collections::{BTreeMap, BTreeSet};
 

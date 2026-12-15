@@ -3358,34 +3358,48 @@ The position must satisfy each step in order.
        proof. The only accepted helper definition is a skipped empty
        one-argument `__attribute__` shim with its own exact exclusion
        receipt.
+       Inspect entered files including skipped text, checking unexpanded
+       operands and replacement-list occurrences as well as parsed
+       declarations. Check each inclusion separately. Match live spelling
+       locations and counts against the expansion record. Exclude collected
+       macro arguments even when a replacement supplies the opening
+       parenthesis. Stringification, discarded operands and paste-generated
+       uses cannot substitute for a checked spelling. In entered text, also
+       reject a reachable skipped paste or stringification path whose
+       identifier and preprocessing-number pieces can form the name (or an
+       admitted wrapper macro's name).
+       A directive ends the declaration fragment. Check each arm from its
+       incoming context. Carry a declaration boundary across the chain only
+       if every arm, including an implicit final arm, ends at depth zero
+       after a semicolon or brace or preserves a prior boundary. A bare
+       closing parenthesis cannot supply a boundary. A recorded invocation
+       of a unique file macro ending in a literal closing brace with
+       balanced delimiters and no alternative can close a declaration. An
+       empty file macro call with zero arguments or one numeric argument
+       can preserve a boundary if all alternatives of that signature are
+       empty or the corresponding warning pop or push/disable pragmas. In
+       skipped text the numeric prefix before a class head needs an earlier
+       recorded empty call of that same stable macro.
        For export annotations, uses must occupy declaration prefixes or
-       class-head attribute positions. Inspect entered files including
-       skipped text, checking unexpanded operands and replacement-list
-       occurrences as well as parsed declarations. Check each inclusion
-       separately. A directive ends the declaration fragment. Check each
-       arm from its incoming context and carry only the taken arm through
-       `#endif`. An operand inside parentheses cannot qualify, even if
-       expansion produces a declaration. A closing parenthesis before a
-       class head is not a declaration boundary. A recorded empty macro
-       call with one numeric argument may be omitted there. In a skipped
-       arm the same prefix requires a prior empty expansion of that
-       one-parameter file macro, a single live definition, no changes to
-       its macro state and a declaration boundary before the invocation.
-       Calls, stringification, paste, ordinary aliases and expression uses
-       cannot establish this proof.
+       class-head attribute positions, and a namespace declaration wrapper
+       may spell the annotation once in declaration position after the
+       opening brace (requiring one live file definition, no macro-state
+       changes, receipts for all skipped alternatives, and 1-to-1 matching
+       against direct invocations outside arguments at a declaration
+       boundary).
        For general non-DLL attribute annotations (WP-5324), apply the same
-       per-inclusion, branch-isolated position scan across entered files
-       (including skipped text and recursively through object-like
-       attribute wrapper macros without `#`/`##`). Live uses must expand in
-       file context outside every function-like macro invocation's argument
-       range. Uses must occupy declaration-prefix (including after
-       storage/cv/inline/virtual/friend specifiers, `template<...>`,
-       access specifiers, `[[...]]`, or another recognized attribute
-       macro), class/struct/union-head, post-declarator (function or
-       variable/member), or non-macro function parameter-list attribute
-       positions. Macro arguments, paste/stringify operands, expressions,
-       initializers, non-definition directives (other than definedness
-       tests), and bare declarator-name slots (such as `int ATTR;`) refuse.
+       expansion-record, paste-formation, and directive-boundary checks
+       (including object-like attribute wrapper macros without `#`/`##`
+       whose skipped alternatives are receipted), while admitting
+       declaration-prefix (including after storage/cv/inline/virtual/friend
+       specifiers, `template<...>`, access specifiers, `[[...]]`, or
+       another recognized attribute macro), class/struct/union-head,
+       post-declarator (function or variable/member), or non-macro function
+       parameter-list attribute positions. Macro arguments, paste/stringify
+       operands, paste-formed uses, unclosed directive boundaries,
+       expressions, initializers, non-definition directives (other than
+       definedness tests), and bare declarator-name slots (such as
+       `int ATTR;`) refuse.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
