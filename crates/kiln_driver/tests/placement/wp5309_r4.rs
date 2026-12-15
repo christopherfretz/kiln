@@ -12,6 +12,13 @@ enum Headers {
     Resolved,
     System,
     DefinitionPath,
+    Select,
+    Sibling,
+    OpenSibling,
+}
+
+fn select_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
+    check_case(label, headers, body, accepts, Headers::Select);
 }
 
 fn path_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool) {
@@ -91,7 +98,7 @@ fn expected_receipts(u: &super::Unit<'_>, source: &str, mode: Headers) -> Assume
             include_text: WAIVED_INCLUDE.to_owned(),
         });
     }
-    if matches!(mode, Headers::DefinitionPath) {
+    if matches!(mode, Headers::DefinitionPath | Headers::Select) {
         // The live definition needs both the local arm and its includer's selection.
         for file in [u.main, u.file("defs.h")] {
             let offset = u32::try_from(u.sm.text(file).find("#else").unwrap()).unwrap();
@@ -104,13 +111,22 @@ fn expected_receipts(u: &super::Unit<'_>, source: &str, mode: Headers) -> Assume
             });
         }
     }
+    if matches!(mode, Headers::Sibling) {
+        expected.insert(WaivedArmTarget::ConditionalArm {
+            file: u.sm.file_name(u.file("end.h")).to_owned(),
+            chain_id: 0,
+            arm_index: 0,
+            byte_range: (0, 8),
+            condition_text: "#if HIDE".to_owned(),
+        });
+    }
     AssumedObservedArms::Known(expected)
 }
 
 fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, mode: Headers) {
     let dir = scratch::scratch("wp5309-text-shape");
     std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
-    let header_dir = if matches!(mode, Headers::System) {
+    let header_dir = if matches!(mode, Headers::System | Headers::Select) {
         let sys = dir.join("sys");
         std::fs::create_dir(&sys).unwrap();
         sys
@@ -125,18 +141,24 @@ fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, 
     );
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
         let inspect = |u: super::Unit<'_>| {
-            if matches!(mode, Headers::System) {
+            if matches!(mode, Headers::System | Headers::Select) {
+                let header = if matches!(mode, Headers::Select) { "select.h" } else { "end.h" };
                 assert!(
-                    u.pp.incs()
-                        .iter()
-                        .any(|i| i.file == Some(u.file("end.h")) && i.resolved_system)
+                    u.pp.incs().iter().any(|i| i.file == Some(u.file(header)) && i.resolved_system)
                 );
             }
-            for opts in [
+            let mut policies = vec![
                 PlacementOptions::off(),
                 PlacementOptions::with_a6(),
                 PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
-            ] {
+            ];
+            if matches!(mode, Headers::OpenSibling) {
+                policies.push(
+                    PlacementOptions::with_a5_allowlist(["API", "END"])
+                        .with_a6_observed_configurations(true),
+                );
+            }
+            for opts in policies {
                 let answer =
                     external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &opts);
                 let ctx = format!("{label} {compat} {opts:?}\n{source}\n{headers:?}");
@@ -168,7 +190,8 @@ fn check_case(label: &str, headers: &[(&str, &str)], body: &str, accepts: bool, 
             with_resolution(dir.as_ref(), compat, &source, inspect);
         } else {
             let system = ["-isystem", header_dir.to_str().unwrap()];
-            let flags = if matches!(mode, Headers::System) { &system[..] } else { &[] };
+            let flags =
+                if matches!(mode, Headers::System | Headers::Select) { &system[..] } else { &[] };
             with_front_end(dir.as_ref(), compat, flags, &source, PpRecordScope::Full, inspect);
         }
     }
@@ -605,15 +628,6 @@ fn wp5309_object_header_exit() {
         true,
     );
     case(
-        "object close inherits dirty",
-        &[(
-            "end.h",
-            "#if HIDE\n#define START static\n#define END\n#else\n#define START namespace detail {\n#define END }\n#endif\nSTART END\n",
-        )],
-        "#include \"end.h\"\nAPI int hidden();",
-        false,
-    );
-    case(
         "object empty preserves dirty",
         &[("end.h", "#define END\nEND\n")],
         "static\n#include \"end.h\"\nAPI int hidden();",
@@ -706,6 +720,80 @@ fn wp5309_skipped_object_path() {
             ("use.h", "#if HIDE\nEND\n#endif\n"),
         ],
         "#include \"use.h\"\n#define PROVIDER 1\n#ifdef PROVIDER\n#include \"defs.h\"\n#else\n#endif\nAPI int hidden();",
+        false,
+    );
+}
+
+/// A recorded closing brace can displace an empty sibling only with that sibling
+/// excluded. Even explicit A5 permission cannot upgrade an open name this way.
+#[test]
+fn wp5309_live_close_sibling() {
+    check_case(
+        "live close excludes sibling",
+        &[(
+            "end.h",
+            "#if HIDE\n#define START static\n#define END\n#else\n#define START namespace detail {\n#define END }\n#endif\nSTART END\n",
+        )],
+        "#include \"end.h\"\nAPI int visible();",
+        true,
+        Headers::Sibling,
+    );
+    check_case(
+        "live close open sibling",
+        &[(
+            "end.h",
+            "#if HIDE\n#define START static\n#define END\n#else\n#define START namespace detail {\n#define END }\n#endif\nSTART END\n",
+        )],
+        "#ifdef END\n#endif\n#include \"end.h\"\nAPI int hidden();",
+        false,
+        Headers::OpenSibling,
+    );
+}
+
+/// Like sys/select.h, the declaration can disappear while the linkage opener
+/// remains. Both the defining header and the directive entering it need receipts.
+#[test]
+fn wp5309_live_close_definition_path() {
+    select_case(
+        "select dirty",
+        &[
+            (
+                "defs.h",
+                "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END\n#endif\n",
+            ),
+            (
+                "select.h",
+                "BEGIN\n#ifdef REDIRECT\n#define select select64\n#else\nint select();\n#endif\nEND\n",
+            ),
+        ],
+        "#ifdef __cplusplus\n#include <defs.h>\n#else\n#endif\n#include <select.h>\nAPI int visible();",
+        true,
+    );
+    select_case(
+        "select inherited",
+        &[
+            (
+                "defs.h",
+                "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END\n#endif\n",
+            ),
+            ("select.h", "END\n"),
+        ],
+        "#ifdef __cplusplus\n#include <defs.h>\n#else\n#endif\nBEGIN\n#include <select.h>\nAPI int visible();",
+        true,
+    );
+    select_case(
+        "select independent empty",
+        &[
+            (
+                "defs.h",
+                "#ifdef __cplusplus\n#define BEGIN extern \"C\" {\n#define END }\n#else\n#define BEGIN\n#define END\n#endif\n#if ALT\n#define END\n#endif\n",
+            ),
+            (
+                "select.h",
+                "BEGIN\n#ifdef REDIRECT\n#define select select64\n#else\nint select();\n#endif\nEND\n",
+            ),
+        ],
+        "#ifdef __cplusplus\n#include <defs.h>\n#else\n#endif\n#include <select.h>\nAPI int hidden();",
         false,
     );
 }
@@ -858,7 +946,7 @@ fn check_receipt_locations(unit: &super::Unit<'_>, arms: &AssumedObservedArms) {
     }
 }
 
-/// WP-5309. Replay the actual GoogleTest include graph. The optional
+/// WP-5309. Replay the actual `GoogleTest` include graph. The optional
 /// input holds the command directory on line one, then one argument
 /// per line including the source, without compiler, output or compat.
 #[test]

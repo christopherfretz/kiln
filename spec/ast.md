@@ -3413,6 +3413,13 @@ The position must satisfy each step in order.
           preceding it in translation order. Under A6 exclude the other
           arms around that definition and every include leading to it.
           Missing path evidence prevents this credit.
+          For a recorded expansion of a closed name whose live definition
+          is exactly `}`, A6 can also establish a boundary when the prior
+          state is dirty or inherited. Every empty alternative must be
+          inside a non-live arm of one of those same chains. Include the
+          complete definition path in the receipt. Without A6 or a complete
+          receipt, or with any independent empty redefinition, retain the
+          weakest exit. This rule gives no credit to a live guard skip.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

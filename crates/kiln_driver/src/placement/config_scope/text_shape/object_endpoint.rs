@@ -17,8 +17,15 @@ pub(super) struct Objects<'a> {
 struct Binding {
     at: Loc,
     open: bool,
-    empty: bool,
+    effect: Effect,
     path: Option<A6Deps>,
+}
+
+enum Effect {
+    Preserve,
+    Close,
+    /// All empty lists are in alternatives to a live closing brace.
+    CloseWithPath,
 }
 
 impl<'a> Objects<'a> {
@@ -61,7 +68,15 @@ impl<'a> Objects<'a> {
         } else if b.open {
             scan.external.insert(name.to_owned());
         }
-        if b.empty { tail.before } else { Exit::Clean }
+        match b.effect {
+            Effect::Close => Exit::Clean,
+            Effect::CloseWithPath if !b.open && !tail.skipped && tail.before != Exit::Clean => {
+                let Some(path @ A6Deps::Known(_)) = &b.path else { return tail.before };
+                scan.exclusions.merge(path);
+                Exit::Clean
+            }
+            _ => tail.before,
+        }
     }
 }
 
@@ -95,14 +110,26 @@ fn binding(
     if row.source != DefSource::File || row.def.is_function_like() {
         return None;
     }
-    let mut empty = body(row.def.body())?;
+    let at = row.hash;
+    let mut chains = FxHashSet::default();
+    let path = definition_path(index.sm, pp, at, arms, &mut chains);
+    let mut effect = if body(row.def.body())? { Effect::Preserve } else { Effect::Close };
     let syms = Interner::new();
     for skipped in pp.skipped_macros().iter().filter(|s| s.name() == Some(name)) {
         if skipped.is_function_like() {
             return None;
         }
         let tokens = skipped_define_tokens(index, &syms, skipped, name)?;
-        empty |= body(tokens.into_iter().skip(3))?;
+        if body(tokens.into_iter().skip(3))? && !matches!(effect, Effect::Preserve) {
+            // An independent skipped redefinition remains possible even if the
+            // entire path to the live definition stays selected.
+            let excluded =
+                std::iter::successors(skipped.cond(), |&arm| pp.enclosing(arm)).any(|arm| {
+                    let c = pp.cond(arm);
+                    c.outcome() != CondOutcome::Taken && chains.contains(&c.opener().unwrap_or(arm))
+                });
+            effect = if excluded { Effect::CloseWithPath } else { Effect::Preserve };
+        }
     }
     // Only user tests open a name. Treat even ambiguous written mentions
     // as open, so an outside definition cannot supply a boundary.
@@ -110,42 +137,39 @@ fn binding(
         !index.sm.is_in_system_header(c.hash)
             && index.sm.span_text(c.condition()).is_none_or(|s| may_spell(index, s, name))
     });
-    let at = row.hash;
-    let path = || {
-        let mut chains = FxHashSet::default();
-        definition_path(index.sm, pp, at, &mut chains).ok()?;
-        let mut deps = A6Deps::None;
-        for chain in chains {
-            let targets = arms.non_live_arms_of_chain(index.sm, pp, chain);
-            if !matches!(targets, A6Deps::Known(_)) {
-                return None;
-            }
-            deps.merge(&targets);
-        }
-        Some(deps)
-    };
-    Some(Binding { at, empty, open, path: path() })
+    Some(Binding { at, effect, open, path })
 }
+
 /// Collect the choices that keep a live definition available, including
 /// conditionals around the directives that entered the defining file.
 fn definition_path(
     sm: &SourceManager,
     pp: &PpRecord,
     mut at: Loc,
+    arms: &CondArmMap,
     chains: &mut FxHashSet<CondIx>,
-) -> Result<(), ()> {
+) -> Option<A6Deps> {
     loop {
-        let (base, _) = sm.entry_bounds(at).ok_or(())?;
+        let (base, _) = sm.entry_bounds(at)?;
         for arm in condition_stack(sm, pp, base, at) {
             let row = pp.cond(arm);
             if row.outcome() != CondOutcome::Taken {
-                return Err(());
+                return None;
             }
             chains.insert(row.opener().unwrap_or(arm));
         }
         at = sm.include_loc(base);
         if !at.is_valid() {
-            return Ok(());
+            break;
         }
     }
+    let mut deps = A6Deps::None;
+    for &chain in chains.iter() {
+        let targets = arms.non_live_arms_of_chain(sm, pp, chain);
+        if !matches!(targets, A6Deps::Known(_)) {
+            return None;
+        }
+        deps.merge(&targets);
+    }
+    Some(deps)
 }
