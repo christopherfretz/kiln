@@ -3510,10 +3510,11 @@ The position must satisfy each step in order.
    **Static paste closure (`[cpp.concat]`):** A mention `m` of a user macro
    `q` with `##` that is otherwise Fixed (unique non-variadic user definition,
    neither open nor platform, paren-balanced, Rule-B-clean, no instability
-   evidence, no `push_macro`/`pop_macro` targets, and all body identifiers
-   Fixed, non-hot, non-paste, and non-open) with nested arguments containing no
-   `hot*`, `unstable*`, `open`, or `paste*` identifiers or directives (exact
-   single group when function-like, no group when object-like) is *Identical*
+   evidence except a closed local `#define`/`#undef` bracket, no
+   `push_macro`/`pop_macro` targets, and all body identifiers Fixed, non-hot,
+   non-paste, and non-open) with nested arguments containing no `hot*`,
+   `unstable*`, `open`, or `paste*` identifiers or directives (exact single
+   group when function-like, no group when object-like) is *Identical*
    (`!Hot(m)` and `!Unstable(m)`) if statically evaluating every `##` chain in
    `q`'s body with raw body and argument tokens (unexpanded per `[cpp.concat]`,
    each `##` operand a single non-empty identifier or `pp-number`—empty
@@ -3524,7 +3525,9 @@ The position must satisfy each step in order.
    `__VA_OPT__`, `defined`, `__FILE__`, ...), nor present anywhere in the
    unit's macro table (no read `#define`, `#undef`, platform def, `-D`/`-U`,
    conditional test, or `push_macro`/`pop_macro`). By A3' such a pasted token
-   cannot expand as a macro or alter enclosing scope in any `C'`.
+   cannot expand as a macro or alter enclosing scope in any `C'`. When `q`'s
+   replacement list ends in `;`, `}`, or `{`, the closed mention also
+   establishes a declaration boundary for R4 H2/H4.
 
    - `hot(n)` holds if `open(n)` (unless waived by opt-in A5 when every read
      definition of `n` is head-neutral), or a read definition of `n` breaks B,
@@ -3585,6 +3588,50 @@ The position must satisfy each step in order.
      literal such as `_Pragma(...)`; any unparseable form or bare identifier
      outside `#pragma` marks every name unstable); `unstable*` closes over
      body identifiers. A name is *Fixed* if `!unstable*(n)`.
+     *Closed local `#define`/`#undef` brackets (WP-5314):* A user macro `n`
+     whose sole local instability is one or more disjoint self-contained
+     `#define`/`#undef` brackets does not mark `n` locally unstable or open
+     (requiring no assumption bit or receipt) when all of the following hold:
+     1. every `#define` and `#undef` of `n` in the TU forms a disjoint live
+        bracket `[define_k, undef_k)` in a non-prefix live user file instance,
+        at the same conditional nesting, with no `#include`, conditional
+        directive (`#if`/`#ifdef`/`#ifndef`/`#elif*`/`#else`/`#endif`),
+        non-inert directive, non-inert `_Pragma`, or lexer error between
+        `define_k` and `undef_k`;
+     2. `n` has no platform definition, prefix-file definition, skipped-arm or
+        skipped-header `#define`/`#undef`, conditional-directive occurrence
+        (live or skipped, guard or non-guard), `#include`-operand occurrence,
+        `#define`-body reference in any macro, or `push_macro`/`pop_macro`
+        taint anywhere in the TU (live or skipped), and is not a
+        predefined/built-in macro or `defined`;
+     3. if `n` is named on the command line (`-D`/`-U`), it has exactly one
+        bracket whose definition is canonically identical to any `-D`
+        (`[cpp.replace]/2–3`) and zero running-text occurrences of `n` outside
+        `[define_0, undef_0)` anywhere in the TU; and
+     4. every bracket definition of `n` satisfies Rule B, has balanced `(...)`
+        and `[...]`, contains no non-allowlisted `_Pragma`, and does not mix
+        object-like and function-like definitions.
+     When `!cmdline(n)` and the unit has no unread skipped `#include`, any
+     running-text occurrence of `n` strictly outside every bracket range
+     `[define_k, undef_k)` (for example, an ordinary parameter or template
+     parameter `F` in an earlier header before `#define F(...) ... #undef F`)
+     is provably undefined in every configuration `C'` and is treated as a
+     non-macro identifier rather than a macro mention. When multiple brackets
+     have differing bodies (`has_differing_defs`), `n` fails closed for static
+     paste closure, `BoundaryEffect`, and `fixed_braces`.
+     *Soundness:* Inductively across the TU, `n` is undefined at TU start (by
+     A2' and A3' when `!cmdline(n)`), enters every `#include` undefined (no
+     `#include` lies inside any bracket), is unconditionally defined to
+     `define_k`'s exact replacement list strictly inside `[define_k, undef_k)`
+     (with no intervening `#include` or conditional; when `cmdline(n)` holds,
+     any differing `-D` is ill-formed by `[cpp.replace]/2–3` and A1, and zero
+     mentions exist outside `[define_0, undef_0)`), and is unconditionally
+     undefined at `undef_k`. Body-referenced macros and `##` paste chains are
+     NOT exempted: `unstable*`, `hot*`, A5/A6 dependencies, and static paste
+     closure still run on `n`'s body, so an open/unstable body callee or
+     unclosable paste still refuses, while a closed `##` helper (such as
+     `GTEST_IMPL_CMP_HELPER_` in `gtest.h`) or a test-local assertion wrapper
+     certifies cleanly with no spurious hazard.
    - **Mention:** a running-text identifier `n` that has a read definition or
      is open, together with every paren group directly following it.
      `Hot(m)` holds if `hot*(n)`, its groups break B, a group (counted or

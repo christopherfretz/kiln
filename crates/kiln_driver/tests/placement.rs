@@ -15638,3 +15638,6 @@ int windows_file();
         });
     }
 }
+
+#[path = "placement/wp5314.rs"]
+mod wp5314;
