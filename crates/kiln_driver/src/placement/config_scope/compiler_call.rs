@@ -207,7 +207,13 @@ fn prove_boolean_argument(
     let literal = |t: &Token| {
         t.kind == TokKind::PpNumber && matches!(index.sm.span_text(t.span), Some("0" | "1"))
     };
-    for d in index.defs_by_name.get(name)? {
+    // C++ and C23 have a keyword even when stdbool.h supplies no live
+    // macro. Earlier C modes still need the live literal as evidence.
+    let live = index.defs_by_name.get(name);
+    if live.is_none() && index.opts.c.is_some_and(|std| std < kiln_lex::CStd::C23) {
+        return None;
+    }
+    for d in live.into_iter().flatten() {
         let mut tokens = d.def.body();
         if d.source != DefSource::File
             || d.def.is_function_like()

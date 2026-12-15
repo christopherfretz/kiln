@@ -3305,16 +3305,19 @@ The position must satisfy each step in order.
        a definedness test even when the condition omits the identifier.
        Every recorded definition of that feature test is the builtin or a
        one-parameter function-like macro replacing its argument with `0`.
-       The argument `false` can be unbound or have only object-like file
-       definitions that each expand directly to one literal token `0` or
-       `1` (WP-5306). With at least one such live definition, skipped
-       definitions may also be the single self-reference `false` used in
-       `<stdbool.h>`. No other alias, definedness test, undefinition or
+       The argument `false` may be unbound (WP-5306). Each live
+       definition must be an object-like file definition containing
+       exactly one literal token `0` or `1`. Each skipped definition
+       must be object-like with exactly one token `0`, `1` or `false`
+       and must have an exact non-live arm receipt. In C++ and C23,
+       `false` is a keyword, so these skipped definitions need no live
+       definition. In earlier C modes they require a live literal
+       definition. No other alias, definedness test, undefinition or
        macro stack event is allowed for the argument.
        The queried macro has no undefinition or stack change. Each skipped
        definition of the macro or its argument contributes its exact outer
-       non-live arm receipt. An
-       unidentified arm, or an arm live in another inclusion, refuses.
+       non-live arm receipt. An unidentified arm, or an arm live in
+       another inclusion, refuses.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when

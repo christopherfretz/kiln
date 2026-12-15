@@ -14073,38 +14073,101 @@ fn wp5301_replay_uses_the_same_proof_for_a_dual_route_hazard() {
     }
 }
 
-/// A C11 stdbool macro is rescanned in the skipped compiler alternative.
-/// Keep its own skipped definition in the receipt ([cpp.rescan], [cpp.cond]).
-#[test]
-fn wp5306_c_boolean_in_an_assume_argument() {
-    let dir = scratch::scratch("wp5306-c-bool");
+fn wp5306_query(
+    dir: &std::path::Path,
+    compat: &str,
+    std: &str,
+    prefix: &str,
+) -> kiln_driver::ExternalMacroNeutralityEvidence {
     let chain = "\
+#ifndef __has_builtin
+#define __has_builtin(x) 0
+#endif
 #if __has_builtin(__builtin_unreachable) || defined(__GNUC__)
 #define TERMINAL __builtin_unreachable()
 #elif defined(_MSC_VER)
 #define TERMINAL __assume(false)
 #endif
 ";
+    let path = dir.join(if std.contains("++") { "unit.cpp" } else { "unit.c" });
+    std::fs::write(&path, format!("{prefix}\n{chain}")).unwrap();
+    let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+    opts.decl_extents = true;
+    opts.pp_record_resolve_skipped = true;
+    let args = vec![
+        format!("-std={std}"),
+        compat.into(),
+        "-fsyntax-only".into(),
+        path.to_str().unwrap().to_owned(),
+    ];
+    let result = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
+        fe.external_macro_neutrality_with_options("TERMINAL", &PlacementOptions::with_a6())
+    })
+    .unwrap();
+    assert_eq!(result.errors + result.driver_errors, 0, "{prefix} {std} {compat}");
+    result.value.unwrap()
+}
+
+/// In C++ and C23 both stdbool definitions are inactive. Each still
+/// contributes the exact arm which excluded it ([cpp.cond], [lex.bool]).
+#[test]
+fn wp5306_keyword_false_keeps_skipped_only_receipts() {
+    let dir = scratch::scratch("wp5306-keyword");
+    let header = include_str!("../../../resource/include/stdbool.h");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        let check = |prefix: &str| {
-            let path = dir.join("unit.c");
-            std::fs::write(&path, format!("{prefix}\n{chain}")).unwrap();
-            let mut opts = kiln_driver::front_end::FrontEndOptions::default();
-            opts.decl_extents = true;
-            opts.pp_record_resolve_skipped = true;
-            let args = vec![
-                "-std=c11".into(),
-                compat.into(),
-                "-fsyntax-only".into(),
-                path.to_str().unwrap().to_owned(),
-            ];
-            let result = kiln_driver::front_end::run_front_end("kiln", &args, opts, |fe| {
-                fe.external_macro_neutrality_with_options("TERMINAL", &PlacementOptions::with_a6())
-            })
-            .unwrap();
-            assert_eq!(result.errors + result.driver_errors, 0, "{prefix} {compat}");
-            result.value.unwrap()
-        };
+        for (std, include) in [("c++17", "#include <cstdbool>"), ("c23", "#include <stdbool.h>")] {
+            let ev = wp5306_query(&dir, compat, std, include);
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{std} {compat}");
+            let arms = ev.assumed_observed_arms.known().unwrap();
+            for (arm, condition) in [
+                (1, "#elif !defined(__cplusplus)"),
+                (2, "#elif defined(__GNUC__) && !defined(__STRICT_ANSI__)"),
+            ] {
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    file, arm_index, condition_text, byte_range, ..
+                } if file.ends_with("/stdbool.h") && *arm_index == arm && condition_text == condition
+                    && *byte_range == wp5296_directive_range(header, condition))), "{std} {compat} {condition} {arms:?}");
+            }
+            assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                condition_text, .. } if condition_text == "#elif defined(_MSC_VER)")));
+            for value in ["0", "1", "false"] {
+                let src = format!("#if 0\n#define false {value}\n#endif");
+                let ev = wp5306_query(&dir, compat, std, &src);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::HeadNeutral,
+                    "{std} {compat} {value}"
+                );
+                let arms = ev.assumed_observed_arms.known().unwrap();
+                assert_eq!(arms.len(), 2);
+                assert!(arms.iter().any(|a| matches!(a, WaivedArmTarget::ConditionalArm {
+                    condition_text, byte_range, .. } if condition_text == "#if 0" && *byte_range == (0, 5))));
+            }
+            for prefix in [
+                "#define false replacement",
+                "#define false false",
+                "#if 0\n#define false namespace injected {\n#endif",
+                "#if 0\n#define false ALIAS\n#endif",
+            ] {
+                let ev = wp5306_query(&dir, compat, std, prefix);
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                    "{std} {compat} {prefix}"
+                );
+                assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+            }
+        }
+    }
+}
+
+/// A C11 stdbool macro is rescanned in the skipped compiler alternative.
+/// Keep its own skipped definition in the receipt ([cpp.rescan], [cpp.cond]).
+#[test]
+fn wp5306_c_boolean_in_an_assume_argument() {
+    let dir = scratch::scratch("wp5306-c-bool");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        let check = |prefix: &str| wp5306_query(&dir, compat, "c11", prefix);
         for prefix in [
             "",
             "#define false 0",
@@ -14130,6 +14193,7 @@ fn wp5306_c_boolean_in_an_assume_argument() {
         }
         for prefix in [
             "#define false namespace injected {",
+            "#if 0\n#define false 1\n#endif",
             "#define false 0\n#if 0\n#define false namespace injected {\n#endif",
             "#define false 0\n#if 0\n#define false ALIAS\n#endif",
             "#define false TERMINAL",
@@ -14176,7 +14240,7 @@ fn wp5301_compiler_call_neutrality_reads_the_skipped_arm() {
         ),
         ("skipped_defined", format!("#if 0\n#define CHK defined(__assume)\n#endif\n{source}")),
         ("rewritten_feature_test", source.replace("__has_builtin(x) 0", "__has_builtin(x) x")),
-        ("changed_arg", format!("#if 0\n#define false 1\n#endif\n{source}")),
+        ("changed_arg", format!("#if 0\n#define false 2\n#endif\n{source}")),
         ("modified_head", format!("#if 0\n#undef __assume\n#endif\n{source}")),
     ];
     let options = PlacementOptions::with_a6();
