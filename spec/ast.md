@@ -3326,7 +3326,13 @@ The position must satisfy each step in order.
        or `__declspec(dllexport)`, including at least one DLL alternative.
        Check the exact outer non-live arm of each skipped definition,
        including an empty fallback. One inactive parent arm covers all
-       nested definitions it excludes. Changes to the macro or annotation
+       nested definitions it excludes. Cover all other choices of each
+       live defining chain, including its implicit final arm. An immediately
+       following `#ifndef` of the same name and fallback definition may
+       supply that last receipt when only the enclosing guard closes in
+       between. A later fallback after an intervening use cannot do so.
+       Charge skipped definitions of helpers called by the selector as
+       well. Changes to the macro or annotation
        identifiers, replacements manufacturing a definedness test, and
        missing or conflicting arm evidence block this proof. The only
        accepted helper definition is a skipped empty one-argument

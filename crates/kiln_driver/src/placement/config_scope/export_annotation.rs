@@ -9,7 +9,7 @@ use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::{Loc, SourceManager};
 
 use super::compiler_call::{definition_tests_operand, may_spell, skipped_define_tokens};
-use super::numeric_fallback::macro_state_changes;
+use super::numeric_fallback::{macro_state_changes, range_tokens};
 use super::{
     A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameTable, NeutralityIndex,
     condition_stack, macro_neutrality_record_complete,
@@ -321,7 +321,7 @@ impl Sites<'_> {
     }
 }
 
-fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+pub(super) fn positions(ast: &Ast, index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
     let mut sites = Sites {
@@ -402,6 +402,95 @@ fn receipt(
     Some(())
 }
 
+/// The excluded guard can stand in for a missing final arm only when
+/// nothing can observe the name between the selector and its fallback.
+/// Permit the enclosing name guard's closing directive as well.
+fn adjacent_fallback(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str, end: Loc) -> bool {
+    use TokKind::{Identifier as Id, Punct as P};
+    let syms = Interner::new();
+    pp.skipped_macros().iter().any(|row| {
+        if row.name() != Some(name) || !row.is_define() {
+            return false;
+        }
+        let Some(arm) = row.cond().map(|ix| pp.cond(ix)) else { return false };
+        if arm.kind() != CondKind::Ifndef || arm.outcome() != CondOutcome::NotTaken {
+            return false;
+        }
+        let Some(tokens) = range_tokens(index.sm, &syms, index.opts, end, row.hash, false) else {
+            return false;
+        };
+        let kinds: Vec<_> = tokens.iter().map(|t| t.kind).collect();
+        let prefix =
+            kinds.strip_prefix(&[P(Punct::Hash), Id(syms.intern("endif"))]).unwrap_or(&kinds);
+        prefix == [P(Punct::Hash), Id(syms.intern("ifndef")), Id(syms.intern(name))]
+    })
+}
+
+/// Definitions alone do not cover a selection in which no arm defines
+/// the name. Charge the untaken alternatives of the live provider too.
+fn selector_receipts(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    name: &str,
+    hash: Loc,
+    deps: &mut A6Deps,
+) -> Option<()> {
+    let sm = index.sm;
+    let (base, _) = sm.entry_bounds(hash)?;
+    let syms = Interner::new();
+    let mut helpers = FxHashSet::default();
+    for active in condition_stack(sm, pp, base, hash) {
+        let chain = pp.cond(active).opener()?;
+        let opener = pp.cond(chain);
+        let list = arms.chain_arms.get(&chain)?;
+        let end = pp.cond(list.endif?);
+        // The export name itself remains in A5. A guarded override
+        // of that name is not a separate platform choice.
+        if opener.is_guard()
+            || (opener.kind() == CondKind::Ifndef
+                && list.explicit_arms.len() == 1
+                && matches!(range_tokens(sm, &syms, index.opts, opener.cond, opener.end, true)?.as_slice(),
+                    [t] if t.kind == TokKind::Identifier(syms.intern(name))))
+        {
+            continue;
+        }
+        if !list.has_else && adjacent_fallback(index, pp, name, end.end) {
+            for &arm in &list.explicit_arms {
+                if arm != active {
+                    deps.insert_lookup(arms.arm_target(sm, pp, chain, arm));
+                }
+            }
+        } else {
+            deps.merge(&arms.non_live_arms_of_chain(sm, pp, chain));
+        }
+        for &ix in &list.explicit_arms {
+            let row = pp.cond(ix);
+            if !matches!(row.kind(), CondKind::If | CondKind::Elif) {
+                continue;
+            }
+            let tokens = range_tokens(sm, &syms, index.opts, row.cond, row.end, true)?;
+            for pair in tokens.windows(2) {
+                if let TokKind::Identifier(id) = pair[0].kind
+                    && pair[1].kind == TokKind::Punct(Punct::LParen)
+                    && syms.as_str(id) != "defined"
+                {
+                    helpers.insert(syms.as_str(id));
+                }
+            }
+        }
+    }
+    for helper in helpers {
+        if macro_state_changes(pp, index.syms, helper) {
+            return None;
+        }
+        for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(helper)) {
+            receipt(index, pp, arms, row.hash, deps)?;
+        }
+    }
+    matches!(deps, A6Deps::Known(_)).then_some(())
+}
+
 pub(super) fn prove(
     ast: &Ast,
     index: &NeutralityIndex<'_>,
@@ -432,6 +521,9 @@ pub(super) fn prove(
     }
     if !dll || !positions(ast, index, pp, name) {
         return None;
+    }
+    for d in definitions {
+        selector_receipts(index, pp, arms, name, d.hash, &mut deps)?;
     }
     for part in ["__attribute__", "visibility", "__declspec", "dllimport", "dllexport"] {
         if index.defs_by_name.contains_key(part)

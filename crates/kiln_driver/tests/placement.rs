@@ -15636,6 +15636,99 @@ fn wp5309_export_annotation_keeps_the_open_name_and_outer_arm() {
     }
 }
 
+/// [cpp.cond] A selector can finish without choosing any definition.
+/// A later use cannot retroactively gain coverage from a guarded fallback.
+#[test]
+fn wp5309_missing_selection_charges_the_implicit_arm() {
+    let dir = scratch::scratch("wp5309-no-else");
+    let prefix = "#ifndef EXP\n#if __GNUC__\n#define EXP __attribute__((visibility(\"default\")))\n#elif _WIN32\n#define EXP __declspec(dllexport)\n";
+    let fallback = "#ifndef EXP\n#define EXP\n#endif\n";
+    let tail = "EXP int annotate();\nnamespace legacy { int moved(); }\n";
+    for (choice, gap, guard, implicit) in [
+        ("", "", "", true),
+        ("", "", fallback, false),
+        ("", "EXP int earlier();\n", fallback, true),
+        ("#else\n", "", "", false),
+    ] {
+        let source = format!("{prefix}{choice}#endif\n#endif\n{gap}{guard}{tail}");
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+                let mut expected = vec![(1, 1, "#elif _WIN32", "#elif _WIN32")];
+                if implicit {
+                    expected.push((1, 2, "#endif", "implicit #else"));
+                } else if !choice.is_empty() {
+                    expected.push((1, 2, "#else", "#else"));
+                }
+                if !guard.is_empty() {
+                    expected.push((2, 0, "#ifndef EXP", "#ifndef EXP"));
+                }
+                wp5309_assert_selection(&u, &source, &expected);
+            });
+        }
+    }
+}
+
+/// An excluded definition of the attribute detector can remove the
+/// only live provider. Its own alternative travels with the declaration.
+#[test]
+fn wp5309_export_selector_charges_skipped_wrapper_fallback() {
+    let dir = scratch::scratch("wp5309-detector");
+    let prefix = "#ifdef __has_attribute\n#define HAVE_ATTR(x) __has_attribute(x)\n#else\n#define HAVE_ATTR(x) 0\n#endif\n";
+    let source = format!(
+        "{prefix}#ifndef EXP\n#if HAVE_ATTR(visibility)\n#define EXP __attribute__((visibility(\"default\")))\n#elif _WIN32\n#define EXP __declspec(dllexport)\n#endif\n#endif\n#ifndef EXP\n#define EXP\n#endif\nEXP int annotate();\nnamespace legacy {{ int moved(); }}\n"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+            wp5309_assert_selection(
+                &u,
+                &source,
+                &[
+                    (0, 1, "#else", "#else"),
+                    (2, 1, "#elif _WIN32", "#elif _WIN32"),
+                    (3, 0, "#ifndef EXP", "#ifndef EXP"),
+                ],
+            );
+        });
+    }
+}
+
+fn wp5309_assert_selection(u: &Unit<'_>, source: &str, expected: &[(u32, u32, &str, &str)]) {
+    let at = before(source, "int moved()");
+    let discovery = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "EXP", &discovery);
+    assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{source}");
+    let targets = expected
+        .iter()
+        .map(|&(chain_id, arm_index, line, spelling)| {
+            let start = if line == "#ifndef EXP" {
+                source.rfind(line).unwrap()
+            } else {
+                before(source, line)
+            };
+            WaivedArmTarget::ConditionalArm {
+                file: u.sm.file_name(u.main).to_owned(),
+                chain_id,
+                arm_index,
+                byte_range: (
+                    u32::try_from(start).unwrap(),
+                    u32::try_from(start + line.len()).unwrap(),
+                ),
+                condition_text: spelling.to_owned(),
+            }
+        })
+        .collect();
+    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::Known(targets), "{source}");
+    let found = u.at_opts(at, &discovery).unwrap();
+    assert_eq!(
+        found.assumed_external_macros,
+        AssumedExternalMacros::Known(["EXP".to_owned()].into())
+    );
+    assert_eq!(found.assumed_observed_arms, ev.assumed_observed_arms);
+    let replay = PlacementOptions::with_a5_allowlist(["EXP"]).with_a6_observed_configurations(true);
+    assert_eq!(u.at_opts(at, &replay), Ok(found));
+    assert!(u.at_opts(at, &PlacementOptions::with_a6()).is_err());
+}
+
 #[test]
 fn wp5309_export_annotation_refuses_other_bodies_and_positions() {
     let dir = scratch::scratch("wp5309-negative");
