@@ -14,13 +14,14 @@ use kiln_ast::decl::DeclKind;
 use kiln_ast::{Ast, DeclId};
 use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
 use kiln_driver::{
-    AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality, NonNeutralMacroReason,
-    Placement, PlacementAssumptions, PlacementEvidence, PlacementOptions, PlacementReason as R,
-    UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
+    ArmLiveness, AssumedExternalMacros, AssumedObservedArms, ExternalMacroNeutrality,
+    ExternalMacroUnknown, NonNeutralMacroReason, Placement, PlacementAssumptions,
+    PlacementEvidence, PlacementHazardReport, PlacementHazardRule, PlacementOptions,
+    PlacementReason as R, UnknownNeutralityReason, WaivedArmTarget, external_macro_neutrality,
     external_macro_neutrality_with_options, non_neutral_external_macros, placement_admissible,
     placement_admissible_in, placement_admissible_in_with_evidence,
     placement_admissible_in_with_options, placement_admissible_with_evidence,
-    placement_admissible_with_options,
+    placement_admissible_with_options, placement_hazards, placement_hazards_in,
 };
 use kiln_lex::Std;
 use kiln_parse::{ConstexprLimits, ParseOptions};
@@ -38,11 +39,28 @@ struct Unit<'a> {
 
 impl Unit<'_> {
     fn check(&self, file: FileId, at: usize) -> Result<Placement, R> {
-        placement_admissible(self.ast, self.sm, self.pp, file, u32::try_from(at).unwrap())
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible(self.ast, self.sm, self.pp, file, off);
+        let report =
+            placement_hazards(self.ast, self.sm, self.pp, file, off, &PlacementOptions::off());
+        assert_hazards_placement_equal("Unit::check", res, &report);
+        res
     }
 
     fn check_in(&self, file: FileId, at: usize, outer: DeclId) -> Result<Placement, R> {
-        placement_admissible_in(self.ast, self.sm, self.pp, file, u32::try_from(at).unwrap(), outer)
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_in(self.ast, self.sm, self.pp, file, off, outer);
+        let report = placement_hazards_in(
+            self.ast,
+            self.sm,
+            self.pp,
+            file,
+            off,
+            outer,
+            &PlacementOptions::off(),
+        );
+        assert_hazards_placement_equal("Unit::check_in", res, &report);
+        res
     }
 
     fn at(&self, at: usize) -> Result<Placement, R> {
@@ -54,24 +72,29 @@ impl Unit<'_> {
     }
 
     fn check_ev(&self, file: FileId, at: usize) -> Result<PlacementEvidence, R> {
-        placement_admissible_with_evidence(
-            self.ast,
-            self.sm,
-            self.pp,
-            file,
-            u32::try_from(at).unwrap(),
-        )
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_with_evidence(self.ast, self.sm, self.pp, file, off);
+        let report =
+            placement_hazards(self.ast, self.sm, self.pp, file, off, &PlacementOptions::off());
+        assert_hazards_verdict_equal("Unit::check_ev", res.clone(), &report);
+        res
     }
 
     fn check_in_ev(&self, file: FileId, at: usize, outer: DeclId) -> Result<PlacementEvidence, R> {
-        placement_admissible_in_with_evidence(
+        let off = u32::try_from(at).unwrap();
+        let res =
+            placement_admissible_in_with_evidence(self.ast, self.sm, self.pp, file, off, outer);
+        let report = placement_hazards_in(
             self.ast,
             self.sm,
             self.pp,
             file,
-            u32::try_from(at).unwrap(),
+            off,
             outer,
-        )
+            &PlacementOptions::off(),
+        );
+        assert_hazards_verdict_equal("Unit::check_in_ev", res.clone(), &report);
+        res
     }
 
     fn at_ev(&self, at: usize) -> Result<PlacementEvidence, R> {
@@ -82,20 +105,45 @@ impl Unit<'_> {
         self.check_in_ev(self.main, at, outer)
     }
 
+    fn hazards(&self, at: usize, options: &PlacementOptions) -> PlacementHazardReport {
+        placement_hazards(
+            self.ast,
+            self.sm,
+            self.pp,
+            self.main,
+            u32::try_from(at).unwrap(),
+            options,
+        )
+    }
+
+    fn hazards_in(
+        &self,
+        at: usize,
+        outer: DeclId,
+        options: &PlacementOptions,
+    ) -> PlacementHazardReport {
+        placement_hazards_in(
+            self.ast,
+            self.sm,
+            self.pp,
+            self.main,
+            u32::try_from(at).unwrap(),
+            outer,
+            options,
+        )
+    }
+
     fn check_opts(
         &self,
         file: FileId,
         at: usize,
         options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
-        placement_admissible_with_options(
-            self.ast,
-            self.sm,
-            self.pp,
-            file,
-            u32::try_from(at).unwrap(),
-            options,
-        )
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_with_options(self.ast, self.sm, self.pp, file, off, options);
+        let report = placement_hazards(self.ast, self.sm, self.pp, file, off, options);
+        assert_hazards_verdict_equal("Unit::check_opts", res.clone(), &report);
+        res
     }
 
     fn check_in_opts(
@@ -105,15 +153,13 @@ impl Unit<'_> {
         outer: DeclId,
         options: &PlacementOptions,
     ) -> Result<PlacementEvidence, R> {
-        placement_admissible_in_with_options(
-            self.ast,
-            self.sm,
-            self.pp,
-            file,
-            u32::try_from(at).unwrap(),
-            outer,
-            options,
-        )
+        let off = u32::try_from(at).unwrap();
+        let res = placement_admissible_in_with_options(
+            self.ast, self.sm, self.pp, file, off, outer, options,
+        );
+        let report = placement_hazards_in(self.ast, self.sm, self.pp, file, off, outer, options);
+        assert_hazards_verdict_equal("Unit::check_in_opts", res.clone(), &report);
+        res
     }
 
     fn at_opts(&self, at: usize, options: &PlacementOptions) -> Result<PlacementEvidence, R> {
@@ -18042,5 +18088,922 @@ struct Tracker {};
                 "{compat}: fallback arm live in another inclusion must refuse"
             );
         });
+    }
+}
+
+/// Helper asserting WP-5294 verdict equality for plain `Result<Placement, R>`.
+fn assert_hazards_placement_equal(
+    label: &str,
+    normal: Result<Placement, R>,
+    report: &PlacementHazardReport,
+) {
+    let diag_plain = report.verdict.as_ref().map(|ev| ev.placement).map_err(|&r| r);
+    assert_eq!(
+        diag_plain, normal,
+        "{label}: diagnostic placement must equal normal placement\nreport:\n{report}"
+    );
+    match normal {
+        Ok(_) => {
+            assert_eq!(
+                report.blocking_hazards().count(),
+                0,
+                "{label}: Ok placement must have zero blocking hazards\nreport:\n{report}"
+            );
+        }
+        Err(expected_reason) => {
+            let first_blocking = report.blocking_hazards().next().unwrap_or_else(|| {
+                panic!("{label}: Err({expected_reason:?}) must have a blocking hazard\n{report}")
+            });
+            assert_eq!(
+                first_blocking.reason, expected_reason,
+                "{label}: first blocking hazard reason must match normal Err\nreport:\n{report}"
+            );
+        }
+    }
+}
+
+/// Helper asserting all four WP-5294 diagnostic-mode verdict-equality
+/// invariants against the normal early-exit API.
+#[allow(clippy::needless_pass_by_value)]
+fn assert_hazards_verdict_equal(
+    label: &str,
+    normal: Result<PlacementEvidence, R>,
+    report: &PlacementHazardReport,
+) {
+    assert_eq!(
+        report.verdict, normal,
+        "{label}: diagnostic verdict must equal normal verdict\nreport:\n{report}"
+    );
+    match &normal {
+        Ok(_) => {
+            assert_eq!(
+                report.blocking_hazards().count(),
+                0,
+                "{label}: Ok verdict must have zero blocking hazards\nreport:\n{report}"
+            );
+        }
+        Err(expected_reason) => {
+            let first_blocking = report.blocking_hazards().next().unwrap_or_else(|| {
+                panic!("{label}: Err({expected_reason:?}) must have a blocking hazard\n{report}")
+            });
+            assert_eq!(
+                first_blocking.reason, *expected_reason,
+                "{label}: first blocking hazard reason must match normal Err\nreport:\n{report}"
+            );
+        }
+    }
+}
+
+/// WP-5294: Multi-hazard single-pass diagnostic collection covering:
+/// 1. Visibility / `UINT64_MAX`-style external macros + `#ifdef` non-live arm +
+///    3-arm `#elif` chain + skipped `#include` + H2 gap chain + H3 gap macro
+///    ALL on ONE cut, checking selective `waived_by` flips under Off / A5-only /
+///    A6-only / A5+A6, exact `ArmLiveness`, and `Display` formatting;
+/// 2. A5 `Unknown` typed causes (`MacroAlias` and `UndefRedefChain`);
+/// 3. A6 live-elsewhere conflict (`A6LiveConflict`) on multiply-included header;
+/// 4. A6 unidentifiable arm (`A6UnidentifiableArm`) on `<stdin>`;
+/// 5. Included child header with multiple distinct hazards expanded in one pass.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5294_diagnostic_multi_hazard_single_pass() {
+    let dir = scratch::scratch("wp5294-multi-hazard");
+    let off = PlacementOptions::off();
+    let a5_all = PlacementOptions::with_a5_discover_all();
+    let a6_only = PlacementOptions::with_a6();
+    let a5_and_a6 = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+
+    // 1. Combined multi-hazard cut in one TU:
+    //    - A5 external macros: `VIS_EXPORT` + `UINT64_MAX_STYLE`
+    //    - Non-live `#ifdef ALT` arm (`namespace alt {`)
+    //    - 3-arm `#elif` chain (`MODE == 2` taken, arms 0 and 2 not-taken)
+    //    - Skipped `#include "never_entered_diag.h"` inside `#ifdef SKIP_HDR`
+    //    - H2 gap conditional chain + H3 gap unstable macro mention
+    std::fs::write(dir.join("never_entered_diag.h"), "namespace never_diag {\n").unwrap();
+    let multi_src = "\
+#ifndef VIS_EXPORT
+#define VIS_EXPORT
+#endif
+#ifndef UINT64_MAX_STYLE
+#define UINT64_MAX_STYLE 1
+#endif
+VIS_EXPORT int vis_var = UINT64_MAX_STYLE;
+#ifdef ALT
+namespace alt {
+#else
+int live_ok();
+#endif
+#if MODE == 1
+namespace m1 {
+#elif MODE == 2
+int mode2_live();
+#else
+namespace m3 {
+#endif
+#ifdef SKIP_HDR
+#include \"never_entered_diag.h\"
+#endif
+#ifdef GAP_ALT
+#define GAP_M namespace gap_ns {
+#else
+#define GAP_M
+#endif
+namespace legacy {
+  int before_gap();
+  GAP_M
+#ifdef GAP_COND
+  int skipped_half =
+#else
+#endif
+  int stay();
+}
+";
+    let at_stay = before(multi_src, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UALT", "-DMODE=2", "-USKIP_HDR", "-UGAP_ALT", "-UGAP_COND"],
+            multi_src,
+            PpRecordScope::Full,
+            |u| {
+                // Off: collects EVERY hazard (not just the first!).
+                let rep_off = u.hazards(at_stay, &off);
+                assert_hazards_verdict_equal("multi off", u.at_opts(at_stay, &off), &rep_off);
+                assert!(
+                    rep_off.blocking_hazards().count() >= 5,
+                    "{compat} expected >= 5 blocking hazards in one pass, got {}:\n{rep_off}",
+                    rep_off.blocking_hazards().count()
+                );
+                assert!(rep_off.hazards.iter().any(|h| h.rule == PlacementHazardRule::A5ExternalMacro
+                    && matches!(&h.a5_macros, AssumedExternalMacros::Known(s) if s.contains("VIS_EXPORT") || s.contains("UINT64_MAX_STYLE"))));
+                assert!(
+                    rep_off.hazards.iter().any(|h| {
+                        h.rule == PlacementHazardRule::R1InactiveBranch
+                            && h.arms.len() == 3
+                            && h.arms[0].liveness == ArmLiveness::NotTaken
+                            && h.arms[1].liveness == ArmLiveness::Taken
+                            && h.arms[2].liveness == ArmLiveness::NotTaken
+                    }),
+                    "{compat} expected 3-arm #elif liveness in:\n{rep_off}"
+                );
+                assert!(
+                    rep_off.hazards.iter().any(|h| {
+                        h.rule == PlacementHazardRule::R1SkippedInclude
+                            && h.a6_receipt.known().is_some_and(|set| {
+                                set.iter().any(|t| {
+                                    matches!(
+                                        t,
+                                        WaivedArmTarget::SkippedInclude { include_text, .. }
+                                            if include_text == "#include \"never_entered_diag.h\""
+                                    )
+                                })
+                            })
+                    }),
+                    "{compat} expected R1SkippedInclude with SkippedInclude receipt in:\n{rep_off}"
+                );
+                assert!(
+                    rep_off.hazards.iter().any(|h| h.rule == PlacementHazardRule::R4H3GapMacro),
+                    "{compat} expected R4H3GapMacro in:\n{rep_off}"
+                );
+                assert!(
+                    rep_off.hazards.iter().any(|h| h.rule == PlacementHazardRule::R4H2Chain),
+                    "{compat} expected R4H2Chain in:\n{rep_off}"
+                );
+                // Display produces readable multi-line output.
+                let rendered = format!("{rep_off}");
+                assert!(rendered.contains("REFUSED") && rendered.contains("BLOCKING"));
+
+                // A5-only: still blocked (skipped include + non-live arms block A5 too).
+                let rep_a5 = u.hazards(at_stay, &a5_all);
+                assert_hazards_verdict_equal("multi a5", u.at_opts(at_stay, &a5_all), &rep_a5);
+                assert!(rep_a5.verdict.is_err());
+
+                // A6-only: non-live arms / skipped include / H2 / H3 flip to WAIVED by A6,
+                // while A5 external-macro hazards stay BLOCKING!
+                let rep_a6 = u.hazards(at_stay, &a6_only);
+                assert_hazards_verdict_equal("multi a6", u.at_opts(at_stay, &a6_only), &rep_a6);
+                assert!(rep_a6.verdict.is_err(), "{compat} A6 alone must not waive A5 macros");
+                assert!(
+                    rep_a6.waived_hazards().any(|h| h
+                        .waived_by
+                        .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)),
+                    "{compat} expected A6-waived hazards in:\n{rep_a6}"
+                );
+                assert!(
+                    rep_a6.blocking_hazards().any(|h| matches!(
+                        &h.a5_macros,
+                        AssumedExternalMacros::Known(s) if s.contains("VIS_EXPORT") || s.contains("UINT64_MAX_STYLE")
+                    )),
+                    "{compat} expected A5 macros still blocking under A6-only:\n{rep_a6}"
+                );
+
+                // A5 + A6: EVERY hazard flips to WAIVED and verdict == Ok with identical evidence!
+                let rep_both = u.hazards(at_stay, &a5_and_a6);
+                assert_hazards_verdict_equal(
+                    "multi a5+a6",
+                    u.at_opts(at_stay, &a5_and_a6),
+                    &rep_both,
+                );
+                assert!(rep_both.verdict.is_ok(), "{compat} A5+A6 must certify:\n{rep_both}");
+                assert_eq!(rep_both.blocking_hazards().count(), 0);
+                assert!(rep_both.waived_hazards().count() >= 5);
+                let rendered_ok = format!("{rep_both}");
+                assert!(rendered_ok.contains("verdict: OK") && rendered_ok.contains("WAIVED"));
+            },
+        );
+    }
+
+    // 2. A5 `Unknown` typed causes (`MacroAlias` and `UndefRedefChain`).
+    let alias_src = "\
+#ifndef EXT_OPEN
+#define EXT_OPEN 1
+#endif
+#define ALIAS_M EXT_OPEN
+int a = ALIAS_M;
+#ifndef REDEF_M
+#define REDEF_M 1
+#endif
+#undef REDEF_M
+#define REDEF_M 2
+int b = REDEF_M;
+namespace legacy { int stay(); }
+";
+    let at_alias = before(alias_src, "int stay();");
+    let allow_both = PlacementOptions::with_a5_allowlist(["EXT_OPEN", "ALIAS_M", "REDEF_M"]);
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            alias_src,
+            PpRecordScope::Full,
+            |u| {
+                let rep = u.hazards(at_alias, &allow_both);
+                assert_hazards_verdict_equal("a5 unknown", u.at_opts(at_alias, &allow_both), &rep);
+                assert!(
+                    rep.blocking_hazards().any(|h| h.a5_macros == AssumedExternalMacros::Unknown
+                        && h.a5_unknown_reason == Some(ExternalMacroUnknown::MacroAlias)),
+                    "{compat} expected ExternalMacroUnknown::MacroAlias in:\n{rep}"
+                );
+                assert!(
+                    rep.blocking_hazards().any(|h| h.a5_macros == AssumedExternalMacros::Unknown
+                        && h.a5_unknown_reason == Some(ExternalMacroUnknown::UndefRedefChain)),
+                    "{compat} expected ExternalMacroUnknown::UndefRedefChain in:\n{rep}"
+                );
+            },
+        );
+    }
+
+    // 3. A6 live-elsewhere conflict (`A6LiveConflict`) on multiply-included header.
+    std::fs::write(dir.join("h_diag.h"), "#ifdef OPEN_IT\nnamespace hh {\n#else\n}\n#endif\n")
+        .unwrap();
+    let multi_inc_src = "int head0;\n#define OPEN_IT\n#include \"h_diag.h\"\nint x;\n#undef OPEN_IT\n#include \"h_diag.h\"\nint tail;\n";
+    let at_tail = before(multi_inc_src, "int tail;");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            multi_inc_src,
+            PpRecordScope::Full,
+            |u| {
+                let rep = u.hazards(at_tail, &a6_only);
+                assert_hazards_verdict_equal("live conflict", u.at_opts(at_tail, &a6_only), &rep);
+                assert!(
+                    rep.blocking_hazards().any(|h| h.rule == PlacementHazardRule::A6LiveConflict),
+                    "{compat} expected A6LiveConflict in:\n{rep}"
+                );
+            },
+        );
+    }
+
+    // 4. A6 unidentifiable arm (`A6UnidentifiableArm`) on `<stdin>`.
+    {
+        let stdin_src = "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy {\n  int stay();\n}\n";
+        let sm = SourceManager::new();
+        let symbols = Arc::new(Interner::new());
+        let file = sm.add_virtual("<stdin>", stdin_src.to_owned()).unwrap();
+        let sink = MemorySink::new();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), sink.clone());
+        let opts = ParseOptions { std: Std::Cxx17, decl_extents: true, ..Default::default() };
+        let mut po = PpOptions::new(Std::Cxx17);
+        po.pp_record = true;
+        po.pp_record_scope = PpRecordScope::Full;
+        let mut pp = Preprocessor::new(&sm, &engine, &symbols, po);
+        pp.set_include_resolver(Box::new(MemoryResolver::new()));
+        pp.enter_main_file(file);
+        let (tu, pp) = kiln_parse::parse_preprocessed(
+            pp,
+            Arc::clone(&symbols),
+            &engine,
+            Target::for_arch(Arch::X86_64),
+            &opts,
+            ConstexprLimits::default(),
+        );
+        assert_eq!(engine.error_count(), 0, "{:?}", sink.take());
+        let rec = pp.record().expect("record enabled");
+        let at_s = u32::try_from(before(stdin_src, "int stay();")).unwrap();
+        let rep_off = placement_hazards(&tu.ast, &sm, rec, file, at_s, &off);
+        let norm_off = placement_admissible_with_options(&tu.ast, &sm, rec, file, at_s, &off);
+        assert_hazards_verdict_equal("stdin off", norm_off, &rep_off);
+        assert!(rep_off.blocking_hazards().any(|h| {
+            h.rule == PlacementHazardRule::A6UnidentifiableArm
+                && h.a6_receipt == AssumedObservedArms::Unknown
+        }));
+        let rep_on = placement_hazards(&tu.ast, &sm, rec, file, at_s, &a6_only);
+        let norm_on = placement_admissible_with_options(&tu.ast, &sm, rec, file, at_s, &a6_only);
+        assert_hazards_verdict_equal("stdin a6", norm_on, &rep_on);
+        assert!(rep_on.waived_hazards().any(|h| {
+            h.rule == PlacementHazardRule::A6UnidentifiableArm
+                && h.a6_receipt == AssumedObservedArms::Unknown
+                && h.waived_by.contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+        }));
+    }
+
+    // 5. Child header containing TWO distinct `#ifdef` chains AND an A5 open macro:
+    //    diagnostic mode expands and lists all distinct child hazards in one pass.
+    std::fs::write(
+        dir.join("multi_child.h"),
+        "\
+#ifndef CHILD_EXT
+#define CHILD_EXT 1
+#endif
+int child_v = CHILD_EXT;
+#ifdef C1
+namespace c1 {
+#endif
+#ifdef C2
+namespace c2 {
+#endif
+",
+    )
+    .unwrap();
+    let parent_src = "#include \"multi_child.h\"\nnamespace legacy { int stay(); }\n";
+    let at_parent_stay = before(parent_src, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UC1", "-UC2"],
+            parent_src,
+            PpRecordScope::Full,
+            |u| {
+                let rep_off = u.hazards(at_parent_stay, &off);
+                assert_hazards_verdict_equal(
+                    "child multi off",
+                    u.at_opts(at_parent_stay, &off),
+                    &rep_off,
+                );
+                assert!(
+                    rep_off.blocking_hazards().count() >= 3,
+                    "{compat} expected A5 + C1 + C2 hazards from child.h, got:\n{rep_off}"
+                );
+                assert!(
+                    rep_off
+                        .hazards
+                        .iter()
+                        .any(|h| h.arms.iter().any(|a| a.condition_text == "#ifdef C1"))
+                );
+                assert!(
+                    rep_off
+                        .hazards
+                        .iter()
+                        .any(|h| h.arms.iter().any(|a| a.condition_text == "#ifdef C2"))
+                );
+                let rep_both = u.hazards(at_parent_stay, &a5_and_a6);
+                assert_hazards_verdict_equal(
+                    "child multi a5+a6",
+                    u.at_opts(at_parent_stay, &a5_and_a6),
+                    &rep_both,
+                );
+                assert!(rep_both.verdict.is_ok());
+            },
+        );
+    }
+}
+
+/// WP-5294: Comprehensive verdict-equality sweep comparing `placement_hazards` /
+/// `placement_hazards_in` (and `FrontEnd::placement_hazards[_in]`) against
+/// `placement_admissible[_in]_with_options` across clean cuts, steps 1–6
+/// refusals, WP-5274/WP-5278/WP-5282 soundness fixtures, Rule E, and all 5
+/// `PlacementOptions` combinations at compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5294_verdict_equality_across_corpus_and_options() {
+    let dir = scratch::scratch("wp5294-verdict-eq");
+    std::fs::write(dir.join("eq_skipped.h"), "namespace eq_skip {\n").unwrap();
+    std::fs::write(dir.join("eq_multi.h"), "#ifdef OPEN_EQ\nnamespace eq_m {\n#else\n}\n#endif\n")
+        .unwrap();
+    std::fs::write(
+        dir.join("eq_leaf.h"),
+        "#pragma once\nnamespace legacy { int move(); int stay(); }\n",
+    )
+    .unwrap();
+
+    let options_matrix = [
+        ("off", PlacementOptions::off()),
+        ("a5_disc", PlacementOptions::with_a5_discover_all()),
+        ("a5_partial", PlacementOptions::with_a5_allowlist(["EXT_A"])),
+        ("a6", PlacementOptions::with_a6()),
+        (
+            "a5_partial_a6",
+            PlacementOptions::with_a5_allowlist(["EXT_A"]).with_a6_observed_configurations(true),
+        ),
+        ("a5_a6", PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)),
+    ];
+
+    #[allow(clippy::type_complexity)]
+    let fixtures: &[(&str, &[&str], &str, &[&str], bool)] = &[
+        (
+            "clean_nested",
+            &["-std=c++17"],
+            "namespace outer { namespace inner { int move(); int stay(); } }\n",
+            &["int stay();", "int move();"],
+            true,
+        ),
+        (
+            "lexical_refusals",
+            &["-std=c++17"],
+            "// comment\n#if 0\nint skipped();\n#endif\nextern \"C\" { int cfn(); }\nnamespace legacy { int stay(); }\n",
+            &["comment", "int skipped();", "int cfn();", "stay();", "int stay();"],
+            true,
+        ),
+        (
+            "wp5274_paired_and_head_neutral",
+            &["-std=c++17", "-UALT"],
+            "#ifdef ALT\nnamespace p {\n#endif\nint mid();\n#ifdef ALT\n}\n#endif\n#ifndef HN_M\n#define HN_M 1\n#endif\nint x = HN_M;\nnamespace legacy { int stay(); }\n",
+            &["int mid();", "int stay();"],
+            true,
+        ),
+        (
+            "wp5278_multi_open_and_alias",
+            &["-std=c++17"],
+            "#ifndef EXT_A\n#define EXT_A 1\n#endif\n#ifndef EXT_B\n#define EXT_B 2\n#endif\nint s = EXT_A + EXT_B;\nnamespace legacy { int stay(); }\n",
+            &["int stay();"],
+            true,
+        ),
+        (
+            "wp5282_two_config_u",
+            &["-std=c++17", "-UALT"],
+            "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy { int stay(); }\n#ifdef ALT\n}\n#endif\n",
+            &["int stay();"],
+            true,
+        ),
+        (
+            "wp5282_two_config_d",
+            &["-std=c++17", "-DALT"],
+            "#ifdef ALT\nnamespace alt {\n#else\nint ok();\n#endif\nnamespace legacy { int stay(); }\n#ifdef ALT\n}\n#endif\n",
+            &["int stay();"],
+            true,
+        ),
+        (
+            "wp5282_skipped_include_and_a5",
+            &["-std=c++17", "-UALT"],
+            "#ifndef EXT_A\n#define EXT_A 1\n#endif\nint x = EXT_A;\n#ifdef ALT\n#include \"eq_skipped.h\"\n#endif\nnamespace legacy { int stay(); }\n",
+            &["int stay();"],
+            true,
+        ),
+        (
+            "wp5282_live_conflict_multi_inc",
+            &["-std=c++17"],
+            "int h0;\n#define OPEN_EQ\n#include \"eq_multi.h\"\nint x;\n#undef OPEN_EQ\n#include \"eq_multi.h\"\nint tail;\n",
+            &["int x;", "int tail;"],
+            false,
+        ),
+        (
+            "rule_e_conditional_entry",
+            &["-std=c++17", "-UALT"],
+            "#ifdef ALT\n#include \"eq_leaf.h\"\n#endif\n#include \"eq_leaf.h\"\n",
+            &[],
+            false,
+        ),
+    ];
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+            for &(name, flags, src, anchors, test_scoped) in fixtures {
+                with_front_end(dir.as_ref(), compat, flags, src, scope, |u| {
+                    let mut offsets: Vec<usize> = anchors.iter().map(|a| before(src, a)).collect();
+                    if offsets.is_empty() {
+                        // Rule E fixture: query inside `eq_leaf.h`!
+                        let leaf_fid =
+                            u.sm.file_ids()
+                                .find(|&fid| u.sm.file_name(fid).ends_with("eq_leaf.h"))
+                                .expect("eq_leaf.h loaded");
+                        let leaf_text = u.sm.text(leaf_fid);
+                        let leaf_off = u32::try_from(before(leaf_text, "int stay();")).unwrap();
+                        for (opt_name, opts) in &options_matrix {
+                            let normal = placement_admissible_with_options(
+                                u.ast, u.sm, u.pp, leaf_fid, leaf_off, opts,
+                            );
+                            let report =
+                                placement_hazards(u.ast, u.sm, u.pp, leaf_fid, leaf_off, opts);
+                            assert_hazards_verdict_equal(
+                                &format!("{name} {compat} {scope:?} {opt_name} leaf"),
+                                normal,
+                                &report,
+                            );
+                        }
+                        return;
+                    }
+                    // Also test EOF offset on each fixture.
+                    offsets.push(src.len());
+
+                    let ns_decls: Vec<DeclId> = if test_scoped {
+                        u.ast
+                            .decls
+                            .ids()
+                            .filter(|&id| u.ast.decls.get(id).kind() == DeclKind::Namespace)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+
+                    for off in offsets {
+                        for (opt_name, opts) in &options_matrix {
+                            let normal = u.at_opts(off, opts);
+                            let report = u.hazards(off, opts);
+                            assert_hazards_verdict_equal(
+                                &format!("{name} {compat} {scope:?} {opt_name} off={off}"),
+                                normal,
+                                &report,
+                            );
+                            for &outer in &ns_decls {
+                                let normal_in = u.at_in_opts(off, outer, opts);
+                                let report_in = u.hazards_in(off, outer, opts);
+                                assert_hazards_verdict_equal(
+                                    &format!(
+                                        "{name} {compat} {scope:?} {opt_name} off={off} outer={outer:?}"
+                                    ),
+                                    normal_in,
+                                    &report_in,
+                                );
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// WP-5294: Entered headers expand per-chain without cross-chain A5/A6 merge
+/// pollution or duplicate summary repeats (`two.h`, `ext.h`, nested
+/// `outer.h -> inner.h`, and mixed A5/A6/`Unknown` chains under partial
+/// allowlists + A6 ON/OFF at compat 19 and 22).
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5294_per_chain_header_expansion_no_cross_chain_pollution() {
+    let dir = scratch::scratch("wp5294-per-chain-hdr");
+    let off = PlacementOptions::off();
+    let a6_on = PlacementOptions::with_a6();
+    let a5_ext1 = PlacementOptions::with_a5_allowlist(["EXT1"]);
+    let a5_ext1_a6 =
+        PlacementOptions::with_a5_allowlist(["EXT1"]).with_a6_observed_configurations(true);
+    let a5_all = PlacementOptions::with_a5_discover_all();
+    let a5_all_a6 = PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+
+    // 1. `two.h`: `#ifdef C1` gets ONLY C1's arm, `#ifdef C2` gets ONLY C2's
+    //    arm, zero duplicates, matching the inlined version 1:1.
+    let two_h = "\
+#ifdef C1
+namespace c1 {
+#endif
+int a1;
+#ifdef C2
+namespace c2 {
+#endif
+";
+    std::fs::write(dir.join("two.h"), two_h).unwrap();
+    let unit_two = "#include \"two.h\"\nnamespace legacy { int stay(); }\n";
+    let inlined_two = format!("{two_h}namespace legacy {{ int stay(); }}\n");
+    let at_unit_two = before(unit_two, "int stay();");
+    let at_inlined_two = before(&inlined_two, "int stay();");
+
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for opts in [&off, &a6_on] {
+            let mut inc_receipts: Vec<(String, Vec<String>)> = Vec::new();
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UC1", "-UC2"],
+                unit_two,
+                PpRecordScope::Full,
+                |u| {
+                    let rep = u.hazards(at_unit_two, opts);
+                    assert_hazards_verdict_equal("two.h", u.at_opts(at_unit_two, opts), &rep);
+                    assert_eq!(
+                        rep.hazards.len(),
+                        2,
+                        "{compat} two.h must report exactly 2 hazards (no duplicates):\n{rep}"
+                    );
+                    for h in &rep.hazards {
+                        let cond = h.arms[0].condition_text.clone();
+                        let targets: Vec<String> = h
+                            .a6_receipt
+                            .known()
+                            .expect("Known A6 receipt")
+                            .iter()
+                            .map(|t| match t {
+                                WaivedArmTarget::ConditionalArm { condition_text, .. } => {
+                                    condition_text.clone()
+                                }
+                                WaivedArmTarget::SkippedInclude { include_text, .. } => {
+                                    include_text.clone()
+                                }
+                            })
+                            .collect();
+                        assert_eq!(
+                            targets,
+                            vec![cond.clone()],
+                            "{compat} chain {cond} must carry ONLY its own arm:\n{rep}"
+                        );
+                        inc_receipts.push((cond, targets));
+                    }
+                    assert_eq!(inc_receipts[0].0, "#ifdef C1");
+                    assert_eq!(inc_receipts[1].0, "#ifdef C2");
+                },
+            );
+            with_front_end(
+                dir.as_ref(),
+                compat,
+                &["-std=c++17", "-UC1", "-UC2"],
+                &inlined_two,
+                PpRecordScope::Full,
+                |u| {
+                    let rep = u.hazards(at_inlined_two, opts);
+                    assert_eq!(rep.hazards.len(), 2);
+                    let inlined_receipts: Vec<(String, Vec<String>)> = rep
+                        .hazards
+                        .iter()
+                        .map(|h| {
+                            let cond = h.arms[0].condition_text.clone();
+                            let targets: Vec<String> = h
+                                .a6_receipt
+                                .known()
+                                .unwrap()
+                                .iter()
+                                .map(|t| match t {
+                                    WaivedArmTarget::ConditionalArm { condition_text, .. } => {
+                                        condition_text.clone()
+                                    }
+                                    WaivedArmTarget::SkippedInclude { include_text, .. } => {
+                                        include_text.clone()
+                                    }
+                                })
+                                .collect();
+                            (cond, targets)
+                        })
+                        .collect();
+                    assert_eq!(
+                        inc_receipts, inlined_receipts,
+                        "{compat} included two.h must match inlined per-chain receipts"
+                    );
+                },
+            );
+        }
+    }
+
+    // 2. `ext.h`: under `with_a5_allowlist(["EXT1"])`, EXT1 carries ONLY
+    //    `{EXT1}` (waived!) and EXT2 carries ONLY `{EXT2}` (blocking!), with
+    //    no merged `{EXT1, EXT2}` and no duplicates.
+    let ext_h = "\
+#ifndef EXT1
+#define EXT1 1
+#endif
+#ifndef EXT2
+#define EXT2 2
+#endif
+int e1 = EXT1;
+int e2 = EXT2;
+";
+    std::fs::write(dir.join("ext.h"), ext_h).unwrap();
+    let unit_ext = "#include \"ext.h\"\nnamespace legacy { int stay(); }\n";
+    let at_unit_ext = before(unit_ext, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], unit_ext, PpRecordScope::Full, |u| {
+            let rep = u.hazards(at_unit_ext, &a5_ext1);
+            assert_hazards_verdict_equal(
+                "ext.h allow EXT1",
+                u.at_opts(at_unit_ext, &a5_ext1),
+                &rep,
+            );
+            assert_eq!(
+                rep.hazards.len(),
+                2,
+                "{compat} ext.h must report exactly 2 hazards (no duplicates):\n{rep}"
+            );
+            assert_eq!(
+                rep.hazards[0].a5_macros,
+                AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()])),
+                "{compat} EXT1 must not merge EXT2:\n{rep}"
+            );
+            assert!(
+                rep.hazards[0].waived_by.contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL),
+                "{compat} EXT1 must be waived:\n{rep}"
+            );
+            assert_eq!(
+                rep.hazards[1].a5_macros,
+                AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()])),
+                "{compat} EXT2 must not merge EXT1:\n{rep}"
+            );
+            assert!(
+                rep.hazards[1].waived_by.is_empty(),
+                "{compat} EXT2 must remain blocking:\n{rep}"
+            );
+
+            // DiscoverAll waives both and reports `{EXT1, EXT2}` on verdict.
+            let rep_all = u.hazards(at_unit_ext, &a5_all);
+            assert_hazards_verdict_equal("ext.h all", u.at_opts(at_unit_ext, &a5_all), &rep_all);
+            assert_eq!(rep_all.hazards.len(), 2);
+            assert!(rep_all.verdict.is_ok());
+        });
+    }
+
+    // 3. Nested headers (`outer.h -> inner.h`) with mixed A5 (`either`), A6,
+    //    `MacroAlias`, and `UndefRedefChain` under partial allowlist + A6.
+    std::fs::write(
+        dir.join("inner_nest.h"),
+        "\
+#ifndef EXT1
+#define EXT1
+#endif
+#ifndef EXT2
+#define EXT2
+#endif
+#ifdef E_C1
+EXT1 int n1;
+#endif
+#ifdef E_C2
+EXT2 int n2;
+#endif
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("outer_nest.h"),
+        "\
+#include \"inner_nest.h\"
+#ifdef OUTER_C
+namespace outer_only {
+#endif
+",
+    )
+    .unwrap();
+    let unit_nest = "#include \"outer_nest.h\"\nnamespace legacy { int stay(); }\n";
+    let at_unit_nest = before(unit_nest, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17", "-UE_C1", "-UE_C2", "-UOUTER_C"],
+            unit_nest,
+            PpRecordScope::Full,
+            |u| {
+                for (tag, opts) in [
+                    ("off", &off),
+                    ("a5_ext1", &a5_ext1),
+                    ("a6_on", &a6_on),
+                    ("a5_ext1_a6", &a5_ext1_a6),
+                    ("a5_all_a6", &a5_all_a6),
+                ] {
+                    let rep = u.hazards(at_unit_nest, opts);
+                    assert_hazards_verdict_equal(
+                        &format!("nested {compat} {tag}"),
+                        u.at_opts(at_unit_nest, opts),
+                        &rep,
+                    );
+                    assert_eq!(
+                        rep.hazards.len(),
+                        3,
+                        "{compat} {tag}: outer->inner must emit exactly 3 distinct leaf chains:\n{rep}"
+                    );
+                    assert_eq!(rep.hazards[0].arms[0].condition_text, "#ifdef E_C1");
+                    assert_eq!(
+                        rep.hazards[0].a5_macros,
+                        AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()]))
+                    );
+                    assert_eq!(rep.hazards[1].arms[0].condition_text, "#ifdef E_C2");
+                    assert_eq!(
+                        rep.hazards[1].a5_macros,
+                        AssumedExternalMacros::Known(BTreeSet::from(["EXT2".to_owned()]))
+                    );
+                    assert_eq!(rep.hazards[2].arms[0].condition_text, "#ifdef OUTER_C");
+                    assert!(rep.hazards[2].a5_macros.is_none());
+                }
+                // Specifically verify partial allowlist + A6 splits E_C1 (A5) vs E_C2 (A6)!
+                let rep_split = u.hazards(at_unit_nest, &a5_ext1_a6);
+                let ev = rep_split.verdict.as_ref().expect("a5_ext1_a6 must certify");
+                assert_eq!(
+                    ev.assumed_external_macros,
+                    AssumedExternalMacros::Known(BTreeSet::from(["EXT1".to_owned()]))
+                );
+                assert!(
+                    rep_split.hazards[0]
+                        .waived_by
+                        .contains(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                );
+                assert!(
+                    rep_split.hazards[1]
+                        .waived_by
+                        .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                );
+                assert!(
+                    rep_split.hazards[2]
+                        .waived_by
+                        .contains(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS)
+                );
+            },
+        );
+    }
+
+    // 4. Mixed `Known` + `Unknown(MacroAlias)` + `Unknown(UndefRedefChain)`
+    //    inside an entered header: each chain keeps its own A5 status.
+    std::fs::write(
+        dir.join("mixed_unk.h"),
+        "\
+#ifndef OK_EXT
+#define OK_EXT 1
+#endif
+int ok_v = OK_EXT;
+#define ALIAS_EXT OK_EXT
+int alias_v = ALIAS_EXT;
+#ifndef REDEF_EXT
+#define REDEF_EXT 1
+#endif
+#undef REDEF_EXT
+#define REDEF_EXT 2
+int redef_v = REDEF_EXT;
+",
+    )
+    .unwrap();
+    let unit_unk = "#include \"mixed_unk.h\"\nnamespace legacy { int stay(); }\n";
+    let at_unit_unk = before(unit_unk, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], unit_unk, PpRecordScope::Full, |u| {
+            for (tag, opts) in [("off", &off), ("a5_all", &a5_all)] {
+                let rep = u.hazards(at_unit_unk, opts);
+                assert_hazards_verdict_equal(
+                    &format!("mixed_unk {compat} {tag}"),
+                    u.at_opts(at_unit_unk, opts),
+                    &rep,
+                );
+                assert_eq!(rep.hazards.len(), 3, "{compat} {tag}:\n{rep}");
+                assert_eq!(
+                    rep.hazards[0].a5_macros,
+                    AssumedExternalMacros::Known(BTreeSet::from(["OK_EXT".to_owned()]))
+                );
+                assert_eq!(rep.hazards[1].a5_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(
+                    rep.hazards[1].a5_unknown_reason,
+                    Some(ExternalMacroUnknown::MacroAlias)
+                );
+                assert_eq!(rep.hazards[2].a5_macros, AssumedExternalMacros::Unknown);
+                assert_eq!(
+                    rep.hazards[2].a5_unknown_reason,
+                    Some(ExternalMacroUnknown::UndefRedefChain)
+                );
+            }
+        });
+    }
+
+    // 5. Repeated expansions of the same header-defined conditional open macro
+    //    deduplicate cleanly to a single entry (preserving first-seen order).
+    std::fs::write(dir.join("attr_def.h"), "#ifndef ATTR_ND\n#define ATTR_ND\n#endif\n").unwrap();
+    std::fs::write(
+        dir.join("attr_use.h"),
+        "#include \"attr_def.h\"\nATTR_ND int f1();\nATTR_ND int f2();\nATTR_ND int f3();\n",
+    )
+    .unwrap();
+    let unit_dedup =
+        "#include \"attr_use.h\"\nATTR_ND int f4();\nnamespace legacy { int stay(); }\n";
+    let at_unit_dedup = before(unit_dedup, "int stay();");
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(
+            dir.as_ref(),
+            compat,
+            &["-std=c++17"],
+            unit_dedup,
+            PpRecordScope::Full,
+            |u| {
+                for (tag, opts) in [("off", &off), ("a5_all", &a5_all)] {
+                    let rep = u.hazards(at_unit_dedup, opts);
+                    assert_hazards_verdict_equal(
+                        &format!("dedup {compat} {tag}"),
+                        u.at_opts(at_unit_dedup, opts),
+                        &rep,
+                    );
+                    assert_eq!(
+                        rep.hazards.len(),
+                        1,
+                        "{compat} {tag}: repeated ATTR_ND expansions must deduplicate to 1:\n{rep}"
+                    );
+                    assert_eq!(
+                        rep.hazards[0].a5_macros,
+                        AssumedExternalMacros::Known(BTreeSet::from(["ATTR_ND".to_owned()]))
+                    );
+                }
+            },
+        );
     }
 }
