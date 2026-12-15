@@ -166,7 +166,7 @@ fn specialization_cannot_move_away_from_its_primary() {
 }
 
 /// [basic.lookup.unqual], [namespace.memdef]. The class and primary
-/// agree but the unqualified function stays in legacy::yaml.
+/// agree but the unqualified function stays in `legacy::yaml`.
 #[test]
 fn moved_specialization_loses_a_body_binding() {
     check(
