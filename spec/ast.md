@@ -3265,12 +3265,64 @@ The position must satisfy each step in order.
        `ll`, with standard case and unsigned combinations). The helper must
        have no macro-stack event. Every skipped definition of the helper must
        have an exact physical directive span that relexes completely to the same
-       one-parameter suffix form. A skipped definition of the queried macro
-       itself still causes a refusal. Pasting uses the raw argument ([cpp.concat]).
+       one-parameter suffix form. Pasting uses the raw argument ([cpp.concat]).
        The result remains a preprocessing number ([lex.ppnumber]) and cannot
        rescan as a macro name ([cpp.rescan]).
        The helper itself and calls with other argument forms retain their
        paste obligation.
+       A skipped definition of the queried macro still causes a refusal
+       unless the following A6 integer fallback proof applies. The full
+       record must show one file definition and no `#undef` or macro-stack
+       change for the name.
+       The proof reads the skipped definition from source. Its exact
+       directive span must relex completely with the unit's lex options to
+       `#define NAME` and one integer literal, optionally parenthesized.
+       This definition is head-neutral whether its arm is live or skipped.
+       The proof makes no claim about which configurations select the arm.
+       Each verdict of this query covers only the definitions supplied by
+       this command's read text and command line. A definition supplied by
+       another command line is a read `<command line>` definition in that
+       command's own query. At placement the open name remains an A5
+       dependency.
+       A main-file `#ifndef NAME`, `#if !defined NAME`, or
+       `#if !defined(NAME)` that was not taken can supply a receipt when its
+       only contents are a definition of that name as an integer literal.
+       The observed definition
+       must precede the guard and have the same integer value, either as a
+       literal or a literal-suffix helper call as above. Optional balanced
+       parentheses are transparent to the proof. The shipped resource
+       `<stdint.h>` has a separate inactive freestanding arm for
+       `UINT64_MAX`. The proof checks the wrapper contents and reports the
+       observed exclusion of that arm as a separate dependency. Every
+       skipped definition must be accounted for and its arm must be
+       identifiable and non-live throughout the command. The receipts
+       describe observed configurations and must be discharged for the fleet.
+       The proof also requires that every never-entered inclusion has an
+       identifiable skipped-include receipt, and returns those receipts with
+       the integer fallback receipts. A live unentered inclusion or an
+       indeterminate receipt leaves the proof unknown.
+       Equal literal values do not establish equal C++ expression types.
+       Placement still treats an externally open macro as an A5 dependency.
+     - Both the ordinary query and the integer fallback proof check live
+       macro-computed includes. A header entered by this command can have
+       a never-entered alternative even when the include itself is live.
+       For each such operand, use all recorded expansions, the identifiers
+       in the written operand and the non-parameter identifiers in every
+       expanded replacement list. This includes unexpanded identifiers
+       such as `safe` in the replacement `<safe.h>`. A skipped
+       `#define safe evil` can change the target on rescan.
+       Each name must have at most one live definition and no live
+       `#undef` or macro-stack event. With A6 off, the definition must be
+       unconditional and there must be no skipped definition or undefinition.
+       With A6 on, return the exact non-live alternative arms of each
+       conditional enclosing the definition, including its include path and
+       implicit else arms, and the outermost non-live arm covering each
+       skipped definition or undefinition. Reject a live conflict or a
+       missing arm identity. Builtin expansions, pasted spellings and
+       operands that cannot be completely lexed within the 32-token
+       directive limit remain unproved. An ordinary query then reports
+       `Unknown(NeverEnteredHeader)`, and a fallback remains
+       `Unknown(SkippedDefine)`.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
@@ -3389,10 +3441,54 @@ The position must satisfy each step in order.
    - *open*: named by this run's `-D`/`-U` command line or in **E** (regardless
      of platform definitions), where **E** consists of the operands of `#ifdef`,
      `#ifndef`, `#elifdef`, `#elifndef`, and `defined` in non-guard
-     conditionals of user text (live or skipped), every identifier in a
-     non-guard `#if`/`#elif` expression of user text that has no read
-     definition anywhere in the unit, and the controlling macro of any
-     unconfirmed include guard. Tests in platform text are not evidence.
+     conditionals of user text (live or skipped), every unbound name
+     reached by a value test, and the controlling macro of any unconfirmed
+     include guard. Tests in platform text are not evidence. In A3', a
+     name tested for definedness is a member of **E**.
+     - A *test site* is a non-guard `#if` or `#elif` expression in user
+       text, including skipped text and unconfirmed guards. Its arm path
+       lists the enclosing non-guard arms, outermost first, including the
+       arms enclosing each include on the way to the site. A site in a
+       certified skipped inclusion has the position of its include and
+       inherits that directive's arm path before its own arms.
+     - A name is *bound* at a site only if read text contains no
+       `push_macro` or `pop_macro` of that name, the command line contains
+       no `-D` or `-U` of it, and at least one of these rules applies.
+       Both (b1) and (b2) require no `#undef` of the name in read text.
+       (b1) A user definition precedes the test in translation order and
+       its arm path is a prefix of the site's. Definitions in prefix files
+       and skipped inclusions do not bind. (b2) A conditional with an
+       `#else` ends before the test, its enclosing arm path is a prefix of
+       the site's, and every arm directly contains a definition of the name
+       or an `#error`. (b3) The last macro-state event before the site in
+       translation order is a live platform definition, including a
+       predefine in `<built-in>`. Every platform `#undef` of the name
+       precedes that definition, and there is no user definition,
+       undefinition, push or pop of the name, or command-line `-D` or `-U`.
+       For example, the platform reset and redefinition of `CHAR_BIT`
+       in `<limits.h>` precede its value test after `<climits>`.
+     - Reach starts with the identifiers in the expression, excluding
+       written `defined` and its operand, operator keywords and feature
+       tests with their operand groups as specified below. Repeatedly
+       add the non-parameter identifiers in each reached name's replacement
+       lists with the same exclusions. For a name bound only by (b3), use
+       the live platform definitions preceding the site. Otherwise use all
+       read user and platform definitions, live and skipped. External
+       replacements supplied only by a command line do not add names.
+       In a replacement list, `##` (including `%:%:`) consumes an operand
+       without looking up its spelling only when its neighbour cannot
+       disappear. This holds for a literal identifier or number and for
+       the first parameter when every reached use passes one preprocessing
+       number, directly or by forwarding that parameter. Otherwise keep
+       the operand in reach. With `#define F(x) x ## U`, `F(1)` consumes
+       `U`, but `F()` leaves `U` to rescan after a placemarker paste.
+       A value test of a bound name alone does not open that name, even
+       when another configuration's platform leaves it undefined.
+     - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves
+       `int v = HAVE_Z;` closed. With `#define HAVE_Z stable`, rescanning
+       reaches `stable`. If unbound it can change the scope of
+       `int HAVE_Z;` under `-Dstable`. A preceding `#define stable stable`
+       binds the second name too.
      **Feature-test operand exemption (`A3'-feature-test-operand`, WP-5274):**
      identifiers appearing inside the balanced parenthesized operand `(...)` of
      a preprocessor feature-test operator (`__has_cpp_attribute`,
