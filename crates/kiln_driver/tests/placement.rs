@@ -16271,7 +16271,29 @@ void f(bool b) { GTEST_CHECK_(b); }
 fn wp5313_skipped_sibling_definitions_require_independent_bodies() {
     let dir = scratch::scratch("wp5313-skipped-siblings");
     let src = include_str!("fixtures/wp5313-skipped-siblings.cpp");
+    let guards = include_str!("fixtures/wp5313-skipped-guards.cpp");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        // Use a separate unit: the sibling fixture redefines the keyword
+        // `default` and would independently invalidate the switch bodies.
+        with_front_end(dir.as_ref(), compat, &["-std=c++17"], guards, PpRecordScope::Full, |u| {
+            wp5313_query(&u, "CLEAN", &ExternalMacroNeutrality::HeadNeutral);
+            for name in [
+                "TRI_SPLICE",
+                "TRI_BRACE",
+                "TRI_PASTE",
+                "COMMENT",
+                "SPLICE",
+                "LIVE_UNDEF",
+                "SKIPPED_UNDEF",
+                "STACK",
+            ] {
+                wp5313_query(
+                    &u,
+                    name,
+                    &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+            }
+        });
         with_front_end(dir.as_ref(), compat, &["-DCMD={"], src, PpRecordScope::Full, |u| {
             for name in ["SIMPLE", "PAIR", "ZERO"] {
                 wp5313_query(&u, name, &ExternalMacroNeutrality::HeadNeutral);
