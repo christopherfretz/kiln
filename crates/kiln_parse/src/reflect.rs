@@ -22,6 +22,7 @@ impl Parser<'_, '_> {
     /// the template (/5); a template-id that is not a type names the
     /// variable or function specialization (/7).
     pub(crate) fn parse_reflect_expr(&mut self) -> PExpr {
+        self.s.ast.written_refs.note_instantiation_gap();
         let loc = self.bump().span.lo;
         // `^^::` ([expr.reflect]/4): nothing that continues a qualified
         // name follows the `::`.
@@ -421,6 +422,7 @@ impl Parser<'_, '_> {
     /// ([basic.splice]): its operand and the `:]` location. `None` after
     /// an error (the `:]` is consumed when present).
     pub(crate) fn parse_splice_specifier(&mut self) -> Option<(ExprId, Loc)> {
+        self.s.ast.written_refs.note_instantiation_gap();
         let open = self.bump().span.lo;
         let e = self.without_base_type_name(|p| p.with_greater_op(true, Self::parse_constant_expr));
         let close = self.expect_closing(Punct::SpliceClose, Punct::SpliceOpen, open);
