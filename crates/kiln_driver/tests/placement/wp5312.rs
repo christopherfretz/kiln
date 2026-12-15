@@ -288,6 +288,29 @@ fn wp5312_argument_depth_and_expansion_openers() {
         check_extra(&dir, &format!("{WRAP}{defs}{call}"), false);
         check_extra(&dir, &format!("{WRAP}{defs}#if 0\n{call}\n#endif"), false);
     }
+    // A new file starts with a fresh lexical context. Its first token
+    // can still be a parameter if a preceding file ended after `(`.
+    for header in ["open2.h", "pre.h"] {
+        std::fs::write(dir.join(header), "void hf(\n").unwrap();
+    }
+    for (args, prefix, suffix) in [
+        (&[][..], format!("{DEFS}{USE}#include \"open2.h\"\n"), ""),
+        (&["-include", "pre.h"][..], DEFS.to_owned(), USE),
+    ] {
+        let src = format!("{prefix}OLD(\"m\") int p = 1);\n{suffix}{CUT}");
+        for compat in COMPATS {
+            with_front_end(&dir, compat, args, &src, PpRecordScope::Full, |u| {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "OLD", &discover());
+                assert_eq!(
+                    ev.verdict,
+                    ExternalMacroNeutrality::Unknown(super::UnknownNeutralityReason::MacroAlias),
+                    "{compat} {args:?}\n{src}\n{ev:?}",
+                );
+                refused(&u, &src);
+            });
+        }
+    }
     // Isolate the replacement-list check from the use and EOF checks.
     for extra in [
         "#define BEGIN WRAP(",
