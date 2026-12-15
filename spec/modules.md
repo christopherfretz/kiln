@@ -6228,12 +6228,19 @@ unit-level reason prints "image census for '<module>': no image:
 refused top-level declaration in source order, "refused: <example>:
 <reason>", for per-header tables.
 
-**Versioning and the fingerprint.** Version 216 (WP-5111) requires
-written-reference evidence for reads of enum size, alignment, underlying and
-promoted types in the existing extent and key records (spec/ast.md §18.14.11).
-If a declaration image header names a different version, the preprocessor
-replays the source capsule before the parser receives the image.
-Version 215 (WP-5232) carries
+**Versioning and the fingerprint.** Version 218 (WP-5143) carries
+`TemplState::ool_owner_miss` and `TemplState::ool_missed_defs` (after
+`template_ids`) plus pending `LateNode::OolOwner` (`late_ool_nodes`) and
+`LateNode::OolDef` (`tag = 4` in `late_nodes`) entries in `refs` when
+`keys_on`, strictly sorted and validated for `spec <= 1`, valid member-name
+kind/payload, valid declaration words, and in-bounds `route_strings` /
+`late_vertices` indices (spec/ast.md §18.14.11). Version 217 (WP-5244) adds
+the folded-operand bit to the extra flags of written-reference entries.
+Version 216 (WP-5111) requires written-reference evidence for reads of enum
+size, alignment, underlying and promoted types in the existing extent and key
+records (spec/ast.md §18.14.11). If a declaration image header names a
+different version, the preprocessor replays the source capsule before the
+parser receives the image. Version 215 (WP-5232) carries
 function-template deduction-input provenance (`deduction_inputs`) after
 `place_attempts` in `refs` when `keys_on`: for each live deduction attempt at a
 carried selection place, its place, template declaration word, optional key

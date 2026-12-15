@@ -31,7 +31,7 @@
 use super::body::PARAM;
 use super::{ArgRec, Image, LEX_TU, Locs, NONE, QRef, Rd, Res, W, Wr, Writer, bad};
 use crate::Sema;
-use crate::written_keys::{LateEdge, LateNode};
+use crate::written_keys::{LateEdge, LateNode, OolMemberName, OolOwnerKey};
 use kiln_ast::names::{DeclName, DeclNameView, OverloadedOperator};
 use kiln_ast::types::{ArgView, TemplateArg, TemplateName};
 use kiln_ast::written_refs::{
@@ -430,6 +430,13 @@ pub(super) struct RefsRec {
     /// (declaration words, strictly sorted; spec/ast.md §18.14.11 rule S,
     /// WP-5142).
     selection_miss: Vec<u32>,
+    /// Carried `TemplState::ool_owner_miss` out-of-line member owner keys
+    /// (strictly sorted; spec/ast.md §18.14.11, WP-5143).
+    ool_owner_miss: Vec<OolOwnerRec>,
+    /// Carried `TemplState::ool_missed_defs` canonical members whose attached
+    /// out-of-line definition arrived through a missed qualifier (declaration
+    /// words, strictly sorted; spec/ast.md §18.14.11, WP-5143).
+    ool_missed_defs: Vec<u32>,
     /// Carried `TemplState::extent_miss` members of instantiated classes
     /// that have no declaration word of their own (a member alias template
     /// of a class instantiated in the module): `(class, pattern member)`
@@ -451,14 +458,30 @@ pub(super) struct RefsRec {
     /// names an earlier vertex.
     late_vertices: Vec<Vec<LateEdgeRec>>,
     /// The pending extent bits: `(tag, decl, vertex)` with `tag`
-    /// `0=Extent, 1=ExcSpec, 2=Body`, strictly sorted by `(tag, decl)`.
+    /// `0=Extent, 1=ExcSpec, 2=Body, 3=Selection`, strictly sorted by
+    /// `(tag, decl)`.
     late_nodes: Vec<LateNodeRec>,
+    /// Pending out-of-line member owner bits (`LateNode::OolOwner`,
+    /// WP-5143): `(key, vertex)`, strictly sorted by `key`.
+    late_ool_nodes: Vec<(OolOwnerRec, u32)>,
     /// The keys that wait on a late charge, each with its edges (at least
     /// one), in the producer's identity order.
     late_keys: Vec<LateKeyRec>,
     /// Per-written template-id recognition records (spec/ast.md §18.18), with
     /// `keys_on`.
     template_ids: Vec<TemplateIdImgRec>,
+}
+
+/// Carried `OolOwnerKey` (spec/ast.md §18.14.11, WP-5143): `spec` is `0` for
+/// a plain out-of-line member or `1` for an explicit/partial member
+/// specialization; `name_kind` is `0=Ident` (`route_strings` index),
+/// `1=Operator` (`OverloadedOperator as u8`), `2=Constructor`,
+/// `3=Destructor`, `4=Conversion`, `5=Other`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub(super) struct OolOwnerRec {
+    spec: u8,
+    name_kind: u8,
+    name_val: u32,
 }
 
 /// One written template-id recognition record carried in a module image
@@ -1180,8 +1203,8 @@ impl Writer<'_, '_, '_> {
         }
         self.ref_inst_caller_events(&mut out);
         let tl_map = self.ref_token_less(&mut memos, &mut out)?;
-        self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut out);
-        self.ref_late(&mut out);
+        self.ref_place_attempts(&map, &spec_map, &tl_map, &key_map, &mut memos, &mut out);
+        self.ref_late(&mut memos, &mut out);
         self.ref_friend_heads(&map, &mut out)?;
         self.ref_search(&map, &spec_map, (&mut found_memo, &mut memos), &mut out)?;
         self.img.refs = Refs::Table(Box::new(out));
@@ -1622,6 +1645,7 @@ impl Writer<'_, '_, '_> {
         spec_map: &FxHashMap<SpecRefId, u32>,
         tl_map: &FxHashMap<TokenLessId, u32>,
         key_map: &FxHashMap<SubstKeyId, u32>,
+        memos: &mut RefMemos,
         out: &mut RefsRec,
     ) {
         if !out.keys_on {
@@ -1702,6 +1726,34 @@ impl Writer<'_, '_, '_> {
         out.exc_spec_miss = self.decl_set_words(&self.s.templ.exc_spec_miss);
         out.body_miss = self.decl_set_words(&self.s.templ.body_miss);
         out.selection_miss = self.decl_set_words(&self.s.templ.selection_miss);
+        let mut ool_owner_miss: Vec<OolOwnerRec> = self
+            .s
+            .templ
+            .ool_owner_miss
+            .iter()
+            .map(|&k| self.ref_ool_owner_key(k, memos, out))
+            .collect();
+        ool_owner_miss.sort_unstable();
+        ool_owner_miss.dedup();
+        out.ool_owner_miss = ool_owner_miss;
+        out.ool_missed_defs = self.decl_set_words(&self.s.templ.ool_missed_defs);
+    }
+
+    fn ref_ool_owner_key(
+        &self,
+        k: OolOwnerKey,
+        memos: &mut RefMemos,
+        out: &mut RefsRec,
+    ) -> OolOwnerRec {
+        let (name_kind, name_val) = match k.name {
+            OolMemberName::Ident(sym) => (0u8, self.ref_route_str(sym, memos, out)),
+            OolMemberName::Operator(op) => (1u8, u32::from(op)),
+            OolMemberName::Constructor => (2u8, 0),
+            OolMemberName::Destructor => (3u8, 0),
+            OolMemberName::Conversion => (4u8, 0),
+            OolMemberName::Other => (5u8, 0),
+        };
+        OolOwnerRec { spec: u8::from(k.spec), name_kind, name_val }
     }
 
     /// The image words of a set of first declarations, sorted, with
@@ -1814,18 +1866,25 @@ impl Writer<'_, '_, '_> {
     /// name is left out, and so is a vertex, bit or key left with no
     /// edge. The satisfaction bits stay out, as the satisfaction cache
     /// does.
-    fn ref_late(&mut self, out: &mut RefsRec) {
+    fn ref_late(&mut self, memos: &mut RefMemos, out: &mut RefsRec) {
         if !out.keys_on || self.s.templ.late.nodes.is_empty() && self.s.templ.late.keys.is_empty() {
             return;
         }
         let late = self.s.templ.late.clone();
         let mut nodes = Vec::new();
+        let mut ool_nodes = Vec::new();
         for (n, &v) in &late.nodes {
             let (tag, d) = match *n {
                 LateNode::Extent(d) => (0, d),
                 LateNode::ExcSpec(d) => (1, d),
                 LateNode::Body(d) => (2, d),
                 LateNode::Selection(d) => (3, d),
+                LateNode::OolDef(d) => (4, d),
+                LateNode::OolOwner(k) => {
+                    let rec = self.ref_ool_owner_key(k, memos, out);
+                    ool_nodes.push((rec, v));
+                    continue;
+                }
                 LateNode::Sat(..) => continue,
             };
             if let Some(decl) = self.ref_word(d).filter(|&w| w != LEX_TU) {
@@ -1833,6 +1892,7 @@ impl Writer<'_, '_, '_> {
             }
         }
         nodes.sort_unstable();
+        ool_nodes.sort_unstable();
         let mut keys = Vec::new();
         let mut sorted: Vec<_> = late.keys.iter().collect();
         sorted.sort_unstable_by_key(|(k, _)| **k);
@@ -1846,7 +1906,8 @@ impl Writer<'_, '_, '_> {
         }
         // The vertices the bits and the keys reach.
         let mut reached = vec![false; late.vertex_len()];
-        let mut stack: Vec<u32> = nodes.iter().map(|&(_, _, v)| v).collect();
+        let mut stack: Vec<u32> =
+            nodes.iter().map(|&(_, _, v)| v).chain(ool_nodes.iter().map(|&(_, v)| v)).collect();
         for (_, edges) in &keys {
             stack.extend(edges.iter().filter_map(|e| match *e {
                 LateEdge::Vertex(v) => Some(v),
@@ -1881,6 +1942,13 @@ impl Writer<'_, '_, '_> {
             }
         }
         out.late_nodes.dedup_by_key(|n| (n.tag, n.decl));
+        for (rec, v) in ool_nodes {
+            let vertex = renumber[v as usize];
+            if vertex != NONE {
+                out.late_ool_nodes.push((rec, vertex));
+            }
+        }
+        out.late_ool_nodes.dedup_by_key(|n| n.0);
         for (key, edges) in keys {
             let edges = self.late_edge_recs(&edges, &renumber);
             if !edges.is_empty() {
@@ -2849,6 +2917,21 @@ fn encode_refs_tail(b: &mut Wr, t: &RefsRec) {
     encode_late(b, t);
     encode_words(b, &t.selection_miss);
     encode_template_ids(b, &t.template_ids);
+    b.len(t.ool_owner_miss.len());
+    for &r in &t.ool_owner_miss {
+        encode_ool_owner_rec(b, r);
+    }
+    encode_words(b, &t.ool_missed_defs);
+}
+
+fn encode_ool_owner_rec(b: &mut Wr, r: OolOwnerRec) {
+    b.u8(r.spec);
+    b.u8(r.name_kind);
+    b.u32(r.name_val);
+}
+
+fn decode_ool_owner_rec(r: &mut Rd<'_>) -> Res<OolOwnerRec> {
+    Ok(OolOwnerRec { spec: r.u8()?, name_kind: r.u8()?, name_val: r.u32()? })
 }
 
 /// Carried deduction-input provenance records (WP-5232).
@@ -2915,6 +2998,11 @@ fn encode_late(b: &mut Wr, t: &RefsRec) {
         b.u8(n.tag);
         b.u32(n.decl);
         b.u32(n.vertex);
+    }
+    b.len(t.late_ool_nodes.len());
+    for &(r, vertex) in &t.late_ool_nodes {
+        encode_ool_owner_rec(b, r);
+        b.u32(vertex);
     }
     b.len(t.late_keys.len());
     for k in &t.late_keys {
@@ -3489,7 +3577,20 @@ fn decode_refs_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(4)? {
         t.selection_miss.push(r.u32()?);
     }
-    decode_template_ids(r, &mut t.template_ids)
+    decode_template_ids(r, &mut t.template_ids)?;
+    decode_ool_owner_tail(r, t)
+}
+
+/// Decodes `ool_owner_miss` and `ool_missed_defs` at the end of `refs`
+/// (WP-5143).
+fn decode_ool_owner_tail(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
+    for _ in 0..r.count(6)? {
+        t.ool_owner_miss.push(decode_ool_owner_rec(r)?);
+    }
+    for _ in 0..r.count(4)? {
+        t.ool_missed_defs.push(r.u32()?);
+    }
+    Ok(())
 }
 
 /// Inverse of [`encode_deduction_inputs`].
@@ -3574,6 +3675,11 @@ fn decode_late(r: &mut Rd<'_>, t: &mut RefsRec) -> Res<()> {
     for _ in 0..r.count(1 + 4 + 4)? {
         let (tag, decl, vertex) = (r.u8()?, r.u32()?, r.u32()?);
         t.late_nodes.push(LateNodeRec { tag, decl, vertex });
+    }
+    for _ in 0..r.count(6 + 4)? {
+        let rec = decode_ool_owner_rec(r)?;
+        let vertex = r.u32()?;
+        t.late_ool_nodes.push((rec, vertex));
     }
     for _ in 0..r.count(1 + 4 + 1 + 4 + 4)? {
         let key = decode_late_deleg(r)?;
@@ -4148,6 +4254,12 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
     let ok_selection_miss = (t.keys_on || t.selection_miss.is_empty())
         && t.selection_miss.windows(2).all(|w| w[0] < w[1])
         && t.selection_miss.iter().all(|&w| w != LEX_TU && word_ok(w));
+    let ok_ool_owner_miss = (t.keys_on || t.ool_owner_miss.is_empty())
+        && t.ool_owner_miss.windows(2).all(|w| w[0] < w[1])
+        && t.ool_owner_miss.iter().all(|&r| ool_owner_rec_ok(r, t.route_strings.len()));
+    let ok_ool_missed_defs = (t.keys_on || t.ool_missed_defs.is_empty())
+        && t.ool_missed_defs.windows(2).all(|w| w[0] < w[1])
+        && t.ool_missed_defs.iter().all(|&w| w != LEX_TU && word_ok(w));
     let ok_member_extent_miss = (t.keys_on || t.member_extent_miss.is_empty())
         && t.member_extent_miss.windows(2).all(|w| w[0] < w[1])
         && t.member_extent_miss
@@ -4229,6 +4341,8 @@ pub(super) fn validate_refs(img: &Image, qref_ok: &dyn Fn(QRef) -> bool) -> Res<
         && ok_exc_spec_miss
         && ok_body_miss
         && ok_selection_miss
+        && ok_ool_owner_miss
+        && ok_ool_missed_defs
         && ok_member_extent_miss
         && ok_template_ids
         && ok_proto_params
@@ -4593,10 +4707,14 @@ fn keys_ok(
             t.late_vertices.iter().enumerate().all(|(i, edges)| edges_ok(edges, i))
                 && t.late_nodes.windows(2).all(|w| (w[0].tag, w[0].decl) < (w[1].tag, w[1].decl))
                 && t.late_nodes.iter().all(|n| {
-                    n.tag <= 3
+                    n.tag <= 4
                         && n.decl != LEX_TU
                         && word_ok(n.decl)
                         && (n.vertex as usize) < vertices
+                })
+                && t.late_ool_nodes.windows(2).all(|w| w[0].0 < w[1].0)
+                && t.late_ool_nodes.iter().all(|&(r, v)| {
+                    ool_owner_rec_ok(r, t.route_strings.len()) && (v as usize) < vertices
                 })
                 && t.late_keys.iter().all(|k| deleg_ok(&k.key) && edges_ok(&k.edges, vertices))
         }
@@ -4610,7 +4728,18 @@ fn keys_ok(
                 && t.inst_caller_events.is_empty()
                 && t.late_vertices.is_empty()
                 && t.late_nodes.is_empty()
+                && t.late_ool_nodes.is_empty()
                 && t.late_keys.is_empty()))
+}
+
+fn ool_owner_rec_ok(r: OolOwnerRec, nstr: usize) -> bool {
+    r.spec <= 1
+        && match r.name_kind {
+            0 => (r.name_val as usize) < nstr,
+            1 => u8::try_from(r.name_val).ok().and_then(OverloadedOperator::from_u8).is_some(),
+            2..=5 => r.name_val == 0,
+            _ => false,
+        }
 }
 
 /// The section's locations, for the decoder's offset check.
@@ -4998,6 +5127,16 @@ impl Sema<'_, '_> {
         for &w in &t.selection_miss {
             if let Some(d) = dec(w) {
                 let _ = self.templ.selection_miss.insert(self.ast.first(d));
+            }
+        }
+        for &r in &t.ool_owner_miss {
+            if let Some(key) = self.image_ool_owner_key(r, &t.route_strings) {
+                let _ = self.insert_ool_owner_miss(key);
+            }
+        }
+        for &w in &t.ool_missed_defs {
+            if let Some(d) = dec(w) {
+                let _ = self.insert_ool_missed_def(self.ast.first(d));
             }
         }
         if t.keys_on {
@@ -5413,8 +5552,27 @@ impl Sema<'_, '_> {
                 0 => LateNode::Extent(d),
                 1 => LateNode::ExcSpec(d),
                 2 => LateNode::Body(d),
-                _ => LateNode::Selection(d),
+                3 => LateNode::Selection(d),
+                _ => LateNode::OolDef(d),
             };
+            let v = match self.templ.late.nodes.get(&node) {
+                Some(&old) if old != v => {
+                    let mut both = [LateEdge::Vertex(old), LateEdge::Vertex(v)];
+                    both.sort_unstable();
+                    self.templ.late.add_vertex(&both)
+                }
+                _ => v,
+            };
+            let _ = self.templ.late.nodes.insert(node, v);
+            self.note_late_node(node);
+        }
+        for &(r, vertex) in &t.late_ool_nodes {
+            let (Some(key), Some(v)) =
+                (self.image_ool_owner_key(r, &t.route_strings), renumber[vertex as usize])
+            else {
+                continue;
+            };
+            let node = LateNode::OolOwner(key);
             let v = match self.templ.late.nodes.get(&node) {
                 Some(&old) if old != v => {
                     let mut both = [LateEdge::Vertex(old), LateEdge::Vertex(v)];
@@ -5436,6 +5594,19 @@ impl Sema<'_, '_> {
                 }
             }
         }
+    }
+
+    fn image_ool_owner_key(&mut self, r: OolOwnerRec, strings: &[String]) -> Option<OolOwnerKey> {
+        let name = match r.name_kind {
+            0 => OolMemberName::Ident(self.intern(strings.get(r.name_val as usize)?)),
+            1 => OolMemberName::Operator(u8::try_from(r.name_val).ok()?),
+            2 => OolMemberName::Constructor,
+            3 => OolMemberName::Destructor,
+            4 => OolMemberName::Conversion,
+            5 => OolMemberName::Other,
+            _ => return None,
+        };
+        Some(OolOwnerKey { spec: r.spec != 0, name })
     }
 
     /// Gives this table the caller events of the unit's carried
@@ -8060,7 +8231,7 @@ mod tests {
     }
 
     /// WP-5142: a pending selection fact (tag 3) round-trips with the
-    /// late-charge graph, and a tag past it fails the image.
+    /// late-charge graph, and an unknown tag fails the image.
     #[test]
     fn late_selection_nodes_round_trip_and_validation() {
         let mut img = with_attempt_keys();
@@ -8074,7 +8245,7 @@ mod tests {
         assert_eq!(decode(&encode(&img)), Ok(img.clone()));
 
         let mut bad = img.clone();
-        table(&mut bad).late_nodes[1].tag = 4;
+        table(&mut bad).late_nodes[1].tag = 5;
         let bytes = encode(&bad);
         assert!(decode(&bytes).is_err(), "expected rejection for an unknown late tag");
         assert!(decode_with(&bytes, false).is_ok(), "skip must still pass");
@@ -8082,6 +8253,103 @@ mod tests {
         let mut bad = img;
         table(&mut bad).late_nodes.swap(0, 1);
         assert!(decode(&encode(&bad)).is_err(), "expected rejection for unsorted late nodes");
+    }
+
+    /// WP-5143: `ool_owner_miss`, `ool_missed_defs`, `late_ool_nodes`, and
+    /// `LateNode::OolDef` (`tag = 4`) round-trip and reject invalid records,
+    /// duplicates, unsorted order, or presence with `keys_on=false`.
+    #[test]
+    fn ool_owner_miss_round_trip_and_validation() {
+        let mut img = with_attempt_keys();
+        let t = table(&mut img);
+        let decl_word = t.keys[0].template;
+        let str_idx = t.route_strings.len() as u32;
+        t.route_strings.push("s".into());
+        let plain_s = OolOwnerRec { spec: 0, name_kind: 0, name_val: str_idx };
+        let spec_s = OolOwnerRec { spec: 1, name_kind: 0, name_val: str_idx };
+        let op_plus = OolOwnerRec {
+            spec: 0,
+            name_kind: 1,
+            name_val: u32::from(OverloadedOperator::Plus as u8),
+        };
+        let ctor = OolOwnerRec { spec: 0, name_kind: 2, name_val: 0 };
+        t.ool_owner_miss = vec![plain_s, op_plus, ctor, spec_s];
+        t.ool_missed_defs = vec![decl_word];
+        let key = DelegRec { linked: false, ..t.keys[1].delegations[0].clone() };
+        t.late_vertices = vec![vec![LateEdgeRec::Key(key)]];
+        t.late_nodes = vec![LateNodeRec { tag: 4, decl: decl_word, vertex: 0 }];
+        t.late_ool_nodes = vec![(plain_s, 0), (spec_s, 0)];
+        assert_eq!(decode(&encode(&img)), Ok(img.clone()));
+
+        let check_bad = |label: &str, bad: Image| {
+            let bytes = encode(&bad);
+            assert!(decode(&bytes).is_err(), "expected rejection for {label}");
+            assert!(decode_with(&bytes, false).is_ok(), "skip must pass for {label}");
+        };
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_owner_miss = vec![plain_s, plain_s];
+        check_bad("duplicate ool_owner_miss", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_owner_miss =
+            vec![OolOwnerRec { spec: 2, name_kind: 0, name_val: str_idx }];
+        check_bad("invalid spec in ool_owner_miss", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_owner_miss =
+            vec![OolOwnerRec { spec: 0, name_kind: 0, name_val: 9999 }];
+        check_bad("out-of-range ident in ool_owner_miss", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_owner_miss = vec![OolOwnerRec { spec: 0, name_kind: 2, name_val: 1 }];
+        check_bad("non-zero payload for constructor in ool_owner_miss", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_owner_miss = vec![OolOwnerRec { spec: 0, name_kind: 6, name_val: 0 }];
+        check_bad("unknown name_kind in ool_owner_miss", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_missed_defs = vec![decl_word, decl_word];
+        check_bad("duplicate ool_missed_defs", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).ool_missed_defs = vec![LEX_TU];
+        check_bad("LEX_TU in ool_missed_defs", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).late_nodes[0].tag = 5;
+        check_bad("invalid tag in late_nodes", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).late_ool_nodes.swap(0, 1);
+        check_bad("unsorted late_ool_nodes", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).late_ool_nodes[0].1 = 99;
+        check_bad("out-of-range vertex in late_ool_nodes", bad);
+
+        let mut bad = img.clone();
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        table(&mut bad).late_vertices.clear();
+        table(&mut bad).late_nodes.clear();
+        table(&mut bad).late_ool_nodes.clear();
+        table(&mut bad).ool_missed_defs.clear();
+        check_bad("non-empty ool_owner_miss with keys_on=false", bad);
+
+        let mut bad = img;
+        table(&mut bad).keys_on = false;
+        table(&mut bad).place_attempts.clear();
+        table(&mut bad).place_incomplete.clear();
+        table(&mut bad).keys.clear();
+        table(&mut bad).late_vertices.clear();
+        table(&mut bad).late_nodes.clear();
+        table(&mut bad).late_ool_nodes.clear();
+        table(&mut bad).ool_owner_miss.clear();
+        check_bad("non-empty ool_missed_defs with keys_on=false", bad);
     }
 
     /// WP-4987 / WP-4999: the caller-event sets of carried instantiations

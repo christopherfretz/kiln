@@ -231,7 +231,7 @@ pub use scope::ScopeKind;
 pub use snap::{FieldClass, SNAPSHOT_FIELDS};
 pub use template_id_typo::TemplateIdTypo;
 pub use vector_ops::LaxVectorConversions;
-pub use written_keys::{AttemptBuf, PartRead, ShadowFailedRepeat, TagHeadReads};
+pub use written_keys::{AttemptBuf, NsNnsHold, PartRead, ShadowFailedRepeat, TagHeadReads};
 #[cfg(feature = "inst-work-counter")]
 #[doc(hidden)]
 pub use written_keys::{

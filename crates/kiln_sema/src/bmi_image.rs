@@ -284,7 +284,12 @@ use locs::{FileRec, LocTable, SlocRec};
 /// enum underlying and promoted types in the existing extent and key records.
 /// Version 217 (WP-5244) adds the folded-operand bit to the extra flags
 /// of written-reference entries.
-pub const IMAGE_VERSION: u32 = 217;
+/// Version 218 (WP-5143) carries `TemplState::ool_owner_miss` and
+/// `TemplState::ool_missed_defs` (after `template_ids`) plus pending
+/// `LateNode::OolOwner` (`late_ool_nodes`) and `LateNode::OolDef` (`tag = 4`
+/// in `late_nodes`) entries in `refs` for out-of-line member declarations
+/// whose qualifier resolution missed.
+pub const IMAGE_VERSION: u32 = 218;
 
 /// "None" in an index or offset field.
 const NONE: u32 = u32::MAX;

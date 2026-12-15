@@ -39707,7 +39707,7 @@ const WP5106_HEAD_TWINS: [(&str, bool); 4] = [
 /// instantiated with its class); F22 the order twin committed after the
 /// explicit specialization (`SO2`) and a second reader of a specialization
 /// (`SO3`).
-const WP5142_RULE_S_CHARGED: [&str; 34] = [
+const WP5142_RULE_S_CHARGED: [&str; 35] = [
     // F20.
     "alias:GT1<GE1<Meta>>",
     "alias:GT3<GE3<Meta>>",
@@ -39716,6 +39716,7 @@ const WP5142_RULE_S_CHARGED: [&str; 34] = [
     "alias:GN7<(bool (*)())&GM7<char, Meta>::f()>",
     "alias:GN12<GM12<char, Meta>::Al>",
     "alias:GI1s<char>",
+    "alias:GI3s<char>",
     // F21, P.
     "alias:ST1b<SE1b<Meta>>",
     "alias:ST4<SE4<Meta>>",
@@ -39767,14 +39768,6 @@ const WP5142_RULE_S_TWINS: [&str; 10] = [
     "alias:PK2R<PK2m<char, Meta>::K>",
     "alias:PK3<PK3m<Meta>::K>",
 ];
-
-/// The known limit of rule S (WP-5143, F20 of `extent-head-gaps.cpp`,
-/// spec/ast.md §18.14.11 "Known limits"): an out-of-line member definition
-/// whose owner, a non-template class, a missed read chose charges only the
-/// class that receives the member in this world, so the reader of the other
-/// class stays certified where `SN<long>::type` is `Other` while the value
-/// flips. Pinned as `(label, cert where Other, cert where Meta)`.
-const WP5143_HEAD_GAPS_KNOWN: [(&str, bool, bool); 1] = [("alias:GI3s<char>", true, false)];
 
 /// The rule H matrix (WP-5106, `extent-head-rule-h.cpp`): the rows whose
 /// keys stay certified in both worlds; every other `X`/`O` row charges
@@ -39906,10 +39899,10 @@ static_assert(pk1::value == 0 && pk2r::value == 0 && pk3::value == 0);
 /// WP-5068 round 6: the head gaps charge in both worlds at compat 19 and 22
 /// while their values flip: those the namespace-scope declaration extent
 /// closes (WP-5062), those the head bit closes (WP-5106), and the twin read
-/// in a member alias template of a non-template class (`NR::rd`), and the
-/// readers of rule S's selection facts (WP-5142). The clean and order twins
-/// of the head bit and of rule S keep their certificates; the known limit of
-/// rule S (WP-5143) is pinned as it is, its value flipping.
+/// in a member alias template of a non-template class (`NR::rd`), the
+/// readers of rule S's selection facts (WP-5142), and out-of-line members
+/// whose qualifier missed among unrelated classes (WP-5143). The clean and
+/// order twins of the head bit and of rule S keep their certificates.
 #[test]
 fn wp5068_head_gaps_charge() {
     let src = include_str!("../../../tests/conformance/written_refs/extent-head-gaps.cpp");
@@ -39949,14 +39942,6 @@ fn wp5068_head_gaps_charge() {
                     "rule S twin {label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for (label, other, meta) in WP5143_HEAD_GAPS_KNOWN {
-                let cert = if exp == "Other" { other } else { meta };
-                assert_eq!(
-                    certs.get(label).copied(),
-                    Some(cert),
-                    "known gap {label} sizeof({size}) compat {compat}:\n{dump}"
-                );
-            }
             for label in WP5062_HEAD_GAPS_CLOSED.iter().chain(&WP5106_HEAD_GAPS_CLOSED) {
                 assert_eq!(
                     certs.get(*label).copied(),
@@ -39969,6 +39954,881 @@ fn wp5068_head_gaps_charge() {
                 lines.get("alias:NR::rd<char>").map(String::as_str),
                 Some("0 unaccounted=1 cert=0"),
                 "NR::rd<char> sizeof({size}) compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-5143 (spec/ast.md §18.14.11): an out-of-line member declaration whose
+/// nested-name-specifier resolution missed can attach the member to an
+/// unrelated class not covered by rule S's per-template selection bit
+/// (non-template classes named through a missed alias, inline qualifier,
+/// `decltype`, or missed base; or specializations of different class
+/// templates). Every reader of such a member charges in both value worlds
+/// at compat 19 and 22 while its value flips; in-class defined members in
+/// the same translation unit (even with the same member names) stay
+/// certified.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "inline C++ matrix covering all out-of-line member kinds and in-class twins"
+)]
+fn wp5143_out_of_line_member_missed_qualifier_charges() {
+    let base = r#"
+#pragma clang diagnostic ignored "-Wundefined-inline"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof({size})); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; static constexpr int v = 1; };
+struct OB0 { using type = Other; static constexpr int v = 2; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+template <class T> concept HasS = requires { typename IC<int, T::s>; };
+template <class T> concept HasS2 = requires { typename IC<int, T::s2>; };
+template <class T> concept HasDs = requires { typename IC<int, T::ds>; };
+template <class T> concept HasBs = requires { typename IC<int, T::bs>; };
+
+// Non-template classes named through a missed alias and inline qualifier.
+struct MC1 {
+  static const int s;
+  static const int s2;
+  struct In;
+  enum class E : int;
+  template <class T> struct MT;
+  template <class T> static const int vt;
+  template <class T> static constexpr int mf();
+};
+struct OC1 {
+  static const int s;
+  static const int s2;
+  struct In;
+  enum class E : int;
+  template <class T> struct MT;
+  template <class T> static const int vt;
+  template <class T> static constexpr int mf();
+};
+using MO1 = Pick<__is_same(SN<long>::type, Meta), MC1, OC1>::type;
+using MO1Alt = Pick<__is_same(SN<long>::type, Meta), OC1, MC1>::type;
+constexpr int MO1::s = 1;
+constexpr int Pick<__is_same(SN<long>::type, Meta), MC1, OC1>::type::s2 = 1;
+struct MO1::In { static constexpr int v = 1; };
+enum class MO1::E : int { a = 1 };
+enum class MO1Alt::E : int { a = 2 };
+template <class T> struct MO1::MT { static constexpr int v = 1; };
+template <class T> constexpr int MO1::vt = 1;
+template <class T> constexpr int MO1Alt::vt = 2;
+template <class T> constexpr int MO1::mf() { return 1; }
+template <class T> constexpr int MO1Alt::mf() { return 2; }
+
+template <class U> using R_s = IC<bool, HasS<typename Pick<sizeof(U) == 1, MC1, int>::type>>;
+using r_s = R_s<char>;
+template <class U> using R_s2 = IC<bool, HasS2<typename Pick<sizeof(U) == 1, MC1, int>::type>>;
+using r_s2 = R_s2<char>;
+template <class U> using R_in = IC<bool, IsC<typename Pick<sizeof(U) == 1, MC1, int>::type::In>::value>;
+using r_in = R_in<char>;
+template <class U> using R_e = IC<bool, sizeof(U) == 1 && (int)MC1::E::a == 1>;
+using r_e = R_e<char>;
+template <class U> using R_mt = IC<bool, IsC<typename Pick<sizeof(U) == 1, MC1, int>::type::template MT<U>>::value>;
+using r_mt = R_mt<char>;
+template <class U> using R_vt = IC<bool, MC1::template vt<U> == 1>;
+using r_vt = R_vt<char>;
+template <class U> using R_mf = IC<bool, MC1::template mf<U>() == 1>;
+using r_mf = R_mf<char>;
+
+// Non-template member function through missed aliases (direct and wrapped).
+struct MF1 { static constexpr bool f(); };
+struct MF2 { static constexpr bool f(); };
+using ABf = Pick<__is_same(SN<long>::type, Meta), MF1, MF2>::type;
+using BAf = Pick<__is_same(SN<long>::type, Meta), MF2, MF1>::type;
+constexpr bool ABf::f() { return true; }
+constexpr bool BAf::f() { return false; }
+constexpr bool wrap_mf1() { return MF1::f(); }
+template <class U> using R_fn = IC<bool, sizeof(U) == 1 && MF1::f()>;
+using r_fn = R_fn<char>;
+template <class U> using R_fn_wrap = IC<bool, sizeof(U) == 1 && wrap_mf1()>;
+using r_fn_wrap = R_fn_wrap<char>;
+
+// Explicit specializations of members across specializations of different
+// class templates (out-of-line primary and in-class primaries).
+template <class T> struct TA1 { static const int xs; };
+template <class T> struct TB1 { static const int xs; };
+template <class T> constexpr int TA1<T>::xs = 0;
+template <class T> constexpr int TB1<T>::xs = 0;
+using TAB1 = Pick<__is_same(SN<long>::type, Meta), TA1<char>, TB1<char>>::type;
+template <> constexpr int TAB1::xs = 1;
+template <class U> using R_xspec_s = IC<bool, TA1<U>::xs == 1>;
+using r_xspec_s = R_xspec_s<char>;
+
+template <class T> struct TA2 { static constexpr bool xf() { return false; } };
+template <class T> struct TB2 { static constexpr bool xf() { return false; } };
+using TAB2 = Pick<__is_same(SN<long>::type, Meta), TA2<char>, TB2<char>>::type;
+template <> constexpr bool TAB2::xf() { return true; }
+template <class U> using R_xspec_f = IC<bool, TA2<U>::xf()>;
+using r_xspec_f = R_xspec_f<char>;
+
+template <class T> struct TA3 { struct XIn { static constexpr bool val = false; }; };
+template <class T> struct TB3 { struct XIn { static constexpr bool val = false; }; };
+using TAB3 = Pick<__is_same(SN<long>::type, Meta), TA3<char>, TB3<char>>::type;
+template <> struct TAB3::XIn { static constexpr bool val = true; };
+template <class U> using R_xspec_c = IC<bool, TA3<U>::XIn::val>;
+using r_xspec_c = R_xspec_c<char>;
+
+template <class T> struct TA4 { enum class XE { a = 0 }; };
+template <class T> struct TB4 { enum class XE { a = 0 }; };
+using TAB4 = Pick<__is_same(SN<long>::type, Meta), TA4<char>, TB4<char>>::type;
+template <> enum class TAB4::XE { a = 1 };
+template <class U> using R_xspec_e = IC<bool, (int)TA4<U>::XE::a == 1>;
+using r_xspec_e = R_xspec_e<char>;
+
+// Alias-template qualifier and inherited nested class through a missed base.
+struct DT1 { static const int ds; };
+struct DT2 { static const int ds; };
+template <class T> using AliasQ = typename Pick<__is_same(typename SN<T>::type, Meta), DT1, DT2>::type;
+constexpr int AliasQ<long>::ds = 1;
+template <class U> using R_aliasq = IC<bool, HasDs<typename Pick<sizeof(U) == 1, DT1, int>::type>>;
+using r_aliasq = R_aliasq<char>;
+
+struct DB1 { struct DIn { static const int bs; }; };
+struct DB2 { struct DIn { static const int bs; }; };
+struct Der : Pick<__is_same(SN<long>::type, Meta), DB1, DB2>::type {};
+constexpr int Der::DIn::bs = 1;
+template <class U> using R_base = IC<bool, HasBs<typename Pick<sizeof(U) == 1, DB1::DIn, int>::type>>;
+using r_base = R_base<char>;
+
+// In-class defined members in the same TU (even with the same member names)
+// must not be charged.
+struct CleanIn {
+  static constexpr int s = 1;
+  static constexpr bool f() { return true; }
+  struct In { static constexpr int v = 1; };
+  enum class E { a = 1 };
+  template <class T> struct MT { static constexpr int v = 1; };
+};
+template <class U> using Clean_s = IC<bool, sizeof(U) == 1 && CleanIn::s == 1>;
+using clean_s = Clean_s<char>;
+template <class U> using Clean_f = IC<bool, sizeof(U) == 1 && CleanIn::f()>;
+using clean_f = Clean_f<char>;
+template <class U> using Clean_in = IC<bool, IsC<typename Pick<sizeof(U) == 1, CleanIn, int>::type::In>::value>;
+using clean_in = Clean_in<char>;
+template <class U> using Clean_e = IC<bool, sizeof(U) == 1 && (int)CleanIn::E::a == 1>;
+using clean_e = Clean_e<char>;
+template <class U> using Clean_mt = IC<bool, IsC<typename Pick<sizeof(U) == 1, CleanIn, int>::type::template MT<U>>::value>;
+using clean_mt = Clean_mt<char>;
+template <class T> struct CleanTmpl { static constexpr int ok = 1; };
+template <class U> using Clean_tmpl = IC<bool, CleanTmpl<U>::ok == 1>;
+using clean_tmpl = Clean_tmpl<char>;
+
+static_assert(r_s::value == {m} && r_s2::value == {m} && r_in::value == {m});
+static_assert(r_e::value == {m} && r_mt::value == {m} && r_vt::value == {m} && r_mf::value == {m});
+static_assert(r_fn::value == {m} && r_fn_wrap::value == {m});
+static_assert(r_xspec_s::value == {m} && r_xspec_f::value == {m} && r_xspec_c::value == {m} && r_xspec_e::value == {m});
+static_assert(r_aliasq::value == {m} && r_base::value == {m});
+static_assert(clean_s::value && clean_f::value && clean_in::value && clean_e::value && clean_mt::value && clean_tmpl::value);
+"#;
+    let charged = [
+        "alias:R_s<char>",
+        "alias:R_s2<char>",
+        "alias:R_in<char>",
+        "alias:R_e<char>",
+        "alias:R_mt<char>",
+        "alias:R_vt<char>",
+        "alias:R_mf<char>",
+        "alias:R_fn<char>",
+        "alias:R_fn_wrap<char>",
+        "alias:R_xspec_s<char>",
+        "alias:R_xspec_f<char>",
+        "alias:R_xspec_c<char>",
+        "alias:R_xspec_e<char>",
+        "alias:R_aliasq<char>",
+        "alias:R_base<char>",
+    ];
+    let certified = [
+        "alias:Clean_s<char>",
+        "alias:Clean_f<char>",
+        "alias:Clean_in<char>",
+        "alias:Clean_e<char>",
+        "alias:Clean_mt<char>",
+        "alias:Clean_tmpl<char>",
+    ];
+    for compat in [19, 22] {
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let src = base.replace("{size}", size).replace("{m}", m);
+            let (_, dump) = key_accounts("ool_missed_qual.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            for label in charged {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(false),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in certified {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "clean twin {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+    }
+}
+
+/// WP-5143 (spec/ast.md §18.14.11): clean twins (out-of-line members whose
+/// qualifiers read nothing missed, even when another out-of-line member's
+/// initializer, body, enumerator, or decl-specifier misses) and declaration
+/// order twins (a reader committed before the missed-qualifier out-of-line
+/// member keeps its certificate, while a reader committed after it charges).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "inline C++ clean-qualifier and declaration-order twin fixtures"
+)]
+fn wp5143_out_of_line_member_clean_and_order_twins() {
+    let clean_src = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof({size})); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; static constexpr int v = 1; };
+struct OB0 { using type = Other; static constexpr int v = 2; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+
+// Out-of-line members whose qualifiers are clean, while their initializers,
+// bodies, enumerators, or decl-specifiers miss.
+struct MissBody {
+  static const int s;
+  static constexpr auto f();
+  enum class E : int;
+  static SN<long>::type ds_var;
+};
+constexpr int MissBody::s = SN<long>::v;
+constexpr auto MissBody::f() { return SN<long>::v; }
+enum class MissBody::E : int { a = SN<long>::v };
+SN<long>::type MissBody::ds_var = {};
+
+// Unrelated out-of-line members with clean qualifiers and clean definitions
+// must stay certified.
+struct CleanOol {
+  static const int s;
+  static constexpr bool f();
+  struct In;
+  enum class E : int;
+};
+constexpr int CleanOol::s = 1;
+constexpr bool CleanOol::f() { return true; }
+struct CleanOol::In { static constexpr int v = 1; };
+enum class CleanOol::E : int { a = 1 };
+
+template <class U> using C_s = IC<bool, sizeof(U) == 1 && CleanOol::s == 1>;
+using c_s = C_s<char>;
+template <class U> using C_f = IC<bool, sizeof(U) == 1 && CleanOol::f()>;
+using c_f = C_f<char>;
+template <class U> using C_in = IC<bool, IsC<typename Pick<sizeof(U) == 1, CleanOol, int>::type::In>::value>;
+using c_in = C_in<char>;
+template <class U> using C_e = IC<bool, sizeof(U) == 1 && (int)CleanOol::E::a == 1>;
+using c_e = C_e<char>;
+static_assert(c_s::value && c_f::value && c_in::value && c_e::value);
+";
+
+    let order_src = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof({size})); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; static constexpr int v = 1; };
+struct OB0 { using type = Other; static constexpr int v = 2; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+template <class T> concept HasS = requires { typename IC<int, T::s>; };
+
+struct OrdBefore { static const int s; };
+constexpr int OrdBefore::s = 1;
+template <class U> using R_before = IC<bool, sizeof(U) == 1 && OrdBefore::s == 1>;
+using r_before = R_before<char>;
+
+struct OrdA { static const int s; };
+struct OrdB { static const int s; };
+using OrdMO = Pick<__is_same(SN<long>::type, Meta), OrdA, OrdB>::type;
+constexpr int OrdMO::s = 1;
+
+template <class U> using R_after = IC<bool, HasS<typename Pick<sizeof(U) == 1, OrdA, int>::type>>;
+using r_after = R_after<char>;
+static_assert(r_before::value && r_after::value == {m});
+";
+
+    for compat in [19, 22] {
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let src = clean_src.replace("{size}", size);
+            let (_, dump) = key_accounts("ool_clean_twins.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            for label in
+                ["alias:C_s<char>", "alias:C_f<char>", "alias:C_in<char>", "alias:C_e<char>"]
+            {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "clean twin {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+
+            let src = order_src.replace("{size}", size).replace("{m}", m);
+            let (_, dump) = key_accounts("ool_order_twins.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            assert_eq!(
+                certs.get("alias:R_before<char>").copied(),
+                Some(true),
+                "order-before twin sizeof({size}) compat {compat}:\n{dump}"
+            );
+            assert_eq!(
+                certs.get("alias:R_after<char>").copied(),
+                Some(false),
+                "order-after twin sizeof({size}) compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-5143 (spec/ast.md §18.14.11): late charges (WP-5121) reach readers of
+/// out-of-line member owner bits when an out-of-line member declaration's
+/// qualifier ended clear while waiting on a certified key that diverges
+/// later in the unit (both plain out-of-line members and cross-template
+/// explicit member specializations, readers before and after the late
+/// charge); in the clean world where the key never diverges, the same
+/// readers stay certified.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "inline C++ late-charge fixtures in charged and clean worlds"
+)]
+fn wp5143_out_of_line_member_late_charges() {
+    let charged_src = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+template <class T> concept HasS1 = requires { typename IC<long, T::s1>; };
+template <class T> concept HasS2 = requires { typename IC<long, T::s2>; };
+
+// Charged world, readers before the late charge.
+namespace n1 { struct Tag {}; }
+template <class T> auto p1(T t) -> decltype(f1(t), 0) { return 0; }
+constexpr long p1(...) { return 1; }
+constexpr long v1 = p1(n1::Tag{});
+struct MA1 { static const long s1; struct In1; };
+struct MB1 { static const long s1; struct In1; };
+using MO1 = Pick<v1 == 0, MA1, MB1>::type;
+constexpr long MO1::s1 = 1;
+struct MO1::In1 {};
+template <class T> struct XA1 { static const long xs1; };
+template <class T> struct XB1 { static const long xs1; };
+template <class T> constexpr long XA1<T>::xs1 = 0;
+template <class T> constexpr long XB1<T>::xs1 = 0;
+using XAB1 = Pick<v1 == 0, XA1<char>, XB1<char>>::type;
+template <> constexpr long XAB1::xs1 = 1;
+template <class U> using Ys1 = IC<bool, HasS1<typename Pick<sizeof(U) == 1, MA1, int>::type>>;
+template <class U> using Yc1 = IC<bool, IsC<typename Pick<sizeof(U) == 1, MA1, int>::type::In1>::value>;
+template <class U> using Yx1 = IC<bool, XA1<U>::xs1 == 1>;
+using ys1 = Ys1<char>;
+using yc1 = Yc1<char>;
+using yx1 = Yx1<char>;
+static_assert(!ys1::value && !yc1::value && !yx1::value);
+namespace n1 { int f1(Tag); }
+long x1 = p1(n1::Tag{});
+
+// Charged world, readers after the late charge.
+namespace n2 { struct Tag {}; }
+template <class T> auto p2(T t) -> decltype(f2(t), 0) { return 0; }
+constexpr long p2(...) { return 1; }
+constexpr long v2 = p2(n2::Tag{});
+struct MA2 { static const long s2; struct In2; };
+struct MB2 { static const long s2; struct In2; };
+using MO2 = Pick<v2 == 0, MA2, MB2>::type;
+constexpr long MO2::s2 = 1;
+struct MO2::In2 {};
+template <class T> struct XA2 { static const long xs2; };
+template <class T> struct XB2 { static const long xs2; };
+template <class T> constexpr long XA2<T>::xs2 = 0;
+template <class T> constexpr long XB2<T>::xs2 = 0;
+using XAB2 = Pick<v2 == 0, XA2<char>, XB2<char>>::type;
+template <> constexpr long XAB2::xs2 = 1;
+template <class U> using Ys2 = IC<bool, HasS2<typename Pick<sizeof(U) == 1, MA2, int>::type>>;
+template <class U> using Yc2 = IC<bool, IsC<typename Pick<sizeof(U) == 1, MA2, int>::type::In2>::value>;
+template <class U> using Yx2 = IC<bool, XA2<U>::xs2 == 1>;
+namespace n2 { int f2(Tag); }
+long x2 = p2(n2::Tag{});
+using ys2 = Ys2<char>;
+using yc2 = Yc2<char>;
+using yx2 = Yx2<char>;
+static_assert(!ys2::value && !yc2::value && !yx2::value);
+";
+
+    let clean_src = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+template <class T> concept HasS3 = requires { typename IC<long, T::s3>; };
+
+// Clean world (key never diverges), readers before and after the second call.
+namespace n3 { struct Tag {}; }
+template <class T> auto p3(T t) -> decltype(f3(t), 0) { return 0; }
+constexpr long p3(...) { return 1; }
+constexpr long v3 = p3(n3::Tag{});
+struct MA3 { static const long s3; struct In3; };
+struct MB3 { static const long s3; struct In3; };
+using MO3 = Pick<v3 == 0, MA3, MB3>::type;
+constexpr long MO3::s3 = 1;
+struct MO3::In3 {};
+template <class T> struct XA3 { static const long xs3; };
+template <class T> struct XB3 { static const long xs3; };
+template <class T> constexpr long XA3<T>::xs3 = 0;
+template <class T> constexpr long XB3<T>::xs3 = 0;
+using XAB3 = Pick<v3 == 0, XA3<char>, XB3<char>>::type;
+template <> constexpr long XAB3::xs3 = 1;
+template <class U> using Ys3 = IC<bool, HasS3<typename Pick<sizeof(U) == 1, MA3, int>::type>>;
+template <class U> using Yc3 = IC<bool, IsC<typename Pick<sizeof(U) == 1, MA3, int>::type::In3>::value>;
+template <class U> using Yx3 = IC<bool, XA3<U>::xs3 == 1>;
+using ys3 = Ys3<char>;
+using yc3 = Yc3<char>;
+using yx3 = Yx3<char>;
+long x3 = p3(n3::Tag{});
+static_assert(!ys3::value && !yc3::value && !yx3::value);
+";
+
+    for compat in [19, 22] {
+        let (_, dump) = key_accounts("ool_late_charged.cpp", charged_src, compat);
+        let certs = wp5068_certs(&dump);
+        for label in [
+            "alias:Ys1<char>",
+            "alias:Yc1<char>",
+            "alias:Yx1<char>",
+            "alias:Ys2<char>",
+            "alias:Yc2<char>",
+            "alias:Yx2<char>",
+        ] {
+            assert_eq!(
+                certs.get(label).copied(),
+                Some(false),
+                "late-charged {label} compat {compat}:\n{dump}"
+            );
+        }
+        let (_, dump) = key_accounts("ool_late_clean.cpp", clean_src, compat);
+        let certs = wp5068_certs(&dump);
+        for label in ["alias:Ys3<char>", "alias:Yc3<char>", "alias:Yx3<char>"] {
+            assert_eq!(
+                certs.get(label).copied(),
+                Some(true),
+                "late-clean {label} compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-5143 (spec/ast.md §18.14.11): out-of-line member enumeration definitions
+/// whose qualifier resolution missed charge enumerator lookups inside the
+/// enumeration (`T::E::e`, `T::F::f`) and class-scope lookups (`T::f`,
+/// `Derived::f`) in BOTH value worlds, including the world where the
+/// enumeration remains opaque and lookup finds nothing; in-class and
+/// clean-qualifier same-name member enumerations in the same unit stay
+/// certified, and late charges reach both opaque and missed-defined worlds.
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "inline C++ fixtures for opaque/defined member enum lookups and late charges"
+)]
+fn wp5143_out_of_line_member_enum_lookup_charges() {
+    let base = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof({size})); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; };
+struct OB0 { using type = Other; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+
+struct MB {
+  enum class E : int;
+  enum F : int;
+  static constexpr int ok = 1;
+};
+struct OB {
+  enum class E : int;
+  enum F : int;
+};
+struct MD : MB {};
+using MO = Pick<__is_same(SN<long>::type, Meta), MB, OB>::type;
+enum class MO::E : int { e = 1 };
+enum MO::F : int { f = 1 };
+
+// Clean same-name out-of-line and in-class member enumerations in the same TU.
+struct CleanOol {
+  enum class E : int;
+  enum F : int;
+};
+enum class CleanOol::E : int { e = 1 };
+enum CleanOol::F : int { f = 1 };
+struct CleanIn {
+  enum class E : int { e = 1 };
+  enum F : int { f = 1 };
+};
+
+// Concept-based readers: satisfaction keys hold the enumerator lookups
+// directly (and stay certified on clean twins).
+template <class T> concept HasE = requires { T::E::e; };
+template <class T> concept HasF = requires { T::F::f; };
+template <class T> concept HasF2 = requires { T::f; };
+template <class T> concept HasEz = requires { T::E::z; };
+template <class T> concept HasFz = requires { T::z; };
+
+template <class U> using RE = IC<bool, HasE<typename Pick<sizeof(U) == 1, MB, int>::type>>;
+template <class U> using RF = IC<bool, HasF<typename Pick<sizeof(U) == 1, MB, int>::type>>;
+template <class U> using RF2 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, MB, int>::type>>;
+template <class U> using RDf = IC<bool, HasF2<typename Pick<sizeof(U) == 1, MD, int>::type>>;
+using re = RE<char>;
+using rf = RF<char>;
+using rf2 = RF2<char>;
+using rdf = RDf<char>;
+static_assert(re::value == {m} && rf::value == {m} && rf2::value == {m} && rdf::value == {m});
+
+// Clean twins: unrelated direct member of MB, clean same-name out-of-line
+// member enums (hit and miss), and in-class member enums.
+template <class U> using Rok = IC<bool, sizeof(U) == 1 && MB::ok == 1>;
+template <class U> using CE = IC<bool, HasE<typename Pick<sizeof(U) == 1, CleanOol, int>::type>>;
+template <class U> using CF = IC<bool, HasF<typename Pick<sizeof(U) == 1, CleanOol, int>::type>>;
+template <class U> using CF2 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, CleanOol, int>::type>>;
+template <class U> using CEz = IC<bool, HasEz<typename Pick<sizeof(U) == 1, CleanOol, int>::type>>;
+template <class U> using CFz = IC<bool, HasFz<typename Pick<sizeof(U) == 1, CleanOol, int>::type>>;
+template <class U> using CIE = IC<bool, HasE<typename Pick<sizeof(U) == 1, CleanIn, int>::type>>;
+template <class U> using CIF = IC<bool, HasF<typename Pick<sizeof(U) == 1, CleanIn, int>::type>>;
+template <class U> using CIF2 = IC<bool, HasF2<typename Pick<sizeof(U) == 1, CleanIn, int>::type>>;
+using rok = Rok<char>;
+using ce = CE<char>;
+using cf = CF<char>;
+using cf2 = CF2<char>;
+using cez = CEz<char>;
+using cfz = CFz<char>;
+using cie = CIE<char>;
+using cif = CIF<char>;
+using cif2 = CIF2<char>;
+static_assert(rok::value && ce::value && cf::value && cf2::value);
+static_assert(!cez::value && !cfz::value && cie::value && cif::value && cif2::value);
+";
+
+    let late_src = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T> concept HasE1 = requires { T::E1::e; };
+template <class T> concept HasF1 = requires { T::f; };
+template <class T> concept HasE2 = requires { T::E2::e; };
+template <class T> concept HasF2 = requires { T::f; };
+
+// Late-charged world: exercises both opaque (LMA1) and missed-defined (LMB1)
+// member enumerations before the late charge arrives.
+namespace n1 { struct Tag {}; }
+template <class T> auto p1(T t) -> decltype(f1(t), 0) { return 0; }
+constexpr long p1(...) { return 1; }
+constexpr long v1 = p1(n1::Tag{});
+struct LMA1 { enum class E1 : int; enum F1 : int; };
+struct LMB1 { enum class E1 : int; enum F1 : int; };
+using LMO1 = Pick<v1 == 0, LMA1, LMB1>::type;
+enum class LMO1::E1 : int { e = 1 };
+enum LMO1::F1 : int { f = 1 };
+template <class U> using LE1_op = IC<bool, HasE1<typename Pick<sizeof(U) == 1, LMA1, int>::type>>;
+template <class U> using LF1_op = IC<bool, HasF1<typename Pick<sizeof(U) == 1, LMA1, int>::type>>;
+template <class U> using LE1_def = IC<bool, HasE1<typename Pick<sizeof(U) == 1, LMB1, int>::type>>;
+template <class U> using LF1_def = IC<bool, HasF1<typename Pick<sizeof(U) == 1, LMB1, int>::type>>;
+using le1_op = LE1_op<char>;
+using lf1_op = LF1_op<char>;
+using le1_def = LE1_def<char>;
+using lf1_def = LF1_def<char>;
+static_assert(!le1_op::value && !lf1_op::value && le1_def::value && lf1_def::value);
+namespace n1 { int f1(Tag); }
+long x1 = p1(n1::Tag{});
+
+// Clean late world (key never diverges): both opaque and defined stay certified.
+namespace n2 { struct Tag {}; }
+template <class T> auto p2(T t) -> decltype(f2(t), 0) { return 0; }
+constexpr long p2(...) { return 1; }
+constexpr long v2 = p2(n2::Tag{});
+struct LMA2 { enum class E2 : int; enum F2 : int; };
+struct LMB2 { enum class E2 : int; enum F2 : int; };
+using LMO2 = Pick<v2 == 0, LMA2, LMB2>::type;
+enum class LMO2::E2 : int { e = 1 };
+enum LMO2::F2 : int { f = 1 };
+template <class U> using LE2_op = IC<bool, HasE2<typename Pick<sizeof(U) == 1, LMA2, int>::type>>;
+template <class U> using LF2_op = IC<bool, HasF2<typename Pick<sizeof(U) == 1, LMA2, int>::type>>;
+template <class U> using LE2_def = IC<bool, HasE2<typename Pick<sizeof(U) == 1, LMB2, int>::type>>;
+template <class U> using LF2_def = IC<bool, HasF2<typename Pick<sizeof(U) == 1, LMB2, int>::type>>;
+using le2_op = LE2_op<char>;
+using lf2_op = LF2_op<char>;
+using le2_def = LE2_def<char>;
+using lf2_def = LF2_def<char>;
+long x2 = p2(n2::Tag{});
+static_assert(!le2_op::value && !lf2_op::value && le2_def::value && lf2_def::value);
+";
+
+    for compat in [19, 22] {
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let src = base.replace("{size}", size).replace("{m}", m);
+            let (_, dump) = key_accounts("ool_enum_lookup.cpp", &src, compat);
+            for (concept, arg) in [("HasE", "MB"), ("HasF", "MB"), ("HasF2", "MB"), ("HasF2", "MD")]
+            {
+                let prefix = format!("keys  key=sat:{concept}@");
+                let arg_pat = format!("<{arg}> ");
+                let line = dump
+                    .lines()
+                    .find(|l| l.starts_with(&prefix) && l.contains(&arg_pat))
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "missing sat:{concept}<{arg}> sizeof({size}) compat {compat}:\n{dump}"
+                        )
+                    });
+                assert!(
+                    line.contains(" unaccounted=1 ") && line.ends_with(" cert=0"),
+                    "sat:{concept}<{arg}> expected unaccounted=1 cert=0 sizeof({size}) compat {compat}: {line}\n{dump}"
+                );
+            }
+            let certs = wp5068_certs(&dump);
+            for label in ["alias:RE<char>", "alias:RF<char>", "alias:RF2<char>", "alias:RDf<char>"]
+            {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(false),
+                    "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in [
+                "alias:Rok<char>",
+                "alias:CE<char>",
+                "alias:CF<char>",
+                "alias:CF2<char>",
+                "alias:CEz<char>",
+                "alias:CFz<char>",
+                "alias:CIE<char>",
+                "alias:CIF<char>",
+                "alias:CIF2<char>",
+            ] {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "clean twin {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+        }
+        let (_, dump) = key_accounts("ool_enum_late.cpp", late_src, compat);
+        let certs = wp5068_certs(&dump);
+        for label in [
+            "alias:LE1_op<char>",
+            "alias:LF1_op<char>",
+            "alias:LE1_def<char>",
+            "alias:LF1_def<char>",
+        ] {
+            assert_eq!(
+                certs.get(label).copied(),
+                Some(false),
+                "late-charged {label} compat {compat}:\n{dump}"
+            );
+        }
+        for label in [
+            "alias:LE2_op<char>",
+            "alias:LF2_op<char>",
+            "alias:LE2_def<char>",
+            "alias:LF2_def<char>",
+        ] {
+            assert_eq!(
+                certs.get(label).copied(),
+                Some(true),
+                "late-clean {label} compat {compat}:\n{dump}"
+            );
+        }
+    }
+}
+
+/// WP-5143 (spec/ast.md §18.14.11): narrowing plain (`spec = false`) reads
+/// via `ool_missed_defs` keeps clean-qualifier same-name out-of-line members
+/// (declared before or after a missed out-of-line definition in the same TU)
+/// certified, while charging the affected candidate owners; also pins the
+/// accepted fail-closed breadth of `spec = true` on a common member name
+/// (`value`).
+#[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "inline C++ fixtures for same-TU clean twins and spec=true breadth"
+)]
+fn wp5143_out_of_line_member_same_name_clean_twins_and_spec_breadth() {
+    let clean_twins_src = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof({size})); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; };
+struct OB0 { using type = Other; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+template <class T, class = void> struct IsC : IC<bool, false> {};
+template <class T> struct IsC<T, decltype(void(sizeof(T)))> : IC<bool, true> {};
+template <class T> concept HasS = requires { typename IC<int, T::s>; };
+
+// Clean out-of-line definitions BEFORE the missed qualifier definitions.
+struct CleanBefore {
+  static const int s;
+  static constexpr bool f();
+  struct In;
+};
+constexpr int CleanBefore::s = 1;
+constexpr bool CleanBefore::f() { return true; }
+struct CleanBefore::In { static constexpr int v = 1; };
+
+// Missed-qualifier out-of-line definitions with the SAME member names.
+struct MA { static const int s; struct In; };
+struct MB { static const int s; struct In; };
+using MO = Pick<__is_same(SN<long>::type, Meta), MA, MB>::type;
+constexpr int MO::s = 1;
+struct MO::In { static constexpr int v = 1; };
+
+struct MF1 { static constexpr bool f(); };
+struct MF2 { static constexpr bool f(); };
+using MOf = Pick<__is_same(SN<long>::type, Meta), MF1, MF2>::type;
+using MOg = Pick<__is_same(SN<long>::type, Meta), MF2, MF1>::type;
+constexpr bool MOf::f() { return true; }
+constexpr bool MOg::f() { return false; }
+
+// Clean out-of-line definitions AFTER the missed qualifier definitions.
+struct CleanAfter {
+  static const int s;
+  static constexpr bool f();
+  struct In;
+};
+constexpr int CleanAfter::s = 1;
+constexpr bool CleanAfter::f() { return true; }
+struct CleanAfter::In { static constexpr int v = 1; };
+
+// All clean same-name out-of-line readers must stay certified even though
+// they are instantiated AFTER the missed out-of-line definitions.
+template <class U> using RCB = IC<bool, sizeof(U) == 1 && CleanBefore::s == 1>;
+template <class U> using RCBf = IC<bool, sizeof(U) == 1 && CleanBefore::f()>;
+template <class U> using RCBi = IC<bool, IsC<typename Pick<sizeof(U) == 1, CleanBefore, int>::type::In>::value>;
+template <class U> using RCA = IC<bool, sizeof(U) == 1 && CleanAfter::s == 1>;
+template <class U> using RCAf = IC<bool, sizeof(U) == 1 && CleanAfter::f()>;
+template <class U> using RCAi = IC<bool, IsC<typename Pick<sizeof(U) == 1, CleanAfter, int>::type::In>::value>;
+using rcb = RCB<char>;
+using rcbf = RCBf<char>;
+using rcbi = RCBi<char>;
+using rca = RCA<char>;
+using rcaf = RCAf<char>;
+using rcai = RCAi<char>;
+static_assert(rcb::value && rcbf::value && rcbi::value && rca::value && rcaf::value && rcai::value);
+
+// Affected owners must charge in both worlds.
+template <class U> using RAs = IC<bool, HasS<typename Pick<sizeof(U) == 1, MA, int>::type>>;
+template <class U> using RAf = IC<bool, sizeof(U) == 1 && MF1::f()>;
+template <class U> using RAi = IC<bool, IsC<typename Pick<sizeof(U) == 1, MA, int>::type::In>::value>;
+using ras = RAs<char>;
+using raf = RAf<char>;
+using rai = RAi<char>;
+static_assert(ras::value == {m} && raf::value == {m} && rai::value == {m});
+";
+
+    let spec_breadth_src = r"
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class T> struct W { W() noexcept(sizeof(T) == sizeof({size})); };
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+struct Meta {};
+struct Other {};
+template <class T> struct TrB { using type = typename Pick<noexcept(W<T>()), Meta, Other>::type; };
+struct MB0 { using type = Meta; };
+struct OB0 { using type = Other; };
+template <class T> struct SN : Pick<__is_same(typename TrB<T>::type, Meta), MB0, OB0>::type {};
+
+template <class T> struct ZA { static const int value; };
+template <class T> struct ZB { static const int value; };
+template <class T> constexpr int ZA<T>::value = 0;
+template <class T> constexpr int ZB<T>::value = 0;
+using ZAB = Pick<__is_same(SN<long>::type, Meta), ZA<char>, ZB<char>>::type;
+template <> constexpr int ZAB::value = 1;
+
+// Plain non-template class with a clean out-of-line `value` stays certified.
+struct CleanVal { static const int value; };
+constexpr int CleanVal::value = 1;
+
+// Accepted fail-closed breadth of `spec = true` on name `value`: a missed
+// explicit member specialization named `value` charges templated-class
+// readers of `value` (`IC<int, 1>::value`), while non-template `CleanVal`
+// stays certified.
+template <class U> using SpecValueBreadth = IC<bool, sizeof(U) == 1 && IC<int, 1>::value == 1>;
+template <class U> using CleanPlainValue = IC<bool, sizeof(U) == 1 && CleanVal::value == 1>;
+template <class U> using SpecTargetValue = IC<bool, ZA<U>::value == 1>;
+using svb = SpecValueBreadth<char>;
+using cpv = CleanPlainValue<char>;
+using stv = SpecTargetValue<char>;
+static_assert(svb::value && cpv::value && stv::value == {m});
+";
+
+    for compat in [19, 22] {
+        for (size, m) in [("int", "false"), ("long", "true")] {
+            let src = clean_twins_src.replace("{size}", size).replace("{m}", m);
+            let (_, dump) = key_accounts("ool_same_name_clean_twins.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            for label in [
+                "alias:RCB<char>",
+                "alias:RCBf<char>",
+                "alias:RCBi<char>",
+                "alias:RCA<char>",
+                "alias:RCAf<char>",
+                "alias:RCAi<char>",
+            ] {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(true),
+                    "same-TU clean twin {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for label in ["alias:RAs<char>", "alias:RAf<char>", "alias:RAi<char>"] {
+                assert_eq!(
+                    certs.get(label).copied(),
+                    Some(false),
+                    "affected owner {label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+
+            let src = spec_breadth_src.replace("{size}", size).replace("{m}", m);
+            let (_, dump) = key_accounts("ool_spec_value_breadth.cpp", &src, compat);
+            let certs = wp5068_certs(&dump);
+            assert_eq!(
+                certs.get("alias:SpecTargetValue<char>").copied(),
+                Some(false),
+                "spec target sizeof({size}) compat {compat}:\n{dump}"
+            );
+            assert_eq!(
+                certs.get("alias:SpecValueBreadth<char>").copied(),
+                Some(false),
+                "accepted spec=true value breadth sizeof({size}) compat {compat}:\n{dump}"
+            );
+            assert_eq!(
+                certs.get("alias:CleanPlainValue<char>").copied(),
+                Some(true),
+                "clean plain value sizeof({size}) compat {compat}:\n{dump}"
             );
         }
     }

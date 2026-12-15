@@ -37,9 +37,44 @@
 use kiln_ast::written_refs::{SubstDelegation, SubstKeyId, WrittenRefs};
 use kiln_ast::{ArgListId, DeclId};
 use kiln_source::fx::FxHashMap;
+use kiln_source::symbol::Symbol;
 
 use super::{ChargeTarget, ExtentHolder, KeyScopeId};
 use crate::Sema;
+
+/// Written member name of an out-of-line member declaration whose qualifier
+/// resolution missed and could attach the member to another class not covered
+/// by a single class template's selection bit (spec/ast.md §18.14.11,
+/// WP-5143).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub(crate) enum OolMemberName {
+    /// Ordinary identifier member name (`s`, `In`, `f`, `E`, `MT`).
+    Ident(Symbol),
+    /// Overloaded operator (`OverloadedOperator as u8`).
+    Operator(u8),
+    /// Constructor (`C::C`).
+    Constructor,
+    /// Destructor (`C::~C`).
+    Destructor,
+    /// Conversion function (`C::operator T`).
+    Conversion,
+    /// Any other member name kind.
+    Other,
+}
+
+/// Key for an out-of-line member declaration whose nested-name-specifier
+/// resolution missed (spec/ast.md §18.14.11, WP-5143).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, kiln_snap::Snap)]
+pub(crate) struct OolOwnerKey {
+    /// `false`: plain out-of-line member of a non-template class or explicit
+    /// class specialization (can only attach to a member not defined
+    /// in-class). `true`: explicit specialization of a member of a class
+    /// template specialization, or explicit/partial specialization of a
+    /// member template.
+    pub(crate) spec: bool,
+    /// The member's written name, invariant across candidate owner classes.
+    pub(crate) name: OolMemberName,
+}
 
 /// A bit an extent published clear whose state still waits on a late
 /// charge (spec/ast.md §18.14.11, WP-5121).
@@ -58,6 +93,15 @@ pub(crate) enum LateNode {
     /// mark (`TemplState::selection_miss`, first declaration; rule S,
     /// WP-5142).
     Selection(DeclId),
+    /// An out-of-line member declaration whose qualifier resolution ended
+    /// clear while waiting on a late charge (`TemplState::ool_owner_miss`,
+    /// WP-5143).
+    OolOwner(OolOwnerKey),
+    /// A plain (`spec = false`) out-of-line member whose attached definition
+    /// arrived through a qualifier that ended clear while waiting on a late
+    /// charge (`TemplState::ool_missed_defs`, canonical first declaration;
+    /// WP-5143).
+    OolDef(DeclId),
 }
 
 /// One wait edge of the late-charge graph (spec/ast.md §18.14.11,
@@ -266,6 +310,26 @@ impl Sema<'_, '_> {
     pub(crate) fn note_late_node(&self, n: LateNode) {
         if matches!(n, LateNode::Body(_)) {
             self.key_scopes.late_body.set(2);
+        } else if matches!(n, LateNode::OolOwner(_) | LateNode::OolDef(_)) {
+            self.key_scopes.late_ool.set(2);
+        }
+    }
+
+    /// Whether some out-of-line member owner or missed-definition bit is
+    /// pending: scanned once, then kept by [`Self::note_late_node`].
+    fn late_ool_pending(&self) -> bool {
+        let nodes = &self.templ.late.nodes;
+        if nodes.is_empty() {
+            return false;
+        }
+        match self.key_scopes.late_ool.get() {
+            0 => {
+                let any =
+                    nodes.keys().any(|n| matches!(n, LateNode::OolOwner(_) | LateNode::OolDef(_)));
+                self.key_scopes.late_ool.set(if any { 2 } else { 1 });
+                any
+            }
+            state => state == 2,
         }
     }
 
@@ -289,6 +353,40 @@ impl Sema<'_, '_> {
     #[inline]
     pub(crate) fn no_selection_facts(&self) -> bool {
         self.templ.selection_miss.is_empty() && self.templ.late.nodes.is_empty()
+    }
+
+    /// Out-of-line member owner fact (spec/ast.md §18.14.11, WP-5143):
+    /// whether `key` is set in `TemplState::ool_owner_miss`; with `late`,
+    /// a clear pending one is read ([`Self::late_read`]).
+    #[inline]
+    pub(crate) fn ool_owner_fact(&self, key: OolOwnerKey, late: bool) -> bool {
+        let set = !self.templ.ool_owner_miss.is_empty() && self.templ.ool_owner_miss.contains(&key);
+        if !set && late {
+            self.late_read(LateNode::OolOwner(key));
+        }
+        set
+    }
+
+    /// Out-of-line missed-definition fact (spec/ast.md §18.14.11, WP-5143):
+    /// whether canonical member `d` received its definition through a missed
+    /// qualifier (`TemplState::ool_missed_defs`); with `late`, a clear
+    /// pending one is read ([`Self::late_read`]).
+    #[inline]
+    pub(crate) fn ool_def_fact(&self, d: DeclId, late: bool) -> bool {
+        let set = !self.templ.ool_missed_defs.is_empty() && self.templ.ool_missed_defs.contains(&d);
+        if !set && late {
+            self.late_read(LateNode::OolDef(d));
+        }
+        set
+    }
+
+    /// Whether no out-of-line member owner or missed-definition bit is set
+    /// and no late out-of-line bit is pending.
+    #[inline]
+    pub(crate) fn no_ool_owner_bits(&self) -> bool {
+        self.templ.ool_owner_miss.is_empty()
+            && self.templ.ool_missed_defs.is_empty()
+            && !self.late_ool_pending()
     }
 
     /// [`Self::extent_bit`] for a key scope `s` charged directly (not
@@ -339,7 +437,7 @@ impl Sema<'_, '_> {
             ExtentHolder::Extent => ks
                 .extents
                 .get_mut(target.index)
-                .filter(|x| x.serial == target.serial && !x.missed)
+                .filter(|x| x.serial == target.serial && (!x.missed || ks.nns_audit_depth != 0))
                 .map(|x| &mut x.late),
             ExtentHolder::Attempt => ks
                 .deduced_default_attempts
@@ -469,6 +567,8 @@ impl Sema<'_, '_> {
             if let LateNode::Extent(d) = n
                 && self.has_clean_operand_walk(d)
             {
+                self.drop_clean_operand_walks();
+            } else if matches!(n, LateNode::OolOwner(_) | LateNode::OolDef(_)) {
                 self.drop_clean_operand_walks();
             }
             return;

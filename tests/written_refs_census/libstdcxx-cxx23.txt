@@ -7,7 +7,7 @@ dependent-no-account-commits=0
 failed-run-no-remark=0
 place-incomplete:  unrecorded-selection 582  unswept:hook 2  unswept:spec-replay 17
 written-rows-under-declared-performer=84
-extent-charges: a=25 b=349 c=542 d=141 e=49 f=1 g=3010 h=56 i=510 j=41
+extent-charges: a=25 b=349 c=542 d=141 e=49 f=1 g=3009 h=56 i=510 j=43
 extent-drops: none=4589 blocked=4435 repeat=919  by-decl: ns=113 class=122 class-tmpl=20 fn=6264 fn-tmpl=2772 var=346 var-tmpl=0 alias=297 enum=0 field=9 param=0 concept=0 other=0
 nested-place: construct=3124 reason=1407 cycle=0 dead=0
 operand-rows: made=3636 unkeyed=36 unattributed=0

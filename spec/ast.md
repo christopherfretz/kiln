@@ -17217,11 +17217,54 @@ Over-reporting is acceptable; under-reporting is a defect.
   enumeration of a specialization a missed partial specialization head chose), and their clean and
   order twins.
 
-  **Known limits of rule S (WP-5143).** An out-of-line member declaration whose qualifier is chosen by
-  a missed read among classes that are not specializations of one class template (non-template classes
-  named through an alias, as F20's `GI3s`, or specializations of different templates) charges only the
-  class that receives the member in this world: a reader of the other class stays certified while the
-  value flips.
+  **Out-of-line member declarations with missed qualifiers (WP-5143).** Rule S covers an out-of-line
+  member declaration whose written nested-name-specifier can only resolve to a specialization of one
+  class template (a single direct `ClassTemplate` step, or a direct nested member-class chain under a
+  `ClassTemplate` with no partial or explicit class specializations and a clean pattern). When an
+  out-of-line member declaration's nested-name-specifier resolution itself missed (or read a member
+  typedef/alias of a missed class, or deferred a qualifier that does not enclose the declared member)
+  and its written qualifier is not proved to stay inside one class template (e.g. non-template
+  classes named through a missed alias, inline qualifier, `decltype`, or missed base, or explicit
+  member specializations across specializations of different class templates), the declaration sets an
+  *out-of-line member owner bit* in `TemplState::ool_owner_miss`, keyed by `(spec, name)`:
+
+  - `name` is the member's written name (identifier, overloaded operator, constructor, destructor,
+    conversion function, or other), which is invariant across candidate owner classes.
+  - `spec = false` (plain out-of-line member of a non-template class or explicit class template
+    specialization): when the out-of-line declaration defines the member, it also records the
+    attached member's canonical first declaration in `TemplState::ool_missed_defs`. A completion,
+    use, or enumeration/class-scope lookup of a matching member (static data member, member
+    function, member class, member enumeration or its enumerator, member template, or member of an
+    enclosing out-of-line member class) of a non-template class or explicit class specialization
+    charges only when the member is not defined in-class AND either has no definition yet (reads
+    `ool_owner_miss` for `(false, name)`, since another world could attach the missed definition to
+    it) or received its definition through a missed qualifier (reads `ool_missed_defs` for that
+    canonical member). Members defined in-class, unrelated same-name members whose own out-of-line
+    definition had a clean qualifier (whether defined before or after the missed declaration), and
+    members of implicit class template instantiations do not charge under `spec = false`.
+  - Name lookup inside a member enumeration (`T::E::e`, `T::F::f`) and ordinary class-scope lookup
+    (`T::f`, derived-class lookup, member access, or class-scope unqualified lookup) read the
+    out-of-line owner / missed-definition bit of the enumeration (or of any searched class's
+    unscoped member enumerations when no direct non-enumerator match was found in that class), even
+    when lookup finds nothing — an opaque member enumeration with a fixed underlying type is
+    complete in C++, so empty lookup in the non-owner world still charges.
+  - `spec = true` (explicit specialization of a member of a class template specialization, or
+    explicit/partial specialization of a member template): read by any completion, use, or
+    enumeration lookup of a matching member of a non-explicit class template specialization or of a
+    specialization of a member template (whether the primary template defined that member in-class
+    or out-of-line). This intentionally fails closed by written member name across templated
+    classes (for example, a missed explicit member specialization named `value` charges templated
+    readers of `value`, while plain non-template members with clean definitions stay certified).
+  - The audit is scoped to each parsed nested-name-specifier (`Sema::begin_ns_nns_audit` /
+    `Sema::end_ns_nns_audit`), so an out-of-line member whose qualifier is clean while its
+    decl-specifiers, initializer, or body misses sets no owner bit or missed-definition mark.
+  - Out-of-line member owner bits and missed-definition marks take part in late charges
+    (`LateNode::OolOwner` and `LateNode::OolDef`): a qualifier that ended clear while waiting on a
+    late charge leaves its `(spec, name)` key (and, when `spec = false` and defining, its attached
+    canonical member) pending on one wait vertex, and every matching reader takes a wait edge. PCH
+    snapshots (`FORMAT_VERSION` 339) and module images (`IMAGE_VERSION` 218, `ool_owner_miss`,
+    `ool_missed_defs`, `late_ool_nodes`, and `LateNode::OolDef` tag `4` in `late_nodes` in `refs`)
+    carry both sets and their pending late nodes.
 
   A declaration at namespace scope is accounted the same way, through an
   extent of its own (WP-5062): it opens at the declaration's head (before a template head and the
