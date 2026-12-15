@@ -9,6 +9,7 @@
 mod a7;
 mod annotation_uses;
 pub use a7::{macro_name_status, paste_closure};
+mod body_builtin_call;
 mod compiler_call;
 mod deprecated_annotation;
 mod enum_alias;
@@ -17295,17 +17296,21 @@ pub(crate) fn external_macro_neutrality_with_options(
                         export_annotation::prove(ast, &index, pp, &arms, name, None, &mut external)
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name).or_else(|| {
-                            export_annotation::prove(
-                                ast,
-                                &index,
-                                pp,
-                                &arms,
-                                name,
-                                None,
-                                &mut external,
-                            )
-                        })
+                        compiler_call::prove(&index, pp, &arms, name)
+                            .or_else(|| {
+                                export_annotation::prove(
+                                    ast,
+                                    &index,
+                                    pp,
+                                    &arms,
+                                    name,
+                                    None,
+                                    &mut external,
+                                )
+                            })
+                            .or_else(|| {
+                                body_builtin_call::prove(ast, &index, pp, &arms, name, None)
+                            })
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
