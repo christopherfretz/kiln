@@ -694,7 +694,8 @@ asserts the opener counts of §1.
 ## 9. Open questions and what stays unprovable
 
 1. `arm_liveness` as a public query, or left to the caller's own record handling.
-2. Whether X4-L and X4-V ship with X4 or after it. The header cuts need neither.
+2. Whether X4-L and X4-V ship with X4 or after it. The header cuts need neither. A body with
+   a label-declaring assertion needs X4-L (Appendix B.4).
 3. A Fixed one-token alias as the forwarded piece, and positional `__VA_ARGS__` forwarding:
    both sound, both without an instance in the bundled headers.
 4. G1 and G2 need their own work items and twins; the sketches in §4 are not specifications.
@@ -711,3 +712,120 @@ Unprovable by these rules, by design:
   expand to. Only alternative 4 could remove the assumption, and only on some machines.
 - **A forwarded token that is a macro somewhere in the database.** The receipt makes the
   caller find it; the cut is then refused.
+
+## Appendix B: further gtest openers
+
+A census of cuts by a downstream refactoring tool over the unit tests of LLVM 19.1.7's Support
+library names ten conditional chains of the bundled googletest that the appendix of WP-5310
+does not list. This appendix says what each one is and which rule clears it. None needs a new
+rule.
+
+Measured as in §1 on the integration tree, at `-fclang-compat=19`: one unit per header that
+includes it and then cuts, and small function bodies for the assertion macros. Each unit ran
+without flags and with `-fno-exceptions -fno-rtti -DGTEST_HAS_RTTI=0`. The other command-line
+definitions of the test commands, and the LLVM headers read before the cut, are not modelled.
+
+### B.1 The opener is not always the cause
+
+A hazard is reported at one conditional chain, its *opener*. In two cases the cause is
+somewhere else:
+
+- **Inherited.** A chain whose arms contain chains with hazards has a hazard of its own, and it
+  is reported at the first nested chain that had one. Which assumption can waive it is decided
+  by all nested hazards together: if one of them is a paste, A5 cannot waive the outer one.
+- **Witness of a mention.** A mention that cannot be proved, outside every conditional arm, is
+  reported at the chain that makes the first Unstable name in its closure Unstable. The chain
+  is where the report points, whatever made the mention unprovable.
+
+### B.2 Classification
+
+`port` is `gtest/internal/gtest-port.h`. "Annotation proof" is WP-5309 with X1–X3.
+
+| opener | what is there | hazard today | cleared by |
+| --- | --- | --- | --- |
+| `port:1195` (A5) | skipped `#ifdef GTEST_OS_WINDOWS` arm with `class GTEST_API_ AutoHandle { ... };` | A5, `Unknown(MacroAlias)`: annotation at a class head, in a non-live arm | annotation proof (X1): `Known{GTEST_API_, visibility}` |
+| `port:1195` (R2) | the enclosing `#ifdef GTEST_IS_THREADSAFE` chain, lines 1193–1908, reported at its first nested chain | inherited: the `GTEST_##severity` paste of `GTEST_LOG_`, reached through `GTEST_CHECK_POSIX_SUCCESS_` and `GTEST_CHECK_` in the nested chains at `:1274` and `:1356` | A7 with the product set of WP-5310, and the annotation proof for the class heads in its arms; see B.3 |
+| `port:773` | `#if GTEST_HAVE_ATTRIBUTE_(warn_unused_result)` around two definitions of `GTEST_MUST_USE_RESULT_`, first mentioned in `gtest.h` | A5, `Known{warn_unused_result}`: the attribute name is an ordinary identifier in the `#if` operand and in the list | A5 as it is. Not an alias |
+| `port:2303` | `#if !defined(GTEST_EXCLUSIVE_LOCK_REQUIRED_)` around two empty function-like annotations, first mentioned in `gmock-spec-builders.h` | A5, `Known{GTEST_EXCLUSIVE_LOCK_REQUIRED_}` | A5 as it is. Not an alias; reached only through gmock |
+| `gtest-death-test.h:54` | `GTEST_API_ bool InDeathTestChild();`, `class GTEST_API_ ExitedWithCode` | A5, `Unknown(MacroAlias)` | annotation proof (X1): `Known{GTEST_API_, visibility}` |
+| `gtest-death-test.h:206` | `class GTEST_API_ KilledBySignal` | same | same |
+| `gtest-death-test-internal.h:60` | `class GTEST_API_ DeathTest`, `GTEST_API_ bool ExitedUnsuccessfully(int)` | same | same |
+| `gtest-matchers.h:539` | `class GTEST_API_ Matcher<const internal::StringView&>` | same | same |
+| `gtest.h:1546` | `GTEST_API_ AssertionResult IsSubstring(...)`, declaration position only | same | annotation proof, no extension |
+| `port:2233` (R2) | `#ifdef GTEST_HAS_ABSL` around the `GTEST_DECLARE_*` and `GTEST_DEFINE_*` families | forwarded paste and skipped definitions, the case of §1 | X4 and X5 |
+| `port:708` | `#ifdef __INTEL_COMPILER` around two definitions of `GTEST_AMBIGUOUS_ELSE_BLOCKER_`: empty, and `switch (0) case 0: default:` | witness of a mention; see B.4 | X4-L with A7 |
+
+### B.3 `gtest-port.h:1195`
+
+The chain at line 1195 carries two hazards. The first is its own: the annotation at the class
+head in the skipped arm. The second belongs to the chain that encloses it and is reported here
+only because this is the first nested chain with a hazard. Measured on a unit that includes
+`gtest-port.h` and cuts:
+
+| state of the header | chain at `:1195` | enclosing chain |
+| --- | --- | --- |
+| unmodified | A5 `Unknown(MacroAlias)` | R2, blocking, reported at `:1195` |
+| `GTEST_API_` deleted from the `AutoHandle` head | no hazard | R2, blocking, reported at `:1227` |
+| attribute spelled at the `AutoHandle` head | A5 `Known{visibility}` | R2, blocking, reported at `:1195` |
+| annotation proof written out | A5 `Known{GTEST_API_, visibility}` | R2, blocking, reported at `:1195` |
+| A7 written out | A5 `Unknown(MacroAlias)` | A5 `Unknown(MacroAlias)` |
+| both written out | A5 `Known{GTEST_API_, visibility}` | A5 `Known{GTEST_API_, GTEST_CHECK_, GTEST_LOG_, visibility}` |
+
+So deleting the annotation does not remove the R2. It moves the report to the next nested chain
+(`class GTEST_API_ Notification` at `:1227`, an opener of WP-5310 A.2). X1 alone gives the
+nested hazard a `Known` set and leaves the R2 in place. The R2 goes when A7 closes the
+`GTEST_##severity` paste, and the hazard that remains is then an A5 hazard whose set is `Known`
+once the annotation proof covers every class head in the region. Both rules are needed, and
+neither is new: the paste is the one behind the openers at `:1274` and `:1356`.
+
+### B.4 `gtest-port.h:708`
+
+`GTEST_AMBIGUOUS_ELSE_BLOCKER_` is Unstable, with two lists that have no brace, no scope
+keyword and no paste. It is head-neutral, and a mention of an assertion macro that reads it
+raises nothing: `EXPECT_EQ`, `EXPECT_TRUE`, `ASSERT_*`, `EXPECT_PRED*`, `FAIL`, with a message,
+with a lambda as argument, under `if`/`else`, and inside a conditional arm of the test file
+all certify once the header openers are cleared. An argument with a comma inside braces
+(`EXPECT_EQ(x, (P{1, 2}))`, Rule B2) is reported at line 708 too; A6 waives that today, with the
+`#ifdef __INTEL_COMPILER` arm in the receipt.
+
+The chain is reported for the assertion macros that also declare a label:
+
+```cpp
+#define GTEST_TEST_NO_FATAL_FAILURE_(statement, fail)               \
+  GTEST_AMBIGUOUS_ELSE_BLOCKER_                                     \
+  if (::testing::internal::AlwaysTrue()) {                          \
+    ...                                                             \
+      goto GTEST_CONCAT_TOKEN_(gtest_label_testnofatal_, __LINE__); \
+  } else                                                            \
+    GTEST_CONCAT_TOKEN_(gtest_label_testnofatal_, __LINE__) : fail(...)
+```
+
+The open paste makes the mention unprovable, and the report lands on line 708 because the
+blocker is the first Unstable name in the closure. The same holds for `EXPECT_THROW`,
+`EXPECT_NO_THROW` and `EXPECT_ANY_THROW`. The other users of the label paste are reported
+elsewhere: `EXPECT_DEATH` and `EXPECT_EXIT` at `gtest-death-test.h:54`, the chain that makes
+them Unstable (`EXPECT_DEBUG_DEATH` at `:262`, the `_IF_SUPPORTED` forms at `:331`), and
+`SCOPED_TRACE` at the mention itself.
+
+With the paste written out (`GTEST_CONCAT_TOKEN_IMPL_(foo, bar)` giving `foo`), every one of
+these certifies and no hazard at line 708 is left, waived or not. So the rule is X4-L (§2.4),
+with the label in the A7 receipt, one product per line of the mention. A rule about the blocker
+itself would clear nothing. `EXPECT_DEBUG_DEATH` and the `_IF_SUPPORTED` forms certify with an
+`Unknown(MacroAlias)` A5 set, because one of their definitions is an alias of another assertion
+macro; that is open question 5 of §9, not a paste question.
+
+### B.5 What a cut needs
+
+| the unit has read, before the cut | rules | measured with them written out |
+| --- | --- | --- |
+| `gtest.h` up to the custom printers header that `gtest-printers.h` includes at its end | A7, annotation proof | certifies, A5 `Known{GTEST_API_, GTEST_CHECK_, GTEST_INTERNAL_DEPRECATED, GTEST_LOG_, visibility}`, no A6 receipt; same with the flags above and at `-fclang-compat=22` |
+| all of `gtest.h` | plus X4, X5, X6 | certifies, as in §1 |
+| a body with a label-declaring assertion | plus X4-L | certifies |
+| `gmock.h` | plus the families of §4 | certifies, as in §1 |
+
+The first row is the text a header sees that the bundled googletest itself includes: `gtest.h`,
+`gtest-death-test.h`, `gtest-death-test-internal.h` and `gtest-matchers.h` each up to its next
+include, and all of `gtest-internal.h`, `gtest-port.h` and `gtest-printers.h`. Of the ten
+openers, only the two at `port:1195` are raised by that text, and the rules of that row clear
+both. The others are raised later: by an arm or a mention in the rest of `gtest.h` and its
+headers, in gmock, or in a test body.
