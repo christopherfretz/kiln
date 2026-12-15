@@ -76,10 +76,7 @@ impl Step7Evidence {
     }
 
     fn record_a6(&mut self, deps: &A6Deps) {
-        debug_assert!(
-            !deps.is_live_conflict(),
-            "A6 must never record or waive a live-arm conflict"
-        );
+        debug_assert!(!deps.has_conflict(), "A6 must never credit a live or unterminated arm");
         if deps.is_admissible() {
             self.assumptions.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
             self.assumed_observed_arms.merge(&deps.to_public());
@@ -97,8 +94,11 @@ enum ArmTargetLookup {
     /// or non-file location) -> upgrades `A6Deps` to `Unknown`.
     Unidentifiable,
     /// This arm or `#include` site WAS LIVE in another inclusion instance of
-    /// the current compile command -> A6 MUST fail closed (`LiveConflict`).
+    /// the current compile command -> A6 MUST fail closed (`Conflict`).
     LiveElsewhere,
+    /// The conditional never reached its closing directive. A malformed
+    /// chain cannot supply a waiver, even for a cut before its opener.
+    Unterminated,
 }
 
 /// Complete set of non-live conditional arms and skipped `#include` sites whose
@@ -110,10 +110,9 @@ enum A6Deps {
     None,
     Known(BTreeSet<WaivedArmTarget>),
     Unknown,
-    /// At least one candidate waived arm or skipped `#include` site was live in
-    /// another inclusion instance of this compile command; A6 MUST refuse
-    /// rather than waiving a live arm (fail closed).
-    LiveConflict,
+    /// A site was live in this command or its chain is unterminated.
+    /// Neither can be waived, even with an unknown receipt.
+    Conflict,
 }
 
 impl A6Deps {
@@ -121,12 +120,12 @@ impl A6Deps {
         matches!(self, Self::None)
     }
 
-    const fn is_live_conflict(&self) -> bool {
-        matches!(self, Self::LiveConflict)
+    const fn has_conflict(&self) -> bool {
+        matches!(self, Self::Conflict)
     }
 
     const fn is_admissible(&self) -> bool {
-        !matches!(self, Self::None | Self::LiveConflict)
+        !matches!(self, Self::None | Self::Conflict)
     }
 
     fn into_waiver(self) -> Option<Self> {
@@ -135,8 +134,10 @@ impl A6Deps {
 
     fn insert_lookup(&mut self, lookup: ArmTargetLookup) {
         match (self, lookup) {
-            (slot, ArmTargetLookup::LiveElsewhere) => *slot = Self::LiveConflict,
-            (Self::LiveConflict | Self::Unknown, _) => {}
+            (slot, ArmTargetLookup::LiveElsewhere | ArmTargetLookup::Unterminated) => {
+                *slot = Self::Conflict
+            }
+            (Self::Conflict | Self::Unknown, _) => {}
             (slot, ArmTargetLookup::Unidentifiable) => *slot = Self::Unknown,
             (slot @ Self::None, ArmTargetLookup::Target(t)) => {
                 let mut set = BTreeSet::new();
@@ -151,8 +152,8 @@ impl A6Deps {
 
     fn merge(&mut self, other: &Self) {
         match (&mut *self, other) {
-            (_, Self::None) | (Self::LiveConflict, _) => {}
-            (slot, Self::LiveConflict) => *slot = Self::LiveConflict,
+            (_, Self::None) | (Self::Conflict, _) => {}
+            (slot, Self::Conflict) => *slot = Self::Conflict,
             (Self::Unknown, _) => {}
             (Self::None, Self::Known(b)) if b.is_empty() => {}
             (Self::None, _) => *self = other.clone(),
@@ -163,7 +164,7 @@ impl A6Deps {
 
     fn to_public(&self) -> AssumedObservedArms {
         match self {
-            Self::None | Self::LiveConflict => AssumedObservedArms::None,
+            Self::None | Self::Conflict => AssumedObservedArms::None,
             Self::Known(set) if set.is_empty() => AssumedObservedArms::None,
             Self::Known(set) => AssumedObservedArms::Known(set.clone()),
             Self::Unknown => AssumedObservedArms::Unknown,
@@ -332,6 +333,9 @@ impl CondArmMap {
         {
             return ArmTargetLookup::LiveElsewhere;
         }
+        if self.chain_arms.get(&chain).is_some_and(|list| list.endif.is_none()) {
+            return ArmTargetLookup::Unterminated;
+        }
         let Some(&cid) = self.chain_id.get(&chain) else {
             return ArmTargetLookup::Unidentifiable;
         };
@@ -391,6 +395,9 @@ impl CondArmMap {
         {
             return ArmTargetLookup::LiveElsewhere;
         }
+        if self.chain_arms.get(&chain).is_some_and(|list| list.endif.is_none()) {
+            return ArmTargetLookup::Unterminated;
+        }
         let Some(&cid) = self.chain_id.get(&chain) else {
             return ArmTargetLookup::Unidentifiable;
         };
@@ -431,14 +438,14 @@ impl CondArmMap {
 
     /// Returns `A6Deps` covering every non-live arm of closed chain `chain`
     /// (including an untaken implicit `#else` arm keyed at `#endif`), or
-    /// `A6Deps::LiveConflict` if any candidate waived arm was live in another
-    /// inclusion instance of this compile command.
+    /// `A6Deps::Conflict` if the chain was unterminated or any candidate
+    /// waived arm was live in another inclusion instance of this command.
     fn non_live_arms_of_chain(&self, sm: &SourceManager, pp: &PpRecord, chain: CondIx) -> A6Deps {
         let Some(list) = self.chain_arms.get(&chain) else {
             return A6Deps::Unknown;
         };
         let Some(endif) = list.endif else {
-            return A6Deps::Unknown;
+            return A6Deps::Conflict;
         };
         let mut deps = A6Deps::None;
         let mut any_explicit_taken = false;
@@ -670,7 +677,7 @@ impl Hazard {
         cause: HazardCause,
         deps: A6Deps,
     ) -> Self {
-        let waived_by_a6 = if deps.is_live_conflict() {
+        let waived_by_a6 = if deps.has_conflict() {
             None
         } else {
             debug_assert!(
@@ -698,7 +705,7 @@ impl Hazard {
         a5: A5Deps,
         a6: A6Deps,
     ) -> Self {
-        let waived_by_a5_and_a6 = if a6.is_live_conflict() {
+        let waived_by_a5_and_a6 = if a6.has_conflict() {
             None
         } else {
             let a5 = if a5.is_none() { A5Deps::Unknown } else { a5 };
@@ -719,7 +726,7 @@ impl Hazard {
 
     fn with_a6(mut self, deps: Option<A6Deps>) -> Self {
         if let Some(d) = deps
-            && !d.is_live_conflict()
+            && !d.has_conflict()
         {
             self.waived_by_a6 = Some(Box::new(if d.is_none() { A6Deps::Unknown } else { d }));
         }
@@ -728,7 +735,7 @@ impl Hazard {
 
     fn with_a5_and_a6(mut self, pair: Option<(A5Deps, A6Deps)>) -> Self {
         if let Some((a5, a6)) = pair
-            && !a6.is_live_conflict()
+            && !a6.has_conflict()
         {
             let a5 = if a5.is_none() { A5Deps::Unknown } else { a5 };
             let a6 = if a6.is_none() { A6Deps::Unknown } else { a6 };
@@ -2145,7 +2152,7 @@ impl NameTable {
                 // yet no admissible non-live arm was recorded (or a candidate
                 // arm was live in another inclusion instance), fail closed to
                 // `unstable_a6 = true`!
-                if deps.is_live_conflict() || (e.unstable_local && deps.is_none()) {
+                if deps.has_conflict() || (e.unstable_local && deps.is_none()) {
                     e.unstable_a6 = true;
                     e.a6_deps = A6Deps::None;
                 } else {
@@ -2164,7 +2171,7 @@ impl NameTable {
                 let mut add_a6 = A6Deps::None;
                 for r in live_refs {
                     if let Some(re) = self.entries.get(&r) {
-                        if re.unstable_a6 || re.a6_deps.is_live_conflict() {
+                        if re.unstable_a6 || re.a6_deps.has_conflict() {
                             becomes_unstable = true;
                             break;
                         }
@@ -2172,7 +2179,7 @@ impl NameTable {
                     }
                 }
                 let e = self.entries.get_mut(&sym).expect("key exists");
-                if becomes_unstable || add_a6.is_live_conflict() {
+                if becomes_unstable || add_a6.has_conflict() {
                     e.unstable_a6 = true;
                     e.a6_deps = A6Deps::None;
                     changed = true;
@@ -6822,12 +6829,12 @@ fn path_entry_a6_waiver(
                 return None;
             }
             deps.merge(&cs.cond_arm_map.non_live_arms_of_chain(sm, pp, opener));
-            if deps.is_live_conflict() {
+            if deps.has_conflict() {
                 return None;
             }
         }
     }
-    if deps.is_live_conflict() { None } else { Some(deps) }
+    if deps.has_conflict() { None } else { Some(deps) }
 }
 
 /// Rule E (single entry, spec/ast.md §4.3.1 step 7):
@@ -7014,7 +7021,7 @@ fn check_prefix_instance(
     {
         if options.a6_observed_configurations
             && inst.live_ends_at_boundary
-            && !inst.live_boundary_a6_deps.is_live_conflict()
+            && !inst.live_boundary_a6_deps.has_conflict()
         {
             evidence.record_a6(&inst.live_boundary_a6_deps);
         } else {
@@ -7360,7 +7367,7 @@ fn check_gap_r4(
             if !inst.cond_boundary.get(&c).copied().unwrap_or(false) {
                 if options.a6_observed_configurations
                     && let Some(deps) = inst.cond_boundary_a6.get(&c)
-                    && !deps.is_live_conflict()
+                    && !deps.has_conflict()
                 {
                     evidence.record_a6(deps);
                 } else {
@@ -7390,7 +7397,7 @@ fn check_gap_r4(
         if !child.ends_at_boundary {
             if options.a6_observed_configurations
                 && child.live_ends_at_boundary
-                && !child.live_boundary_a6_deps.is_live_conflict()
+                && !child.live_boundary_a6_deps.has_conflict()
             {
                 evidence.record_a6(&child.live_boundary_a6_deps);
             } else {
@@ -7433,7 +7440,7 @@ fn check_gap_r4(
         } else if options.a6_observed_configurations
             && let Some(f) = opt_file
             && cs.file_live_ends_at_boundary.get(&f).copied().unwrap_or(false)
-            && cs.file_live_boundary_a6_deps.get(&f).is_none_or(|d| !d.is_live_conflict())
+            && cs.file_live_boundary_a6_deps.get(&f).is_none_or(|d| !d.has_conflict())
         {
             if let Some(deps) = cs.file_live_boundary_a6_deps.get(&f) {
                 evidence.record_a6(deps);
@@ -10433,7 +10440,7 @@ fn analyze_instance(
                             .map_or_else(|| top_known_undef.clone(), |f| f.known_undef.clone());
                         cond_boundary.insert(cond_ix, at_boundary);
                         if !at_boundary && all_live && live_at_boundary {
-                            if !live_boundary_a6_deps.is_live_conflict() {
+                            if !live_boundary_a6_deps.has_conflict() {
                                 cond_boundary_a6.insert(cond_ix, live_boundary_a6_deps.clone());
                             }
                         } else if !at_boundary && !all_live {
@@ -10445,7 +10452,7 @@ fn analyze_instance(
                             } else {
                                 deps = A6Deps::Unknown;
                             }
-                            if !deps.is_live_conflict() {
+                            if !deps.has_conflict() {
                                 cond_boundary_a6.insert(cond_ix, deps);
                             }
                         }
@@ -14394,7 +14401,7 @@ fn check_skipped_inclusions_for_neutrality(
         deps.insert_lookup(skipped_inclusion_lookup(sm, pp, &cond_arm_map, sinc.hash));
     }
 
-    if deps.is_live_conflict() {
+    if deps.has_conflict() {
         Err(())
     } else if deps.is_none() {
         Ok(A6Deps::Unknown)
@@ -14541,7 +14548,7 @@ pub(crate) fn external_macro_neutrality_with_options(
         Ok(mut deps) => {
             if let Some((reason, fallback_deps)) = fallback {
                 deps.merge(&fallback_deps);
-                if matches!(deps, A6Deps::Unknown | A6Deps::LiveConflict) {
+                if matches!(deps, A6Deps::Unknown | A6Deps::Conflict) {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
             }
@@ -14637,6 +14644,46 @@ mod tests {
     use kiln_diag::{DiagEngine, DiagOptions, MemorySink};
     use kiln_lex::Std;
     use kiln_pp::{PpOptions, PpRecordScope, Preprocessor};
+
+    #[test]
+    fn wp5319_reduced_directive_requires_both_arm_and_site_evidence() {
+        // A real skipped directive in a real closed arm, isolated from
+        // the separate chain hazard and the macro's other arm witnesses.
+        // Corrupt one input at a time: normal preprocessing can make
+        // both locations unidentifiable together or refuse earlier.
+        let src = "#ifdef ALT\n#define DECL 1\n#endif\n";
+        let sm = SourceManager::new();
+        let syms = Interner::new();
+        let main = sm.add_virtual("directive.cpp", src.to_owned()).unwrap();
+        let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+        let mut opts = PpOptions::new(Std::Cxx20);
+        opts.pp_record = true;
+        opts.pp_record_scope = PpRecordScope::Structure;
+        let mut pp = Preprocessor::new(&sm, &engine, &syms, opts);
+        pp.enter_main_file(main);
+        while !pp.next().is_eof() {}
+        let rec = pp.take_record().unwrap();
+        let mut arms = CondArmMap::build(&sm, &rec, &cond_rows_by_instance(&sm, &rec));
+        let arm = CondIx::from_index(0);
+        let hash = sm.loc(main, u32::try_from(src.find("#define").unwrap()).unwrap());
+        let name = syms.intern("DECL");
+        let credit = |arms: &CondArmMap, location| {
+            let mut table = NameTable::new();
+            table.reduced_directive(&sm, location, name, true, Some((arm, arm)));
+            table.entries[&name].definition_credit(&sm, &rec, arms, "DECL")
+        };
+        assert!(matches!(credit(&arms, hash), A6Deps::Known(s) if s.len() == 2));
+        // M1c: the arm alone must not form a complete receipt.
+        assert_eq!(credit(&arms, Loc::INVALID), A6Deps::Unknown);
+        // M2: even when no other witness records this lookup, keep
+        // Unknown and the stronger same-command veto.
+        let mut missing = arms.clone();
+        missing.arm_index.remove(&arm);
+        assert_eq!(credit(&missing, hash), A6Deps::Unknown);
+        arms.live_arm_sites.insert((main, 0));
+        assert_eq!(credit(&arms, hash), A6Deps::Conflict);
+        assert_eq!(credit(&arms, Loc::INVALID).into_waiver(), None);
+    }
 
     /// WP-5295, spec/ast.md §4.3.1. Report the route used for each hazard.
     #[test]

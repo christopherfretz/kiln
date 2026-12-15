@@ -205,13 +205,15 @@ impl Use<'_> {
                 roots.push(sym);
             }
         }
-        // A definition used in a governing value test also supplies the
-        // selected arm. Only its observed dependencies are relevant.
-        for frame in conditions {
-            if !frame.is_guard
-                && let Some(super::NormArmCond::Expr { deps, .. }) = &frame.cur_cond
-            {
-                roots.extend(deps);
+        // A live #elif needs every earlier test to be false. A live
+        // #else depends on all of them. Pass 2 has saved the preceding
+        // conditions in source order and has not scanned later arms.
+        for frame in conditions.iter().filter(|frame| !frame.is_guard) {
+            let previous = frame.chain_arms.iter().map(|arm| &arm.cond);
+            for condition in previous.chain([&frame.cur_cond]) {
+                if let Some(super::NormArmCond::Expr { deps, .. }) = condition {
+                    roots.extend(deps);
+                }
             }
         }
         let credit = self.closure(live, roots)?;

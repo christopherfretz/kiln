@@ -1,0 +1,128 @@
+//! WP-5319. A6 needs closed arms and every governing value test.
+use super::{
+    AssumedObservedArms, PlacementOptions, PpRecordScope, R, Unit, WaivedArmTarget, before,
+    scratch, with_front_end, wp5319_skipped_define,
+};
+use kiln_driver::front_end::{FrontEndOptions, run_front_end};
+
+const API: &str = "#ifndef API\n#define API\n#endif\n";
+const BAD: &str = "#define DECL(n) namespace changed {";
+const LIVE: &str = "#define DECL(n) namespace t { API extern bool n; }";
+const ALT2: &str = "#ifdef ALT2\n#define USE_OWN 0\n#else\n#define USE_OWN 1\n#endif\n";
+
+fn both() -> PlacementOptions {
+    PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true)
+}
+
+#[test]
+fn wp5319_credit_follows_all_and_only_the_tests_selecting_the_live_arm() {
+    let dir = scratch::scratch("wp5319-governing-tests");
+    let pre = format!("{API}{ALT2}#ifdef ALT\n{BAD}\n#else\n{LIVE}\n#endif\n");
+    for (body, controls) in [
+        ("#if USE_OWN\nDECL(one);\n#endif", true),
+        ("#if !USE_OWN\n#else\nDECL(one);\n#endif", true),
+        ("#if !USE_OWN\n#elif 1\nDECL(one);\n#endif", true),
+        ("#if 0\n#elif !USE_OWN\n#else\nDECL(one);\n#endif", true),
+        ("#if 0\n#elif !USE_OWN\n#elif 1\nDECL(one);\n#endif", true),
+        ("#if !USE_OWN\n#else\n#if 1\nDECL(one);\n#endif\n#endif", true),
+        ("#if 1\nDECL(one);\n#elif USE_OWN\n#endif", false),
+    ] {
+        let src = format!("{pre}namespace legacy {{\n{body}\nint anchor(); int moved(); }}\n");
+        for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+            for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+                with_front_end(&dir, compat, &[], &src, scope, |u| {
+                    let file = u.sm.file_name(u.main);
+                    let arm = |chain_id, text: &str| {
+                        let pos = before(&src, &format!("{text}\n"));
+                        WaivedArmTarget::ConditionalArm {
+                            file: file.to_owned(),
+                            chain_id,
+                            arm_index: 0,
+                            byte_range: (
+                                u32::try_from(pos).unwrap(),
+                                u32::try_from(pos + text.len()).unwrap(),
+                            ),
+                            condition_text: text.to_owned(),
+                        }
+                    };
+                    let mut expected = super::BTreeSet::from([
+                        arm(2, "#ifdef ALT"),
+                        wp5319_skipped_define(file, &src, 2, 0, "DECL", BAD),
+                    ]);
+                    if controls {
+                        expected.insert(arm(1, "#ifdef ALT2"));
+                        expected.insert(wp5319_skipped_define(
+                            file,
+                            &src,
+                            1,
+                            0,
+                            "USE_OWN",
+                            "#define USE_OWN 0",
+                        ));
+                    }
+                    let at = before(&src, "int moved();");
+                    let proof = u.at_opts(at, &both()).unwrap_or_else(|e| panic!("{e:?} {src}"));
+                    assert_eq!(
+                        proof.assumed_observed_arms,
+                        AssumedObservedArms::Known(expected),
+                        "{compat} {scope:?} {body}"
+                    );
+                    let replay = PlacementOptions::with_a5_allowlist(["API"])
+                        .with_a6_observed_configurations(true);
+                    assert_eq!(u.at_opts(at, &replay), Ok(proof));
+                });
+            }
+        }
+    }
+}
+
+#[test]
+fn wp5319_never_waive_a_directive_in_an_unterminated_arm_after_the_cut() {
+    let dir = scratch::scratch("wp5319-unterminated");
+    let closed = "#define DECL(n) namespace t { extern bool n; }";
+    for (pre, live, opts) in [(API, LIVE, both()), ("", closed, PlacementOptions::with_a6())] {
+        for opener in ["#ifdef ALT", "#if 0\n#elif defined(ALT)"] {
+            let src = format!(
+                "{pre}{live}\nnamespace legacy {{ DECL(one); int anchor(); int moved(); }}\n{opener}\n{BAD}\n"
+            );
+            let at = before(&src, "int moved();");
+            for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+                for scope in [PpRecordScope::Full, PpRecordScope::Structure] {
+                    // With the matching #endif the same receipt is valid.
+                    with_front_end(&dir, compat, &[], &format!("{src}#endif\n"), scope, |u| {
+                        let ev = u.at_opts(at, &opts).unwrap();
+                        assert!(matches!(ev.assumed_observed_arms, AssumedObservedArms::Known(_)));
+                    });
+                    std::fs::write(dir.join("unit.cpp"), &src).unwrap();
+                    let mut options = FrontEndOptions::default();
+                    options.working_directory = Some(dir.to_path_buf());
+                    options.pp_record = true;
+                    options.pp_record_scope = scope;
+                    options.decl_extents = true;
+                    let args = [
+                        "-std=c++20".into(),
+                        compat.into(),
+                        "-fsyntax-only".into(),
+                        "unit.cpp".into(),
+                    ];
+                    let result = run_front_end("kiln++", &args, options, |fe| {
+                        let u = Unit {
+                            ast: fe.ast,
+                            sm: fe.sm,
+                            pp: fe.pp.record().unwrap(),
+                            main: fe.main_file.unwrap(),
+                        };
+                        u.at_opts(at, &opts)
+                    })
+                    .unwrap();
+                    assert_eq!(result.errors, 1, "{compat} {scope:?} {src}");
+                    assert!(
+                        matches!(result.value, Some(Err(R::ConditionalArmChangesScope { .. }))),
+                        "{compat} {scope:?} {src} {:?}",
+                        result.value
+                    );
+                }
+            }
+        }
+    }
+}

@@ -16,6 +16,8 @@ mod wp5309_r4;
 mod wp5332;
 #[path = "placement/wp5333.rs"]
 mod wp5333;
+#[path = "placement/wp5319_arms.rs"]
+mod wp5319_arms;
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
