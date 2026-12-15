@@ -69,11 +69,8 @@ fn replacement(
 /// identifier alone does not establish a declaration: reject calls, macro
 /// arguments, initializers, labels and preprocessor operands.
 fn declaration(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
-    use Punct::{
-        Colon, ColonColon, Equal, Greater, LBrace, LParen, LSquare, Less, RBrace, Semi, Star,
-    };
+    use Punct::{Colon, ColonColon, Equal, Greater, LBrace, LParen, LSquare, Less, Semi, Star};
     use TokKind::{Identifier as Id, Punct as P};
-    let boundary = |prev: &[TokKind]| matches!(prev.last(), None | Some(P(Semi | LBrace | RBrace)));
     if let [prev @ .., Id(key)] = before
         && matches!(syms.as_str(*key), "class" | "struct")
     {
@@ -223,23 +220,30 @@ struct Sites<'a> {
     used: bool,
 }
 
+/// The MSVC warning operand can contain several adjacent numbers. Only
+/// a nonempty run of pp-numbers can be removed with a certified control.
+fn numeric_control(code: &[TokKind]) -> Option<(&[TokKind], TokKind)> {
+    use TokKind::{Identifier as Id, Punct as P};
+    let [args @ .., TokKind::PpNumber, P(Punct::RParen)] = code else { return None };
+    let open = args.iter().rposition(|t| *t != TokKind::PpNumber)?;
+    let [prev @ .., id @ Id(_), P(Punct::LParen)] = &args[..=open] else { return None };
+    Some((prev, *id))
+}
+
+fn boundary(code: &[TokKind]) -> bool {
+    matches!(code.last(), None | Some(TokKind::Punct(Punct::Semi | Punct::LBrace | Punct::RBrace)))
+}
+
 impl Sites<'_> {
     /// A skipped arm has no expansion rows. Recognize a class prefix only
     /// after an earlier empty expansion of that same stable control macro.
     /// Its invocation must itself start at a declaration boundary.
     fn skipped_prefix<'t>(&self, before: &'t [TokKind], at: Loc) -> &'t [TokKind] {
-        use TokKind::{Identifier as Id, Punct as P};
-        if let [
-            prev @ ..,
-            control @ Id(_),
-            P(Punct::LParen),
-            TokKind::PpNumber,
-            P(Punct::RParen),
-            Id(key),
-        ] = before
+        if let [head @ .., TokKind::Identifier(key)] = before
             && matches!(self.syms.as_str(*key), "class" | "struct")
-            && matches!(prev.last(), None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace)))
-            && let Some(&earlier) = self.empty_controls.get(control)
+            && let Some((prev, control)) = numeric_control(head)
+            && boundary(prev)
+            && let Some(&earlier) = self.empty_controls.get(&control)
             && kiln_ast::decl_order::tu_cmp(self.sm, earlier, at).is_lt()
         {
             return &before[before.len() - 1..];
@@ -251,22 +255,69 @@ impl Sites<'_> {
     /// braced declaration may also provide one before a directive.
     fn endpoint(&self, end: Loc, code: &mut Vec<TokKind>, context: &mut Context) {
         use TokKind::{Identifier as Id, Punct as P};
-        let count = match code.as_slice() {
-            _ if self.closed_calls.contains(&end) => {
-                context.boundary = true;
-                return;
-            }
-            [.., Id(_), P(Punct::LParen), P(Punct::RParen)] if self.empty_zero.contains(&end) => 3,
-            [.., id @ Id(_), P(Punct::LParen), TokKind::PpNumber, P(Punct::RParen)]
-                if *id != self.operand && self.empty_calls.contains(&end) =>
+        if self.closed_calls.contains(&end) {
+            context.boundary = true;
+            return;
+        }
+        if self.empty_zero.contains(&end)
+            && let [.., Id(_), P(Punct::LParen), P(Punct::RParen)] = code.as_slice()
+        {
+            code.truncate(code.len() - 3);
+        } else if self.empty_calls.contains(&end)
+            && let Some((prev, id)) = numeric_control(code)
+            && id != self.operand
+        {
+            code.truncate(prev.len());
+        } else {
+            return;
+        }
+        context.boundary = boundary(code);
+    }
+
+    fn record_endpoints(
+        &mut self,
+        index: &NeutralityIndex<'_>,
+        pp: &PpRecord,
+        closure: &super::macro_closure::MacroClosure,
+    ) {
+        // Replacement shape and alternative definitions belong to a
+        // definition. Retain each individual call's location for the scan.
+        let mut closed = FxHashMap::default();
+        let mut empty = FxHashMap::default();
+        for e in pp.exps().iter().filter(|e| e.name.is_file()) {
+            let row = pp.def(e.def);
+            let def = &row.def;
+            if *closed
+                .entry(e.def)
+                .or_insert_with(|| super::annotation_uses::closes_declaration(index, row))
             {
-                4
+                self.closed_calls.insert(e.end);
             }
-            _ => return,
-        };
-        code.truncate(code.len() - count);
-        context.boundary =
-            matches!(code.last(), None | Some(P(Punct::Semi | Punct::LBrace | Punct::RBrace)));
+            if !def.is_function_like()
+                || def.body().next().is_some()
+                || e.entry.is_valid()
+                || row.source != DefSource::File
+                || def.is_variadic()
+                || def.params().len() > 1
+            {
+                continue;
+            }
+            let control = index.syms.as_str(def.name());
+            let numeric = !def.params().is_empty();
+            if !*empty.entry(e.def).or_insert_with(|| {
+                super::annotation_uses::empty_control(index, pp, control, numeric, closure)
+            }) {
+                continue;
+            }
+            if numeric {
+                self.empty_calls.insert(e.end);
+                self.empty_controls
+                    .entry(TokKind::Identifier(self.syms.intern(control)))
+                    .or_insert(e.name);
+            } else {
+                self.empty_zero.insert(e.end);
+            }
+        }
     }
 
     fn scan(&mut self, mut lexer: Lexer<'_>) -> bool {
@@ -285,7 +336,8 @@ impl Sites<'_> {
                 if self.uses.wrappers.contains(&tok.kind)
                     && (context.parens != Some(0)
                         || !context.boundary
-                        || !self.uses.calls.remove(&tok.span.lo))
+                        || (stack.iter().all(|arm| arm.active)
+                            && !self.uses.calls.remove(&tok.span.lo)))
                 {
                     return false;
                 }
@@ -312,10 +364,15 @@ impl Sites<'_> {
             }
             for (i, parsed, skipped) in candidates.drain(..) {
                 let after = &code[i + 1..];
-                if parsed && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace))) {
+                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
+                // The parse only proves the declaration tail. A different
+                // arm can still prepend a specifier to a parsed declaration.
+                if parsed
+                    && boundary(before)
+                    && after.iter().any(|t| matches!(t, P(Punct::Semi | Punct::LBrace)))
+                {
                     continue;
                 }
-                let before = skipped.map_or(&code[..i], |at| self.skipped_prefix(&code[..i], at));
                 if !declaration(self.syms, before, after) {
                     return false;
                 }
@@ -373,7 +430,13 @@ pub(super) fn positions(
 ) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
-    let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps) else { return false };
+    let Some(placement) = ast.placement_index(sm, std::ptr::from_ref(pp).addr(), || {
+        super::super::source_instances(sm, pp)
+    }) else {
+        return false;
+    };
+    let closure = super::macro_record::get(placement, ast, sm, pp);
+    let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps, closure) else { return false };
     let mut sites = Sites {
         uses,
         syms: &syms,
@@ -387,36 +450,7 @@ pub(super) fn positions(
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
     };
-    for e in pp.exps() {
-        if !e.name.is_file() {
-            continue;
-        }
-        let def = &pp.def(e.def).def;
-        if super::annotation_uses::closes_declaration(index, pp.def(e.def)) {
-            sites.closed_calls.insert(e.end);
-        }
-        if def.is_function_like() && def.body().next().is_none() && !e.entry.is_valid() {
-            let control = index.syms.as_str(def.name());
-            if pp.def(e.def).source == DefSource::File
-                && !def.is_variadic()
-                && def.params().is_empty()
-                && super::annotation_uses::empty_control(index, pp, control, false)
-            {
-                sites.empty_zero.insert(e.end);
-            }
-            if pp.def(e.def).source == DefSource::File
-                && !def.is_variadic()
-                && def.params().len() == 1
-                && super::annotation_uses::empty_control(index, pp, control, true)
-            {
-                sites.empty_calls.insert(e.end);
-                sites
-                    .empty_controls
-                    .entry(TokKind::Identifier(syms.intern(control)))
-                    .or_insert(e.name);
-            }
-        }
-    }
+    sites.record_endpoints(index, pp, closure);
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
         if kind.is_function() || kind == DeclKind::Var {
