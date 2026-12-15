@@ -1885,7 +1885,14 @@ impl Sema<'_, '_> {
                 .lookup_local(e, dname)
                 .iter_with_inline()
                 .filter(|&(d, via_inline)| {
-                    (with_inline || !via_inline) && self.module_redecl_candidate(d)
+                    // [temp.friend]/1, [namespace.memdef]/3: a friend function
+                    // (template) of an uninstantiated templated class pattern
+                    // declares no entity in its enclosing namespace yet, so
+                    // current-scope redeclaration and conflict lookup must not
+                    // see it until the class is instantiated.
+                    (with_inline || !via_inline)
+                        && self.module_redecl_candidate(d)
+                        && !self.is_undeclared_pattern_friend_fn(d)
                 })
                 .map(|(d, _)| d)
                 .collect(),

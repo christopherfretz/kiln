@@ -15,7 +15,7 @@
 //! the scope ([namespace.udecl]/11).
 
 use kiln_ast::DeclId;
-use kiln_ast::decl::{DeclKind, FriendKind};
+use kiln_ast::decl::DeclKind;
 use kiln_ast::names::DeclName;
 use kiln_ast::types::TagKeyword;
 use kiln_diag::DiagId;
@@ -123,9 +123,7 @@ impl Sema<'_, '_> {
         let scope = self.lookup_current_scope(name);
         if matches!(new, NewForm::FunctionTemplate | NewForm::VarTemplate | NewForm::Concept) {
             let found = scope.iter().copied().find(|&d| {
-                if self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared
-                    || self.ast.described_template(d).is_some()
-                {
+                if self.ast.described_template(d).is_some() {
                     return false;
                 }
                 let k = self.kind_of(d);
@@ -211,7 +209,7 @@ impl Sema<'_, '_> {
             .filter(|&(_, via_inline)| !via_inline)
             .map(|(d, _)| d)
             .find(|&d| {
-                if self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared {
+                if self.is_undeclared_pattern_friend_fn(d) {
                     return false;
                 }
                 let k = self.kind_of(d);
@@ -223,7 +221,7 @@ impl Sema<'_, '_> {
                         | DeclKind::VarTemplate
                         | DeclKind::TypeAliasTemplate
                         | DeclKind::Concept
-                ) || var && k == DeclKind::FunctionTemplate
+                ) || var && (k == DeclKind::FunctionTemplate || k.is_function())
             })
             .map(KindHit::Decl)
     }
@@ -286,12 +284,12 @@ impl Sema<'_, '_> {
     /// template; a tag with a class, variable or alias template, a
     /// concept or a namespace; a variable with any template or concept; a
     /// function with any template but a function template (overloads).
-    /// Friends not yet declared in the scope are not found.
+    /// Pattern friends of uninstantiated class templates are omitted by
+    /// `lookup_current_scope`; hidden friends of non-template classes and
+    /// instantiated specializations inhabit the enclosing namespace scope
+    /// ([namespace.memdef]/3, [temp.friend]/1).
     pub(crate) fn template_kind_conflict(&self, name: Symbol, new: NewKind) -> Option<DeclId> {
         self.lookup_current_scope(name).into_iter().rev().find(|&d| {
-            if self.ast.decls.get(d).misc().friend() == FriendKind::Undeclared {
-                return false;
-            }
             let k = self.kind_of(d);
             let templ = matches!(
                 k,
@@ -336,7 +334,6 @@ impl Sema<'_, '_> {
     pub(crate) fn diagnose_tag_typedef_conflict(&mut self, name: Symbol, loc: Loc) -> bool {
         let found = self.lookup_current_scope(name).into_iter().rev().find(|&d| {
             matches!(self.kind_of(d), DeclKind::Typedef | DeclKind::TypeAlias)
-                && self.ast.decls.get(d).misc().friend() != FriendKind::Undeclared
         });
         let Some(td) = found else { return false };
         let underlying = self.ast.decls.typedef(td).map(|t| t.underlying);

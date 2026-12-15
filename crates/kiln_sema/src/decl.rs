@@ -7141,7 +7141,21 @@ impl Sema<'_, '_> {
                 .filter(|&x| self.kind_of(x) == DeclKind::UsingShadow)
                 .collect();
             found.retain(|&x| self.kind_of(x) != DeclKind::UsingShadow);
-            let prev = self.pick_prev_function(&found, new_fn);
+            let prev = self.pick_prev_function(&found, new_fn).or_else(|| {
+                // `pick_prev_function` skips non-template entities when
+                // matching a function template (to let functions overload), so
+                // check non-function, non-tag conflicts in the enclosing
+                // namespace for an unqualified friend function template
+                // ([basic.scope.scope]/4, [temp.friend]/1).
+                new_fn.head?;
+                found.iter().rev().copied().find(|&x| {
+                    let k = self.kind_of(x);
+                    !self.ast.decls.get(x).has(DeclFlags::INVALID)
+                        && !is_tag_kind(k)
+                        && k.payload() != kiln_ast::decl::PayloadClass::Function
+                        && k != DeclKind::FunctionTemplate
+                })
+            });
             if prev.is_none() {
                 invalid_redecl |=
                     self.friend_befriends_using_target(&shadows, new_fn, d.name_loc());
@@ -15216,7 +15230,9 @@ impl Sema<'_, '_> {
                 .iter()
                 .filter(|&d| {
                     let k = self.ast.decls.get(d).kind();
-                    !is_tag_kind(k) && k != DeclKind::UsingShadow
+                    !is_tag_kind(k)
+                        && k != DeclKind::UsingShadow
+                        && !self.is_undeclared_pattern_friend_fn(d)
                 })
                 .collect()
         };
@@ -16256,7 +16272,7 @@ impl Sema<'_, '_> {
                 self.lookup_current_scope(name)
             }
             .into_iter()
-            .find(|&d| !is_tag_kind(self.kind_of(d)))
+            .find(|&d| !is_tag_kind(self.kind_of(d)) && !self.is_undeclared_pattern_friend_fn(d))
             // [class.mem.general]/22: the injected-class-name is a member
             // of the class too (clang `CheckAnonMemberRedeclaration`).
             .or_else(|| (in_class && self.is_class_named(ctx, name)).then_some(ctx));
