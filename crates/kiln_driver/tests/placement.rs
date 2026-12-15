@@ -15815,6 +15815,8 @@ fn wp5313_skipped_sibling_definitions_require_independent_bodies() {
 #define SCOPE namespace
 #define BAD_PARENS (
 #define BAD_BRACKETS ]
+#define STRAY @
+#define EXTENSION __attribute__((const))
 #define UNSAFE _Pragma("push_macro")
 #define PASTED(x) x ## u
 #define STRINGIFIED(x) #x
@@ -15839,6 +15841,8 @@ fn wp5313_skipped_sibling_definitions_require_independent_bodies() {
 #define SCOPE
 #define BAD_PARENS
 #define BAD_BRACKETS
+#define STRAY
+#define EXTENSION
 #define UNSAFE
 #define PASTED(x)
 #define STRINGIFIED(x)
@@ -15869,6 +15873,8 @@ fn wp5313_skipped_sibling_definitions_require_independent_bodies() {
                 "SCOPE",
                 "BAD_PARENS",
                 "BAD_BRACKETS",
+                "STRAY",
+                "EXTENSION",
                 "UNSAFE",
                 "PASTED",
                 "STRINGIFIED",

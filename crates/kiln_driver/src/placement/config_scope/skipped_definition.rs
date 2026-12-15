@@ -80,10 +80,14 @@ pub(super) fn prove(index: &NeutralityIndex<'_>, name: &str, rows: &[&SkippedMac
         // The name set covers all definitions, including later, skipped and
         // command-line definitions, even for keyword spellings.
         if body.iter().any(|t| match t.kind {
-            TokKind::Punct(Punct::Hash | Punct::HashHash) => true,
+            TokKind::Unknown
+            | TokKind::Other(_)
+            | TokKind::Punct(Punct::Hash | Punct::HashHash) => true,
             TokKind::Identifier(id) if !params.contains(&id) => {
                 let word = syms.as_str(id);
-                !is_non_alias_cpp_keyword(word) || index.all_macro_names.contains(word)
+                word.starts_with("__")
+                    || !is_non_alias_cpp_keyword(word)
+                    || index.all_macro_names.contains(word)
             }
             _ => false,
         }) {
