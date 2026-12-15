@@ -485,6 +485,10 @@ pub enum UnknownNeutralityReason {
     /// (`#if`/`#ifdef`/`#ifndef`/`#elif*`/`#else`) unterminated in the main
     /// file or an entered header (WP-5344).
     PreprocessingError,
+    /// The front end (lexer, parser, or semantic analysis) emitted an error
+    /// diagnostic while processing this translation unit or a carried PCH
+    /// prefix (WP-5344).
+    FrontEndError,
 }
 
 /// Per-command head-neutrality verdict for one queried external macro name
@@ -578,6 +582,10 @@ pub enum PlacementReason {
     /// (`#if`/`#ifdef`/`#ifndef`/`#elif*`/`#else`) unterminated in the main
     /// file or an entered header (WP-5344).
     PreprocessingError,
+    /// The front end (lexer, parser, or semantic analysis) emitted an error
+    /// diagnostic while processing this translation unit or a carried PCH
+    /// prefix (WP-5344).
+    FrontEndError,
 }
 
 /// Checks a decoded byte offset in the file belonging to this finished
@@ -839,8 +847,15 @@ pub(crate) fn placement_admissible_lexical(
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(R::NoRecord)?;
+    // Defense in depth: `PP_ERROR_BIT` and `UNTERMINATED_COND_BIT` already
+    // catch EOF-unterminated conditionals emitted by `Preprocessor`, but this
+    // cached scan also catches any record whose conditional table lacks a
+    // closing `#endif` without either status bit set.
     if index.sources.has_unterminated_cond {
         return Err(R::PreprocessingError);
+    }
+    if ast.written_refs.unit_errors() || pp.has_front_end_error() {
+        return Err(R::FrontEndError);
     }
     let source = index.sources.files.get(&file);
     let mut live = None;
@@ -922,14 +937,23 @@ pub(crate) fn check_placement_config_scope_exempt(
     exempt_pairs: &[(Loc, &str, &str)],
     options: &PlacementOptions,
 ) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms), PlacementReason> {
+    // Defense in depth: callers normally pass through
+    // `placement_admissible_lexical` first, but re-checking here ensures
+    // internal step-7 callers (e.g. `requal/split.rs` exemptions) cannot
+    // bypass the preprocessing-error and unterminated-conditional gate.
     if pp.has_preprocessing_error() || pp.has_unterminated_conditional_flag() {
         return Err(PlacementReason::PreprocessingError);
     }
     let index = ast
         .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
         .ok_or(PlacementReason::NoRecord)?;
+    // Defense in depth: mirrors the cached conditional-table scan in
+    // `placement_admissible_lexical` if neither status bit was set.
     if index.sources.has_unterminated_cond {
         return Err(PlacementReason::PreprocessingError);
+    }
+    if ast.written_refs.unit_errors() || pp.has_front_end_error() {
+        return Err(PlacementReason::FrontEndError);
     }
     config_scope::check_config_scope_with_exemptions(
         ast,
@@ -1184,6 +1208,8 @@ impl crate::front_end::FrontEnd<'_, '_> {
 }
 
 pub(crate) fn source_instances(sm: &SourceManager, pp: &PpRecord) -> PlacementSources {
+    // Defense in depth: cache the conditional-table unterminated scan once per
+    // unit so placement queries refuse even if a record lacked status bits.
     let mut src = PlacementSources {
         has_unterminated_cond: pp.has_unterminated_conditional(),
         ..PlacementSources::default()

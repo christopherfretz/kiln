@@ -1860,8 +1860,10 @@ void cl::keep() {}
     }
 }
 
-/// `[namespace.def]`: an unclosed namespace opening at EOF (`rbrace == None`)
-/// fails closed with `Unknown`.
+/// `[namespace.def]`: an unclosed namespace opening at EOF (`rbrace == None`,
+/// which emits a parse error) fails closed at `with_split_directive_pair`
+/// (WP-5344 front-end error gate) and returns `Unknown` from
+/// `split_directive_pair_independence`.
 #[test]
 fn unclosed_opening_returns_unknown() {
     let unclosed_main = "\
@@ -1893,16 +1895,42 @@ namespace other { int unclosed;
             let main_moved = opening(fe, "main.cpp", "legacy");
             let keep_redecl =
                 ref_in_main(fe, unclosed_main, "void cl::keep()", "keep", RefRole::Redecl);
-            let session = build_pair_session(
-                fe,
-                unclosed_main,
-                &[main_moved],
-                ("using namespace cl;", "cl"),
-                &["legacy", "cl"],
-                None,
-            );
+            let sym = |name| fe.ast.symbols().intern(name);
+            let root = [sym("mason")];
+            let retained = [sym("legacy"), sym("cl")];
+            let ret_dir = directive_in_main(fe, unclosed_main, "using namespace cl;", "cl");
+            let segments = [moved(main_moved)];
+            let added = [AddedUsingDirective {
+                at: loc_in_main(fe, unclosed_main, "using namespace cl;", ""),
+                written: &root,
+                rooted: true,
+                target: &root,
+                at_boundary: None,
+            }];
+            let err = RequalSession::with_split_directive_pair(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                (&[main_moved], &segments),
+                root[0],
+                &added,
+                SplitDirectivePair {
+                    retained_directive: ret_dir,
+                    retained: &retained,
+                    guard: None,
+                },
+            )
+            .map(|_| ())
+            .expect_err("parse error must refuse with_split_directive_pair");
             assert_eq!(
-                session.split_directive_pair_independence(&[unclosed], &[keep_redecl]),
+                err.reason,
+                RequalReason::DirectiveSite,
+                "c{compat}: unclosed namespace parse error must refuse directive site: {err:?}"
+            );
+            let plain =
+                RequalSession::new(fe.ast, fe.sm, fe.pp.record().unwrap(), &NsCounterfactual::NONE);
+            assert_eq!(
+                plain.split_directive_pair_independence(&[unclosed], &[keep_redecl]),
                 SplitOpeningIndependence::Unknown,
                 "c{compat}, unclosed namespace"
             );

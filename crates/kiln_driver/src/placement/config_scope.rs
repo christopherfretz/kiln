@@ -13993,6 +13993,9 @@ pub(crate) fn external_macro_neutrality_with_options(
             UnknownNeutralityReason::PreprocessingError,
         ));
     }
+    if ast.written_refs.unit_errors() || pp.has_front_end_error() {
+        return plain(ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::FrontEndError));
+    }
     let mut index = NeutralityIndex::new(ast, sm, pp);
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
@@ -14036,16 +14039,19 @@ pub(crate) fn external_macro_neutrality_with_options(
 /// Returns every macro name observed in this compile command that is proven
 /// [`ExternalMacroNeutrality::NonNeutral`], mapped to its first
 /// [`NonNeutralMacroProvenance`] (spec/ast.md §4.3.1, WP-5278 / WP-5282).
+///
+/// Continues to enumerate proven `NonNeutral` names even when preprocessing
+/// emitted errors or left a conditional unterminated: `NonNeutral` is the
+/// refusing direction, so returning every proven bad macro stays sound for
+/// block-list callers while per-macro neutrality queries return
+/// `Unknown(PreprocessingError)` (WP-5344).
 pub(crate) fn non_neutral_external_macros(
     ast: &Ast,
     sm: &SourceManager,
     pp: &PpRecord,
 ) -> BTreeMap<String, NonNeutralMacroProvenance> {
     let mut out = BTreeMap::new();
-    if pp.scope() != PpRecordScope::Full
-        || pp.has_preprocessing_error()
-        || pp.has_unterminated_conditional()
-    {
+    if pp.scope() != PpRecordScope::Full {
         return out;
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);

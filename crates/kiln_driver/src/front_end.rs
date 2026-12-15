@@ -697,6 +697,11 @@ impl Hooks<'_> {
     /// Calls the closure on `unit` and `pp`, the lookup log taken from
     /// `pp` when one was asked for.
     pub(crate) fn see<'sm>(&mut self, unit: &Unit<'_, 'sm>, pp: &mut Preprocessor<'sm, '_>) {
+        if unit.engine.error_count() > 0
+            && let Some(rec) = pp.record()
+        {
+            rec.mark_front_end_error();
+        }
         if pp.record().is_some()
             && unit.engine.error_count() == 0
             && unit.lang.cplusplus

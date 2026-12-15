@@ -3060,20 +3060,27 @@ pub enum PlacementReason {
     InsideLinkageOrExport, OpeningSpansFiles, UnknownText,
     ConditionalArmChangesScope { chain: CondIx, arm: CondIx },
     OuterNotEnclosing, ConditionalEntry { file: FileId },
-    SystemIncludesUserText, NoRecord, PreprocessingError,
+    SystemIncludesUserText, NoRecord, PreprocessingError, FrontEndError,
 }
 ```
 
 Before step 1, the preprocessing record must be usable (a missing, truncated,
-or location-space-exhausted record gives `NoRecord`) and free of preprocessing
-errors and unterminated conditionals: if preprocessing emitted any error (or
-fatal) diagnostic—including via `-Werror`—or left any `#if`/`#ifdef`/`#ifndef`/
-`#elif*`/`#else` conditional unterminated in the main file or an entered header
-(or across a carried PCH snapshot prefix), every placement query
-(`placement_admissible*`, `placement_admissible_in*`,
-`placement_admissible_with_options`, and `RequalSession` placement validation)
-refuses immediately with `PlacementReason::PreprocessingError` under every
-`PlacementOptions` configuration (plain, A5, and A6; WP-5344).
+or location-space-exhausted record gives `NoRecord`) and the translation unit
+must be error-free:
+- If preprocessing emitted any error (or fatal) diagnostic—including via
+  `-Werror`—or left any `#if`/`#ifdef`/`#ifndef`/`#elif*`/`#else` conditional
+  unterminated in the main file or an entered header (or across a carried PCH
+  snapshot prefix), every placement query (`placement_admissible*`,
+  `placement_admissible_in*`, `placement_admissible_with_options`, and
+  `RequalSession` placement validation) refuses immediately with
+  `PlacementReason::PreprocessingError` under every `PlacementOptions`
+  configuration (plain, A5, and A6; WP-5344).
+- Otherwise, if the front end (lexer, parser, or semantic analysis) emitted any
+  error diagnostic in the translation unit (or across a carried PCH snapshot
+  prefix, recorded via `Ast::written_refs::unit_errors()` and `PpRecord`'s
+  front-end-error status bit), every placement query refuses immediately with
+  `PlacementReason::FrontEndError` under every `PlacementOptions` configuration
+  (WP-5344).
 
 The position must satisfy each step in order.
 
@@ -3257,7 +3264,11 @@ The position must satisfy each step in order.
        preprocessing emitted any error diagnostic or left a conditional
        unterminated in the main file or an entered header
        (`UnknownNeutralityReason::PreprocessingError`, checked before any
-       certification under both A6 OFF and A6 ON; WP-5344), because of an
+       certification under both A6 OFF and A6 ON; WP-5344), because the front
+       end (lexer, parser, or semantic analysis) emitted any error diagnostic
+       in the translation unit or a carried PCH prefix
+       (`UnknownNeutralityReason::FrontEndError`, checked immediately after
+       `PreprocessingError` under both A6 OFF and A6 ON; WP-5344), because of an
        unproved token paste (`##` or `%:%:`, reported as `TokenPaste` even through
        macro aliases), an unclosable macro alias
        (`UnknownNeutralityReason::MacroAlias`: a bare alias to an undefined name,
@@ -3306,7 +3317,14 @@ The position must satisfy each step in order.
      `non_neutral_external_macros(ast, sm, pp)` (and
      `FrontEnd::non_neutral_external_macros()`) enumerates every macro name in
      the command proven `NonNeutral` (including transitive macro-reference
-     closure) with its provenance.
+     closure) with its provenance. Because `NonNeutral` is the refusing
+     direction (safe for block-list callers), `non_neutral_external_macros`
+     continues to enumerate proven `NonNeutral` names even on units with
+     preprocessing errors, unterminated conditionals, or front-end errors,
+     while per-macro neutrality queries (`external_macro_neutrality` and
+     `external_macro_neutrality_with_options`) return
+     `Unknown(UnknownNeutralityReason::PreprocessingError)` or
+     `Unknown(UnknownNeutralityReason::FrontEndError)` (WP-5344).
    - **A6 (`A6-observed-configurations`, caller opt-in, OFF by default; WP-5282).**
      Controlled by `PlacementOptions::a6_observed_configurations: bool`
      (`false` by default; when `false`, step-7 behavior and evidence are

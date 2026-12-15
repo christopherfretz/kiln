@@ -1689,7 +1689,8 @@ fn validate_cut_boundary(
         | PlacementReason::OutsideIncludeGuard
         | PlacementReason::SkippedGroup
         | PlacementReason::NoRecord
-        | PlacementReason::PreprocessingError => refuse(None, R::NoEvidence),
+        | PlacementReason::PreprocessingError
+        | PlacementReason::FrontEndError => refuse(None, R::NoEvidence),
     };
 
     let (placement, live_base, live_at, gap_lo) =

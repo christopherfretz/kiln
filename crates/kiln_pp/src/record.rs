@@ -1496,6 +1496,10 @@ const PP_ERROR_BIT: u8 = 1 << 5;
 /// `#if`/`#ifdef`/`#ifndef` conditional in the main file or an entered header
 /// remained open at that file's EOF (WP-5344).
 const UNTERMINATED_COND_BIT: u8 = 1 << 6;
+/// Status bit in `SharedFlags` (above `RecordFlags::GAPS_MASK`): the front end
+/// (lexer, parser, or semantic analysis) emitted at least one error diagnostic
+/// while processing this translation unit (WP-5344).
+const FRONT_END_ERROR_BIT: u8 = 1 << 7;
 
 /// [`RecordFlags`] that the preprocessor may set through a shared
 /// reference ([`PpRecord::set_plain_flag`]) while queries read them from
@@ -1704,6 +1708,10 @@ record_methods! {
 
     /// The file ended inside the conditional whose latest row is `c`.
     pub(crate) fn set_unterminated(&mut self, c: u32) {
+        // Defense in depth: `Preprocessor::emit` already sets `PP_ERROR_BIT`
+        // for the unterminated-conditional error diagnostic, and this bit
+        // preserves the structural unterminated fact even if diagnostics were
+        // suppressed or constructed without `Preprocessor::emit`.
         self.flags.insert_status(UNTERMINATED_COND_BIT);
         if let Some(o) = self.conds.get(c as usize).map(|x| x.opener & IX_MASK)
             && let Some(x) = self.conds.get_mut(o as usize)
@@ -1716,6 +1724,12 @@ record_methods! {
     /// recording this translation unit (WP-5344).
     pub(crate) fn mark_preprocessing_error(&self) {
         self.flags.insert_status(PP_ERROR_BIT);
+    }
+
+    /// Notes that the front end emitted an error diagnostic while processing
+    /// this translation unit (WP-5344).
+    pub fn mark_front_end_error(&self) {
+        self.flags.insert_status(FRONT_END_ERROR_BIT);
     }
 
     /// Records a prior main file before `enter_next_main_file` replaces
@@ -2628,6 +2642,12 @@ record_methods! {
         self.flags.raw() & PP_ERROR_BIT != 0
     }
 
+    /// True if the front end emitted any error diagnostic while processing
+    /// this translation unit (or a carried PCH prefix; WP-5344).
+    pub fn has_front_end_error(&self) -> bool {
+        self.flags.raw() & FRONT_END_ERROR_BIT != 0
+    }
+
     /// O(1) check for the EOF unterminated-conditional flag set by the
     /// preprocessor (WP-5344).
     pub fn has_unterminated_conditional_flag(&self) -> bool {
@@ -2638,6 +2658,9 @@ record_methods! {
     /// the main file or an entered header was left unterminated (marked at
     /// file EOF or still lacking a closing `#endif`; WP-5344).
     pub fn has_unterminated_conditional(&self) -> bool {
+        // Defense in depth: fall back to scanning `self.conds` in case a
+        // record was built or restored with an open conditional row whose
+        // `UNTERMINATED_COND_BIT` was not set.
         self.flags.raw() & UNTERMINATED_COND_BIT != 0
             || self.conds.iter().any(|c| {
                 c.is_unterminated() || (c.kind() != CondKind::Endif && c.next().is_none())

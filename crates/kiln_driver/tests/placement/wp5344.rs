@@ -2,7 +2,7 @@
 //! across placement and per-command external-macro neutrality queries
 //! (spec/ast.md §4.3.1).
 
-use kiln_ast::ns_lookup::NsCounterfactual;
+use kiln_ast::ns_lookup::{NsCounterfactual, NsRef};
 use kiln_driver::{RequalReason, RequalSession};
 
 use super::*;
@@ -24,6 +24,7 @@ fn with_front_end_expect_errors(
     opts.pp_record = true;
     opts.pp_record_scope = scope;
     opts.decl_extents = true;
+    opts.written_refs = true;
     let mut argv: Vec<String> = vec![
         "-std=c++20".into(),
         compat.into(),
@@ -40,9 +41,43 @@ fn with_front_end_expect_errors(
         inspect(Unit { ast: fe.ast, sm: fe.sm, pp, main }, errors);
     })
     .unwrap();
-    assert!(res.errors > 0, "{compat} {extra_args:?} expected preprocessing error on:\n{src}");
+    assert!(res.errors > 0, "{compat} {extra_args:?} expected error on:\n{src}");
     assert_eq!(res.driver_errors, 0, "{compat} {extra_args:?} driver errors on:\n{src}");
     assert!(res.value.is_some(), "{compat} {extra_args:?} did not run callback on:\n{src}");
+}
+
+fn with_requal_front_end_clean(
+    dir: &std::path::Path,
+    compat: &str,
+    src: &str,
+    scope: PpRecordScope,
+    inspect: impl FnOnce(Unit<'_>) + Send,
+) {
+    let cpp = dir.join("unit.cpp");
+    std::fs::write(&cpp, src).unwrap();
+    let mut opts = kiln_driver::front_end::FrontEndOptions::default();
+    opts.working_directory = Some(dir.to_path_buf());
+    opts.pp_record = true;
+    opts.pp_record_scope = scope;
+    opts.decl_extents = true;
+    opts.written_refs = true;
+    let argv: Vec<String> = vec![
+        "-std=c++20".into(),
+        compat.into(),
+        "-I".into(),
+        dir.to_string_lossy().into_owned(),
+        "-fsyntax-only".into(),
+        "unit.cpp".into(),
+    ];
+    let res = kiln_driver::front_end::run_front_end("kiln++", &argv, opts, |fe| {
+        let main = fe.main_file.unwrap();
+        let pp = fe.pp.record().unwrap();
+        inspect(Unit { ast: fe.ast, sm: fe.sm, pp, main });
+    })
+    .unwrap();
+    assert_eq!(res.errors, 0, "{compat} unexpected errors on:\n{src}");
+    assert_eq!(res.driver_errors, 0, "{compat} driver errors on:\n{src}");
+    assert!(res.value.is_some(), "{compat} did not run callback on:\n{src}");
 }
 
 #[allow(clippy::too_many_lines)]
@@ -110,29 +145,7 @@ fn assert_all_modes_refuse_pp_error(
         );
     }
 
-    if let Some(moved) = u.ast.decls.ids().find(|&d| u.name(Some(d)) == Some("moved")) {
-        let loc = u.sm.loc(file, u32::try_from(cut).unwrap());
-        let targets = [(moved, loc)];
-        let res = RequalSession::with_placements_options(
-            u.ast,
-            u.sm,
-            u.pp,
-            &NsCounterfactual::NONE,
-            &targets,
-            &a6,
-        );
-        assert_eq!(
-            res.err(),
-            Some(RequalReason::NoEvidence),
-            "{label}: RequalSession::with_placements_options(a6) must refuse"
-        );
-    }
-
     if u.pp.scope() == PpRecordScope::Full {
-        assert!(
-            non_neutral_external_macros(u.ast, u.sm, u.pp).is_empty(),
-            "{label}: non_neutral_external_macros should stay empty on PP error"
-        );
         for &name in macro_names {
             assert_eq!(
                 external_macro_neutrality(u.ast, u.sm, u.pp, name),
@@ -519,5 +532,423 @@ fn wp5344_preprocessing_error_survives_pch_record_carry() {
     assert_eq!(
         external_macro_neutrality(&tu.ast, &sm2, rec, "ABSENT"),
         ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::PreprocessingError)
+    );
+}
+
+/// WP-5344: non-vacuous `RequalSession` placement certification twin: a real
+/// `origin -> dest` move certifies `Ok` on the clean unit and refuses with
+/// `RequalReason::NoEvidence` (under both `with_placements` and
+/// `with_placements_options(..., with_a6())`) once an unterminated main-file
+/// conditional, `#error`, or unterminated included-header conditional is added.
+#[test]
+fn wp5344_requal_session_with_placements_certifies_clean_and_refuses_errors() {
+    let dir = scratch::scratch("wp5344-requal-session");
+    std::fs::write(dir.join("h.h"), "#ifdef ALT\nnamespace broken {\n").unwrap();
+
+    let base = "\
+namespace target { int f(); }
+namespace origin { using namespace ::target; int moved() { return f(); } }
+namespace dest { }
+";
+    let a6 = PlacementOptions::with_a6();
+
+    let run_requal = |u: &Unit<'_>, src: &str| {
+        let origin = u.ns("origin");
+        let dest = u.ns("dest");
+        let moved =
+            u.ast.decls.ids().find(|&d| u.name(Some(d)) == Some("moved")).expect("moved decl");
+        let cut = after(src, "namespace dest {");
+        let loc = u.sm.loc(u.main, u32::try_from(cut).unwrap());
+        let add = [(NsRef::Real(dest), moved)];
+        let remove = [(NsRef::Real(origin), moved)];
+        let cf = NsCounterfactual { add: &add, remove: &remove, ..NsCounterfactual::NONE };
+        let placements = [(moved, loc)];
+        let plain = RequalSession::with_placements(u.ast, u.sm, u.pp, &cf, &placements).map(|_| ());
+        let with_a6 =
+            RequalSession::with_placements_options(u.ast, u.sm, u.pp, &cf, &placements, &a6)
+                .map(|_| ());
+        (plain, with_a6)
+    };
+
+    for compat in COMPATS {
+        with_requal_front_end_clean(dir.as_ref(), compat, base, PpRecordScope::Full, |u| {
+            let (plain, with_a6) = run_requal(&u, base);
+            assert_eq!(plain, Ok(()), "{compat} clean RequalSession::with_placements");
+            assert_eq!(
+                with_a6,
+                Ok(()),
+                "{compat} clean RequalSession::with_placements_options(a6)"
+            );
+        });
+
+        for (label, tail) in [
+            ("unterm_main", "#ifdef ALT\nnamespace q {\n"),
+            ("pp_error", "#error x\n"),
+            ("unterm_header", "#include \"h.h\"\n"),
+        ] {
+            let src = format!("{base}{tail}");
+            with_front_end_expect_errors(
+                dir.as_ref(),
+                compat,
+                &[],
+                &src,
+                PpRecordScope::Full,
+                |u, errs| {
+                    assert!(errs > 0, "{compat} {label}");
+                    let (plain, with_a6) = run_requal(&u, &src);
+                    assert_eq!(
+                        plain,
+                        Err(RequalReason::NoEvidence),
+                        "{compat} {label} RequalSession::with_placements"
+                    );
+                    assert_eq!(
+                        with_a6,
+                        Err(RequalReason::NoEvidence),
+                        "{compat} {label} RequalSession::with_placements_options(a6)"
+                    );
+                },
+            );
+        }
+    }
+}
+
+/// WP-5344: `non_neutral_external_macros` continues to enumerate proven
+/// `NonNeutral` macros on units with preprocessing errors or unterminated
+/// conditionals (safe refusing direction for block-list callers), while
+/// per-macro neutrality queries return `Unknown(PreprocessingError)`.
+#[test]
+fn wp5344_non_neutral_external_macros_still_enumerates_on_erroring_units() {
+    let dir = scratch::scratch("wp5344-non-neutral-enum");
+    let unterm_src = "\
+#define BAD_OPEN namespace bad {
+#define OK_M 1
+namespace legacy { int anchor(); int moved(); }
+#ifdef ALT
+namespace q {
+";
+    let error_src = "\
+#define BAD_OPEN namespace bad {
+#define OK_M 1
+namespace legacy { int anchor(); int moved(); }
+#error forced failure
+";
+    let off = PlacementOptions::off();
+    let a6 = PlacementOptions::with_a6();
+
+    for compat in COMPATS {
+        for (label, src) in [("unterminated_arm", unterm_src), ("pp_error", error_src)] {
+            with_front_end_expect_errors(
+                dir.as_ref(),
+                compat,
+                &[],
+                src,
+                PpRecordScope::Full,
+                |u, errs| {
+                    assert!(errs > 0, "{compat} {label}");
+                    let non_neutral = non_neutral_external_macros(u.ast, u.sm, u.pp);
+                    assert!(
+                        non_neutral.contains_key("BAD_OPEN"),
+                        "{compat} {label}: non_neutral_external_macros must retain proven NonNeutral macro: {non_neutral:?}"
+                    );
+                    assert!(
+                        !non_neutral.contains_key("OK_M"),
+                        "{compat} {label}: head-neutral macro must not be reported NonNeutral: {non_neutral:?}"
+                    );
+                    for name in ["BAD_OPEN", "OK_M", "ABSENT"] {
+                        assert_eq!(
+                            external_macro_neutrality(u.ast, u.sm, u.pp, name),
+                            ExternalMacroNeutrality::Unknown(
+                                UnknownNeutralityReason::PreprocessingError
+                            ),
+                            "{compat} {label}: external_macro_neutrality({name})"
+                        );
+                        for opts in [&off, &a6] {
+                            assert_eq!(
+                                external_macro_neutrality_with_options(
+                                    u.ast, u.sm, u.pp, name, opts
+                                )
+                                .verdict,
+                                ExternalMacroNeutrality::Unknown(
+                                    UnknownNeutralityReason::PreprocessingError
+                                ),
+                                "{compat} {label}: external_macro_neutrality_with_options({name})"
+                            );
+                        }
+                    }
+                },
+            );
+        }
+    }
+}
+
+/// WP-5344: non-preprocessing front-end errors (unterminated character literal
+/// parse error, `export module` after declarations, and semantic undeclared
+/// identifier error) refuse all placement routes with `FrontEndError`, refuse
+/// per-macro neutrality with `Unknown(FrontEndError)`, refuse certifying
+/// `RequalSession` moves with `NoEvidence`, and keep
+/// `non_neutral_external_macros` enumerating proven `NonNeutral` names at
+/// compat 19 and 22.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn wp5344_front_end_errors_refuse_placement_neutrality_and_requal() {
+    let dir = scratch::scratch("wp5344-front-end-errors");
+    let base = "\
+#define BAD_OPEN namespace bad {
+#define OK_M 1
+namespace target { int f(); }
+namespace origin { using namespace ::target; int moved() { return f(); } }
+namespace dest { }
+";
+
+    let off = PlacementOptions::off();
+    let a6 = PlacementOptions::with_a6();
+    let a5_discover_a6 =
+        PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true);
+    let a5_allow_a6 = PlacementOptions::with_a5_allowlist(["OK_M", "ABSENT"])
+        .with_a6_observed_configurations(true);
+
+    let cases = [
+        ("unterminated_char_literal", "int c = 'a;\n"),
+        ("export_module_after_decls", "export module m;\n"),
+        ("sema_undeclared_ident", "int bad = unknown_ident;\n"),
+    ];
+
+    for compat in COMPATS {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            for (label, tail) in cases {
+                let src = format!("{base}{tail}");
+                let cut = after(&src, "namespace dest {");
+                with_front_end_expect_errors(dir.as_ref(), compat, &[], &src, scope, |u, errs| {
+                    let ctx = format!("{compat} {scope:?} {label}");
+                    assert!(errs > 0, "{ctx}");
+                    assert!(
+                        !u.pp.has_preprocessing_error() && !u.pp.has_unterminated_conditional(),
+                        "{ctx}: non-PP front-end error should not set PP error bits"
+                    );
+                    assert!(
+                        u.ast.written_refs.unit_errors() && u.pp.has_front_end_error(),
+                        "{ctx}: front-end error must be visible on Ast and PpRecord"
+                    );
+
+                    assert_eq!(u.at(cut), Err(R::FrontEndError), "{ctx}: placement_admissible");
+                    for (mode, opts) in [
+                        ("off", &off),
+                        ("with_a6", &a6),
+                        ("a5_discover+a6", &a5_discover_a6),
+                        ("a5_allowlist+a6", &a5_allow_a6),
+                    ] {
+                        assert_eq!(
+                            u.at_opts(cut, opts),
+                            Err(R::FrontEndError),
+                            "{ctx}: placement_admissible_with_options({mode})"
+                        );
+                        assert_eq!(
+                            placement_admissible_in_with_options(
+                                u.ast,
+                                u.sm,
+                                u.pp,
+                                u.main,
+                                u32::try_from(cut).unwrap(),
+                                u.ast.tu,
+                                opts,
+                            ),
+                            Err(R::FrontEndError),
+                            "{ctx}: placement_admissible_in_with_options(tu, {mode})"
+                        );
+                    }
+
+                    let dest = u.ns("dest");
+                    let origin = u.ns("origin");
+                    let moved = u
+                        .ast
+                        .decls
+                        .ids()
+                        .find(|&d| u.name(Some(d)) == Some("moved"))
+                        .expect("moved decl");
+                    assert_eq!(
+                        placement_admissible_in(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            u.main,
+                            u32::try_from(cut).unwrap(),
+                            dest,
+                        ),
+                        Err(R::FrontEndError),
+                        "{ctx}: placement_admissible_in(dest)"
+                    );
+                    assert_eq!(
+                        placement_admissible_in_with_options(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            u.main,
+                            u32::try_from(cut).unwrap(),
+                            dest,
+                            &a6,
+                        ),
+                        Err(R::FrontEndError),
+                        "{ctx}: placement_admissible_in_with_options(dest, a6)"
+                    );
+
+                    let loc = u.sm.loc(u.main, u32::try_from(cut).unwrap());
+                    let add = [(NsRef::Real(dest), moved)];
+                    let remove = [(NsRef::Real(origin), moved)];
+                    let cf =
+                        NsCounterfactual { add: &add, remove: &remove, ..NsCounterfactual::NONE };
+                    let placements = [(moved, loc)];
+                    assert_eq!(
+                        RequalSession::with_placements(u.ast, u.sm, u.pp, &cf, &placements).err(),
+                        Some(RequalReason::NoEvidence),
+                        "{ctx}: RequalSession::with_placements"
+                    );
+                    assert_eq!(
+                        RequalSession::with_placements_options(
+                            u.ast,
+                            u.sm,
+                            u.pp,
+                            &cf,
+                            &placements,
+                            &a6,
+                        )
+                        .err(),
+                        Some(RequalReason::NoEvidence),
+                        "{ctx}: RequalSession::with_placements_options(a6)"
+                    );
+
+                    if scope == PpRecordScope::Full {
+                        let non_neutral = non_neutral_external_macros(u.ast, u.sm, u.pp);
+                        assert!(
+                            non_neutral.contains_key("BAD_OPEN"),
+                            "{ctx}: non_neutral_external_macros must retain BAD_OPEN: {non_neutral:?}"
+                        );
+                        assert!(
+                            !non_neutral.contains_key("OK_M"),
+                            "{ctx}: OK_M must not be reported NonNeutral: {non_neutral:?}"
+                        );
+                        for name in ["BAD_OPEN", "OK_M", "ABSENT"] {
+                            assert_eq!(
+                                external_macro_neutrality(u.ast, u.sm, u.pp, name),
+                                ExternalMacroNeutrality::Unknown(
+                                    UnknownNeutralityReason::FrontEndError
+                                ),
+                                "{ctx}: external_macro_neutrality({name})"
+                            );
+                            for (mode, opts) in [
+                                ("off", &off),
+                                ("with_a6", &a6),
+                                ("a5_discover+a6", &a5_discover_a6),
+                            ] {
+                                let ev = external_macro_neutrality_with_options(
+                                    u.ast, u.sm, u.pp, name, opts,
+                                );
+                                assert_eq!(
+                                    ev.verdict,
+                                    ExternalMacroNeutrality::Unknown(
+                                        UnknownNeutralityReason::FrontEndError
+                                    ),
+                                    "{ctx}: external_macro_neutrality_with_options({name}, {mode})"
+                                );
+                                assert_eq!(
+                                    ev.assumptions,
+                                    PlacementAssumptions::NONE,
+                                    "{ctx}: {name} {mode}"
+                                );
+                                assert_eq!(
+                                    ev.assumed_observed_arms,
+                                    AssumedObservedArms::None,
+                                    "{ctx}: {name} {mode}"
+                                );
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+/// WP-5344: front-end error status survives PCH snapshot record carry without
+/// disturbing `PpRecord::gaps()` / `is_complete()`.
+#[test]
+fn wp5344_front_end_error_survives_pch_record_carry() {
+    let prefix = "int bad = unknown_ident;\n";
+    let tail = "namespace legacy { int anchor(); int moved(); }\n";
+
+    let sm = SourceManager::new();
+    let interner = Arc::new(Interner::new());
+    let pre_f = sm.add_virtual("pre_fe.h", prefix.to_owned()).unwrap();
+    let engine = DiagEngine::new(&sm, &DiagOptions::default(), MemorySink::new());
+    let mut po = PpOptions::new(Std::Cxx20);
+    po.pp_record = true;
+    po.pp_record_scope = PpRecordScope::Full;
+    let mut pp = Preprocessor::new(&sm, &engine, &interner, po);
+    pp.enter_main_file(pre_f);
+    let parse_opts = ParseOptions { std: Std::Cxx20, decl_extents: true, ..Default::default() };
+    let (_pre_tu, mut pp) = kiln_parse::parse_preprocessed(
+        pp,
+        Arc::clone(&interner),
+        &engine,
+        Target::for_arch(Arch::X86_64),
+        &parse_opts,
+        ConstexprLimits::default(),
+    );
+    pp.end_main_file().unwrap();
+    assert!(engine.error_count() > 0);
+    let pre_rec = pp.record().unwrap();
+    assert!(!pre_rec.has_preprocessing_error());
+    assert!(pre_rec.has_front_end_error());
+    assert!(pre_rec.is_complete(), "gaps must stay empty: {:?}", pre_rec.gaps());
+
+    let mut w = kiln_snap::Writer::new();
+    w.put(&sm);
+    w.put(&interner);
+    pp.snap_put(&mut w).unwrap();
+    pp.snap_put_record(&mut w);
+    let bytes = w.into_bytes();
+
+    let mut r = kiln_snap::Reader::new(&bytes);
+    let sm2: SourceManager = r.get().unwrap();
+    let interner2: Arc<Interner> = r.get().unwrap();
+    let engine2 = DiagEngine::new(&sm2, &DiagOptions::default(), MemorySink::new());
+    let mut po2 = PpOptions::new(Std::Cxx20);
+    po2.pp_record = true;
+    po2.pp_record_scope = PpRecordScope::Full;
+    let mut pp2 = Preprocessor::new(&sm2, &engine2, &interner2, po2);
+    pp2.snap_restore(&mut r).unwrap();
+    assert_eq!(pp2.snap_restore_record(&mut r).unwrap(), kiln_pp::RecordCarry::Restored);
+    r.finish().unwrap();
+
+    let tail_f = sm2.add_virtual("tail_fe.cpp", tail.to_owned()).unwrap();
+    pp2.enter_next_main_file(tail_f).unwrap();
+    let (tu, pp2) = kiln_parse::parse_preprocessed(
+        pp2,
+        Arc::clone(&interner2),
+        &engine2,
+        Target::for_arch(Arch::X86_64),
+        &parse_opts,
+        ConstexprLimits::default(),
+    );
+    assert_eq!(engine2.error_count(), 0);
+    let rec = pp2.record().unwrap();
+    assert!(!rec.has_preprocessing_error());
+    assert!(rec.has_front_end_error(), "carried PCH record must preserve front-end error flag");
+    assert!(rec.is_complete(), "carried PCH record gaps must stay empty: {:?}", rec.gaps());
+    let cut = u32::try_from(before(tail, "int moved();")).unwrap();
+    assert_eq!(placement_admissible(&tu.ast, &sm2, rec, tail_f, cut), Err(R::FrontEndError));
+    assert_eq!(
+        placement_admissible_with_options(
+            &tu.ast,
+            &sm2,
+            rec,
+            tail_f,
+            cut,
+            &PlacementOptions::with_a6(),
+        ),
+        Err(R::FrontEndError)
+    );
+    assert_eq!(
+        external_macro_neutrality(&tu.ast, &sm2, rec, "ABSENT"),
+        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::FrontEndError)
     );
 }

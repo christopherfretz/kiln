@@ -734,7 +734,13 @@ pub fn parse_preprocessed_retained<'a, 'sm>(
 ) -> (Sema<'a, 'sm>, Preprocessor<'sm, 'a>) {
     let (p, _) = parse_to_end(pp, interner, diags, target, opts, limits, host);
     let (s, src) = kiln_snap::timing::timed_part("finish unit", || p.finish());
-    (s, src.into_preprocessor())
+    let pp = src.into_preprocessor();
+    if s.has_errors()
+        && let Some(rec) = pp.record()
+    {
+        rec.mark_front_end_error();
+    }
+    (s, pp)
 }
 
 /// The parse of [`parse_preprocessed_with_host`] up to the parser's last
@@ -814,9 +820,14 @@ fn finish_tu<'a, 'sm>(
     // No instantiation follows: the discarded-only marks are decided
     // (spec/ast.md §18.14.14), before the verifier reads them.
     s.finalize_discard_marks();
-    // Selection coverage answers `UnitErrors` (spec/ast.md §18.19).
+    // Selection coverage answers `UnitErrors` (spec/ast.md §18.19), and
+    // placement / neutrality queries refuse units with front-end errors
+    // (spec/ast.md §4.3.1, WP-5344).
     if s.has_errors() {
         s.ast.written_refs.note_unit_errors();
+        if let Some(rec) = src.preprocessor().record() {
+            rec.mark_front_end_error();
+        }
     }
     finish_instantiation_verdict(&mut s, opts);
     if opts.verify_subst_failed {
