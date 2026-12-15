@@ -381,7 +381,7 @@ impl Sema<'_, '_> {
     /// from a template pattern was built without resolving them (`V()`
     /// with `V`'s implicit default constructor, WP-802), as clang's
     /// `canThrow` resolves each (`ResolveExceptionSpec`).
-    fn resolve_operand_exc_specs(&mut self, e: ExprId, loc: Loc) {
+    pub(crate) fn resolve_operand_exc_specs(&mut self, e: ExprId, loc: Loc) {
         let mut fns = Vec::new();
         let exprs = &self.ast.exprs;
         let mut stack = vec![e];
@@ -436,6 +436,25 @@ impl Sema<'_, '_> {
         }
         for f in fns {
             self.resolve_exc_for_type(f, loc);
+            if self.in_template() && !self.exc_unparsed(f) {
+                let first = self.ast.first(f);
+                let is_deferred =
+                    self.ast.decls.get(first).ty().is_some_and(|ty| {
+                        matches!(self.written_exc_spec(ty), ExcSpec::Deferred(_))
+                    });
+                if is_deferred
+                    && !self.ast.decls.get(first).has(DeclFlags::DEPENDENT_CTX)
+                    && !self.ast.decls.get(f).ty().is_some_and(|t| self.is_dependent_type(t))
+                    && self.ast.decls.get(first).ctx().is_some_and(|ctx| {
+                        self.ast.definition(ctx).is_some_and(|def| {
+                            !self.is_being_defined(def)
+                                && !self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX)
+                        })
+                    })
+                {
+                    self.resolve_exception_spec(f, loc);
+                }
+            }
         }
     }
 

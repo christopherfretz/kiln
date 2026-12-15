@@ -499,7 +499,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 338 (WP-5094) adds `TemplState::atom_memo_miss` and
 /// `TemplState::atom_memo_late` for atomic-constraint memo taint and late
 /// waits carried alongside `ConceptState::atom_cache`.
-pub(crate) const FORMAT_VERSION: u32 = 338;
+/// Version 344 (WP-5084) stores indirect-call proof in the Oven memo's
+/// `proof_flags` byte and carries lambda body evidence in `body_miss`.
+/// Provisional versions 341 and 342 can lack misses from required
+/// evaluations inside constexpr bodies and must replay the prefix.
+pub(crate) const FORMAT_VERSION: u32 = 344;
 /// The length of the magic and the format version.
 pub(crate) const HEADER_LEN: usize = 12;
 
@@ -3411,7 +3415,7 @@ int g = a + b;
     }
 
     #[test]
-    fn instantiation_verdict_stays_open_after_native_pch_restore() {
+    fn instantiation_verdict_observes_only_suffix_owners_after_native_pch_restore() {
         use kiln_ast::written_refs::{InstantiationStatus, InstantiationUnknown, RefRole};
 
         use super::Capture;
@@ -3419,8 +3423,23 @@ int g = a + b;
         let d = std::env::temp_dir().join(format!("kiln-wp5265-pch-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         let (header, pch, source) = (d.join("pattern.h"), d.join("pattern.pch"), d.join("use.cpp"));
-        std::fs::write(&header, "template<class T> bool f(T x) { return x == x; }\n").unwrap();
-        std::fs::write(&source, "\n").unwrap();
+        std::fs::write(
+            &header,
+            "template<class T> bool f(T x) { return x == x; }\ntemplate<class T> bool split(T);\ntemplate<class T> struct C;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            &source,
+            "template<class T> bool split(T x) { return x != x; }\n\
+            template<class T> T unused(T x) { return x - x; }\n\
+            template<class T> T used(T x) { return x + x; }\n\
+            template<class T> struct C { T m(T x) { return x % x; } };\n\
+            template<class T> T suppressed(T x) { return x * x; }\n\
+            extern template int suppressed<int>(int);\n\
+            template<class T> T branch(T x) { if constexpr (sizeof(T) > 10) return x / x; else return x; }\n\
+            int result = used(42); bool prefix_use = f(42); int taken = branch(1);\n",
+        )
+        .unwrap();
         let (header, pch, source) =
             (header.to_str().unwrap(), pch.to_str().unwrap(), source.to_str().unwrap());
         for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
@@ -3446,16 +3465,29 @@ int g = a + b;
             assert_eq!(rc, 0, "{}", err.text());
             with_restored_pch(pch, source, &flags, |sm, _, ast, _| {
                 let refs = &ast.written_refs;
-                let (site, row) =
-                    refs.iter().find(|(_, row)| row.role == RefRole::Operator).unwrap();
-                assert!(sm.is_snapshot_prefix_loc(row.range.lo));
                 let index = refs.selection_coverage_index(ast, sm);
-                let result = refs.instantiation_verdict(ast, &index, site);
-                assert!(result.pattern.is_some());
-                assert_eq!(
-                    result.status,
-                    InstantiationStatus::Unknown(InstantiationUnknown::Artifact)
-                );
+                let artifact = InstantiationStatus::Unknown(InstantiationUnknown::Artifact);
+                for (op, status) in [
+                    ("==", artifact),
+                    ("!=", artifact),
+                    ("%", artifact),
+                    ("*", InstantiationStatus::Unknown(InstantiationUnknown::ExternDeclaration)),
+                    ("/", InstantiationStatus::Instantiated { resolved: false, discarded: true }),
+                    ("-", InstantiationStatus::NeverInstantiated),
+                    ("+", InstantiationStatus::Instantiated { resolved: true, discarded: false }),
+                ] {
+                    let (site, row) = refs
+                        .iter()
+                        .find(|(_, row)| {
+                            row.role == RefRole::Operator && sm.span_text(row.range) == Some(op)
+                        })
+                        .unwrap();
+                    assert_eq!(sm.is_snapshot_prefix_loc(row.range.lo), op == "==");
+                    let result = refs.instantiation_verdict(ast, &index, site);
+                    assert!(result.pattern.is_some());
+                    assert_eq!(result.status, status, "{compat} {op}");
+                }
+                assert!(refs.instantiation_verdict_faults(ast, &index).is_empty());
             });
         }
         let _ = std::fs::remove_dir_all(&d);
