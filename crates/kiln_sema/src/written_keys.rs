@@ -8052,8 +8052,10 @@ impl Sema<'_, '_> {
     /// Whether a non-local variable `d` read by expression `e` inside a
     /// variable initialization walk charges the initialized variable: always
     /// when `d`'s own read scope missed, and inside a walked `constexpr`
-    /// function body (`in_run`, WP-5098) also when `d`'s partial/class
-    /// selection or `VarInit` account is not certified.
+    /// function body (`in_run`, WP-5098) with defensive guards when `d`'s
+    /// partial/class selection or `VarInit` account is not certified (for
+    /// already-parsed bodies, the body extent bit already decides those
+    /// shapes).
     fn var_init_var_charges(&mut self, d: DeclId, e: ExprId, in_run: bool) -> bool {
         if self.var_init_read_missed(d) {
             return true;
