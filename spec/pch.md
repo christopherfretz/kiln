@@ -547,6 +547,15 @@ Version 336 (WP-5232) adds function-template deduction-input provenance
 restore for liveness, bounds, completeness invariants, and AST handle ranges
 (spec/ast.md §18.14.12).
 
+Version 337 (WP-5268) adds the transient `Diag::using_decl_id` field
+to the schema descriptor. The snapshot encoder skips the field.
+
+Version 338 (WP-5094) carries `TemplState::atom_memo_miss` and
+`TemplState::atom_memo_late` in the template state alongside
+`ConceptState::atom_cache`, so an atomic-constraint cache hit after the
+prefix replays its taint bit or late wait into the reader just as the
+first evaluation did (spec/ast.md §18.14.11, rule O).
+
 Version 342 (WP-5084) records indirect-call proof in the Oven memo entry's
 `proof_flags` byte. The `body_miss` set carries lambda body evidence and
 misses from required evaluations inside constexpr bodies

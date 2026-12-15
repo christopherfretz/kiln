@@ -1320,8 +1320,12 @@ impl Sema<'_, '_> {
             let stat_nodes = (self.ast.node_count(), self.ast.node_live_bytes(), held.len());
             // The memo (WP-661, `explicit_memo.rs`): a repeat of a
             // substitution that only computed types is answered in the
-            // same frame. Disabled when substitution keys are on so a
-            // `Deduction` scope always observes explicit-substitution rows.
+            // same frame. Disabled whenever substitution keys are on so a
+            // `Deduction` scope always observes explicit-substitution rows
+            // and runs completion links (X3) and extent accounting in full
+            // (WP-5094 audit: the memo's "created no node" check proves value
+            // reuse only, never account conservation, so keeping it off under
+            // `subst_keys_on()` closes the gap).
             let memo_key = if self.full_deduction || self.ast.written_refs.subst_keys_on() {
                 None
             } else {

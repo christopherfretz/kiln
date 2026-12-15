@@ -494,6 +494,11 @@ pub(crate) const MAGIC: [u8; 8] = *b"KILNSNAP";
 /// Version 336 (WP-5232) adds function-template deduction-input provenance
 /// (`subst_deduction_inputs`, `subst_deduction_input_params`,
 /// `subst_deduction_input_operands`) to `WrittenRefsSection`.
+/// Version 337 (WP-5268) describes the transient using-declaration ID
+/// on `Diag`. The ID is skipped by the snapshot encoder.
+/// Version 338 (WP-5094) adds `TemplState::atom_memo_miss` and
+/// `TemplState::atom_memo_late` for atomic-constraint memo taint and late
+/// waits carried alongside `ConceptState::atom_cache`.
 /// Version 342 (WP-5084) stores indirect-call proof in the Oven memo's
 /// `proof_flags` byte and carries lambda body evidence in `body_miss`.
 /// Provisional version 341 can lack misses from required evaluations inside
