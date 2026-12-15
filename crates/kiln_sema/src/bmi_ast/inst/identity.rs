@@ -415,6 +415,36 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         Some(())
     }
 
+    // Numbering is per context and lambda signature. The number alone
+    // conflates overloads, and the spelling location changes across edits.
+    // Recurse through the semantic owner and parameter types so a namespace
+    // move can project each of them independently.
+    pub(super) fn identity_closure(
+        &mut self,
+        d: DeclId,
+        lambda: kiln_ast::ids::LambdaId,
+        depth: u32,
+    ) -> Option<()> {
+        self.room(depth)?;
+        let ast = self.ast;
+        let data = ast.exprs.lambdas.get(lambda);
+        if data.mangling.number == 0 {
+            return None;
+        }
+        let call = data.call_op?;
+        let owner = ast.closure_owner(d)?;
+        let template = ast.described_template(call).and_then(|t| ast.template_info(t));
+        self.out.push(b'L');
+        self.ent(owner, depth + 1)?;
+        put_u32(&mut self.out, data.mangling.number);
+        self.out.push(u8::from(template.is_some()));
+        if let Some(t) = template {
+            self.identity_head(t.params, depth + 1)?;
+        }
+        // A lambda's ABI signature omits the result type deduced from the body.
+        self.identity_function_signature(call, false, depth + 1, false)
+    }
+
     pub(super) fn identity_inst_decl(
         &mut self,
         d: DeclId,

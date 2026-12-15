@@ -3670,14 +3670,15 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// Ul <lambda-sig> E [ <number> ] _` when it has a mangling number, else
     /// clang's `$_N` ([`AnonIds`]).
     fn closure_name(&mut self, d: DeclId, l: kiln_ast::ids::LambdaId) {
-        self.anon.unresolved();
         let ast = self.ast;
         let data = ast.exprs.lambdas.get(l);
         let number = data.mangling.number;
         if number == 0 {
+            self.anon.unresolved();
             self.anon_struct_id(d);
             return;
         }
+        self.anon.visit(d);
         self.out.push_str("Ul");
         self.lambda_sig(data.call_op);
         self.out.push('E');
