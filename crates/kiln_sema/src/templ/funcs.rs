@@ -162,6 +162,7 @@ impl Sema<'_, '_> {
         }
         // The specialization memo will retain this signature. Deduction's
         // surrounding argument frame is temporary (spec/ast.md §18.19).
+        self.ast.written_refs.note_instantiation_touch(pattern, tmpl);
         self.note_quiet_specialization(tmpl);
         // A specialization escalates on its own (P2564): clang does not
         // carry an escalated pattern's `immediate` over.
@@ -225,7 +226,6 @@ impl Sema<'_, '_> {
         // The template's own declaration reads are the specialization's
         // (spec/ast.md §18.14.11, WP-5062).
         self.link_template_extent(tmpl);
-        self.note_spec_enum_args(spec);
         let r = self.in_inst_context(ctx, |s| {
             s.access_ctx = Some(access);
             let saved = if guide { s.requires_access_replay.replace(false) } else { None };
@@ -356,6 +356,7 @@ impl Sema<'_, '_> {
         let Some(pattern) = self.pattern_of(self.inst_template(tmpl)) else { return Err(()) };
         let Some((_, margs)) = self.spec_args(spec) else { return Err(()) };
         // A later deduction uses the completed explicit-specifier on `spec`.
+        self.ast.written_refs.note_instantiation_touch(spec, tmpl);
         self.note_quiet_specialization(tmpl);
         let ctx = self.ast.decls.get(spec).ctx().unwrap_or(self.ast.tu);
         let pairs = self.inst_context_pairs(self.spec_pairs_ctx(spec, tmpl));
@@ -642,6 +643,12 @@ impl Sema<'_, '_> {
                     .is_some_and(|x| x.spec.constexpr_kind() != ConstexprKind::None);
             if sub.stmt_failed || inits_failed || named_failed {
                 s.invalidate(f);
+            } else {
+                sub.sema.ast.written_refs.note_instantiation_discards(
+                    pdef,
+                    &discarded,
+                    sub.sema.diags.sm(),
+                );
             }
             s.act_on_finish_function_def(f, b, rbrace);
         });
@@ -817,7 +824,7 @@ impl Sema<'_, '_> {
                     self.note_explicit_inst_type(m, inst_loc, ty);
                     self.explicit_inst_attrs(m, &ds.attrs);
                     self.explicit_inst_annotations(m, ds, d, name_loc);
-                    self.note_explicit_inst_named(m);
+                    self.note_explicit_inst_named(m, ext.is_some());
                     self.note_written_inst_target(name_loc, m);
                     self.act_on_explicit_member_inst(
                         m,
@@ -840,7 +847,7 @@ impl Sema<'_, '_> {
             let inst_loc = ext.unwrap_or(template_loc);
             self.record_fn_inst_written_args(m.spec, d, name_loc);
             self.note_explicit_inst_type(m.spec, inst_loc, ty);
-            self.note_explicit_inst_named(m.spec);
+            self.note_explicit_inst_named(m.spec, ext.is_some());
             self.note_written_inst_target(name_loc, m.template);
             if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
                 self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, d.qualifier_nns);
@@ -939,7 +946,7 @@ impl Sema<'_, '_> {
         };
         self.record_fn_inst_written_args(m.spec, d, loc);
         self.note_explicit_inst_type(m.spec, inst_loc, ty);
-        self.note_explicit_inst_named(m.spec);
+        self.note_explicit_inst_named(m.spec, ext.is_some());
         self.note_written_inst_target(loc, m.template);
         if !self.check_inst_exc_spec(m.spec, ty, ds.loc) {
             self.builder().push_explicit_inst_qualifier(m.spec, inst_loc, qual_nns);

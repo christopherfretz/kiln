@@ -55,6 +55,7 @@ pub use rank::{
     FloatOrder, float_order, int_signed, int_width, integer_rank, is_arithmetic_or_unscoped_enum,
     is_integral_or_unscoped_enum, is_scoped_enum, is_unscoped_enum, promoted_type,
 };
+pub(crate) use scs::note_enum_rank_reads;
 pub use scs::{
     ConvRank, FirstStep, FixedEnumPromotion, IcsCompare, ListArray, RefBinding, SecondStep,
     StandardConversion, ThirdStep, compare_standard_conversions, deprecated_string_conversion,
@@ -203,9 +204,33 @@ pub(crate) fn cast_to(
     to: QualType,
     path: Option<kiln_ast::ListId>,
 ) -> ExprId {
+    cast_to_impl(s, ck, e, to, path, true)
+}
+
+/// Applies a conversion whose destination type was already chosen. In an
+/// unevaluated operand, conversion from an unscoped enum to a fixed
+/// arithmetic type needs no enum value. Promotion and overload ranking
+/// can still read its representation to choose a type or candidate.
+fn cast_to_fixed_arithmetic(s: &mut Sema<'_, '_>, ck: CastKind, e: ExprId, to: QualType) -> ExprId {
+    let reads_value =
+        s.unevaluated == 0 || !s.ast.types.is_arithmetic(to) || !is_unscoped_enum(s, ty(s, e));
+    cast_to_impl(s, ck, e, to, None, reads_value)
+}
+
+fn cast_to_impl(
+    s: &mut Sema<'_, '_>,
+    ck: CastKind,
+    e: ExprId,
+    to: QualType,
+    path: Option<kiln_ast::ListId>,
+    reads_value: bool,
+) -> ExprId {
     let from = ty(s, e);
     if s.ast.types.canonical(from) == s.ast.types.canonical(to) {
         return e;
+    }
+    if reads_value {
+        note_enum_cast_fact_reads(s, ck, from, to);
     }
     // clang retypes an implicit cast of the same kind in place instead of
     // stacking a second one (`(unsigned char)i + 1L` converts the
@@ -240,11 +265,23 @@ pub(crate) fn cast_to(
         }
         return id;
     }
-    raw_cast(s, ck, e, to, ValueCategory::PRValue, path)
+    build_implicit_cast(s, ck, e, to, ValueCategory::PRValue, path)
 }
 
 /// An implicit cast, unconditionally.
 pub(crate) fn raw_cast(
+    s: &mut Sema<'_, '_>,
+    ck: CastKind,
+    e: ExprId,
+    to: QualType,
+    vk: ValueCategory,
+    path: Option<kiln_ast::ListId>,
+) -> ExprId {
+    note_enum_cast_fact_reads(s, ck, ty(s, e), to);
+    build_implicit_cast(s, ck, e, to, vk, path)
+}
+
+fn build_implicit_cast(
     s: &mut Sema<'_, '_>,
     ck: CastKind,
     e: ExprId,
@@ -267,6 +304,26 @@ pub(crate) fn raw_cast(
         s.note_token_less_builtin_conv(id, loc);
     }
     id
+}
+
+/// A numeric conversion reads the representation of its source and destination enums.
+pub(crate) fn note_enum_cast_fact_reads(
+    s: &mut Sema<'_, '_>,
+    kind: CastKind,
+    from: QualType,
+    to: QualType,
+) {
+    if matches!(
+        kind,
+        CastKind::IntegralCast
+            | CastKind::IntegralToBoolean
+            | CastKind::IntegralToFloating
+            | CastKind::IntegralToPointer
+            | CastKind::FloatingToIntegral
+    ) {
+        s.note_enum_fact_read(from);
+        s.note_enum_fact_read(to);
+    }
 }
 
 /// The pointer type an array of type `q` decays to ([conv.array]): the

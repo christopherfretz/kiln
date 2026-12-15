@@ -40967,13 +40967,15 @@ static_assert(k64::value == {yes});
 /// names a missed alias (`XB16I`..`XB16K`), through its call operator's
 /// pattern bit (WP-5089); and the readers of a concept whose definition's
 /// constraint reads a missed part in a lambda's body (`XB12`, `XB16H`),
-/// through the concept's bit (WP-5125). A variable whose initializer read
-/// a missed class charges through its own bit (WP-5058) where it is read
-/// before its definition (`XA11`, `XA11S`) or by a template-head default
-/// argument (`XB4`). An explicit or partial specialization declared by a
-/// missed argument sets its primary template's head bit (WP-5106), read by
-/// `XA12`, `XA12V` and `XA13`, and so does a class template's default
-/// template argument, read by `XB4B` and `XB10`.
+/// through the concept's bit (WP-5125). An initializer publishes its miss
+/// under the variable's first declaration (WP-5058). This charges readers
+/// that bound that declaration before the definition (`XA11`, `XA11S`) or
+/// that read it from a template-head default (`XB4`). A missed explicit
+/// specialization head sets the primary
+/// template's bit, read by `XA12` and `XA12V`. A missed class partial
+/// specialization head sets its own bit, read when `XA13` chooses a pattern
+/// (WP-5106). A missed class template default argument sets its template's
+/// bit, read by `XB4B` and `XB10`.
 const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XB4B<int>",
     "alias:XB10<int>",
@@ -41043,20 +41045,31 @@ const WP5062_COVERAGE_CHARGED: [&str; 67] = [
     "alias:XS11<int>",
     "alias:XS12<int>",
 ];
-/// Its keys complete under both values: the clean twin, a trait the
-/// initialization read scope of the variable that holds it accounts
-/// (`XO3`, WP-5058: proved, not default-denied), and the readers of the
-/// open paths (the rule's "not held" clauses and the paths outside it,
-/// WP-5111), complete while their values flip.
-const WP5062_COVERAGE_COMPLETE: [&str; 4] =
-    ["alias:Ret<UC1>", "alias:XO3<int>", "alias:XB9<int>", "alias:XB13<int>"];
+/// The clean twins, type-identity and earlier-instantiation controls,
+/// accounted trait `XO3` (WP-5058), and open readers `XB9` and `XB13`
+/// stay complete in both worlds.
+const WP5062_COVERAGE_COMPLETE: [&str; 15] = [
+    "alias:Ret<UC1>",
+    "alias:XO3<int>",
+    "alias:XB9<int>",
+    "alias:XB13<int>",
+    "alias:XA10<CE9>",
+    "alias:XA10Identity<D6>",
+    "alias:XA10Identity<E9>",
+    "alias:XA11Clean<int>",
+    "alias:XA11SClean<int>",
+    "alias:XA12Clean<Meta>",
+    "alias:XA12Early<Unrelated>",
+    "alias:XA12VClean<Meta>",
+    "alias:XA12VEarly<Unrelated>",
+    "alias:XA13Clean<int>",
+    "alias:XA13Early<int>",
+];
 
-/// WP-5062: the read-coverage rows flip with `W`'s `noexcept` at compat 19
-/// and 22: the charged rows stay charged and the open rows stay complete.
-/// An explicit or partial specialization declared by a missed argument sets
-/// its primary template's head bit (WP-5106), so its readers (`XA12<Meta>`,
-/// `XA12V<Meta>`, `XA13<int>`) charge whichever specialization the argument
-/// selects.
+/// WP-5062 and WP-5111: the read-coverage rows flip with `W`'s `noexcept`
+/// at compat 19 and 22. The charged rows stay charged, including when the
+/// missed specialization head matches a different argument, and the clean
+/// controls stay complete.
 #[test]
 fn wp5062_namespace_read_coverage_value_flip_twins() {
     use std::fmt::Write as _;
@@ -41092,24 +41105,99 @@ static_assert(gS4::value == {yes} && gS7::value == {yes});
 static_assert(kS8::value == {yes} && kS9::value == {yes} && kS10::value == {yes});
 static_assert(kS11::value == {yes} && kS12::value == {yes});
 static_assert(oLCC::value);
+static_assert(a2::value == {yes} && __is_same(a12, Pick<{yes}, char, int>::type));
+static_assert(a16::value == {yes} && a17::value == ({yes} ? sizeof(char) : sizeof(int)));
+static_assert(a8::value == ({yes} ? 44 : 300) && static_cast<int>(a8To::value) == a8::value);
+static_assert(a8From::value == 0 && c8From::value == 0);
+static_assert(!c2::value && __is_same(c12, int) && !c16::value && c17::value == sizeof(int));
+static_assert(c8::value == 300 && static_cast<int>(c8To::value) == 300);
+static_assert(p1::value == {yes} && p1u::value == ({yes} ? sizeof(char) : sizeof(int)));
+static_assert(!cp1::value && cp1u::value == sizeof(int));
+static_assert(qconvertible::value && q4::value && qfixed::value);
+static_assert(qranked::value == {yes} && qpromoted::value && qnarrow::value == {yes});
+static_assert(!cqranked::value && cqpromoted::value && cqnarrow::value);
+static_assert(enum_r5::value == !{yes} && enum_r9::value == !{yes});
+static_assert(enum_c5::value && enum_c9::value);
 "
             );
-            let (accounts, dump) = key_accounts("ns_read_coverage.cpp", &twin, compat);
+            let (tu, _, dump) =
+                parse_written_refs_checked("ns_read_coverage.cpp", &twin, compat, true);
+            let accounts = key_closures_of(&tu.ast);
             for label in WP5062_COVERAGE_CHARGED {
                 assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(1)),
+                    accounts.get(label).map(|&(own, _, _)| own),
+                    Some(Some(1)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
             for label in WP5062_COVERAGE_COMPLETE {
                 assert_eq!(
-                    accounts.get(label),
-                    Some(&Some(0)),
+                    accounts.get(label).map(|&(own, _, _)| own),
+                    Some(Some(0)),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
+            assert_enum_fact_key_closures(&accounts, size, compat, &dump);
         }
+    }
+}
+
+/// WP-5111: distinguish direct representation reads, delegation and
+/// convertibility checks that only name an enum.
+fn assert_enum_fact_key_closures(
+    accounts: &std::collections::BTreeMap<String, (Option<u16>, bool, bool)>,
+    size: &str,
+    compat: u32,
+    dump: &str,
+) {
+    for (label, own) in [
+        ("alias:A2<E9>", 1),
+        ("alias:A12<E9>", 0),
+        ("alias:A16<E10>", 1),
+        ("alias:A17<E9>", 1),
+        ("alias:A8<E9>", 1),
+        ("alias:A8To<E9>", 1),
+        ("alias:A8From<E10>", 1),
+        ("alias:P1<E9>", 1),
+        ("alias:P1u<E9>", 1),
+        ("alias:QRanked<E9>", 1),
+        ("alias:QPromoted<E9>", 1),
+        ("alias:QNarrow<E9>", 1),
+        ("alias:R5<E9>", 1),
+        ("alias:R9<E9>", 1),
+        ("partial:EnumBitCastable<E9, void>", 1),
+    ] {
+        assert_eq!(
+            accounts.get(label),
+            Some(&(Some(own), true, false)),
+            "{label} sizeof({size}) compat {compat}:\n{dump}"
+        );
+    }
+    for label in [
+        "alias:A2<CE9>",
+        "alias:A12<CE9>",
+        "alias:A16<CE10>",
+        "alias:A17<CE9>",
+        "alias:A8<CE9>",
+        "alias:A8To<CE9>",
+        "alias:A8From<CE10>",
+        "alias:P1<CE9>",
+        "alias:P1u<CE9>",
+        "alias:Q2<E9>",
+        "alias:Q4<E9>",
+        "alias:QFixed<E9>",
+        "alias:QRanked<CE9>",
+        "alias:QPromoted<CE9>",
+        "alias:QNarrow<CleanChar>",
+        "alias:R5<CE9>",
+        "alias:R9<CE9>",
+        "partial:EnumBitCastable<CE9, void>",
+    ] {
+        assert_eq!(
+            accounts.get(label),
+            Some(&(Some(0), false, true)),
+            "{label} sizeof({size}) compat {compat}:\n{dump}"
+        );
     }
 }
 
@@ -46871,6 +46959,11 @@ template <class T> struct EnumHost { enum class Tag : int { v = 0 }; };
 template <> struct EnumHost<TrB<long>::type> { enum class Tag : char { v = 0 }; };
 using HostMetaTag = EnumHost<Meta>::Tag;
 
+// Scoped enumeration whose underlying signedness missed (read by builtin `<`
+// without an integral cast).
+enum class ScopedSign : Pick<noexcept(W<long>()), signed char, unsigned char>::type { lo = 0 };
+enum class CleanScopedSign : signed char { lo = 0 };
+
 // Clean enumerations, including a clean member enumeration in a class that
 // has an unrelated missed member.
 enum CleanBase : char { cb_zero = 0 };
@@ -46893,6 +46986,9 @@ template <class U> using ReadEnumPromote = decltype(+U{});
 template <class U> using ReadEnumOverload = decltype(pick_int_long(U{}));
 template <auto V> using ReadEnumNttp = decltype(+V);
 template <class U> using ReadEnumSignedness = IC<bool, (U(-1) < U(0))>;
+template <auto A, auto B> using ReadScopedCmp = IC<bool, (A < B)>;
+template <class U> using ReadEnumIdentity = IC<bool, __is_same(U, U)>;
+template <class U> using ReadEnumConvertible = IC<bool, __is_convertible(U, int)>;
 
 // Charged readers.
 using r_size = ReadEnumSize<MissedBaseSize>;
@@ -46914,8 +47010,10 @@ using r_member_unfixed_size = ReadEnumSize<UnfixedHolder::MemberUnfixed>;
 using r_member_unfixed_under = ReadEnumUnderlyingSize<UnfixedHolder::MemberUnfixed>;
 using r_rule_s_under = ReadEnumUnderlying<HostMetaTag>;
 using r_rule_s_size = ReadEnumSize<HostMetaTag>;
+using r_scoped_cmp = ReadScopedCmp<static_cast<ScopedSign>(-1), ScopedSign::lo>;
 
-// Clean twins.
+// Clean and precision twins (identity and convertibility stay certified even
+// for enumerations whose representation or selection missed).
 using c_size = ReadEnumSize<CleanBase>;
 using c_underlying = ReadEnumUnderlying<CleanBase>;
 using c_make_signed = ReadEnumMakeSigned<CleanBase>;
@@ -46929,55 +47027,65 @@ using c_unfixed_size = ReadEnumSize<CleanUnfixed>;
 using c_unfixed_under = ReadEnumUnderlyingSize<CleanUnfixed>;
 using c_mixed_member_size = ReadEnumSize<MixedHolder::CleanMember>;
 using c_mixed_member_under = ReadEnumUnderlyingSize<MixedHolder::CleanMember>;
+using c_scoped_cmp = ReadScopedCmp<static_cast<CleanScopedSign>(-1), CleanScopedSign::lo>;
+using c_identity_base = ReadEnumIdentity<MissedBaseSize>;
+using c_convertible_base = ReadEnumConvertible<MissedBaseSize>;
+using c_identity_member = ReadEnumIdentity<UnfixedHolder::MemberUnfixed>;
+using c_identity_rule_s = ReadEnumIdentity<HostMetaTag>;
 ";
 
-/// WP-5097 (spec/ast.md §18.14.11): an enumeration whose underlying type or
-/// selection carries a miss charges every key that receives it as a template
-/// argument (directly, through a compound type or class template
-/// specialization, or as the type of a non-type template argument), across
-/// `sizeof`, `__underlying_type`, `__make_signed`, integral promotion,
-/// overload resolution, signedness comparisons, and concept satisfaction;
-/// clean enumerations (including a clean member enumeration of a class with
-/// an unrelated missed member) stay certified.
+const WP5097_ENUM_CHARGED: &[&str] = &[
+    "alias:ReadEnumSize<MissedBaseSize>",
+    "alias:ReadEnumUnderlying<MissedBaseSize>",
+    "alias:ReadEnumMakeSigned<MissedBaseSize>",
+    "alias:ReadEnumPtr<MissedBaseSize *>",
+    "alias:ReadEnumSize<MissedBaseSize &>",
+    "alias:ReadEnumSize<MissedBaseSize[2]>",
+    "alias:ReadEnumWrapped<Box<MissedBaseSize>>",
+    "alias:ReadEnumFnType<void (MissedBaseSize)>",
+    "alias:ReadEnumConcept<MissedBaseSize>",
+    "alias:ReadEnumPromote<MissedBasePromo>",
+    "alias:ReadEnumOverload<MissedBasePromo>",
+    "alias:ReadEnumNttp<mbp_zero>",
+    "alias:ReadEnumSignedness<MissedBaseSign>",
+    "alias:ReadEnumSize<MissedUnfixed>",
+    "alias:ReadEnumUnderlyingSize<MissedUnfixed>",
+    "alias:ReadEnumSize<UnfixedHolder::MemberUnfixed>",
+    "alias:ReadEnumUnderlyingSize<UnfixedHolder::MemberUnfixed>",
+    "alias:ReadEnumUnderlying<EnumHost<Meta>::Tag>",
+    "alias:ReadEnumSize<EnumHost<Meta>::Tag>",
+];
+
+const WP5097_ENUM_CERTIFIED: &[&str] = &[
+    "alias:ReadEnumSize<CleanBase>",
+    "alias:ReadEnumUnderlying<CleanBase>",
+    "alias:ReadEnumMakeSigned<CleanBase>",
+    "alias:ReadEnumPtr<CleanBase *>",
+    "alias:ReadEnumWrapped<Box<CleanBase>>",
+    "alias:ReadEnumConcept<CleanBase>",
+    "alias:ReadEnumPromote<CleanPromo>",
+    "alias:ReadEnumOverload<CleanPromo>",
+    "alias:ReadEnumNttp<cp_zero>",
+    "alias:ReadEnumSize<CleanUnfixed>",
+    "alias:ReadEnumUnderlyingSize<CleanUnfixed>",
+    "alias:ReadEnumSize<MixedHolder::CleanMember>",
+    "alias:ReadEnumUnderlyingSize<MixedHolder::CleanMember>",
+    "alias:ReadEnumIdentity<MissedBaseSize>",
+    "alias:ReadEnumConvertible<MissedBaseSize>",
+    "alias:ReadEnumIdentity<UnfixedHolder::MemberUnfixed>",
+    "alias:ReadEnumIdentity<EnumHost<Meta>::Tag>",
+];
+
+/// WP-5097 (spec/ast.md §18.14.11): keys that read the underlying type,
+/// representation, layout, or builtin comparison of an enumeration whose
+/// underlying type, unfixed enumerator values (including non-template class
+/// member enumerations), or enclosing class selection (rule S) missed are
+/// charged; clean enumerations (including a clean member enumeration of a
+/// class with an unrelated missed member) and keys that read only type
+/// identity or convertibility stay certified.
 #[test]
 fn wp5097_enum_template_arguments_and_clean_twins() {
     use std::fmt::Write as _;
-    let charged = [
-        "alias:ReadEnumSize<MissedBaseSize>",
-        "alias:ReadEnumUnderlying<MissedBaseSize>",
-        "alias:ReadEnumMakeSigned<MissedBaseSize>",
-        "alias:ReadEnumPtr<MissedBaseSize *>",
-        "alias:ReadEnumSize<MissedBaseSize &>",
-        "alias:ReadEnumSize<MissedBaseSize[2]>",
-        "alias:ReadEnumWrapped<Box<MissedBaseSize>>",
-        "alias:ReadEnumFnType<void (MissedBaseSize)>",
-        "alias:ReadEnumConcept<MissedBaseSize>",
-        "alias:ReadEnumPromote<MissedBasePromo>",
-        "alias:ReadEnumOverload<MissedBasePromo>",
-        "alias:ReadEnumNttp<mbp_zero>",
-        "alias:ReadEnumSignedness<MissedBaseSign>",
-        "alias:ReadEnumSize<MissedUnfixed>",
-        "alias:ReadEnumUnderlyingSize<MissedUnfixed>",
-        "alias:ReadEnumSize<UnfixedHolder::MemberUnfixed>",
-        "alias:ReadEnumUnderlyingSize<UnfixedHolder::MemberUnfixed>",
-        "alias:ReadEnumUnderlying<EnumHost<Meta>::Tag>",
-        "alias:ReadEnumSize<EnumHost<Meta>::Tag>",
-    ];
-    let certified = [
-        "alias:ReadEnumSize<CleanBase>",
-        "alias:ReadEnumUnderlying<CleanBase>",
-        "alias:ReadEnumMakeSigned<CleanBase>",
-        "alias:ReadEnumPtr<CleanBase *>",
-        "alias:ReadEnumWrapped<Box<CleanBase>>",
-        "alias:ReadEnumConcept<CleanBase>",
-        "alias:ReadEnumPromote<CleanPromo>",
-        "alias:ReadEnumOverload<CleanPromo>",
-        "alias:ReadEnumNttp<cp_zero>",
-        "alias:ReadEnumSize<CleanUnfixed>",
-        "alias:ReadEnumUnderlyingSize<CleanUnfixed>",
-        "alias:ReadEnumSize<MixedHolder::CleanMember>",
-        "alias:ReadEnumUnderlyingSize<MixedHolder::CleanMember>",
-    ];
     for compat in [19, 22] {
         for (size, yes) in [("int", "false"), ("long", "true")] {
             let mut src = WP5097_ENUM_ARGS_SRC
@@ -46995,6 +47103,9 @@ static_assert(r_signedness::value == {yes});
 static_assert((r_unfixed_size::value == 4) == {yes} && (r_unfixed_under::value == 4) == {yes});
 static_assert((r_member_unfixed_size::value == 4) == {yes} && (r_member_unfixed_under::value == 4) == {yes});
 static_assert(r_rule_s_under::value == {yes} && (r_rule_s_size::value == 1) == {yes});
+static_assert(r_scoped_cmp::value == {yes} && c_scoped_cmp::value);
+static_assert(c_identity_base::value && c_convertible_base::value);
+static_assert(c_identity_member::value && c_identity_rule_s::value);
 static_assert(c_size::value == 1 && c_underlying::value && c_make_signed::value);
 static_assert(__is_same(c_ptr, char) && __is_same(c_wrapped, char) && c_concept::value);
 static_assert(__is_same(c_promote, int) && __is_same(c_overload, Meta) && __is_same(c_nttp, int));
@@ -47004,18 +47115,40 @@ static_assert(c_mixed_member_size::value == sizeof(int) && c_mixed_member_under:
             );
             let (_, dump) = key_accounts("wp5097_enum_args.cpp", &src, compat);
             let certs = wp5068_certs(&dump);
-            for label in charged {
+            for &label in WP5097_ENUM_CHARGED {
                 assert_eq!(
                     certs.get(label).copied(),
                     Some(false),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
                 );
             }
-            for label in certified {
+            for &label in WP5097_ENUM_CERTIFIED {
                 assert_eq!(
                     certs.get(label).copied(),
                     Some(true),
                     "{label} sizeof({size}) compat {compat}:\n{dump}"
+                );
+            }
+            for (needle, exclude, want) in
+                [("ScopedSign", Some("CleanScopedSign"), false), ("CleanScopedSign", None, true)]
+            {
+                let hits: Vec<_> = certs
+                    .iter()
+                    .filter(|(k, _)| {
+                        k.starts_with("alias:ReadScopedCmp<")
+                            && k.contains(needle)
+                            && exclude.is_none_or(|ex| !k.contains(ex))
+                    })
+                    .collect();
+                assert_eq!(
+                    hits.len(),
+                    1,
+                    "ReadScopedCmp<{needle}> sizeof({size}) compat {compat}:\n{dump}"
+                );
+                assert_eq!(
+                    *hits[0].1, want,
+                    "{} sizeof({size}) compat {compat}:\n{dump}",
+                    hits[0].0
                 );
             }
         }

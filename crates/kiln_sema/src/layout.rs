@@ -12,7 +12,7 @@
 
 use kiln_abi::Target;
 use kiln_ast::exact_map::DeclAnswers;
-use kiln_ast::types::RecordLayout;
+use kiln_ast::types::{RecordLayout, TypeView};
 use kiln_ast::{Ast, DeclId, QualType};
 use kiln_snap::{Reader, Schema, Snap, SnapError, Writer};
 
@@ -157,11 +157,42 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Records an enum fact used by an object layout. Arrays and atomics
+    /// read the representation of their element or value type; references
+    /// and pointers have their own layout.
+    fn note_enum_layout_read(&mut self, mut ty: QualType) {
+        if self.no_extent_bits() && self.no_selection_facts() {
+            return;
+        }
+        loop {
+            match self.ast.types.canonical_view(ty) {
+                TypeView::Enum(_) => {
+                    self.note_enum_fact_read(ty);
+                    return;
+                }
+                TypeView::ConstantArray(a) => ty = a.elem,
+                TypeView::IncompleteArray(elem)
+                | TypeView::VariableArray { elem, .. }
+                | TypeView::Atomic(elem)
+                | TypeView::Complex(elem)
+                | TypeView::Vector { elem, .. } => ty = elem,
+                TypeView::QualifiedArray { base, .. } => ty = QualType::unqual(base),
+                TypeView::ExtQual { base, .. } => ty = base,
+                _ => return,
+            }
+        }
+    }
+
     /// Computes `(sizeof, alignof)` of `ty` in bytes (mutating `Ast::layouts`
     /// if `ty` names a complete record) and records the answer into the
     /// current reader's `layout_digest` on EVERY call (hit or miss).
+    /// A successful enum layout read also accounts for its representation
+    /// in the current written-reference key or declaration extent.
     pub(crate) fn query_type_size_align(&mut self, ty: QualType) -> Option<(u64, u64)> {
         let res = size_align(&self.ast, ty, &self.abi);
+        if res.is_some() {
+            self.note_enum_layout_read(ty);
+        }
         if self.ast.decl_extents.is_on() {
             let rec_def = self.peel_record_for_layout(ty);
             if let Some(def) = rec_def {
@@ -192,6 +223,8 @@ impl Sema<'_, '_> {
     /// Immutable-receiver counterpart of [`Self::query_type_size_align`] for
     /// `&self` callers: records the exact same `(size, align)` + record layout
     /// digest into the current reader's `layout_digest` on EVERY call.
+    /// Use the mutable query for a semantic enum layout read that can
+    /// affect a written-reference key.
     pub(crate) fn query_type_size_align_ref(&self, ty: QualType) -> Option<(u64, u64)> {
         let res = size_align(&self.ast, ty, &self.abi);
         if self.ast.decl_extents.is_on() {
