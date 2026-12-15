@@ -19,6 +19,12 @@ fn parse(src: &str, written: bool, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
     for level in [19, 22] {
         let mut opts = FrontEndOptions::default();
         opts.written_refs = written;
+        if !written {
+            // Verification forces recording even when this caller opted
+            // out. Keep the missing-evidence control independent of CI.
+            opts.environment =
+                kiln_driver::env::Environment::fixed([("KILN_VERIFY_WRITTEN_REFS", "0")]);
+        }
         opts.static_init_facts = true;
         let args = [
             "-fsyntax-only".into(),
