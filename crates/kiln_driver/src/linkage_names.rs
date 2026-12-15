@@ -18,6 +18,7 @@ use crate::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unknown};
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
+mod anonymous;
 mod attribution;
 pub use attribution::{
     AttributionUnknown, DependencyBound, DependencyMatches, DependencySites, LinkageDependency,
@@ -470,6 +471,9 @@ impl Record<'_> {
     // an odr-use, a retention obligation or a vtable slot.
     fn function_emission(&self, d: DeclId, def: Option<DeclId>) -> Emission {
         let ast = self.ast;
+        if anonymous::uncertain(ast, d) {
+            return Emission::Unknown(Unknown::AnonymousSubobject);
+        }
         let usual = self.emit.function(d);
         if def.is_some()
             || !matches!(

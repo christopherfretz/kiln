@@ -82,10 +82,13 @@ impl Record<'_> {
         // A visible body can be suppressed by an extern template. A
         // deleted definition likewise supplies no callable entry point.
         // Both the group and every individual entry use this predicate.
-        let defined_here =
-            !matches!(emission, Emission::Elsewhere(_) | Emission::NoSymbol(NoSymbol::Deleted))
-                && (generated
-                    || def.is_some_and(|r| local || !self.emit.owned_by_imported_unit(r)));
+        let defined_here = !matches!(
+            emission,
+            Emission::Elsewhere(_)
+                | Emission::NoSymbol(NoSymbol::Deleted)
+                | Emission::Unknown(super::Unknown::AnonymousSubobject)
+        ) && (generated
+            || def.is_some_and(|r| local || !self.emit.owned_by_imported_unit(r)));
         let unit = source.and_then(|decl| {
             let owner = ast.modules.owner(decl).unit;
             if local || owner == 0 || !self.emit.owned_by_imported_unit(decl) {

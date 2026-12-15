@@ -174,3 +174,34 @@ template<class T> struct W { struct { union { T a; int x; }; int y; }; };
 int use(W<NT> *p) { W<NT> c(*p); return c.y; } }";
     check_owner(src, "legacy::W<NT>", &[CopyCtor, MoveCtor], |_| {});
 }
+
+// [class.copy.ctor]/8. A const element cannot use the trivial T(T&&).
+// Removing the qualifier makes precisely that move available.
+#[test]
+fn array_elements_can_select_the_copy_even_for_a_move() {
+    let src = "namespace legacy { struct T { T(const T&); T(T&&) = default; int x; };
+struct W { struct { const T a[2]; int x; }; };
+void f(W& w) { W m(static_cast<W&&>(w)); } }";
+    uncertain(src, &[CopyCtor, MoveCtor]);
+    check_owner(&src.replace("const T a", "T a"), "legacy::W", &[CopyCtor], |tu| {
+        let move_entry = tu
+            .entities
+            .iter()
+            .find(|e| {
+                e.qualified_name.as_ref() == "legacy::W::W"
+                    && e.symbols
+                        .as_deref()
+                        .is_ok_and(|xs| xs.iter().any(|s| s.name.as_ref() == "_ZN6legacy1WC2EOS0_"))
+            })
+            .unwrap();
+        assert_eq!(move_entry.provider_kind, Some(super::Pattern));
+    });
+}
+
+#[test]
+fn deleted_assignment_is_uncertain_even_when_trivial() {
+    let src = "namespace legacy { struct T { T& operator=(const T&) = delete; int x; };
+struct W { union { T a; int x; }; };
+bool f() { return __is_assignable(W&, const W&); } }";
+    uncertain(src, &[CopyAssign, MoveAssign]);
+}

@@ -2823,15 +2823,29 @@ can have both a pattern provider and `defined_here = true`. This flag
 describes a concrete definition available in the TU. Both the primary
 entity and each ABI entry have `defined_here = false` for their own
 `Elsewhere` or `NoSymbol(Deleted)` emission, even if `definition` identifies
-a visible suppressed body or a deleted definition. A deleted child
-operation contributes no ABI name or provider. This includes a deleted
-anonymous union operation and each enclosing anonymous struct operation
-that would select it ([class.union.anon], [class.copy.ctor]/10,
-[class.copy.assign]/7). The named owner's corresponding deleted special
-member retains its own `NoSymbol(Deleted)` row with no provider, provider
-kind or provider unit. Unaffected operations retain their individual
-emission states. Conditional emission still depends on use, including
-for special members.
+a visible suppressed body or a deleted definition. Conditional emission still depends
+on use, including for special members.
+
+For an implicit special member the record checks the corresponding
+operation through every level of an anonymous struct or union
+([class.union.anon], [class.copy.ctor], [class.copy.assign], [class.dtor]).
+A non-trivial, user-provided or deleted subobject operation makes the
+provider uncertain. The check includes array elements, a copy used in
+the absence of a move, and const or reference fields that can delete
+the operation. A wrapper's triviality alone cannot establish this proof.
+Trivial anonymous members retain their own provider locations. Ordinary
+named siblings and a user-provided operation on the owner are independent.
+
+An uncertain operation has `Emission::Unknown(AnonymousSubobject)`,
+`defined_here = false`, and no provider, unit or provider kind. Its symbol
+set has `Err(LinkageUnknown::Emission(AnonymousSubobject))`. An anonymous
+child has no separate key, so an uncertain child makes the containing
+symbol set uncertain, including the child's Itanium `Ut_` entries. The
+primary class's emission still describes its own vtable group. These
+answers withhold evidence where anonymous member deletion or move
+selection can differ between implementations and compatibility levels.
+They do not change overload resolution, diagnostics, ABI lowering or
+object emission.
 
 ### Template specializations (WP-5342)
 
