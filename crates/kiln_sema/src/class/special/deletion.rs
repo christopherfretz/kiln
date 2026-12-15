@@ -282,17 +282,9 @@ impl Sema<'_, '_> {
             };
             return (DeleteReason::Yes, notes);
         }
-        // The enclosing class checks the injected fields of an anonymous
-        // union, but its own implicit members also have ABI names. Apply
-        // the variant-member rule to the union itself ([class.copy.ctor]/10,
-        // [class.copy.assign]/7). Anonymous structs have no variant members.
-        if k != K::DefaultCtor
-            && k != K::Dtor
-            && bits.contains(DefinitionBits::ANONYMOUS)
-            && !self.is_union(class)
-        {
-            return (DeleteReason::No, Vec::new());
-        }
+        // Check anonymous records just like named ones. A struct can
+        // contain an anonymous union or another struct whose selected
+        // operation is deleted ([class.copy.ctor]/10, [class.copy.assign]/7).
         let mut notes = Vec::new();
         if self.ast.decls.get(f).has(DeclFlags::IMPLICIT)
             && matches!(k, K::CopyCtor | K::CopyAssign)

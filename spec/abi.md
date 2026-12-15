@@ -2823,9 +2823,10 @@ can have both a pattern provider and `defined_here = true`. This flag
 describes a concrete definition available in the TU. Both the primary
 entity and each ABI entry have `defined_here = false` for their own
 `Elsewhere` or `NoSymbol(Deleted)` emission, even if `definition` identifies
-a visible suppressed body or a deleted definition. A child deleted by
-the variant-member rule for anonymous unions contributes no ABI name
-or provider ([class.copy.ctor]/10, [class.copy.assign]/7). Conditional
+a visible suppressed body or a deleted definition. A deleted child
+operation contributes no ABI name or provider. This includes a deleted
+anonymous union operation and each enclosing anonymous struct operation
+that would select it ([class.copy.ctor]/10, [class.copy.assign]/7). Conditional
 emission still depends on use, including for special members.
 
 ### Template specializations (WP-5342)
