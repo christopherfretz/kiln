@@ -271,6 +271,7 @@ impl Substituter<'_, '_, '_> {
             if !ok && new_params.iter().any(|&p| dep_param(self, p)) { &[] } else { &new_params };
         let x = self.sema.builder().requires_expr(rq.body, kept, &[], QualType::BOOL, at, rbrace);
         let _ = self.sema.ast.exprs.set_satisfied(x, ok);
+        self.sema.stamp_requires_holder(x);
         self.sema.record_requires_answer(ok);
         if !ok {
             let id = self.sema.inst.concepts.push(Satisfaction { ok, records: recs });
@@ -490,10 +491,13 @@ impl Substituter<'_, '_, '_> {
                     };
                     return Some(Requirement::Compound { expr: x, noexcept, constraint: c });
                 }
-                // Whether `x` can throw reads exception specifications that
-                // no key row records: the key charges (WP-5018).
-                if noexcept.is_some() {
-                    self.sema.note_key_unproven_operand(x);
+                // Whether `x` can throw reads exception specifications: under a
+                // namespace-declaration or satisfaction holder, prove `x`
+                // through the closed exception-specification walk (WP-5099);
+                // under other holders, charge as an unproven operand (WP-5018).
+                if let Some(at) = noexcept {
+                    self.sema.resolve_operand_exc_specs(x, at);
+                    self.sema.note_requires_noexcept_operand(x);
                 }
                 if let Some(at) = noexcept
                     && self.sema.can_throw(x)

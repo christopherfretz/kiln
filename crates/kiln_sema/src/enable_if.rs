@@ -320,6 +320,7 @@ impl Sema<'_, '_> {
             return None;
         }
         let e = self.ast.decls.param(p)?.default_arg?;
+        self.probe_default_part_extent(p);
         let x = *self.ast.exprs.get(e);
         let used = self.ctx;
         Some(self.builder().default_arg(p, used, x.ty(), x.value_category(), Loc::INVALID))

@@ -1,11 +1,17 @@
-//! Closed compiler-call replacements for A5 discovery and A6 neutrality.
+//! Closed compiler-call replacements and direct function specifiers for placement.
 
-use kiln_lex::{Interner, Punct, TokKind, Token};
-use kiln_pp::{CondKind, CondOutcome, DefSource, PpRecord, SkippedMacro};
+use super::pieces::DefinedPieces as Pieces;
+use kiln_lex::{Interner, Lexer, Punct, TokKind, Token};
+use kiln_pp::{CondIx, CondKind, CondOutcome, DefSource, PpRecord, Read, SkippedMacro};
+use kiln_source::Span;
+use kiln_source::fx::{FxHashMap, FxHashSet};
 use kiln_source::symbol::Symbol;
 
 use super::numeric_fallback::{macro_state_changes, range_tokens};
-use super::{A6Deps, ArmTargetLookup, CanonTok, CondArmMap, NeutralityIndex, condition_stack};
+use super::{
+    A6Deps, ArmTargetLookup, CanonDef, CanonTok, CondArmMap, NameEntry, NameTable, NeutralityIndex,
+    NormArmCond, NormTok, ScanEvent, condition_stack,
+};
 
 fn body(
     syms: &Interner,
@@ -40,7 +46,7 @@ pub(super) fn canon_body(syms: &Interner, tokens: &[CanonTok]) -> bool {
     )
 }
 
-fn skipped_define_tokens(
+pub(super) fn skipped_define_tokens(
     index: &NeutralityIndex<'_>,
     syms: &Interner,
     row: &SkippedMacro,
@@ -97,7 +103,11 @@ fn fixed_builtin_test(index: &NeutralityIndex<'_>, pp: &PpRecord) -> bool {
 
 /// A replacement can manufacture a definedness test even when the
 /// condition itself mentions only the wrapper macro ([cpp.cond]).
-fn definition_tests_operand(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &str) -> bool {
+pub(super) fn definition_tests_operand(
+    index: &NeutralityIndex<'_>,
+    pp: &PpRecord,
+    name: &str,
+) -> bool {
     fn mentions_both(
         (defined, operand): (TokKind, TokKind),
         mut tokens: impl Iterator<Item = Token>,
@@ -131,7 +141,7 @@ fn definition_tests_operand(index: &NeutralityIndex<'_>, pp: &PpRecord, name: &s
     })
 }
 
-fn may_spell(index: &NeutralityIndex<'_>, text: &str, name: &str) -> bool {
+pub(super) fn may_spell(index: &NeutralityIndex<'_>, text: &str, name: &str) -> bool {
     text.contains(name)
         || ((text.contains('\\') || index.opts.trigraphs && text.contains("??"))
             && (text.contains("\\u")
@@ -207,7 +217,13 @@ fn prove_boolean_argument(
     let literal = |t: &Token| {
         t.kind == TokKind::PpNumber && matches!(index.sm.span_text(t.span), Some("0" | "1"))
     };
-    for d in index.defs_by_name.get(name)? {
+    // C++ and C23 have a keyword even when stdbool.h supplies no live
+    // macro. Earlier C modes still need the live literal as evidence.
+    let live = index.defs_by_name.get(name);
+    if live.is_none() && index.opts.c.is_some_and(|std| std < kiln_lex::CStd::C23) {
+        return None;
+    }
+    for d in live.into_iter().flatten() {
         let mut tokens = d.def.body();
         if d.source != DefSource::File
             || d.def.is_function_like()
@@ -228,6 +244,229 @@ fn prove_boolean_argument(
             return None;
         }
         deps.insert_lookup(skipped_target(index, pp, arms, row)?);
+    }
+    Some(())
+}
+
+/// With no evaluated reads, conservatively follow all possible definitions.
+/// Keep the scratch symbols separate from those of the parsed unit.
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+struct Summary {
+    pieces: Pieces,
+    paste: bool,
+}
+
+impl Summary {
+    fn extend(&mut self, other: Self) {
+        self.pieces.extend(other.pieces);
+        self.paste |= other.paste;
+    }
+}
+
+#[derive(Default)]
+struct ConditionReach {
+    summary: Summary,
+    names: FxHashSet<Symbol>,
+}
+
+impl ConditionReach {
+    fn token(
+        &mut self,
+        index: &NeutralityIndex<'_>,
+        syms: &Interner,
+        t: Token,
+        params: Option<&[Symbol]>,
+    ) -> Option<()> {
+        match t.kind {
+            TokKind::Punct(Punct::HashHash) if params.is_some() => self.summary.paste = true,
+            TokKind::Identifier(id) => {
+                let name = syms.as_str(id);
+                if params.is_some() && name == "defined" {
+                    return None;
+                }
+                if !params.is_some_and(|p| p.contains(&id)) && self.names.insert(id) {
+                    self.summary.pieces.insert(name);
+                }
+            }
+            TokKind::PpNumber => self.summary.pieces.insert(index.sm.span_text(t.span)?),
+            _ => {}
+        }
+        Some(())
+    }
+
+    /// Read the whole logical line. Real skipped conditions can be much
+    /// longer than the bounded compiler-call replacement templates.
+    fn scan(
+        &mut self,
+        index: &NeutralityIndex<'_>,
+        syms: &Interner,
+        span: Span,
+        definition: Option<&SkippedMacro>,
+    ) -> Option<()> {
+        let sm = index.sm;
+        let (file, start) = sm.offset_of(span.lo)?;
+        let (_, end) = sm.offset_of(span.hi)?;
+        let (base, _) = sm.entry_bounds(span.lo)?;
+        sm.span_text(span)?;
+        if sm.same_entry_distance(span.lo, span.hi)? != end.checked_sub(start)? {
+            return None;
+        }
+        let mut lexer = Lexer::new_in_range(sm, syms, file, start..end, base, index.opts);
+        lexer.set_in_directive(true);
+        lexer.set_keep_comments(false);
+        let mut params = Vec::new();
+        if definition.is_some_and(SkippedMacro::is_function_like) {
+            if lexer.next().kind != TokKind::Punct(Punct::LParen) {
+                return None;
+            }
+            loop {
+                let token = lexer.next();
+                match token.kind {
+                    TokKind::Punct(Punct::RParen) => break,
+                    TokKind::Identifier(id) => params.push(id),
+                    TokKind::Punct(Punct::Ellipsis) => params.push(syms.intern("__VA_ARGS__")),
+                    TokKind::Punct(Punct::Comma) => {}
+                    _ => return None,
+                }
+            }
+        }
+        loop {
+            let token = lexer.next();
+            if token.is_eof() || token.kind == TokKind::Eod {
+                return (lexer.offset() == end && lexer.diagnostics().is_empty()).then_some(());
+            }
+            self.token(index, syms, token, definition.map(|_| params.as_slice()))?;
+        }
+    }
+}
+
+/// Parse each reached name once. A reached spelling of `defined` or
+/// unreadable body rejects the whole record immediately. Neither result
+/// depends on the condition that first led to the name.
+fn definition_summary(
+    index: &NeutralityIndex<'_>,
+    syms: &Interner,
+    skipped: &FxHashMap<&str, Vec<&SkippedMacro>>,
+    id: Symbol,
+) -> Option<ConditionReach> {
+    let mut reach = ConditionReach::default();
+    let name = syms.as_str(id);
+    if let Some(defs) = index.defs_by_name.get(name) {
+        let intern = |id| syms.intern(index.syms.as_str(id));
+        for def in defs {
+            let params: Vec<_> = def.def.params().iter().copied().map(intern).collect();
+            for mut token in def.def.body() {
+                if let TokKind::Identifier(id) = token.kind {
+                    token.kind = TokKind::Identifier(intern(id));
+                }
+                reach.token(index, syms, token, Some(&params))?;
+            }
+        }
+    }
+    if let Some(rows) = skipped.get(name) {
+        for def in rows {
+            reach.scan(index, syms, Span::new(def.name_span.hi, def.end), Some(def))?;
+        }
+    }
+    Some(reach)
+}
+
+#[derive(Default)]
+struct Node {
+    summary: Summary,
+    users: Vec<Symbol>,
+}
+
+/// Propagate only new bits back to callers. Cycles converge without
+/// recursion: each edge can transmit at most one change per summary bit.
+fn close_names(graph: &mut FxHashMap<Symbol, Node>) {
+    let mut changed: Vec<_> = graph
+        .iter()
+        .filter_map(|(&id, node)| (node.summary != Summary::default()).then_some(id))
+        .collect();
+    while let Some(id) = changed.pop() {
+        let summary = graph[&id].summary;
+        for i in 0..graph[&id].users.len() {
+            let user = graph[&id].users[i];
+            let node = graph.get_mut(&user).expect("reachable caller");
+            let old = node.summary;
+            node.summary.extend(summary);
+            if old != node.summary {
+                changed.push(user);
+            }
+        }
+    }
+}
+
+fn cached_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+    struct ResultForUnit {
+        source: usize,
+        opts: kiln_lex::LexOptions,
+        result: Option<()>,
+    }
+    let source = std::ptr::from_ref(index.sm).addr();
+    let cached = pp.cached_condition_reach(|| {
+        Box::new(ResultForUnit { source, opts: index.opts, result: check_unevaluated(index, pp) })
+    });
+    if let Some(unit) = cached.downcast_ref::<ResultForUnit>()
+        && unit.source == source
+        && unit.opts == index.opts
+    {
+        return unit.result;
+    }
+    check_unevaluated(index, pp)
+}
+
+fn check_unevaluated(index: &NeutralityIndex<'_>, pp: &PpRecord) -> Option<()> {
+    let syms = Interner::new();
+    let mut skipped = FxHashMap::<_, Vec<_>>::default();
+    for row in pp.skipped_macros().iter().filter(|r| r.is_define()) {
+        if let Some(name) = row.name() {
+            skipped.entry(name).or_default().push(row);
+        }
+    }
+    let mut conditions = Vec::new();
+    let mut graph = FxHashMap::<Symbol, Node>::default();
+    let mut pending = Vec::new();
+    for row in pp.conds() {
+        if !matches!(row.outcome(), CondOutcome::Dead | CondOutcome::NotEvaluated)
+            || !matches!(row.kind(), CondKind::If | CondKind::Elif)
+        {
+            continue;
+        }
+        let mut reach = ConditionReach::default();
+        reach.scan(index, &syms, row.condition(), None)?;
+        for &id in &reach.names {
+            graph.entry(id).or_insert_with(|| {
+                pending.push(id);
+                Node::default()
+            });
+        }
+        conditions.push(reach);
+    }
+    while let Some(id) = pending.pop() {
+        let reach = definition_summary(index, &syms, &skipped, id)?;
+        graph.get_mut(&id)?.summary = reach.summary;
+        for dep in reach.names {
+            graph
+                .entry(dep)
+                .or_insert_with(|| {
+                    pending.push(dep);
+                    Node::default()
+                })
+                .users
+                .push(id);
+        }
+    }
+    close_names(&mut graph);
+    for reach in conditions {
+        let mut summary = reach.summary;
+        for name in reach.names {
+            summary.extend(graph[&name].summary);
+        }
+        if summary.paste && summary.pieces.can_form_defined() {
+            return None;
+        }
     }
     Some(())
 }
@@ -265,6 +504,17 @@ pub(super) fn prove(
         return None;
     }
 
+    // Expansion can assemble the operator and its operand in different
+    // macros, even pasting the operand. Spelling checks alone cannot prove
+    // that such a condition leaves the call identifiers untested.
+    if (0..pp.conds().len())
+        .any(|i| pp.reads(CondIx::from_index(i)).iter().any(Read::is_expanded_defined))
+    {
+        return None;
+    }
+
+    cached_unevaluated(index, pp)?;
+
     let mut deps = A6Deps::None;
     let syms = Interner::new();
     for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(name)) {
@@ -281,4 +531,98 @@ pub(super) fn prove(
         prove_boolean_argument(index, pp, arms, &mut deps)?;
     }
     Some(deps)
+}
+
+/// Restrict the exception to direct feature-test chains. Their values need not
+/// be predicted: every replacement, including the other arms, is checked.
+pub(super) fn specifier_test(syms: &Interner, condition: Option<&NormArmCond>) -> bool {
+    let Some(NormArmCond::Expr { tokens, .. }) = condition else { return false };
+    matches!(tokens.as_slice(),
+        [NormTok::Ident(test), NormTok::Punct(Punct::LParen), ..]
+            if matches!(syms.as_str(*test),
+                "__has_attribute" | "__has_cpp_attribute" | "__has_feature" | "__has_extension"))
+}
+
+/// Recognize the *whole* object-like replacement. Prove identifiers closed
+/// separately once the table includes skipped text and later definitions.
+pub(super) fn specifier_body(syms: &Interner, def: &CanonDef) -> bool {
+    use CanonTok::{Ident, Punct as P};
+    use kiln_lex::Punct::{ColonColon, LParen, LSquare, RParen, RSquare};
+
+    if def.func_like {
+        return false;
+    }
+    let inline = |id| matches!(syms.as_str(id), "inline" | "__forceinline");
+    let attribute = |id| !super::is_scope_keyword(syms.as_str(id));
+    let tokens = match def.tokens.as_slice() {
+        [Ident(id), rest @ ..] | [rest @ .., Ident(id)] if inline(*id) => rest,
+        tokens => tokens,
+    };
+    match tokens {
+        [] => true,
+        [Ident(head), P(LParen), P(LParen), Ident(attr), P(RParen), P(RParen)] => {
+            syms.as_str(*head) == "__attribute__" && attribute(*attr)
+        }
+        [Ident(head), P(LParen), Ident(attr), P(RParen)] => {
+            syms.as_str(*head) == "__declspec" && attribute(*attr)
+        }
+        [P(LSquare), P(LSquare), Ident(attr), P(RSquare), P(RSquare)] => attribute(*attr),
+        [P(LSquare), P(LSquare), Ident(ns), P(ColonColon), Ident(attr), P(RSquare), P(RSquare)] => {
+            attribute(*ns) && attribute(*attr)
+        }
+        _ => false,
+    }
+}
+
+/// `inline` can alter a namespace head ([namespace.def]). Only discharge a
+/// direct mention starting a declaration, followed by a literal identifier
+/// other than a scope keyword or by the tilde of a destructor. In particular
+/// this proof must never propagate to a forwarding macro or an R4 gap.
+pub(super) fn specifier_mention(
+    syms: &Interner,
+    table: &NameTable,
+    entry: &NameEntry,
+    events: &[ScanEvent],
+    i: usize,
+    at_boundary: bool,
+) -> bool {
+    if entry.non_specifier_def
+        || !entry.live_user_def
+        || entry.is_open()
+        || entry.platform_def
+        || entry.has_undef
+        || entry.live_unstable_evidence
+        || entry.breaks_b()
+        || table.all_unstable
+        || !entry.a6_macro_arms.iter().any(|(chain, _)| table.specifier_chains.contains(chain))
+    {
+        return false;
+    }
+    let literal = |sym| {
+        !super::is_fixed_builtin_macro(syms.as_str(sym))
+            && table
+                .entries
+                .get(&sym)
+                .is_none_or(|e| !e.is_open() && !e.has_def() && !e.unstable_evidence)
+    };
+    if !at_boundary
+        && !matches!(&events[..i],
+        [.., ScanEvent::Ident { sym, .. }, ScanEvent::Punct { punct: Punct::Colon, .. }]
+            if matches!(syms.as_str(*sym), "private" | "protected" | "public") && literal(*sym))
+    {
+        return false;
+    }
+    match events.get(i + 1) {
+        Some(ScanEvent::Ident { sym, .. })
+            if !super::is_scope_keyword(syms.as_str(*sym)) && literal(*sym) => {}
+        Some(ScanEvent::Punct { punct: Punct::Tilde, .. }) => {}
+        _ => return false,
+    }
+    entry.body_refs.iter().all(|&id| {
+        literal(id)
+            // Some system headers suppress GNU attributes for other compilers.
+            // Only a one-argument eraser can replace this exact balanced group.
+            || (syms.as_str(id) == "__attribute__" && !table.opaque_platform_attribute
+                && table.entries.get(&id).is_some_and(|e| e.is_platform() && !e.unstable_evidence))
+    })
 }
