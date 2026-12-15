@@ -9166,12 +9166,6 @@ impl Sema<'_, '_> {
                     self.push_class_read(r);
                     return;
                 }
-                TypeView::Enum(d) => {
-                    if self.enum_fact_missed(d) {
-                        self.charge_var_init_reads();
-                    }
-                    return;
-                }
                 _ => {
                     if let Some(r) = t.as_record(c) {
                         self.push_class_read(r);

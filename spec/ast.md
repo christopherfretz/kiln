@@ -16726,8 +16726,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   indirection, function types and substituted template type parameters. Naming an unproved type
   still charges even if the computation only measures a pointer to it. An enumeration's underlying
   or promoted type reads the enumeration bit and, for an enum without a fixed underlying type,
-  the values' bits. This applies to conversions, type transforms, member types, operands in read
-  scopes and layout proofs. The type facts are attached to declarations and never to interned
+  the values' bits. Conversions, type transforms, member types and layout proofs take this read
+  when they consult the representation. Merely passing the enum as a trait operand takes no
+  such read. For example, checking whether an unscoped enum converts to `int` can succeed
+  independently of the underlying type. Type facts belong to declarations and never to interned
   canonical types. A call whose type is deduced reads the function's body bit.
 
   A holder that is an extent settles an outstanding keyed body or initializer when the extent
