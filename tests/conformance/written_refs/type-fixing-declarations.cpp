@@ -2,6 +2,8 @@
 // Rule T's parser test checks the key verdicts at both compat levels, in
 // both size worlds and in the twin with a fully keyed selection.
 //@ std: c++20
+//@ args: -fkiln-written-ref-keys
+//@ written-refs: type-fixing-declarations.refs
 // The partial selection of Pick<false, short, long> is intentionally unrecorded.
 
 #ifndef NARROW
@@ -27,6 +29,13 @@ struct Layout { char prefix; Array values; };
 constexpr auto promoted() { return +first; }
 constexpr int block_type_size() { typedef Selected Local; return sizeof(Local); }
 
+struct alignas(Selected) Aligned { char c; };
+constexpr int default_size(int n = sizeof(Selected)) { return n; }
+struct Init { int size = sizeof(Selected); };
+constexpr int saved_size = sizeof(Selected);
+enum Width { width = sizeof(Selected) };
+
+// Consumer starts here.
 template<class T> using Size = Result<int(sizeof(Typedef)) + 0 * sizeof(T)>;
 template<class T> using Align = Result<int(alignof(Layout)) + 0 * sizeof(T)>;
 template<class T> using MemberSize = Result<int(sizeof(Member::Type)) + 0 * sizeof(T)>;
@@ -37,6 +46,11 @@ template<class T> using Promotion = Result<int(sizeof(+first)) + 0 * sizeof(T)>;
 template<class T> using Underlying = Result<int(sizeof(Copy)) + 0 * sizeof(T)>;
 template<class T> using Deduced = Result<int(sizeof(promoted())) + 0 * sizeof(T)>;
 template<class T> using Block = Result<block_type_size() + 0 * sizeof(T)>;
+template<class T> using Attribute = Result<int(alignof(Aligned)) + 0 * sizeof(T)>;
+template<class T> using DefaultArg = Result<default_size() + 0 * sizeof(T)>;
+template<class T> using Nsdmi = Result<Init{}.size + 0 * sizeof(T)>;
+template<class T> using Variable = Result<saved_size + 0 * sizeof(T)>;
+template<class T> using Enumerator = Result<width + 0 * sizeof(T)>;
 template<class T> using Clean = Result<int(sizeof(T))>;
 
 using check_size = Size<int>;
@@ -73,6 +87,11 @@ static_assert(check_underlying::value == selected_size);
 static_assert(check_deduced::value == promoted_size);
 static_assert(check_block::value == selected_size);
 static_assert(check_later::value == 2 * selected_size);
+static_assert(Attribute<int>::value == selected_size);
+static_assert(DefaultArg<int>::value == selected_size);
+static_assert(Nsdmi<int>::value == selected_size);
+static_assert(Variable<int>::value == selected_size);
+static_assert(Enumerator<int>::value == selected_size);
 static_assert(check_clean::value == sizeof(int));
 
 template<class T> constexpr bool same(T x, T y) { return x == y; }
