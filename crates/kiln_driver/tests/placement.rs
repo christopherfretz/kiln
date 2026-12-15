@@ -15709,3 +15709,38 @@ fn wp5309_live_log_paste_stays_held() {
         });
     }
 }
+
+#[test]
+fn wp5309_export_annotation_in_friend_and_macro_declarations() {
+    let dir = scratch::scratch("wp5309-friend");
+    let source = format!(
+        "{WP5309_EXPORT}
+namespace detail {{
+struct Mutex {{}};
+#define DECLARE_MUTEX(name) extern ::detail::Mutex name
+API DECLARE_MUTEX(guard);
+template<class> struct Local {{}};
+class API Token {{
+    Token() {{}}
+    friend API Token get_token();
+}};
+API Token get_token();
+API extern Local<Token*> slot;
+}}
+namespace legacy {{ int moved(); }}
+"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], &source, PpRecordScope::Full, |u| {
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "API",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(ev.assumed_observed_arms.known().unwrap().len(), 2);
+        });
+    }
+}
