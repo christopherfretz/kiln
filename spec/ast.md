@@ -3587,6 +3587,24 @@ The position must satisfy each step in order.
    A conditional definition stays unstable for H3. An open macro still
    needs A5. An unread skipped include anywhere in the unit precludes A7.
 
+   When deciding whether a product is plain, A7 can also prove a narrow
+   forwarded numeric test. A call `UINT_C(number)` must take one literal
+   pp-number. Every read definition must be the existing integer-suffix
+   paste or exactly `UINT_C(v) → ADD_U(v, SUFFIX)`,
+   `ADD_U(v, suffix) → JOIN(v ## U, suffix)`, `JOIN(a, b) → a ## b`.
+   Names in this example stand for the corresponding parameters and
+   helpers. The written suffix uses the literal integer-suffix grammar
+   from WP-5290. The second suffix must be empty or another such spelling,
+   directly or through an object-like definition. Platform definitions
+   may additionally name the compiler's `__INTn_C_SUFFIX__` for a width
+   from 8 through 64 in steps of 8. A width without a definition contributes
+   that single identifier token. Each concatenation thus has a pp-number
+   on the left and yields a pp-number. All read alternatives and each
+   invocation must pass, including skipped text. A different identifier
+   argument still taints the unit. This proof grants no forwarding
+   permission to user paste sites in running text. The always-on static
+   rule keeps its original derived-test taint.
+
    A read user paste name is *regular* when it has no prefix definition or
    macro-stack operation, its definitions agree on object-like form or
    function-like arity, and each pasting definition is nonvariadic and
