@@ -3383,31 +3383,20 @@ The position must satisfy each step in order.
        verification, or `RequalSession` split-cut `macro_state_stable` checks):
        a move or split crossing `#define`/`#undef` that flips which conditional
        arm is live in this command still refuses with A6 on.
-     - **Local defining writes (WP-5293):** In the R2 running-text check, a
-       definedness-tested object-like macro can have a neutral replacement
-       pinned by a live `#define`. This requires a closed, flat conditional
-       at a declaration boundary with an explicit `#else` and a direct
-       `#define` of the name in every arm. The arms contain only defining
-       writes and the replacement closure is independently neutral. The proof
-       requires known targets for all non-live arms and reaches the first
-       possible macro expansion in the same file instance. An intervening
-       write to the name, include, conditional, or opaque directive
-       invalidates the proof. The answer lists the non-live arms and needs no
-       external-macro assumption for the written name. A later `#undef`
-       affects subsequent uses. R1 and R4 still check live scope and gaps.
-     - **A5 + A6 composition:** Observed arms alone leave the replacement
-       list of an *open* external (`-D` / definedness-tested) macro unconstrained
-       whenever no local write pins it.
+     - **A5 + A6 composition:** Knowing which conditional arms are live does not
+       pin the replacement list of an *open* external (`-D` / definedness-tested)
+       macro, so A6 alone NEVER waives `entry.is_open()` hazards (only A5 can).
        When both A5 (`Allowlist` / `DiscoverAll`) and A6 are enabled, hazards
        requiring both (including an A5 open macro in a unit that also has an
        uncertified skipped `#include` in a non-live arm) compose cleanly and
        report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
        `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
-       In `DiscoverAll` with A6 enabled, an independent A6 waiver with a
-       complete, nonempty arm set takes precedence over an A5 waiver of
-       the same running-text hazard. The answer reports every arm used
-       by that proof. Hazards whose proofs still require A5 report their
-       external-macro assumptions as usual.
+       In `DiscoverAll` with A6 enabled, a hazard with a known A5 name
+       set retains that A5 proof. If its only A5 route has unknown names,
+       an independent A6 waiver with a complete, nonempty arm set takes
+       precedence for that hazard. An unknown or conflicting arm set
+       leaves the A5 route in place. The answer combines the A5 names
+       and A6 arms from the routes used to waive each hazard.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
