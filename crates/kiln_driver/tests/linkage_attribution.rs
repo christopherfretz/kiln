@@ -17,6 +17,15 @@ use kiln_driver::{
 };
 
 fn parse(src: &str, written: bool, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
+    parse_with_standard(src, "c++20", written, check);
+}
+
+fn parse_with_standard(
+    src: &str,
+    standard: &str,
+    written: bool,
+    check: impl Fn(&FrontEnd<'_, '_>) + Sync,
+) {
     let dir = scratch::scratch("abi-dependencies");
     let path = dir.join("client.cpp");
     std::fs::write(&path, src).unwrap();
@@ -32,7 +41,7 @@ fn parse(src: &str, written: bool, check: impl Fn(&FrontEnd<'_, '_>) + Sync) {
         opts.static_init_facts = true;
         let args = [
             "-fsyntax-only".into(),
-            "-std=c++20".into(),
+            format!("-std={standard}"),
             format!("-fclang-compat={level}"),
             path.to_str().unwrap().to_owned(),
         ];
