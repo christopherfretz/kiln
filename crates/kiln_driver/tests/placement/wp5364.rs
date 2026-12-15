@@ -99,3 +99,46 @@ fn alternate_definition_moves_the_cut_to_another_namespace() {
     }
     assert!(checked, "expected clang++-19 or clang++-22 on PATH");
 }
+
+/// A3' licenses external names in this run only. A new CALL replacement
+/// in another configuration cannot in turn license HAVE_W. A value read
+/// of OPEN does not itself test definedness ([cpp.cond]).
+#[test]
+fn wp5364_external_licenses_are_not_transitive() {
+    for (condition, arg) in [
+        ("#ifdef CALL\n#if CALL(VE_W)\n#endif\n#endif", "-DCALL=MKA"),
+        ("#if 1\n#elif CALL(VE_W)\n#endif", "-DCALL=MKA"),
+        ("#if 1\n#elif OPEN\n#endif", "-DOPEN=MK(W)"),
+        ("#if OPEN || MKA(VE_Z)\n#endif", "-DOPEN=MK(W)"),
+    ] {
+        check(condition, &[], true);
+        check(condition, &[arg], false);
+    }
+}
+
+/// [cpp.subst] A forwarded predefined value supplies no VE_W piece.
+#[test]
+fn wp5364_forwarded_predefines_do_not_open_unrelated_products() {
+    for value in ["P", "__aarch64__"] {
+        check(
+            &format!("#define P __GNUC__\n#define CALL(x) MKA(x)\n#if CALL({value})\n#endif"),
+            &[],
+            true,
+        );
+    }
+}
+
+/// [cpp.concat] Only a stable, dominating one-argument paste can
+/// exclude the command-line replacement of its raw operand.
+#[test]
+fn wp5364_raw_argument_needs_a_stable_callee() {
+    for condition in [
+        "#define CAT(x) HA##x\n#if CAT(X)\n#endif\n#undef CAT",
+        "#define CAT(x) HA##x\n#if CAT(X)\n#endif\n#pragma push_macro(\"CAT\")\n#pragma pop_macro(\"CAT\")",
+        "#if 1\n#define CAT(x) HA##x\n#else\n#define CAT(x) x\n#endif\n#if CAT(X)\n#endif",
+        "#if 1\n#define CAT(x) HA##x\n#else\n#define CAT(x,y) HA##x\n#endif\n#if CAT(X)\n#endif",
+        "#if 1\n#elif CAT(X)\n#endif\n#define CAT(x) HA##x",
+    ] {
+        check(condition, &["-DX=VE_W"], false);
+    }
+}
