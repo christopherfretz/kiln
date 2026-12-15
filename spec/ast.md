@@ -17113,12 +17113,20 @@ Over-reporting is acceptable; under-reporting is a defect.
   arguments); a class template partial specialization its own only; a variable template partial
   specialization its own and its primary template's; an explicit specialization
   of a class, function or variable template its primary template's; an explicitly specialized member
-  of an implicit instantiation the template of the enclosing specialization's; a variable template
-  partial specialization's initializer only that partial specialization's own. A primary template's
+  of an implicit instantiation the template of the enclosing specialization's; a variable
+  declarator's initializer on a partial or explicit specialization of a variable template or an
+  explicitly specialized static data member (as well as an in-class static data member initializer)
+  only that entity's own, not its template's head bit or an enclosing class template's selection bit
+  (WP-5097; an out-of-line static data member initializer of an explicit or partial class
+  specialization still charges the primary template's other specializations as a conservative
+  fail-closed over-report). A primary template's
   bit covers its head and its explicit specializations (which specialization is explicit decides what
   a name denotes). Readers: a key opening over a pattern (rule P: the template's and the pattern's
-  bits), a deduction key (the function template's), the instantiation of a variable template's
-  specialization (the variable template's), forming a specialization name of a class template
+  bits, walking `instantiated_from` for instantiated member templates), a deduction key (the function
+  template's), the instantiation and naming of a variable or function template's specialization (the
+  template's and any member template it was instantiated from, WP-5097; constant evaluation of a
+  variable template explicit specialization also consults its own bit when passed without a naming
+  probe, such as by reference as a non-type template argument), forming a specialization name of a class template
   (checking its template arguments, `Sema::note_class_template_head_bit`): the template's bit and the
   bit of each member template it was instantiated from, so an identity-only use (`In9<U>*`,
   `__is_same(In9<U>, In9<U, Meta>)`) that opens no key over the template reads its default argument
@@ -17451,7 +17459,10 @@ Over-reporting is acceptable; under-reporting is a defect.
   `__make_unsigned(U)`. Numeric value conversions to and from an enumeration
   account for the representation at the conversion.
   These reads charge for a missed enum-base or, for a non-fixed underlying type, a missed
-  enumerator initializer. A library alias such as `std::underlying_type_t<U>` or libc++'s
+  enumerator initializer. Known gaps tracked by WP-5308: enumeration representation and layout
+  reads do not yet consult enclosing class selection facts (rule S) for a member enumeration of a
+  class specialization, and builtin comparisons of two values of the same scoped enumeration type
+  do not yet record an enumeration fact read. A library alias such as `std::underlying_type_t<U>` or libc++'s
   `std::make_unsigned_t<U>` can delegate the charge to the key for the transform or read it through
   a member extent. A query such as `std::is_convertible_v<U, int>` or
   `std::convertible_to<U, int>` only checks the viability of converting an unscoped enumeration

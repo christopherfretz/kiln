@@ -13073,8 +13073,15 @@ impl Sema<'_, '_> {
     fn var_template_init_account(&self, e: ExprId, key_args: Option<ArgListId>) -> VarInitAccount {
         let var = self.ast.exprs.decl(e);
         if let Some((_, info)) = self.ast.spec_info(var) {
-            if self.kind_of(var) != DeclKind::Var || info.kind == SpecKind::ExplicitSpecialization {
+            if !matches!(self.kind_of(var), DeclKind::Var | DeclKind::VarTemplateSpecialization) {
                 return VarInitAccount::Complete;
+            }
+            if info.kind == SpecKind::ExplicitSpecialization {
+                return if self.var_init_read_missed(var) {
+                    VarInitAccount::Charge
+                } else {
+                    VarInitAccount::Complete
+                };
             }
             let pattern = self.var_pattern_def(var).unwrap_or(info.from);
             let source = self.written_var_initializer(pattern);
@@ -21203,21 +21210,23 @@ impl Sema<'_, '_> {
             } else if !missed && !waits.is_empty() && self.is_ns_decl_target(v) {
                 self.late_publish(LateNode::Extent(self.ast.first(v)), &waits);
             }
-            // A partial specialization's initializer is read only by the
-            // specializations instantiated from it (its own bit), not by
-            // the primary's other specializations.
+            // A variable's initializer (a partial or explicit specialization,
+            // or an out-of-line member) belongs only to that entity (already
+            // recorded above), not to its template's specialization-head bits
+            // or an enclosing class template's selection bit.
+            let var_init_split = self.ast.decls.var(v).is_some();
             let head_part_missed = match at_init {
-                Some((before, _)) if self.ast.partial_spec_info(v).is_some() => before,
+                Some((before, _)) if var_init_split => before,
                 _ => missed,
             };
             if !self.key_scopes.ns_decls[i].class_body {
                 if head_part_missed {
                     let _ = self.insert_head_bits(v);
                 } else {
-                    // The head part's waits: a partial specialization's
-                    // stop at its initializer, as its miss does.
+                    // The head part's waits: a variable declarator's stop at
+                    // its initializer, as its miss does.
                     let n = match (at_init, init_late) {
-                        (Some(_), Some(n)) if self.ast.partial_spec_info(v).is_some() => n,
+                        (Some(_), Some(n)) if var_init_split => n,
                         _ => waits.len(),
                     };
                     let head_waits = waits[..n.min(waits.len())].to_vec();
@@ -21891,9 +21900,11 @@ impl Sema<'_, '_> {
                 self.named_extent_missed(e)
             });
         }
-        if !missed && let Some((_, i)) = self.ast.spec_info(d) {
-            missed = i.kind != SpecKind::ExplicitSpecialization
-                && self.named_extent_missed(self.ast.first(i.template));
+        if !missed
+            && let Some((_, i)) = self.ast.spec_info(d)
+            && i.kind != SpecKind::ExplicitSpecialization
+        {
+            missed = self.template_extent_missed(i.template);
         }
         // A structured binding reads its decomposition's declaration: the
         // binding's type and referent come from the decomposition
@@ -21915,6 +21926,20 @@ impl Sema<'_, '_> {
         if missed {
             self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
         }
+    }
+
+    /// Whether template `tmpl`, or a member template it was instantiated from,
+    /// has a missed declaration extent (spec/ast.md §18.14.11).
+    fn template_extent_missed(&self, tmpl: DeclId) -> bool {
+        let mut t = Some(self.ast.first(tmpl));
+        for _ in 0..16 {
+            let Some(d) = t else { return false };
+            if self.named_extent_missed(d) {
+                return true;
+            }
+            t = self.ast.instantiated_from(d).map(|f| self.ast.first(f)).filter(|&f| f != d);
+        }
+        false
     }
 
     /// The template `tmpl`'s declaration extent (or that of a member
