@@ -3330,11 +3330,12 @@ The position must satisfy each step in order.
        uncertified skipped `#include` in a non-live arm) compose cleanly and
        report both `A5_EXTERNAL_DEFS_NEUTRAL` + `assumed_external_macros` and
        `A6_OBSERVED_CONFIGURATIONS` + `assumed_observed_arms`.
-       In `DiscoverAll` with A6 enabled, an independent A6 waiver with a
-       complete, nonempty arm set takes precedence over an A5 waiver of
-       the same running-text hazard. The answer reports every arm used
-       by that proof. Hazards whose proofs still require A5 report their
-       external-macro assumptions as usual.
+       In `DiscoverAll` with A6 enabled, a hazard with a known A5 name
+       set retains that A5 proof. If its only A5 route has unknown names,
+       an independent A6 waiver with a complete, nonempty arm set takes
+       precedence for that hazard. An unknown or conflicting arm set
+       leaves the A5 route in place. The answer combines the A5 names
+       and A6 arms from the routes used to waive each hazard.
    - **Fact F (pinned by test).** A function-like macro is invoked only when
      `(` is the next raw token of the same file; a directive line or the end
      of the file ends the search.
