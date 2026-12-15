@@ -1,0 +1,585 @@
+//! Step 7. Follow replacement lists from written value tests, then check
+//! binding separately at each site. An inactive or later definition alone
+//! cannot close an externally supplied name.
+mod platform;
+use super::pieces::Pieces;
+pub(super) use platform::Platform;
+
+use super::{
+    Ast, CondIx, CondKind, CondWitness, FileId, FxHashMap, FxHashSet, Interner, Loc, NameTable,
+    ParsedParams, PlacementIndex, PpRecord, Punct, SourceManager, Symbol, TokKind, condition_stack,
+    is_pp_cond_builtin_op, is_pp_cond_keyword, tu_cmp_paths_order, tu_path,
+};
+
+pub(super) use super::macro_closure::Atom;
+
+type Path = Vec<(Loc, Loc)>;
+
+struct Site {
+    at: Loc,
+    witness: Option<CondWitness>,
+    expression: Vec<Atom>,
+    skipped: bool,
+}
+
+enum Origin {
+    User(Loc),
+    Platform(Platform),
+    // Prefix and skipped headers contribute replacements but never bind.
+    Other,
+}
+
+struct Definition {
+    origin: Origin,
+    params: Vec<Symbol>,
+    body: Vec<Atom>,
+}
+
+#[derive(Default)]
+pub(super) struct Inputs {
+    sites: Vec<Site>,
+    defs: FxHashMap<Symbol, Vec<Definition>>,
+    invalid: FxHashSet<Symbol>,
+    removals: FxHashMap<Symbol, Vec<Loc>>,
+    errors: Vec<Loc>,
+}
+
+pub(super) struct Context<'a> {
+    pub sm: &'a SourceManager,
+    pub index: &'a PlacementIndex,
+    pub pp: &'a PpRecord,
+    pub ast: &'a Ast,
+    pub syms: &'a Interner,
+    pub guards: &'a FxHashSet<CondIx>,
+    pub prefix: &'a [Loc],
+    pub wrappers: &'a FxHashMap<Symbol, usize>,
+    pub systems: &'a FxHashSet<Loc>,
+}
+
+struct Position {
+    path: Path,
+    arms: Vec<CondIx>,
+}
+
+impl Context<'_> {
+    fn position(&self, at: Loc, own: Option<CondIx>) -> Position {
+        let base = self.sm.entry_bounds(at).map_or(Loc::INVALID, |(b, _)| b);
+        let path = tu_path(self.sm, self.index, base, at);
+        let mut arms = Vec::new();
+        for &(base, loc) in &path {
+            let start = arms.len();
+            for c in condition_stack(self.sm, self.pp, base, loc) {
+                let opener = self.pp.cond(c).opener().unwrap_or(c);
+                if Some(opener) != own && !self.guards.contains(&opener) {
+                    arms.push(c);
+                }
+            }
+            arms[start..].reverse();
+        }
+        Position { path, arms }
+    }
+
+    fn precedes(&self, earlier: &Path, later: &Path) -> bool {
+        tu_cmp_paths_order(self.prefix, earlier, later).is_lt()
+    }
+
+    /// A direct definition or terminal error must cover every sibling,
+    /// including a final else. A nested definition cannot cover its parent.
+    fn complete_chain(&self, arm: CondIx, covered: &FxHashSet<CondIx>) -> Option<Loc> {
+        let mut c = self.pp.cond(arm).opener()?;
+        loop {
+            if !covered.contains(&c) {
+                return None;
+            }
+            let next = self.pp.cond(c).next()?;
+            if self.pp.cond(next).kind() == CondKind::Endif {
+                return (self.pp.cond(c).kind() == CondKind::Else)
+                    .then_some(self.pp.cond(next).hash);
+            }
+            c = next;
+        }
+    }
+}
+
+enum Binding {
+    User(Vec<Position>),
+    Platform(Vec<Path>),
+    Builtin,
+    None,
+}
+
+impl Binding {
+    fn at(&self, cx: &Context<'_>, site: &Position) -> bool {
+        match self {
+            Self::User(positions) => positions
+                .iter()
+                .any(|p| site.arms.starts_with(&p.arms) && cx.precedes(&p.path, &site.path)),
+            Self::Platform(paths) => paths.iter().any(|p| cx.precedes(p, &site.path)),
+            Self::Builtin => true,
+            Self::None => false,
+        }
+    }
+}
+
+impl Definition {
+    fn binding(
+        &self,
+        cx: &Context<'_>,
+        instances: &FxHashMap<FileId, Vec<Loc>>,
+        covered: &FxHashSet<CondIx>,
+    ) -> Binding {
+        match self.origin {
+            Origin::User(hash) => {
+                let pos = cx.position(hash, None);
+                let mut positions = Vec::new();
+                if let Some(&arm) = pos.arms.last()
+                    && let Some(end) = cx.complete_chain(arm, covered)
+                {
+                    positions.push(cx.position(end, cx.pp.cond(arm).opener()));
+                }
+                positions.push(pos);
+                Binding::User(positions)
+            }
+            Origin::Platform(Platform::Builtin) => Binding::Builtin,
+            Origin::Platform(p) => {
+                Binding::Platform(p.live_paths(cx.sm, cx.index, cx.pp, instances))
+            }
+            Origin::Other => Binding::None,
+        }
+    }
+}
+
+impl Inputs {
+    pub(super) fn site(&mut self, at: Loc, witness: Option<CondWitness>, expression: Vec<Atom>) {
+        self.sites.push(Site { at, witness, expression, skipped: false });
+    }
+    pub(super) fn skipped_site(
+        &mut self,
+        at: Loc,
+        witness: Option<CondWitness>,
+        expression: Vec<Atom>,
+    ) {
+        // Synthetic skipped arms cannot contain a binding definition.
+        // Only arms through the real include can match a binding prefix.
+        self.sites.push(Site { at, witness, expression, skipped: true });
+    }
+    pub(super) fn error(&mut self, hash: Loc) {
+        self.errors.push(hash);
+    }
+    pub(super) fn platform_undef(&mut self, sym: Symbol, hash: Loc) {
+        self.removals.entry(sym).or_default().push(hash);
+    }
+
+    /// A system reset disqualifies user dominance. For a platform-only
+    /// name, retain just live definitions after every recorded removal.
+    fn after_removals(
+        &self,
+        cx: &Context<'_>,
+        sym: Symbol,
+        defs: &[Definition],
+        origins: &mut [Binding],
+        instances: &FxHashMap<FileId, Vec<Loc>>,
+    ) {
+        if !defs.iter().all(|d| matches!(d.origin, Origin::Platform(_))) {
+            for binding in origins.iter_mut() {
+                if !matches!(binding, Binding::User(_)) || self.removals.contains_key(&sym) {
+                    *binding = Binding::None;
+                }
+            }
+            return;
+        }
+        let Some(removals) = self.removals.get(&sym) else {
+            return;
+        };
+        for &hash in removals {
+            let Some((file, off)) = cx.sm.offset_of(hash) else {
+                origins.fill_with(|| Binding::None);
+                return;
+            };
+            let Some(bases) = instances.get(&file) else {
+                origins.fill_with(|| Binding::None);
+                return;
+            };
+            for &base in bases {
+                let Some(at) = cx.sm.loc_in_range_of(base, off) else {
+                    origins.fill_with(|| Binding::None);
+                    return;
+                };
+                let removal = tu_path(cx.sm, cx.index, base, at);
+                for origin in origins.iter_mut() {
+                    if let Binding::Platform(paths) = origin {
+                        paths.retain(|p| cx.precedes(&removal, p));
+                    } else {
+                        *origin = Binding::None;
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn invalidate(&mut self, sym: Symbol) {
+        self.invalid.insert(sym);
+    }
+    pub(super) fn platform(
+        &mut self,
+        name: Symbol,
+        p: &ParsedParams,
+        body: Vec<Atom>,
+        origin: Platform,
+    ) {
+        self.define(name, p, body, Origin::Platform(origin));
+    }
+    pub(super) fn user(
+        &mut self,
+        name: Symbol,
+        p: &ParsedParams,
+        body: Vec<Atom>,
+        hash: Option<Loc>,
+    ) {
+        self.define(name, p, body, hash.map_or(Origin::Other, Origin::User));
+    }
+    fn define(&mut self, name: Symbol, p: &ParsedParams, body: Vec<Atom>, origin: Origin) {
+        let mut params = p.params.clone();
+        params.extend(p.variadic_param);
+        self.defs.entry(name).or_default().push(Definition { origin, params, body });
+    }
+
+    /// Only names with a definition or a use can affect running text or
+    /// extend the closure. Other products are checked lazily against the
+    /// site's final `Pieces` by `pasted_result_is_closed`.
+    fn candidates<'a>(&self, table: &NameTable, syms: &'a Interner) -> Vec<(&'a str, Symbol)> {
+        let mut names = self
+            .defs
+            .keys()
+            .chain(table.entries.keys())
+            .chain(&table.used_in_body_or_running)
+            .map(|&id| (syms.as_str(id), id))
+            .collect::<Vec<_>>();
+        names.sort_unstable_by_key(|&(name, _)| name);
+        names.dedup();
+        names
+    }
+
+    pub(super) fn resolve(&self, table: &mut NameTable, cx: &Context<'_>) {
+        let mut instances = FxHashMap::<FileId, Vec<Loc>>::default();
+        for &base in cx.systems {
+            if let Some((file, _)) = cx.sm.offset_of(base) {
+                instances.entry(file).or_default().push(base);
+            }
+        }
+        let mut bindings = FxHashMap::default();
+        // Only sites which actually follow ## need the spelling index. Later
+        // mark_tested calls add no new definitions or running identifiers.
+        let mut candidates = None;
+        table.paste_sites.clear();
+        let errors: FxHashSet<_> = self
+            .errors
+            .iter()
+            .filter_map(|&loc| cx.position(loc, None).arms.last().copied())
+            .collect();
+        for site in &self.sites {
+            let own = site.witness.filter(|_| !site.skipped).map(|w| w.0);
+            if own.is_some_and(|op| cx.guards.contains(&op)) {
+                continue;
+            }
+            let at = cx.position(site.at, own);
+            let mut reach = Reach::default();
+            reach.follow(cx, &site.expression, &[], None);
+            loop {
+                while let Some(sym) = reach.pending.pop() {
+                    let defs = self.defs.get(&sym).map_or(&[][..], Vec::as_slice);
+                    let origins = bindings.entry(sym).or_insert_with(|| {
+                        let mut covered = errors.clone();
+                        for def in defs {
+                            if let Origin::User(hash) = def.origin
+                                && let Some(&c) = cx.position(hash, None).arms.last()
+                            {
+                                covered.insert(c);
+                            }
+                        }
+                        let mut origins = defs
+                            .iter()
+                            .map(|d| d.binding(cx, &instances, &covered))
+                            .collect::<Vec<_>>();
+                        self.after_removals(cx, sym, defs, &mut origins, &instances);
+                        origins
+                    });
+                    let stable = !self.invalid.contains(&sym)
+                        && !table.pragma_pushed_or_popped.contains(&sym)
+                        && !table.entries.get(&sym).is_some_and(|e| e.has_undef || e.cmdline);
+                    let user = stable
+                        && origins.iter().any(|b| matches!(b, Binding::User(_)) && b.at(cx, &at));
+                    let platform_only = stable && !user && origins.iter().any(|b| b.at(cx, &at));
+                    if !user && !platform_only {
+                        table.mark_tested_opt(sym, site.witness);
+                    }
+                    for (def, origin) in defs.iter().zip(origins.iter()) {
+                        if !platform_only || origin.at(cx, &at) {
+                            let numeric = def
+                                .params
+                                .first()
+                                .copied()
+                                .filter(|_| reach.numeric_first.contains(&sym));
+                            reach.paste |= def.body.contains(&Atom::Punct(Punct::HashHash));
+                            reach.follow(cx, &def.body, &def.params, numeric);
+                        }
+                    }
+                }
+                if !reach.paste {
+                    break;
+                }
+                let names = candidates.get_or_insert_with(|| self.candidates(table, cx.syms));
+                let Some(pieces) = reach.derive(cx.syms, names) else {
+                    // The same unit-wide refusal as a written macro-body
+                    // defined. No A5 or A6 choice can reconstruct the operands.
+                    table.note_defined_in_body(site.witness);
+                    return;
+                };
+                if reach.pending.is_empty() {
+                    table.paste_sites.push(pieces);
+                    break;
+                }
+            }
+            reach.check_reads(cx, site);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Reach {
+    seen: FxHashSet<Symbol>,
+    parts: FxHashSet<Symbol>,
+    paste: bool,
+    opaque: bool,
+    // A second call without the proof invalidates it permanently at
+    // this site. Revisit the body so its paste operands become reachable.
+    numeric_first: FxHashSet<Symbol>,
+    pending: Vec<Symbol>,
+    exempt: FxHashSet<Symbol>,
+}
+
+fn group(tokens: &[Atom]) -> Option<(usize, usize)> {
+    if tokens.first() != Some(&Atom::Punct(Punct::LParen)) {
+        return None;
+    }
+    let mut depth = 0;
+    let mut arity = 1;
+    for (i, tok) in tokens.iter().enumerate() {
+        match tok {
+            Atom::Punct(Punct::LParen) => depth += 1,
+            Atom::Punct(Punct::RParen) => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((i + 1, arity));
+                }
+            }
+            Atom::Punct(Punct::Comma) if depth == 1 => arity += 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A literal first argument cannot disappear on rescan. Carry only
+/// that proof through a direct forwarding call with the same argument.
+fn numeric_actual(tail: &[Atom], numeric: Option<Symbol>) -> bool {
+    match tail {
+        [Atom::Punct(Punct::LParen), arg, Atom::Punct(Punct::Comma | Punct::RParen), ..] => {
+            matches!(arg, Atom::Number(_)) || matches!(arg,Atom::Ident(id,_) if Some(*id)==numeric)
+        }
+        _ => false,
+    }
+}
+
+/// A paste consumes the spelling itself. With an empty argument on
+/// the other side, a placemarker can leave that very spelling to rescan.
+fn consumed(
+    syms: &Interner,
+    tokens: &[Atom],
+    i: usize,
+    params: &[Symbol],
+    numeric: Option<Symbol>,
+) -> bool {
+    let present = |other: &Atom| match other {
+        Atom::Number(_) => true,
+        Atom::Ident(id, _) => {
+            (!params.contains(id) && syms.as_str(*id) != "__VA_OPT__") || Some(*id) == numeric
+        }
+        _ => false,
+    };
+    matches!(&tokens[..i],[..,other,Atom::Punct(Punct::HashHash)] if present(other))
+        || matches!(&tokens[i+1..],[Atom::Punct(Punct::HashHash),other,..] if present(other))
+}
+
+impl Reach {
+    /// Collect *all* pieces, even consumed operands and tokens in argument
+    /// groups that do not themselves cause a replacement-list lookup.
+    fn collect(&mut self, tokens: &[Atom], params: &[Symbol]) {
+        for &atom in tokens {
+            match atom {
+                Atom::Ident(id, clean) if !params.contains(&id) => {
+                    self.parts.insert(id);
+                    self.opaque |= !clean;
+                }
+                Atom::Number(id) => {
+                    self.parts.insert(id);
+                }
+                Atom::EscapedNumber => self.opaque = true,
+                _ => {}
+            }
+        }
+    }
+
+    /// A product can name a macro which contributes fresh pieces, so
+    /// alternate derivation with ordinary reach until neither adds a name.
+    /// Each name is queued at most twice, including loss of a numeric proof.
+    fn derive(&mut self, syms: &Interner, names: &[(&str, Symbol)]) -> Option<Pieces> {
+        let mut pieces = Pieces::default();
+        for &part in &self.parts {
+            pieces.insert(syms.as_str(part));
+        }
+        if self.opaque
+            || pieces.can_form("defined")
+            || kiln_pp::Builtin::ALL.iter().any(|&(name, _)| pieces.can_form(name))
+        {
+            return None;
+        }
+        // A product must start with some proper first piece. Avoid a DP
+        // per identifier in large translation units for every test site.
+        for &part in &self.parts {
+            let prefix = syms.as_str(part);
+            let start = names.partition_point(|&(word, _)| word <= prefix);
+            for &(word, id) in &names[start..] {
+                if !word.starts_with(prefix) {
+                    break;
+                }
+                if (!self.seen.contains(&id) || self.numeric_first.contains(&id))
+                    && pieces.can_form(word)
+                    && (self.seen.insert(id) || self.numeric_first.remove(&id))
+                {
+                    self.pending.push(id);
+                }
+            }
+        }
+        Some(pieces)
+    }
+
+    fn follow(
+        &mut self,
+        cx: &Context<'_>,
+        tokens: &[Atom],
+        params: &[Symbol],
+        numeric: Option<Symbol>,
+    ) {
+        let mut i = 0;
+        self.collect(tokens, params);
+        let mut outer_call_end = 0;
+        while i < tokens.len() {
+            let t = tokens[i];
+            i += 1;
+
+            let Atom::Ident(id, _) = t else { continue };
+            let word = cx.syms.as_str(id);
+            if params.contains(&id) || consumed(cx.syms, tokens, i - 1, params, numeric) {
+                continue;
+            }
+            let builtin = is_pp_cond_builtin_op(word);
+            // Feature-test *arguments* stay exempt, but the result of
+            // __has_builtin(...) can supply an unspelled digit to a paste.
+            self.opaque |= super::is_fixed_builtin_macro(word);
+            if builtin || word == "defined" || is_pp_cond_keyword(word) {
+                self.exempt.insert(id);
+            } else {
+                let proven = numeric_actual(&tokens[i..], numeric);
+                if self.seen.insert(id) {
+                    if proven {
+                        self.numeric_first.insert(id);
+                    }
+                    self.pending.push(id);
+                } else if !proven && self.numeric_first.remove(&id) {
+                    self.pending.push(id);
+                }
+            }
+            // In a forwarded argument, prescan can expand even the operand
+            // of a written defined, e.g. FWD(defined(CAT(a,b))).
+            if word == "defined" && i <= outer_call_end {
+                self.opaque = true;
+                continue;
+            }
+            if word == "defined"
+                && let Some(Atom::Ident(arg, _)) = tokens.get(i)
+            {
+                self.exempt.insert(*arg);
+                i += 1;
+            } else if (builtin || word == "defined" || cx.wrappers.contains_key(&id))
+                && let Some((len, arity)) = group(&tokens[i..])
+                && (builtin
+                    || word == "defined"
+                    || (i > outer_call_end && cx.wrappers.get(&id) == Some(&arity)))
+            {
+                for tok in &tokens[i..i + len] {
+                    if let Atom::Ident(arg, _) = tok {
+                        self.exempt.insert(*arg);
+                    }
+                }
+                i += len;
+            } else if i > outer_call_end
+                && let Some((len, _)) = group(&tokens[i..])
+            {
+                // A nested call in an ordinary argument list did not
+                // qualify for the direct wrapper exemption.
+                outer_call_end = i + len;
+            }
+        }
+    }
+
+    fn check_reads(&mut self, cx: &Context<'_>, site: &Site) {
+        if !cfg!(debug_assertions) || site.skipped {
+            return;
+        }
+        let Some((_, cix)) = site.witness else {
+            return;
+        };
+        let reads = cx.pp.reads(cix);
+        let symbol = |sym| cx.syms.intern(cx.ast.symbols().as_str(sym));
+        // The expansion trace is an independent oracle. Only a pasted
+        // spelling, an external replacement or an exempt operand can
+        // introduce additional reads. Carry these exemptions through
+        // the recorded replacements, including argument rescans.
+        for read in reads {
+            if cx.sm.is_written_in_scratch_space(cx.sm.spelling_loc(read.at)) {
+                self.exempt.insert(symbol(read.name));
+            }
+        }
+        loop {
+            let start = self.exempt.len();
+            for read in reads {
+                let Some(def) = read.def() else {
+                    continue;
+                };
+                let def = cx.pp.def(def);
+                if def.source == kiln_pp::DefSource::CommandLine
+                    || self.exempt.contains(&symbol(read.name))
+                {
+                    for token in def.def.body() {
+                        if let TokKind::Identifier(id) = token.kind {
+                            self.exempt.insert(symbol(id));
+                        }
+                    }
+                }
+            }
+            if self.exempt.len() == start {
+                break;
+            }
+        }
+        for read in reads {
+            let id = symbol(read.name);
+            debug_assert!(
+                self.seen.contains(&id) || self.exempt.contains(&id),
+                "missing conditional read {} at {:?}",
+                cx.syms.as_str(id),
+                site.at
+            );
+        }
+    }
+}

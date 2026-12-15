@@ -8,7 +8,8 @@ use kiln_source::{
 };
 
 use super::export_annotation::receipt;
-use super::{A6Deps, CondArmMap, NeutralityIndex, numeric_fallback::macro_state_changes};
+use super::macro_closure::{Flags, MacroClosure};
+use super::{A6Deps, CondArmMap, NeutralityIndex};
 
 #[derive(Default)]
 pub(super) struct Uses {
@@ -27,9 +28,21 @@ impl Uses {
         syms: &Interner,
         arms: &CondArmMap,
         deps: &mut A6Deps,
+        closure: &MacroClosure,
     ) -> Option<Self> {
         let sm = index.sm;
         let mut result = Self::default();
+        // A skipped-only definition has no expansion row. Its callers
+        // still need a boundary check, and a second layer of forwarding
+        // would leave no direct call spelling for this proof to inspect.
+        for &id in closure.spellers(name) {
+            let outer = closure.name(id);
+            if !closure.spellers(outer).is_empty() || closure.own(id).contains(Flags::STATE_CHANGE)
+            {
+                return None;
+            }
+            result.wrappers.insert(TokKind::Identifier(syms.intern(outer)));
+        }
         let mut wrappers = FxHashMap::default();
         // A repeated expansion of one body spelling needs a distinct
         // checked caller for every occurrence.
@@ -42,14 +55,13 @@ impl Uses {
             if sites.next().is_some()
                 || def.source != DefSource::File
                 || index.defs_by_name.get(outer)?.len() != 1
-                || macro_state_changes(pp, index.syms, outer)
+                || !result.wrappers.contains(&TokKind::Identifier(syms.intern(outer)))
             {
                 return None;
             }
             for row in pp.skipped_macros().iter().filter(|row| row.name() == Some(outer)) {
                 receipt(index, pp, arms, row.hash, deps)?;
             }
-            result.wrappers.insert(TokKind::Identifier(syms.intern(outer)));
             result.bodies.insert(site.span.lo);
             wrappers.insert(def.def.name(), site.span.lo);
         }
@@ -105,12 +117,13 @@ pub(super) fn empty_control(
     pp: &PpRecord,
     name: &str,
     numeric: bool,
+    closure: &MacroClosure,
 ) -> bool {
     use kiln_lex::{
         Punct::{LParen as L, RParen as R},
         TokKind::{Identifier as Id, Punct as P},
     };
-    if macro_state_changes(pp, index.syms, name)
+    if closure.id(name).is_none_or(|id| closure.own(id).contains(Flags::STATE_CHANGE))
         || index.defs_by_name.get(name).is_none_or(|defs| defs.len() != 1)
     {
         return false;

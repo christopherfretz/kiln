@@ -3340,6 +3340,9 @@ impl Sema<'_, '_> {
         } else {
             self.contract_constify(d, ty, flags == ExprFlags::REFERS_TO_ENCLOSING)
         };
+        if let Some(targs) = extra.and_then(|r| r.template_args) {
+            self.note_folded_template_args(targs, loc);
+        }
         let e = self.builder().decl_ref(d, ty, loc, extra, nou, flags);
         if (flags == ExprFlags::REFERS_TO_ENCLOSING
             && matches!(n.kind(), DeclKind::Var | DeclKind::ParmVar)
@@ -9595,6 +9598,7 @@ impl Sema<'_, '_> {
         loc: Loc,
         rparen: Loc,
     ) -> ExprId {
+        conv::note_enum_cast_fact_reads(self, ck, self.ety(sub), to);
         let vk = ValueCategory::PRValue;
         let flags = ExprFlags::NONE;
         if style == CastStyle::Functional {
