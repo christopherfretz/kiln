@@ -46,6 +46,16 @@ pub(super) fn live_candidate(syms: &Interner, def: &MacroDef) -> bool {
     def.is_function_like() && mentions_attribute(syms, def.body().map(|t| t.kind))
 }
 
+/// With no skipped alternatives a direct deprecation annotation may
+/// close without observed-arm credit. The full proof still checks for
+/// helper exclusions and all direct and indirect uses.
+pub(super) fn direct_candidate(index: &NeutralityIndex<'_>, name: &str) -> bool {
+    !index.skipped_defines.contains_key(name)
+        && index.defs_by_name.get(name).is_some_and(|defs| {
+            defs.iter().any(|d| !d.def.is_builtin() && live_candidate(index.syms, &d.def))
+        })
+}
+
 fn attribute(syms: &Interner, param: Symbol, tokens: &[CanonTok]) -> Option<bool> {
     use CanonTok::{Ident as I, Punct as P};
     use Punct::{LParen as L, LSquare as B, RParen as R, RSquare as E};

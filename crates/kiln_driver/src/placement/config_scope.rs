@@ -14067,21 +14067,12 @@ pub(crate) fn external_macro_neutrality_with_options(
                 return plain(ExternalMacroNeutrality::NonNeutral(prov));
             }
             ExternalMacroNeutrality::Unknown(reason) => {
-                // With no skipped alternatives a direct deprecation
-                // annotation may close without any observed-arm credit.
                 let no_credit = !options.a6_observed_configurations;
                 if !matches!(
                     reason,
                     UnknownNeutralityReason::SkippedDefine | UnknownNeutralityReason::MacroAlias
                 ) || !macro_neutrality_record_complete(pp)
-                    || no_credit
-                        && (index.skipped_defines.contains_key(name)
-                            || !index.defs_by_name.get(name).is_some_and(|defs| {
-                                defs.iter().any(|d| {
-                                    !d.def.is_builtin()
-                                        && deprecated_annotation::live_candidate(index.syms, &d.def)
-                                })
-                            }))
+                    || no_credit && !deprecated_annotation::direct_candidate(&index, name)
                 {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 }
