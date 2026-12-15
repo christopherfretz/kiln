@@ -543,9 +543,30 @@ impl Mangler<'_, '_> {
     // its primary signature. Its actual arguments and the qualifier are
     // still walked normally and every visited key must be available.
     fn bound_member(&self, nns: NnsId) -> bool {
+        self.in_bound_signature() && matches!(self.ast.types.nns_view(nns), Nns::Type { .. })
+    }
+
+    fn in_bound_signature(&self) -> bool {
         self.bound_signature.is_some()
             && self.bound_signature == self.encoding_stack.last().copied()
-            && matches!(self.ast.types.nns_view(nns), Nns::Type { .. })
+    }
+
+    // A template-id with dependent arguments uses an UnresolvedLookupExpr
+    // even if ordinary lookup gives exactly one template. Do not guess
+    // which candidate provides an overload or an ADL-dependent call.
+    fn bound_lookup(&self, e: ExprId, name: DeclName) -> Option<DeclId> {
+        let ast = self.ast;
+        let n = ast.exprs.get(e);
+        if !self.in_bound_signature() || n.aux() != 0 {
+            return None;
+        }
+        let mut found = ast.lists.iter::<DeclId>(kiln_ast::ids::ListId::try_new(n.b())?);
+        let d = found.next()?;
+        let decl = ast.decls.get(d);
+        (found.next().is_none()
+            && decl.name() == name
+            && matches!(decl.kind(), DeclKind::VarTemplate | DeclKind::FunctionTemplate))
+        .then_some(d)
     }
 
     /// A `DependentName` type: `[Ts|Tu|Te] N <prefix> <source-name> E`.
@@ -1618,6 +1639,15 @@ impl Mangler<'_, '_> {
                     return false;
                 }
                 let args = ast.templates.expr_targs.get(e).copied();
+                if let Some(s) = name.as_ident()
+                    && let Some(d) = self.bound_lookup(e, name)
+                {
+                    self.declared_symbol(d, s);
+                    if let Some(args) = args {
+                        self.template_args(args);
+                    }
+                    return true;
+                }
                 return self.base_unresolved_name(name, args, arity);
             }
             ExprKind::CXXThisExpr => self.out.push_str("fpT"),

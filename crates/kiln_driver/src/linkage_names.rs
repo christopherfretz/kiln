@@ -342,6 +342,14 @@ impl Record<'_> {
         Some(LinkageLocation { file: self.path(file), offset })
     }
 
+    fn failed_signature(&self, r: DeclId) -> bool {
+        self.ast.decls.get(r).has(DeclFlags::INVALID)
+            && matches!(
+                self.ast.decls.subst_failed(r),
+                Some(SubstFailedKind::FunctionSignature | SubstFailedKind::ExplicitSpecifier)
+            )
+    }
+
     // The general emission query describes a potential provider even
     // for a declaration formed during overload resolution. Here the AST
     // is finished, including end-of-unit instantiations. Refine only
@@ -371,15 +379,7 @@ impl Record<'_> {
         if usual == Emission::Unknown(Unknown::Invalid) {
             // INVALID on its own can come from a diagnosed error. Demand
             // affirmative trapped-substitution evidence for every redecl.
-            return if ast.redecls_of(d).all(|r| {
-                ast.decls.get(r).has(DeclFlags::INVALID)
-                    && matches!(
-                        ast.decls.subst_failed(r),
-                        Some(
-                            SubstFailedKind::FunctionSignature | SubstFailedKind::ExplicitSpecifier
-                        )
-                    )
-            }) {
+            return if ast.redecls_of(d).all(|r| self.failed_signature(r)) {
                 Emission::NoSymbol(NoSymbol::FailedSubstitution)
             } else {
                 usual
@@ -399,7 +399,11 @@ impl Record<'_> {
         let def = match kind {
             LinkageKind::Function => ast.redecls_of(d).find(|&r| {
                 ast.decls.function(r).is_some_and(|f| {
-                    f.body.is_some() || f.spec.defaulted() != Defaulted::No || f.spec.is_deleted()
+                    // A failed candidate can inherit =delete or =default
+                    // from its pattern before signature substitution fails.
+                    f.body.is_some()
+                        || ((f.spec.defaulted() != Defaulted::No || f.spec.is_deleted())
+                            && !self.failed_signature(r))
                 })
             }),
             LinkageKind::Class | LinkageKind::Enum => ast.definition(d),

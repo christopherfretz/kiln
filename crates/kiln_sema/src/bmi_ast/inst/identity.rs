@@ -711,6 +711,22 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         self.identity_expr(e, depth)
     }
 
+    fn identity_pack(&mut self, pack: DeclId) -> Option<()> {
+        if let Some(p) = self.ast.template_parm(pack) {
+            self.out.push(0);
+            self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
+        } else {
+            let p = self.ast.decls.param(pack)?;
+            self.out.push(1);
+            self.identity_parameter(
+                p.scope_depth(),
+                p.index.into(),
+                p.flags & ParamData::PACK != 0,
+            );
+        }
+        Some(())
+    }
+
     fn identity_expr(&mut self, expr: ExprId, depth: u32) -> Option<()> {
         self.room(depth)?;
         let ast = self.ast;
@@ -793,21 +809,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.identity_expr(operand, depth + 1)?;
                 }
             }
-            ExprKind::SizeOfPackExpr => {
-                let pack = DeclId::try_new(n.a())?;
-                if let Some(p) = ast.template_parm(pack) {
-                    self.out.push(0);
-                    self.identity_parameter(p.depth.into(), p.index.into(), p.pack);
-                } else {
-                    let p = ast.decls.param(pack)?;
-                    self.out.push(1);
-                    self.identity_parameter(
-                        p.scope_depth(),
-                        p.index.into(),
-                        p.flags & ParamData::PACK != 0,
-                    );
-                }
-            }
+            ExprKind::SizeOfPackExpr => self.identity_pack(DeclId::try_new(n.a())?)?,
             ExprKind::CXXNoexceptExpr => {
                 self.identity_expr(exprs.noexcept_operand(expr), depth + 1)?;
             }
