@@ -10,8 +10,8 @@ use kiln_source::{Loc, SourceManager};
 
 use super::{
     A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
-    check_skipped_inclusions_for_neutrality, collect_entered_files, condition_stack,
-    has_live_never_entered_header, short_range_tokens,
+    check_skipped_inclusions_for_neutrality, collect_entered_files, has_live_never_entered_header,
+    short_range_tokens,
 };
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
@@ -228,8 +228,9 @@ fn resource_stdint_alternative(
     {
         return None;
     }
-    let (base, _) = sm.entry_bounds(row.hash)?;
-    let arm = condition_stack(sm, pp, base, row.hash)
+    // A skipped directive already records its innermost group. Follow
+    // those links instead of building the unit-wide location index.
+    let arm = std::iter::successors(row.cond(), |&c| pp.enclosing(c))
         .find(|&c| pp.cond(c).outcome() == CondOutcome::NotTaken)?;
     let alt = pp.cond(arm);
     let chain = alt.opener()?;
