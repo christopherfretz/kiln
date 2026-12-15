@@ -243,7 +243,7 @@ fn wp5332_live_platform_and_feature_operands_stay_closed() {
         ),
         (
             "C7",
-            "#define HAS_TBB __has_include(<tbb/tbb.h>)\n#if HAS_TBB\n#endif\n",
+            "#define HAS_TBB __has_include(<tbb/tbb.h>)\n#if 1\n#elif HAS_TBB\n#endif\n",
             "int tbb; int h;",
         ),
     ] {
@@ -315,4 +315,20 @@ fn wp5332_cached_skipped_child_binds_at_each_outer_include() {
     // the same cached child outside it must expose the unbound value test.
     check(&dir, "first", &format!("{first}{INITIALIZER}"), &["-DA"], true);
     check(&dir, "both", &format!("{first}{second}{INITIALIZER}"), &["-DA"], false);
+}
+
+// Evaluating the operator also creates a synthetic expansion named "<".
+// The independent live-expansion check rejects that record on main. The
+// inactive C7 case above isolates the static reach through the same body.
+#[test]
+fn wp5332_live_header_name_expansion_stays_unknown() {
+    let dir = scratch::scratch("wp5332-live-header-name");
+    let source = "#define HAS_TBB __has_include(<tbb/tbb.h>)\n#if HAS_TBB\n#endif\nnamespace legacy { int tbb; int h; int moved(); }\n";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
+            with_front_end(&dir, compat, &[], source, scope, |u| {
+                assert!(matches!(u.at(before(source, "int moved();")), Err(R::UnknownText)));
+            });
+        }
+    }
 }

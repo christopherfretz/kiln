@@ -329,7 +329,6 @@ struct Reach {
     seen: FxHashSet<Symbol>,
     pending: Vec<Symbol>,
     exempt: FxHashSet<Symbol>,
-    paste: bool,
 }
 
 fn group(tokens: &[Atom]) -> Option<(usize, usize)> {
@@ -360,7 +359,7 @@ impl Reach {
         while i < tokens.len() {
             let t = tokens[i];
             i += 1;
-            self.paste |= t == Atom::Punct(Punct::HashHash);
+
             let Atom::Ident(id, _) = t else { continue };
             let word = cx.syms.as_str(id);
             if params.contains(&id) {
@@ -391,21 +390,53 @@ impl Reach {
         }
     }
 
-    fn check_reads(&self, cx: &Context<'_>, site: &Site) {
-        // Expansion reads include pasted products (WP-5333) and names
-        // supplied only by command-line replacements, outside (r1)/(r2).
-        if !cfg!(debug_assertions) || site.skipped || self.paste {
+    fn check_reads(&mut self, cx: &Context<'_>, site: &Site) {
+        if !cfg!(debug_assertions) || site.skipped {
             return;
         }
-        if let Some((_, cix)) = site.witness {
-            for read in cx.pp.reads(cix) {
-                let name = cx.ast.symbols().as_str(read.name);
-                let id = cx.syms.intern(name);
-                debug_assert!(
-                    self.seen.contains(&id) || self.exempt.contains(&id) || read.at.is_macro(),
-                    "missing conditional read {name}"
-                );
+        let Some((_, cix)) = site.witness else {
+            return;
+        };
+        let reads = cx.pp.reads(cix);
+        let symbol = |sym| cx.syms.intern(cx.ast.symbols().as_str(sym));
+        // The expansion trace is an independent oracle. Only a pasted
+        // spelling, an external replacement or an exempt operand can
+        // introduce additional reads. Carry these exemptions through
+        // the recorded replacements, including argument rescans.
+        for read in reads {
+            if cx.sm.is_written_in_scratch_space(cx.sm.spelling_loc(read.at)) {
+                self.exempt.insert(symbol(read.name));
             }
+        }
+        loop {
+            let start = self.exempt.len();
+            for read in reads {
+                let Some(def) = read.def() else {
+                    continue;
+                };
+                let def = cx.pp.def(def);
+                if def.source == kiln_pp::DefSource::CommandLine
+                    || self.exempt.contains(&symbol(read.name))
+                {
+                    for token in def.def.body() {
+                        if let TokKind::Identifier(id) = token.kind {
+                            self.exempt.insert(symbol(id));
+                        }
+                    }
+                }
+            }
+            if self.exempt.len() == start {
+                break;
+            }
+        }
+        for read in reads {
+            let id = symbol(read.name);
+            debug_assert!(
+                self.seen.contains(&id) || self.exempt.contains(&id),
+                "missing conditional read {} at {:?}",
+                cx.syms.as_str(id),
+                site.at
+            );
         }
     }
 }
