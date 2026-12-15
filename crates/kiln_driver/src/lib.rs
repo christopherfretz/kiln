@@ -40,6 +40,11 @@ mod help;
 pub mod hod;
 mod host_test;
 pub mod link;
+pub mod linkage_names;
+pub use linkage_names::{
+    LinkageEntity, LinkageKind, LinkageLocation, LinkageSymbol, LinkageUnknown, LinkageVariant,
+    TuLinkage, linkage_names, linkage_names_after_move,
+};
 pub mod llvm;
 mod mason_meta;
 pub mod module_cache;

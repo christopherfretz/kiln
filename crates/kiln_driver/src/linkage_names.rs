@@ -1,0 +1,440 @@
+//! TU linkage evidence from the completed front end. See spec/abi.md,
+//! “Translation-unit linkage names”. No second parse or code generation.
+use std::sync::Arc;
+
+use kiln_abi::emission::{EmissionOpts, Emit};
+use kiln_abi::mangle::{self, AnonIds, Structor};
+use kiln_abi::vtable::VTableSession;
+use kiln_ast::decl::{DeclFlags, DeclKind, Defaulted, DefinitionBits};
+use kiln_ast::dump::AstNames;
+use kiln_ast::{Ast, DeclId};
+use kiln_source::fx::FxHashMap;
+use kiln_source::{FileId, SourceManager};
+
+use crate::front_end::FrontEnd;
+use crate::{DeclIdentityMove, NamespaceRename, decl_identity_key};
+pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unknown};
+pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
+
+mod variables;
+
+/// One owned, replayable translation-unit record, in declaration-arena order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TuLinkage {
+    /// The main file, when the driver entered one.
+    pub main_file: Option<Arc<str>>,
+    /// One row group per first declaration. No internal- or no-linkage entities.
+    pub entities: Vec<LinkageEntity>,
+}
+
+/// An expansion site in a physical source buffer, not a presumed #line location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkageLocation {
+    /// The source manager's file spelling, shared across rows.
+    pub file: Arc<str>,
+    /// Zero-based byte offset in that file.
+    pub offset: u32,
+}
+
+/// Which declaration owns the group of ABI names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkageKind {
+    /// A free or member function.
+    Function,
+    /// A namespace-scope variable or variable template specialization.
+    Variable,
+    /// A class-scope static data member, including out-of-line definitions.
+    StaticMember,
+    /// A class's virtual tables and RTTI.
+    Class,
+}
+
+/// Which entry point or object a symbol denotes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LinkageVariant {
+    /// Ordinary function or object.
+    Ordinary,
+    /// Complete-object constructor.
+    C1,
+    /// Base-object constructor.
+    C2,
+    /// Deleting destructor.
+    D0,
+    /// Complete-object destructor.
+    D1,
+    /// Base-object destructor.
+    D2,
+    /// Virtual table group.
+    VTable,
+    /// Virtual table table.
+    Vtt,
+    /// This- or return-adjusting entry point of a virtual member.
+    Thunk,
+    /// Construction virtual table.
+    ConstructionVTable,
+    /// Type information object.
+    TypeInfo,
+    /// Type information name.
+    TypeInfoName,
+    /// A function's externally visible inline static local.
+    StaticLocal,
+    /// Dynamic initialization guard.
+    Guard,
+    /// Thread-local wrapper.
+    TlsWrapper,
+    /// Thread-local initialization function.
+    TlsInit,
+}
+
+/// Why there is no complete set for a declaration. No partial names are returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkageUnknown {
+    /// No comparison key for this declaration in the requested identity space.
+    Identity,
+    /// Invalid, incomplete or unsupported provider information.
+    Emission(Unknown),
+    /// A dependent ABI component has no supported encoding.
+    Mangling,
+    /// The initializer or destruction fact was unavailable.
+    Initialization,
+    /// An unsupported adjustment or construction layout.
+    Layout,
+}
+
+/// One ABI name. Its declaration metadata and comparison key are on the enclosing entity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkageSymbol {
+    /// Itanium spelling, or the language/assembler label when no mangling applies.
+    pub name: Box<str>,
+    /// ABI entry point or auxiliary object.
+    pub variant: LinkageVariant,
+    /// Where and under what conditions the definition is emitted.
+    pub emission: Emission,
+}
+
+/// An entity and the complete set of names it contributes to the ABI.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkageEntity {
+    /// First declaration in this parse, for further AST queries only.
+    pub decl: DeclId,
+    /// Opaque verification identity, normalized for the requested move.
+    pub key: Option<Box<[u8]>>,
+    /// The declaration family.
+    pub kind: LinkageKind,
+    /// Diagnostic spelling, never used as identity.
+    pub qualified_name: Box<str>,
+    /// First written declaration, when available.
+    pub location: Option<LinkageLocation>,
+    /// Source of the visible definition, even when imported or suppressed.
+    pub definition: Option<LinkageLocation>,
+    /// Whether that definition is in the current unit.
+    pub defined_here: bool,
+    /// Named-module attachment, if any.
+    pub module: Option<Arc<str>>,
+    /// External or named-module linkage.
+    pub linkage: Linkage,
+    /// Language linkage of the declaration.
+    pub language: LanguageLinkage,
+    /// Inline or implicitly instantiated definition.
+    pub inline_odr: bool,
+    /// For a class with a key function, whether this TU defines it.
+    pub holds_key_function: Option<bool>,
+    /// Primary definition status. NoSymbol has an empty set, never a guessed spelling.
+    pub emission: Emission,
+    /// Complete symbol set or the reason the entire set is unavailable.
+    pub symbols: Result<Box<[LinkageSymbol]>, LinkageUnknown>,
+}
+
+/// Collect an owned ABI record in the callback of [`crate::front_end::run_front_end`].
+/// Pass the same namespace normalization as [`decl_identity_key`]. It applies
+/// only to identity: the symbols always describe the actual parsed image.
+/// For split moves use [`linkage_names_after_move`] on the pre image and
+/// `linkage_names(&post, None)` on the overlay image. Request
+/// [`crate::front_end::FrontEndOptions::static_init_facts`] to resolve
+/// guards and dynamic TLS. An unknown set must never compare as an empty set.
+#[must_use]
+pub fn linkage_names(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> TuLinkage {
+    collect(fe, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
+}
+
+/// Like [`linkage_names`], using the same per-entity move as verification.
+/// Construct `movement` from this front end. An unprovable key fails closed.
+#[must_use]
+pub fn linkage_names_after_move(
+    fe: &FrontEnd<'_, '_>,
+    movement: &DeclIdentityMove<'_>,
+) -> TuLinkage {
+    collect(fe, |d| movement.entity_key(d).ok())
+}
+
+type Symbols = Result<Vec<LinkageSymbol>, LinkageUnknown>;
+
+fn symbol(variant: LinkageVariant, name: String, emission: Emission) -> LinkageSymbol {
+    LinkageSymbol { name: name.into(), variant, emission }
+}
+
+struct Record<'a> {
+    ast: &'a Ast,
+    sm: &'a SourceManager,
+    emit: Emit<'a>,
+    anon: AnonIds,
+    tables: VTableSession<'a>,
+    rtti: bool,
+    files: FxHashMap<FileId, Arc<str>>,
+    locals: FxHashMap<DeclId, Vec<DeclId>>,
+}
+
+fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> TuLinkage {
+    let ast = fe.ast;
+    let opts = fe.parse_options;
+    let mut record = Record {
+        ast,
+        sm: fe.sm,
+        emit: Emit::new(
+            ast,
+            EmissionOpts {
+                c: ast.lang_c,
+                gnu89_inline: opts.gnu89_inline,
+                clang_compat: opts.clang_compat,
+            },
+        ),
+        tables: VTableSession::new(ast, fe.target),
+        anon: AnonIds::new().with_clang_compat(opts.clang_compat),
+        rtti: opts.rtti,
+        files: FxHashMap::default(),
+        locals: FxHashMap::default(),
+    };
+    let mut decls = Vec::new();
+    for d in ast.decls.ids() {
+        let decl = ast.decls.get(d);
+        let k = decl.kind();
+        let kind = match k {
+            DeclKind::Var | DeclKind::VarTemplateSpecialization => {
+                if ast.is_function_local(d) && ast.is_static_local(d) {
+                    if let Some(f) = mangle::enclosing_function(ast, d) {
+                        record.locals.entry(ast.first(f)).or_default().push(d);
+                    }
+                    continue;
+                }
+                if ast.is_in_class_static(d) {
+                    LinkageKind::StaticMember
+                } else {
+                    LinkageKind::Variable
+                }
+            }
+            DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization => LinkageKind::Class,
+            k if k.is_function() && k != DeclKind::CXXDeductionGuide => LinkageKind::Function,
+            _ => continue,
+        };
+        if ast.first(d) != d
+            || decl.has(DeclFlags::DEPENDENT_CTX)
+            || record.emit.is_templated(d)
+            || ast.decls.builtin_id(d).is_some()
+        {
+            continue;
+        }
+        let linkage = ast.linkage(d);
+        if matches!(linkage, Linkage::External | Linkage::Module) {
+            decls.push((d, kind, linkage));
+        }
+    }
+    let main_file = fe.main_file.map(|f| record.path(f));
+    let entities = decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    TuLinkage { main_file, entities }
+}
+
+impl Record<'_> {
+    fn path(&mut self, file: FileId) -> Arc<str> {
+        self.files.entry(file).or_insert_with(|| Arc::from(self.sm.file_name(file))).clone()
+    }
+
+    fn location(&mut self, d: DeclId) -> Option<LinkageLocation> {
+        let (file, offset) =
+            self.sm.offset_of(self.sm.expansion_loc(self.ast.decls.get(d).loc()))?;
+        Some(LinkageLocation { file: self.path(file), offset })
+    }
+
+    fn entity(
+        &mut self,
+        d: DeclId,
+        kind: LinkageKind,
+        linkage: Linkage,
+        key: Option<Box<[u8]>>,
+    ) -> LinkageEntity {
+        let ast = self.ast;
+        let def = match kind {
+            LinkageKind::Function => ast.redecls_of(d).find(|&r| {
+                ast.decls.function(r).is_some_and(|f| {
+                    f.body.is_some() || f.spec.defaulted() != Defaulted::No || f.spec.is_deleted()
+                })
+            }),
+            LinkageKind::Class => ast.definition(d),
+            _ => ast.redecls_of(d).find(|&r| ast.is_var_definition(r)),
+        };
+        let emission = match kind {
+            LinkageKind::Class => self.emit.class(d),
+            LinkageKind::Function => self.emit.function(d),
+            _ => self.variable_emission(d, def),
+        };
+        let mut qualified_name = String::new();
+        AstNames::new(ast).write_qualified_spec_name(d, &mut qualified_name);
+        let holds_key_function = (kind == LinkageKind::Class
+            && !matches!(emission, Emission::NoSymbol(_)))
+        .then(|| self.emit.key_function(d))
+        .flatten()
+        .map(|(_, body)| body.is_some_and(|f| !self.emit.owned_by_imported_unit(f)));
+        let inline_odr = match kind {
+            LinkageKind::Function => self.emit.fn_is_inline(d),
+            LinkageKind::Class => matches!(emission, Emission::OnUse(_)),
+            _ => ast.is_inline_variable(d),
+        } || matches!(emission, Emission::OnUse(OnUse::ImplicitInstantiation));
+        let mut symbols = if key.is_none() {
+            Err(LinkageUnknown::Identity)
+        } else {
+            match emission {
+                Emission::Unknown(why) => Err(LinkageUnknown::Emission(why)),
+                Emission::NoSymbol(_) => Ok(Vec::new()),
+                _ => match kind {
+                    LinkageKind::Class => self.class_names(d, emission),
+                    LinkageKind::Function => self.function_names(d, emission),
+                    _ => self.variable_names(d, def, emission),
+                },
+            }
+        };
+        let bad_expr = !self.anon.take_unmangleable().is_empty();
+        if !self.anon.take_unlaid_member_pointers().is_empty() || bad_expr {
+            symbols = Err(LinkageUnknown::Mangling);
+        }
+        LinkageEntity {
+            decl: d,
+            key,
+            kind,
+            linkage,
+            qualified_name: qualified_name.into(),
+            location: self.location(d),
+            definition: def.and_then(|r| self.location(r)),
+            defined_here: def.is_some_and(|r| !self.emit.owned_by_imported_unit(r)),
+            module: ast.module_attachment(d).map(Arc::from),
+            language: ast.language_linkage(d),
+            inline_odr,
+            holds_key_function,
+            emission,
+            symbols: symbols.map(Vec::into_boxed_slice),
+        }
+    }
+
+    fn function_names(&mut self, d: DeclId, emission: Emission) -> Symbols {
+        use LinkageVariant as V;
+        let ast = self.ast;
+        let decl = ast.decls.get(d);
+        let mut out = Vec::new();
+        let variants: &[(V, Structor)] = match decl.kind() {
+            DeclKind::CXXConstructor => {
+                let abstract_ = decl
+                    .ctx()
+                    .and_then(|c| ast.definition(c))
+                    .and_then(|c| ast.decls.record(c))
+                    .is_some_and(|r| r.defn.contains(DefinitionBits::ABSTRACT));
+                if abstract_ {
+                    &[(V::C2, Structor::Base)]
+                } else {
+                    &[(V::C1, Structor::Complete), (V::C2, Structor::Base)]
+                }
+            }
+            DeclKind::CXXDestructor => {
+                if ast
+                    .redecls_of(d)
+                    .any(|r| ast.decls.function(r).is_some_and(|f| f.spec.is_virtual()))
+                {
+                    &[
+                        (V::D0, Structor::Deleting),
+                        (V::D1, Structor::Complete),
+                        (V::D2, Structor::Base),
+                    ]
+                } else {
+                    &[(V::D1, Structor::Complete), (V::D2, Structor::Base)]
+                }
+            }
+            _ => &[],
+        };
+        if variants.is_empty() {
+            out.push(symbol(V::Ordinary, mangle::mangle_decl(ast, &mut self.anon, d), emission));
+        } else {
+            for &(kind, variant) in variants {
+                out.push(symbol(
+                    kind,
+                    mangle::mangle_structor(ast, &mut self.anon, d, variant),
+                    emission,
+                ));
+            }
+        }
+        self.thunks(d, emission, &mut out)?;
+        self.local_names(d, emission, &mut out)?;
+        Ok(out)
+    }
+
+    fn thunks(
+        &mut self,
+        d: DeclId,
+        emission: Emission,
+        out: &mut Vec<LinkageSymbol>,
+    ) -> Result<(), LinkageUnknown> {
+        let ast = self.ast;
+        if !ast.redecls_of(d).any(|r| ast.decls.function(r).is_some_and(|f| f.spec.is_virtual())) {
+            return Ok(());
+        }
+        let decl = ast.decls.get(d);
+        let class = decl.ctx().ok_or(LinkageUnknown::Layout)?;
+        let layout = self.tables.vtable_layout(class).map_err(|_| LinkageUnknown::Layout)?;
+        let variants: &[Structor] = if decl.kind() == DeclKind::CXXDestructor {
+            &[Structor::Complete, Structor::Deleting]
+        } else {
+            &[Structor::Complete]
+        };
+        for &(method, th) in &layout.method_thunks {
+            if ast.first(method) != d {
+                continue;
+            }
+            for &v in variants {
+                let name = mangle::mangle_thunk(ast, &mut self.anon, d, v, th.this, th.ret);
+                out.push(symbol(LinkageVariant::Thunk, name, emission));
+            }
+        }
+        Ok(())
+    }
+
+    fn class_names(&mut self, d: DeclId, emission: Emission) -> Symbols {
+        use LinkageVariant as V;
+        let ast = self.ast;
+        let mut out = Vec::new();
+        let mut push = |kind, prefix| {
+            out.push(symbol(
+                kind,
+                mangle::mangle_class_special(ast, &mut self.anon, prefix, d),
+                emission,
+            ))
+        };
+        push(V::VTable, "_ZTV");
+        if self.rtti {
+            push(V::TypeInfo, "_ZTI");
+            push(V::TypeInfoName, "_ZTS");
+        }
+        if ast
+            .definition(d)
+            .and_then(|r| ast.decls.record(r))
+            .is_some_and(|r| r.defn.contains(DefinitionBits::HAS_VIRTUAL_BASES))
+        {
+            push(V::Vtt, "_ZTT");
+            let layout = self.tables.vtt(d).map_err(|_| LinkageUnknown::Layout)?;
+            let subs = self.tables.subobjects(d);
+            for sub in layout.vtables.iter().skip(1) {
+                let &(so, off) = subs.list.get(usize::from(sub.0)).ok_or(LinkageUnknown::Layout)?;
+                let off = i64::try_from(off).map_err(|_| LinkageUnknown::Layout)?;
+                let name = mangle::mangle_ctor_vtable(ast, &mut self.anon, d, off, so.class);
+                out.push(symbol(V::ConstructionVTable, name, emission));
+            }
+        }
+
+        Ok(out)
+    }
+}
