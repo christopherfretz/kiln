@@ -13262,38 +13262,8 @@ fn wp5296_integer_fallback_refuses_unproved_alternatives() {
     let args = ["-isystem", system.to_str().unwrap()];
     let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        // Under WP-5317, a different integer literal inside an audited
-        // `#if !defined(LIMIT)` guard is unreachable under the A6 receipt for
-        // that guard, while still refused without A6 or without A5.
-        let different_int = positive.replace("0xffffffffffffffffULL", "1ULL");
-        with_front_end(dir.as_ref(), compat, &args, &different_int, PpRecordScope::Full, |u| {
-            let cut = different_int.find("int stay").unwrap();
-            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
-            assert_eq!(
-                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
-                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                "{compat}",
-            );
-            let ev = external_macro_neutrality_with_options(
-                u.ast,
-                u.sm,
-                u.pp,
-                "LIMIT",
-                &PlacementOptions::with_a6(),
-            );
-            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
-            assert_eq!(
-                ev.assumed_observed_arms,
-                AssumedObservedArms::Known(BTreeSet::from([wp5296_fallback_arm(
-                    &u,
-                    &different_int,
-                    0,
-                    "#if !defined(LIMIT)",
-                )])),
-                "{compat}",
-            );
-        });
         for (source, placement_refuses) in [
+            (positive.replace("0xffffffffffffffffULL", "1ULL"), true),
             (positive.replace("0xffffffffffffffffULL", "1.0"), true),
             (positive.replace("0xffffffffffffffffULL", "namespace injected {"), true),
             (positive.replace("#endif", "namespace injected {\n#endif"), true),
@@ -13386,6 +13356,7 @@ fn wp5301_entered_header_integer_fallback_receipts() {
             }
         });
         for (body, source) in [
+            (positive.replace("0xffffffffffffffffULL", "1ULL"), main),
             (positive.replace("0xffffffffffffffffULL", "1.0"), main),
             (positive.replace("0xffffffffffffffffULL", "{"), main),
             (positive.replace("#endif", "namespace alternate {\n#endif"), main),
@@ -16624,7 +16595,7 @@ fn wp5317_guarded_skipped_alias_and_literal_fallbacks() {
                 "#define PATH_MAX 4096\n#define _XOPEN_PATH_MAX 1024\n",
                 true,
             ),
-            ("skipped-literal", "1024", "#define PATH_MAX 4096\n", false),
+            ("skipped-literal", "4096", "#define PATH_MAX 4096\n", false),
         ] {
             let path_inc = format!("{path_prefix}#define PATH_MAX {replacement}{path_suffix}");
             std::fs::write(dir.join("path_limits.h"), defs).unwrap();
@@ -16989,6 +16960,13 @@ int moved();
             PpRecordScope::Full,
         ),
         (
+            "mismatched-nested-literal-with-alias",
+            limits,
+            "#include \"path_limits.h\"\n#if !defined(PATH_MAX)\n#if defined(__GNU__)\n#define PATH_MAX 1024\n#elif defined(__MVS__)\n#define PATH_MAX _XOPEN_PATH_MAX\n#endif\n#endif\nstatic int arr[PATH_MAX];\nnamespace legacy {\nint moved();\n}\n",
+            vec!["-std=c++17"],
+            PpRecordScope::Full,
+        ),
+        (
             "cmdline-def-no-file-def",
             "",
             base_inc,
@@ -17078,5 +17056,44 @@ int moved();
                 assert_eq!(neutrality.assumed_observed_arms, AssumedObservedArms::None, "{compat}");
             },
         );
+
+        // Mismatched integer-literal fallbacks (both flat `#if !defined(LIMIT)`
+        // and nested `#if !defined(PATH_MAX)`) must stay refused in neutrality
+        // under A6 ON rather than waiving a different numeric value.
+        for (label, macro_name, defs, src) in [
+            (
+                "mismatched-flat-literal",
+                "LIMIT",
+                "#define LIMIT 0xffffffffffffffffULL\n",
+                "#include \"mismatch_defs.h\"\n#if !defined(LIMIT)\n# define LIMIT 1ULL\n#endif\nnamespace legacy { int stay(); }\n",
+            ),
+            (
+                "mismatched-nested-literal",
+                "PATH_MAX",
+                "#define PATH_MAX 4096\n",
+                "#include \"mismatch_defs.h\"\n#if !defined(PATH_MAX)\n#if defined(__GNU__)\n#define PATH_MAX 4096\n#elif defined(__MVS__)\n#define PATH_MAX 1024\n#endif\n#endif\nnamespace legacy { int stay(); }\n",
+            ),
+        ] {
+            std::fs::write(dir.join("mismatch_defs.h"), defs).unwrap();
+            with_front_end(dir.as_ref(), compat, &["-std=c++17"], src, PpRecordScope::Full, |u| {
+                let neutrality = external_macro_neutrality_with_options(
+                    u.ast,
+                    u.sm,
+                    u.pp,
+                    macro_name,
+                    &PlacementOptions::with_a6(),
+                );
+                assert_eq!(
+                    neutrality.verdict,
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                    "{compat} {label}",
+                );
+                assert_eq!(
+                    neutrality.assumed_observed_arms,
+                    AssumedObservedArms::None,
+                    "{compat} {label}",
+                );
+            });
+        }
     }
 }

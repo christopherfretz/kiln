@@ -3289,13 +3289,14 @@ The position must satisfy each step in order.
        nested conditional directives (`#if*`/`#elif*`/`#else`/`#endif`), null
        `#` directives, and object-like `#define NAME <replacement>`
        definitions whose optionally parenthesized replacement is either an
-       integer literal or a single plain non-keyword identifier (excluding
+       integer literal evaluating to the same integer value as the live
+       definition or a single plain non-keyword identifier (excluding
        `defined`, `_Pragma`, `__VA_ARGS__`, `__VA_OPT__`, and C++ scope or
-       type-head keywords). Any running-text token, `#define` of another
-       name, `#undef`, `#include`, `#pragma`, unknown directive, function-like
-       definition, non-integer/non-identifier replacement (such as a floating
-       literal or token paste), outer `#if 0` wrapper, or guard on a different
-       name fails closed. The shipped resource `<stdint.h>` retains its
+       type-head keywords). Any mismatched integer literal, running-text token,
+       `#define` of another name, `#undef`, `#include`, `#pragma`, unknown
+       directive, function-like definition, non-integer/non-identifier
+       replacement (such as a floating literal or token paste), outer `#if 0`
+       wrapper, or guard on a different name fails closed. The shipped resource `<stdint.h>` retains its
        separate inactive freestanding arm check for `UINT64_MAX` (requiring
        equal integer value `u64::MAX` and matching wrapper contents),
        reporting that arm as a separate dependency including when it is the

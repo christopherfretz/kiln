@@ -130,10 +130,11 @@ fn is_guarded_fallback_replacement(
     syms: &Interner,
     opts: LexOptions,
     replacement: &[Token],
+    expected_value: u128,
 ) -> bool {
     let [token] = unparenthesized(replacement) else { return false };
-    if integer(sm, opts, *token, "").is_some() {
-        return true;
+    if let Some(val) = integer(sm, opts, *token, "") {
+        return val == expected_value;
     }
     if let TokKind::Identifier(id) = token.kind {
         let spelling = syms.as_str(id);
@@ -149,7 +150,8 @@ fn is_guarded_fallback_replacement(
 ///
 /// Permits only balanced nested conditional directives (`#if*`/`#elif*`/`#else`/
 /// `#endif`), null `#` directives, and object-like `#define name <replacement>`
-/// directives whose replacements pass [`is_guarded_fallback_replacement`]. Any
+/// directives whose replacements pass [`is_guarded_fallback_replacement`]
+/// (requiring equal integer value for integer-literal fallbacks). Any
 /// running-text token, `#define` of another name, `#undef`, `#include`,
 /// `#pragma`, unknown directive, lex error, or unbalanced nesting fails closed.
 #[allow(clippy::too_many_lines)]
@@ -159,6 +161,7 @@ fn audit_guarded_fallback_body(
     lo: Loc,
     hi: Loc,
     name: &str,
+    expected_value: u128,
 ) -> bool {
     const MAX_BODY_TOKENS: usize = 512;
     const MAX_NESTING_DEPTH: u32 = 64;
@@ -261,7 +264,13 @@ fn audit_guarded_fallback_body(
                         });
                         complete
                             && !func_like
-                            && is_guarded_fallback_replacement(sm, &syms, opts, &repl)
+                            && is_guarded_fallback_replacement(
+                                sm,
+                                &syms,
+                                opts,
+                                &repl,
+                                expected_value,
+                            )
                     } else {
                         false
                     }
@@ -283,6 +292,7 @@ fn guarded_fallback_arm(
     opts: LexOptions,
     row: &SkippedMacro,
     name: &str,
+    expected_value: u128,
     audited_arms: &mut FxHashSet<CondIx>,
 ) -> Option<CondIx> {
     match (row.parent(), pp.inclusion_of(sm, row.hash)) {
@@ -333,7 +343,7 @@ fn guarded_fallback_arm(
         ) if *d == defined && *id == name_kind => {}
         _ => return None,
     }
-    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name) {
+    if !audit_guarded_fallback_body(sm, opts, cond.end, endif.hash, name, expected_value) {
         return None;
     }
     audited_arms.insert(arm);
@@ -425,7 +435,7 @@ pub(super) fn prove_definitions(
             return None;
         }
         let (chain, arm) = if let Some(arm) =
-            guarded_fallback_arm(sm, pp, index.opts, row, name, &mut audited_arms)
+            guarded_fallback_arm(sm, pp, index.opts, row, name, value, &mut audited_arms)
         {
             if kiln_ast::decl_order::tu_cmp(sm, live.hash, pp.cond(arm).hash)
                 != std::cmp::Ordering::Less
