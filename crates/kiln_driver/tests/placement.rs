@@ -15691,6 +15691,95 @@ fn wp5309_export_annotation_refuses_other_bodies_and_positions() {
     }
 }
 
+const WP5309_EMPTY_FLAGS: [&str; 3] = ["-D_MSC_VER=1930", "-fms-extensions", "-fdeclspec"];
+
+fn wp5309_assert_unproved_position(dir: &std::path::Path, compat: &str, source: &str) {
+    with_front_end(dir, compat, &[], source, PpRecordScope::Full, |u| {
+        for options in [
+            PlacementOptions::off(),
+            PlacementOptions::with_a6(),
+            PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
+        ] {
+            let ev = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "API", &options);
+            assert_eq!(
+                ev.verdict,
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                "{compat} {options:?}\n{source}"
+            );
+            assert_eq!(ev.assumptions, PlacementAssumptions::NONE);
+            assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None);
+        }
+    });
+}
+
+/// [cpp.cond], [cpp.subst]: neither inactive group can supply declaration
+/// context for a variadic operand. Its emptiness changes the namespace.
+#[test]
+fn wp5309_inactive_tokens_cannot_disguise_variadic_operands() {
+    let dir = scratch::scratch("wp5309-variadic-position");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    let source = r#"#include "port.h"
+#define SECOND(a, b, ...) b
+#define OPENQ(...) SECOND(__VA_OPT__(;,) int live_open;, namespace q {, )
+#define CLOSEQ(...) SECOND(__VA_OPT__(;,) int live_close;, }, )
+OPENQ(
+#if 0
+;
+#endif
+API
+#if 0
+T x;
+#endif
+)
+int inner_marker();
+CLOSEQ(
+#if 0
+;
+#endif
+API
+#if 0
+T x;
+#endif
+)
+namespace legacy { int moved(); }
+"#;
+    let live =
+        format!("{source}int check() {{ return ::inner_marker() + live_open + live_close; }}");
+    let empty = format!("{source}int check() {{ return q::inner_marker(); }}");
+    for (cc, compat) in [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")] {
+        compile_with_clang(cc, dir.as_ref(), &live, &[]);
+        compile_with_clang(cc, dir.as_ref(), &empty, &WP5309_EMPTY_FLAGS);
+        wp5309_assert_unproved_position(dir.as_ref(), compat, source);
+    }
+}
+
+/// An actual declaration after expansion does not make its macro argument
+/// a declaration prefix. Check both expanded and discarded operands, and
+/// keep an independent valid use so the skipped class twin tests its site.
+#[test]
+fn wp5309_annotation_positions_in_arguments_and_skipped_expressions() {
+    let dir = scratch::scratch("wp5309-operand-position");
+    std::fs::write(dir.join("port.h"), WP5309_EXPORT).unwrap();
+    for body in [
+        "#define ID(...) __VA_ARGS__\nID(\n#if 0\n;\n#endif\nAPI int idv;\n)",
+        "#define ID(...) __VA_ARGS__\nID(; API int variable;)",
+        "#define IGNORE(...)\nIGNORE(; API int discarded;)",
+        "#if 0\nint z = sizeof(x) class API Q {};\n#endif",
+        "#if 0\nint z = sizeof(x) struct API Q {};\n#endif",
+    ] {
+        let source = format!(
+            "#include \"port.h\"\nAPI int valid();\n{body}\nnamespace legacy {{ int moved(); }}\n"
+        );
+        for (cc, compat) in
+            [("clang++-19", "-fclang-compat=19"), ("clang++-22", "-fclang-compat=22")]
+        {
+            compile_with_clang(cc, dir.as_ref(), &source, &[]);
+            compile_with_clang(cc, dir.as_ref(), &source, &WP5309_EMPTY_FLAGS);
+            wp5309_assert_unproved_position(dir.as_ref(), compat, &source);
+        }
+    }
+}
+
 #[test]
 fn wp5309_live_log_paste_stays_held() {
     let dir = scratch::scratch("wp5309-log");
