@@ -1033,9 +1033,11 @@ pub fn continue_preprocessed<'a, 'sm>(
     p.s.tu_prefix = opts.prefix;
     // The consumer records from its own options; a restored table
     // continues the prefix's (spec/ast.md §18.10.1).
-    p.s.ast.written_refs.note_instantiation_artifact();
     p.s.ast.written_refs.set_on(opts.written_refs);
     p.s.ast.written_refs.set_keys_on(opts.written_ref_keys);
+    if !p.s.is_c() {
+        p.s.ast.begin_instantiation_continuation();
+    }
     p.s.set_verify_written_refs(opts.verify_written_refs);
     p.s.set_verify_written_substitutions(opts.verify_written_refs && opts.written_ref_keys);
     p.s.set_fault_no_boundary(opts.fault_no_boundary);

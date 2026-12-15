@@ -13,10 +13,12 @@ use kiln_source::{FileId, SourceManager};
 use super::{KeyCx, MAX_DEPTH, put_bytes, put_u32};
 
 mod movement;
+mod written;
 pub use movement::{DeclIdentityMove, DeclIdentityMoveError};
 
 const ENT_IDENTITY: u8 = b'I';
 const ENT_NAMESPACE: u8 = b'N';
+const TY_DEPENDENT_ARRAY: u8 = 21;
 const TY_PARAMETER: u8 = 14;
 const TY_SPECIALIZATION: u8 = 15;
 const TY_PACK_EXPANSION: u8 = 16;
@@ -210,7 +212,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         if linkage != LanguageLinkage::C {
             self.ent_placed(parent, depth + 1, moved)?;
         }
-        self.identity_name(node.name())?;
+        self.written_name(d, depth + 1)?;
 
         if let Some(using) = shadow {
             return self.identity_shadow(d, using, depth + 1, moved);
@@ -568,6 +570,15 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                 self.identity_expansion_count(num_expansions);
                 self.ty(pattern, depth)?;
             }
+            TypeView::DependentSizedArray { elem, size } => {
+                self.out.push(TY_DEPENDENT_ARRAY);
+                self.ty(elem, depth)?;
+                let bound = match size {
+                    kiln_ast::types::ExprOperand::Expr(e) => e,
+                    kiln_ast::types::ExprOperand::Profile(p) => ast.types.profile_expr(p)?,
+                };
+                self.identity_expr(bound, depth)?;
+            }
             TypeView::DependentDecltype(p) => {
                 self.out.push(TY_DECLTYPE);
                 self.identity_expr(ast.types.profile_expr(p)?, depth)?;
@@ -657,6 +668,9 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
         let exprs = &ast.exprs;
         let n = exprs.get(expr);
         let kind = n.kind();
+        if matches!(kind, ExprKind::ImplicitCastExpr | ExprKind::ConstantExpr) {
+            return self.identity_expr(ExprId::try_new(n.a())?, depth + 1);
+        }
         self.out.extend_from_slice(&(kind as u16).to_le_bytes());
         match kind {
             ExprKind::ParenExpr => self.identity_expr(exprs.operand(expr), depth + 1)?,
@@ -721,7 +735,7 @@ impl<F: FnMut(FileId) -> Option<u32>> KeyCx<'_, F> {
                     self.identity_expr(operand, depth + 1)?;
                 }
             }
-            _ => return None,
+            _ => self.written_expression(expr, depth + 1)?,
         }
         Some(())
     }
