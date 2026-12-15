@@ -789,3 +789,159 @@ int stay();
         });
     }
 }
+
+/// WP-5314: without `-D`/`-U`, an ordinary identifier spelling the bracket
+/// macro's name AFTER `#undef` is provably undefined in every configuration
+/// (no conditional test, no unread skipped `#include`) and certifies cleanly,
+/// whereas naming it on the command line (`-D`/`-U`) requires zero outside
+/// mentions and refuses with `PlacementReason::UnknownText`.
+#[test]
+fn wp5314_post_undef_ordinary_ident_certifies_without_cmdline() {
+    let dir = scratch::scratch("wp5314-post-undef-ident");
+    let src = "\
+namespace sample {
+#define LOCAL_TMP inline int helper_fn() { return 1; }
+LOCAL_TMP
+#undef LOCAL_TMP
+int LOCAL_TMP = 0;
+int stay();
+}
+";
+    let cut = before(src, "int stay();");
+    for compat in COMPATS {
+        with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+            let ev = u.at_ev(cut).unwrap();
+            assert_eq!(ev.placement.opening, u.ns("sample"), "{compat}");
+            assert_clean_cert(&ev, compat, "post-#undef ordinary ident without cmdline");
+        });
+
+        for (label, flag) in [
+            ("-U LOCAL_TMP", "-ULOCAL_TMP"),
+            ("identical -D LOCAL_TMP", "-DLOCAL_TMP=inline int helper_fn() { return 1; }"),
+            ("bare -D LOCAL_TMP", "-DLOCAL_TMP"),
+        ] {
+            with_front_end(dir.as_ref(), compat, &[flag], src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    u.at(cut),
+                    Err(R::UnknownText),
+                    "{compat} post-#undef ident with `{label}` must refuse as UnknownText"
+                );
+            });
+        }
+    }
+}
+
+/// WP-5314: `push_macro`/`pop_macro` pragmas (around or inside the bracket,
+/// via `#pragma`, direct `_Pragma`, helper-macro `_Pragma`, or a bracket body
+/// carrying a `push_macro` string target), non-inert `_Pragma` inside the
+/// bracket, and non-inert directives (`#ident`) inside the bracket all fail
+/// closed with `PlacementReason::UnknownText`.
+#[test]
+fn wp5314_pragma_and_non_inert_directive_twins_refuse() {
+    let dir = scratch::scratch("wp5314-pragma-non-inert-twins");
+
+    // `#pragma push_macro` / `pop_macro` around the bracket.
+    let pragma_around = "\
+namespace testing {
+#pragma push_macro(\"LOCAL_TMP\")
+#define LOCAL_TMP inline int helper_fn() { return 1; }
+LOCAL_TMP
+#undef LOCAL_TMP
+#pragma pop_macro(\"LOCAL_TMP\")
+int stay();
+}
+";
+
+    // `#pragma push_macro` inside the bracket + `#pragma pop_macro` after `#undef`.
+    let pragma_inside_pop_after = "\
+namespace testing {
+#define LOCAL_TMP inline int helper_fn() { return 1; }
+#pragma push_macro(\"LOCAL_TMP\")
+LOCAL_TMP
+#undef LOCAL_TMP
+#pragma pop_macro(\"LOCAL_TMP\")
+int stay();
+}
+";
+
+    // Direct `_Pragma("push_macro(...)")` inside the bracket + `_Pragma("pop_macro(...)")` after.
+    let u_pragma_direct = "\
+namespace testing {
+#define LOCAL_TMP inline int helper_fn() { return 1; }
+_Pragma(\"push_macro(\\\"LOCAL_TMP\\\")\")
+LOCAL_TMP
+#undef LOCAL_TMP
+_Pragma(\"pop_macro(\\\"LOCAL_TMP\\\")\")
+int stay();
+}
+";
+
+    // Helper-macro `_Pragma` wrapping `push_macro` / `pop_macro`.
+    let u_pragma_helper = "\
+namespace testing {
+#define DO_PRAGMA(x) _Pragma(#x)
+#define LOCAL_TMP inline int helper_fn() { return 1; }
+DO_PRAGMA(push_macro(\"LOCAL_TMP\"))
+LOCAL_TMP
+#undef LOCAL_TMP
+DO_PRAGMA(pop_macro(\"LOCAL_TMP\"))
+int stay();
+}
+";
+
+    // Bracket macro body containing a `push_macro` string literal target.
+    let body_pragma_target = "\
+namespace testing {
+#define LOCAL_TMP inline const char* helper_fn() { return \"push_macro(\\\"OTHER\\\")\"; }
+LOCAL_TMP
+#undef LOCAL_TMP
+int stay();
+}
+";
+
+    // Non-inert `_Pragma("pack(push, 1)")` / `_Pragma("pack(pop)")` inside the bracket.
+    let non_inert_u_pragma = "\
+namespace testing {
+#define LOCAL_TMP inline int helper_fn() { return 1; }
+_Pragma(\"pack(push, 1)\")
+LOCAL_TMP
+_Pragma(\"pack(pop)\")
+#undef LOCAL_TMP
+int stay();
+}
+";
+
+    // Non-inert `#ident` directive inside the bracket.
+    let non_inert_ident_dir = "\
+namespace testing {
+#define LOCAL_TMP inline int helper_fn() { return 1; }
+#ident \"x\"
+LOCAL_TMP
+#undef LOCAL_TMP
+int stay();
+}
+";
+
+    let cases = [
+        ("#pragma push_macro/pop_macro around bracket", pragma_around),
+        ("#pragma push_macro inside bracket + pop_macro after #undef", pragma_inside_pop_after),
+        ("direct _Pragma push_macro/pop_macro", u_pragma_direct),
+        ("helper-macro _Pragma push_macro/pop_macro", u_pragma_helper),
+        ("bracket body with push_macro string target", body_pragma_target),
+        ("non-inert _Pragma(pack) inside bracket", non_inert_u_pragma),
+        ("non-inert #ident directive inside bracket", non_inert_ident_dir),
+    ];
+
+    for compat in COMPATS {
+        for (label, src) in cases {
+            let cut = before(src, "int stay();");
+            with_front_end(dir.as_ref(), compat, &[], src, PpRecordScope::Full, |u| {
+                assert_eq!(
+                    u.at(cut),
+                    Err(R::UnknownText),
+                    "{compat} fail-closed twin `{label}` must refuse as UnknownText"
+                );
+            });
+        }
+    }
+}

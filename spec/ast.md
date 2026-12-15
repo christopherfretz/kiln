@@ -3623,10 +3623,17 @@ The position must satisfy each step in order.
      A2' and A3' when `!cmdline(n)`), enters every `#include` undefined (no
      `#include` lies inside any bracket), is unconditionally defined to
      `define_k`'s exact replacement list strictly inside `[define_k, undef_k)`
-     (with no intervening `#include` or conditional; when `cmdline(n)` holds,
-     any differing `-D` is ill-formed by `[cpp.replace]/2–3` and A1, and zero
-     mentions exist outside `[define_0, undef_0)`), and is unconditionally
-     undefined at `undef_k`. Body-referenced macros and `##` paste chains are
+     (with no intervening `#include` or conditional), and is unconditionally
+     undefined at `undef_k`. On the command-line path (`cmdline(n)`), although
+     `[cpp.replace]/2–3` makes differing redefinitions ill-formed in the
+     standard, Clang 19/22 only emits a warning (`-Wmacro-redefined`) and
+     replaces the `-D` macro with the in-file `#define`; soundness therefore
+     rests on the single-bracket, identical-`-D` (`!has_differing_defs`, so
+     any differing or bare `-D` fails closed), and zero-outside-mentions
+     invariants rather than on A1—ensuring `n` is never expanded outside
+     `[define_0, undef_0)` under any counterfactual `-D`/`-U`, is defined to
+     `define_0`'s exact body throughout `[define_0, undef_0)`, and is
+     undefined at `undef_0`. Body-referenced macros and `##` paste chains are
      NOT exempted: `unstable*`, `hot*`, A5/A6 dependencies, and static paste
      closure still run on `n`'s body, so an open/unstable body callee or
      unclosable paste still refuses, while a closed `##` helper (such as
