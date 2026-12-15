@@ -1077,7 +1077,7 @@ struct NameEntry {
     /// expansion target cannot be closed locally for A5 name tracking (WP-5278).
     has_alias_def: bool,
     non_annotation_def: bool,
-    annotation_arms: Option<Box<A6Deps>>,
+    annotation_deps: Option<Box<A5Deps>>,
     a5_call_alias: A5CallAlias,
     /// Complete set of canonical external-macro names assumed head-neutral
     /// under A5 for this symbol's transitive closure (computed in `finalize`,
@@ -1834,8 +1834,8 @@ impl NameTable {
                     A5Deps::None
                 } else if e.has_alias_def || e.has_undef {
                     A5Deps::Unknown
-                } else if let Some(arms) = e.annotation_arms.take() {
-                    A5Deps::Known([interner.as_str(sym).to_owned()].into(), Some(arms))
+                } else if let Some(deps) = e.annotation_deps.take() {
+                    *deps
                 } else {
                     A5Deps::single(interner.as_str(sym))
                 };
@@ -14175,6 +14175,7 @@ pub(crate) fn external_macro_neutrality_with_options(
     }
     let mut index = NeutralityIndex::new(ast, sm, pp);
     let mut fallback = None;
+    let mut external = A5Deps::None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
@@ -14199,17 +14200,24 @@ pub(crate) fn external_macro_neutrality_with_options(
                                 assumed_observed_arms: deps.to_public(),
                             };
                         }
-                        export_annotation::prove(ast, &index, pp, &arms, name)
+                        export_annotation::prove(ast, &index, pp, &arms, name, &mut external)
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name)
-                            .or_else(|| export_annotation::prove(ast, &index, pp, &arms, name))
+                        compiler_call::prove(&index, pp, &arms, name).or_else(|| {
+                            export_annotation::prove(ast, &index, pp, &arms, name, &mut external)
+                        })
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
                 let Some(deps) = proof else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
+                if !external.is_none()
+                    && (!matches!(options.a5, A5ExternalMacroPolicy::Allowlist(_))
+                        || !a5_policy_admits(options, &external))
+                {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
                 fallback = Some((reason, deps));
             }
             ExternalMacroNeutrality::HeadNeutral => {}
@@ -14239,7 +14247,12 @@ pub(crate) fn external_macro_neutrality_with_options(
                 A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
                 deps => ExternalMacroNeutralityEvidence {
                     verdict: ExternalMacroNeutrality::HeadNeutral,
-                    assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    assumptions: if external.is_none() {
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                    } else {
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                            .union(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    },
                     assumed_observed_arms: deps.to_public(),
                 },
             }

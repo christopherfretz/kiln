@@ -1,6 +1,7 @@
 //! One scan of the read file instances. Argument collection is raw: a
 //! delimiter supplied by a different arm, file or macro must not turn a
 //! declaration prefix into a macro argument in another configuration.
+mod object_endpoint;
 use super::export_annotation::Controls;
 use super::macro_closure::{Flags, MacroClosure};
 use super::pieces::Pieces;
@@ -20,6 +21,7 @@ enum Exit {
 
 #[derive(Default)]
 pub(super) struct TextShape {
+    pub(super) external: std::collections::BTreeSet<String>,
     pub(super) controls: Controls,
     pub(super) exclusions: super::A6Deps,
     complete: bool,
@@ -70,13 +72,18 @@ impl TextShape {
         let mut scan = Scan {
             sm,
             opts: index.opts,
+            objects: object_endpoint::Objects::new(index, pp),
             pp,
             arms,
             skipped: FxHashSet::default(),
             graph,
             syms: &syms,
             text: Self { controls: Controls::collect(index, pp, graph), ..Self::default() },
-            conditions: pp.conds().iter().map(|c| (c.hash, c.kind())).collect(),
+            conditions: pp
+                .conds()
+                .iter()
+                .map(|c| (c.hash, (c.kind(), c.outcome() != kiln_pp::CondOutcome::Taken)))
+                .collect(),
             sites: FxHashMap::default(),
             prior: FxHashMap::default(),
             inherited: FxHashMap::default(),
@@ -180,6 +187,8 @@ struct Stream {
     group: Vec<Symbol>,
     fed: bool,
     control: Option<Pending>,
+    tail: Option<object_endpoint::Tail>,
+    skipped: Vec<bool>,
     escaped: bool,
 }
 
@@ -249,6 +258,7 @@ impl Stream {
 }
 
 struct Scan<'a> {
+    objects: object_endpoint::Objects<'a>,
     pp: &'a PpRecord,
     arms: &'a super::CondArmMap,
     skipped: FxHashSet<Loc>,
@@ -257,7 +267,7 @@ struct Scan<'a> {
     syms: &'a Interner,
     opts: LexOptions,
     text: TextShape,
-    conditions: FxHashMap<Loc, CondKind>,
+    conditions: FxHashMap<Loc, (CondKind, bool)>,
     sites: FxHashMap<Loc, (FileId, Option<Loc>)>,
     prior: FxHashMap<FileId, Exit>,
     inherited: FxHashMap<FileId, Vec<FileId>>,
@@ -269,6 +279,7 @@ impl Scan<'_> {
         use TokKind::Punct as P;
         let prior = flow.control_exit(tok, &self.text.controls);
         let state = &mut flow.state;
+        flow.tail = None;
         let mut paste = false;
         match tok.kind {
             TokKind::Identifier(id) => {
@@ -278,6 +289,14 @@ impl Scan<'_> {
                 let odd = self.sm.span_text(tok.span) != Some(name);
                 if odd {
                     self.text.odd.insert(file);
+                }
+                if state.depth == 0 && !odd && !paste {
+                    flow.tail = Some(object_endpoint::Tail {
+                        id,
+                        at: tok.span.lo,
+                        before: state.exit,
+                        skipped: flow.skipped.last().copied().unwrap_or(false),
+                    });
                 }
                 if state.depth > 0 {
                     flow.escaped |= odd;
@@ -350,6 +369,19 @@ impl Scan<'_> {
         Some(())
     }
 
+    fn endpoint(&mut self, flow: &mut Stream) {
+        if let Some(tail) = flow.tail.take() {
+            flow.state.exit = self.objects.apply(
+                &mut self.text,
+                self.graph,
+                self.pp,
+                self.arms,
+                self.syms.as_str(tail.id),
+                tail,
+            );
+        }
+    }
+
     fn directive(
         &mut self,
         file: FileId,
@@ -357,6 +389,7 @@ impl Scan<'_> {
         hash: Loc,
         lex: &mut Lexer<'_>,
     ) -> Option<()> {
+        self.endpoint(flow);
         flow.control = None;
         lex.set_in_directive(true);
         let word = lex.next();
@@ -375,7 +408,14 @@ impl Scan<'_> {
             "if" | "ifdef" | "ifndef" | "elif" | "elifdef" | "elifndef" | "else" | "endif"
         );
         if cond {
-            flow.arm(*self.conditions.get(&hash)?, &mut self.text, self.syms)?;
+            let &(kind, skipped) = self.conditions.get(&hash)?;
+            if !kind.is_opener() {
+                flow.skipped.pop()?;
+            }
+            if kind != CondKind::Endif {
+                flow.skipped.push(skipped);
+            }
+            flow.arm(kind, &mut self.text, self.syms)?;
         }
         if is_include {
             self.include(file, &mut flow.state, hash)?;
@@ -429,6 +469,7 @@ impl Scan<'_> {
         {
             return None;
         }
+        self.endpoint(&mut flow);
         let exit = flow.state.exit;
         self.prior.entry(file).and_modify(|old| *old = (*old).min(exit)).or_insert(exit);
         Some(exit)

@@ -442,6 +442,7 @@ pub(super) fn positions(
     name: &str,
     arms: &CondArmMap,
     deps: &mut A6Deps,
+    external: &mut super::A5Deps,
 ) -> bool {
     let sm = index.sm;
     let syms = Interner::new();
@@ -471,6 +472,9 @@ pub(super) fn positions(
         used: false,
     };
     deps.merge(&shape.exclusions);
+    for name in &shape.external {
+        external.merge(&super::A5Deps::single(name));
+    }
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
         if kind.is_function() || kind == DeclKind::Var {
@@ -616,6 +620,7 @@ pub(super) fn prove(
     pp: &PpRecord,
     arms: &CondArmMap,
     name: &str,
+    external: &mut super::A5Deps,
 ) -> Option<A6Deps> {
     let definitions = index.defs_by_name.get(name)?;
     if definitions.iter().any(|d| {
@@ -638,7 +643,7 @@ pub(super) fn prove(
         dll |= replacement(index.sm, &syms, tokens.into_iter().skip(3))? == Annotation::Dll;
         receipt(index, pp, arms, row.hash, &mut deps)?;
     }
-    if !dll || !positions(ast, index, pp, name, arms, &mut deps) {
+    if !dll || !positions(ast, index, pp, name, arms, &mut deps, external) {
         return None;
     }
     for d in definitions {
@@ -684,6 +689,7 @@ pub(super) fn close_aliases(
     }
     let mut index = None;
     for (&sym, entry) in &mut table.entries {
+        let mut external = super::A5Deps::None;
         if entry.is_open()
             && entry.has_alias_def
             && !entry.non_annotation_def
@@ -702,10 +708,14 @@ pub(super) fn close_aliases(
                 pp,
                 arms,
                 syms.as_str(sym),
+                &mut external,
             )
         {
             entry.has_alias_def = false;
-            entry.annotation_arms = Some(Box::new(arms));
+            let mut deps =
+                super::A5Deps::Known([syms.as_str(sym).to_owned()].into(), Some(Box::new(arms)));
+            deps.merge(&external);
+            entry.annotation_deps = Some(Box::new(deps));
         }
     }
 }
