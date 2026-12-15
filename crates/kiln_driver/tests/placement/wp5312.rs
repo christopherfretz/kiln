@@ -584,3 +584,38 @@ fn wp5312_skipped_graph_precedes_site_checks() {
         }
     }
 }
+
+/// In a live cross-file declaration the unmatched closer in the caller
+/// independently fails the depth check. Isolate EOF in a skipped file
+/// whose caller is fully balanced and contains no compensating closer.
+#[test]
+fn wp5312_isolated_header_eof() {
+    let dir = scratch::scratch("wp5312-isolated-eof");
+    for body in ["void hf(\n", "void hf(\nint);\n"] {
+        std::fs::write(dir.join("open.h"), body).unwrap();
+        let src = format!("{DEFS}{USE}#if 0\n#include \"open.h\"\n#endif\n{CUT}");
+        for compat in COMPATS {
+            with_front_end(&dir, compat, &[], &src, PpRecordScope::Full, |u| {
+                if body.ends_with("(\n") {
+                    query_refused(&u, &src);
+                } else {
+                    let ev = external_macro_neutrality_with_options(
+                        u.ast,
+                        u.sm,
+                        u.pp,
+                        "OLD",
+                        &discover(),
+                    );
+                    assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{src}");
+                    assert!(
+                        ev.assumed_observed_arms
+                            .known()
+                            .unwrap()
+                            .iter()
+                            .any(|a| matches!(a, WaivedArmTarget::SkippedInclude { .. }))
+                    );
+                }
+            });
+        }
+    }
+}
