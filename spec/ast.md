@@ -3507,6 +3507,23 @@ The position must satisfy each step in order.
      `INT64_C(-1)` is closed while `INT64_C()` is unclosed); and
    - when no group follows, `q` has no function-like read definition.
 
+   **Derived tests (WP-5311, all modes).** In a non-guard `#if` or `#elif`
+   expression of user text, live or skipped, follow each `paste*` name
+   through its read replacement lists, including platform definitions.
+   Each identifier product with no read definition anywhere in the unit
+   joins **E**, just like a written identifier in the expression. Operands
+   of `defined` and the `#ifdef` family are tested without expansion.
+   At a function-like site the one complete argument group must match the
+   parameter count. At an object-like site no group may follow. Reconstruct
+   each `##` chain from literal identifiers and pp-numbers and the single
+   unexpanded token of each paste argument. Every contiguous run of operands
+   must form one identifier or pp-number in the unit's lexical mode.
+   An unresolved site gives the unit *derived-test taint*. This includes a
+   forwarded paste parameter, a variadic paste, an operand with a backslash,
+   a chain longer than 32 operands, or a product whose rescan can reach
+   another paste. Under this taint static paste closure fails for every
+   identifier product. Numeric products keep their existing rule.
+
    **Static paste closure (`[cpp.concat]`):** A mention `m` of a user macro
    `q` with `##` that is otherwise Fixed (unique non-variadic user definition,
    neither open nor platform, paren-balanced, Rule-B-clean, no instability
