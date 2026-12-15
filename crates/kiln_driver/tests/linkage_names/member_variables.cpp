@@ -26,3 +26,9 @@ int read_partial() { return Partial::n<int*>; }
 struct Selected { template<class T> static int n; };
 template<class T> int Selected::n<T*> = 8;
 int read_selected() { return Selected::n<int*>; }
+struct UE { template<class T> static int n; };
+template<class T> int UE::n = make();
+unsigned long r_ue = sizeof(UE::n<int>);
+struct UZ { template<class T> static int n; };
+template<class T> int UZ::n = 5;
+decltype(UZ::n<int>) r_uz = 1;

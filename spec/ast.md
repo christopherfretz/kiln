@@ -14136,7 +14136,9 @@ head and canonical argument pattern. An instantiated member also identifies
 the owning specialization and the member pattern. Externally numbered
 closures use their semantic owner, call-operator template head and
 signature without a deduced result, and the discriminator among equal
-signatures. An unnumbered closure has no such identity.
+signatures. The template head records whether each parameter was
+written or invented for an `auto` parameter, distinguishing `[](auto) {}`
+from `[]<class T>(T) {}`. An unnumbered closure has no such identity.
 
 An unconstrained namespace friend instantiated from a class template
 uses its instantiated signature, which also identifies its
@@ -24423,10 +24425,14 @@ in the class while its definition was instantiated from a pattern at
 namespace scope ([temp.inst]/7). In that case
 `Ast::out_of_line_var_instantiation` returns the defining pattern and the
 concrete variable counts as a definition. An explicit instantiation
-declaration, an uninitialized member partial specialization and a
-reference that has yet to instantiate the pattern's initializer do not
-supply such a definition. A primary pattern defined out of class can
-supply a zero-initialized object without an explicit initializer.
+declaration and a reference that has yet to instantiate the pattern's
+initializer (for example, a use only in `sizeof` or `decltype`) do not
+supply such a definition. An out-of-class primary or partial specialization
+can define zero-initialized storage without an initializer ([basic.def]/2,
+[class.static.data]). The initializer requirement in [temp.expl.spec]/14
+applies only to explicit specializations. For an odr-used
+`template<class T> int Partial::n<T*>;`, Kiln and GCC provide storage.
+Clang 19 and 22 leave the reference undefined.
 
 ### 29.2 Associated entities of a type ([basic.lookup.argdep]/3)
 

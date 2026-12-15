@@ -3,7 +3,8 @@
 //! definition even though the concrete declaration is listed in the class.
 
 use super::{
-    Always, Command, Elsewhere, Emission, OnUse, Path, V, linkage_names, nm, parse, run, scratch,
+    Always, Command, Elsewhere, Emission, OnUse, Path, V, linkage_names, nm, parse, row, run,
+    scratch,
 };
 use kiln_driver::linkage_names::LinkageKind;
 
@@ -25,8 +26,9 @@ fn states() -> [(&'static str, Emission, char); 12] {
         ("_ZN2SM1nIfEE", EXTERNAL, 'U'),
         ("_ZN4Decl1nIiEE", EXTERNAL, 'U'),
         ("_ZN5Const1nIiEE", EXTERNAL, 'U'),
-        // [temp.spec.partial] A member partial needs an initializer.
-        ("_ZN7Partial1nIPiEE", EXTERNAL, 'U'),
+        // [basic.def]/2, [class.static.data]. The out-of-class partial
+        // defines storage even without an initializer.
+        ("_ZN7Partial1nIPiEE", IMPLICIT, 'V'),
         ("_ZN8Selected1nIPiEE", IMPLICIT, 'V'),
     ]
 }
@@ -50,11 +52,10 @@ fn compare_object(path: &Path, compat: u32, native: bool) {
     let actual = nm(&obj);
     let ir = std::fs::read_to_string(ll).unwrap();
     for (name, state, binding) in states() {
-        // Kiln codegen still materializes this declaration as a zero
-        // definition. The record must agree with the Clang ABI here.
-        if !native && name == "_ZN7Partial1nIPiEE" {
-            continue;
-        }
+        // Clang 19/22 leave the uninitialized member partial undefined.
+        // Kiln and GCC provide zero-initialized storage for the same source.
+        let (state, binding) =
+            if native && name == "_ZN7Partial1nIPiEE" { (EXTERNAL, 'U') } else { (state, binding) };
         assert_eq!(actual.get(name), Some(&binding), "{cc} {name}");
         let start = format!("@{name} = ");
         let line = ir.lines().find(|s| s.starts_with(&start)).unwrap();
@@ -68,6 +69,9 @@ fn compare_object(path: &Path, compat: u32, native: bool) {
         assert!(line.split_whitespace().any(|word| word == linkage), "{cc} {line}");
     }
     assert_eq!(actual.get("_ZGVN7Dynamic1nIiEE"), Some(&'V'));
+    for name in ["_ZN2UE1nIiEE", "_ZGVN2UE1nIiEE", "_ZN2UZ1nIiEE"] {
+        assert!(!actual.contains_key(name) && !ir.contains(name), "{cc} {name}");
+    }
 }
 
 #[test]
@@ -91,10 +95,11 @@ fn static_member_variable_template_providers() {
             assert_eq!(entity.emission, state, "{name}");
             assert_eq!(entity.defined_here, binding != 'U', "{name}");
             assert_eq!(entity.provider.is_some(), binding != 'U', "{name}");
-            if name == "_ZN2SM1nIiEE" {
+            if matches!(name, "_ZN2SM1nIiEE" | "_ZN7Partial1nIPiEE") {
                 assert_eq!(entity.definition, entity.provider);
                 let loc = entity.provider.as_ref().unwrap();
-                assert!(SOURCE[loc.offset as usize..].starts_with("n = 4;"));
+                let pattern = if name == "_ZN2SM1nIiEE" { "n = 4;" } else { "n<T*>;" };
+                assert!(SOURCE[loc.offset as usize..].starts_with(pattern));
             }
             let symbols = entity.symbols.as_deref().unwrap();
             for symbol in symbols {
@@ -105,4 +110,37 @@ fn static_member_variable_template_providers() {
         compare_object(&path, compat, true);
         compare_object(&path, compat, false);
     }
+}
+
+fn unevaluated_member(qualified: &str, name: &str) {
+    let dir = scratch::scratch("unevaluated-member-variable");
+    let path = dir.join("members.cpp");
+    std::fs::write(&path, SOURCE).unwrap();
+    for compat in [19, 22] {
+        parse(&path, compat, None, &[], |fe| {
+            let tu = linkage_names(fe, None);
+            let entity = row(&tu, qualified);
+            assert_eq!(entity.kind, LinkageKind::StaticMember);
+            assert_eq!(entity.emission, EXTERNAL, "{name}");
+            assert!(!entity.defined_here);
+            assert!(entity.definition.is_none() && entity.provider.is_none());
+            assert!(!fe.ast.is_var_definition(entity.decl));
+            let symbols = entity.symbols.as_deref().unwrap();
+            assert_eq!(symbols.len(), 1);
+            assert_eq!(symbols[0].name.as_ref(), name);
+            assert_eq!(symbols[0].emission, EXTERNAL);
+        });
+    }
+}
+
+/// [expr.sizeof], [temp.inst]. The call in the pattern is never instantiated.
+#[test]
+fn sizeof_does_not_instantiate_dynamic_initializer() {
+    unevaluated_member("UE::n", "_ZN2UE1nIiEE");
+}
+
+/// [dcl.type.decltype], [temp.inst]. Even a literal initializer is deferred.
+#[test]
+fn decltype_does_not_instantiate_constant_initializer() {
+    unevaluated_member("UZ::n", "_ZN2UZ1nIiEE");
 }
