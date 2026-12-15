@@ -1,6 +1,7 @@
 //! One scan of the read file instances. Argument collection is raw: a
 //! delimiter supplied by a different arm, file or macro must not turn a
 //! declaration prefix into a macro argument in another configuration.
+use super::export_annotation::Controls;
 use super::macro_closure::{Flags, MacroClosure};
 use super::pieces::Pieces;
 use super::{
@@ -19,6 +20,8 @@ enum Exit {
 
 #[derive(Default)]
 pub(super) struct TextShape {
+    pub(super) controls: Controls,
+    pub(super) exclusions: super::A6Deps,
     complete: bool,
     args: Pieces,
     escaped: bool,
@@ -55,20 +58,24 @@ impl TextShape {
     }
 
     pub(super) fn build(
-        sm: &SourceManager,
+        index: &super::NeutralityIndex<'_>,
         pp: &PpRecord,
-        opts: LexOptions,
         graph: &MacroClosure,
+        arms: &super::CondArmMap,
     ) -> Self {
         #[cfg(test)]
         cost::SHAPES.with(|n| n.set(n.get() + 1));
         let syms = Interner::new();
+        let sm = index.sm;
         let mut scan = Scan {
             sm,
-            opts,
+            opts: index.opts,
+            pp,
+            arms,
+            skipped: FxHashSet::default(),
             graph,
             syms: &syms,
-            text: Self::default(),
+            text: Self { controls: Controls::collect(index, pp, graph), ..Self::default() },
             conditions: pp.conds().iter().map(|c| (c.hash, c.kind())).collect(),
             sites: FxHashMap::default(),
             prior: FxHashMap::default(),
@@ -88,6 +95,7 @@ impl TextShape {
             if inc.kind != IncKind::Embed
                 && let SkippedIncResolution::Found(f) = inc.resolution
             {
+                scan.skipped.insert(inc.hash);
                 scan.sites.insert(inc.hash, (f, None));
             }
         }
@@ -155,16 +163,54 @@ impl Branch {
     }
 }
 
+/// A recorded empty invocation may restore only its incoming exit.
+/// Reject directives, nested expressions, and non-numeric arguments.
+struct Pending {
+    before: Exit,
+    end: Loc,
+    numeric: bool,
+    opened: bool,
+    number: bool,
+}
+
 #[derive(Default)]
 struct Stream {
     state: State,
     stack: Vec<Branch>,
     group: Vec<Symbol>,
     fed: bool,
+    control: Option<Pending>,
     escaped: bool,
 }
 
 impl Stream {
+    fn control_exit(&mut self, tok: Token, controls: &Controls) -> Option<Exit> {
+        use TokKind::Punct as P;
+        if self.state.depth == 0
+            && let Some(&(end, numeric)) = controls.calls.get(&tok.span.lo)
+        {
+            self.control = Some(Pending {
+                before: self.state.exit,
+                end,
+                numeric,
+                opened: false,
+                number: false,
+            });
+            return None;
+        }
+        let mut c = self.control.take()?;
+        match tok.kind {
+            P(Punct::LParen) if !c.opened => c.opened = true,
+            TokKind::PpNumber if c.opened && c.numeric => c.number = true,
+            P(Punct::RParen) if c.opened && c.numeric == c.number && c.end == tok.span.lo => {
+                return Some(c.before);
+            }
+            _ => return None,
+        }
+        self.control = Some(c);
+        None
+    }
+
     fn publish(&mut self, text: &mut TextShape, syms: &Interner) {
         if self.fed {
             text.escaped |= self.escaped;
@@ -203,6 +249,9 @@ impl Stream {
 }
 
 struct Scan<'a> {
+    pp: &'a PpRecord,
+    arms: &'a super::CondArmMap,
+    skipped: FxHashSet<Loc>,
     sm: &'a SourceManager,
     graph: &'a MacroClosure,
     syms: &'a Interner,
@@ -218,6 +267,7 @@ struct Scan<'a> {
 impl Scan<'_> {
     fn token(&mut self, file: FileId, flow: &mut Stream, tok: Token) -> Option<()> {
         use TokKind::Punct as P;
+        let prior = flow.control_exit(tok, &self.text.controls);
         let state = &mut flow.state;
         let mut paste = false;
         match tok.kind {
@@ -255,6 +305,9 @@ impl Scan<'_> {
         } else {
             Exit::Dirty
         };
+        if let Some(before) = prior {
+            state.exit = before;
+        }
         let finish = state.depth == 0 && tok.kind == P(Punct::RParen);
         state.after_call = finish && flow.fed;
         if finish {
@@ -268,6 +321,16 @@ impl Scan<'_> {
             return None;
         }
         let Some(&(target, base)) = self.sites.get(&hash) else { return Some(()) };
+        // A skipped-arm include cannot change this boundary if its exact
+        // site is excluded. A guard/once skip in live text has no such
+        // arm. Preserve its weakest prior exit, even on a recursive edge.
+        if self.skipped.contains(&hash)
+            && let lookup @ super::ArmTargetLookup::Target(_) =
+                super::skipped_inclusion_lookup(self.sm, self.pp, self.arms, hash)
+        {
+            self.text.exclusions.insert_lookup(lookup);
+            return Some(());
+        }
         match state.exit {
             Exit::Dirty => {
                 self.text.dirty.insert(target);
@@ -294,6 +357,7 @@ impl Scan<'_> {
         hash: Loc,
         lex: &mut Lexer<'_>,
     ) -> Option<()> {
+        flow.control = None;
         lex.set_in_directive(true);
         let word = lex.next();
         if word.is_eof() || word.kind == TokKind::Eod {

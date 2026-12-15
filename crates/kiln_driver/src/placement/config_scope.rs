@@ -14093,19 +14093,7 @@ fn check_skipped_inclusions_for_neutrality(
 
     let mut deps = A6Deps::None;
     for sinc in unentered {
-        let Some((base, _)) = sm.entry_bounds(sinc.hash) else {
-            deps.insert_lookup(ArmTargetLookup::Unidentifiable);
-            continue;
-        };
-        let stack: Vec<CondIx> = condition_stack(sm, pp, base, sinc.hash).collect();
-        let outer_non_live =
-            stack.into_iter().rev().find(|&c| pp.cond(c).outcome() != CondOutcome::Taken);
-        let Some(arm) = outer_non_live else {
-            deps.insert_lookup(ArmTargetLookup::Unidentifiable);
-            continue;
-        };
-        let chain = pp.cond(arm).opener().unwrap_or(arm);
-        deps.insert_lookup(cond_arm_map.skipped_include_target(sm, chain, arm, sinc.hash));
+        deps.insert_lookup(skipped_inclusion_lookup(sm, pp, &cond_arm_map, sinc.hash));
     }
 
     if deps.is_live_conflict() {
@@ -14115,6 +14103,26 @@ fn check_skipped_inclusions_for_neutrality(
     } else {
         Ok(deps)
     }
+}
+
+/// One exclusion rule for a missing header and for a possible change
+/// to the declaration boundary at an otherwise read header.
+fn skipped_inclusion_lookup(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    hash: Loc,
+) -> ArmTargetLookup {
+    let Some((base, _)) = sm.entry_bounds(hash) else {
+        return ArmTargetLookup::Unidentifiable;
+    };
+    let stack: Vec<_> = condition_stack(sm, pp, base, hash).collect();
+    let Some(arm) = stack.into_iter().rev().find(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
+    else {
+        return ArmTargetLookup::Unidentifiable;
+    };
+    let chain = pp.cond(arm).opener().unwrap_or(arm);
+    arms.skipped_include_target(sm, chain, arm, hash)
 }
 
 fn cond_rows_by_instance(sm: &SourceManager, pp: &PpRecord) -> FxHashMap<Loc, Vec<CondIx>> {

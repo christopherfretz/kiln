@@ -206,16 +206,71 @@ fn directive_positions(syms: &Interner, directive: &[TokKind], operand: TokKind)
     true
 }
 
+/// One certification per definition. The stream and the use-site scan
+/// must agree about the exact invocations that preserve a boundary.
+#[derive(Default)]
+pub(super) struct Controls {
+    pub(super) calls: FxHashMap<Loc, (Loc, bool)>,
+    earliest: FxHashMap<String, Loc>,
+    empty_calls: FxHashSet<Loc>,
+    empty_zero: FxHashSet<Loc>,
+    closed_calls: FxHashSet<Loc>,
+}
+
+impl Controls {
+    pub(super) fn collect(
+        index: &NeutralityIndex<'_>,
+        pp: &PpRecord,
+        closure: &super::macro_closure::MacroClosure,
+    ) -> Self {
+        let mut controls = Self::default();
+        // Replacement shape and alternative definitions belong to a
+        // definition. Retain each individual call's location for the scan.
+        let mut closed = FxHashMap::default();
+        let mut empty = FxHashMap::default();
+        for e in pp.exps().iter().filter(|e| e.name.is_file()) {
+            let row = pp.def(e.def);
+            let def = &row.def;
+            if *closed
+                .entry(e.def)
+                .or_insert_with(|| super::annotation_uses::closes_declaration(index, row))
+            {
+                controls.closed_calls.insert(e.end);
+            }
+            if !def.is_function_like()
+                || def.body().next().is_some()
+                || e.entry.is_valid()
+                || row.source != DefSource::File
+                || def.is_variadic()
+                || def.params().len() > 1
+            {
+                continue;
+            }
+            let control = index.syms.as_str(def.name());
+            let numeric = !def.params().is_empty();
+            if !*empty.entry(e.def).or_insert_with(|| {
+                super::annotation_uses::empty_control(index, pp, control, numeric, closure)
+            }) {
+                continue;
+            }
+            controls.calls.insert(e.name, (e.end, numeric));
+            if numeric {
+                controls.empty_calls.insert(e.end);
+                controls.earliest.entry(control.to_owned()).or_insert(e.name);
+            } else {
+                controls.empty_zero.insert(e.end);
+            }
+        }
+        controls
+    }
+}
+
 struct Sites<'a> {
     shape: &'a super::text_shape::TextShape,
     syms: &'a Interner,
     sm: &'a SourceManager,
     operand: TokKind,
     prefixes: FxHashSet<Loc>,
-    empty_calls: FxHashSet<Loc>,
-    empty_zero: FxHashSet<Loc>,
-    closed_calls: FxHashSet<Loc>,
-    empty_controls: FxHashMap<TokKind, Loc>,
     conditions: FxHashMap<Loc, &'a Conditional>,
     uses: Uses,
     used: bool,
@@ -244,7 +299,8 @@ impl Sites<'_> {
             && matches!(self.syms.as_str(*key), "class" | "struct")
             && let Some((prev, control)) = numeric_control(head)
             && boundary(prev)
-            && let Some(&earlier) = self.empty_controls.get(&control)
+            && let TokKind::Identifier(id) = control
+            && let Some(&earlier) = self.shape.controls.earliest.get(self.syms.as_str(id))
             && kiln_ast::decl_order::tu_cmp(self.sm, earlier, at).is_lt()
         {
             return &before[before.len() - 1..];
@@ -256,15 +312,15 @@ impl Sites<'_> {
     /// braced declaration may also provide one before a directive.
     fn endpoint(&self, end: Loc, code: &mut Vec<TokKind>, context: &mut Context) {
         use TokKind::{Identifier as Id, Punct as P};
-        if self.closed_calls.contains(&end) {
+        if self.shape.controls.closed_calls.contains(&end) {
             context.boundary = true;
             return;
         }
-        if self.empty_zero.contains(&end)
+        if self.shape.controls.empty_zero.contains(&end)
             && let [.., Id(_), P(Punct::LParen), P(Punct::RParen)] = code.as_slice()
         {
             code.truncate(code.len() - 3);
-        } else if self.empty_calls.contains(&end)
+        } else if self.shape.controls.empty_calls.contains(&end)
             && let Some((prev, id)) = numeric_control(code)
             && id != self.operand
         {
@@ -273,52 +329,6 @@ impl Sites<'_> {
             return;
         }
         context.boundary = boundary(code);
-    }
-
-    fn record_endpoints(
-        &mut self,
-        index: &NeutralityIndex<'_>,
-        pp: &PpRecord,
-        closure: &super::macro_closure::MacroClosure,
-    ) {
-        // Replacement shape and alternative definitions belong to a
-        // definition. Retain each individual call's location for the scan.
-        let mut closed = FxHashMap::default();
-        let mut empty = FxHashMap::default();
-        for e in pp.exps().iter().filter(|e| e.name.is_file()) {
-            let row = pp.def(e.def);
-            let def = &row.def;
-            if *closed
-                .entry(e.def)
-                .or_insert_with(|| super::annotation_uses::closes_declaration(index, row))
-            {
-                self.closed_calls.insert(e.end);
-            }
-            if !def.is_function_like()
-                || def.body().next().is_some()
-                || e.entry.is_valid()
-                || row.source != DefSource::File
-                || def.is_variadic()
-                || def.params().len() > 1
-            {
-                continue;
-            }
-            let control = index.syms.as_str(def.name());
-            let numeric = !def.params().is_empty();
-            if !*empty.entry(e.def).or_insert_with(|| {
-                super::annotation_uses::empty_control(index, pp, control, numeric, closure)
-            }) {
-                continue;
-            }
-            if numeric {
-                self.empty_calls.insert(e.end);
-                self.empty_controls
-                    .entry(TokKind::Identifier(self.syms.intern(control)))
-                    .or_insert(e.name);
-            } else {
-                self.empty_zero.insert(e.end);
-            }
-        }
     }
 
     fn scan(&mut self, mut lexer: Lexer<'_>, entry: bool) -> bool {
@@ -443,7 +453,7 @@ pub(super) fn positions(
     let closure = super::macro_record::get(placement, ast, sm, pp);
     let Some(uses) = Uses::read(index, pp, name, &syms, arms, deps, closure) else { return false };
     let shape =
-        placement.text_shape(|| super::text_shape::TextShape::build(sm, pp, index.opts, closure));
+        placement.text_shape(|| super::text_shape::TextShape::build(index, pp, closure, arms));
     let wrappers = closure.spellers(name);
     if !shape.allows(closure, name)
         || wrappers.iter().any(|&m| !shape.allows(closure, closure.name(m)))
@@ -457,14 +467,10 @@ pub(super) fn positions(
         sm,
         operand: TokKind::Identifier(syms.intern(name)),
         prefixes: FxHashSet::default(),
-        empty_calls: FxHashSet::default(),
-        empty_zero: FxHashSet::default(),
-        closed_calls: FxHashSet::default(),
-        empty_controls: FxHashMap::default(),
         conditions: pp.conds().iter().map(|row| (row.hash, row)).collect(),
         used: false,
     };
-    sites.record_endpoints(index, pp, closure);
+    deps.merge(&shape.exclusions);
     for (decl, ext) in ast.decl_extents.iter() {
         let kind = ast.decls.get(decl).kind();
         if kind.is_function() || kind == DeclKind::Var {

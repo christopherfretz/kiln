@@ -3376,15 +3376,20 @@ The position must satisfy each step in order.
           Even skipped wrapper uses require a boundary and depth zero.
           Reject any read list referencing a wrapper.
        4. A root starts at a declaration boundary. A header can assume a
-          boundary only if every possible entry site supplies one, including
-          resolved skipped sites. A semicolon or brace establishes a boundary.
+          boundary only if every possible entry site supplies one. A
+          skipped-arm include excluded by an exact A6 skipped-include
+          receipt cannot enter the header and preserves its caller's
+          boundary. Apply the same exclusion proof to read and unread
+          targets. Unresolved targets also require the separate skipped
+          inclusion check. A semicolon or brace establishes a boundary.
           Other tokens clear it. At an include, apply the included instance's
           exit state (clears, preserves or establishes a boundary). At a
           conditional join take the weakest exit across all arms, including
-          the entering state for a missing final arm. A resolved but unentered
-          include takes the weakest prior exit of that file, or clears the
-          boundary without prior evidence. An unresolved include preserves
-          the state subject to its separate exclusion proof.
+          the entering state for a missing final arm. A resolved include
+          without an exclusion or an entered instance, including a live
+          include skipped by a guard or pragma once, counts as a possible
+          entry and takes the weakest prior exit of that file. Without
+          prior evidence it clears the boundary.
        5. Within a spelling file, carry a boundary across a conditional
           only if all arms end at depth zero at a boundary. A closing
           parenthesis alone cannot establish one. A recorded invocation
@@ -3394,8 +3399,9 @@ The position must satisfy each step in order.
           preprocessing numbers can preserve a boundary if all alternatives
           of its signature are empty or the corresponding warning pragmas.
           A skipped numeric control before a class head requires an earlier
-          recorded empty call of that stable macro. These exceptions do
-          not establish a file's exit state.
+          recorded empty call of that stable macro. A recorded empty
+          control call meeting the same test preserves the prior state
+          at file exit. It cannot repair an incomplete declaration.
      - `ExternalMacroNeutrality::HeadNeutral` when every observed live
        definition is head-neutral and every macro referenced in its replacement
        list closes transitively to `HeadNeutral` (including proven absence when
