@@ -3216,10 +3216,6 @@ The position must satisfy each step in order.
      its closed assumed set is a subset of `S`; for any `DiscoverAll` answer
      reporting `Known(S)`, replaying with `PlacementOptions::with_a5_allowlist(S)`
      reproduces the exact `Ok` answer while dropping any `n ∈ S` refuses.
-     With A6 enabled, both policies keep an admitted, known A5 proof.
-     A complete, nonempty A6 receipt can replace a waiver with unknown
-     names for the same hazard (see A5 + A6 composition below).
-
      For placement (WP-5297), an object-like macro whose read replacements
      are exactly `__builtin_unreachable()` or `__assume(false)` can name its
      own A5 dependency when the call head and argument identifiers have no
@@ -3231,6 +3227,19 @@ The position must satisfy each step in order.
      the ordinary head-neutrality and Rule B checks. This proof neither
      waives an open attribute operand under A6 nor establishes per-command
      neutrality for an uninspected skipped definition.
+
+     An object-like export annotation (WP-5309) can likewise retain its
+     own A5 name when A6 is enabled and the full-record proof below
+     succeeds. Placement carries every required arm together with the
+     name. A5 alone still reports an unknown name set in discovery and
+     refuses under an allowlist. The caller may supply the name before
+     a file's `#ifndef`, so excluding skipped alternative definitions
+     does not by itself close the name. For this proof A5 also requires
+     any unread external definition of an open name to have balanced
+     parentheses and contain no token paste. The checks on replacement
+     lists below quantify over read definitions, including skipped ones.
+     Ordinary transitive dependencies and the remaining head-neutrality
+     checks still apply.
 
      **Per-command external-macro neutrality query (WP-5278, WP-5282):**
      `external_macro_neutrality(ast, sm, pp, name)` (and
@@ -3366,6 +3375,105 @@ The position must satisfy each step in order.
        definition of the macro or its argument contributes its exact outer
        non-live arm receipt. An unidentified arm, or an arm live in
        another inclusion, refuses.
+       A6 can also close an export annotation's `SkippedDefine` or
+       `MacroAlias` (WP-5309).
+       Every live definition must be the object-like file replacement
+       `__attribute__((visibility("default")))`. Each skipped definition
+       must be empty, that same visibility form, `__declspec(dllimport)`
+       or `__declspec(dllexport)`, including at least one DLL alternative.
+       Check the exact outer non-live arm of each skipped definition,
+       including an empty fallback. One inactive parent arm covers all
+       nested definitions it excludes. Cover all other choices of each
+       live defining chain, including its implicit final arm. An immediately
+       following `#ifndef` of the same name and fallback definition may
+       supply that last receipt when only the enclosing guard closes in
+       between. A later fallback after an intervening use cannot do so.
+       Charge skipped definitions of helpers called by the selector as
+       well. Changes to the macro or annotation
+       identifiers, replacements manufacturing a definedness test, and
+       missing or conflicting arm evidence block this proof. The only
+       accepted helper definition is a skipped empty one-argument
+       `__attribute__` shim with its own exact exclusion receipt.
+       Verify all of the following conditions on user and system text.
+       Summarize each translation unit once, including all entered file
+       instances, forced includes and skipped arms.
+
+       1. Every read replacement list has balanced parentheses. Each
+          conditional arm ends at the same parenthesis depth as its
+          siblings. An implicit final arm ends at the entering depth.
+          Include directives occur only at depth zero. File depth never
+          goes negative and ends at zero. Require complete lexing and a
+          record row for every conditional directive. Reject an include
+          or file end immediately after an identifier run containing a
+          macro that can reach a paste. This keeps the callee and argument
+          list in the same file.
+       2. Check the annotation name and every wrapper that spells it in
+          a read replacement list. Reject escaped pieces or incomplete
+          evidence. When any list uses token paste (`##` or `%:%:`),
+          reject a name that can be concatenated from the identifier and
+          preprocessing-number pieces in read lists and paste-fed argument
+          groups. Stringification alone does not paste tokens. Include
+          the decimal digits for builtin expansions. In running text and
+          directive operands a top-level group feeds paste if a macro
+          reaching paste appears in the preceding identifier run or
+          anywhere inside the group, if it follows another such group,
+          or if it crosses a conditional directive. Include nested groups.
+       3. Uses must occur at depth zero at declaration prefixes or in the
+          permitted class, struct and friend positions. A parsed declaration
+          can establish only the suffix. Check the prefix in raw text even
+          for a parsed use. Match live locations and counts to expansions.
+          Reject argument uses, including discarded or stringified operands.
+          A namespace wrapper may spell the annotation once in declaration
+          position after its opening brace. Require one live file definition,
+          no state changes and receipts for skipped alternatives. Match each
+          indirect expansion to that body and one recorded direct call.
+          Even skipped wrapper uses require a boundary and depth zero.
+          Reject any read list referencing a wrapper.
+       4. A root starts at a declaration boundary. A header can assume a
+          boundary only if every possible entry site supplies one. A
+          skipped-arm include excluded by an exact A6 skipped-include
+          receipt cannot enter the header and preserves its caller's
+          boundary. Apply the same exclusion proof to read and unread
+          targets. Unresolved targets also require the separate skipped
+          inclusion check. A semicolon or brace establishes a boundary.
+          Other tokens clear it. At an include, apply the included instance's
+          exit state (clears, preserves or establishes a boundary). At a
+          conditional join take the weakest exit across all arms, including
+          the entering state for a missing final arm. A resolved include
+          without an exclusion or an entered instance, including a live
+          include skipped by a guard or pragma once, counts as a possible
+          entry and takes the weakest prior exit of that file. Without
+          prior evidence it clears the boundary.
+       5. Within a spelling file, carry a boundary across a conditional
+          only if all arms end at depth zero at a boundary. A closing
+          parenthesis alone cannot establish one. A recorded invocation
+          of a unique file macro ending in a literal closing brace with
+          balanced delimiters and no alternative can close a declaration.
+          An empty control call taking zero arguments or a sequence of
+          preprocessing numbers can preserve a boundary if all alternatives
+          of its signature are empty or the corresponding warning pragmas.
+          A skipped numeric control before a class head requires an earlier
+          recorded empty call of that stable macro. A recorded empty
+          control call meeting the same test preserves the prior state
+          at file exit. It cannot repair an incomplete declaration.
+       6. For a trailing object macro, use the weakest exit across all
+          read definitions. An empty body preserves the previous state,
+          a single closing brace establishes a boundary and anything
+          else clears it. Require one recorded file definition and no
+          undefinition, replacement of that definition or macro stack
+          change. A live use needs its expansion record. An open name
+          requires an A5 dependency and explicit permission for the
+          per-command query. A skipped spelling requires a closed binding
+          preceding it in translation order. Under A6 exclude the other
+          arms around that definition and every include leading to it.
+          Missing path evidence prevents this credit.
+          For a recorded expansion of a closed name whose live definition
+          is exactly `}`, A6 can also establish a boundary when the prior
+          state is dirty or inherited. Every empty alternative must be
+          inside a non-live arm of one of those same chains. Include the
+          complete definition path in the receipt. Without A6 or a complete
+          receipt, or with any independent empty redefinition, retain the
+          weakest exit. This rule gives no credit to a live guard skip.
      - Both the ordinary query and the integer fallback proof check live
        macro-computed includes. A header entered by this command can have
        a never-entered alternative even when the include itself is live.

@@ -6,10 +6,13 @@
 //! `Interner` (never mutating `ast.symbols()`), and caches the result beside
 //! [`PlacementIndex`].
 
+mod annotation_uses;
 mod compiler_call;
 mod include_operand;
+mod export_annotation;
 mod numeric_fallback;
 mod pieces;
+mod text_shape;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -58,9 +61,16 @@ impl Step7Evidence {
         self.assumptions.insert(a);
     }
 
-    fn record_a5(&mut self, deps: &A5Deps) {
+    fn record_a5(&mut self, deps: &A5Deps, options: &PlacementOptions) {
         if !deps.is_none() {
             self.assumptions.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
+            if let A5Deps::Known(_, Some(arms)) = deps {
+                if !options.a6_observed_configurations {
+                    self.assumed_external_macros = AssumedExternalMacros::Unknown;
+                    return;
+                }
+                self.record_a6(arms);
+            }
             self.assumed_external_macros.merge(&deps.to_public());
         }
     }
@@ -613,7 +623,9 @@ fn directive_line_trimmed_end(text: &str, start: usize) -> Option<usize> {
 enum A5Deps {
     #[default]
     None,
-    Known(BTreeSet<String>),
+    /// The optional A6 exclusion is part of the proof that this name
+    /// set is complete. Without A6 the same dependency is Unknown.
+    Known(BTreeSet<String>, Option<Box<A6Deps>>),
     Unknown(ExternalMacroUnknown, Option<String>),
 }
 
@@ -621,7 +633,7 @@ impl A5Deps {
     fn single(name: &str) -> Self {
         let mut set = BTreeSet::new();
         set.insert(name.to_owned());
-        Self::Known(set)
+        Self::Known(set, None)
     }
 
     const fn is_none(&self) -> bool {
@@ -631,32 +643,37 @@ impl A5Deps {
     const fn unknown_reason(&self) -> Option<ExternalMacroUnknown> {
         match self {
             Self::Unknown(reason, _) => Some(*reason),
-            Self::None | Self::Known(_) => None,
+            Self::None | Self::Known(..) => None,
         }
     }
 
     fn unknown_macro(&self) -> Option<&str> {
         match self {
             Self::Unknown(_, name) => name.as_deref(),
-            Self::None | Self::Known(_) => None,
+            Self::None | Self::Known(..) => None,
         }
     }
 
     fn merge(&mut self, other: &Self) {
         match (&mut *self, other) {
             (_, Self::None) | (Self::Unknown(_, _), _) => {}
-            (Self::None, Self::Known(b)) if b.is_empty() => {}
+            (Self::None, Self::Known(b, _)) if b.is_empty() => {}
             (Self::None, _) => *self = other.clone(),
             (_, Self::Unknown(r, name)) => *self = Self::Unknown(*r, name.clone()),
-            (Self::Known(a), Self::Known(b)) => a.extend(b.iter().cloned()),
+            (Self::Known(a, arms), Self::Known(b, more)) => {
+                a.extend(b.iter().cloned());
+                if let Some(more) = more {
+                    arms.get_or_insert_with(Box::default).merge(more);
+                }
+            }
         }
     }
 
     fn to_public(&self) -> AssumedExternalMacros {
         match self {
             Self::None => AssumedExternalMacros::None,
-            Self::Known(set) if set.is_empty() => AssumedExternalMacros::None,
-            Self::Known(set) => AssumedExternalMacros::Known(set.clone()),
+            Self::Known(set, _) if set.is_empty() => AssumedExternalMacros::None,
+            Self::Known(set, _) => AssumedExternalMacros::Known(set.clone()),
             Self::Unknown(_, _) => AssumedExternalMacros::Unknown,
         }
     }
@@ -665,13 +682,14 @@ impl A5Deps {
 /// Returns true iff `policy` authorizes assuming every external macro in `deps`
 /// head-neutral. Under [`A5ExternalMacroPolicy::Allowlist`], [`A5Deps::Unknown`]
 /// ALWAYS returns `false` (fail-closed).
-fn a5_policy_admits(policy: &A5ExternalMacroPolicy, deps: &A5Deps) -> bool {
-    match (policy, deps) {
+fn a5_policy_admits(options: &PlacementOptions, deps: &A5Deps) -> bool {
+    match (&options.a5, deps) {
         (_, A5Deps::None) | (A5ExternalMacroPolicy::DiscoverAll, _) => true,
         (A5ExternalMacroPolicy::Off, _)
         | (A5ExternalMacroPolicy::Allowlist(_), A5Deps::Unknown(_, _)) => false,
-        (A5ExternalMacroPolicy::Allowlist(allowed), A5Deps::Known(needed)) => {
-            needed.iter().all(|name| allowed.contains(name))
+        (A5ExternalMacroPolicy::Allowlist(allowed), A5Deps::Known(needed, arms)) => {
+            (arms.is_none() || options.a6_observed_configurations)
+                && needed.iter().all(|name| allowed.contains(name))
         }
     }
 }
@@ -1236,6 +1254,8 @@ struct NameEntry {
     /// (`#define A B` or `#define A(x) B(x)`, optionally parenthesized) whose
     /// expansion target cannot be closed locally for A5 name tracking (WP-5278).
     has_alias_def: bool,
+    non_annotation_def: bool,
+    annotation_deps: Option<Box<A5Deps>>,
     a5_call_alias: A5CallAlias,
     /// Some read replacement is outside the closed specifier grammar (WP-5303).
     non_specifier_def: bool,
@@ -1374,6 +1394,7 @@ struct NameTable {
 mod cond_reach;
 #[allow(dead_code, reason = "Shared API consumed by the subsequent placement passes")]
 mod macro_closure;
+#[allow(dead_code, reason = "Used by Step 7 and the following annotation proof")]
 mod macro_record;
 
 impl NameTable {
@@ -1584,6 +1605,7 @@ impl NameTable {
         let zero_cpp_refs = parse_zero_cpp_tokens_def(interner, &canon);
         let has_non_inert_pragma = body_has_non_inert_pragma(interner, &canon);
         let is_alias = is_alias_def(interner, name, &canon);
+        let annotation = export_annotation::recognized(interner, &canon);
         let a5_call_alias = classify_a5_call_alias(interner, &canon, is_alias);
         let is_live_op = matches!(
             a6_prov,
@@ -1690,6 +1712,7 @@ impl NameTable {
         e.has_type_head_keyword |= parsed.has_type_head_keyword;
         e.has_non_inert_pragma |= has_non_inert_pragma;
         e.has_alias_def |= is_alias;
+        e.non_annotation_def |= !annotation;
         e.a5_call_alias.record(a5_call_alias);
         e.cc |= parsed.cc;
         e.has_paste |= parsed.has_paste;
@@ -2005,6 +2028,8 @@ impl NameTable {
                         ExternalMacroUnknown::UndefRedefChain,
                         Some(interner.as_str(sym).to_owned()),
                     )
+                } else if let Some(deps) = e.annotation_deps.take() {
+                    *deps
                 } else {
                     A5Deps::single(interner.as_str(sym))
                 };
@@ -2818,15 +2843,15 @@ impl InstanceScan {
         // cannot enumerate its names. Only consult A6 for outstanding hazards.
         if let Some((until, deps)) = &h.cancelled_after_a5
             && *until < at
-            && a5_policy_admits(&options.a5, deps)
+            && a5_policy_admits(options, deps)
         {
-            ev.record_a5(deps);
+            ev.record_a5(deps, options);
             return true;
         }
         if let Some(deps) = &h.waived_by_a5
-            && a5_policy_admits(&options.a5, deps)
+            && a5_policy_admits(options, deps)
         {
-            ev.record_a5(deps);
+            ev.record_a5(deps, options);
             return true;
         }
         if options.a6_observed_configurations {
@@ -2838,8 +2863,8 @@ impl InstanceScan {
             }
             if let Some(pair) = &h.waived_by_a5_and_a6 {
                 let (a5_deps, a6_deps) = pair.as_ref();
-                if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
-                    ev.record_a5(a5_deps);
+                if a6_deps.is_admissible() && a5_policy_admits(options, a5_deps) {
+                    ev.record_a5(a5_deps, options);
                     ev.record_a6(a6_deps);
                     return true;
                 }
@@ -5835,6 +5860,7 @@ impl ConfigScopeIndex {
 
         // Fixpoint closures (cc*, paste*, unclosable_paste, B3, Rule P, hot*,
         // hot_a5*, unstable*, unstable_a6*, BoundaryEffect, fixed_braces).
+        export_annotation::close_aliases(ast, sm, pp, &cond_arm_map, &interner, &mut table);
         table.finalize(sm, pp, &interner, &cond_arm_map);
 
         let pragma_op_sym = interner.intern("_Pragma");
@@ -7109,16 +7135,16 @@ fn evaluate_instance_hazard(
     if !suppress_a5_only
         && let Some((until, deps)) = &h.cancelled_after_a5
         && at.is_none_or(|a| *until < a)
-        && a5_policy_admits(&options.a5, deps)
+        && a5_policy_admits(options, deps)
     {
-        evidence.record_a5(deps);
+        evidence.record_a5(deps, options);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
         waived_by.insert(PlacementAssumptions::R1_PAIRED_CHAINS);
     } else if !suppress_a5_only
         && let Some(deps) = &h.waived_by_a5
-        && a5_policy_admits(&options.a5, deps)
+        && a5_policy_admits(options, deps)
     {
-        evidence.record_a5(deps);
+        evidence.record_a5(deps, options);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
     } else if options.a6_observed_configurations {
         if let Some(deps) = &h.waived_by_a6
@@ -7128,8 +7154,8 @@ fn evaluate_instance_hazard(
             waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
         } else if let Some(pair) = &h.waived_by_a5_and_a6 {
             let (a5_deps, a6_deps) = pair.as_ref();
-            if a6_deps.is_admissible() && a5_policy_admits(&options.a5, a5_deps) {
-                evidence.record_a5(a5_deps);
+            if a6_deps.is_admissible() && a5_policy_admits(options, a5_deps) {
+                evidence.record_a5(a5_deps, options);
                 evidence.record_a6(a6_deps);
                 waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
                 waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
@@ -7661,7 +7687,7 @@ fn is_site_provably_dead(
         if tu_cmp_paths(cs, &other_sp, site_path) != std::cmp::Ordering::Less {
             continue;
         }
-        if !a5_policy_admits(&options.a5, &other.a5_deps) {
+        if !a5_policy_admits(options, &other.a5_deps) {
             return false;
         }
         for step in &p_path {
@@ -7866,9 +7892,9 @@ fn check_rule_e_on_includer_path(
             {
                 continue;
             }
-            if a5_policy_admits(&options.a5, &site.a5_deps) {
+            if a5_policy_admits(options, &site.a5_deps) {
                 evidence.insert_assumptions(site.assumptions);
-                evidence.record_a5(&site.a5_deps);
+                evidence.record_a5(&site.a5_deps, options);
                 if let Some(sink) = sink.as_deref_mut() {
                     sink.record_unknown_a5_deps(
                         &site.a5_deps,
@@ -8743,9 +8769,9 @@ fn check_gap_r4(
             continue;
         }
         if let Some(deps) = &m.matched_paired_closer_a5 {
-            if a5_policy_admits(&options.a5, deps) {
+            if a5_policy_admits(options, deps) {
                 evidence.insert_assumptions(PlacementAssumptions::R1_PAIRED_CHAINS);
-                evidence.record_a5(deps);
+                evidence.record_a5(deps, options);
                 if let Some(sink) = sink.as_deref_mut() {
                     let raising_site = site_of_span(sm, m.lo, m.hi);
                     let (chain_opener, arms) = if let Some((chain, _)) = m.witness {
@@ -8882,12 +8908,12 @@ fn check_gap_r4(
             if m.lo >= g_lo
                 && options.a6_observed_configurations
                 && let Some((name, a5_deps)) = m.numeric_fallback_waiver.as_deref()
-                && matches!(a5_deps, A5Deps::Known(names) if !names.is_empty())
-                && a5_policy_admits(&options.a5, a5_deps)
+                && matches!(a5_deps, A5Deps::Known(names, _) if !names.is_empty())
+                && a5_policy_admits(options, a5_deps)
                 && let Some(a6_deps) = cs.numeric_fallback_proof(ast, sm, pp, name)
                 && a6_deps.is_admissible()
             {
-                evidence.record_a5(a5_deps);
+                evidence.record_a5(a5_deps, options);
                 evidence.record_a6(a6_deps);
                 continue;
             }
@@ -16097,19 +16123,7 @@ fn check_skipped_inclusions_for_neutrality<'a>(
 
     let cond_arm_map = *map;
     for sinc in unentered {
-        let Some((base, _)) = sm.entry_bounds(sinc.hash) else {
-            deps.insert_lookup(ArmTargetLookup::Unidentifiable);
-            continue;
-        };
-        let stack: Vec<CondIx> = condition_stack(sm, pp, base, sinc.hash).collect();
-        let outer_non_live =
-            stack.into_iter().rev().find(|&c| pp.cond(c).outcome() != CondOutcome::Taken);
-        let Some(arm) = outer_non_live else {
-            deps.insert_lookup(ArmTargetLookup::Unidentifiable);
-            continue;
-        };
-        let chain = pp.cond(arm).opener().unwrap_or(arm);
-        deps.insert_lookup(cond_arm_map.skipped_include_target(sm, chain, arm, sinc.hash));
+        deps.insert_lookup(skipped_inclusion_lookup(sm, pp, &cond_arm_map, sinc.hash));
     }
 
     if deps.is_live_conflict() {
@@ -16119,6 +16133,26 @@ fn check_skipped_inclusions_for_neutrality<'a>(
     } else {
         Ok(deps)
     }
+}
+
+/// One exclusion rule for a missing header and for a possible change
+/// to the declaration boundary at an otherwise read header.
+fn skipped_inclusion_lookup(
+    sm: &SourceManager,
+    pp: &PpRecord,
+    arms: &CondArmMap,
+    hash: Loc,
+) -> ArmTargetLookup {
+    let Some((base, _)) = sm.entry_bounds(hash) else {
+        return ArmTargetLookup::Unidentifiable;
+    };
+    let stack: Vec<_> = condition_stack(sm, pp, base, hash).collect();
+    let Some(arm) = stack.into_iter().rev().find(|&c| pp.cond(c).outcome() != CondOutcome::Taken)
+    else {
+        return ArmTargetLookup::Unidentifiable;
+    };
+    let chain = pp.cond(arm).opener().unwrap_or(arm);
+    arms.skipped_include_target(sm, chain, arm, hash)
 }
 
 fn cond_rows_by_instance(sm: &SourceManager, pp: &PpRecord) -> FxHashMap<Loc, Vec<CondIx>> {
@@ -16175,6 +16209,7 @@ pub(crate) fn external_macro_neutrality_with_options(
         std::cell::LazyCell::new(|| CondArmMap::build(sm, pp, &cond_rows_by_instance(sm, pp)));
     let mut index = NeutralityIndex::new(ast, sm, pp);
     let mut fallback = None;
+    let mut external = A5Deps::None;
     if let Some(&interned) = index.all_macro_names.get(name) {
         match index.eval_local_root(interned) {
             ExternalMacroNeutrality::NonNeutral(prov) => {
@@ -16191,23 +16226,31 @@ pub(crate) fn external_macro_neutrality_with_options(
                 }
                 let proof = match reason {
                     UnknownNeutralityReason::SkippedDefine => {
-                        let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) else {
-                            return plain(ExternalMacroNeutrality::Unknown(reason));
-                        };
-                        return ExternalMacroNeutralityEvidence {
-                            verdict: ExternalMacroNeutrality::HeadNeutral,
-                            assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
-                            assumed_observed_arms: deps.to_public(),
-                        };
+                        if let Some(deps) = numeric_fallback::prove(&index, pp, || &arms, name) {
+                            return ExternalMacroNeutralityEvidence {
+                                verdict: ExternalMacroNeutrality::HeadNeutral,
+                                assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                                assumed_observed_arms: deps.to_public(),
+                            };
+                        }
+                        export_annotation::prove(ast, &index, pp, &arms, name, &mut external)
                     }
                     UnknownNeutralityReason::MacroAlias => {
-                        compiler_call::prove(&index, pp, &arms, name)
+                        compiler_call::prove(&index, pp, &arms, name).or_else(|| {
+                            export_annotation::prove(ast, &index, pp, &arms, name, &mut external)
+                        })
                     }
                     _ => unreachable!("checked fallback reason"),
                 };
                 let Some(deps) = proof else {
                     return plain(ExternalMacroNeutrality::Unknown(reason));
                 };
+                if !external.is_none()
+                    && (!matches!(options.a5, A5ExternalMacroPolicy::Allowlist(_))
+                        || !a5_policy_admits(options, &external))
+                {
+                    return plain(ExternalMacroNeutrality::Unknown(reason));
+                }
                 fallback = Some((reason, deps));
             }
             ExternalMacroNeutrality::HeadNeutral => {}
@@ -16237,7 +16280,12 @@ pub(crate) fn external_macro_neutrality_with_options(
                 A6Deps::None => plain(ExternalMacroNeutrality::HeadNeutral),
                 deps => ExternalMacroNeutralityEvidence {
                     verdict: ExternalMacroNeutrality::HeadNeutral,
-                    assumptions: PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS,
+                    assumptions: if external.is_none() {
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                    } else {
+                        PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS
+                            .union(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL)
+                    },
                     assumed_observed_arms: deps.to_public(),
                 },
             }

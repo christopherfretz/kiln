@@ -257,7 +257,8 @@ pub enum WaivedArmTarget {
         condition_text: String,
     },
     /// A skipped `#include` (or `#include_next` / `#import`) directive inside a
-    /// non-live conditional arm whose target header was never entered.
+    /// non-live conditional arm. This also covers excluding an alternate
+    /// entry or exit at a header read through a different site.
     SkippedInclude {
         /// Source file name containing the skipped `#include` directive.
         file: String,
@@ -509,8 +510,9 @@ pub struct ExternalMacroNeutralityEvidence {
     /// Per-command head-neutrality verdict for the queried macro name.
     pub verdict: ExternalMacroNeutrality,
     /// Certification assumptions relied upon. Contains
-    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] if and only if one
-    /// or more never-entered skipped `#include` sites were waived under A6.
+    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] for waived arms
+    /// or includes and [`PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`]
+    /// when a boundary requires an explicitly allowed open name.
     pub assumptions: PlacementAssumptions,
     /// Complete set of waived non-live skipped `#include` sites (or
     /// [`AssumedObservedArms::Unknown`] if any waived site could not be stably

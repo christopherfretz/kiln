@@ -15,6 +15,8 @@ pub(super) fn get<'a>(
     pp: &PpRecord,
 ) -> &'a MacroClosure {
     index.macro_closure(|| {
+        #[cfg(test)]
+        super::text_shape::cost::CLOSURES.with(|n| n.set(n.get() + 1));
         let syms = Interner::new();
         let mut builder = Builder::new(&syms);
         let Some(opts) = ast.placement_lex_options else {
