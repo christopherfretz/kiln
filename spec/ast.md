@@ -3150,7 +3150,9 @@ The position must satisfy each step in order.
    - **A1.** `C'` is well-formed. `defined` is never produced by macro
      replacement (`[cpp.cond]`). Compilers accept that form, so every
      placement query refuses if a read macro body spells `defined` or a
-     test site can derive that spelling by token pasting.
+     test site can derive that spelling by token pasting. The same refusal
+     applies when a written `defined` can be forwarded through a hidden
+     call, as described in the reach rule below.
    - **A2' (platform).** System headers entered at translation-unit scope
      and the compiler's predefined macros are the platform. In every `C'`:
      (i) each such header is brace-balanced, leaves user macros alone, and
@@ -3404,9 +3406,13 @@ The position must satisfy each step in order.
        For example, the platform reset and redefinition of `CHAR_BIT`
        in `<limits.h>` precede its value test after `<climits>`.
      - Reach starts with the identifiers in the expression, excluding
-       written `defined` and its operand, operator keywords and feature
-       tests with their operand groups as specified below. Repeatedly
-       add the non-parameter identifiers in each reached name's replacement
+       written `defined`, its direct identifier operand, operator keywords
+       and feature tests with their operand groups as specified below.
+       Inside a written ordinary call, argument prescan can expand even
+       the operand of `defined`. Follow it in that case. For example, with
+       `#define FWD(x) x` and `#define X HAVE_Z`, the value test
+       `FWD(defined(X))` reaches `X` and its replacement `HAVE_Z`.
+       Repeatedly add the non-parameter identifiers in each reached name's replacement
        lists with the same exclusions. For a name bound only by (b3), use
        the live platform definitions preceding the site. Otherwise use all
        read user and platform definitions, live and skipped. External
@@ -3434,6 +3440,13 @@ The position must satisfy each step in order.
        operator, a possibly derived `defined`, or a forwarded `defined`
        operand exposed to paste makes every placement query refuse. These
        cases can produce tokens or tests absent from the written operands.
+       A written `defined` also triggers the unit-wide A1 refusal if the
+       site can derive a candidate identifier (a potential callee), if a
+       followed list leaves an opening parenthesis unmatched, or if the
+       operator lies in a group immediately following a closing parenthesis.
+       In these cases a macro can start a call whose argument prescan is
+       invisible to the direct-call scan, as in `ID(FWD)(defined(X))` or
+       `OPEN defined(X))` with `#define OPEN FWD(`.
      - For example, `#define HAVE_Z 1` followed by `#if HAVE_Z` leaves
        `int v = HAVE_Z;` closed. With `#define HAVE_Z stable`, rescanning
        reaches `stable`. If unbound it can change the scope of

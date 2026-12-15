@@ -46,6 +46,49 @@ struct Site {
     skipped: bool,
 }
 
+enum WrittenDefined {
+    Absent,
+    Present,
+    ReturnedCallee,
+}
+
+impl Site {
+    /// In ID(FWD)(defined(X)) even a paste-free first call can supply
+    /// the callee for the next group. The regular direct-call scan does
+    /// not see an identifier immediately before this opening paren.
+    fn written_defined(&self, syms: &Interner) -> WrittenDefined {
+        let mut depth = 0usize;
+        let mut returned = None;
+        let mut after_close = false;
+        let mut found = WrittenDefined::Absent;
+        for &token in &self.expression {
+            match token {
+                Atom::Punct(Punct::LParen) => {
+                    depth += 1;
+                    if after_close && returned.is_none() {
+                        returned = Some(depth);
+                    }
+                }
+                Atom::Punct(Punct::RParen) => {
+                    if returned == Some(depth) {
+                        returned = None;
+                    }
+                    depth = depth.saturating_sub(1);
+                }
+                Atom::Ident(id, _) if syms.as_str(id) == "defined" => {
+                    if returned.is_some() {
+                        return WrittenDefined::ReturnedCallee;
+                    }
+                    found = WrittenDefined::Present;
+                }
+                _ => {}
+            }
+            after_close = token == Atom::Punct(Punct::RParen);
+        }
+        found
+    }
+}
+
 enum Origin {
     User(Loc),
     Platform(Platform),
@@ -311,10 +354,14 @@ impl Inputs {
             let mut products = products::Products::default();
             let written = Summary::read(cx, &site.expression, &[], None);
             reach.include(&written);
-            let defined = site
-                .expression
-                .iter()
-                .any(|a| matches!(a, Atom::Ident(id, _) if cx.syms.as_str(*id) == "defined"));
+            let defined = match site.written_defined(cx.syms) {
+                WrittenDefined::Absent => false,
+                WrittenDefined::Present => true,
+                WrittenDefined::ReturnedCallee => {
+                    table.note_defined_in_body(site.witness);
+                    return false;
+                }
+            };
             loop {
                 while let Some(sym) = reach.pending.pop() {
                     let defs = self.defs.get(&sym).map_or(&[][..], Vec::as_slice);
@@ -526,11 +573,22 @@ impl Summary {
             {
                 summary.exempt.push(*arg);
                 i += 1;
-            } else if (builtin || word == "defined" || cx.wrappers.contains_key(&id))
+            } else if word == "defined"
+                && let [
+                    Atom::Punct(Punct::LParen),
+                    Atom::Ident(arg, _),
+                    Atom::Punct(Punct::RParen),
+                    ..,
+                ] = &tokens[i..]
+            {
+                // Only a single identifier has the operand exemption.
+                // In a skipped or forwarded test, keep scanning a larger
+                // group for ordinary identifiers and paste operands.
+                summary.exempt.push(*arg);
+                i += 3;
+            } else if (builtin || cx.wrappers.contains_key(&id))
                 && let Some((len, arity)) = group(&tokens[i..])
-                && (builtin
-                    || word == "defined"
-                    || (i > outer_call_end && cx.wrappers.get(&id) == Some(&arity)))
+                && (builtin || (i > outer_call_end && cx.wrappers.get(&id) == Some(&arity)))
             {
                 for tok in &tokens[i..i + len] {
                     if let Atom::Ident(arg, _) = tok {
