@@ -269,7 +269,7 @@ impl Inputs {
 
     /// Only names with a definition or a use can affect running text or
     /// extend the closure. Other products are checked lazily against the
-    /// site's final Pieces by pasted_result_is_closed.
+    /// site's final `Pieces` by `pasted_result_is_closed`.
     fn candidates<'a>(&self, table: &NameTable, syms: &'a Interner) -> Vec<(&'a str, Symbol)> {
         let mut names = self
             .defs
