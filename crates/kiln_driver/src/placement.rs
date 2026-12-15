@@ -464,8 +464,8 @@ pub enum UnknownNeutralityReason {
     MacroAlias,
     /// A definition of the macro or a referenced macro uses an unproved token paste.
     TokenPaste,
-    /// A `#define` of the macro occurred inside a skipped conditional group
-    /// (`PpRecord::skipped_macros`), which carries no replacement list.
+    /// A skipped `#define` could not be proved head-neutral from its written
+    /// replacement list or discharged by a supported fallback proof.
     SkippedDefine,
     /// A `#pragma push_macro` / `pop_macro` (or `_Pragma` equivalent) touched
     /// this macro.

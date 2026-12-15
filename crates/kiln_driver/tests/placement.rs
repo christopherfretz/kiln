@@ -15744,3 +15744,198 @@ namespace legacy {{ int moved(); }}
         });
     }
 }
+
+fn wp5313_query(u: &Unit<'_>, name: &str, expected: &ExternalMacroNeutrality) {
+    for options in [PlacementOptions::off(), PlacementOptions::with_a6()] {
+        let result = external_macro_neutrality_with_options(u.ast, u.sm, u.pp, name, &options);
+        assert_eq!(&result.verdict, expected, "{name} {options:?}");
+        assert_eq!(result.assumptions, PlacementAssumptions::NONE, "{name}");
+        assert_eq!(result.assumed_observed_arms, AssumedObservedArms::None, "{name}");
+    }
+}
+
+/// [cpp.cond], [cpp.replace]: both switch and empty bodies can be checked
+/// from read text. A separate [cpp.concat] obligation still propagates.
+#[test]
+fn wp5313_statement_blocker_and_logging_paste() {
+    let dir = scratch::scratch("wp5313-statement-blocker");
+    let source = r"
+#ifdef __INTEL_COMPILER
+#define GTEST_AMBIGUOUS_ELSE_BLOCKER_
+#else
+#define GTEST_AMBIGUOUS_ELSE_BLOCKER_ \
+  switch (0)                          \
+  case 0:                             \
+  default:  // NOLINT
+#endif
+#define GTEST_LOG_(severity) GTEST_##severity
+#define GTEST_CHECK_(condition) GTEST_AMBIGUOUS_ELSE_BLOCKER_ \
+  if (condition) ; else (void)GTEST_LOG_(FATAL)
+enum { GTEST_FATAL = 0 };
+void f(bool b) { GTEST_CHECK_(b); }
+";
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        for args in [&["-std=c++17"][..], &["-std=c++17", "-D__INTEL_COMPILER"]] {
+            for (src, expected) in [
+                (
+                    source.to_owned(),
+                    ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::TokenPaste),
+                ),
+                (source.replace("GTEST_##severity", "(0)"), ExternalMacroNeutrality::HeadNeutral),
+            ] {
+                with_front_end(dir.as_ref(), compat, args, &src, PpRecordScope::Full, |u| {
+                    let blocker = "GTEST_AMBIGUOUS_ELSE_BLOCKER_";
+                    assert!(u.pp.skipped_macros().iter().any(|d| d.name() == Some(blocker)));
+                    wp5313_query(&u, blocker, &ExternalMacroNeutrality::HeadNeutral);
+                    wp5313_query(&u, "GTEST_LOG_", &expected);
+                    wp5313_query(&u, "GTEST_CHECK_", &expected);
+                });
+            }
+        }
+    }
+}
+
+/// [cpp.replace]: each alternative must stand on its own with the exact
+/// signature. In particular, never resolve skipped names in the live arm.
+#[test]
+fn wp5313_skipped_sibling_definitions_require_independent_bodies() {
+    let dir = scratch::scratch("wp5313-skipped-siblings");
+    let src = r#"
+#if 0
+#define SIMPLE 1
+#define PAIR(x,y) ((y) + (x))
+#define ZERO() 1
+#define ALT 0
+#define INDIRECT (ALT + 1)
+#define LATER (FUTURE + 1)
+#define FROM_COMMAND (CMD + 1)
+#define KEYWORD switch (0) case 0: default:
+#define OPEN {
+#define CLOSE }
+#define SCOPE namespace
+#define BAD_PARENS (
+#define BAD_BRACKETS ]
+#define UNSAFE _Pragma("push_macro")
+#define PASTED(x) x ## u
+#define STRINGIFIED(x) #x
+#define KIND(x)
+#define ARITY(x,y)
+#define RENAMED(y)
+#define VARIADIC(x,...)
+#define BAD_LIVE
+#define MULTIPLE
+#elif 0
+#define MULTIPLE namespace evil {
+#else
+#define SIMPLE
+#define PAIR(x,y) (x)
+#define ZERO()
+#define INDIRECT
+#define LATER
+#define FROM_COMMAND
+#define KEYWORD
+#define OPEN
+#define CLOSE
+#define SCOPE
+#define BAD_PARENS
+#define BAD_BRACKETS
+#define UNSAFE
+#define PASTED(x)
+#define STRINGIFIED(x)
+#define KIND
+#define ARITY(x)
+#define RENAMED(x)
+#define VARIADIC(x)
+#define BAD_LIVE namespace evil {
+#define MULTIPLE
+#endif
+#define FUTURE namespace nested {
+#define default namespace changed {
+#define CALLER INDIRECT other
+#define LIVE_ALIAS BAD_LIVE
+"#;
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &["-DCMD={"], src, PpRecordScope::Full, |u| {
+            for name in ["SIMPLE", "PAIR", "ZERO"] {
+                wp5313_query(&u, name, &ExternalMacroNeutrality::HeadNeutral);
+            }
+            for name in [
+                "INDIRECT",
+                "LATER",
+                "FROM_COMMAND",
+                "KEYWORD",
+                "OPEN",
+                "CLOSE",
+                "SCOPE",
+                "BAD_PARENS",
+                "BAD_BRACKETS",
+                "UNSAFE",
+                "PASTED",
+                "STRINGIFIED",
+                "KIND",
+                "ARITY",
+                "RENAMED",
+                "VARIADIC",
+                "MULTIPLE",
+            ] {
+                wp5313_query(
+                    &u,
+                    name,
+                    &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
+                );
+            }
+            wp5313_query(
+                &u,
+                "CALLER",
+                &ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+            );
+            let verdict = external_macro_neutrality(u.ast, u.sm, u.pp, "BAD_LIVE");
+            assert!(matches!(&verdict, ExternalMacroNeutrality::NonNeutral(p)
+                if p.reason == NonNeutralMacroReason::ScopeKeyword
+                    && p.line as usize == src.lines().position(|s| s.starts_with("#define BAD_LIVE namespace")).unwrap() + 1));
+            wp5313_query(&u, "LIVE_ALIAS", &verdict);
+        });
+    }
+}
+
+/// [cpp.include]: sibling proof discharges no unread text. Only the unread
+/// inclusion contributes a receipt under A6.
+#[test]
+fn wp5313_sibling_proof_preserves_unread_include_obligation() {
+    let dir = scratch::scratch("wp5313-unread");
+    std::fs::write(dir.join("hidden.h"), "#define BLOCK namespace evil {\n").unwrap();
+    let inc = "#include \"hidden.h\"";
+    let src = format!(
+        "#ifdef OTHER\n#define BLOCK\n{inc}\n#else\n#define BLOCK switch (0) case 0: default:\n#endif\n"
+    );
+    for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
+        with_front_end(dir.as_ref(), compat, &[], &src, PpRecordScope::Full, |u| {
+            assert_eq!(
+                external_macro_neutrality(u.ast, u.sm, u.pp, "BLOCK"),
+                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::NeverEnteredHeader)
+            );
+            let ev = external_macro_neutrality_with_options(
+                u.ast,
+                u.sm,
+                u.pp,
+                "BLOCK",
+                &PlacementOptions::with_a6(),
+            );
+            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral);
+            assert_eq!(ev.assumptions, PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+            assert_eq!(
+                ev.assumed_observed_arms,
+                AssumedObservedArms::Known(
+                    [WaivedArmTarget::SkippedInclude {
+                        file: u.sm.file_name(u.main).to_owned(),
+                        chain_id: 0,
+                        arm_index: 0,
+                        byte_range: wp5296_directive_range(&src, inc),
+                        include_text: inc.to_owned(),
+                    }]
+                    .into()
+                )
+            );
+        });
+    }
+}
