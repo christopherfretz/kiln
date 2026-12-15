@@ -23,6 +23,10 @@ const INPUTS: &[&str] = &[
     "enum E { zero }",
     "#ifndef ALT\nint f()\n#else\nint va\n#endif\n{}",
     "#ifndef ALT\nint f()\n#else\nauto va = []\n#endif\n{}",
+    "#ifndef ALT\nint f() {\n#else\nint va {\n#endif\n}",
+    "#ifndef ALT\nint f() {\n#else\nauto va = [] {\n#endif\n}",
+    "#ifndef ALT\n#define HEAD int f()\n#else\n#define HEAD int va\n#endif\nHEAD {}",
+    "#ifndef ALT\n#define SUFFIX ()\n#else\n#define SUFFIX\n#endif\nint va SUFFIX {}",
 ];
 
 const COMPLETE: &[&str] = &[
@@ -30,6 +34,8 @@ const COMPLETE: &[&str] = &[
     "int va {};",
     "auto va = [] { return 0; };",
     "int f() { return 0; }",
+    "#define SUFFIX ()\nint f SUFFIX { return 0; }",
+    "int f() {\n#ifndef ALT\nreturn 0;\n#endif\nreturn 1;\n}",
     "template<class T> T f() { return T{}; }",
     "struct S { int x{}; };",
     "enum E { zero };",

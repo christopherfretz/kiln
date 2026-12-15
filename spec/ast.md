@@ -3887,7 +3887,13 @@ The position must satisfy each step in order.
      start to its body the spelling must stay in one file instance with
      no intervening conditional or include directive. This prevents a
      function head in one arm from standing in for an initializer in
-     another. Class and enum bodies supply an opening edge only. Their
+     another. Both edges of a function body must be in the same file
+     instance and the same conditional arm (or both outside any arm).
+     No raw identifier between the function's start and the opening
+     edge may be Unstable. A5 head-neutrality would still allow a
+     parameter list supplied by a macro to disappear, turning the
+     following body into an initializer.
+     Class and enum bodies supply an opening edge only. Their
      declarations, like those with braced initializers and lambda
      expressions, still need the terminating `;`.
      In skipped text the raw scan recognizes only literal, non-macro
