@@ -687,9 +687,8 @@ fn wp5315_name_absence_is_verified_in_each_command() {
 #[test]
 fn wp5315_forwarded_integer_suffix_in_a_condition() {
     let dir = scratch::scratch("wp5315-forwarded-suffix");
-    // A typed first argument still leaves the suffix prescan open.
-    // Its external replacement can supply more than one token. The
-    // paired controls bind the reached names before the same test.
+    // Changing the suffix bindings cannot supply item_Info. JOIN and U
+    // still reach a common site, with or without the explicit bindings.
     let helpers = "#define JOIN(a,b) a##b\n#define ADD_U(v,suffix) JOIN(v##U, suffix)\n#define SUFFIX LL\n#define UINT_C(v) ADD_U(v, SUFFIX)\n";
     let use_site = "#if LIMIT > 0\n#endif\n";
     for (label, defs, limit) in [
@@ -722,7 +721,6 @@ fn wp5315_forwarded_integer_suffix_in_a_condition() {
             for (body, arg, product, open) in
                 [("item_##x", "Info", "item_Info", false), ("J##x", "OINU", "JOINU", true)]
             {
-                let open = open || !bound;
                 let fixed = format!("#define MK(x) {body}\n");
                 let guarded = format!("#if 1\n{fixed}#endif\n");
                 for (definition, conditional) in [(&guarded, true), (&fixed, false)] {

@@ -1,4 +1,4 @@
-//! WP-5315 × WP-5333. A3' tests include skipped value tests. Two pieces
+//! WP-5315 × WP-5333. Reach includes skipped value tests. Two pieces
 //! from separate sites cannot make a new open name [cpp.concat], but a
 //! single skipped site containing both pieces can.
 use super::{
@@ -20,7 +20,6 @@ fn check_pair(
     declaration: &str,
     pieces: (&str, &str),
     conditional: bool,
-    open_prescan: bool,
 ) {
     let (left, right) = pieces;
     let name = format!("{left}{right}");
@@ -30,15 +29,13 @@ fn check_pair(
             "{prefix}\n#define CAT2(a,b) a##b\n#if 0\n#if CAT2({left},{rhs})\n#endif\n#if CAT2(other,{right})\n#endif\n#endif\nnamespace legacy {{ int {declaration}; int moved(); }}\n"
         );
         // The related twin directly tests the product in a skipped arm.
-        // An open prescan also prevents proving absence, independently
-        // of which pieces meet here [cpp.subst], [cpp.rescan].
+        // A3' does not license extra replacements through other commands.
         assert_scope(dir, &source, &["-UALT"], "legacy");
         assert_scope(dir, &source, &["-DALT"], "legacy");
         if related {
             let define = format!("-D{name}=first; }} namespace shifted {{ int second");
             assert_scope(dir, &source, &["-DALT", &define], "shifted");
         }
-        let refuse = related || open_prescan;
         for compat in COMPATS {
             for scope in [PpRecordScope::Structure, PpRecordScope::Full] {
                 for flag in ["-UALT", "-DALT"] {
@@ -46,7 +43,7 @@ fn check_pair(
                         let cut = before(&source, "int moved");
                         let off = PlacementOptions::off();
                         let discover = PlacementOptions::off().with_a7_discover_all();
-                        if refuse {
+                        if related {
                             for opts in [
                                 &off,
                                 &discover,
@@ -67,7 +64,7 @@ fn check_pair(
                         }
                         if scope == PpRecordScope::Full {
                             let status = macro_name_status(u.ast, u.sm, u.pp, &[&name], &discover);
-                            let expected = if refuse {
+                            let expected = if related {
                                 MacroNameStatus::Unknown(UnknownNeutralityReason::DerivedTest)
                             } else {
                                 MacroNameStatus::Absent
@@ -82,7 +79,7 @@ fn check_pair(
 }
 
 #[test]
-fn wp5315_c_prime_mk_w_requires_a_closed_prescan() {
+fn wp5315_c_prime_mk_w_tracks_reached_pieces() {
     let dir = scratch::scratch("wp5315-mk-w");
     for (test, forwarded) in [
         ("#define CALL(x) MKA(x)\n#if CALL(VE_Z)", true),
@@ -91,21 +88,20 @@ fn wp5315_c_prime_mk_w_requires_a_closed_prescan() {
         ("#define CALL MKA\n#if CALL(VE_Z)", false),
         ("#if 0\n#if MKA(+)\n#endif", false),
     ] {
-        // ALT changes HAVE_Z. The forwarder additionally permits
-        // an external VE_Z replacement before MKA pastes its argument.
+        // ALT changes HAVE_Z. Neither command supplies VE_W via VE_Z.
         let prefix = format!(
             "#define MKA(x) HA##x\n#define MK(x) HAVE_##x\n#ifdef ALT\n#define HAVE_Z 1\n#endif\n{test}\n#endif\n#define NUMBER(x) 1##x"
         );
-        check_pair(&dir, &prefix, "MK(W)", ("HA", "VE_W"), false, forwarded);
+        check_pair(&dir, &prefix, "MK(W)", ("HA", "VE_W"), false);
         if forwarded {
             let bound = format!("#define VE_Z VE_Z\n#define HA HA\n#define HAVE_Z 1\n{prefix}");
-            check_pair(&dir, &bound, "MK(W)", ("HA", "VE_W"), false, false);
+            check_pair(&dir, &bound, "MK(W)", ("HA", "VE_W"), false);
         }
     }
 }
 
 #[test]
-fn wp5315_c_prime_suffixes_require_a_closed_prescan() {
+fn wp5315_c_prime_suffixes_track_reached_pieces() {
     let dir = scratch::scratch("wp5315-suffix-cc");
     let join = "#define JOIN(a,b) a##b";
     let alternate = format!("#ifndef ALT\n{join}\n#else\n#define JOIN(a,b) OTHER_##b\n#endif");
@@ -128,14 +124,13 @@ fn wp5315_c_prime_suffixes_require_a_closed_prescan() {
                 "MK(Info)",
                 ("ite", "m_Info"),
                 conditional,
-                true,
             );
             // Bind the operands before the forwarding call. In particular
             // an arm-local SUFFIX alone cannot bind it after the #endif.
             let bound = format!(
                 "#define LL LL\n#define STEM STEM\n#define U U\n{join}\n#define ADD_U(v,suffix) JOIN(v##U, suffix)\n#define SUFFIX LL\n#define UINT_C(v) ADD_U(v, SUFFIX)\n#define SECOND UINT_C(STEM)\n#define LIMIT {limit}\n#ifdef ALT\n#if LIMIT > 1\n#endif\n#else\n#if LIMIT > 0\n#endif\n#endif\n{mk}"
             );
-            check_pair(&dir, &bound, "MK(Info)", ("ite", "m_Info"), conditional, false);
+            check_pair(&dir, &bound, "MK(Info)", ("ite", "m_Info"), conditional);
         }
     }
 }

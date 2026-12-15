@@ -95,13 +95,10 @@ fn wp5311_conditional_pieces_block_only_related_identifier_pastes() {
         ("skipped malformed", "#if 0\n#if MKA(+)\n#endif"),
     ] {
         let condition = format!("{test}\n#endif\n#define NUMBER(x) 1##x");
-        // [cpp.subst] Only CALL(x) -> MKA(x) prescans VE_Z. A3' lets
-        // another command supply -DVE_Z=VE_W. A direct ## operand
-        // retains its spelling. Bind both VE_Z and the paste prefix HA,
-        // which an empty argument could expose [cpp.concat].
-        let forwarded = label == "forwarded";
-        check(label, &condition, "MK(W)", !forwarded);
-        if forwarded {
+        // [cpp.subst] The forwarder prescans VE_Z. This command supplies
+        // no VE_W replacement, and A3' grants no new license on rescan.
+        check(label, &condition, "MK(W)", true);
+        if label == "forwarded" {
             check(
                 "bound forwarder",
                 &format!("#define VE_Z VE_Z\n#define HA HA\n{condition}"),
