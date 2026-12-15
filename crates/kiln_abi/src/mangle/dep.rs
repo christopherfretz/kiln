@@ -533,12 +533,13 @@ impl Mangler<'_, '_> {
             // No specialization type has any other canonical name: an
             // operator template or an overload set names functions. The
             // splice forms are reflection mangling.
-            _ => self.out.push_str("u7unknown"),
+            _ => self.unknown_type(),
         }
     }
 
     /// A `DependentName` type: `[Ts|Tu|Te] N <prefix> <source-name> E`.
     pub(super) fn dependent_name(&mut self, keyword: TagKeyword, nns: NnsId, name: Symbol) {
+        self.anon.unresolved();
         match keyword {
             TagKeyword::Struct | TagKeyword::Class | TagKeyword::Interface => {
                 self.out.push_str("Ts");
@@ -556,6 +557,7 @@ impl Mangler<'_, '_> {
     /// A `DependentTemplateSpecialization` type:
     /// `N <dependent template prefix> <template-args> E`.
     pub(super) fn dependent_template_spec(&mut self, nns: NnsId, name: Symbol, args: ArgListId) {
+        self.anon.unresolved();
         self.out.push('N');
         self.dependent_template_prefix(nns, name);
         self.template_args(args);
@@ -595,7 +597,7 @@ impl Mangler<'_, '_> {
                 self.symbol(name);
                 self.subs.push(key);
             }
-            Nns::Splice { .. } => self.out.push_str("u7unknown"),
+            Nns::Splice { .. } => self.unknown_type(),
         }
     }
 
@@ -642,7 +644,7 @@ impl Mangler<'_, '_> {
                         self.dependent_template_prefix(nns, name);
                     }
                     // Unreachable, as in `dependent_tst`.
-                    _ => self.out.push_str("u7unknown"),
+                    _ => self.unknown_type(),
                 }
                 self.template_args(args);
                 self.subs.push(key);
@@ -721,6 +723,7 @@ impl Mangler<'_, '_> {
     }
 
     pub(super) fn symbol(&mut self, s: Symbol) {
+        self.anon.unresolved();
         let name = self.ast.symbols().as_str(s);
         self.source_name(name);
     }
@@ -754,7 +757,7 @@ impl Mangler<'_, '_> {
         }
         self.out.truncate(len);
         self.subs.truncate(subs);
-        self.out.push_str("u7unknown");
+        self.unknown_type();
     }
 
     /// The `<tag> <expression>` part of a type encoding, such as a
@@ -781,7 +784,7 @@ impl Mangler<'_, '_> {
         self.out.truncate(len);
         self.subs.truncate(subs);
         self.out.push_str(tag);
-        self.out.push_str("u7unknown");
+        self.unknown_type();
     }
 
     /// `DB <expression> _` (`_BitInt(N)`) or `DU <expression> _`
@@ -799,7 +802,7 @@ impl Mangler<'_, '_> {
         } else {
             // A profile always keeps its first expression; never reached.
             self.out.push_str(tag);
-            self.out.push_str("u7unknown");
+            self.unknown_type();
         }
         self.out.push('_');
     }
@@ -1347,6 +1350,7 @@ impl Mangler<'_, '_> {
     }
 
     fn unresolved_decl_ref_expression(&mut self, e: ExprId, arity: usize) -> bool {
+        self.anon.unresolved();
         let ast = self.ast;
         let extra = ast.exprs.decl_ref_extra(e);
         if let Some(nns) = extra.and_then(|x| x.qualifier)
@@ -3184,6 +3188,7 @@ impl Mangler<'_, '_> {
     /// `Elaborated` type) with clang's dependent-name encoding and
     /// substitutions.
     pub(super) fn dep_base_ty(&mut self, mut q: QualType) {
+        self.anon.unresolved();
         let ast = self.ast;
         for _ in 0..32 {
             let quals = ast.types.effective_quals(q);

@@ -35,6 +35,49 @@ mod reflect;
 
 pub use reflect::ReflectionMangling;
 
+/// The enclosing portion of the encoding responsible for a visit.
+/// Nested types retain their outer position (e.g. a template-id inside
+/// a parameter is written at the parameter, not at the declarator-id).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum NamePosition {
+    /// The named declaration and its enclosing scopes.
+    #[default]
+    Name,
+    /// An argument of the declared specialization.
+    TemplateArgument,
+    /// A parameter of the encoded signature.
+    Parameter,
+    /// An encoded function template result.
+    Result,
+    /// A result searched for implicit ABI tags.
+    ResultTags,
+    /// A variable type searched for implicit ABI tags.
+    VariableTags,
+}
+
+impl NamePosition {
+    /// True for a type trial whose contribution depends on its ABI tags.
+    #[must_use]
+    pub fn tag_conditional(self) -> bool {
+        matches!(self, Self::ResultTags | Self::VariableTags)
+    }
+}
+
+/// Origins visited while spelling one linkage name. Compound substitutions
+/// refer back to the first encoding in this same symbol. Keeping that
+/// encoding's visits therefore resolves them without replaying a type.
+#[derive(Debug, Default)]
+pub struct NameTrace {
+    /// Named declarations in walk order, possibly repeated.
+    pub declarations: Vec<(DeclId, NamePosition)>,
+    // An explicit Name (a class prefix or conversion-type-id) must
+    // protect its nested template arguments just as a parameter does.
+    // None means a top-level specialization can start its own role.
+    position: Option<NamePosition>,
+    /// Some source name had no resolved declaration.
+    pub unresolved: bool,
+}
+
 /// The ids of unnamed classes that have no mangling number (`$_N`; clang
 /// `getAnonymousStructId`), handed out in first-mangle order: per function
 /// for a class whose context is a function, else from one module-wide
@@ -43,6 +86,7 @@ pub use reflect::ReflectionMangling;
 /// symbol mangled for it (spec/abi.md §"Mangling").
 #[derive(Default, Debug)]
 pub struct AnonIds {
+    trace: Option<Box<NameTrace>>,
     ids: FxHashMap<DeclId, u32>,
     per_fn: FxHashMap<DeclId, u32>,
     /// Local-tag discriminators (built on first use): the index of each
@@ -85,6 +129,28 @@ pub struct AnonIds {
 }
 
 impl AnonIds {
+    /// Collect declaration visits until each call to [`Self::take_name_trace`].
+    pub fn enable_name_trace(&mut self) {
+        self.trace = Some(Box::default());
+    }
+
+    /// Finish one symbol and start an empty trace for the next symbol.
+    pub fn take_name_trace(&mut self) -> Option<NameTrace> {
+        self.trace.as_deref_mut().map(std::mem::take)
+    }
+
+    fn visit(&mut self, d: DeclId) {
+        if let Some(trace) = &mut self.trace {
+            trace.declarations.push((d, trace.position.unwrap_or_default()));
+        }
+    }
+
+    fn unresolved(&mut self) {
+        if let Some(trace) = &mut self.trace {
+            trace.unresolved = true;
+        }
+    }
+
     /// An empty table.
     pub fn new() -> Self {
         Self::default()
@@ -1596,6 +1662,23 @@ pub fn mangle_decl(ast: &Ast, anon: &mut AnonIds, d: DeclId) -> String {
     mangle_structor(ast, anon, d, Structor::Complete)
 }
 
+// When ordinary mangling would not run a trial, use a scratch
+// mangler. Neither anonymous numbers nor diagnostics from a hypothetical
+// tag can affect this symbol or any subsequent name.
+fn trace_type_tags(ast: &Ast, anon: &mut AnonIds, ty: QualType, result: bool) {
+    if matches!(ast.types.canonical_view(ty), TypeView::Builtin(_)) {
+        return;
+    }
+    let mut scratch = AnonIds {
+        trace: anon.trace.take(),
+        compat19: anon.compat19,
+        refl_mode: anon.refl_mode,
+        ..AnonIds::default()
+    };
+    Mangler::new_unsuppressed(ast, &mut scratch, "").type_tags(ty, result);
+    anon.trace = scratch.trace;
+}
+
 /// The linkage name of `d` with constructor/destructor variant `v`
 /// (ignored for other functions).
 pub fn mangle_structor(ast: &Ast, anon: &mut AnonIds, d: DeclId, v: Structor) -> String {
@@ -1614,6 +1697,17 @@ fn mangle_structor_impl(
         return l;
     }
     if unmangled(ast, d, !anon.untagged) {
+        anon.visit(d);
+        // A global C++ variable can start requiring a mangled name
+        // when its type moves into a tagged scope.
+        if anon.trace.is_some()
+            && !ast.lang_c
+            && !is_extern_c(ast, d)
+            && ast.decls.get(d).kind() == DeclKind::Var
+            && let Some(ty) = ast.decls.get(d).ty()
+        {
+            trace_type_tags(ast, anon, ty, false);
+        }
         // clang `getMangledNameImpl`: an unmangled `regcall` function is
         // still prefixed `__regcall3__` (WP-808).
         if is_regcall_fn(ast, d) {
@@ -2101,6 +2195,11 @@ struct Snapshot {
 }
 
 impl<'a, 'b> Mangler<'a, 'b> {
+    fn unknown_type(&mut self) {
+        self.anon.unresolved();
+        self.out.push_str("u7unknown");
+    }
+
     /// A builtin's code. `__bf16` is the vendor type `u6__bf16` on
     /// `AArch64` (clang and GCC; not a substitution candidate there, unlike
     /// the SVE types) and `DF16b` on x86-64.
@@ -2390,10 +2489,37 @@ impl<'a, 'b> Mangler<'a, 'b> {
             && matches!(self.ast.types.args(args), [c] if self.is_char_arg(c.view()))
     }
 
+    // Standard abbreviations still name the namespace. Ss/Si/So/Sd
+    // additionally encode the template and its fixed class arguments
+    // without sending those through the ordinary template argument walk.
+    fn visit_std(&mut self, d: DeclId, abbreviated: bool) {
+        if self.anon.trace.is_none() {
+            return;
+        }
+        if let Some(ns) = self.parent(d) {
+            self.anon.visit(ns);
+        }
+        if abbreviated && let Some((t, args)) = self.spec_of(d) {
+            self.anon.visit(t);
+            for arg in self.ast.types.args(args) {
+                if let ArgView::Type(q) = arg.view()
+                    && let Some(r) = self.ast.types.as_record(q)
+                {
+                    self.anon.visit(r);
+                    if let Some((template, _)) = self.spec_of(r) {
+                        self.anon.visit(template);
+                    }
+                }
+            }
+        }
+    }
+
     /// Writes `d`'s standard abbreviation, if it has one.
     fn try_std_abbrev(&mut self, d: DeclId) -> bool {
+        self.anon.visit(d);
         match self.std_abbrev(d) {
             Some(code) => {
+                self.visit_std(d, true);
                 self.out.push_str(code);
                 true
             }
@@ -2405,6 +2531,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// <encoding> ::= <name> <bare-function-type> | <name>
     fn encoding(&mut self, d: DeclId, v: Structor) {
+        self.anon.visit(d);
         let ast = self.ast;
         let n = ast.decls.get(d);
         let is_fn = is_function_kind(n.kind());
@@ -2415,6 +2542,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         let first = ast.first(d);
         if self.encoding_stack.contains(&first) || self.encoding_stack.len() >= 128 {
+            self.anon.unresolved();
             self.cycle_hit = true;
             return;
         }
@@ -2855,6 +2983,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// `AbiTagsRoot` starts empty).
     fn trial_tags(&mut self, f: impl FnOnce(&mut Self)) -> Vec<&'a str> {
         let snap = self.snapshot();
+        // Keep even an empty trial's visits. A later move can add an
+        // implicit tag to a previously untagged type.
         self.trials += 1;
         let extra = self.extra_tags.take();
         f(self);
@@ -2867,6 +2997,20 @@ impl<'a, 'b> Mangler<'a, 'b> {
         tags
     }
 
+    fn at_position(&mut self, position: NamePosition, encode: impl FnOnce(&mut Self)) {
+        if let Some(trace) = &mut self.anon.trace
+            && trace.position.is_none()
+        {
+            trace.position = Some(position);
+            encode(self);
+            if let Some(trace) = &mut self.anon.trace {
+                trace.position = None;
+            }
+        } else {
+            encode(self);
+        }
+    }
+
     /// The tags type `q` uses when mangled at this point (clang's
     /// throwaway `TrackReturnTypeTags` / `TrackVariableType` mangler).
     fn type_tags(&mut self, q: QualType, result: bool) -> Vec<&'a str> {
@@ -2874,7 +3018,8 @@ impl<'a, 'b> Mangler<'a, 'b> {
             if result {
                 m.fn_depth = (m.fn_depth.0 + 1, true);
             }
-            m.ty(q);
+            let role = if result { NamePosition::ResultTags } else { NamePosition::VariableTags };
+            m.at_position(role, |m| m.ty(q));
         })
     }
 
@@ -2889,13 +3034,17 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// tags are disabled, and none for an unmangled function).
     fn return_type_tags(&mut self, d: DeclId) -> Vec<&'a str> {
         let ast = self.ast;
-        if self.trials > 0 || !self.has_abi_tags() {
+        if self.trials > 0 || (!self.has_abi_tags() && self.anon.trace.is_none()) {
             return Vec::new();
         }
         let Some(ty) = ast.decls.get(d).ty() else { return Vec::new() };
         let Some(ret) = ast.types.proto(ast.types.canonical(ty)).map(FuncProto::ret) else {
             return Vec::new();
         };
+        if !self.has_abi_tags() {
+            trace_type_tags(self.ast, self.anon, ret, true);
+            return Vec::new();
+        }
         self.type_tags(ret, true)
     }
 
@@ -2905,12 +3054,16 @@ impl<'a, 'b> Mangler<'a, 'b> {
         let n = ast.decls.get(d);
         if self.trials > 0
             || n.kind() != DeclKind::Var
-            || !self.has_abi_tags()
+            || (!self.has_abi_tags() && self.anon.trace.is_none())
             || ast.decls.decomp_bindings(d).is_some()
         {
             return Vec::new();
         }
         let Some(ty) = n.ty() else { return Vec::new() };
+        if !self.has_abi_tags() {
+            trace_type_tags(self.ast, self.anon, ty, false);
+            return Vec::new();
+        }
         self.type_tags(ty, false)
     }
 
@@ -2964,7 +3117,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // function prototype is open. Keep that outer depth as clang does.
         self.fn_depth = (saved.0 + 1, true);
         if with_ret {
-            self.ty(p.ret());
+            self.at_position(NamePosition::Result, |m| m.ty(p.ret()));
         }
         self.fn_depth.1 = false;
         let params: Vec<QualType> = ast.types.params(&p).to_vec();
@@ -2975,7 +3128,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         // type (clang `mangleBareFunctionType`): `U17pass_object_size1`.
         let ps = ast.pass_object_size_params(src);
         for (i, q) in params.into_iter().enumerate() {
-            self.ty(self.param_type(q));
+            self.at_position(NamePosition::Parameter, |m| m.ty(m.param_type(q)));
             if let Some(&(_, t, dynamic)) = ps.iter().find(|p| p.0 == i) {
                 let a = if dynamic { "pass_dynamic_object_size" } else { "pass_object_size" };
                 self.out.push('U');
@@ -3109,7 +3262,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // A variable template specialization: <template-prefix>
             // <template-args> (clang `mangleClosurePrefix`).
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args_of(t, args);
+            self.at_position(NamePosition::Name, |m| m.template_args_of(t, args));
         } else {
             if let Some(p) = self.parent(c) {
                 self.prefix(p, stop);
@@ -3123,6 +3276,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// The name of `d` relative to `stop` (the enclosing function of a
     /// local entity, or the translation unit).
     fn name_in(&mut self, d: DeclId, v: Structor, stop: Option<DeclId>) {
+        self.anon.visit(d);
         if let Some(c) = self.closure_prefix_decl(d) {
             // A closure needs a nested name even at namespace scope.
             self.out.push('N');
@@ -3142,9 +3296,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
             let std = !at_top;
             if let Some((t, args)) = spec {
                 self.unscoped_template(t, std);
-                self.template_args_of(t, args);
+                self.at_position(NamePosition::TemplateArgument, |m| m.template_args_of(t, args));
             } else {
                 if std {
+                    self.visit_std(d, false);
                     self.out.push_str("St");
                 }
                 self.l_prefix(d);
@@ -3157,7 +3312,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         self.method_quals(d);
         if let Some((t, args)) = spec {
             self.template_prefix(t, stop, v);
-            self.template_args_of(t, args);
+            self.at_position(NamePosition::TemplateArgument, |m| m.template_args_of(t, args));
         } else {
             self.prefix(parent.expect("nested name has a parent"), stop);
             self.l_prefix(d);
@@ -3230,6 +3385,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if self.is_std(dc) {
+            self.anon.visit(dc);
             self.out.push_str("St");
             return;
         }
@@ -3242,7 +3398,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         if let Some((t, args)) = self.spec_or_partial_of(dc) {
             self.template_prefix(t, stop, Structor::Complete);
-            self.template_args_of(t, args);
+            self.at_position(NamePosition::Name, |m| m.template_args_of(t, args));
         } else {
             if let Some(c) = self.closure_prefix_decl(dc) {
                 self.closure_prefix(c, stop);
@@ -3292,6 +3448,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             return;
         }
         if std {
+            self.visit_std(t, false);
             self.out.push_str("St");
         }
         let internal_l = self.template_l_prefix(t);
@@ -3333,6 +3490,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     }
 
     fn unqualified_with_module(&mut self, d: DeclId, v: Structor, emit_module: bool) {
+        self.anon.visit(d);
         if emit_module {
             self.module_prefix(d);
         }
@@ -3508,7 +3666,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             }),
             DeclNameView::Conversion(q) => {
                 self.out.push_str("cv");
-                self.ty(q);
+                self.at_position(NamePosition::Name, |m| m.ty(q));
             }
             DeclNameView::LiteralOperator(s) => {
                 self.out.push_str("li");
@@ -3571,6 +3729,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
     /// Ul <lambda-sig> E [ <number> ] _` when it has a mangling number, else
     /// clang's `$_N` ([`AnonIds`]).
     fn closure_name(&mut self, d: DeclId, l: kiln_ast::ids::LambdaId) {
+        self.anon.unresolved();
         let ast = self.ast;
         let data = ast.exprs.lambdas.get(l);
         let number = data.mangling.number;
@@ -3697,6 +3856,12 @@ impl<'a, 'b> Mangler<'a, 'b> {
         }
         match self.subs.iter().position(|&x| self.same_sub(x, s)) {
             Some(k) => {
+                // Use the original candidate, not the declaration at
+                // the substitution site. A type's constituents were
+                // already visited when that candidate was first emitted.
+                if let Sub::Decl(d) | Sub::Injected(d) | Sub::Template(d) = self.subs[k] {
+                    self.anon.visit(d);
+                }
                 self.sub_ref(k);
                 true
             }
@@ -3854,6 +4019,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 if top {
                     self.unqualified(t, Structor::Complete);
                 } else if parent.is_some_and(|p| self.is_std(p)) {
+                    self.visit_std(t, false);
                     self.out.push_str("St");
                     self.unqualified(t, Structor::Complete);
                 } else {
@@ -3907,7 +4073,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
                     // splice: reflection mangling, open), as for expressions.
                     self.out.truncate(len);
                     self.subs.truncate(subs);
-                    self.out.push_str("u7unknown");
+                    self.unknown_type();
                 }
             }
             // A template template parameter pack substituted into a
@@ -3920,7 +4086,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // template or an overload set names a function template. The
             // splice forms are reflection mangling (spec/reflection.md
             // §8.3).
-            _ => self.out.push_str("u7unknown"),
+            _ => self.unknown_type(),
         }
     }
 
@@ -4143,6 +4309,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             match *s {
                 Step::Field { field, .. } => {
                     let Some(name) = self.field_designator_name(field) else { return false };
+                    self.anon.visit(field);
                     if let Some(ty) = derived.take() {
                         match self.count_member_designators(ty, &name, field) {
                             Some(1) => {}
@@ -4599,7 +4766,10 @@ impl<'a, 'b> Mangler<'a, 'b> {
                 if !self.union_zero(img, &members, at) {
                     // <braced-expression> ::= di <field source-name> <expr>
                     self.out.push_str("di");
-                    if let Some(n) = m.field.and_then(|f| self.field_designator_name(f)) {
+                    if let Some(field) = m.field
+                        && let Some(n) = self.field_designator_name(field)
+                    {
+                        self.anon.visit(field);
                         self.source_name(&n);
                     }
                     self.member_value(img, m, at, true);
@@ -4927,6 +5097,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
 
     /// A tag type: its name (a candidate keyed by the declaration).
     fn tag(&mut self, d: DeclId) {
+        self.anon.visit(d);
         if self.try_std_abbrev(d) {
             return;
         }
@@ -5536,7 +5707,7 @@ impl<'a, 'b> Mangler<'a, 'b> {
             // mangled once instantiated. A dependent splice type
             // (`typename [:r:]`) is reflection mangling, still open
             // (spec/reflection.md §8.3).
-            _ => self.out.push_str("u7unknown"),
+            _ => self.unknown_type(),
         }
     }
 

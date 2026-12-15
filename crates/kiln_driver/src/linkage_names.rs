@@ -16,6 +16,12 @@ use crate::{DeclIdentityMove, NamespaceRename, decl_identity_key};
 pub use kiln_abi::emission::{Always, Elsewhere, Emission, NoSymbol, OnUse, Unknown};
 pub use kiln_ast::linkage::{LanguageLinkage, Linkage};
 
+mod attribution;
+pub use attribution::{
+    AttributionUnknown, DependencyMatches, DependencySites, LinkageDependency, SiteCause,
+    Undetermined,
+};
+use attribution::{Attributor, ReverseIndex};
 mod modules;
 mod nested;
 mod objects;
@@ -29,6 +35,7 @@ pub struct TuLinkage {
     pub main_file: Option<Arc<str>>,
     /// One row group per first declaration, then module unit groups.
     pub entities: Vec<LinkageEntity>,
+    reverse: ReverseIndex,
 }
 
 /// An expansion site in a physical source buffer, not a presumed #line location.
@@ -128,6 +135,8 @@ pub struct LinkageSymbol {
     pub name: Box<str>,
     /// ABI entry point or auxiliary object.
     pub variant: LinkageVariant,
+    /// Unprojected input identities and the source spellings which enter this name.
+    pub attribution: Result<Box<[LinkageDependency]>, AttributionUnknown>,
     /// Where and under what conditions the definition is emitted.
     pub emission: Emission,
 }
@@ -182,7 +191,7 @@ pub struct LinkageEntity {
 /// entry points. An unknown set must never compare as an empty set.
 #[must_use]
 pub fn linkage_names(fe: &FrontEnd<'_, '_>, rename: Option<NamespaceRename<'_>>) -> TuLinkage {
-    collect(fe, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
+    collect(fe, false, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
 }
 
 /// Like [`linkage_names`], using the same per-entity move as verification.
@@ -192,13 +201,53 @@ pub fn linkage_names_after_move(
     fe: &FrontEnd<'_, '_>,
     movement: &DeclIdentityMove<'_>,
 ) -> TuLinkage {
-    collect(fe, |d| movement.entity_key(d).ok())
+    collect(fe, false, |d| movement.entity_key(d).ok())
 }
 
-type Symbols = Result<Vec<LinkageSymbol>, LinkageUnknown>;
+/// Build linkage names and their inverted dependency index in one mangler
+/// walk. Set [`crate::front_end::FrontEndOptions::written_refs`] before
+/// parsing. Dependency keys always describe the original image, regardless
+/// of the normalization requested for the enclosing entity.
+#[must_use]
+pub fn attributed_linkage_names(
+    fe: &FrontEnd<'_, '_>,
+    rename: Option<NamespaceRename<'_>>,
+) -> TuLinkage {
+    collect(fe, true, |d| decl_identity_key(fe.ast, fe.sm, d, rename))
+}
 
-fn symbol(variant: LinkageVariant, name: String, emission: Emission) -> LinkageSymbol {
-    LinkageSymbol { name: name.into(), variant, emission }
+/// Like [`linkage_names_after_move`], also collecting symbol dependencies.
+/// The move projects only the verification key, never a plan's input keys.
+#[must_use]
+pub fn attributed_linkage_names_after_move(
+    fe: &FrontEnd<'_, '_>,
+    movement: &DeclIdentityMove<'_>,
+) -> TuLinkage {
+    collect(fe, true, |d| movement.entity_key(d).ok())
+}
+
+struct PendingSymbol {
+    symbol: LinkageSymbol,
+    trace: Option<mangle::NameTrace>,
+}
+
+type Symbols = Result<Vec<PendingSymbol>, LinkageUnknown>;
+
+fn symbol(
+    variant: LinkageVariant,
+    name: String,
+    emission: Emission,
+    anon: &mut AnonIds,
+) -> PendingSymbol {
+    PendingSymbol {
+        symbol: LinkageSymbol {
+            name: name.into(),
+            variant,
+            emission,
+            attribution: Err(AttributionUnknown::NotRequested),
+        },
+        trace: anon.take_name_trace(),
+    }
 }
 
 struct Record<'a> {
@@ -212,12 +261,17 @@ struct Record<'a> {
     main: Option<FileId>,
     files: FxHashMap<FileId, Arc<str>>,
     locals: FxHashMap<DeclId, Vec<DeclId>>,
+    attribution: Option<Attributor>,
     nested: FxHashMap<DeclId, Vec<(DeclId, LinkageKind)>>,
     temporaries: FxHashMap<DeclId, Vec<u32>>,
     has_parameter_objects: bool,
 }
 
-fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> TuLinkage {
+fn collect(
+    fe: &FrontEnd<'_, '_>,
+    trace: bool,
+    key: impl Fn(DeclId) -> Option<Box<[u8]>>,
+) -> TuLinkage {
     let ast = fe.ast;
     let opts = fe.parse_options;
     let mut record = Record {
@@ -238,10 +292,14 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
         main: fe.main_file,
         files: FxHashMap::default(),
         locals: FxHashMap::default(),
+        attribution: trace.then(|| Attributor::new(fe)),
         nested: FxHashMap::default(),
         temporaries: FxHashMap::default(),
         has_parameter_objects: false,
     };
+    if trace {
+        record.anon.enable_name_trace();
+    }
     let mut decls = Vec::new();
     let mut classes = Vec::new();
     for d in ast.decls.ids() {
@@ -306,9 +364,11 @@ fn collect(fe: &FrontEnd<'_, '_>, key: impl Fn(DeclId) -> Option<Box<[u8]>>) -> 
             || record.descriptors.unsupported.contains(&d)
     });
     let main_file = fe.main_file.map(|f| record.path(f));
-    let mut entities = decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
+    let mut entities: Vec<_> =
+        decls.into_iter().map(|(d, k, l)| record.entity(d, k, l, key(d))).collect();
     record.module_units(&mut entities);
-    TuLinkage { main_file, entities }
+    let reverse = ReverseIndex::new(&entities);
+    TuLinkage { main_file, entities, reverse }
 }
 
 impl Record<'_> {
@@ -423,8 +483,20 @@ impl Record<'_> {
             inline_odr,
             holds_key_function,
             emission,
-            symbols: symbols.map(Vec::into_boxed_slice),
+            symbols: symbols.map(|rows| self.finish_names(d, rows)),
         }
+    }
+
+    fn finish_names(&mut self, d: DeclId, rows: Vec<PendingSymbol>) -> Box<[LinkageSymbol]> {
+        rows.into_iter()
+            .map(|mut row| {
+                if let (Some(index), Some(trace)) = (&mut self.attribution, row.trace) {
+                    row.symbol.attribution =
+                        index.resolve(self.ast, self.sm, d, trace, &mut self.files);
+                }
+                row.symbol
+            })
+            .collect()
     }
 
     fn function_names(&mut self, d: DeclId, emission: Emission) -> Symbols {
@@ -462,13 +534,19 @@ impl Record<'_> {
             _ => &[],
         };
         if variants.is_empty() {
-            out.push(symbol(V::Ordinary, mangle::mangle_decl(ast, &mut self.anon, d), emission));
+            out.push(symbol(
+                V::Ordinary,
+                mangle::mangle_decl(ast, &mut self.anon, d),
+                emission,
+                &mut self.anon,
+            ));
         } else {
             for &(kind, variant) in variants {
                 out.push(symbol(
                     kind,
                     mangle::mangle_structor(ast, &mut self.anon, d, variant),
                     emission,
+                    &mut self.anon,
                 ));
             }
         }
@@ -481,7 +559,7 @@ impl Record<'_> {
         &mut self,
         d: DeclId,
         emission: Emission,
-        out: &mut Vec<LinkageSymbol>,
+        out: &mut Vec<PendingSymbol>,
     ) -> Result<(), LinkageUnknown> {
         let ast = self.ast;
         if !ast.redecls_of(d).any(|r| ast.decls.function(r).is_some_and(|f| f.spec.is_virtual())) {
@@ -501,7 +579,7 @@ impl Record<'_> {
             }
             for &v in variants {
                 let name = mangle::mangle_thunk(ast, &mut self.anon, d, v, th.this, th.ret);
-                out.push(symbol(LinkageVariant::Thunk, name, emission));
+                out.push(symbol(LinkageVariant::Thunk, name, emission, &mut self.anon));
             }
         }
         Ok(())
@@ -521,6 +599,7 @@ impl Record<'_> {
                 kind,
                 mangle::mangle_class_special(ast, &mut self.anon, prefix, d),
                 emission,
+                &mut self.anon,
             ));
         };
         let dynamic = ast
@@ -546,7 +625,7 @@ impl Record<'_> {
                 let &(so, off) = subs.list.get(usize::from(sub.0)).ok_or(LinkageUnknown::Layout)?;
                 let off = i64::try_from(off).map_err(|_| LinkageUnknown::Layout)?;
                 let name = mangle::mangle_ctor_vtable(ast, &mut self.anon, d, off, so.class);
-                out.push(symbol(V::ConstructionVTable, name, emission));
+                out.push(symbol(V::ConstructionVTable, name, emission, &mut self.anon));
             }
         }
 
@@ -559,7 +638,7 @@ impl Record<'_> {
                 };
                 for (kind, prefix) in pair.into_iter().zip(["_ZTI", "_ZTS"]) {
                     let name = mangle::mangle_rtti(ast, &mut self.anon, q, prefix);
-                    out.push(symbol(kind, name, Emission::OnUse(OnUse::Inline)));
+                    out.push(symbol(kind, name, Emission::OnUse(OnUse::Inline), &mut self.anon));
                 }
             }
         }

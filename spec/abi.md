@@ -2783,6 +2783,80 @@ An explicit instantiation definition supplies a `weak_odr` alias.
 These distinctions follow object generation's decision to create each
 alias while emitting the wrapper body.
 
+### Symbol dependencies (WP-5336)
+
+For planning, retain `FrontEndOptions::written_refs` before parsing the
+original image and call `attributed_linkage_names(fe, None)` in the same
+callback. Use `static_init_facts` as for the verification record. Each
+symbol gets its own attribution, independent of its emission state.
+`attributed_linkage_names_after_move` projects the verification identities
+just as `linkage_names_after_move` does. In both APIs, the keys inside
+`LinkageDependency` are always `decl_identity_key(ast, sm, d, None)` on
+the input AST. The plan can therefore use its original keys even for a
+split move.
+
+The Itanium mangler records declarations as it encodes the name. This
+includes scope prefixes, the selected declaration, encoded parameter
+and return types, template names and arguments, and the types searched
+for derived ABI tags. An ordinary function result or a variable type
+can acquire a tag when a declaration moves into a tagged namespace.
+The attributed walk keeps these type visits even when the original TU
+has no tags or the original variable has a plain global name. A key
+reached only by such a visit has `LinkageDependency::tag_conditional`
+set. The reverse query includes these keys. A direct visit to the same
+key takes precedence and supplies the spelling sites. A trial for
+attribution alone leaves ordinary mangling state unchanged.
+Substitutions share a table within one symbol. A back-reference uses the
+original candidate, whose constituent names have already been visited.
+The standard short forms also record their implicit namespace and fixed
+template arguments. A guard, thunk, TLS auxiliary or class descriptor
+uses the visits of its own encoding. A fixed assembler label has no
+declaration-derived spelling.
+
+A dependency groups the physical spelling starts of references to that
+key within the contributing declaration, across its redeclarations and
+the originating pattern where available. The walk distinguishes name
+prefixes, template arguments, parameters, encoded results and tag trials.
+Only spellings in a matching position contribute. For example, the
+return type of a static member does not supply a class prefix site.
+The parser's argument-list spans attach references in a declarator-id
+to the specialization's template arguments. An argument of its class
+qualifier belongs to the prefix. An ordinary conversion-type-id contributes to
+the operator name. The operand of an explicit-specifier does not.
+For a conversion template the concrete type can instead supply a
+deduced template argument. A written parameter or result of an
+explicit specialization can spell a substituted argument. A parameter
+excludes its default argument. An explicit instantiation supplies
+written and deduced template argument sites in its own signature
+even when it inherits an earlier definition. A repeated spelling can
+have several sites even when the ABI compresses later mentions into
+substitutions.
+
+`LinkageDependency::occurrences` holds only matching physical spellings.
+The implementation never substitutes a referenced type's declaration
+for a missing use. `sites` is `DependencySites::Exact` when every retained
+visit has matching evidence. Otherwise it is `Incomplete(cause)`, and
+the list can still contain independently proven sites. The cause
+identifies a macro expansion that obscures the signature boundary
+(`MacroExpansion`), an unmatched conversion template
+(`ConversionTemplate`), an unmatched specialized result
+(`SpecializationResult`) or another missing spelling such as an
+implicit prefix (`NotWritten`). These locations are diagnostic.
+The mangler determines dependency keys. Incomplete sites leave the
+key, tag condition and reverse lookup unchanged.
+
+`TuLinkage::symbols_depending_on(keys)` looks up a union of original
+keys in the inverted index built with the record. The result contains
+each matching (entity index, symbol index) once in record order.
+`DependencyMatches::Complete` certifies the full result.
+`DependencyMatches::Partial` supplies that same union over known rows
+and a shared list of every undetermined row with its cause. An unknown
+symbol set has only an entity index. Missing identity, an unresolved
+name, or missing written-reference information can invalidate one
+symbol's attribution even when its ABI spelling is known. A caller
+cannot infer independence for any undetermined row. Plain
+`linkage_names` leaves attribution at `NotRequested`.
+
 ## Definition hash (`odr_def`)
 `kiln_abi::odr_def` (WP-1582, package K-3b) is the serializer of a
 function definition for the link-time ODR checks: record kind 2 of
