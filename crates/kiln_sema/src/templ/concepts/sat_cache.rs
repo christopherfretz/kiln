@@ -110,11 +110,7 @@ impl Sema<'_, '_> {
             }
         }
         if cacheable && should_cache {
-            if charged {
-                let _ = self.templ.sat_memo_miss.insert(key);
-            } else {
-                let _ = self.templ.sat_memo_miss.remove(&key);
-            }
+            self.set_sat_memo_miss(key, charged);
             // A clear answer that waits on a late charge is pending
             // (WP-5121).
             self.late_memo_node(crate::written_keys::LateNode::Sat(key.0, key.1), waits);

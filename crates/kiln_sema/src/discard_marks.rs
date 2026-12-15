@@ -626,6 +626,9 @@ impl Sema<'_, '_> {
             // A read from inside the class's own definition.
             return;
         }
+        if k == ENTITY_FN_SPEC {
+            self.watch_trait_init_fn_spec(first);
+        }
         let ctx = self.dm_ctx();
         self.dm_use(ctx, m);
     }

@@ -4987,12 +4987,12 @@ impl Sema<'_, '_> {
         }
         for &w in &t.body_miss {
             if let Some(d) = dec(w) {
-                let _ = self.templ.body_miss.insert(self.ast.first(d));
+                let _ = self.insert_body_miss(self.ast.first(d));
             }
         }
         for &w in &t.selection_miss {
             if let Some(d) = dec(w) {
-                let _ = self.templ.selection_miss.insert(self.ast.first(d));
+                let _ = self.insert_selection_miss(self.ast.first(d));
             }
         }
         if t.keys_on {
@@ -5420,6 +5420,9 @@ impl Sema<'_, '_> {
             };
             let _ = self.templ.late.nodes.insert(node, v);
             self.note_late_node(node);
+        }
+        if !t.late_nodes.is_empty() {
+            self.miss_sets_replaced();
         }
         for k in &t.late_keys {
             let Some(key) = map(self, &k.key) else { continue };
@@ -5910,6 +5913,9 @@ impl Sema<'_, '_> {
             for &d in &unlinked_edges {
                 refs.note_subst_unlinked_delegation(id, d);
             }
+            if delta != 0 {
+                self.miss_sets_replaced();
+            }
         }
         // The exporter's passed `Deduction` steps and the regions its
         // failed keys failed in (§18.14.12, WP-5001): an imported failed key
@@ -5932,6 +5938,9 @@ impl Sema<'_, '_> {
                     None => left_keys += 1,
                 }
             }
+        }
+        if !t.key_passes.is_empty() || !t.key_fail_regions.is_empty() {
+            self.miss_sets_replaced();
         }
         if left_keys != 0 {
             let u = Unrecorded::ModuleKeysLeftOut {

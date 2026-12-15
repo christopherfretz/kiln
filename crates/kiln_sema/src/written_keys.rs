@@ -824,6 +824,7 @@ struct DeducedDefaultAttempt {
 /// declaration, or variable specialization declaration; spec/ast.md
 /// §18.14.11, WP-5026).
 #[derive(Debug)]
+#[allow(clippy::struct_excessive_bools, reason = "independent extent state flags")]
 struct Extent {
     depth: u32,
     const_eval_depth: u32,
@@ -844,6 +845,11 @@ struct Extent {
     /// `missed`, set by every charge, so a body's own miss is known
     /// whatever the extent read before it.
     charged: bool,
+    /// True when the extent opened for a declaration that was not yet a
+    /// complete class and while `trait_init_free_memo` was empty (WP-5082):
+    /// no cross-reader memo entry could have observed this entity prior to
+    /// its extent opening.
+    fresh_free_memo: bool,
     /// Keyed substitutions the extent relied on whose verdict was not
     /// final yet (a target not committed, a cycle): resolved when the
     /// extent ends, an uncertified one charging it (rule K).
@@ -1513,31 +1519,37 @@ enum ReaderKind {
 }
 
 /// The selection home of a trait-form initializer read, up to what its
-/// evaluation decides by it (WP-5059 r3): exempt or not, and the entity of
-/// an entity home (a completion link skips the home's own enclosing
-/// classes). Key and unit homes only stamp the attempts.
+/// evaluation decides by it: exempt, unit, key, or entity. An evaluation
+/// that skips a completion link for an enclosing class of its entity home
+/// marks itself context-dependent and is not memoized holder-free, and a
+/// holder-free entry is reused for an entity home only when none of its
+/// completion links is an enclosing class of that entity (WP-5082).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum HomeClass {
     Exempt,
     Unit,
     Key,
-    Entity { entity: DeclId, synth_class: Option<DeclId> },
+    Entity,
 }
 
-/// Which charges reach a reader's holder (WP-5059 r2): whether written
-/// references are recorded at all, and whether a non-value `static_assert`
-/// or an unobservable exception specification drops some of them.
+/// Which charges reach a reader's holder: whether written references are
+/// recorded at all, whether a non-value `static_assert` or an unobservable
+/// exception specification drops some of them, whether a variable
+/// initialization read scope watches the reads, and whether recording
+/// `Deduction` scopes tee the holder's events.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct ReaderCharges {
     recording: bool,
     no_value: bool,
     unobservable_exc: bool,
+    in_var_read: bool,
+    has_tees: bool,
 }
 
-/// A read of a trait-form variable, apart from its holder instance (WP-5059
-/// r3): the variable and everything about the reader its evaluation decides
-/// by, so two reads with the same `TraitInitRead` under one generation of
-/// the miss sets evaluate the same way.
+/// A read of a trait-form variable, apart from its holder instance: the
+/// variable and everything about the reader its evaluation decides by, so
+/// two reads with the same `TraitInitRead` under one generation of the
+/// miss sets evaluate the same way.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct TraitInitRead {
     var: DeclId,
@@ -1546,42 +1558,48 @@ struct TraitInitRead {
     home: HomeClass,
 }
 
-/// What a trait-form re-evaluation is memoized by (WP-5059 r2, r3): the
-/// read, and the holder instance its charges, links and delegations went to
-/// (`None` for an entry any holder may take: a charged one, or a lower
-/// bound).
+/// What a holder-specific trait-form re-evaluation is memoized by: the
+/// read and the holder instance its charges, links and delegations went to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 struct TraitInitKey {
     read: TraitInitRead,
     holder: Option<HolderStamp>,
 }
 
-/// How a memoized charged read charges its reader again (WP-5059 r3): as
-/// the event that first charged the reader, or without counting an event
-/// (the reader's flag was set by a nested attempt's close).
+/// How a memoized charged read charges its reader again: as the event that
+/// first charged the reader, or without counting an event (the reader's
+/// flag was set by a nested attempt's close).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ReaderCharge {
     Event(ExtentChargeEvent),
     Silent,
 }
 
-/// One memoized trait-form re-evaluation (WP-5059 r2, r3), valid while the
-/// miss sets keep the generation it ran under.
+/// One memoized trait-form re-evaluation, valid while the miss sets keep
+/// the generation it ran under.
 #[derive(Debug)]
 struct TraitInitMemo {
     /// The serial of the one outermost evaluation the entry is valid in, or
-    /// `None` for the whole holder nest.
+    /// `None` for any outermost evaluation.
     outer: Option<u32>,
     /// The evaluation ran to its end. Otherwise it was cut by an exhaustion
     /// and the entry only bounds its read graph from below.
     complete: bool,
     value: bool,
     /// The deepest nesting of the reads below it, and the reads its graph
-    /// holds under the same holder (sorted; at most one past the budget).
+    /// holds under the same holder (deduplicated; at most one past the
+    /// budget).
     height: u32,
     closure: Vec<TraitInitRead>,
-    /// A holder-free entry: the charge and delegations it gave its reader.
+    /// The charge, variable-init read-scope charge, completion links
+    /// (sorted and deduplicated), discarded-trial function specialization
+    /// uses, non-definition instantiation reaches, and delegations the
+    /// evaluation gave its reader (WP-5082).
     charge: Option<ReaderCharge>,
+    var_read_charged: bool,
+    links: Vec<DeclId>,
+    dm_fn_specs: Vec<DeclId>,
+    inst_reaches: Vec<(DeclId, InstReach)>,
     delegations: Vec<SubstDelegation>,
     /// The selection home the evaluation ran in, and the attempts it
     /// propagated there.
@@ -1592,7 +1610,7 @@ struct TraitInitMemo {
     late: Option<LateEdge>,
 }
 
-/// An open trait-form re-evaluation (WP-5059 r3).
+/// An open trait-form re-evaluation.
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools, reason = "independent facts of one evaluation")]
 struct TraitInitFrame {
@@ -1610,14 +1628,26 @@ struct TraitInitFrame {
     cycle: bool,
     /// The first charge its evaluation raised on its reader's holder.
     charge: Option<ReaderCharge>,
-    /// The reader's charge flag and delegation count when it began.
+    /// Whether the innermost variable-init read scope was charged during
+    /// this evaluation.
+    var_read_charged: bool,
+    /// The reader's charge flag, variable-init read-scope charge flag, and
+    /// delegation count when it began.
     flag: bool,
-    delegations: usize,
+    var_read_flag: bool,
+    delegations_mark: usize,
+    /// Completion links, discarded-trial function specialization uses,
+    /// non-definition instantiation reaches, and delegations observed for
+    /// this evaluation's holder (or its tees).
+    links: Vec<DeclId>,
+    dm_fn_specs: Vec<DeclId>,
+    inst_reaches: Vec<(DeclId, InstReach)>,
+    delegations: Vec<SubstDelegation>,
     /// `KeyScopes::trait_init_ctx` when it began.
     ctx: u32,
 }
 
-/// The state of the open outermost trait-form re-evaluation (WP-5059 r3).
+/// The state of the open outermost trait-form re-evaluation.
 #[derive(Debug, Default)]
 struct TraitInitOuter {
     serial: u32,
@@ -1628,10 +1658,55 @@ struct TraitInitOuter {
     exhausted: bool,
 }
 
-/// Removes repeated reads from a trait-form evaluation's closure (WP-5059 r3).
+/// Removes repeated reads from a trait-form evaluation's closure.
 fn dedup_trait_init_reads(reads: &mut Vec<TraitInitRead>) {
     let mut seen = FxHashSet::default();
     reads.retain(|r| seen.insert(*r));
+}
+
+/// Extends `dst` with `src`, deduplicating `dst` if it grows large (avoids
+/// exponential duplication across deep DAGs).
+fn extend_trait_init_links(dst: &mut Vec<DeclId>, src: &[DeclId]) {
+    if src.is_empty() {
+        return;
+    }
+    dst.extend_from_slice(src);
+    if dst.len() > 64 {
+        dst.sort_unstable();
+        dst.dedup();
+    }
+}
+
+fn extend_trait_init_inst_reaches(
+    dst: &mut Vec<(DeclId, InstReach)>,
+    src: &[(DeclId, InstReach)],
+) {
+    if src.is_empty() {
+        return;
+    }
+    dst.extend_from_slice(src);
+    if dst.len() > 64 {
+        dst.sort_unstable();
+        dst.dedup();
+    }
+}
+
+fn extend_trait_init_delegations(dst: &mut Vec<SubstDelegation>, src: &[SubstDelegation]) {
+    if src.is_empty() {
+        return;
+    }
+    dst.extend_from_slice(src);
+    if dst.len() > 64 {
+        dedup_trait_init_delegations(dst);
+    }
+}
+
+fn dedup_trait_init_delegations(delegs: &mut Vec<SubstDelegation>) {
+    if delegs.len() <= 1 {
+        return;
+    }
+    let mut seen = FxHashSet::default();
+    delegs.retain(|d| seen.insert(*d));
 }
 
 // Per-thread work counter for instantiation caller-event propagation and
@@ -1830,25 +1905,45 @@ pub(crate) struct KeyScopes {
     /// The open outermost one's read graph and budget (WP-5059 r3).
     /// Transient.
     trait_init_outer: TraitInitOuter,
-    /// The memoized re-evaluations of the open holder nest (WP-5059 r2,
-    /// r3), all of generation `trait_init_memo_gen`; cleared when no holder
-    /// is open, so never carried. Transient.
+    /// The holder-specific memoized re-evaluations of the open holder nest,
+    /// valid for `trait_init_open_gen`; cleared when no holder is open, so
+    /// never carried. Transient.
     trait_init_memo: FxHashMap<TraitInitKey, TraitInitMemo>,
+    /// Cross-reader holder-free memoized re-evaluations (context-independent
+    /// complete evaluations, clean or charged, and exhaustion lower bounds),
+    /// kept across top-level readers for one generation of the miss sets and
+    /// partial specializations (WP-5082). Transient: never carried in a PCH
+    /// or BMI.
+    trait_init_free_memo: FxHashMap<TraitInitRead, TraitInitMemo>,
     trait_init_memo_gen: u32,
+    trait_init_open_gen: u32,
+    trait_init_memo_partials: usize,
+    /// Highest `Ast::decls.len()` observed when an entry was inserted into
+    /// [`Self::trait_init_free_memo`]: declarations created strictly after
+    /// this watermark could not have been read by any cached entry.
+    trait_init_free_decl_watermark: usize,
     /// Counts the reads whose answer depends on the reader's context (an
     /// open extent, a class being defined or completed, the holder's own
-    /// arguments; WP-5059 r3): an evaluation that made one is memoized for
-    /// its own holder in its own outermost evaluation only. Transient.
+    /// arguments, an enclosing entity-home completion skip, a pre-existing
+    /// delegation bypass, an unsettled key certification): an evaluation
+    /// that made one is memoized for its own holder in its own outermost
+    /// evaluation only. Transient.
     trait_init_ctx: u32,
-    /// Bumped whenever `TemplState::extent_miss` or `exc_spec_miss`
-    /// changes, or an open extent records its first miss: the generation
-    /// [`TraitInitMemo`] entries are valid for. Every mutation of the miss
-    /// sets goes through [`Sema::insert_extent_miss`],
-    /// [`Sema::remove_extent_miss`], [`Sema::insert_exc_spec_miss`] or
-    /// [`Sema::miss_sets_replaced`] (module image restore included); an
-    /// extent's `missed` is set only in [`Sema::note_extent_miss`].
-    /// Transient.
+    /// Bumped whenever any miss set (`extent_miss`, `exc_spec_miss`,
+    /// `body_miss`, `selection_miss`, `sat_memo_miss`, `member_miss`,
+    /// `member_missed_classes`), a republished/body late-wait bit, or a
+    /// committed key divergence invalidates cross-reader [`TraitInitMemo`]
+    /// entries. Transient.
     miss_gen: u32,
+    /// Bumped on every [`Self::miss_gen`] advance and also when an open
+    /// extent records its first miss or a newly formed extent enters a miss
+    /// set: invalidates [`Self::trait_init_memo`] without discarding
+    /// context-independent [`Self::trait_init_free_memo`] entries (WP-5082).
+    /// Transient.
+    open_extent_gen: u32,
+    /// Whether the member extent [`Sema::end_member_extent_as`] popped last
+    /// opened while `trait_init_free_memo` was empty (WP-5082). Transient.
+    last_extent_fresh_free_memo: bool,
     /// The class extents re-opened for late-parsed member declaration
     /// parts (WP-5055 addendum A2), innermost last. Transient.
     late_part_extents: Vec<Option<MemberExtent>>,
@@ -4707,6 +4802,9 @@ impl Sema<'_, '_> {
             && self.key_scope_reaches_key(id, key)
             && tees.iter().all(|&t| self.key_scope_reaches_key(t, key))
         {
+            if !self.key_scopes.trait_init_frames.is_empty() {
+                self.note_trait_init_context_read();
+            }
             return;
         }
         let (certified, settled) = self.key_certified_settled(key);
@@ -5695,6 +5793,16 @@ impl Sema<'_, '_> {
         self.dm_use_class(spec);
         self.replay_inst_caller_events(spec, InstReach::Definition);
         let spec = self.ast.first(spec);
+        if !self.key_scopes.trait_init_frames.is_empty() {
+            self.watch_trait_init_link(spec);
+            if matches!(
+                self.kind_of(spec),
+                DeclKind::CXXRecord | DeclKind::ClassTemplateSpecialization
+            ) && self.ast.definition_unaudited(spec).is_none()
+            {
+                self.note_trait_init_context_read();
+            }
+        }
         // An open extent of a variable `spec` takes its misses (A4). A
         // class already in `extent_miss` with an open extent of its own is
         // under a re-opened extent (A2, F6): the earlier miss precedes the
@@ -5762,6 +5870,9 @@ impl Sema<'_, '_> {
             for _ in 0..16 {
                 let Some(d) = cur else { break };
                 if self.ast.first(d) == spec {
+                    if !self.key_scopes.trait_init_frames.is_empty() {
+                        self.note_trait_init_context_read();
+                    }
                     return;
                 }
                 cur = self.ast.decls.get(d).ctx();
@@ -6105,7 +6216,11 @@ impl Sema<'_, '_> {
             if Some(id) != end {
                 let set =
                     if pass.1 == DeductionStep::Deduce { regions } else { DeduceRegions::NONE };
+                let before = self.ast.written_refs.subst_account_epoch();
                 self.ast.written_refs.note_deduction_passed(template, id.0, set.tag(id.1));
+                if self.ast.written_refs.subst_account_epoch() != before {
+                    self.bump_miss_gen();
+                }
             }
         }
     }
@@ -6315,7 +6430,7 @@ impl Sema<'_, '_> {
                     .all(|d| self.ast.written_refs.subst_delegations(existing).contains(d));
                 let miss_added = s.misses > self.ast.written_refs.subst_misses(existing);
                 if !rows_covered || !delegs_covered || miss_added || scope_invalid {
-                    self.ast.written_refs.mark_subst_diverged(existing);
+                    self.mark_key_diverged(existing);
                 }
             }
             if ek.extra == s.extra {
@@ -6414,7 +6529,7 @@ impl Sema<'_, '_> {
                 || refs.subst_delegations(existing) != s.delegations.as_slice()
                 || !same_failure;
             if differs {
-                refs.mark_subst_diverged(existing);
+                self.mark_key_diverged(existing);
             }
             return Some(existing);
         }
@@ -6838,8 +6953,16 @@ impl Sema<'_, '_> {
                                 .note_extent_charge(ExtentChargeEvent::ExtentSummary);
                         }
                     } else if accepted {
+                        let caller_stamp = HolderStamp::Key(attempt.caller.index, attempt.caller.serial);
                         for d in attempt.delegations {
                             caller.push_delegation(d);
+                            if !self.key_scopes.trait_init_frames.is_empty() {
+                                for f in &mut self.key_scopes.trait_init_frames {
+                                    if f.key.is_some_and(|k| k.holder == Some(caller_stamp)) {
+                                        f.delegations.push(d);
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -7314,9 +7437,12 @@ impl Sema<'_, '_> {
                     ext.charged = true;
                     if newly {
                         // An open extent's miss is read like `extent_miss`
-                        // (a class under its own open extent, WP-5055 r4):
-                        // it advances the trait-form memo's generation.
-                        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+                        // by holder-local evaluations under its own open
+                        // extent; context-independent cross-reader memo
+                        // entries read no open extent, so only
+                        // `open_extent_gen` advances (WP-5082).
+                        self.key_scopes.open_extent_gen =
+                            self.key_scopes.open_extent_gen.wrapping_add(1);
                     }
                     newly
                 } else {
@@ -7687,14 +7813,21 @@ impl Sema<'_, '_> {
         if !tees.iter().all(|&t| self.key_scope_has_delegation(t, target)) {
             return false;
         }
-        match holder {
+        let ok = match holder {
             ExtentHolder::Key(id) => self.key_scope_has_delegation(id, target),
             ExtentHolder::Extent => true,
             ExtentHolder::Attempt
             | ExtentHolder::None
             | ExtentHolder::Blocked
             | ExtentHolder::Repeat => false,
+        };
+        if ok
+            && !self.key_scopes.trait_init_frames.is_empty()
+            && (matches!(holder, ExtentHolder::Key(_)) || !tees.is_empty())
+        {
+            self.note_trait_init_context_read();
         }
+        ok
     }
 
     /// When a cached satisfaction hits a certified committed key `k`
@@ -7834,13 +7967,23 @@ impl Sema<'_, '_> {
         if !self.records_written_refs() || !self.ast.written_refs.subst_keys_on() {
             return false;
         }
+        let first = self.ast.first(entity);
+        let was_complete = self
+            .ast
+            .definition_unaudited(first)
+            .and_then(|d| self.ast.decls.record(d))
+            .is_some_and(|r| r.defn.contains(DefinitionBits::COMPLETE));
+        let fresh_free_memo = !was_complete
+            && (self.key_scopes.trait_init_free_memo.is_empty()
+                || (first.index() as usize) > self.key_scopes.trait_init_free_decl_watermark);
         let serial = self.next_holder_serial();
         self.key_scopes.extents.push(Extent {
             depth: self.inst.stack.len() as u32,
             const_eval_depth: self.key_scopes.const_eval_stamps.len() as u32,
-            entity: self.ast.first(entity),
+            entity: first,
             missed: false,
             charged: false,
+            fresh_free_memo,
             serial,
             through: None,
             body: false,
@@ -7952,7 +8095,10 @@ impl Sema<'_, '_> {
             self.finish_naming_audit_holder(NamingAuditHolder::Extent(e.serial), false);
             let target = entity.map_or(e.entity, |d| self.ast.first(d));
             if e.missed {
-                let _ = self.insert_extent_miss(target);
+                let fresh = !self.has_clean_operand_walk(target)
+                    && ((target.index() as usize) > self.key_scopes.trait_init_free_decl_watermark
+                        || (e.fresh_free_memo && e.entity == target));
+                let _ = self.insert_extent_miss_from_extent(target, fresh);
                 #[cfg(debug_assertions)]
                 self.note_naming_audit_probe(target);
                 // A signature extent's `through` scope already took what the
@@ -7974,20 +8120,66 @@ impl Sema<'_, '_> {
         }
     }
 
+    /// Advances both the cross-reader miss-set generation and the
+    /// open-extent generation (WP-5082).
+    #[inline]
+    pub(super) fn bump_miss_gen(&mut self) {
+        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        self.key_scopes.open_extent_gen = self.key_scopes.open_extent_gen.wrapping_add(1);
+    }
+
+    /// Marks the currently open trait-form re-evaluations as having read
+    /// context-dependent state (so they stay local to their outermost
+    /// evaluation and are never placed in `trait_init_free_memo`).
+    #[inline]
+    pub(crate) fn note_trait_init_context_read(&mut self) {
+        self.key_scopes.trait_init_ctx = self.key_scopes.trait_init_ctx.wrapping_add(1);
+    }
+
+    /// Marks committed key `id` divergent and invalidates trait-form
+    /// re-evaluation memos when it newly diverged (WP-5082).
+    fn mark_key_diverged(&mut self, id: SubstKeyId) {
+        let was = self.ast.written_refs.subst_diverged(id);
+        self.ast.written_refs.mark_subst_diverged(id);
+        if !was {
+            self.bump_miss_gen();
+        }
+    }
+
     /// Records `target` (a first declaration) in `TemplState::extent_miss`,
     /// the one way in (extent ends, lazy member extents, module images).
-    /// Keeps the M2 operand walk memo sound (WP-5033 r3): a `Clean` entry
-    /// stays valid unless a class of its closure, which then has a `Clean`
-    /// entry of its own, enters the set; that drops every `Clean` entry
-    /// (`Missed` entries stay true, the set only grows).
+    /// Keeps the M2 operand walk memo sound: a `Clean` entry stays valid
+    /// unless a class of its closure, which then has a `Clean` entry of its
+    /// own, enters the set; that drops every `Clean` entry (`Missed`
+    /// entries stay true, the set only grows).
     pub(crate) fn insert_extent_miss(&mut self, target: DeclId) -> bool {
         let new = self.templ.extent_miss.insert(target);
         if new {
-            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+            self.bump_miss_gen();
         }
         if new && matches!(self.key_scopes.operand_walks.get(&target), Some(OperandWalk::Clean(_)))
         {
             self.drop_clean_operand_walks();
+        }
+        new
+    }
+
+    /// Records `target` in `TemplState::extent_miss` when an extent closes.
+    /// When `fresh_for_free_memo` is true, no entry in `trait_init_free_memo`
+    /// could have observed `target` prior to this extent closing, so only
+    /// `open_extent_gen` advances (leaving cross-reader entries intact;
+    /// WP-5082).
+    fn insert_extent_miss_from_extent(
+        &mut self,
+        target: DeclId,
+        fresh_for_free_memo: bool,
+    ) -> bool {
+        if !fresh_for_free_memo {
+            return self.insert_extent_miss(target);
+        }
+        let new = self.templ.extent_miss.insert(target);
+        if new {
+            self.key_scopes.open_extent_gen = self.key_scopes.open_extent_gen.wrapping_add(1);
         }
         new
     }
@@ -8024,38 +8216,71 @@ impl Sema<'_, '_> {
     /// memoized earlier (a trait-form re-evaluation, WP-5059) relied on its
     /// absence, and advancing the generation would discard every
     /// re-evaluation in flight whenever one instantiates a charged
-    /// variable. No operand walk is kept for a variable.
+    /// variable. An out-of-line redeclaration defining an earlier
+    /// declaration goes through [`Self::insert_extent_miss`] instead
+    /// ([`Self::end_var_init_reads`]). No operand walk is kept for a
+    /// variable.
     pub(crate) fn insert_var_init_miss(&mut self, var: DeclId) -> bool {
         self.templ.extent_miss.insert(var)
     }
 
-    /// Records `target` (a first declaration) in `TemplState::exc_spec_miss`,
-    /// the one way in (lazy exception-specification extents, module
-    /// images): advances the miss-set generation the trait-form memo is
-    /// valid for (WP-5059 r2).
+    /// Records `target` (a first declaration) in `TemplState::exc_spec_miss`
+    /// and advances `miss_gen`.
     pub(crate) fn insert_exc_spec_miss(&mut self, target: DeclId) -> bool {
         let new = self.templ.exc_spec_miss.insert(target);
         if new {
-            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+            self.bump_miss_gen();
         }
         new
     }
 
-    /// Advances the miss-set generation (WP-5059 r2) after `TemplState` was
-    /// replaced as a whole (a PCH snapshot restore, which also requires the
-    /// transient memo to be empty).
+    /// Records `target` (a first declaration) in `TemplState::body_miss`
+    /// and advances `miss_gen` (WP-5082).
+    pub(crate) fn insert_body_miss(&mut self, target: DeclId) -> bool {
+        let new = self.templ.body_miss.insert(target);
+        if new {
+            self.bump_miss_gen();
+        }
+        new
+    }
+
+    /// Records `target` (a first declaration) in `TemplState::selection_miss`
+    /// and advances `miss_gen` (WP-5082).
+    pub(crate) fn insert_selection_miss(&mut self, target: DeclId) -> bool {
+        let new = self.templ.selection_miss.insert(target);
+        if new {
+            self.bump_miss_gen();
+        }
+        new
+    }
+
+    /// Updates `TemplState::sat_memo_miss` for `key` and advances `miss_gen`
+    /// when the set changes (WP-5082).
+    pub(crate) fn set_sat_memo_miss(&mut self, key: (DeclId, ArgListId), missed: bool) {
+        let changed = if missed {
+            self.templ.sat_memo_miss.insert(key)
+        } else {
+            self.templ.sat_memo_miss.remove(&key)
+        };
+        if changed {
+            self.bump_miss_gen();
+        }
+    }
+
+    /// Advances the miss-set generation after `TemplState` was replaced or
+    /// updated as a whole (PCH snapshot restore, module image restore).
     pub(crate) fn miss_sets_replaced(&mut self) {
-        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        self.bump_miss_gen();
     }
 
     /// Removes `target` from `TemplState::extent_miss` (a retired function
     /// specialization). A memoized class leaving the set clears the M2
-    /// memo (WP-5033 r3); only functions leave it today.
+    /// memo; only functions leave it today.
     pub(crate) fn remove_extent_miss(&mut self, target: DeclId) {
         if !self.templ.extent_miss.remove(&target) {
             return;
         }
-        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        self.bump_miss_gen();
         if self.key_scopes.operand_walks.contains_key(&target) {
             self.key_scopes.operand_walks.clear();
             self.key_scopes.operand_walk_late.clear();
@@ -8074,8 +8299,10 @@ impl Sema<'_, '_> {
             && self.key_scopes.deduced_default_attempts.is_empty()
     }
 
-    /// Clears the transient trait stamps once no holder is open (WP-5033 M1).
-    /// Also ends the trait-form memo's holder nest (WP-5059 r3).
+    /// Clears the transient trait stamps and holder-specific trait-form memo
+    /// entries once no holder is open (WP-5033 M1, WP-5082). Context-free
+    /// entries in [`KeyScopes::trait_init_free_memo`] persist across
+    /// top-level readers for the current miss-set generation.
     ///
     /// Note: `naming_audit` entries are never bulk-cleared here because an
     /// `NsDecl` extent suspended across a function body (`ns_decls[i].suspended`)
@@ -8273,7 +8500,14 @@ impl Sema<'_, '_> {
         reads.dedup();
         let mut missed = false;
         for &c in reads.iter() {
-            let Some(def) = self.ast.definition(c) else { continue };
+            let Some(def) = self.ast.definition(c) else {
+                if link && !self.key_scopes.trait_init_frames.is_empty() {
+                    // An incomplete class may be defined before a later
+                    // reader evaluates this trait again (WP-5082).
+                    self.note_trait_init_context_read();
+                }
+                continue;
+            };
             if self.ast.decls.get(def).has(DeclFlags::DEPENDENT_CTX) {
                 continue;
             }
@@ -8389,7 +8623,15 @@ impl Sema<'_, '_> {
                 && init.is_some_and(|init| s.var_init_expr_charges(var, init, dependent))
         });
         if missed {
-            let _ = self.insert_var_init_miss(self.ast.first(var));
+            let first = self.ast.first(var);
+            if var != first {
+                // Out-of-line definition of an earlier variable declaration:
+                // an earlier cross-reader memo may have observed `first`
+                // clear, so advance `miss_gen` (WP-5082).
+                let _ = self.insert_extent_miss(first);
+            } else {
+                let _ = self.insert_var_init_miss(first);
+            }
             #[cfg(debug_assertions)]
             self.note_naming_audit_probe(var);
             if !matches!(self.extent_holder(), ExtentHolder::Key(_))
@@ -8472,7 +8714,7 @@ impl Sema<'_, '_> {
             match part {
                 PartRead::ExceptionSpec => self.note_exc_spec_read_miss(owner),
                 PartRead::Body => {
-                    let _ = self.templ.body_miss.insert(self.ast.first(owner));
+                    let _ = self.insert_body_miss(self.ast.first(owner));
                 }
                 PartRead::DefaultArg
                 | PartRead::MemberInit
@@ -8568,7 +8810,7 @@ impl Sema<'_, '_> {
             _ => f,
         };
         if self.kind_of(f).is_function() {
-            let _ = self.templ.exc_spec_miss.insert(self.ast.first(f));
+            let _ = self.insert_exc_spec_miss(self.ast.first(f));
         }
     }
 
@@ -9548,6 +9790,9 @@ impl Sema<'_, '_> {
         // keeps an earlier miss (r4 F9). Several extents of the class can be
         // open at once (a member's extent inside the class's): any that
         // missed counts.
+        if self.key_scopes.extents.iter().any(|e| e.entity == c) {
+            self.note_trait_init_context_read();
+        }
         let missed =
             self.key_scopes.extents.iter().any(|e| e.entity == c && e.missed) || self.extent_bit(c);
         if missed {
@@ -9660,6 +9905,7 @@ impl Sema<'_, '_> {
             me.observed = false;
         }
         let missed = self.end_member_extent_as(me, None);
+        let opened_empty = self.key_scopes.last_extent_fresh_free_memo;
         if !missed
             && let Some(d) = made
             && let Some(v) = self.key_scopes.last_late.take()
@@ -9669,13 +9915,26 @@ impl Sema<'_, '_> {
             self.late_publish_vertex(LateNode::Extent(self.ast.first(d)), v);
         }
         if missed && let Some(d) = made {
-            self.note_member_miss(d);
+            let first = self.ast.first(d);
+            let fresh = !self.has_clean_operand_walk(first)
+                && ((first.index() as usize) > self.key_scopes.trait_init_free_decl_watermark
+                    || opened_empty);
+            self.note_member_miss_as(d, fresh);
             if by_name && let Some(class) = self.ast.decls.get(d).ctx() {
                 let class = self.ast.first(class);
                 if self.key_scopes.member_missed_classes.insert(class) {
-                    // Read by member enumeration: the trait-form memo's
-                    // generation advances (WP-5059).
-                    self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+                    let class_fresh = !self.has_clean_operand_walk(class)
+                        && ((class.index() as usize)
+                            > self.key_scopes.trait_init_free_decl_watermark
+                            || opened_empty);
+                    if class_fresh {
+                        self.key_scopes.open_extent_gen =
+                            self.key_scopes.open_extent_gen.wrapping_add(1);
+                    } else {
+                        // Read by member enumeration: the trait-form memo's
+                        // generation advances.
+                        self.bump_miss_gen();
+                    }
                 }
             }
         }
@@ -9699,17 +9958,25 @@ impl Sema<'_, '_> {
     /// `extent_miss`, which is carried; any other member in the transient
     /// `member_miss` (`KeyScopes::member_miss`).
     fn note_member_miss(&mut self, d: DeclId) {
+        self.note_member_miss_as(d, false);
+    }
+
+    fn note_member_miss_as(&mut self, d: DeclId, fresh_for_free_memo: bool) {
         let d = self.ast.first(d);
         if matches!(
             self.kind_of(d),
             DeclKind::TypeAliasTemplate | DeclKind::TypeAlias | DeclKind::Typedef
         ) || self.ast.decls.get(d).has(DeclFlags::DEPENDENT_CTX)
         {
-            let _ = self.insert_extent_miss(d);
+            let _ = self.insert_extent_miss_from_extent(d, fresh_for_free_memo);
         } else if self.key_scopes.member_miss.insert(d) {
-            // Read by a lookup that finds `d` (rule M): the trait-form memo's
-            // generation advances (WP-5059).
-            self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+            if fresh_for_free_memo {
+                self.key_scopes.open_extent_gen = self.key_scopes.open_extent_gen.wrapping_add(1);
+            } else {
+                // Read by a lookup that finds `d` (rule M): the trait-form memo's
+                // generation advances.
+                self.bump_miss_gen();
+            }
         }
     }
 
@@ -9895,7 +10162,13 @@ impl Sema<'_, '_> {
     /// memo: a function specialization's signature, WP-5151). A read
     /// accounted through its owner's delegation edge needs no wait.
     fn late_base_choice_read(&mut self, r: &BaseChoiceRead) {
-        if r.target.suppressed || !self.late_recording() || self.base_choice_read_delegated(r) {
+        if r.target.suppressed || !self.late_recording() {
+            return;
+        }
+        if self.base_choice_read_delegated(r) {
+            if !self.key_scopes.trait_init_frames.is_empty() {
+                self.note_trait_init_context_read();
+            }
             return;
         }
         let Some((template, args)) = self.base_clause_key_identity(r.class) else { return };
@@ -9936,6 +10209,9 @@ impl Sema<'_, '_> {
             return;
         }
         if self.base_choice_read_delegated(&r) {
+            if !self.key_scopes.trait_init_frames.is_empty() {
+                self.note_trait_init_context_read();
+            }
             if r.memo_depth != 0 && !self.key_scopes.memo_frames.is_empty() {
                 self.taint_memo_frames_up_to(r.target, None, r.memo_depth);
             }
@@ -10112,6 +10388,9 @@ impl Sema<'_, '_> {
         self.sync_cert_memo();
         let mut stack = Vec::new();
         let (ok, settled) = self.key_certified_walk(id, &mut stack);
+        if !settled && !self.key_scopes.trait_init_frames.is_empty() {
+            self.note_trait_init_context_read();
+        }
         (ok, settled)
     }
 
@@ -10356,7 +10635,7 @@ impl Sema<'_, '_> {
             // Rule S: an explicit specialization of a class template, or an
             // explicitly specialized member of one of its specializations,
             // sets the template's selection bit.
-            let _ = self.templ.selection_miss.insert(t);
+            let _ = self.insert_selection_miss(t);
         }
         let _ = self.insert_extent_miss(t);
         true
@@ -10373,7 +10652,7 @@ impl Sema<'_, '_> {
     fn insert_enclosing_selection_bits(&mut self, d: DeclId) -> bool {
         let templates = self.enclosing_selection_templates(d);
         for &t in &templates {
-            let _ = self.templ.selection_miss.insert(t);
+            let _ = self.insert_selection_miss(t);
         }
         !templates.is_empty()
     }
@@ -10557,7 +10836,7 @@ impl Sema<'_, '_> {
                 // Rule S: the selection of `spec` read a missed head, so
                 // `spec` takes a selection mark, which a use of its members
                 // that requests no completion of `spec` reads.
-                let _ = self.templ.selection_miss.insert(self.ast.first(spec));
+                let _ = self.insert_selection_miss(self.ast.first(spec));
                 self.note_extent_miss(None, ExtentChargeEvent::ExtentSummary);
                 return;
             }
@@ -10652,7 +10931,7 @@ impl Sema<'_, '_> {
     pub fn act_on_finish_body_extent(&mut self, f: DeclId) {
         if let Some(Some(me)) = self.key_scopes.body_extents.pop() {
             if self.end_member_extent_as(me, None) {
-                let _ = self.templ.body_miss.insert(self.ast.first(f));
+                let _ = self.insert_body_miss(self.ast.first(f));
             } else if let Some(v) = self.key_scopes.last_late.take() {
                 self.late_publish_vertex(LateNode::Body(self.ast.first(f)), v);
             }
@@ -10835,6 +11114,7 @@ impl Sema<'_, '_> {
         record: Option<(Option<DeclId>, MemberFact)>,
     ) -> bool {
         self.key_scopes.last_late = None;
+        self.key_scopes.last_extent_fresh_free_memo = false;
         if !me.active {
             return false;
         }
@@ -10843,6 +11123,7 @@ impl Sema<'_, '_> {
         self.key_scopes.unobservable_exc_depth = me.saved_unobservable;
         let mut missed = false;
         if let Some(e) = self.key_scopes.extents.pop() {
+            self.key_scopes.last_extent_fresh_free_memo = e.fresh_free_memo;
             #[cfg(debug_assertions)]
             self.finish_naming_audit_holder(NamingAuditHolder::Extent(e.serial), false);
             let target = record.map(|(entity, fact)| {
@@ -10855,7 +11136,13 @@ impl Sema<'_, '_> {
             if e.missed {
                 missed = true;
                 let _ = match target {
-                    Some(LateNode::Extent(d)) => self.insert_extent_miss(d),
+                    Some(LateNode::Extent(d)) => {
+                        let fresh = !self.has_clean_operand_walk(d)
+                            && ((d.index() as usize)
+                                > self.key_scopes.trait_init_free_decl_watermark
+                                || (e.fresh_free_memo && e.entity == d));
+                        self.insert_extent_miss_from_extent(d, fresh)
+                    }
                     Some(LateNode::ExcSpec(d)) => self.insert_exc_spec_miss(d),
                     _ => false,
                 };
@@ -11116,6 +11403,12 @@ impl Sema<'_, '_> {
         for &id in &scopes {
             self.key_scope_delegate_to(id, d.kind, d.template, d.args, d.extra);
         }
+        if !scopes.is_empty()
+            && holder == ExtentHolder::Extent
+            && !self.key_scopes.trait_init_frames.is_empty()
+        {
+            self.watch_trait_init_delegation(holder, d);
+        }
         *teed |= !scopes.is_empty();
         self.record_delegation_on_holder_only(holder, d)
     }
@@ -11131,6 +11424,9 @@ impl Sema<'_, '_> {
                 true
             }
             ExtentHolder::Attempt => {
+                if !self.key_scopes.trait_init_frames.is_empty() {
+                    self.watch_trait_init_delegation(holder, d);
+                }
                 if let Some(attempt) = self.key_scopes.deduced_default_attempts.last_mut() {
                     if !attempt.delegations.contains(&d) {
                         attempt.delegations.push(d);
@@ -11311,26 +11607,22 @@ impl Sema<'_, '_> {
     /// outermost read is exhausted in every build, order, PCH or module
     /// consumer.
     ///
-    /// The memo lives while a holder is open (one holder nest, which a PCH
-    /// or module boundary never splits) and holds one generation of the
-    /// miss sets; an evaluation during which they changed is not memoized.
-    /// A complete evaluation is memoized for its holder instance, and is
-    /// reused as round 2 argued: the same trait on the same operands, the
-    /// same miss sets and open extents, so the same reads, charges, links
-    /// and delegations, which the same holder already has; only its
-    /// selection attempts are replayed. An evaluation that read through its
-    /// context (an open extent, a class being defined or completed, its
-    /// holder's own arguments, or another holder instance) is reused only
-    /// in its own outermost evaluation. One that read through none and
-    /// charged its reader is also memoized for any holder with the same
-    /// [`TraitInitRead`]: under it the evaluation decides every read the
-    /// same way and charges that holder too, so a reuse charges it (as the
-    /// event that first charged it), records the delegations and replays
-    /// the attempts it gave. What else the evaluation would add to that
-    /// holder cannot make its account complete: a charged holder stays
-    /// unaccounted. An evaluation cut by an exhaustion is memoized, for any
-    /// holder, only as a lower bound of its graph, which may prove a later
-    /// outermost one exhausted and is otherwise evaluated again.
+    /// Holder-specific entries live while a holder is open (one holder nest)
+    /// and are dropped when none is open or when `open_extent_gen` advances.
+    /// Context-independent entries (WP-5082) — complete evaluations, clean
+    /// or charged, that read nothing from their context (no open extent, no
+    /// incomplete or defining class, no holder's own arguments, no enclosing
+    /// entity-home completion skip, no pre-existing delegation bypass, no
+    /// unsettled key certification, no inner holder), plus exhaustion lower
+    /// bounds — live in `trait_init_free_memo` across top-level readers for
+    /// one generation of the miss sets, partial specializations, and
+    /// written-ref rollbacks, and are never carried in a PCH or BMI. On
+    /// reuse for another holder, a complete holder-free entry replays its
+    /// completion links, instantiation reaches, late-wait edge, charge (if
+    /// any), variable-init read-scope charge, delegations, and selection
+    /// attempts. An evaluation cut by an exhaustion is memoized holder-free
+    /// only as a lower bound of its graph, which may prove a later
+    /// outermost evaluation exhausted and is otherwise evaluated again.
     fn reevaluate_trait_initializer(&mut self, var: DeclId) -> bool {
         let Some(init) = self.trait_form_initializer(var) else {
             return false;
@@ -11400,18 +11692,34 @@ impl Sema<'_, '_> {
         self.propagate_selection_attempts(rest);
     }
 
+    /// Drops stale trait-form re-evaluation memo entries when the miss sets,
+    /// partial specializations, or open extents advanced since the memo was
+    /// populated (WP-5082).
+    fn sync_trait_init_memo(&mut self) {
+        let partials = self.ast.templates.partial_count();
+        let ks = &mut self.key_scopes;
+        if ks.trait_init_memo_gen != ks.miss_gen || ks.trait_init_memo_partials != partials {
+            ks.trait_init_memo.clear();
+            ks.trait_init_free_memo.clear();
+            ks.trait_init_free_decl_watermark = 0;
+            ks.trait_init_memo_gen = ks.miss_gen;
+            ks.trait_init_open_gen = ks.open_extent_gen;
+            ks.trait_init_memo_partials = partials;
+        } else if ks.trait_init_open_gen != ks.open_extent_gen {
+            ks.trait_init_memo.clear();
+            ks.trait_init_open_gen = ks.open_extent_gen;
+        }
+    }
+
     /// One read of trait-form variable `first` in an open outermost
-    /// re-evaluation (WP-5059 r3): reused from the memo, or evaluated.
+    /// re-evaluation: reused from the memo, or evaluated.
     fn read_trait_initializer(&mut self, first: DeclId, init: &TraitInitializer) -> bool {
         let depth = self.key_scopes.trait_init_frames.len() as u32;
         if self.key_scopes.trait_init_frames.iter().any(|f| f.var == first) {
             self.exhaust_trait_init(true);
             return false;
         }
-        if self.key_scopes.trait_init_memo_gen != self.key_scopes.miss_gen {
-            self.key_scopes.trait_init_memo.clear();
-            self.key_scopes.trait_init_memo_gen = self.key_scopes.miss_gen;
-        }
+        self.sync_trait_init_memo();
         let key = self.trait_init_key(first);
         if let Some(key) = key
             && let Some(answer) = self.reuse_trait_init(key, depth)
@@ -11425,8 +11733,17 @@ impl Sema<'_, '_> {
         if let Some(k) = key {
             let _ = self.key_scopes.trait_init_outer.visited.insert(k, true);
         }
+        // Apply base-choice and late reads already queued before this
+        // evaluation begins so neither their charges nor their late waits
+        // are attributed to this frame (WP-5082).
+        self.drain_base_choice_reads();
+        self.sync_trait_init_memo();
         let generation = self.key_scopes.miss_gen;
-        let (flag, delegations) = self.trait_init_reader_state();
+        let open_gen = self.key_scopes.open_extent_gen;
+        let partials = self.ast.templates.partial_count();
+        let (flag, delegations_mark) = self.trait_init_reader_state();
+        let var_read_flag =
+            self.key_scopes.var_read_scopes.last().is_some_and(|s| s.charged.get());
         self.key_scopes.trait_init_frames.push(TraitInitFrame {
             var: first,
             key,
@@ -11437,8 +11754,14 @@ impl Sema<'_, '_> {
             truncated: false,
             cycle: false,
             charge: None,
+            var_read_charged: false,
             flag,
-            delegations,
+            var_read_flag,
+            delegations_mark,
+            links: Vec::new(),
+            dm_fn_specs: Vec::new(),
+            inst_reaches: Vec::new(),
+            delegations: Vec::new(),
             ctx: self.key_scopes.trait_init_ctx,
         });
         let mut attempts = AttemptBuf::new();
@@ -11453,9 +11776,11 @@ impl Sema<'_, '_> {
                 Some(&mut attempts),
             )
         });
-        // The reader takes one edge for every wait the evaluation took, as
-        // a reuse does (WP-5121).
-        self.drain_late_reads();
+        // Apply base-choice and late reads queued by the evaluation
+        // (including `end_trait_reads`'s completion links) while the frame
+        // and late journal are still open, so charges and late waits are
+        // captured (WP-5121, WP-5082).
+        self.drain_base_choice_reads();
         let late = self.late_journal_end(late_mark);
         if let Some(e) = late {
             self.late_inherit(e, None);
@@ -11469,35 +11794,102 @@ impl Sema<'_, '_> {
             *open = false;
         }
         let answer = failure.is_none() && res == Some(init.value);
+        let charge = frame.charge.or_else(|| {
+            (!frame.flag && self.trait_init_reader_state().0).then_some(ReaderCharge::Silent)
+        });
+        let var_read_charged = frame.var_read_charged
+            || (!frame.var_read_flag
+                && self.key_scopes.var_read_scopes.last().is_some_and(|s| s.charged.get()));
         if let Some(parent) = self.key_scopes.trait_init_frames.last_mut() {
             parent.deepest = parent.deepest.max(frame.deepest);
             parent.inner |= frame.inner;
             if key.is_some() && parent.key.map(|p| p.holder) == key.map(|k| k.holder) {
                 parent.closure.extend_from_slice(&frame.closure);
+                parent.charge = parent.charge.or(charge);
+                parent.var_read_charged |= var_read_charged;
+                extend_trait_init_links(&mut parent.links, &frame.links);
+                extend_trait_init_links(&mut parent.dm_fn_specs, &frame.dm_fn_specs);
+                extend_trait_init_inst_reaches(&mut parent.inst_reaches, &frame.inst_reaches);
+                extend_trait_init_delegations(&mut parent.delegations, &frame.delegations);
             }
         }
         let truncated = frame.truncated;
         if self.key_scopes.miss_gen == generation
+            && self.ast.templates.partial_count() == partials
             && let Some(key) = key
         {
-            self.memoize_trait_init(key, frame, answer, attempts, late);
+            let same_open_gen = self.key_scopes.open_extent_gen == open_gen;
+            self.memoize_trait_init(
+                key,
+                frame,
+                answer,
+                charge,
+                var_read_charged,
+                attempts,
+                late,
+                same_open_gen,
+            );
         }
         answer && !truncated
     }
 
-    /// Reuses the memoized evaluation of `key` read at `depth` (WP-5059 r3),
-    /// taking its graph into the open outermost one's: the answer, or
-    /// `None` when there is no entry or only a lower bound that does not
-    /// prove the outermost one exhausted.
+    /// Whether a holder-free memo entry `m` is sound to reuse in the current
+    /// context (WP-5082): none of its completion links may name an entity
+    /// under an open extent, a class currently being defined, or an
+    /// enclosing class of the current entity selection home.
+    fn can_reuse_free_trait_init(&self, m: &TraitInitMemo) -> bool {
+        if m.links.is_empty() {
+            return true;
+        }
+        for e in &self.key_scopes.extents {
+            if m.links.binary_search(&self.ast.first(e.entity)).is_ok() {
+                return false;
+            }
+        }
+        for &x in self.defining.iter().chain(&self.suspended_defining) {
+            if m.links.binary_search(&self.ast.first(x)).is_ok() {
+                return false;
+            }
+        }
+        if let SelectionHome::Entity { entity, .. } = self.selection_home() {
+            let mut cur = Some(entity);
+            for _ in 0..16 {
+                let Some(d) = cur else { break };
+                let first = self.ast.first(d);
+                if m.links.binary_search(&first).is_ok() {
+                    return false;
+                }
+                cur = self.ast.decls.get(d).ctx();
+            }
+        }
+        true
+    }
+
+    /// Reuses the memoized evaluation of `key` read at `depth`, taking its
+    /// graph into the open outermost one's: the answer, or `None` when
+    /// there is no entry or only a lower bound that does not prove the
+    /// outermost one exhausted.
     fn reuse_trait_init(&mut self, key: TraitInitKey, depth: u32) -> Option<bool> {
         let serial = self.key_scopes.trait_init_outer.serial;
-        let free = TraitInitKey { holder: None, ..key };
-        let memo = &self.key_scopes.trait_init_memo;
-        let found = [key, free]
-            .into_iter()
-            .find(|k| memo.get(k).is_some_and(|m| m.outer.is_none_or(|o| o == serial)))?;
-        let m = &memo[&found];
-        let (complete, value, height, charge) = (m.complete, m.value, m.height, m.charge);
+        let own_hit = self
+            .key_scopes
+            .trait_init_memo
+            .get(&key)
+            .is_some_and(|m| m.outer.is_none_or(|o| o == serial));
+        let free_hit = !own_hit
+            && self.key_scopes.trait_init_free_memo.get(&key.read).is_some_and(|m| {
+                m.outer.is_none_or(|o| o == serial) && self.can_reuse_free_trait_init(m)
+            });
+        if !own_hit && !free_hit {
+            return None;
+        }
+        let m = if own_hit {
+            &self.key_scopes.trait_init_memo[&key]
+        } else {
+            &self.key_scopes.trait_init_free_memo[&key.read]
+        };
+        let (complete, value, height, charge, var_read_charged, late) =
+            (m.complete, m.value, m.height, m.charge, m.var_read_charged, m.late);
         let closure = m.closure.clone();
         if closure.iter().any(|r| self.key_scopes.trait_init_frames.iter().any(|f| f.var == r.var))
         {
@@ -11512,18 +11904,66 @@ impl Sema<'_, '_> {
         if !complete {
             return None;
         }
-        let m = &self.key_scopes.trait_init_memo[&found];
-        let (delegations, home, attempts) = (m.delegations.clone(), m.home, m.attempts.clone());
-        if let Some(e) = m.late {
+        let m = if own_hit {
+            &self.key_scopes.trait_init_memo[&key]
+        } else {
+            &self.key_scopes.trait_init_free_memo[&key.read]
+        };
+        let (links, dm_fn_specs, inst_reaches, delegations, home, attempts) = (
+            m.links.clone(),
+            m.dm_fn_specs.clone(),
+            m.inst_reaches.clone(),
+            m.delegations.clone(),
+            m.home,
+            m.attempts.clone(),
+        );
+        if let Some(parent) = self.key_scopes.trait_init_frames.last_mut()
+            && parent.key.is_some_and(|p| p.holder == key.holder)
+        {
+            parent.charge = parent.charge.or(charge);
+            parent.var_read_charged |= var_read_charged;
+            extend_trait_init_links(&mut parent.links, &links);
+            extend_trait_init_links(&mut parent.dm_fn_specs, &dm_fn_specs);
+            extend_trait_init_inst_reaches(&mut parent.inst_reaches, &inst_reaches);
+            extend_trait_init_delegations(&mut parent.delegations, &delegations);
+        }
+        if let Some(e) = late {
             self.late_inherit(e, None);
         }
-        if let Some(c) = charge {
-            self.replay_reader_charge(c);
-        }
-        if !delegations.is_empty() {
-            let holder = self.extent_holder();
-            for d in delegations {
-                let _ = self.record_delegation_on_holder(holder, d);
+        if own_hit {
+            // The same holder instance already received its charges, links,
+            // reaches and delegations; still propagate class reads to any
+            // open enclosing trait or variable read scope.
+            if self.key_scopes.class_read_depth.get() != 0 {
+                for &c in &links {
+                    self.note_class_read(c);
+                }
+            }
+        } else {
+            for &c in &links {
+                self.note_class_read(c);
+                self.dm_use_class(c);
+                self.replay_inst_caller_events(c, InstReach::Definition);
+                #[cfg(debug_assertions)]
+                self.note_naming_audit_probe(c);
+            }
+            for &f in &dm_fn_specs {
+                self.dm_use_fn_spec(f);
+            }
+            for &(entity, reach) in &inst_reaches {
+                self.replay_inst_caller_events(entity, reach);
+            }
+            if let Some(c) = charge {
+                self.replay_reader_charge(c);
+            }
+            if var_read_charged {
+                self.charge_var_init_reads();
+            }
+            if !delegations.is_empty() {
+                let holder = self.extent_holder();
+                for d in delegations {
+                    let _ = self.record_delegation_on_holder(holder, d);
+                }
             }
         }
         if !attempts.is_empty() {
@@ -11534,8 +11974,8 @@ impl Sema<'_, '_> {
 
     /// Takes a read at `depth` whose evaluation reaches `height` levels
     /// below it and holds `closure` (under the read's holder instance) into
-    /// the open outermost evaluation's graph (WP-5059 r3), exhausting it
-    /// past the cap or the budget.
+    /// the open outermost evaluation's graph, exhausting it past the cap or
+    /// the budget.
     fn account_trait_init_read(
         &mut self,
         key: Option<TraitInitKey>,
@@ -11576,8 +12016,8 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Exhausts the open outermost trait-form re-evaluation (WP-5059 r3):
-    /// every open one is cut; `cycle`: by a cycle, so none is memoized.
+    /// Exhausts the open outermost trait-form re-evaluation: every open one
+    /// is cut; `cycle`: by a cycle, so none is memoized.
     fn exhaust_trait_init(&mut self, cycle: bool) {
         self.key_scopes.trait_init_outer.exhausted = true;
         for f in &mut self.key_scopes.trait_init_frames {
@@ -11586,15 +12026,22 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Memoizes the evaluation `frame` of read `key` (WP-5059 r3), which
-    /// kept one generation of the miss sets.
+    /// Memoizes the evaluation `frame` of read `key`, which kept one
+    /// generation of the miss sets (WP-5082).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "memoizes all per-evaluation facts together"
+    )]
     fn memoize_trait_init(
         &mut self,
         key: TraitInitKey,
         frame: TraitInitFrame,
         answer: bool,
+        charge: Option<ReaderCharge>,
+        var_read_charged: bool,
         attempts: AttemptBuf,
         late: Option<LateEdge>,
+        same_open_gen: bool,
     ) {
         if frame.cycle {
             return;
@@ -11605,7 +12052,6 @@ impl Sema<'_, '_> {
         closure.truncate(TRAIT_INIT_BUDGET + 1);
         let height = frame.deepest - frame.depth;
         let home = self.current_noted_home();
-        let free = TraitInitKey { holder: None, ..key };
         if frame.truncated {
             if !local {
                 let bound = TraitInitMemo {
@@ -11615,53 +12061,141 @@ impl Sema<'_, '_> {
                     height,
                     closure,
                     charge: None,
+                    var_read_charged: false,
+                    links: Vec::new(),
+                    dm_fn_specs: Vec::new(),
+                    inst_reaches: Vec::new(),
                     delegations: Vec::new(),
                     home: None,
                     attempts: AttemptBuf::new(),
                     late: None,
                 };
-                let _ = self.key_scopes.trait_init_memo.insert(free, bound);
+                let _ = self.key_scopes.trait_init_free_memo.insert(key.read, bound);
+                let decls = self.ast.decls.len();
+                self.key_scopes.trait_init_free_decl_watermark =
+                    self.key_scopes.trait_init_free_decl_watermark.max(decls);
             }
             return;
         }
-        let charge = frame.charge.or_else(|| {
-            (!frame.flag && self.trait_init_reader_state().0).then_some(ReaderCharge::Silent)
-        });
-        if !local && charge.is_some() && attempts.iter().all(|a| Some(a.home) == home) {
-            let delegations = self.trait_init_reader_delegations(frame.delegations);
-            let charged = TraitInitMemo {
+        let mut links = frame.links;
+        links.sort_unstable();
+        links.dedup();
+        let mut dm_fn_specs = frame.dm_fn_specs;
+        dm_fn_specs.sort_unstable();
+        dm_fn_specs.dedup();
+        let mut inst_reaches = frame.inst_reaches;
+        inst_reaches.sort_unstable();
+        inst_reaches.dedup();
+        let mut delegations = frame.delegations;
+        delegations.extend(self.trait_init_reader_delegations(frame.delegations_mark));
+        dedup_trait_init_delegations(&mut delegations);
+        let free_eligible = !local
+            && (charge.is_some() || !frame.flag)
+            && (var_read_charged || !frame.var_read_flag)
+            && attempts.iter().all(|a| Some(a.home) == home);
+        if free_eligible {
+            let shared = TraitInitMemo {
                 outer: None,
                 complete: true,
                 value: answer,
                 height,
                 closure: closure.clone(),
                 charge,
-                delegations,
+                var_read_charged,
+                links: links.clone(),
+                dm_fn_specs: dm_fn_specs.clone(),
+                inst_reaches: inst_reaches.clone(),
+                delegations: delegations.clone(),
                 home,
                 attempts: attempts.clone(),
                 late,
             };
-            let _ = self.key_scopes.trait_init_memo.insert(free, charged);
+            let _ = self.key_scopes.trait_init_free_memo.insert(key.read, shared);
+            let decls = self.ast.decls.len();
+            self.key_scopes.trait_init_free_decl_watermark =
+                self.key_scopes.trait_init_free_decl_watermark.max(decls);
         }
-        let serial = self.key_scopes.trait_init_outer.serial;
-        let own = TraitInitMemo {
-            outer: local.then_some(serial),
-            complete: true,
-            value: answer,
-            height,
-            closure,
-            charge: None,
-            delegations: Vec::new(),
-            home,
-            attempts,
-            late,
-        };
-        let _ = self.key_scopes.trait_init_memo.insert(key, own);
+        if same_open_gen || !local {
+            let serial = self.key_scopes.trait_init_outer.serial;
+            let own = TraitInitMemo {
+                outer: local.then_some(serial),
+                complete: true,
+                value: answer,
+                height,
+                closure,
+                charge,
+                var_read_charged,
+                links,
+                dm_fn_specs,
+                inst_reaches,
+                delegations,
+                home,
+                attempts,
+                late,
+            };
+            let _ = self.key_scopes.trait_init_memo.insert(key, own);
+        }
+    }
+
+    /// Notes a discarded-trial function specialization use `spec` (first
+    /// declaration) under the current holder for open trait-form
+    /// re-evaluations (WP-5082).
+    pub(crate) fn watch_trait_init_fn_spec(&mut self, spec: DeclId) {
+        if self.key_scopes.trait_init_frames.is_empty() {
+            return;
+        }
+        let Some(stamp) = self.holder_stamp(self.extent_holder()) else { return };
+        for f in &mut self.key_scopes.trait_init_frames {
+            if f.key.is_some_and(|k| k.holder == Some(stamp))
+                && f.dm_fn_specs.last() != Some(&spec)
+            {
+                f.dm_fn_specs.push(spec);
+            }
+        }
+    }
+
+    /// Notes a completion link `spec` (first declaration) made under the
+    /// current holder for open trait-form re-evaluations (WP-5082).
+    fn watch_trait_init_link(&mut self, spec: DeclId) {
+        let Some(stamp) = self.holder_stamp(self.extent_holder()) else { return };
+        for f in &mut self.key_scopes.trait_init_frames {
+            if f.key.is_some_and(|k| k.holder == Some(stamp)) && f.links.last() != Some(&spec) {
+                f.links.push(spec);
+            }
+        }
+    }
+
+    /// Notes a delegation recorded for `holder` (or its tees) for open
+    /// trait-form re-evaluations (WP-5082).
+    fn watch_trait_init_delegation(&mut self, holder: ExtentHolder, d: SubstDelegation) {
+        let Some(stamp) = self.holder_stamp(holder) else { return };
+        self.watch_trait_init_delegation_stamp(stamp, d);
+    }
+
+    fn watch_trait_init_delegation_stamp(&mut self, stamp: HolderStamp, d: SubstDelegation) {
+        for f in &mut self.key_scopes.trait_init_frames {
+            if f.key.is_some_and(|k| k.holder == Some(stamp)) && f.delegations.last() != Some(&d) {
+                f.delegations.push(d);
+            }
+        }
+    }
+
+    /// Notes a non-definition instantiation caller-event reach for open
+    /// trait-form re-evaluations (WP-5082).
+    fn watch_trait_init_inst_reach(&mut self, entity: DeclId, reach: InstReach) {
+        let Some(stamp) = self.holder_stamp(self.extent_holder()) else { return };
+        let entry = (entity, reach);
+        for f in &mut self.key_scopes.trait_init_frames {
+            if f.key.is_some_and(|k| k.holder == Some(stamp))
+                && f.inst_reaches.last() != Some(&entry)
+            {
+                f.inst_reaches.push(entry);
+            }
+        }
     }
 
     /// Notes a charge an open trait-form re-evaluation's evaluation raised
-    /// on `holder` (WP-5059 r3): the first one each evaluation read under
-    /// it raised.
+    /// on `holder`: the first one each evaluation read under it raised.
     fn watch_trait_init_charge(&mut self, holder: ExtentHolder, charge: ReaderCharge) {
         let Some(stamp) = self.holder_stamp(holder) else { return };
         self.watch_trait_init_stamp(stamp, charge);
@@ -11688,8 +12222,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// Charges the innermost holder again as a memoized charged read did
-    /// (WP-5059 r3).
+    /// Charges the innermost holder again as a memoized charged read did.
     fn replay_reader_charge(&mut self, charge: ReaderCharge) {
         match charge {
             ReaderCharge::Event(event) => self.note_extent_miss(None, event),
@@ -11704,6 +12237,10 @@ impl Sema<'_, '_> {
                 }
                 if !self.key_scopes.trait_init_frames.is_empty() {
                     self.watch_trait_init_charge(holder, charge);
+                }
+                if !self.key_scopes.memo_frames.is_empty() {
+                    let target = self.charge_target_for(holder);
+                    self.taint_memo_frames(target, None);
                 }
                 match holder {
                     ExtentHolder::Key(id) => {
@@ -11732,12 +12269,12 @@ impl Sema<'_, '_> {
     }
 
     /// The innermost holder's charge flag (the one a charge now would set)
-    /// and its delegation count (WP-5059 r3).
+    /// and its delegation count.
     fn trait_init_reader_state(&self) -> (bool, usize) {
         match self.extent_holder() {
             ExtentHolder::Key(id) => {
                 let s = &self.key_scopes.scopes[id.0 as usize];
-                (s.misses != 0, s.delegations.len())
+                (s.has_miss(), s.delegations.len())
             }
             ExtentHolder::Extent => (self.key_scopes.extents.last().is_some_and(|e| e.missed), 0),
             ExtentHolder::Attempt => {
@@ -11750,8 +12287,7 @@ impl Sema<'_, '_> {
         }
     }
 
-    /// The delegations the innermost holder recorded since it had `since`
-    /// (WP-5059 r3).
+    /// The delegations the innermost holder recorded since it had `since`.
     fn trait_init_reader_delegations(&self, since: usize) -> Vec<SubstDelegation> {
         let list = match self.extent_holder() {
             ExtentHolder::Key(id) => &self.key_scopes.scopes[id.0 as usize].delegations,
@@ -11765,10 +12301,9 @@ impl Sema<'_, '_> {
     }
 
     /// Replays the selection attempts a memoized trait-form re-evaluation
-    /// propagated in selection home `home` (WP-5059 r2): those it stamped
-    /// there are stamped in the current home, as the evaluation would stamp
-    /// them now; the others (attempt keys of other homes) are routed as
-    /// they are.
+    /// propagated in selection home `home`: those it stamped there are
+    /// stamped in the current home, as the evaluation would stamp them now;
+    /// the others (attempt keys of other homes) are routed as they are.
     fn replay_trait_init_attempts(&mut self, home: Option<NotedHome>, attempts: AttemptBuf) {
         let mut out = self.key_scopes.attempt_pool.pop().unwrap_or_default();
         for &a in &attempts {
@@ -11784,10 +12319,10 @@ impl Sema<'_, '_> {
         self.propagate_selection_attempts(out);
     }
 
-    /// The read a trait-form re-evaluation of `var` would be memoized for
-    /// (WP-5059 r2, r3); `None` when no recording holder is open.
+    /// The read a trait-form re-evaluation of `var` would be memoized for;
+    /// `None` when no recording holder is open.
     fn trait_init_key(&self, var: DeclId) -> Option<TraitInitKey> {
-        let holder = self.extent_holder();
+        let (holder, tees) = self.extent_holder_tees();
         let stamp = self.holder_stamp(holder)?;
         let kind = match holder {
             ExtentHolder::Key(id) => ReaderKind::Key(self.key_scopes.scopes[id.0 as usize].kind),
@@ -11799,14 +12334,14 @@ impl Sema<'_, '_> {
             None => HomeClass::Exempt,
             Some(NotedHome::Unit) => HomeClass::Unit,
             Some(NotedHome::Key { .. }) => HomeClass::Key,
-            Some(NotedHome::Entity { entity, synth_class }) => {
-                HomeClass::Entity { entity, synth_class }
-            }
+            Some(NotedHome::Entity { .. }) => HomeClass::Entity,
         };
         let charges = ReaderCharges {
             recording: self.extent_events_recorded(),
             no_value: self.is_no_value_suppressed(holder),
             unobservable_exc: self.key_scopes.unobservable_exc_depth != 0,
+            in_var_read: !self.key_scopes.var_read_scopes.is_empty(),
+            has_tees: !tees.is_empty(),
         };
         Some(TraitInitKey { read: TraitInitRead { var, kind, charges, home }, holder: Some(stamp) })
     }
@@ -17391,40 +17926,45 @@ impl Sema<'_, '_> {
                 (Some(cur), Some(prev))
                     if self.ast.types.canonical_args(cur) != self.ast.types.canonical_args(prev)
             );
-        let refs = &mut self.ast.written_refs;
         match close {
             CloseKind::Aborted => None,
             CloseKind::Completed(outcome) => {
                 if previous.outcome != outcome || s.skip_binding_diverged || partial_deduced_differs
                 {
-                    refs.mark_subst_diverged(key);
+                    self.mark_key_diverged(key);
                 }
                 None
             }
             CloseKind::Failed { reason, reached, stable } => {
                 let effective_reason =
                     if s.skip_failed_child.is_some() { FailReason::CHILD } else { reason };
-                let changed = s.skip_binding_diverged
-                    || previous.outcome != SubstOutcome::Failed
-                    || !stable
-                    || refs.subst_fail(key).is_none_or(|f| {
-                        f.reason != effective_reason
-                            || match s.skip_failed_child {
-                                Some(child) => {
-                                    f.entry.is_some()
-                                        || f.child == SubstFail::NO_CHILD
-                                        || refs.subst_delegations(key).get(usize::from(f.child))
-                                            != Some(&child)
+                let changed = {
+                    let refs = &self.ast.written_refs;
+                    s.skip_binding_diverged
+                        || previous.outcome != SubstOutcome::Failed
+                        || !stable
+                        || refs.subst_fail(key).is_none_or(|f| {
+                            f.reason != effective_reason
+                                || match s.skip_failed_child {
+                                    Some(child) => {
+                                        f.entry.is_some()
+                                            || f.child == SubstFail::NO_CHILD
+                                            || refs.subst_delegations(key).get(usize::from(f.child))
+                                                != Some(&child)
+                                    }
+                                    None => {
+                                        f.child != SubstFail::NO_CHILD
+                                            || f.entry != s.skip_failed_entry
+                                    }
                                 }
-                                None => {
-                                    f.child != SubstFail::NO_CHILD || f.entry != s.skip_failed_entry
-                                }
-                            }
-                    })
-                    || (previous.unaccounted() == Some(0)
-                        && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(key), w)));
+                        })
+                        || (previous.unaccounted() == Some(0)
+                            && reached
+                                .iter()
+                                .any(|&w| !attempt_rows_cover(refs.subst_rows(key), w)))
+                };
                 if changed {
-                    refs.mark_subst_diverged(key);
+                    self.mark_key_diverged(key);
                 }
                 (previous.outcome == SubstOutcome::Failed).then_some(key)
             }
@@ -17499,14 +18039,15 @@ impl Sema<'_, '_> {
                         r.flags & SPEC_BUILTIN != 0,
                     )
             });
-            let refs = &mut self.ast.written_refs;
-            let previous = *refs.subst_key(existing);
-            if previous.outcome != SubstOutcome::Failed
+            let previous = *self.ast.written_refs.subst_key(existing);
+            let diverged = previous.outcome != SubstOutcome::Failed
                 || binding_differs
                 || (previous.unaccounted() == Some(0)
-                    && reached.iter().any(|&w| !attempt_rows_cover(refs.subst_rows(existing), w)))
-            {
-                refs.mark_subst_diverged(existing);
+                    && reached.iter().any(|&w| {
+                        !attempt_rows_cover(self.ast.written_refs.subst_rows(existing), w)
+                    }));
+            if diverged {
+                self.mark_key_diverged(existing);
             }
             return (previous.outcome == SubstOutcome::Failed).then_some(existing);
         }
@@ -18011,7 +18552,7 @@ impl Sema<'_, '_> {
     ) {
         let root_differs = self.shadow_root_differs(s, existing);
         let binding_differs = self.repeat_binding_differs(s, existing);
-        let refs = &mut self.ast.written_refs;
+        let refs = &self.ast.written_refs;
         let previous_outcome = refs.subst_key(existing).outcome;
         let previous = refs.subst_rows(existing);
         let unresolved_differs = s.rows.iter().any(|r| {
@@ -18024,7 +18565,7 @@ impl Sema<'_, '_> {
             || unresolved_differs
             || root_differs
         {
-            refs.mark_subst_diverged(existing);
+            self.mark_key_diverged(existing);
         }
         // Point-of-use ADL can select another binding for the same canonical
         // arguments. Match Skip-mode coverage against the first run's key.
@@ -18700,7 +19241,11 @@ impl Sema<'_, '_> {
                 0
             };
         let deleg = SubstDelegation { kind, template, args, extra };
+        let serial = self.key_scopes.scopes[id.0 as usize].serial;
         self.key_scopes.scopes[id.0 as usize].push_delegation(deleg);
+        if !self.key_scopes.trait_init_frames.is_empty() {
+            self.watch_trait_init_delegation_stamp(HolderStamp::Key(id.0, serial), deleg);
+        }
     }
 
     /// Snapshots the active recording key scope before a pack probe (§3.1).
@@ -19586,15 +20131,23 @@ impl Sema<'_, '_> {
             return;
         }
         let key = (self.ast.first(entity), reach);
-        if self.ast.written_refs.inst_caller_events(key.0, key.1).is_empty()
-            || self
-                .inst
-                .stack
-                .frames
-                .iter()
-                .any(|f| inst_reach_of(f.kind) == Some(reach) && self.ast.first(f.entity) == key.0)
-        {
+        if self.ast.written_refs.inst_caller_events(key.0, key.1).is_empty() {
             return;
+        }
+        if self
+            .inst
+            .stack
+            .frames
+            .iter()
+            .any(|f| inst_reach_of(f.kind) == Some(reach) && self.ast.first(f.entity) == key.0)
+        {
+            if !self.key_scopes.trait_init_frames.is_empty() {
+                self.note_trait_init_context_read();
+            }
+            return;
+        }
+        if !self.key_scopes.trait_init_frames.is_empty() && reach != InstReach::Definition {
+            self.watch_trait_init_inst_reach(key.0, reach);
         }
         self.reach_inst(key);
     }
@@ -21283,7 +21836,7 @@ impl Sema<'_, '_> {
             && formed
             && let Some(c) = call_op
         {
-            let _ = self.templ.body_miss.insert(self.ast.first(c));
+            let _ = self.insert_body_miss(self.ast.first(c));
         }
     }
 
@@ -21325,7 +21878,7 @@ impl Sema<'_, '_> {
         }
         self.insert_held_body_callers(closure, call_op);
         if let Some(c) = call_op {
-            let _ = self.templ.body_miss.insert(self.ast.first(c));
+            let _ = self.insert_body_miss(self.ast.first(c));
         }
     }
 
@@ -21658,9 +22211,15 @@ impl Sema<'_, '_> {
 
     /// Whether the extent bit of `d` (a first declaration) is set, or `d`
     /// is under its own open extent that has already missed.
-    fn named_extent_missed(&self, d: DeclId) -> bool {
+    fn named_extent_missed(&mut self, d: DeclId) -> bool {
         match self.key_scopes.extents.iter().find(|e| e.entity == d) {
-            Some(e) => e.missed,
+            Some(e) => {
+                let missed = e.missed;
+                if !self.key_scopes.trait_init_frames.is_empty() {
+                    self.note_trait_init_context_read();
+                }
+                missed
+            }
             None => self.extent_bit(d),
         }
     }
@@ -21687,15 +22246,21 @@ impl Sema<'_, '_> {
         }
         let first = self.ast.first(d);
         let mut missed = self.named_extent_missed(first);
-        if !missed && k == DeclKind::EnumConstant {
-            missed = self.ast.decls.get(d).ctx().is_some_and(|e| {
-                let e = self.ast.first(e);
-                self.named_extent_missed(e)
-            });
+        if !missed
+            && k == DeclKind::EnumConstant
+            && let Some(e) = self.ast.decls.get(d).ctx()
+        {
+            let e = self.ast.first(e);
+            missed = self.named_extent_missed(e);
         }
-        if !missed && let Some((_, i)) = self.ast.spec_info(d) {
-            missed = i.kind != SpecKind::ExplicitSpecialization
-                && self.named_extent_missed(self.ast.first(i.template));
+        if !missed
+            && let Some(tmpl) = self
+                .ast
+                .spec_info(d)
+                .filter(|(_, i)| i.kind != SpecKind::ExplicitSpecialization)
+                .map(|(_, i)| self.ast.first(i.template))
+        {
+            missed = self.named_extent_missed(tmpl);
         }
         // A structured binding reads its decomposition's declaration: the
         // binding's type and referent come from the decomposition
@@ -21705,7 +22270,8 @@ impl Sema<'_, '_> {
             && k == DeclKind::Binding
             && let Some(v) = self.ast.decls.binding_decomp(d)
         {
-            missed = self.named_extent_missed(self.ast.first(v));
+            let v = self.ast.first(v);
+            missed = self.named_extent_missed(v);
         }
         // Rule S: a member of a class reads what selected the class's
         // definition.
@@ -21743,7 +22309,13 @@ impl Sema<'_, '_> {
         }
         let first = self.ast.first(template);
         let missed = match self.key_scopes.extents.iter().find(|e| e.entity == first) {
-            Some(e) => e.missed,
+            Some(e) => {
+                let missed = e.missed;
+                if !self.key_scopes.trait_init_frames.is_empty() {
+                    self.note_trait_init_context_read();
+                }
+                missed
+            }
             None => self.templ.extent_miss.contains(&first),
         };
         if !missed {
@@ -26904,6 +27476,122 @@ mod tests {
             assert_eq!(bottom_up, want);
             assert_eq!(top_down.into_iter().rev().collect::<Vec<_>>(), want);
             s.end_extent(active, None);
+        });
+    }
+
+    /// WP-5082 (spec/ast.md §18.14.11): holder-free trait-form memo entries
+    /// survive `maybe_clear_trait_holders` (and leave `KeyScopes::at_rest()`
+    /// true once no holder is open), while every miss-set mutation invalidates
+    /// them through `sync_trait_init_memo`.
+    #[test]
+    fn wp5082_trait_init_free_memo_lifecycle_and_invalidation() {
+        use super::{
+            AttemptBuf, HolderStamp, HomeClass, ReaderCharges, ReaderKind, TraitInitKey,
+            TraitInitMemo, TraitInitRead,
+        };
+
+        with_sema(|s| {
+            let c1 = test_class(s, &[], &[]);
+            let c2 = test_class(s, &[], &[]);
+            let c3 = test_class(s, &[], &[]);
+            let c4 = test_class(s, &[], &[]);
+            let c5 = test_class(s, &[], &[]);
+            let args = s.ast.types.arg_list(&[]);
+            let read = TraitInitRead {
+                var: c1,
+                kind: ReaderKind::Extent,
+                charges: ReaderCharges {
+                    recording: true,
+                    no_value: false,
+                    unobservable_exc: false,
+                    in_var_read: false,
+                    has_tees: false,
+                },
+                home: HomeClass::Entity,
+            };
+            let dummy = || TraitInitMemo {
+                outer: None,
+                complete: true,
+                value: true,
+                height: 1,
+                closure: Vec::new(),
+                charge: None,
+                var_read_charged: false,
+                links: vec![c1],
+                dm_fn_specs: Vec::new(),
+                inst_reaches: Vec::new(),
+                delegations: Vec::new(),
+                home: None,
+                attempts: AttemptBuf::new(),
+                late: None,
+            };
+            let seed = |s: &mut Sema<'_, '_>| {
+                s.sync_trait_init_memo();
+                let _ = s.key_scopes.trait_init_free_memo.insert(read, dummy());
+                s.key_scopes.trait_init_free_decl_watermark = s.ast.decls.len();
+            };
+
+            // Survives `maybe_clear_trait_holders` while `trait_init_memo` clears,
+            // and `KeyScopes::at_rest()` stays true.
+            let active = s.begin_extent(c1);
+            assert!(active);
+            seed(s);
+            let holder_key =
+                TraitInitKey { read, holder: Some(HolderStamp::Extent(s.key_scopes.holder_serial)) };
+            let _ = s.key_scopes.trait_init_memo.insert(holder_key, dummy());
+            s.end_extent(active, None);
+            assert!(s.key_scopes.trait_init_memo.is_empty());
+            assert_eq!(s.key_scopes.trait_init_free_memo.len(), 1);
+            assert!(s.key_scopes.at_rest());
+
+            // Every miss-set mutation clears `trait_init_free_memo` on next sync.
+            let _ = s.insert_extent_miss(c1);
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "insert_extent_miss");
+
+            seed(s);
+            s.remove_extent_miss(c1);
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "remove_extent_miss");
+
+            seed(s);
+            let _ = s.insert_exc_spec_miss(c2);
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "insert_exc_spec_miss");
+
+            seed(s);
+            let _ = s.insert_body_miss(c3);
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "insert_body_miss");
+
+            seed(s);
+            let _ = s.insert_selection_miss(c4);
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "insert_selection_miss");
+
+            seed(s);
+            s.set_sat_memo_miss((c5, args), true);
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "set_sat_memo_miss insert");
+
+            seed(s);
+            s.set_sat_memo_miss((c5, args), false);
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "set_sat_memo_miss remove");
+
+            seed(s);
+            let _ = s.insert_var_init_miss(c5);
+            s.sync_trait_init_memo();
+            assert_eq!(
+                s.key_scopes.trait_init_free_memo.len(),
+                1,
+                "insert_var_init_miss preserves cross-reader memo"
+            );
+
+            seed(s);
+            s.miss_sets_replaced();
+            s.sync_trait_init_memo();
+            assert!(s.key_scopes.trait_init_free_memo.is_empty(), "miss_sets_replaced");
         });
     }
 

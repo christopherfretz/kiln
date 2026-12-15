@@ -43446,6 +43446,177 @@ fn wp5059_trait_initializer_work_is_bounded() {
     handle.join().expect("join");
 }
 
+/// Builds a translation unit with `readers` top-level `Conv<Sel<T<i>>, Meta>`
+/// aliases over the same guarded chain (`dag == false`) or DAG (`dag == true`)
+/// of depth `depth`, whose bottom `Bot` holds `member` (WP-5082).
+fn wp5082_multi_reader_source(depth: u32, dag: bool, member: &str, readers: u32) -> String {
+    use std::fmt::Write as _;
+    let out = wp5059_work_source(depth, dag, member);
+    // Replace the single `Sel` + `Conv<Sel<int>, Meta>` tail with `readers`
+    // independent top-level readers `using s<i> = Conv<Sel<T<i>>, Meta>;`.
+    // Use `__is_same` (pure) rather than `sizeof(T)` so `Sel<T<i>>` does not
+    // charge on `T<i>`'s own template-specialization layout and clean twins
+    // (`HC<long>`) stay `unaccounted=0 cert=1`.
+    let tail = "\
+template <class T> struct Sel {
+  operator typename Pick<cv<typename Pick<sizeof(T) != 0, R, Meta>::type, A<0>>, Meta,
+                         Other>::type() const;
+};
+using s = Conv<Sel<int>, Meta>;
+static_assert(s::value);
+";
+    let trimmed = out.strip_suffix(tail).expect("wp5059_work_source tail");
+    let mut body = trimmed.to_owned();
+    body.push_str(
+        "\
+template <class T> struct Sel {
+  operator typename Pick<cv<typename Pick<__is_same(T, Other), Meta, R>::type, A<0>>, Meta,
+                         Other>::type() const;
+};
+template <int I> struct T {};
+",
+    );
+    for i in 0..readers {
+        let _ = writeln!(body, "using s{i} = Conv<Sel<T<{i}>>, Meta>;");
+        let _ = writeln!(body, "static_assert(s{i}::value);");
+    }
+    body
+}
+
+/// WP-5082 (spec/ast.md §18.14.11): context-independent complete trait-form
+/// re-evaluations (both clean and charged) are memoized across top-level
+/// readers, replaying completion links, delegations, charges, late waits, and
+/// selection attempts for each reader. 100 top-level aliases
+/// `Conv<Sel<T<i>>, Meta>` over a chain of depth 14 or a DAG of depth 12 run
+/// the same bounded number of trait-form evaluations as a single reader (O(D)
+/// instead of O(N * D)), while preserving exact accounts on clean (`HC<long>`)
+/// and value-flip (`H<long>`, `H<int>`) twins at compat 19 and 22.
+#[test]
+fn wp5082_trait_initializer_memo_shared_across_top_level_readers() {
+    let handle = std::thread::Builder::new()
+        .stack_size(64 << 20)
+        .spawn(|| {
+            let measure = |src: &str, compat: u32, expected_readers: usize| -> (u64, Vec<String>) {
+                let opts = ParseOptions {
+                    std: kiln_lex::Std::Cxx20,
+                    written_refs: true,
+                    written_ref_keys: true,
+                    verify_written_refs: true,
+                    clang_compat: compat,
+                    ..ParseOptions::default()
+                };
+                kiln_sema::reset_trait_init_work();
+                let mut accounts = Vec::new();
+                with_ast_options(src, &opts, 0, |ast, sm| {
+                    let dump = ast.written_refs.dump(ast, sm, None);
+                    accounts = dump
+                        .lines()
+                        .filter_map(|l| l.strip_prefix("keys  key=alias:Conv@"))
+                        .filter(|l| l.contains("<Sel<T<"))
+                        .filter_map(|l| l.split_once(" rows=").map(|(_, a)| a.to_owned()))
+                        .collect();
+                });
+                assert_eq!(
+                    accounts.len(),
+                    expected_readers,
+                    "compat {compat}: unexpected reader key count"
+                );
+                (kiln_sema::trait_init_work(), accounts)
+            };
+            for compat in [19, 22] {
+                for (depth, dag) in [(14, false), (12, true)] {
+                    for (member, want) in [
+                        ("HC<long>", "0 unaccounted=0 cert=1"),
+                        ("H<long>", "0 unaccounted=1 cert=0"),
+                        ("H<int>", "0 unaccounted=1 cert=0"),
+                    ] {
+                        let at = format!("compat {compat} depth {depth} dag {dag} member {member}");
+                        let (work_one, acct_one) =
+                            measure(&wp5082_multi_reader_source(depth, dag, member, 1), compat, 1);
+                        let (work_many, acct_many) = measure(
+                            &wp5082_multi_reader_source(depth, dag, member, 100),
+                            compat,
+                            100,
+                        );
+                        assert!(work_one > 0, "{at}: expected trait-form evaluations");
+                        assert_eq!(acct_one[0], want, "{at}: 1-reader account");
+                        assert!(
+                            acct_many.iter().all(|a| a == want),
+                            "{at}: 100-reader accounts mismatched: {:?}",
+                            acct_many.iter().find(|a| a.as_str() != want)
+                        );
+                        assert!(
+                            work_many <= work_one + 4,
+                            "{at}: 100 top-level readers ran {work_many} trait-form evaluations \
+                             vs {work_one} for 1 reader (cross-reader memo missed)"
+                        );
+                    }
+                }
+            }
+        })
+        .expect("spawn");
+    handle.join().expect("join");
+}
+
+/// WP-5082 (spec/ast.md §18.14.11): a late miss-set change between two
+/// top-level readers invalidates the cross-reader trait-form memo so the
+/// later reader re-evaluates and charges while the earlier reader stays
+/// complete.
+#[test]
+fn wp5082_trait_initializer_free_memo_invalidates_on_late_miss() {
+    let src = "\
+template <bool B, class A, class B2> struct Pick { using type = A; };
+template <class A, class B2> struct Pick<false, A, B2> { using type = B2; };
+template <class T, T V> struct IC { static constexpr T value = V; };
+template <class F, class T> using Conv = IC<bool, __is_convertible(F, T)>;
+template <class T, class... Args> inline constexpr bool cv = __is_constructible(T, Args...);
+struct Meta {};
+struct Other {};
+template <class T> struct Box { Box(int); };
+template <int I> struct T {};
+template <class X> struct Sel {
+  operator typename Pick<cv<typename Pick<__is_same(X, Other), Meta, Box<int>>::type, int>, Meta,
+                         Other>::type() const;
+};
+using s0 = Conv<Sel<T<0>>, Meta>;
+static_assert(s0::value);
+template <class U> struct W { W() noexcept(sizeof(U) == sizeof(int)); };
+template <> struct Box<typename Pick<noexcept(W<long>()), double, float>::type> {};
+using s1 = Conv<Sel<T<1>>, Meta>;
+static_assert(s1::value);
+";
+    for compat in [19, 22] {
+        let opts = ParseOptions {
+            std: kiln_lex::Std::Cxx20,
+            written_refs: true,
+            written_ref_keys: true,
+            verify_written_refs: true,
+            clang_compat: compat,
+            ..ParseOptions::default()
+        };
+        with_ast_options(src, &opts, 0, |ast, sm| {
+            let dump = ast.written_refs.dump(ast, sm, None);
+            let account_of = |tag: &str| -> String {
+                dump.lines()
+                    .filter_map(|l| l.strip_prefix("keys  key=alias:Conv@"))
+                    .filter(|l| l.contains(tag))
+                    .find_map(|l| l.split_once(" rows=").map(|(_, a)| a.to_owned()))
+                    .unwrap_or_default()
+            };
+            assert_eq!(
+                account_of("<Sel<T<0>>, Meta>"),
+                "0 unaccounted=0 cert=1",
+                "compat {compat}: reader 0 before late selection_miss\n{dump}"
+            );
+            assert_eq!(
+                account_of("<Sel<T<1>>, Meta>"),
+                "0 unaccounted=1 cert=0",
+                "compat {compat}: reader 1 after late selection_miss\n{dump}"
+            );
+        });
+    }
+}
+
 /// WP-5008: substitution-key headers print qualified names in dependent
 /// expressions once (never doubling namespace/class qualifiers) and never
 /// prepend a synthetic `(enclosing function)::` or template-owner scope to

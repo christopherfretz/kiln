@@ -16933,35 +16933,38 @@ Over-reporting is acceptable; under-reporting is a defect.
   which is a function of the program and `extent_miss` / `exc_spec_miss`, not of the order the reads are
   made in or of what is memoized: each read is evaluated, adding its own edges, or reused from the memo,
   adding the depth and the reads its memoized evaluation recorded; so the same outermost read is
-  exhausted in every build, order, PCH or module consumer. Evaluations are memoized while a holder is
-  open (one holder nest: the memo is dropped when none is, so a PCH or module boundary never splits it
-  and it is never carried in a PCH or BMI), for one generation of the two miss sets: an evaluation
-  during which they changed is not memoized, and the memo is dropped when they change. Every mutation
-  of the two miss sets advances that generation: an extent's or member extent's miss, a retired
-  function specialization leaving `extent_miss`, a module image restoring them and a PCH snapshot
-  restore replacing them; so does an open extent's first miss, which a class read under its own open
-  extent reads. A complete evaluation is memoized for its holder instance and reused for it: the same
-  evaluation (the same trait and operands over the same miss sets and open extents) gives the same
-  answer, and the holder instance already has its charges (a flag), completion links and delegations,
-  as have the trait read scopes open around it (those opened under that holder drain to it, the ones
-  below it are the same scopes); only the selection attempts it routed are replayed, stamped in the
-  current home when they were stamped in the home of the first evaluation. An evaluation that read
-  through its context (an open extent, a class being defined or completed, its holder's own arguments,
-  another holder instance) is reused only within its own outermost evaluation. One that read through
-  none and charged its reader is also memoized for any holder with the same read (the charged memo):
-  under such a holder the evaluation decides every read the same way and charges that holder too, so a
-  reuse charges it (as the event that first charged the first reader), records the delegations and
-  replays the selection attempts the first evaluation gave; what else it would add to that holder
-  cannot complete it, since a charged holder stays unaccounted. The read is part of the key, so a reader
-  whose charges are suppressed never takes an entry of an unsuppressed one, nor the reverse. An
-  evaluation cut by an exhaustion is memoized for any holder only as a lower bound of its graph, which
-  may prove a later outermost evaluation exhausted and is otherwise evaluated again. A reader's work is
-  thus bounded by the budget per outermost evaluation, and within it the many holders of one deduction
-  that read the same charged graph evaluate it about once: one reader of a deep chain or DAG costs about
-  two to three times what the trait costs without these evaluations. The work is linear in the number
-  of top-level readers, not shared between them: the memo is dropped when no holder is open, so each
-  top-level reader evaluates its read graph again, up to the budget (a hundred readers of one DAG 12
-  deep cost about thirty times as much as without these evaluations). An outermost evaluation runs for a constant evaluation,
+  exhausted in every build, order, PCH or module consumer. Holder-specific memo entries live while a holder is
+  open (one holder nest: dropped when none is open, or when an open extent records its first miss), while
+  context-independent holder-free entries persist across top-level readers for one generation of the miss
+  sets (`extent_miss`, `exc_spec_miss`, `body_miss`, `selection_miss`, `sat_memo_miss`, `member_miss`,
+  `member_missed_classes`, republished or newly pending body late-wait bits, and committed key divergences)
+  and partial specializations (WP-5082); neither memo is ever carried in a PCH or BMI.
+  An evaluation during which the miss sets or partial specializations changed
+  is not memoized, and the cross-reader memo is dropped when they change (except for newly formed extents whose
+  entities could not have been observed by any cached entry). A complete evaluation is memoized for its holder
+  instance and reused for it: the same evaluation (the same trait and operands over the same miss sets and open
+  extents) gives the same answer, and the holder instance already has its charges (a flag), completion links
+  and delegations, as have the trait read scopes open around it (those opened under that holder drain to it,
+  the ones below it are the same scopes); only its class reads (into any open enclosing read scope), late-wait
+  edge, and selection attempts are replayed, stamped in the current home when they were stamped in the home of
+  the first evaluation. An evaluation that read through its context (an open extent, an incomplete or defining
+  class, its holder's own arguments, an enclosing entity-home completion-link skip, a pre-existing delegation
+  bypass, an unsettled key certification, a discarded-trial function specialization, or another holder
+  instance) is reused only within its own outermost evaluation. A complete evaluation (clean or charged) that
+  read through none of its context — and, when clean, began under an uncharged holder so no silent charge was
+  masked — is also memoized holder-free for any holder with the same read across top-level readers (WP-5082),
+  provided none of its completion links names an entity under an open extent, a defining class, or an enclosing
+  class of the reader's entity home. On reuse for another holder, it replays its completion links (class reads,
+  discard-mark class uses, definition caller events), non-definition instantiation reaches, late-wait edge,
+  charge (if any, as the event that first charged the first reader), variable-init read-scope charge,
+  delegations, and selection attempts. The read is part of the key (including holder kind, suppression flags,
+  variable-init read scope presence, deduction-tee presence, and selection home class), so a reader whose
+  charges are suppressed never takes an entry of an unsuppressed one, nor the reverse. An evaluation cut by an
+  exhaustion is memoized holder-free only as a lower bound of its graph, which may prove a later outermost
+  evaluation exhausted and is otherwise evaluated again. A reader's work is thus bounded by the budget per
+  outermost evaluation, and repeated top-level readers of the same guarded chain or DAG share the memoized
+  evaluations in O(1) per reader instead of re-evaluating the read graph for each top-level reader. An
+  outermost evaluation runs for a constant evaluation,
   in the reader's selection home; its selection attempts go to a site there that sweeps them, and where
   none does (a member `static_assert` of a class) they carry the `const-eval` exemption. Every part of
   the memo key is a function of the program and the miss sets, so the outcome is the same in a debug

@@ -464,12 +464,19 @@ impl Sema<'_, '_> {
         let Some(&old) = self.templ.late.nodes.get(&n) else {
             let _ = self.templ.late.nodes.insert(n, v);
             self.note_late_node(n);
-            // Nothing read the bit before its extent ended; a class walked
-            // `Clean` meanwhile (none should be) is walked again.
-            if let LateNode::Extent(d) = n
-                && self.has_clean_operand_walk(d)
-            {
-                self.drop_clean_operand_walks();
+            // Nothing read an extent bit before its extent ended; a class
+            // walked `Clean` meanwhile is walked again, and a newly pending
+            // body bit (or already-walked class) advances `miss_gen` so a
+            // cross-reader trait-form memo picks up the wait (WP-5082).
+            match n {
+                LateNode::Extent(d) if self.has_clean_operand_walk(d) => {
+                    self.drop_clean_operand_walks();
+                    self.bump_miss_gen();
+                }
+                LateNode::Body(_) => {
+                    self.bump_miss_gen();
+                }
+                _ => {}
             }
             return;
         };
@@ -486,7 +493,7 @@ impl Sema<'_, '_> {
         // A republished bit gained waits that an earlier reader's memoized
         // trait-form re-evaluation, or an operand walk that kept the older
         // vertex, lacks.
-        self.key_scopes.miss_gen = self.key_scopes.miss_gen.wrapping_add(1);
+        self.bump_miss_gen();
         self.drop_late_operand_walks();
     }
 
@@ -494,15 +501,19 @@ impl Sema<'_, '_> {
     /// edge `e`, or no longer pending when the answer is computed again
     /// with no wait.
     pub(crate) fn late_memo_node(&mut self, n: LateNode, e: Option<LateEdge>) {
-        match e.and_then(|e| self.late_vertex(&[e])) {
-            Some(v) => {
-                let _ = self.templ.late.nodes.insert(n, v);
-            }
+        let new = e.and_then(|e| self.late_vertex(&[e]));
+        let old = match new {
+            Some(v) => self.templ.late.nodes.insert(n, v),
             None => {
-                if !self.templ.late.nodes.is_empty() {
-                    let _ = self.templ.late.nodes.remove(&n);
+                if self.templ.late.nodes.is_empty() {
+                    None
+                } else {
+                    self.templ.late.nodes.remove(&n)
                 }
             }
+        };
+        if old.is_some() && old != new {
+            self.bump_miss_gen();
         }
     }
 
