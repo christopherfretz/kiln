@@ -13,19 +13,37 @@ use super::{A6Deps, CanonDef, CanonTok, CondArmMap, NeutralityIndex, collect_ent
 
 /// The standard spelling does not look like a call alias. Insist on
 /// checking it too, including a parameter escaping after the attribute.
+fn mentions_attribute(syms: &Interner, tokens: impl Iterator<Item = TokKind>) -> bool {
+    use Punct::{LParen, LSquare};
+    use TokKind::{Identifier as I, Punct as P};
+    let mut previous = [TokKind::Unknown; 3];
+    for token in tokens {
+        if matches!(token, I(id) if syms.as_str(id) == "deprecated")
+            && (matches!(previous, [_, P(LSquare), P(LSquare)])
+                || matches!(previous, [_, I(id), P(LParen)] if syms.as_str(id) == "__declspec")
+                || matches!(previous, [I(id), P(LParen), P(LParen)] if syms.as_str(id) == "__attribute__"))
+        {
+            return true;
+        }
+        previous = [previous[1], previous[2], token];
+    }
+    false
+}
+
 pub(super) fn candidate(syms: &Interner, def: &CanonDef) -> bool {
     def.func_like
-        && def
-            .tokens
-            .iter()
-            .any(|t| matches!(t, CanonTok::Ident(id) if syms.as_str(*id) == "deprecated"))
+        && mentions_attribute(
+            syms,
+            def.tokens.iter().map(|t| match t {
+                CanonTok::Ident(id) => TokKind::Identifier(*id),
+                CanonTok::Punct(p) => TokKind::Punct(*p),
+                _ => TokKind::Unknown,
+            }),
+        )
 }
 
 pub(super) fn live_candidate(syms: &Interner, def: &MacroDef) -> bool {
-    def.is_function_like()
-        && def
-            .body()
-            .any(|t| matches!(t.kind, TokKind::Identifier(id) if syms.as_str(id) == "deprecated"))
+    def.is_function_like() && mentions_attribute(syms, def.body().map(|t| t.kind))
 }
 
 fn attribute(syms: &Interner, param: Symbol, tokens: &[CanonTok]) -> Option<bool> {
@@ -129,7 +147,7 @@ fn site(syms: &Interner, before: &[TokKind], after: &[TokKind]) -> bool {
 #[derive(Clone, Copy)]
 struct Prefix {
     boundary: bool,
-    depth: Option<u32>,
+    depth: Option<(u32, u32)>,
 }
 
 impl Prefix {
@@ -143,10 +161,12 @@ impl Prefix {
     fn token(&mut self, kind: TokKind) {
         use Punct::{LBrace, LParen, LSquare, RBrace, RParen, RSquare, Semi};
         self.boundary = matches!(kind, TokKind::Punct(Semi | LBrace | RBrace));
-        self.depth = self.depth.and_then(|depth| match kind {
-            TokKind::Punct(LParen | LSquare) => depth.checked_add(1),
-            TokKind::Punct(RParen | RSquare) => depth.checked_sub(1),
-            _ => Some(depth),
+        self.depth = self.depth.and_then(|(paren, square)| match kind {
+            TokKind::Punct(LParen) => Some((paren.checked_add(1)?, square)),
+            TokKind::Punct(RParen) => Some((paren.checked_sub(1)?, square)),
+            TokKind::Punct(LSquare) => Some((paren, square.checked_add(1)?)),
+            TokKind::Punct(RSquare) => Some((paren, square.checked_sub(1)?)),
+            _ => Some((paren, square)),
         });
     }
 }
@@ -209,7 +229,7 @@ fn file_sites(
     lexer.set_record_comments(false);
     let mut code = Vec::new();
     let mut used = false;
-    let mut prefix = Prefix { boundary: true, depth: Some(0) };
+    let mut prefix = Prefix { boundary: true, depth: Some((0, 0)) };
     let mut stack = Vec::new();
     let mut positions = Vec::new();
     loop {
@@ -247,7 +267,7 @@ fn file_sites(
             continue;
         }
         if tok.kind == operand {
-            if prefix.depth != Some(0) {
+            if prefix.depth != Some((0, 0)) {
                 return None;
             }
             positions.push(code.len());
