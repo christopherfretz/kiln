@@ -696,6 +696,12 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
         Some(_) => test::CorpusOutcome::Skipped("--oracle-only".to_owned()),
         None => test::CorpusOutcome::Skipped("--step".to_owned()),
     };
+    let verified_written_refs = match &kiln {
+        Some(kiln) if !args.oracle_only && args.shard.is_none_or(|shard| shard.index == 1) => {
+            ci_verify_written_ref_fixtures(kiln)
+        }
+        _ => true,
+    };
 
     let shard = args.shard.map_or_else(String::new, |s| format!(", shard {s}"));
     let self_check_name = format!("{corpus_compiler} self-check{shard}");
@@ -723,7 +729,7 @@ fn ci_steps(args: impl Iterator<Item = String>) -> ExitCode {
         eprintln!("xtask ci: corpus ({name}): {}", run.line());
     }
     let outcomes: Vec<test::CorpusOutcome> = runs.into_iter().map(|(_, r)| r).collect();
-    if test::ci_corpus_passes(&outcomes) {
+    if test::ci_corpus_passes(&outcomes) && verified_written_refs {
         ExitCode::SUCCESS
     } else {
         eprintln!(
@@ -883,6 +889,25 @@ fn ci_written_ref_keys_sweep(
         eprintln!("xtask test: error: {e}");
     }
     test::CorpusOutcome::of(&run, start.elapsed())
+}
+
+/// Exercise the ordinary golden path with verification inherited by its
+/// subprocesses. The keys sweep sets and clears verification explicitly.
+fn ci_verify_written_ref_fixtures(kiln: &std::path::Path) -> bool {
+    eprintln!("xtask ci: verifying written-reference conformance fixtures");
+    let mut cmd = std::process::Command::new(env!("CARGO"));
+    cmd.current_dir(test::repo_root())
+        .args(["xtask", "test", "--compiler"])
+        .arg(kiln)
+        .arg("tests/conformance/written_refs")
+        .env("KILN_VERIFY_WRITTEN_REFS", "1");
+    match util::process::run_step(&mut cmd, true) {
+        Ok((status, _)) => status.success(),
+        Err(err) => {
+            eprintln!("xtask ci: could not verify written-reference conformance fixtures: {err}");
+            false
+        }
+    }
 }
 
 /// Runs `cargo <step>`, echoing its stderr while scanning it, and reruns it

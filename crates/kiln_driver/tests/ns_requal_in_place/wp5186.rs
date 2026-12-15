@@ -351,3 +351,50 @@ fn an_early_guard_establishes_the_target_of_an_omitted_inline_reopening() {
         clang(&sources, compat, &late, Some("no member named 'moving'"));
     }
 }
+
+#[test]
+fn a_macro_in_a_guard_refuses_only_that_addition() {
+    const SRC: &str = "
+      namespace legacy { namespace route { int n = 7; } }
+      #define route redirected
+      int first;
+      #undef route
+      int second;
+    ";
+    let sources = Sources::new("", SRC);
+    for compat in ["19", "22"] {
+        sources.check(compat, |fe| {
+            let ast = fe.ast;
+            let root = ast.symbols().intern("mason");
+            let path = [root, ast.symbols().intern("route")];
+            let guard = |at| AddedUsingDirective {
+                at,
+                written: &path,
+                rooted: true,
+                target: &path,
+                guard: true,
+                at_boundary: None,
+            };
+            let session = RequalSession::with_retained_openings(
+                ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[opening(fe, "main.cpp", "legacy")],
+                root,
+                &[guard(at(fe, SRC, "int first")), guard(at(fe, SRC, "int second"))],
+            )
+            .unwrap();
+            assert_eq!(session.added_directive_nomination(0), Err(RequalReason::DirectiveGuard));
+            assert!(session.added_directive_nomination(1).is_ok());
+        });
+        let edited = SRC.replace("namespace legacy", "namespace mason");
+        let decl = "namespace mason { namespace route {} } using namespace ::mason::route;";
+        let valid =
+            edited.replace("int second;", &format!("{decl} int main() {{ return n != 7; }}"));
+        clang(&sources, compat, &valid, None);
+        let wrong = edited
+            .replace("int first;", &format!("{decl} int first;"))
+            .replace("int second;", "int main() { return n != 7; }");
+        clang(&sources, compat, &wrong, Some("undeclared identifier 'n'"));
+    }
+}

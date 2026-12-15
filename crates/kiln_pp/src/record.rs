@@ -792,6 +792,10 @@ pub struct Inclusion {
     /// in the operand/`#embed` parameters); [`Provenance::EMPTY`] in
     /// [`PpRecordScope::Structure`] scope.
     pub provenance: Provenance,
+    /// Whether the resolved header itself came from a system search directory
+    /// (or relative to a system header), before inheriting the includer's
+    /// system characteristic (WP-5217).
+    pub resolved_system: bool,
     /// What became of it.
     pub outcome: IncOutcome,
     /// The first expansion entered while reading the name (`NONE`).
@@ -1346,6 +1350,9 @@ pub struct PpRecord {
     pub(crate) predef_tail: Option<(FileId, u32)>,
     va_opt: Symbol,
     conds: Vec<Conditional>,
+    /// Previous main files replaced by [`crate::Preprocessor::enter_next_main_file`]
+    /// (e.g. a snapshot-restored prefix file; WP-5217).
+    prefix_main_files: Vec<FileId>,
     incs: Vec<Inclusion>,
     skipped_inclusions: Vec<SkippedInclusion>,
     skipped_macros: Vec<SkippedMacro>,
@@ -1391,6 +1398,10 @@ pub struct PpRecord {
     /// as new arguments append; not carried by a snapshot.
     #[snap(skip)]
     arg_pos: OnceLock<ArgPosIndex>,
+    /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
+    /// include verification (WP-5271); not carried by a snapshot.
+    #[snap(skip)]
+    skipped_lookup: Option<Arc<dyn crate::include::SkippedIncludeLookup>>,
 }
 
 /// Arguments with at most this many tokens scan linearly on a binary-search
@@ -1550,6 +1561,7 @@ record_methods! {
             predef_tail: None,
             va_opt,
             conds: Vec::new(),
+            prefix_main_files: Vec::new(),
             incs: Vec::new(),
             skipped_inclusions: Vec::new(),
             skipped_macros: Vec::new(),
@@ -1565,7 +1577,24 @@ record_methods! {
             dir_bytes: Vec::new(),
             written: lazy::LazyIndex::default(),
             arg_pos: OnceLock::new(),
+            skipped_lookup: None,
         }
+    }
+
+    /// Read-only `#include` lookup snapshot for post-preprocessing skipped-
+    /// include verification (WP-5271), if the preprocessor's resolver provided one.
+    pub fn skipped_include_lookup(
+        &self,
+    ) -> Option<&Arc<dyn crate::include::SkippedIncludeLookup>> {
+        self.skipped_lookup.as_ref()
+    }
+
+    /// Attaches a read-only `#include` lookup snapshot to this record.
+    pub(crate) fn set_skipped_include_lookup(
+        &mut self,
+        lookup: Option<Arc<dyn crate::include::SkippedIncludeLookup>>,
+    ) {
+        self.skipped_lookup = lookup;
     }
 
     /// Turns on the shadow tables (`PpOptions::shadow`).
@@ -1650,6 +1679,14 @@ record_methods! {
         }
     }
 
+    /// Records a prior main file before `enter_next_main_file` replaces
+    /// `self.main_file` (WP-5217).
+    pub(crate) fn push_prefix_main_file(&mut self, file: FileId) {
+        if !self.prefix_main_files.contains(&file) {
+            self.prefix_main_files.push(file);
+        }
+    }
+
     /// An inclusion directive; returns its index (`NONE` once full).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn inclusion(
@@ -1685,6 +1722,7 @@ record_methods! {
             kind,
             source,
             provenance,
+            resolved_system: false,
             outcome: IncOutcome::Malformed,
             name_exp,
             parent,
@@ -1711,6 +1749,7 @@ record_methods! {
         outcome: IncOutcome,
         file: Option<FileId>,
         lookup: Option<u32>,
+        resolved_system: bool,
         interner: &Interner,
     ) {
         let extra_prov = if self.is_full() {
@@ -1729,6 +1768,7 @@ record_methods! {
         x.outcome = outcome;
         x.file = file;
         x.lookup = lookup;
+        x.resolved_system = resolved_system;
         x.provenance |= extra_prov;
         if let IncOutcome::Entered { base } = outcome {
             self.set_inc_base(i, base);
@@ -2257,6 +2297,13 @@ record_methods! {
             .map(|(i, _)| CondIx(i as u32))
     }
 
+    /// Prior main files replaced by
+    /// [`crate::Preprocessor::enter_next_main_file`] (e.g. a snapshot-restored
+    /// prefix file; WP-5217).
+    pub fn prefix_main_files(&self) -> &[FileId] {
+        &self.prefix_main_files
+    }
+
     /// The primary source file of this record, if one was entered.
     pub fn main_file(&self) -> Option<FileId> {
         self.main_file
@@ -2548,6 +2595,7 @@ record_methods! {
             + self.undefs.capacity() * size_of::<Undef>()
             + self.by_ptr.capacity() * (size_of::<(usize, DefIx)>() + 1)
             + self.conds.capacity() * size_of::<Conditional>()
+            + self.prefix_main_files.capacity() * size_of::<FileId>()
             + self.incs.capacity() * size_of::<Inclusion>()
             + self.incs.iter().map(|x| x.written.len()).sum::<usize>()
             + self.skipped_inclusions.capacity() * size_of::<SkippedInclusion>()
@@ -3726,7 +3774,7 @@ mod tests {
             } else {
                 (IncOutcome::Entered { base }, SpelledIn::File(base))
             };
-            rec.set_inc_outcome(index, outcome, Some(header), None, &interner);
+            rec.set_inc_outcome(index, outcome, Some(header), None, false, &interner);
             assert_eq!(rec.inclusion_of(&sm, base), IncContext::Inclusion(IncIx(index)));
             assert!(sm.file_loc_has_current_text(base));
             assert_eq!(rec.spelled_in(&sm, base), expected);

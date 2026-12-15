@@ -411,7 +411,7 @@ fn vfs_whole_opening_regressions_and_edited_openings_completeness() {
                 SplitSegmentRefusal {
                     segment: None,
                     opening: Some(mixed),
-                    boundary: None,
+                    boundary: Some(ast.namespace_def(mixed).unwrap().namespace_kw),
                     decl: None,
                     reason: R::UnsupportedForm,
                 }
@@ -1172,7 +1172,7 @@ fn split_segment_refusal_payloads_for_nesting_and_files() {
                 SplitSegmentRefusal {
                     segment: Some(1),
                     opening: Some(vfs),
-                    boundary: None,
+                    boundary: Some(ast.namespace_def(vfs).unwrap().namespace_kw),
                     decl: Some(vfs),
                     reason: R::UnsupportedForm
                 }
@@ -1361,7 +1361,7 @@ fn assert_whole_rename_ok(fe: &FrontEnd<'_, '_>, root: DeclId) {
 }
 
 #[test]
-fn split_segment_refusal_for_inline_reopen_chain_and_whole_opening_control() {
+fn split_segment_inline_reopen_chain_certifies_and_top_level_inline_refuses() {
     const SRC: &str = "\
 namespace legacy {
 inline namespace v1 {
@@ -1401,59 +1401,55 @@ int d();
                     mason,
                     &[],
                 )
-                .unwrap_err()
-            };
-            let expect = |op, cut| SplitSegmentRefusal {
-                segment: Some(0),
-                opening: Some(op),
-                boundary: Some(cut),
-                decl: Some(op),
-                reason: R::UnsupportedForm,
+                .unwrap()
             };
 
             let direct_cut = find_loc(fe, fid, SRC, "int b();");
-            assert_eq!(
-                run(
-                    &[root, v1_inline],
-                    &[
-                        seg(root, None, Some(direct_cut), SplitSide::Moved),
-                        seg(root, Some(direct_cut), None, SplitSide::Retained),
-                        seg(v1_inline, None, Some(direct_cut), SplitSide::Moved),
-                        seg(v1_inline, Some(direct_cut), None, SplitSide::Retained),
-                    ],
-                ),
-                expect(v1_inline, direct_cut)
+            let s1 = run(
+                &[root, v1_inline],
+                &[
+                    seg(root, None, Some(direct_cut), SplitSide::Moved),
+                    seg(root, Some(direct_cut), None, SplitSide::Retained),
+                    seg(v1_inline, None, Some(direct_cut), SplitSide::Moved),
+                    seg(v1_inline, Some(direct_cut), None, SplitSide::Retained),
+                ],
             );
+            let c1 = s1.split_reopen_chain(direct_cut).unwrap();
+            assert_eq!(c1.close_braces, 2);
+            assert_eq!(c1.render(ast.symbols()), "} }\nnamespace legacy { inline namespace v1 {");
 
             let nested_cut = find_loc(fe, fid, SRC, "int y();");
+            let s2 = run(
+                &[root, v1_inline, inner],
+                &[
+                    seg(root, None, Some(nested_cut), SplitSide::Moved),
+                    seg(root, Some(nested_cut), None, SplitSide::Retained),
+                    seg(v1_inline, None, Some(nested_cut), SplitSide::Moved),
+                    seg(v1_inline, Some(nested_cut), None, SplitSide::Retained),
+                    seg(inner, None, Some(nested_cut), SplitSide::Moved),
+                    seg(inner, Some(nested_cut), None, SplitSide::Retained),
+                ],
+            );
+            let c2 = s2.split_reopen_chain(nested_cut).unwrap();
+            assert_eq!(c2.close_braces, 3);
             assert_eq!(
-                run(
-                    &[root, v1_inline, inner],
-                    &[
-                        seg(root, None, Some(nested_cut), SplitSide::Moved),
-                        seg(root, Some(nested_cut), None, SplitSide::Retained),
-                        seg(v1_inline, None, Some(nested_cut), SplitSide::Moved),
-                        seg(v1_inline, Some(nested_cut), None, SplitSide::Retained),
-                        seg(inner, None, Some(nested_cut), SplitSide::Moved),
-                        seg(inner, Some(nested_cut), None, SplitSide::Retained),
-                    ],
-                ),
-                expect(v1_inline, nested_cut)
+                c2.render(ast.symbols()),
+                "} } }\nnamespace legacy { inline namespace v1 { namespace inner {"
             );
 
             let reopen_cut = find_loc(fe, fid, SRC, "int d();");
-            assert_eq!(
-                run(
-                    &[root, v1_reopen],
-                    &[
-                        seg(root, None, Some(reopen_cut), SplitSide::Moved),
-                        seg(root, Some(reopen_cut), None, SplitSide::Retained),
-                        seg(v1_reopen, None, Some(reopen_cut), SplitSide::Moved),
-                        seg(v1_reopen, Some(reopen_cut), None, SplitSide::Retained),
-                    ],
-                ),
-                expect(v1_reopen, reopen_cut)
+            let s3 = run(
+                &[root, v1_reopen],
+                &[
+                    seg(root, None, Some(reopen_cut), SplitSide::Moved),
+                    seg(root, Some(reopen_cut), None, SplitSide::Retained),
+                    seg(v1_reopen, None, Some(reopen_cut), SplitSide::Moved),
+                    seg(v1_reopen, Some(reopen_cut), None, SplitSide::Retained),
+                ],
             );
+            let c3 = s3.split_reopen_chain(reopen_cut).unwrap();
+            assert_eq!(c3.close_braces, 2);
+            assert_eq!(c3.render(ast.symbols()), "} }\nnamespace legacy { inline namespace v1 {");
 
             // Control: whole-opening rename without cuts still accepts inline namespaces.
             assert_whole_rename_ok(fe, root);
@@ -1462,13 +1458,89 @@ int d();
 }
 
 #[test]
-fn split_segment_refusal_for_attributed_reopen_chain_and_whole_opening_control() {
+fn split_segment_top_level_inline_root_remains_refused() {
+    const TOP_INLINE_SRC: &str = "inline namespace legacy {\nint a();\nint b();\n}\n";
+    let top_sources = Sources::new("", TOP_INLINE_SRC);
+    for compat in ["19", "22"] {
+        top_sources.check(compat, |fe| {
+            let root = opening(fe, "main.cpp", "legacy");
+            let cut = find_loc(fe, fe.main_file.unwrap(), TOP_INLINE_SRC, "int b();");
+            let err = RequalSession::with_split_segments(
+                fe.ast,
+                fe.sm,
+                fe.pp.record().unwrap(),
+                &[root],
+                &[
+                    seg(root, None, Some(cut), SplitSide::Moved),
+                    seg(root, Some(cut), None, SplitSide::Retained),
+                ],
+                fe.ast.symbols().intern("mason"),
+                &[],
+            )
+            .unwrap_err();
+            assert_eq!(err.reason, R::UnsupportedForm);
+        });
+    }
+}
+
+#[test]
+fn split_segment_attributed_reopen_chain_certifies_allowlisted_and_refuses_unknown() {
     const DEPRECATED_SRC: &str = "namespace [[deprecated]] legacy {\nint a();\nint b();\n}\n";
     const VISIBILITY_SRC: &str = "namespace legacy {\nnamespace __attribute__((visibility(\"hidden\"))) vfs {\nint a();\nint b();\n}\n}\n";
     const ANCESTOR_ATTR_SRC: &str =
         "namespace [[deprecated]] legacy {\nnamespace vfs::sub {\nint a();\nint b();\n}\n}\n";
+    const UNKNOWN_ATTR_SRC: &str = "namespace [[maybe_unused]] legacy {\nint a();\nint b();\n}\n";
+    const ANNOTATE_ATTR_SRC: &str = "namespace legacy {\nnamespace __attribute__((annotate(\"custom\"))) vfs {\nint a();\nint b();\n}\n}\n";
 
-    let check_refusal = |src: &str, nested: Option<&str>, offending_name: &str, whole_ok: bool| {
+    let check_certified = |src: &str, nested: Option<&str>, expected_render: &str| {
+        let sources = Sources::new("", src);
+        for compat in ["19", "22"] {
+            sources.check(compat, |fe| {
+                let ast = fe.ast;
+                let mason = ast.symbols().intern("mason");
+                let root = opening(fe, "main.cpp", "legacy");
+                let cut = find_loc(fe, fe.main_file.unwrap(), src, "int b();");
+                let mut edited = vec![root];
+                let mut segs = vec![
+                    seg(root, None, Some(cut), SplitSide::Moved),
+                    seg(root, Some(cut), None, SplitSide::Retained),
+                ];
+                if let Some(child_name) = nested {
+                    let child = opening(fe, "main.cpp", child_name);
+                    edited.push(child);
+                    segs.push(seg(child, None, Some(cut), SplitSide::Moved));
+                    segs.push(seg(child, Some(cut), None, SplitSide::Retained));
+                }
+                let session = RequalSession::with_split_segments(
+                    ast,
+                    fe.sm,
+                    fe.pp.record().unwrap(),
+                    &edited,
+                    &segs,
+                    mason,
+                    &[],
+                )
+                .unwrap();
+                let chain = session.split_reopen_chain(cut).unwrap();
+                assert_eq!(chain.render(ast.symbols()), expected_render, "c{compat}");
+                assert_whole_rename_ok(fe, root);
+            });
+        }
+    };
+
+    check_certified(DEPRECATED_SRC, None, "}\nnamespace [[deprecated]] legacy {");
+    check_certified(
+        VISIBILITY_SRC,
+        Some("vfs"),
+        "} }\nnamespace legacy { namespace __attribute__((visibility(\"hidden\"))) vfs {",
+    );
+    check_certified(
+        ANCESTOR_ATTR_SRC,
+        Some("sub"),
+        "} }\nnamespace [[deprecated]] legacy { namespace vfs::sub {",
+    );
+
+    let check_refusal = |src: &str, nested: Option<&str>, offending_name: &str| {
         let sources = Sources::new("", src);
         for compat in ["19", "22"] {
             sources.check(compat, |fe| {
@@ -1508,16 +1580,13 @@ fn split_segment_refusal_for_attributed_reopen_chain_and_whole_opening_control()
                         reason: R::UnsupportedForm,
                     }
                 );
-                if whole_ok {
-                    assert_whole_rename_ok(fe, root);
-                }
+                assert_whole_rename_ok(fe, root);
             });
         }
     };
 
-    check_refusal(DEPRECATED_SRC, None, "legacy", true);
-    check_refusal(VISIBILITY_SRC, Some("vfs"), "vfs", true);
-    check_refusal(ANCESTOR_ATTR_SRC, Some("sub"), "legacy", true);
+    check_refusal(UNKNOWN_ATTR_SRC, None, "legacy");
+    check_refusal(ANNOTATE_ATTR_SRC, Some("vfs"), "vfs");
 }
 
 #[test]
@@ -2185,7 +2254,7 @@ namespace legacy { int kept() { return 23; } }
                 SplitSegmentRefusal {
                     segment: Some(0),
                     opening: Some(moved_root),
-                    boundary: None,
+                    boundary: Some(ast.namespace_def(moved_root).unwrap().namespace_kw),
                     decl: Some(linkage),
                     reason: R::UnsupportedForm,
                 }

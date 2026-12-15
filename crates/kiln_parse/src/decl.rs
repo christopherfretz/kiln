@@ -3376,6 +3376,7 @@ impl Parser<'_, '_> {
         let base_allowed = !(self.s.is_c() && ctx == DeclaratorContext::TypeName);
         // An enum-base reads under the head's scope and extent: the
         // underlying type it names is the enumeration's layout.
+        let base_lo = self.s.written_ref_len();
         let fixed = if keyword == TagKeyword::Enum && base_allowed {
             let reads = self.s.begin_tag_head_reads();
             let fixed = if name.is_some() {
@@ -3388,6 +3389,7 @@ impl Parser<'_, '_> {
         } else {
             None
         };
+        let base_hi = self.s.written_ref_len();
         let is_class = keyword != TagKeyword::Enum;
         if is_class
             && !qual_failed
@@ -3558,6 +3560,11 @@ impl Parser<'_, '_> {
         };
         let instantiation =
             explicit_instantiation.then(|| self.s.take_explicit_inst_named()).flatten();
+        if fixed.is_some() {
+            // The enum-base's part for selection coverage (spec/ast.md
+            // §18.19).
+            self.s.note_enum_base_region(d, base_lo, base_hi);
+        }
         if let Some((_, at)) = name {
             self.s.begin_declarator_ref(at);
         }
@@ -3867,6 +3874,9 @@ impl Parser<'_, '_> {
         let mut head_missed = std::mem::take(&mut self.tag_head_missed);
         let qmark = self.tag_mark.take();
         let tag_template_kw = self.tag_template_kw.take();
+        let tid_name = self.s.ast.decls.get(tmpl).name();
+        let tid_cap =
+            self.s.capture_template_id_from_decl(tmpl, qualifier, tag_template_kw.map(|sp| sp.lo));
         let mut name_end = Loc::INVALID;
         let arg_lo = self.s.written_ref_len();
         let mut arg_hi = arg_lo;
@@ -3889,6 +3899,19 @@ impl Parser<'_, '_> {
             let _ = ds.set_base(TypeSpecKind::Named, Some(QualType::ERROR), kw_loc);
             return;
         };
+        let tid = self.record_template_id(
+            tid_cap,
+            Some(tid_name),
+            self.token_span_at(name_loc),
+            (l_angle, r_angle),
+            if matches!(use_, TagUse::Definition | TagUse::Declaration | TagUse::Friend) {
+                kiln_ast::written_refs::TemplateIdContext::Declarator
+            } else {
+                kiln_ast::written_refs::TemplateIdContext::Type
+            },
+            qual.is_some(),
+            false,
+        );
         // [temp.pre]/5, as in `parse_tag_specifier`: a partial or explicit
         // specialization's definition takes no declarator. One nested in
         // another declaration takes none of its template heads ([temp.pre]/1;
@@ -3930,6 +3953,7 @@ impl Parser<'_, '_> {
             let range = self.token_span_at(name_loc);
             let id = self.s.note_written_type_found(range, None, Some(tmpl), role, link, lookup);
             if let Some(id) = id {
+                self.s.link_template_id_entry(tid, id);
                 ds.type_head = Some(kiln_sema::performer::TypeHead::written(id, range.lo));
                 if !tag_attempts.is_empty() {
                     self.s.attach_selection_attempts(
@@ -4680,8 +4704,12 @@ impl Parser<'_, '_> {
             // The declaration-extent name range (spec/ast.md §19).
             let (q_lo, q_pos) = (self.loc(), self.pos());
             let saved = self.s.set_entering_context(true);
-            let qual = self.parse_nested_name_nns();
+            let mut partial_args = None;
+            let track_args = self.s.ast.written_refs.subst_keys_on();
+            let qual = self
+                .parse_nested_name_with_partial_args(None, track_args.then_some(&mut partial_args));
             self.s.set_entering_context(saved);
+            d.partial_args_refs = partial_args;
             d.id_qual = if self.pos() == q_pos { Loc::INVALID } else { q_lo };
             d.qual_last = self.nns_last_loc;
             if matches!(qual, Ok(Some(_))) {
@@ -5094,11 +5122,21 @@ impl Parser<'_, '_> {
             }
             _ => return,
         };
+        let tid_cap = self.s.capture_template_id_from_decl(t, d.qualifier, None);
         let arg_lo = self.s.written_ref_len();
         let Some((args, l, r)) = self.parse_template_arg_list() else {
             d.invalid = true;
             return;
         };
+        let tid = self.record_template_id(
+            tid_cap,
+            Some(DeclName::ident(name)),
+            self.token_span_at(loc),
+            (l, r),
+            kiln_ast::written_refs::TemplateIdContext::Declarator,
+            d.qualifier.is_some(),
+            false,
+        );
         // A template-id declarator-id takes no direct-initializer (clang
         // `Declarator::mayBeFollowedByCXXDirectInit` is false for a
         // non-identifier name): `template int v<char>(1);` is a function
@@ -5118,6 +5156,9 @@ impl Parser<'_, '_> {
             let role = if d.friend { RefRole::Elaborated } else { RefRole::SpecTarget };
             let range = self.token_span_at(loc);
             d.id_ref = self.s.note_written_decl_name(range, Some(t), role, d.id_link, false);
+            if let Some(id) = d.id_ref {
+                self.s.link_template_id_entry(tid, id);
+            }
             d.id_ref_loc = range.lo;
             d.id_recorded = true;
             // A friend's template arguments are kept nowhere else when
@@ -5645,7 +5686,11 @@ impl Parser<'_, '_> {
                     p.default_arg = DefaultArg::Unparsed(eq, arg);
                     self.late_fn.default_args.push((params.len(), toks));
                 } else {
+                    let default_lo = self.s.written_ref_len();
                     self.parse_default_argument(&mut p);
+                    if fn_decl && let Some(param) = p.decl {
+                        self.s.note_function_default_region(param, default_lo);
+                    }
                 }
                 // [dcl.fct.default]/3: only the parameter clause of a
                 // function declaration (or a lambda) takes default

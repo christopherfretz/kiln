@@ -142,7 +142,7 @@
 84:22-84:24  nns  'N1' -> N1@82:11 in=N2::RU6@84:26 routes=ord(::->N1@83:11)
 84:26-84:29  using-decl  'RU6' -> N1::RU6@83:68 q=84:22 in=N2::RU6@84:26 routes=qual(N1@82:11->N1::RU6@83:68)
 84:73-84:74  type  'U' -> U@84:47 in=N2::X6@84:56
-84:69-84:72  template  'RU6' -> N1::RU6@83:68 found=N2::RU6@84:26 in=N2::X6@84:56
+84:69-84:72  template  'RU6' -> N1::RU6@83:68 found=N2::RU6@84:26 in=N2::X6@84:56 routes=ord(N2@84:11->N2::RU6@84:26)
 84:61-84:68  template  'GetMine' -> GetMine@31:26 in=N2::X6@84:56
 85:12-85:14  nns  'N2' -> N2@84:11 in=x6@85:7 routes=ord(::->N2@84:11)
 85:16-85:18  template  'X6' -> N2::X6@84:56 q=85:12 in=x6@85:7 routes=qual(N2@84:11->N2::X6@84:56)

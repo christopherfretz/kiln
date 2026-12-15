@@ -19,6 +19,7 @@ use kiln_source::Loc;
 
 use crate::Sema;
 use crate::declspec::{DeclSpec, Declarator};
+use crate::templ::args::ConvertedArgs;
 use crate::templ::spec::SpecDeclaratorId;
 use crate::templ::stack::FrameKind;
 use crate::templ::subst::Substituter;
@@ -37,6 +38,17 @@ impl Sema<'_, '_> {
     ) -> Result<DeclId, ()> {
         let tmpl = self.ast.first(tmpl);
         let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        self.var_spec_for_converted(tmpl, conv, written, loc)
+    }
+
+    pub(crate) fn var_spec_for_converted(
+        &mut self,
+        tmpl: DeclId,
+        conv: ConvertedArgs,
+        written: &[TemplateArg],
+        loc: Loc,
+    ) -> Result<DeclId, ()> {
+        self.assert_specialization_args(tmpl, conv, loc);
         if self.ensure_template_constraints(tmpl, conv.sugared, 2, loc).is_err() {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
@@ -53,7 +65,7 @@ impl Sema<'_, '_> {
                 }
                 // An ambiguity only a trap saw: reported by this use, the
                 // first that must (as `instantiate_class_as`; WP-3283).
-                if !self.key_scopes.replaying_alias_root
+                if self.key_scopes.replaying_alias_root.is_none()
                     && self.take_silent_failure(s, &[SubstFailedKind::VariablePartialAmbiguity])
                     && let Some((_, info)) = self.ast.spec_info(s)
                 {
@@ -116,15 +128,14 @@ impl Sema<'_, '_> {
     pub(crate) fn find_or_create_var_spec(
         &mut self,
         tmpl: DeclId,
+        conv: ConvertedArgs,
         written: &[TemplateArg],
-        arg_locs: &[Loc],
         loc: Loc,
         ty: QualType,
         vspec: VarSpec,
         check_constraints: bool,
     ) -> Result<DeclId, ()> {
-        let tmpl = self.ast.first(tmpl);
-        let conv = self.check_template_args(tmpl, written, arg_locs, loc)?;
+        self.assert_specialization_args(tmpl, conv, loc);
         if check_constraints
             && self.ensure_template_constraints(tmpl, conv.sugared, 2, loc).is_err()
         {
@@ -134,18 +145,32 @@ impl Sema<'_, '_> {
             self.discard_resolved_nttp_exprs(written);
             return Err(());
         }
+        Ok(self.var_specialization_decl(tmpl, conv, written.len(), loc, ty, vspec))
+    }
+
+    /// Finds or declares a specialization after concrete checking, or
+    /// records an explicit member specialization in a dependent class.
+    pub(crate) fn var_specialization_decl(
+        &mut self,
+        tmpl: DeclId,
+        conv: ConvertedArgs,
+        written: usize,
+        loc: Loc,
+        ty: QualType,
+        vspec: VarSpec,
+    ) -> DeclId {
         if let Some(s) = self.ast.templates.find_spec(tmpl, conv.canonical) {
-            return Ok(s);
+            return s;
         }
         let spec = self.builder().var_spec(tmpl, conv.sugared, conv.canonical, ty, vspec);
-        let (print, defaulted) = self.suppress_default_args(tmpl, conv.sugared, written.len(), loc);
+        let (print, defaulted) = self.suppress_default_args(tmpl, conv.sugared, written, loc);
         if let Some((i, _)) = self.ast.spec_info(spec) {
             self.ast.templates.update_spec(i, |s| {
                 s.print_args = print;
                 s.defaulted = defaulted;
             });
         }
-        Ok(spec)
+        spec
     }
 
     /// The defining or initialized redeclaration of variable template
@@ -811,6 +836,7 @@ impl Sema<'_, '_> {
         // The arguments as written, beside the converted ones the
         // specialization is keyed by (spec/ast.md §8.3, WP-3016, WP-3766).
         let w = self.resolved_written_arg_list(&sid.args);
+        let w = self.by_address_written_list(w);
         if head.is_none() {
             let first = self.ast.first(v);
             if self.ast.templates.args_as_written(first).is_some()
@@ -928,9 +954,17 @@ impl Sema<'_, '_> {
         if self.spec_args_invalid(&sid.args) {
             return Err(());
         }
-        let spec =
-            self.find_or_create_var_spec(tmpl, &sid.args, &sid.arg_locs, loc, ty, vspec, true)?;
-        if !self.check_spec_scope(tmpl, false, loc) {
+        let primary = self.ast.first(tmpl);
+        let conv = self.check_template_args(primary, &sid.args, &sid.arg_locs, loc)?;
+        let spec = if conv.by_address {
+            if !self.check_spec_scope(tmpl, false, loc) {
+                return Err(());
+            }
+            self.var_specialization_decl(primary, conv, sid.args.len(), loc, ty, vspec)
+        } else {
+            self.find_or_create_var_spec(primary, conv, &sid.args, loc, ty, vspec, true)?
+        };
+        if !conv.by_address && !self.check_spec_scope(tmpl, false, loc) {
             return Err(());
         }
         let (i, info) = self.ast.spec_info(spec).map(|(i, s)| (i, *s)).ok_or(())?;
@@ -1200,7 +1234,13 @@ impl Sema<'_, '_> {
                 self.emit(e);
                 return;
             }
-            let Ok(v) = self.get_var_spec(sid.template, &sid.args, &sid.arg_locs, sid.loc) else {
+            let primary = self.ast.first(sid.template);
+            let Ok(conv) =
+                self.explicit_inst_arguments(primary, &sid.args, &sid.arg_locs, sid.loc, name_loc)
+            else {
+                return;
+            };
+            let Ok(v) = self.var_spec_for_converted(primary, conv, &sid.args, sid.loc) else {
                 return;
             };
             let v = self.ast.first(v);

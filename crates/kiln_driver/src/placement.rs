@@ -1,7 +1,14 @@
 //! Whether a file offset is between members of a namespace opening
 //! (spec/ast.md §4.3.1, WP-4046).
 
-use kiln_ast::ns_placement::{PlacementIndex, PlacementScope, PlacementSources};
+mod config_scope;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use kiln_ast::decl::DeclKind;
+use kiln_ast::ns_placement::{
+    PlacementIndex, PlacementScope, PlacementSources, after_leading_splices,
+};
 use kiln_ast::{Ast, DeclId};
 use kiln_lex::{LexMode, Lexer, Punct, TokFlags, TokKind};
 use kiln_pp::{CondIx, CondOutcome, IncContext, IncKind, IncOutcome, PpRecord, RecordFlags};
@@ -16,6 +23,498 @@ pub struct Placement {
     pub prev: Option<DeclId>,
     /// The first lexical member after the paste, including through a header.
     pub next: Option<DeclId>,
+}
+
+/// Certification assumptions relied upon by step 7
+/// (spec/ast.md §4.3.1, WP-5271, WP-5274).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PlacementAssumptions(u16);
+
+impl PlacementAssumptions {
+    /// No optional step-7 certification assumption was relied upon.
+    pub const NONE: Self = Self(0);
+    /// **`A1/A3'-unresolvable`**: a skipped literal `#include` resolved to
+    /// nothing under this run's include search path (A3'), so an arm
+    /// unconditionally executing it is impossible in every well-formed `C'` (A1).
+    pub const A1_A3_UNRESOLVABLE: Self = Self(1 << 0);
+    /// **`A2'-platform`**: a skipped literal angle `#include <...>` resolved to
+    /// a system or toolchain resource-dir header, assumed balanced with no user
+    /// macro effects and no non-system entries under A2'(i).
+    pub const A2_PLATFORM: Self = Self(1 << 1);
+    /// **`R1-transitive-lex`**: a skipped literal `#include` targeting a
+    /// non-platform header was proved inert by bounded transitive lexing.
+    pub const R1_TRANSITIVE_LEX: Self = Self(1 << 2);
+    /// **`A4-guard-reentry`**: a guard-skipped or `#pragma once`-skipped
+    /// re-entry in R4 gap `G` was proved empty/boundary-neutral via a
+    /// dominating prior unconditional entry with a strict A4 guard or
+    /// unconditional `#pragma once`.
+    pub const A4_GUARD_REENTRY: Self = Self(1 << 3);
+    /// **`R2-head-neutral-macro`**: a differing-definition or conditionally
+    /// defined user macro whose read definitions are all head-neutral (balanced
+    /// brackets/braces, no scope/linkage/module keywords, no `##`, and
+    /// head-neutral arguments when function-like) was certified non-`Hot` at a
+    /// mention (WP-5274).
+    pub const R2_HEAD_NEUTRAL_MACRO: Self = Self(1 << 4);
+    /// **`A3'-feature-test-operand`**: an identifier appearing inside the
+    /// parenthesized operand of a preprocessor feature-test operator (such as
+    /// `__has_cpp_attribute`) or a single-definition pure wrapper macro was not
+    /// treated as a definedness test under A3' (WP-5274).
+    pub const A3_FEATURE_TEST_OPERAND: Self = Self(1 << 5);
+    /// **`R1-paired-chains`**: a pair of identical-condition chains in the same
+    /// enclosing conditional context (with invariant dependencies and balanced
+    /// intervening text), or a 1-to-1 arm-matched opener/closer macro pair,
+    /// cancelled its brace/linkage opening strictly before `at` (WP-5274).
+    pub const R1_PAIRED_CHAINS: Self = Self(1 << 6);
+    /// **`A5-external-defs-neutral`**: caller opt-in assumption that external
+    /// (`-D` / platform) definitions of definedness-tested macros are
+    /// head-neutral whenever every read in-TU definition of the macro is itself
+    /// head-neutral (WP-5274).
+    pub const A5_EXTERNAL_DEFS_NEUTRAL: Self = Self(1 << 7);
+    /// **`R1-equal-delta-chain`**: an explicit-`#else` conditional chain whose
+    /// every arm opens the exact same positive brace count `d > 0` (with
+    /// non-negative prefix depth, balanced `()`/`[]`, no head/scope/type
+    /// keywords directly or transitively via macros, no `#include`, no `Hot`
+    /// mentions, no lex errors, and no non-inert directives) closed all `d`
+    /// braces strictly before `at` (WP-5275).
+    pub const R1_EQUAL_DELTA_CHAIN: Self = Self(1 << 8);
+    /// **`A6-observed-configurations`**: caller opt-in assumption that
+    /// conditional arms not live in this compile command are never taken
+    /// without being observed by another compile command in the caller's
+    /// closed world (WP-5282).
+    pub const A6_OBSERVED_CONFIGURATIONS: Self = Self(1 << 9);
+    /// **`R4-conditional-last-member`**: every arm supplies a complete
+    /// declaration at the preceding member's macro invocation (WP-5277).
+    pub const R4_CONDITIONAL_LAST_MEMBER: Self = Self(1 << 10);
+
+    /// True when no optional step-7 certification assumptions were used.
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// True when `self` includes every assumption bit in `other`.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        (self.0 & other.0) == other.0
+    }
+
+    /// Combines two assumption bitsets.
+    #[must_use]
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Adds every assumption bit in `other` into `self`.
+    pub fn insert(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    /// Spec-defined assumption tags for all bits set in `self`.
+    #[must_use]
+    pub fn tags(self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.contains(Self::A1_A3_UNRESOLVABLE) {
+            out.push("A1/A3'-unresolvable");
+        }
+        if self.contains(Self::A2_PLATFORM) {
+            out.push("A2'-platform");
+        }
+        if self.contains(Self::R1_TRANSITIVE_LEX) {
+            out.push("R1-transitive-lex");
+        }
+        if self.contains(Self::A4_GUARD_REENTRY) {
+            out.push("A4-guard-reentry");
+        }
+        if self.contains(Self::R2_HEAD_NEUTRAL_MACRO) {
+            out.push("R2-head-neutral-macro");
+        }
+        if self.contains(Self::A3_FEATURE_TEST_OPERAND) {
+            out.push("A3'-feature-test-operand");
+        }
+        if self.contains(Self::R1_PAIRED_CHAINS) {
+            out.push("R1-paired-chains");
+        }
+        if self.contains(Self::A5_EXTERNAL_DEFS_NEUTRAL) {
+            out.push("A5-external-defs-neutral");
+        }
+        if self.contains(Self::R1_EQUAL_DELTA_CHAIN) {
+            out.push("R1-equal-delta-chain");
+        }
+        if self.contains(Self::A6_OBSERVED_CONFIGURATIONS) {
+            out.push("A6-observed-configurations");
+        }
+        if self.contains(Self::R4_CONDITIONAL_LAST_MEMBER) {
+            out.push("R4-conditional-last-member");
+        }
+        out
+    }
+}
+
+/// Complete set of canonical external-macro names that a step-7 certification
+/// answer assumed head-neutral under A5 (`A5-external-defs-neutral`,
+/// spec/ast.md §4.3.1, WP-5278).
+///
+/// Completeness is the soundness property: if A5 was relied upon and kiln
+/// cannot close the exact set of external macro names (for example because of
+/// a macro alias, token paste `##`, `#undef`/redefine chain, or incomplete
+/// provenance), it returns [`Self::Unknown`] rather than a partial set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AssumedExternalMacros {
+    /// No A5 external-macro waiver was relied upon (empty set).
+    #[default]
+    None,
+    /// Complete, closed set of canonical external-macro names assumed
+    /// head-neutral for this answer's exact cuts and directive sites.
+    Known(BTreeSet<String>),
+    /// A5 was relied upon, but the complete set of assumed external-macro names
+    /// could not be closed. Never treat this as an empty or partial allowlist.
+    Unknown,
+}
+
+impl AssumedExternalMacros {
+    /// True when no A5 external-macro waiver was relied upon.
+    #[must_use]
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// True when A5 was relied upon and the assumed name set could not be closed.
+    #[must_use]
+    pub const fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+
+    /// Returns the complete assumed external-macro name set when closed (`Known`).
+    #[must_use]
+    pub const fn known(&self) -> Option<&BTreeSet<String>> {
+        match self {
+            Self::Known(names) => Some(names),
+            Self::None | Self::Unknown => None,
+        }
+    }
+
+    /// Merges `other` into `self` (`None` is identity; `Unknown` absorbs).
+    pub fn merge(&mut self, other: &Self) {
+        match (&mut *self, other) {
+            (_, Self::None) | (Self::Unknown, _) => {}
+            (Self::None, Self::Known(b)) if b.is_empty() => {}
+            (Self::None, _) => *self = other.clone(),
+            (_, Self::Unknown) => *self = Self::Unknown,
+            (Self::Known(a), Self::Known(b)) => a.extend(b.iter().cloned()),
+        }
+    }
+
+    /// Returns the union of `self` and `other`.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let mut out = self.clone();
+        out.merge(other);
+        out
+    }
+}
+
+/// Policy for A5 (`A5-external-defs-neutral`) external-macro waivers
+/// (spec/ast.md §4.3.1, WP-5278).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum A5ExternalMacroPolicy {
+    /// A5 is OFF (default): no open external macro is assumed head-neutral.
+    #[default]
+    Off,
+    /// A5 waives ONLY external macro names present in the allowlist. Any open
+    /// external macro outside this set stays `Hot`, and any hazard whose
+    /// assumed external-macro set cannot be closed (`Unknown`) refuses
+    /// fail-closed.
+    Allowlist(BTreeSet<String>),
+    /// Discovery mode: waives every eligible open macro whose read definitions
+    /// are head-neutral and reports the complete set of relied-upon names (or
+    /// [`AssumedExternalMacros::Unknown`] when unclosable) in
+    /// [`PlacementEvidence::assumed_external_macros`].
+    DiscoverAll,
+}
+
+/// One non-live conditional arm or skipped `#include` site waived under A6
+/// (`A6-observed-configurations`, spec/ast.md §4.3.1, WP-5282).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum WaivedArmTarget {
+    /// A conditional arm that was NOT live in this compile command (including
+    /// an untaken implicit `#else` arm, keyed at its closing `#endif`).
+    ConditionalArm {
+        /// Source file name containing the conditional chain.
+        file: String,
+        /// 0-based conditional chain index within `file` in physical source order.
+        chain_id: u32,
+        /// 0-based arm index within the chain (`0` for `#if`/`#ifdef`/`#ifndef`,
+        /// `1..` for `#elif*`/`#else`, or the number of explicit arms for an
+        /// untaken implicit `#else` arm).
+        arm_index: u32,
+        /// Decoded byte range `(start, end)` of the waived arm's controlling
+        /// directive (or `#endif` for an implicit `#else`) in `file`.
+        byte_range: (u32, u32),
+        /// Exact trimmed source slice of the controlling directive line
+        /// (`#ifdef FOO`, `#elif ...`, `#else`), or `"implicit #else"` for an
+        /// untaken implicit `#else` arm.
+        condition_text: String,
+    },
+    /// A skipped `#include` (or `#include_next` / `#import`) directive inside a
+    /// non-live conditional arm whose target header was never entered.
+    SkippedInclude {
+        /// Source file name containing the skipped `#include` directive.
+        file: String,
+        /// 0-based conditional chain index of the enclosing non-live arm in `file`.
+        chain_id: u32,
+        /// 0-based arm index of the enclosing non-live arm in `chain_id`.
+        arm_index: u32,
+        /// Decoded byte range `(start, end)` of the `#include ...` directive line
+        /// in `file`.
+        byte_range: (u32, u32),
+        /// Exact trimmed source slice of the skipped `#include ...` directive.
+        include_text: String,
+    },
+}
+
+/// Complete set of non-live conditional arms and skipped `#include` sites
+/// assumed not taken under A6 (`A6-observed-configurations`, spec/ast.md
+/// §4.3.1, WP-5282).
+///
+/// Completeness is the soundness property: if A6 was relied upon and kiln
+/// cannot stably identify every relied-upon waived arm or skipped include site
+/// (for example due to missing source text, unmapped file identity, or
+/// incomplete conditional linkage), it returns [`Self::Unknown`] rather than a
+/// partial set.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum AssumedObservedArms {
+    /// No A6 observed-configuration waiver was relied upon (empty set).
+    #[default]
+    None,
+    /// Complete, closed, deterministic set of waived non-live conditional arms
+    /// and skipped `#include` sites for this answer.
+    Known(BTreeSet<WaivedArmTarget>),
+    /// A6 was relied upon, but at least one waived arm or skipped include site
+    /// could not be stably identified. Never treat this as an empty or partial
+    /// set.
+    Unknown,
+}
+
+impl AssumedObservedArms {
+    /// True when no A6 observed-configuration waiver was relied upon.
+    #[must_use]
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    /// True when A6 was relied upon and the waived arm set could not be closed.
+    #[must_use]
+    pub const fn is_unknown(&self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+
+    /// Returns the complete waived-arm set when closed (`Known`).
+    #[must_use]
+    pub const fn known(&self) -> Option<&BTreeSet<WaivedArmTarget>> {
+        match self {
+            Self::Known(arms) => Some(arms),
+            Self::None | Self::Unknown => None,
+        }
+    }
+
+    /// Merges `other` into `self` (`None` is identity; `Unknown` absorbs).
+    pub fn merge(&mut self, other: &Self) {
+        match (&mut *self, other) {
+            (_, Self::None) | (Self::Unknown, _) => {}
+            (Self::None, Self::Known(b)) if b.is_empty() => {}
+            (Self::None, _) => *self = other.clone(),
+            (_, Self::Unknown) => *self = Self::Unknown,
+            (Self::Known(a), Self::Known(b)) => a.extend(b.iter().cloned()),
+        }
+    }
+
+    /// Returns the union of `self` and `other`.
+    #[must_use]
+    pub fn union(&self, other: &Self) -> Self {
+        let mut out = self.clone();
+        out.merge(other);
+        out
+    }
+}
+
+/// Caller opt-in options for step-7 placement certification
+/// (spec/ast.md §4.3.1, WP-5274, WP-5278, WP-5282).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PlacementOptions {
+    /// **A5 (`A5-external-defs-neutral`, [`A5ExternalMacroPolicy::Off`] by
+    /// default):** controls which open external macros may be assumed
+    /// head-neutral in unseen configurations `C'`. Every certified answer that
+    /// relies on A5 carries [`PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL`]
+    /// together with the complete relied-upon set in
+    /// [`PlacementEvidence::assumed_external_macros`].
+    pub a5: A5ExternalMacroPolicy,
+    /// **A6 (`A6-observed-configurations`, `false` by default; WP-5282):**
+    /// when `true`, waives step-7 scope-neutrality hazards arising solely from
+    /// conditional arms that were NOT live in this compile command, leaving
+    /// every live-arm and move-invariance check in force. Every certified
+    /// answer that relies on A6 carries
+    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] together with the
+    /// complete relied-upon waived arm set in
+    /// [`PlacementEvidence::assumed_observed_arms`].
+    pub a6_observed_configurations: bool,
+}
+
+impl PlacementOptions {
+    /// Default options with A5 and A6 disabled.
+    #[must_use]
+    pub const fn off() -> Self {
+        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: false }
+    }
+
+    /// Enables A5 ONLY for the named external macros (with A6 off).
+    #[must_use]
+    pub fn with_a5_allowlist<I, S>(names: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        Self {
+            a5: A5ExternalMacroPolicy::Allowlist(names.into_iter().map(Into::into).collect()),
+            a6_observed_configurations: false,
+        }
+    }
+
+    /// Enables A5 discovery mode (with A6 off): waives eligible open macros and
+    /// reports the complete relied-upon name set (or
+    /// [`AssumedExternalMacros::Unknown`]) so callers can verify each name
+    /// externally and replay with [`Self::with_a5_allowlist`].
+    #[must_use]
+    pub const fn with_a5_discover_all() -> Self {
+        Self { a5: A5ExternalMacroPolicy::DiscoverAll, a6_observed_configurations: false }
+    }
+
+    /// Enables A6 (`A6-observed-configurations`) with A5 off (WP-5282).
+    #[must_use]
+    pub const fn with_a6() -> Self {
+        Self { a5: A5ExternalMacroPolicy::Off, a6_observed_configurations: true }
+    }
+
+    /// Sets A6 (`A6-observed-configurations`) on `self` (WP-5282).
+    #[must_use]
+    pub const fn with_a6_observed_configurations(mut self, enabled: bool) -> Self {
+        self.a6_observed_configurations = enabled;
+        self
+    }
+}
+
+/// A certified paste position together with the step-7 certification
+/// assumptions, complete assumed external-macro name set (A5), and complete
+/// assumed non-live arm set (A6) relied upon
+/// (spec/ast.md §4.3.1, WP-5271, WP-5278, WP-5282).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlacementEvidence {
+    /// The certified opening and adjacent members.
+    pub placement: Placement,
+    /// Step-7 skipped-include, guard-reentry, macro, and observed-arm
+    /// assumptions relied upon.
+    pub assumptions: PlacementAssumptions,
+    /// Complete set of canonical external-macro names assumed head-neutral
+    /// under A5 for this answer (WP-5278).
+    pub assumed_external_macros: AssumedExternalMacros,
+    /// Complete set of non-live conditional arms and skipped `#include` sites
+    /// assumed not taken under A6 for this answer (WP-5282).
+    pub assumed_observed_arms: AssumedObservedArms,
+}
+
+/// Why a macro definition is proven non-head-neutral across a compile command
+/// (spec/ast.md §4.3.1, WP-5278).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NonNeutralMacroReason {
+    /// Replacement list contains unbalanced `{`/`}` or violates Rule B bracket
+    /// nesting (B1/B2).
+    UnbalancedBracesOrRuleB,
+    /// Replacement list contains unbalanced `(`/`)`.
+    UnbalancedParens,
+    /// Replacement list contains unbalanced `[`/`]`.
+    UnbalancedBrackets,
+    /// Replacement list contains a scope, linkage, or module keyword
+    /// (`namespace`, `extern`, `inline`, `using`, `export`, `module`, `import`).
+    ScopeKeyword,
+    /// Replacement list contains a `_Pragma` that is not a known scope-free
+    /// diagnostic pragma.
+    NonInertPragma,
+    /// Macro has both object-like and function-like definitions in this command.
+    MixedObjectAndFunctionLike,
+    /// Replacement list spells `defined` (violating A1).
+    SpelledDefined,
+}
+
+/// Source provenance of a macro definition proven non-head-neutral
+/// (spec/ast.md §4.3.1, WP-5278).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct NonNeutralMacroProvenance {
+    /// Source file name (or `"<command line>"` / `"<built-in>"`).
+    pub file: String,
+    /// 1-based physical line number (`0` when unavailable).
+    pub line: u32,
+    /// Source location of the `#define` directive's `#` (or name), if available.
+    pub loc: Loc,
+    /// Typed reason the definition is not head-neutral.
+    pub reason: NonNeutralMacroReason,
+}
+
+/// Why neutrality of a macro name could not be proven across a compile command
+/// (spec/ast.md §4.3.1, WP-5278).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum UnknownNeutralityReason {
+    /// The preprocessing record is missing, `Structure`-only, truncated,
+    /// location-space-exhausted, or loaded from a precompiled module/PCH image.
+    IncompleteRecord,
+    /// A definition of the macro is an alias for (or invokes) another macro
+    /// whose expansion cannot be closed locally.
+    MacroAlias,
+    /// A definition of the macro contains token pasting (`##` / `%:%:`).
+    TokenPaste,
+    /// A `#define` of the macro occurred inside a skipped conditional group
+    /// (`PpRecord::skipped_macros`), which carries no replacement list.
+    SkippedDefine,
+    /// A `#pragma push_macro` / `pop_macro` (or `_Pragma` equivalent) touched
+    /// this macro.
+    PushPopMacro,
+    /// At least one skipped or non-entered `#include` in the compile command
+    /// was never entered, so it could define this macro.
+    NeverEnteredHeader,
+    /// A builtin or opaque definition lacked a readable replacement list.
+    OpaqueDefinition,
+}
+
+/// Per-command head-neutrality verdict for one queried external macro name
+/// (spec/ast.md §4.3.1, WP-5278).
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum ExternalMacroNeutrality {
+    /// Proven head-neutral across this compile command (including proven
+    /// absence when no never-entered header or skipped `#define` could supply
+    /// an unobserved definition).
+    HeadNeutral,
+    /// Proven non-head-neutral by a concrete definition observed in this
+    /// compile command, with exact `file:line` provenance and reason. Always
+    /// takes precedence over [`Self::Unknown`].
+    NonNeutral(NonNeutralMacroProvenance),
+    /// Neutrality cannot be proven for this compile command.
+    Unknown(UnknownNeutralityReason),
+}
+
+/// Result of [`external_macro_neutrality_with_options`]: the per-command
+/// head-neutrality verdict paired with any certification assumptions and
+/// waived non-live skipped `#include` sites relied upon under A6
+/// (spec/ast.md §4.3.1, WP-5282).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExternalMacroNeutralityEvidence {
+    /// Per-command head-neutrality verdict for the queried macro name.
+    pub verdict: ExternalMacroNeutrality,
+    /// Certification assumptions relied upon. Contains
+    /// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] if and only if one
+    /// or more never-entered skipped `#include` sites were waived under A6.
+    pub assumptions: PlacementAssumptions,
+    /// Complete set of waived non-live skipped `#include` sites (or
+    /// [`AssumedObservedArms::Unknown`] if any waived site could not be stably
+    /// identified) relied upon under A6.
+    pub assumed_observed_arms: AssumedObservedArms,
 }
 
 /// Why a file offset cannot be certified as a place for a paste.
@@ -45,6 +544,30 @@ pub enum PlacementReason {
     OpeningSpansFiles,
     /// The source gap has tokens the extent index does not account for.
     UnknownText,
+    /// A conditional chain enclosing or preceding the position has an arm that
+    /// changes (or cannot be proved to preserve) the enclosing namespace or
+    /// linkage-specification scope (WP-5217).
+    ConditionalArmChangesScope {
+        /// The `#if` / `#ifdef` / `#ifndef` opener of the offending chain.
+        chain: CondIx,
+        /// The offending arm directive within `chain`.
+        arm: CondIx,
+    },
+    /// The requested `outer` declaration is neither the translation unit nor a
+    /// namespace opening whose declaration head (keywords, name, and `{`) lies
+    /// as physical file locations in this file instance and whose body encloses
+    /// the position (WP-5224).
+    OuterNotEnclosing,
+    /// A file on the position's includer path has another potential `#include`
+    /// site and entry uniqueness cannot be guaranteed across configurations
+    /// (WP-5217, Rule E).
+    ConditionalEntry {
+        /// The file whose entry site is not proved unique.
+        file: FileId,
+    },
+    /// A translation-unit-scope system header entered before or containing the
+    /// position transitively includes a non-system file (WP-5217).
+    SystemIncludesUserText,
     /// The run has no usable preprocessing record.
     NoRecord,
 }
@@ -63,7 +586,164 @@ pub fn placement_admissible(
     file: FileId,
     offset: u32,
 ) -> Result<Placement, PlacementReason> {
-    placement_admissible_with_base(ast, sm, pp, file, offset).map(|(p, _)| p)
+    placement_admissible_in(ast, sm, pp, file, offset, ast.tu)
+}
+
+/// Like [`placement_admissible`], certifying a cut relative to `outer`
+/// (spec/ast.md §4.3.1, WP-5224): when `outer` is a namespace opening, step 7
+/// floors R1–R3 at the start of R4's gap before `outer`'s declaration (the end
+/// of its previous lexical sibling, else its parent opening's `{`, else the
+/// file start), checks R4 (`H1`–`H4`) from `outer` inwards to the position,
+/// and omits the includer-chain, Rule E, and PCH/`-include`-prefix walks above
+/// `outer`'s file.
+///
+/// `outer` is either the translation unit (`ast.tu`, behaving identically to
+/// [`placement_admissible`]) or a namespace opening (`DeclKind::Namespace`,
+/// including `inline namespace` and nested `namespace a::b {`) whose
+/// declaration head (keywords, name, and `{`) lies as physical file locations
+/// in the live instance of `file` and whose body encloses `(file, offset)`.
+/// Any other `outer` returns [`PlacementReason::OuterNotEnclosing`].
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_in(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+) -> Result<Placement, PlacementReason> {
+    let default_opts = PlacementOptions::off();
+    placement_admissible_in_with_evidence_and_base(ast, sm, pp, file, offset, outer, &default_opts)
+        .map(|(ev, _)| ev.placement)
+}
+
+/// Like [`placement_admissible`], also returning the step-7 certification
+/// assumptions relied upon (spec/ast.md §4.3.1, WP-5271, WP-5274).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_with_evidence(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<PlacementEvidence, PlacementReason> {
+    placement_admissible_in_with_evidence(ast, sm, pp, file, offset, ast.tu)
+}
+
+/// Like [`placement_admissible_in`], also returning the step-7 certification
+/// assumptions relied upon (spec/ast.md §4.3.1, WP-5271, WP-5274).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_in_with_evidence(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+) -> Result<PlacementEvidence, PlacementReason> {
+    let default_opts = PlacementOptions::off();
+    placement_admissible_in_with_options(ast, sm, pp, file, offset, outer, &default_opts)
+}
+
+/// Like [`placement_admissible_with_evidence`], accepting caller opt-in
+/// [`PlacementOptions`] (spec/ast.md §4.3.1, WP-5274, WP-5278).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_with_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    options: &PlacementOptions,
+) -> Result<PlacementEvidence, PlacementReason> {
+    placement_admissible_in_with_options(ast, sm, pp, file, offset, ast.tu, options)
+}
+
+/// Like [`placement_admissible_in_with_evidence`], accepting caller opt-in
+/// [`PlacementOptions`] (spec/ast.md §4.3.1, WP-5274, WP-5278).
+///
+/// # Errors
+/// Returns the first violated condition in spec/ast.md §4.3.1.
+pub fn placement_admissible_in_with_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+    options: &PlacementOptions,
+) -> Result<PlacementEvidence, PlacementReason> {
+    placement_admissible_in_with_evidence_and_base(ast, sm, pp, file, offset, outer, options)
+        .map(|(ev, _)| ev)
+}
+
+/// Evaluates whether external macro `name` is head-neutral across the compile
+/// command recorded in `(ast, sm, pp)` (spec/ast.md §4.3.1, WP-5278).
+///
+/// Requires a [`kiln_pp::PpRecordScope::Full`] preprocessing record; returns
+/// [`ExternalMacroNeutrality::Unknown`] with
+/// [`UnknownNeutralityReason::IncompleteRecord`] otherwise.
+///
+/// Uses default options (A6 OFF): any never-entered skipped `#include`
+/// (including inside a skipped conditional arm or false `#if __has_include`)
+/// returns [`ExternalMacroNeutrality::Unknown`] with
+/// [`UnknownNeutralityReason::NeverEnteredHeader`]. Use
+/// [`external_macro_neutrality_with_options`] with
+/// [`PlacementOptions::with_a6`] to opt into waiving non-live skipped `#include`
+/// sites with exact per-answer waived-site evidence.
+#[must_use]
+pub fn external_macro_neutrality(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    name: &str,
+) -> ExternalMacroNeutrality {
+    config_scope::external_macro_neutrality(ast, sm, pp, name)
+}
+
+/// Like [`external_macro_neutrality`], accepting caller opt-in
+/// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
+/// (spec/ast.md §4.3.1, WP-5282).
+///
+/// When `options.a6_observed_configurations` is `false`, returns the exact same
+/// verdict as [`external_macro_neutrality`] with empty assumptions and
+/// [`AssumedObservedArms::None`]. When `true`, never-entered `#include` sites
+/// inside skipped conditional arms (including false `#if __has_include(...)`
+/// groups) may be waived under A6, recording
+/// [`PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS`] and every waived
+/// [`WaivedArmTarget::SkippedInclude`] site in
+/// [`ExternalMacroNeutralityEvidence::assumed_observed_arms`].
+#[must_use]
+pub fn external_macro_neutrality_with_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    name: &str,
+    options: &PlacementOptions,
+) -> ExternalMacroNeutralityEvidence {
+    config_scope::external_macro_neutrality_with_options(ast, sm, pp, name, options)
+}
+
+/// Returns every macro name observed in this compile command that is proven
+/// [`ExternalMacroNeutrality::NonNeutral`], mapped to its first
+/// [`NonNeutralMacroProvenance`] (spec/ast.md §4.3.1, WP-5278).
+///
+/// Empty when the preprocessing record is not [`kiln_pp::PpRecordScope::Full`].
+#[must_use]
+pub fn non_neutral_external_macros(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+) -> BTreeMap<String, NonNeutralMacroProvenance> {
+    config_scope::non_neutral_external_macros(ast, sm, pp)
 }
 
 /// Like [`placement_admissible`], also returning the base `Loc` of the unique
@@ -75,6 +755,72 @@ pub(crate) fn placement_admissible_with_base(
     file: FileId,
     offset: u32,
 ) -> Result<(Placement, Loc), PlacementReason> {
+    let default_opts = PlacementOptions::off();
+    placement_admissible_with_base_and_options(ast, sm, pp, file, offset, &default_opts)
+        .map(|(ev, base)| (ev.placement, base))
+}
+
+/// Like [`placement_admissible_with_base`], accepting caller opt-in
+/// [`PlacementOptions`] and returning full [`PlacementEvidence`] (WP-5275, WP-5278).
+pub(crate) fn placement_admissible_with_base_and_options(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    options: &PlacementOptions,
+) -> Result<(PlacementEvidence, Loc), PlacementReason> {
+    placement_admissible_in_with_evidence_and_base(ast, sm, pp, file, offset, ast.tu, options)
+}
+
+fn placement_admissible_in_with_evidence_and_base(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+    outer: DeclId,
+    options: &PlacementOptions,
+) -> Result<(PlacementEvidence, Loc), PlacementReason> {
+    let (placement, base, at, gap_lo) = placement_admissible_lexical(ast, sm, pp, file, offset)?;
+    let outer_first = outer_first_decl(ast, sm, base, at, placement.opening, outer)?;
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    let step7 = config_scope::check_config_scope_with_exemptions(
+        ast,
+        sm,
+        pp,
+        index,
+        placement.opening,
+        gap_lo,
+        base,
+        at,
+        outer_first,
+        &[],
+        options,
+    )
+    .map_err(|(reason, _)| reason)?;
+    Ok((
+        PlacementEvidence {
+            placement,
+            assumptions: step7.assumptions,
+            assumed_external_macros: step7.assumed_external_macros,
+            assumed_observed_arms: step7.assumed_observed_arms,
+        },
+        base,
+    ))
+}
+
+/// Steps 1–6 of [`placement_admissible`] (everything preceding step 7
+/// configuration-scope verification), returning `(placement, base, at, gap_lo)`.
+pub(crate) fn placement_admissible_lexical(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    file: FileId,
+    offset: u32,
+) -> Result<(Placement, Loc, Loc, Loc), PlacementReason> {
     use PlacementReason as R;
     let len = sm.file_len(file).ok_or(R::NotInUnit)?;
     let origin = sm.loc(file, 0);
@@ -141,7 +887,126 @@ pub(crate) fn placement_admissible_with_base(
     check_gap(ast, sm, pp, gap, at, index.empty_macros_in(gap, macro_split))?;
     let (prev, next) =
         index.paste_neighbours(opening, base, at, prev, next).ok_or(R::InsideDirective)?;
-    Ok((Placement { opening, prev, next }, base))
+    Ok((Placement { opening, prev, next }, base, at, gap.lo))
+}
+
+/// Step 7 of [`placement_admissible`], allowing callers (such as in-place split
+/// cut validation) to pass `(opener_loc, opener_name, closer_name)` tuples for
+/// paired macro openers proved by `validate_reopen_chain` together with
+/// [`PlacementOptions`], returning the step-7 [`PlacementAssumptions`],
+/// complete [`AssumedExternalMacros`], and complete [`AssumedObservedArms`]
+/// relied upon (WP-5275, WP-5278, WP-5282).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn check_placement_config_scope_exempt(
+    ast: &Ast,
+    sm: &SourceManager,
+    pp: &PpRecord,
+    opening: DeclId,
+    gap_lo: Loc,
+    base: Loc,
+    at: Loc,
+    exempt_pairs: &[(Loc, &str, &str)],
+    options: &PlacementOptions,
+) -> Result<(PlacementAssumptions, AssumedExternalMacros, AssumedObservedArms), PlacementReason> {
+    let index = ast
+        .placement_index(sm, std::ptr::from_ref(pp).addr(), || source_instances(sm, pp))
+        .ok_or(PlacementReason::NoRecord)?;
+    config_scope::check_config_scope_with_exemptions(
+        ast,
+        sm,
+        pp,
+        index,
+        opening,
+        gap_lo,
+        base,
+        at,
+        None,
+        exempt_pairs,
+        options,
+    )
+    .map(|ev| (ev.assumptions, ev.assumed_external_macros, ev.assumed_observed_arms))
+    .map_err(|(reason, _)| reason)
+}
+
+/// Validates `outer` and returns the `DeclId` of its outermost shared
+/// namespace declaration (spec/ast.md §4.3.1, WP-5224):
+/// - `None` when `outer == ast.tu` (identical to [`placement_admissible`]).
+/// - `Some(first_decl)` when `outer` is a namespace opening enclosing `opening`
+///   whose shared declaration head (keywords, component names, and `{`) lies as
+///   physical file locations in the live instance `base` strictly before `at`.
+fn outer_first_decl(
+    ast: &Ast,
+    sm: &SourceManager,
+    base: Loc,
+    at: Loc,
+    opening: DeclId,
+    outer: DeclId,
+) -> Result<Option<DeclId>, PlacementReason> {
+    if outer == ast.tu {
+        return Ok(None);
+    }
+    let Some(def) = ast.namespace_def(outer) else {
+        return Err(PlacementReason::OuterNotEnclosing);
+    };
+    if ast.decls.get(outer).kind() != DeclKind::Namespace
+        || !is_enclosing_opening(ast, opening, outer)
+    {
+        return Err(PlacementReason::OuterNotEnclosing);
+    }
+    let Some(first_def) = ast.namespace_def(def.first_decl) else {
+        return Err(PlacementReason::OuterNotEnclosing);
+    };
+    let head_start = first_def.inline_kw.unwrap_or(first_def.namespace_kw);
+    let in_base = |loc: Loc| loc.is_file() && sm.entry_bounds(loc).is_some_and(|(b, _)| b == base);
+    if !in_base(head_start)
+        || !in_base(def.namespace_kw)
+        || !in_base(def.lbrace)
+        || head_start > def.namespace_kw
+        || def.namespace_kw >= def.lbrace
+        || def.lbrace >= at
+    {
+        return Err(PlacementReason::OuterNotEnclosing);
+    }
+    // Validate every component of the shared nested-namespace-definition head
+    // (for single openings this visits only `outer`).
+    let mut comp = outer;
+    loop {
+        let Some(cdef) = ast.namespace_def(comp) else {
+            return Err(PlacementReason::OuterNotEnclosing);
+        };
+        if let Some(kw) = cdef.inline_kw
+            && (!in_base(kw) || kw < head_start || kw >= def.lbrace)
+        {
+            return Err(PlacementReason::OuterNotEnclosing);
+        }
+        if let Some(name) = cdef.name
+            && (!in_base(name.lo)
+                || !name.hi.is_file()
+                || name.lo <= cdef.namespace_kw
+                || name.hi < name.lo
+                || name.hi > def.lbrace)
+        {
+            return Err(PlacementReason::OuterNotEnclosing);
+        }
+        if comp == def.first_decl {
+            break;
+        }
+        comp = cdef.parent;
+    }
+    Ok(Some(def.first_decl))
+}
+
+fn is_enclosing_opening(ast: &Ast, mut cur: DeclId, outer: DeclId) -> bool {
+    while cur != ast.tu {
+        if cur == outer {
+            return true;
+        }
+        let Some(parent) = ast.decls.lexical_ctx(cur).filter(|&p| p != cur) else {
+            return false;
+        };
+        cur = parent;
+    }
+    false
 }
 
 fn check_record_flags(gaps: RecordFlags) -> Result<(), PlacementReason> {
@@ -165,6 +1030,136 @@ impl crate::front_end::FrontEnd<'_, '_> {
     ) -> Result<Placement, PlacementReason> {
         let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
         placement_admissible(self.ast, self.sm, pp, file, offset)
+    }
+
+    /// Like [`Self::placement_admissible`], certifying a cut relative to
+    /// `outer` by flooring step 7 at the start of R4's gap before `outer`'s
+    /// declaration (WP-5224). See [`placement_admissible_in`].
+    ///
+    /// # Errors
+    /// A refused position, [`PlacementReason::OuterNotEnclosing`], or
+    /// [`PlacementReason::NoRecord`] when the front-end run did not request
+    /// the preprocessing record.
+    pub fn placement_admissible_in(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> Result<Placement, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_in(self.ast, self.sm, pp, file, offset, outer)
+    }
+
+    /// Like [`Self::placement_admissible`], also returning the step-7
+    /// skipped-include certification assumptions relied upon (WP-5271).
+    ///
+    /// # Errors
+    /// A refused position, or [`PlacementReason::NoRecord`] when the
+    /// front-end run did not request the preprocessing record.
+    pub fn placement_admissible_with_evidence(
+        &self,
+        file: FileId,
+        offset: u32,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_with_evidence(self.ast, self.sm, pp, file, offset)
+    }
+
+    /// Like [`Self::placement_admissible_in`], also returning the step-7
+    /// certification assumptions relied upon (WP-5271, WP-5274).
+    ///
+    /// # Errors
+    /// A refused position, [`PlacementReason::OuterNotEnclosing`], or
+    /// [`PlacementReason::NoRecord`] when the front-end run did not request
+    /// the preprocessing record.
+    pub fn placement_admissible_in_with_evidence(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_in_with_evidence(self.ast, self.sm, pp, file, offset, outer)
+    }
+
+    /// Like [`Self::placement_admissible_with_evidence`], accepting caller
+    /// opt-in [`PlacementOptions`] (WP-5274, WP-5278).
+    ///
+    /// # Errors
+    /// A refused position, or [`PlacementReason::NoRecord`] when the
+    /// front-end run did not request the preprocessing record.
+    pub fn placement_admissible_with_options(
+        &self,
+        file: FileId,
+        offset: u32,
+        options: &PlacementOptions,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_with_options(self.ast, self.sm, pp, file, offset, options)
+    }
+
+    /// Like [`Self::placement_admissible_in_with_evidence`], accepting caller
+    /// opt-in [`PlacementOptions`] (WP-5274, WP-5278).
+    ///
+    /// # Errors
+    /// A refused position, [`PlacementReason::OuterNotEnclosing`], or
+    /// [`PlacementReason::NoRecord`] when the front-end run did not request
+    /// the preprocessing record.
+    pub fn placement_admissible_in_with_options(
+        &self,
+        file: FileId,
+        offset: u32,
+        outer: DeclId,
+        options: &PlacementOptions,
+    ) -> Result<PlacementEvidence, PlacementReason> {
+        let pp = self.pp.record().ok_or(PlacementReason::NoRecord)?;
+        placement_admissible_in_with_options(self.ast, self.sm, pp, file, offset, outer, options)
+    }
+
+    /// Evaluates whether external macro `name` is head-neutral across this
+    /// compile command (spec/ast.md §4.3.1, WP-5278). Returns
+    /// [`ExternalMacroNeutrality::Unknown`] with
+    /// [`UnknownNeutralityReason::IncompleteRecord`] when the run did not
+    /// request a full preprocessing record.
+    #[must_use]
+    pub fn external_macro_neutrality(&self, name: &str) -> ExternalMacroNeutrality {
+        let Some(pp) = self.pp.record() else {
+            return ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::IncompleteRecord);
+        };
+        external_macro_neutrality(self.ast, self.sm, pp, name)
+    }
+
+    /// Like [`Self::external_macro_neutrality`], accepting caller opt-in
+    /// [`PlacementOptions`] and returning [`ExternalMacroNeutralityEvidence`]
+    /// (spec/ast.md §4.3.1, WP-5282).
+    #[must_use]
+    pub fn external_macro_neutrality_with_options(
+        &self,
+        name: &str,
+        options: &PlacementOptions,
+    ) -> ExternalMacroNeutralityEvidence {
+        let Some(pp) = self.pp.record() else {
+            return ExternalMacroNeutralityEvidence {
+                verdict: ExternalMacroNeutrality::Unknown(
+                    UnknownNeutralityReason::IncompleteRecord,
+                ),
+                assumptions: PlacementAssumptions::NONE,
+                assumed_observed_arms: AssumedObservedArms::None,
+            };
+        };
+        external_macro_neutrality_with_options(self.ast, self.sm, pp, name, options)
+    }
+
+    /// Returns every macro name observed in this compile command that is proven
+    /// [`ExternalMacroNeutrality::NonNeutral`], mapped to its first
+    /// [`NonNeutralMacroProvenance`] (spec/ast.md §4.3.1, WP-5278). Empty when
+    /// the run did not request a full preprocessing record.
+    #[must_use]
+    pub fn non_neutral_external_macros(&self) -> BTreeMap<String, NonNeutralMacroProvenance> {
+        let Some(pp) = self.pp.record() else {
+            return BTreeMap::new();
+        };
+        non_neutral_external_macros(self.ast, self.sm, pp)
     }
 }
 
@@ -325,12 +1320,13 @@ fn check_gap(
             }
             continue;
         }
-        while empty_macros.peek().is_some_and(|span| span.lo <= token.span.lo) {
-            if let Some(span) = empty_macros.next().filter(|s| s.lo == token.span.lo) {
+        let tok_lo = after_leading_splices(sm, token.span.lo, opts);
+        while empty_macros.peek().is_some_and(|span| span.lo <= tok_lo) {
+            if let Some(span) = empty_macros.next().filter(|s| s.lo == tok_lo) {
                 empty_until = span.hi;
             }
         }
-        if token.span.lo < empty_until {
+        if tok_lo < empty_until {
             continue;
         }
         if token.kind == TokKind::Punct(Punct::Hash)
@@ -340,9 +1336,8 @@ fn check_gap(
             directive_name = true;
             directive = Some(token.span.lo);
         } else if !unknown
-            && !(token.kind == TokKind::Punct(Punct::Semi)
-                && (at <= token.span.lo || at >= token.span.hi))
-            && is_live(sm, pp, base, token.span.lo)
+            && !(token.kind == TokKind::Punct(Punct::Semi) && (at <= tok_lo || at >= token.span.hi))
+            && is_live(sm, pp, base, tok_lo)
         {
             unknown = true;
         }
@@ -350,7 +1345,44 @@ fn check_gap(
     let invalid_tokens = lexer.take_diagnostics().into_iter().any(|diag| {
         diag.kind.severity() == kiln_lex::LexSeverity::Error && is_live(sm, pp, base, diag.span.lo)
     });
-    if unknown || invalid_tokens { Err(R::UnknownText) } else { Ok(()) }
+    let at_off = sm.offset_of(at).map_or(lo, |(_, o)| o) as usize;
+    if unknown || invalid_tokens || is_inside_line_splice(text, lo as usize, at_off, opts.trigraphs)
+    {
+        Err(R::UnknownText)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether `offset` lies strictly inside a Phase-2 line splice (`\`, or `??/`
+/// with `trigraphs`, followed by optional horizontal whitespace and a line
+/// terminator) starting at or after `lo`.
+fn is_inside_line_splice(text: &str, lo: usize, offset: usize, trigraphs: bool) -> bool {
+    if offset <= lo {
+        return false;
+    }
+    let bytes = text.as_bytes();
+    let check_from = |start: usize| {
+        start >= lo
+            && kiln_lex::line_splice_end(text, start, trigraphs)
+                .is_some_and(|end| start < offset && offset < end)
+    };
+    if trigraphs
+        && ((offset >= 1 && check_from(offset - 1)) || (offset >= 2 && check_from(offset - 2)))
+    {
+        return true;
+    }
+    let mut p = offset;
+    if p > lo
+        && let (Some(&prev), Some(&cur)) = (bytes.get(p - 1), bytes.get(p))
+        && ((prev == b'\r' && cur == b'\n') || (prev == b'\n' && cur == b'\r'))
+    {
+        p -= 1;
+    }
+    while p > lo && bytes.get(p - 1).is_some_and(|&b| matches!(b, b' ' | b'\t' | 0x0B | 0x0C)) {
+        p -= 1;
+    }
+    (p >= 1 && check_from(p - 1)) || (trigraphs && p >= 3 && check_from(p - 3))
 }
 
 /// Whether inserting a leading `\n` at `offset` would form a Phase-2 line

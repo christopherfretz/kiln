@@ -6,10 +6,15 @@
 //! costs one branch per site.
 
 use kiln_ast::decl::{DeclKind, FriendTarget};
-use kiln_ast::written_refs::{RefMark, RefQualifier, RefRole, WrittenRefId};
+use kiln_ast::names::DeclName;
+use kiln_ast::written_refs::{
+    RefMark, RefQualifier, RefRole, TID_FOLLOWED_BY_LPAREN, TID_IN_TEMPLATE_ARG, TID_OPERATOR_NAME,
+    TID_QUALIFIED, TemplateIdContext, TemplateIdRecognitionId, WrittenRefId,
+};
 use kiln_ast::{DeclId, QualType};
-use kiln_sema::MeasuredName;
+use kiln_lex::Punct;
 use kiln_sema::declspec::{Declarator, SpecialName};
+use kiln_sema::{MeasuredName, TemplateIdCapture, TemplateIdRecordSite};
 use kiln_source::{Loc, Span};
 
 use crate::parser::{PExpr, Parser};
@@ -74,15 +79,18 @@ impl Parser<'_, '_> {
         let outer = self.wname.take();
         let outer_role = self.wname_role.take();
         let outer_attempts = std::mem::take(&mut self.wname_attempts);
+        let outer_tid = self.wname_tid.take();
         let r = f(self);
         let member = role == RefRole::Member;
         let role = self.wname_role.take().unwrap_or(role);
         let attempts = std::mem::replace(&mut self.wname_attempts, outer_attempts);
+        let tid = self.wname_tid.take();
         let mut recorded = None;
         if let Some((at, q, tilde)) = self.wname.take()
             && let Some(id) = self.s.note_written_name(r, at, role, q, member)
         {
             recorded = Some((id, at.written.lo));
+            self.s.link_template_id_expr_entry(tid, id, r);
             if tilde.is_valid() {
                 self.s.ast.written_refs.set_tilde(id, tilde);
                 self.s.note_written_dtor_type(r, id, at, q, tilde);
@@ -100,7 +108,42 @@ impl Parser<'_, '_> {
         }
         self.wname = outer;
         self.wname_role = outer_role;
+        self.wname_tid = outer_tid;
         r
+    }
+
+    /// Commits a captured template-id recognition record once its
+    /// `<template-argument-list>` has been parsed (`spec/ast.md` §18.18).
+    /// Returns `None` without allocating when keys are off.
+    #[allow(clippy::too_many_arguments, reason = "forwards template-id site metadata")]
+    pub(crate) fn record_template_id(
+        &mut self,
+        capture: Option<TemplateIdCapture>,
+        name: Option<DeclName>,
+        name_span: Span,
+        (langle, rangle): (Loc, Loc),
+        context: TemplateIdContext,
+        qualified: bool,
+        is_operator: bool,
+    ) -> Option<TemplateIdRecognitionId> {
+        let capture = capture?;
+        let mut flags = 0u8;
+        if qualified {
+            flags |= TID_QUALIFIED;
+        }
+        if self.at(Punct::LParen) {
+            flags |= TID_FOLLOWED_BY_LPAREN;
+        }
+        if !self.greater_is_op {
+            flags |= TID_IN_TEMPLATE_ARG;
+        }
+        if is_operator {
+            flags |= TID_OPERATOR_NAME;
+        }
+        self.s.record_template_id_recognition(
+            Some(capture),
+            TemplateIdRecordSite { name, name_span, langle, rangle, context, flags },
+        )
     }
 
     /// Records the type or template name written at `name` (one token,

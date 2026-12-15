@@ -1,5 +1,8 @@
 //! Ordinary tag hiding uses each declaration's namespace after a split.
 
+use kiln_ast::lookup::{LookupKind, NsLookupResult};
+use kiln_ast::names::DeclName;
+use kiln_ast::ns_lookup::{NamespaceLookupAt, SplitSegment, SplitUsingDirective};
 use kiln_driver::{
     AddedUsingDirective, OpeningWrapSegment, SplitSide, respell_admissible,
     respell_admissible_projected,
@@ -187,5 +190,57 @@ fn segments_split_a_tag_from_the_function_in_the_same_opening() {
             let qualified = edited.replace("stat(0)", &format!("::{destination}::stat(0)"));
             clang(&test, compat, &qualified, None);
         }
+    }
+}
+
+#[test]
+fn ordinary_lookup_is_ambiguous_before_adl_after_a_split() {
+    let source = "namespace legacy {\n\
+        struct R { friend int f(R) { return 7; } };\n\
+        struct f {};\n\
+        int f(int) { return 3; }\n\
+        }\n\
+        using namespace legacy;\n\
+        int u(legacy::R r) { return f(r); }\n\
+        int main() { return u({}) != 7; }\n";
+    let edited = source
+        .replace("int f(int)", "}\nnamespace acme {\nint f(int)")
+        .replace("int u(", "using namespace ::acme;\nint u(");
+    let test = Sources::new("", source);
+    for compat in ["19", "22"] {
+        test.check(compat, |fe| {
+            let ast = fe.ast;
+            let opening = opening(fe, "main.cpp", "legacy");
+            let cut = at(fe, source, "int f(int)");
+            let acme = ast.symbols().intern("acme");
+            let segments = [
+                SplitSegment { opening, start: None, end: Some(cut), side: SplitSide::Retained },
+                SplitSegment { opening, start: Some(cut), end: None, side: SplitSide::Moved },
+            ];
+            let directive = SplitUsingDirective {
+                at: at(fe, source, "int u("),
+                opening: ast.tu,
+                rooted: true,
+                written: &[acme],
+                target: &[acme],
+                guard: kiln_ast::ns_lookup::SplitNamespaceGuard::None,
+                at_boundary: None,
+            };
+            let projected =
+                NamespaceLookupAt::with_split_segments(ast, fe.sm, &segments, acme, &[directive])
+                    .unwrap();
+            let call = at(fe, source, "f(r)");
+            let id = reference_at(fe, call, RefRole::Expr);
+            assert!(ast.written_refs.adl_set(id).is_some());
+            let enclosing = ast.written_refs.get(id).enclosing.unwrap();
+            let name = DeclName::ident(ast.symbols().intern("f"));
+            let ordinary = projected
+                .lookup(call, enclosing, &[], false, name, LookupKind::Ordinary)
+                .unwrap()
+                .unwrap();
+            assert!(matches!(ordinary.found, NsLookupResult::Ambiguous(_)), "{ordinary:?}");
+        });
+        clang(&test, compat, source, None);
+        clang(&test, compat, &edited, Some("ambiguous"));
     }
 }

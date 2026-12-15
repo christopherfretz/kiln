@@ -78,15 +78,16 @@ fn qualifying_an_adl_selected_call_is_admitted() {
     check_edited(REPRO, "is_separator", "llvm::");
 }
 
-/// The spelling is unchanged, or the callee comes from a macro whose other
-/// uses the respelling would change: keep the refusal.
+/// Unqualified spelling follows the call candidates. A macro-spelled
+/// callee still has no single-site certificate.
 #[test]
-fn an_unqualified_or_macro_spelled_adl_call_keeps_the_refusal() {
+fn an_unqualified_adl_call_keeps_its_spelling_except_from_a_macro() {
     parse(REPRO, |fe, _, _| {
         let s = session(fe);
         let r = call(fe, REPRO, "is_separator");
         let tu = NsRef::Real(fe.ast.tu);
-        assert_eq!(respell_admissible(&s, r, 0, tu, false), Err(RequalReason::HiddenEntity));
+        // WP-5162: nothing is edited, so the call keeps its candidates.
+        assert_eq!(respell_admissible(&s, r, 0, tu, false), Ok(vec![]));
     });
     let src = concat!(
         "namespace llvm { struct Style {}; bool is_separator(char, Style); }\n",
@@ -104,6 +105,8 @@ fn an_unqualified_or_macro_spelled_adl_call_keeps_the_refusal() {
             .expect("the macro-spelled call");
         let llvm = NsRef::Real(ns(fe.ast, &["llvm"]));
         assert!(requal_admissible(&s, r, llvm, true).is_err());
+        let tu = NsRef::Real(fe.ast.tu);
+        assert_eq!(respell_admissible(&s, r, 0, tu, false), Err(RequalReason::HiddenEntity));
     });
 }
 
