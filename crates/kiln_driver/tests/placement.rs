@@ -14214,51 +14214,133 @@ fn wp5301_compiler_call_unevaluated_conditions() {
         ),
         ("cycle", "#define CHK MID\n#define MID CHK\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n"),
     ];
+    for (cases, neutral) in [(&refused[..], false), (&safe[..], true)] {
+        for (label, prefix) in cases {
+            wp5301_check_unevaluated(&dir, label, prefix, &[], neutral);
+        }
+    }
+}
+
+fn wp5301_check_unevaluated(
+    dir: &std::path::Path,
+    label: &str,
+    prefix: &str,
+    flags: &[&str],
+    neutral: bool,
+) {
     let options = [
         PlacementOptions::with_a6(),
         PlacementOptions::with_a5_discover_all().with_a6_observed_configurations(true),
     ];
+    let src = format!(
+        "{prefix}{WP5301_COMPILER_CALL}namespace N {{ void f() {{ TERMINAL; }} int stay(); }}\n"
+    );
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        for (cases, neutral) in [(&refused[..], false), (&safe[..], true)] {
-            for (label, prefix) in cases {
-                let src = format!(
-                    "{prefix}{WP5301_COMPILER_CALL}namespace N {{ void f() {{ TERMINAL; }} int stay(); }}\n"
-                );
-                with_front_end(dir.as_ref(), compat, &[], &src, PpRecordScope::Full, |u| {
-                    for policy in &options {
-                        let ev = external_macro_neutrality_with_options(
-                            u.ast, u.sm, u.pp, "TERMINAL", policy,
-                        );
-                        let why = format!("{label} {compat} {policy:?}");
-                        if neutral {
-                            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{why}");
-                            let arms = ev.assumed_observed_arms.known().unwrap();
-                            assert_eq!(arms.len(), 1, "{why}");
-                            assert!(
-                                arms.iter().any(|arm| matches!(arm,
-                                    WaivedArmTarget::ConditionalArm { condition_text, .. }
-                                        if condition_text == "#elif defined(ALT_COMPILER)"
-                                )),
-                                "{why}"
-                            );
-                        } else {
-                            assert_eq!(
-                                ev.verdict,
-                                ExternalMacroNeutrality::Unknown(
-                                    UnknownNeutralityReason::MacroAlias
-                                ),
-                                "{why}"
-                            );
-                            assert_eq!(
-                                ev.assumed_observed_arms,
-                                AssumedObservedArms::None,
-                                "{why}"
-                            );
-                        }
-                    }
-                });
+        with_front_end(dir, compat, flags, &src, PpRecordScope::Full, |u| {
+            for policy in &options {
+                let ev =
+                    external_macro_neutrality_with_options(u.ast, u.sm, u.pp, "TERMINAL", policy);
+                let why = format!("{label} {compat} {policy:?}");
+                if neutral {
+                    assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{why}");
+                    let arms = ev.assumed_observed_arms.known().unwrap();
+                    assert_eq!(arms.len(), 1, "{why}");
+                    assert!(
+                        arms.iter().any(|arm| matches!(arm,
+                            WaivedArmTarget::ConditionalArm { condition_text, .. }
+                                if condition_text == "#elif defined(ALT_COMPILER)"
+                        )),
+                        "{why}"
+                    );
+                } else {
+                    assert_eq!(
+                        ev.verdict,
+                        ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::MacroAlias),
+                        "{why}"
+                    );
+                    assert_eq!(ev.assumed_observed_arms, AssumedObservedArms::None, "{why}");
+                }
             }
-        }
+        });
+    }
+}
+
+#[test]
+fn wp5301_compiler_call_paste_pieces_belong_to_one_condition() {
+    let dir = scratch::scratch("wp5301-pieces");
+    for (label, prefix, neutral) in [
+        (
+            "integer_suffix",
+            "#define SIGNED_C(c) c##LL\n#ifdef OTHER\n#if SIGNED_C(1) > 0\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "written_operator_alone_is_not_a_paste",
+            "#define CAT(a,b) a##b\n#ifdef OTHER\n#if defined(SAFE) && CAT(0,U)\n#endif\n#endif\n",
+            true,
+        ),
+        // Both rows reach CAT. Combining their operands would spuriously
+        // assemble the operator from def in one and ined in the other.
+        (
+            "disjoint_rows",
+            "#define CAT(a,b) a##b\n#ifdef OTHER\n#if CAT(def,0)\n#elif CAT(ined,1)\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "three_pieces",
+            "#define JOIN(a,b,c) a##b##c\n#define CHK JOIN(de,fin,ed)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+            false,
+        ),
+        // The formal def cannot contribute a piece. A same-spelled
+        // argument in the caller's body can.
+        (
+            "formal_only",
+            "#define CAT(def,b) def##b\n#ifdef OTHER\n#if CAT(word,ined)\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "actual_argument",
+            "#define CAT(def,b) def##b\n#define CHK CAT(def,ined)(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n",
+            false,
+        ),
+        (
+            "live_parameter_shadows_macro",
+            "#define D defined\n#define ID(D) D\n#ifdef OTHER\n#if ID(1)\n#endif\n#endif\n",
+            true,
+        ),
+        (
+            "skipped_parameter_shadows_macro",
+            "#ifdef OTHER\n#define D defined\n#define ID(D) D\n#if ID(1)\n#endif\n#endif\n",
+            true,
+        ),
+    ] {
+        wp5301_check_unevaluated(&dir, label, prefix, &[], neutral);
+    }
+}
+
+#[test]
+fn wp5301_compiler_call_platform_binding_is_ordered() {
+    let dir = scratch::scratch("wp5301-platform");
+    let sys = dir.join("sys");
+    std::fs::create_dir_all(&sys).unwrap();
+    let header = "#ifdef ALTERNATE\n#define D defined\n#else\n#define D(x) 0\n#endif\n";
+    std::fs::write(sys.join("feature.h"), header).unwrap();
+    std::fs::write(dir.join("user.h"), header).unwrap();
+    let isystem = format!("-isystem{}", sys.display());
+    let include = "#include <feature.h>\n";
+    let test = "#define CHK D(__builtin_unreachable)\n#ifdef OTHER\n#if CHK\n#endif\n#endif\n";
+    for (label, prefix, neutral) in [
+        ("platform_before", format!("{include}{test}"), true),
+        ("platform_after", format!("{test}{include}"), false),
+        ("user_before", format!("#include \"user.h\"\n{test}"), false),
+        ("undef", format!("{include}#undef D\n{test}"), false),
+        (
+            "stack_change",
+            format!("{include}#pragma push_macro(\"D\")\n#pragma pop_macro(\"D\")\n{test}"),
+            false,
+        ),
+    ] {
+        wp5301_check_unevaluated(&dir, label, &prefix, &[&isystem], neutral);
     }
 }
 
