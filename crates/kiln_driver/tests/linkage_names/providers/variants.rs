@@ -30,7 +30,7 @@ fn deleted_anonymous_union_constructors_have_no_entry_points() {
     });
 }
 
-fn deleted(entry: &LinkageEntity) {
+pub(super) fn deleted(entry: &LinkageEntity) {
     assert_eq!(entry.emission, Emission::NoSymbol(NoSymbol::Deleted));
     assert!(entry.definition.is_some() && !entry.defined_here);
     assert!(entry.symbols.as_deref().unwrap().is_empty());

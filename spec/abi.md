@@ -2826,8 +2826,12 @@ entity and each ABI entry have `defined_here = false` for their own
 a visible suppressed body or a deleted definition. A deleted child
 operation contributes no ABI name or provider. This includes a deleted
 anonymous union operation and each enclosing anonymous struct operation
-that would select it ([class.copy.ctor]/10, [class.copy.assign]/7). Conditional
-emission still depends on use, including for special members.
+that would select it ([class.union.anon], [class.copy.ctor]/10,
+[class.copy.assign]/7). The named owner's corresponding deleted special
+member retains its own `NoSymbol(Deleted)` row with no provider, provider
+kind or provider unit. Unaffected operations retain their individual
+emission states. Conditional emission still depends on use, including
+for special members.
 
 ### Template specializations (WP-5342)
 

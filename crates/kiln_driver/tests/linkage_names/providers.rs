@@ -210,5 +210,7 @@ fn header_inline_is_a_pattern() {
 
 #[path = "providers/nesting.rs"]
 mod nesting;
+#[path = "providers/variant_members.rs"]
+mod variant_members;
 #[path = "providers/variants.rs"]
 mod variants;
