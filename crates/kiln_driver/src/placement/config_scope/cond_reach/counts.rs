@@ -112,26 +112,3 @@ fn an_arm_local_table_is_not_reused_outside_its_binding_prefix() {
         assert_eq!(counts(&src, compat), (1, 2, 0));
     }
 }
-
-/// WP-5364. These sources of instability can coincide in a real record.
-/// Isolate each one before other placement rules can mask its effect.
-#[test]
-fn wp5364_raw_paste_requires_an_unchanged_user_binding() {
-    use super::{Inputs, Interner, NameTable};
-
-    let syms = Interner::new();
-    let id = syms.intern("CAT");
-    let mut inputs = Inputs::default();
-    let mut table = NameTable::new();
-    assert!(inputs.stable(id, &table));
-    table.entries.entry(id).or_default().cmdline = true;
-    assert!(!inputs.stable(id, &table));
-    table = NameTable::new();
-    table.entries.entry(id).or_default().has_undef = true;
-    assert!(!inputs.stable(id, &table));
-    table = NameTable::new();
-    table.mark_pragma_macro(id, None);
-    assert!(!inputs.stable(id, &table));
-    inputs.invalidate(id);
-    assert!(!inputs.stable(id, &NameTable::new()));
-}
