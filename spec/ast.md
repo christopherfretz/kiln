@@ -3284,9 +3284,8 @@ The position must satisfy each step in order.
        WP-5301, WP-5317, WP-5325). The full record must show one object-like
        file definition and no live `#undef` or macro-stack (`push_macro` /
        `pop_macro`) change for the name. The live definition must precede
-       every fallback guard and every skipped `#undef` arm, must be outside
-       conditional arms other than a confirmed include guard controlled by a
-       different name, and must expand to an integer literal, a literal-suffix
+       every fallback guard and every skipped `#undef` arm, and must expand to
+       an integer literal, a literal-suffix
        helper call as above, or a signed-minimum idiom `(-X - 1)` where `X` is
        such an integer literal or helper call (with optional balanced
        parentheses). Every skipped `#undef NAME` must lie inside a non-taken

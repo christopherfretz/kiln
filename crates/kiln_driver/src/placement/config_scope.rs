@@ -6992,6 +6992,7 @@ fn evaluate_instance_hazard(
     let a5_route = cancel_a5.into_iter().chain(direct_a5).min_by_key(|(deps, _)| {
         options.a6_observed_configurations && matches!(deps, A5Deps::Unknown(_, _))
     });
+    let mut used_a5_and_a6 = false;
     if options.a6_observed_configurations
         && matches!(a5_route, Some((A5Deps::Unknown(_, _), _)))
         && let Some(pair) = &h.waived_by_a5_and_a6
@@ -7003,6 +7004,7 @@ fn evaluate_instance_hazard(
         evidence.record_a6(&pair.1);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
         waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+        used_a5_and_a6 = true;
     } else if let Some((deps, is_paired)) = a5_route {
         evidence.record_a5(deps);
         waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
@@ -7022,6 +7024,7 @@ fn evaluate_instance_hazard(
                 evidence.record_a6(a6_deps);
                 waived_by.insert(PlacementAssumptions::A5_EXTERNAL_DEFS_NEUTRAL);
                 waived_by.insert(PlacementAssumptions::A6_OBSERVED_CONFIGURATIONS);
+                used_a5_and_a6 = true;
             }
         }
     }
@@ -7034,7 +7037,7 @@ fn evaluate_instance_hazard(
 
     // Extract A5 macro requirements (even when currently blocking so callers see
     // what A5 allowlist entries or unknown causes are needed).
-    let a5_deps_opt: Option<&A5Deps> = if suppress_a5_only {
+    let a5_deps_opt: Option<&A5Deps> = if used_a5_and_a6 || suppress_a5_only {
         h.waived_by_a5_and_a6.as_deref().map(|(a5, _)| a5)
     } else {
         h.waived_by_a5

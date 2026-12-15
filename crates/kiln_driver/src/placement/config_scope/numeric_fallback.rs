@@ -12,8 +12,8 @@ use kiln_source::{Loc, SourceManager};
 
 use super::{
     A6Deps, ArmTargetLookup, CondArmMap, NeutralityIndex, PlacementOptions,
-    check_skipped_inclusions_for_neutrality, collect_entered_files, condition_stack,
-    has_live_never_entered_header, is_scope_keyword, is_type_head_keyword, short_range_tokens,
+    check_skipped_inclusions_for_neutrality, collect_entered_files, has_live_never_entered_header,
+    is_scope_keyword, is_type_head_keyword, short_range_tokens,
 };
 
 /// Extracts the integer value from a plain pp-number after an optional paste.
@@ -509,22 +509,6 @@ fn collect_definition_targets(
     let [live] = index.defs_by_name.get(name)?.as_slice() else { return None };
     if live.source != DefSource::File || live.def.is_function_like() || live.def.is_builtin() {
         return None;
-    }
-    let (base, _) = sm.entry_bounds(live.hash)?;
-    let syms = Interner::new();
-    let name_kind = TokKind::Identifier(syms.intern(name));
-    for arm in condition_stack(sm, pp, base, live.hash) {
-        let cond = pp.cond(arm);
-        // A conditional provider can be displaced by an external definition,
-        // including a file whose include guard uses the queried name itself.
-        if cond.outcome() != CondOutcome::Taken
-            || !cond.is_guard()
-            || short_range_tokens(sm, &syms, index.opts, cond.cond, cond.end, true)?
-                .iter()
-                .any(|token| token.kind == name_kind)
-        {
-            return None;
-        }
     }
     let body: Vec<_> = live.def.body().collect();
     let value = live_constant(index, pp, &body)?;

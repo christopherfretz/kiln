@@ -13728,38 +13728,8 @@ fn wp5296_integer_fallback_refuses_unproved_alternatives() {
     let args = ["-isystem", system.to_str().unwrap()];
     let positive = include_str!("fixtures/wp5296-numeric-fallback.cpp");
     for compat in ["-fclang-compat=19", "-fclang-compat=22"] {
-        // Under WP-5317, a different integer literal inside an audited
-        // `#if !defined(LIMIT)` guard is unreachable under the A6 receipt for
-        // that guard, while still refused without A6 or without A5.
-        let different_int = positive.replace("0xffffffffffffffffULL", "1ULL");
-        with_front_end(dir.as_ref(), compat, &args, &different_int, PpRecordScope::Full, |u| {
-            let cut = different_int.find("int stay").unwrap();
-            assert!(u.at_opts(cut, &PlacementOptions::with_a6()).is_err(), "{compat}");
-            assert_eq!(
-                external_macro_neutrality(u.ast, u.sm, u.pp, "LIMIT"),
-                ExternalMacroNeutrality::Unknown(UnknownNeutralityReason::SkippedDefine),
-                "{compat}",
-            );
-            let ev = external_macro_neutrality_with_options(
-                u.ast,
-                u.sm,
-                u.pp,
-                "LIMIT",
-                &PlacementOptions::with_a6(),
-            );
-            assert_eq!(ev.verdict, ExternalMacroNeutrality::HeadNeutral, "{compat}");
-            assert_eq!(
-                ev.assumed_observed_arms,
-                AssumedObservedArms::Known(BTreeSet::from([wp5296_fallback_arm(
-                    &u,
-                    &different_int,
-                    0,
-                    "#if !defined(LIMIT)",
-                )])),
-                "{compat}",
-            );
-        });
         for (source, placement_refuses) in [
+            (positive.replace("0xffffffffffffffffULL", "1ULL"), true),
             (positive.replace("0xffffffffffffffffULL", "1.0"), true),
             (positive.replace("0xffffffffffffffffULL", "namespace injected {"), true),
             (positive.replace("#endif", "namespace injected {\n#endif"), true),
@@ -18667,7 +18637,7 @@ fn wp5317_guarded_skipped_alias_and_literal_fallbacks() {
                 "#define PATH_MAX 4096\n#define _XOPEN_PATH_MAX 1024\n",
                 true,
             ),
-            ("skipped-literal", "1024", "#define PATH_MAX 4096\n", false),
+            ("skipped-literal", "4096", "#define PATH_MAX 4096\n", false),
         ] {
             let path_inc = format!("{path_prefix}#define PATH_MAX {replacement}{path_suffix}");
             std::fs::write(dir.join("path_limits.h"), defs).unwrap();
@@ -19516,6 +19486,22 @@ fn wp5325_skipped_undef_refuses_fail_closed_twins() {
             &["-std=c++17"][..],
             PpRecordScope::Full,
             "LIMIT_MAX",
+        ),
+        (
+            "guarded-fallback-differing-int-value",
+            base_limits,
+            "#include \"limits_base.h\"\n#ifdef _AIX\n#undef LIMIT_MAX\n#endif\n#if !defined(LIMIT_MAX)\n#define LIMIT_MAX 1024LL\n#endif\nstatic long long v = LIMIT_MAX;\nnamespace legacy {\nint moved();\n}\n",
+            &["-std=c++17"][..],
+            PpRecordScope::Full,
+            "LIMIT_MAX",
+        ),
+        (
+            "guarded-fallback-differing-signed-min-value",
+            base_limits,
+            "#include \"limits_base.h\"\n#ifdef _AIX\n#undef LIMIT_MIN\n#endif\n#if !defined(LIMIT_MIN)\n#define LIMIT_MIN (-1024LL - 1)\n#endif\nstatic long long v = LIMIT_MIN;\nnamespace legacy {\nint moved();\n}\n",
+            &["-std=c++17"][..],
+            PpRecordScope::Full,
+            "LIMIT_MIN",
         ),
         (
             "non-neutral-signed-min-keyword",
