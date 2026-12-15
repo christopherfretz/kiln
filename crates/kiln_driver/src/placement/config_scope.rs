@@ -1209,6 +1209,8 @@ struct NameEntry {
     /// expansion target cannot be closed locally for A5 name tracking (WP-5278).
     has_alias_def: bool,
     a5_call_alias: A5CallAlias,
+    /// Some read replacement is outside the closed specifier grammar (WP-5303).
+    non_specifier_def: bool,
     /// Complete set of canonical external-macro names assumed head-neutral
     /// under A5 for this symbol's transitive closure (computed in `finalize`,
     /// WP-5278). Non-`None` whenever `hot && !hot_a5`.
@@ -1332,6 +1334,10 @@ struct NameTable {
     /// Identifiers exempted from A3' definedness tests because they appeared
     /// inside a feature-test operator or certified wrapper operand (WP-5274).
     feature_test_exempted: FxHashSet<Symbol>,
+    /// Conditional chains testing compiler support for attributes or features.
+    specifier_chains: FxHashSet<CondIx>,
+    /// A platform definition of `__attribute__` may do more than erase its argument.
+    opaque_platform_attribute: bool,
 }
 
 impl NameTable {
@@ -1345,6 +1351,8 @@ impl NameTable {
             used_in_body_or_running: FxHashSet::default(),
             pragma_pushed_or_popped: FxHashSet::default(),
             feature_test_exempted: FxHashSet::default(),
+            specifier_chains: FxHashSet::default(),
+            opaque_platform_attribute: false,
         }
     }
 
@@ -1550,6 +1558,7 @@ impl NameTable {
                     },
                 );
         }
+        e.non_specifier_def |= !compiler_call::specifier_body(interner, &canon);
         match (def_phys, e.single_def_site) {
             (Some(site), None) if !e.multiple_def_sites => e.single_def_site = Some(site),
             (Some(site), Some(prev)) if prev == site => {}
@@ -9395,6 +9404,12 @@ fn lex_user_instance(
                                     for sym in cond_scan.direct_ft_idents {
                                         table.feature_test_exempted.insert(sym);
                                     }
+                                    if compiler_call::specifier_test(
+                                        interner,
+                                        cond_scan.norm.as_ref(),
+                                    ) {
+                                        table.specifier_chains.insert(opener);
+                                    }
                                     deferred.direct_ft_sites.push((base, hash));
                                 }
                                 for (wrapper, arity, arg_idents) in cond_scan.wrapper_calls {
@@ -11197,6 +11212,11 @@ fn parse_platform_define_into_table(
         pparams.func_like,
         Vec::new(),
     );
+    if interner.as_str(name) == "__attribute__"
+        && !(pparams.func_like && !pparams.variadic && pparams.params.len() == 1 && parsed.is_empty)
+    {
+        table.opaque_platform_attribute = true;
+    }
     table.record_platform_define(name, parsed);
 }
 
@@ -13519,6 +13539,24 @@ fn analyze_instance(
                     if hot_cause.is_none() {
                         hot_cause = Some(HazardCause::Other);
                     }
+                }
+
+                if is_hot
+                    && entry.has_scope_keyword
+                    && !table.pragma_pushed_or_popped.contains(&sym)
+                    && compiler_call::specifier_mention(
+                        interner,
+                        table,
+                        entry,
+                        events,
+                        i,
+                        at_boundary,
+                    )
+                {
+                    is_hot = false;
+                    is_hot_a5 = false;
+                    mention_a5_deps = A5Deps::None;
+                    hot_cause = None;
                 }
 
                 // If an uncertified skipped `#include` exists in the unit, fail
