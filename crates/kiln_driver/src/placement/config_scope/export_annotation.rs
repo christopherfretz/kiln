@@ -346,7 +346,7 @@ fn receipt(
     index: &NeutralityIndex<'_>,
     pp: &PpRecord,
     arms: &CondArmMap,
-    hash: kiln_source::Loc,
+    hash: Loc,
     deps: &mut A6Deps,
 ) -> Option<()> {
     let (base, _) = index.sm.entry_bounds(hash)?;
